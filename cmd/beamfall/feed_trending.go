@@ -5,8 +5,10 @@ import (
 	"crypto/sha1" //nolint:gosec // the directory API mandates a SHA-1 request signature; not used for secrecy
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,12 +71,12 @@ func (s *feedDirectorySearcher) TrendingFeeds(ctx context.Context, region, langu
 	}
 	out := []graph.FeedTrendingResult{}
 	if key, secret, ok := s.indexCredentials(); ok {
-		out = append(out, state.cached("pi:"+language, func() ([]graph.FeedTrendingResult, error) {
+		out = append(out, state.cached(ctx, "pi:"+language, func() ([]graph.FeedTrendingResult, error) {
 			return state.fetchIndex(ctx, s.engine, key, secret, language)
 		})...)
 	}
 	if state.appleChart {
-		out = append(out, state.cached("apple:"+region, func() ([]graph.FeedTrendingResult, error) {
+		out = append(out, state.cached(ctx, "apple:"+region, func() ([]graph.FeedTrendingResult, error) {
 			return state.fetchAppleChart(ctx, s.engine, region)
 		})...)
 	}
@@ -92,21 +94,27 @@ func (s *feedDirectorySearcher) indexCredentials() (key, secret string, ok bool)
 
 // cached serves a fresh entry, else fetches under the lock so concurrent
 // readers share one upstream call. A failure is cached as empty for a short
-// period so an outage is not retried per request.
-func (st *trendingState) cached(key string, fetch func() ([]graph.FeedTrendingResult, error)) []graph.FeedTrendingResult {
+// period so an outage is not retried per request, while caller cancellations
+// and caller deadline expirations are never negatively cached.
+func (st *trendingState) cached(ctx context.Context, key string, fetch func() ([]graph.FeedTrendingResult, error)) []graph.FeedTrendingResult {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := st.now()
 	if entry, ok := st.cache[key]; ok && now.Before(entry.expires) {
-		return entry.results
+		return slices.Clone(entry.results)
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	results, err := fetch()
 	if err != nil {
-		st.cache[key] = trendingEntry{expires: now.Add(trendingFailureTTL)}
+		if ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+			st.cache[key] = trendingEntry{expires: now.Add(trendingFailureTTL)}
+		}
 		return nil
 	}
 	st.cache[key] = trendingEntry{results: results, expires: now.Add(trendingTTL)}
-	return results
+	return slices.Clone(results)
 }
 
 func (st *trendingState) fetchIndex(ctx context.Context, engine feedDirectoryFetcher, key, secret, language string) ([]graph.FeedTrendingResult, error) {

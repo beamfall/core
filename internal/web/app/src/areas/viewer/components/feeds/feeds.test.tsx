@@ -89,9 +89,13 @@ function throttled(): ApiError {
   });
 }
 
-function wrap(ui: React.ReactNode, path = "/") {
+function wrap(
+  ui: React.ReactNode,
+  path = "/",
+  locale?: { locale: "en" | "fr"; displayLocale?: string },
+) {
   return render(
-    <I18nProvider>
+    <I18nProvider initialLocale={locale?.locale} initialDisplayLocale={locale?.displayLocale}>
       <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
     </I18nProvider>,
   );
@@ -146,7 +150,7 @@ describe("feed helpers", () => {
 });
 
 describe("FeedFollowPanel", () => {
-  it("lists Trending shows when a directory is enabled and follows one in a click", async () => {
+  it("lists Trending shows with localized source labels when enabled and follows one in a click", async () => {
     const user = userEvent.setup();
     vi.mocked(fetchTrendingFeeds).mockResolvedValue([
       {
@@ -155,16 +159,48 @@ describe("FeedFollowPanel", () => {
         description: "Popular",
         source: "directory-index",
       },
+      {
+        title: "Chart Hit",
+        feedURL: "https://feeds.example.org/chart.xml",
+        description: "Top chart",
+        source: "directory-chart",
+      },
     ]);
     vi.mocked(followFeed).mockResolvedValue(subscription());
     wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />);
 
     expect(await screen.findByRole("heading", { name: "Trending" })).toBeInTheDocument();
+    expect(screen.getByText("Directory index")).toBeInTheDocument();
+    expect(screen.getByText("Directory chart")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Follow Big Show" }));
     expect(followFeed).toHaveBeenCalledWith(
       "https://feeds.example.org/big.xml",
       expect.objectContaining({ libraryID: "lib-1", downloadPolicy: "latest" }),
     );
+  });
+
+  it("renders fr-CA trending heading and source labels", async () => {
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      {
+        title: "Émission",
+        feedURL: "https://feeds.example.org/fr-index.xml",
+        source: "directory-index",
+      },
+      {
+        title: "Palmarès",
+        feedURL: "https://feeds.example.org/fr-chart.xml",
+        source: "directory-chart",
+      },
+    ]);
+    wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />, "/", {
+      locale: "fr",
+      displayLocale: "fr-CA",
+    });
+
+    expect(await screen.findByRole("heading", { name: "Tendances" })).toBeInTheDocument();
+    expect(fetchTrendingFeeds).toHaveBeenCalledWith("ca", "fr");
+    expect(screen.getByText("Index du répertoire")).toBeInTheDocument();
+    expect(screen.getByText("Classement du répertoire")).toBeInTheDocument();
   });
 
   it("shows no Trending section when none is enabled", async () => {

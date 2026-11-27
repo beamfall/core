@@ -128,16 +128,30 @@ export function FeedFollowPanel({
     );
   }
 
-  function resultList(results: FeedSearchResult[]) {
+  function trendingSourceKey(
+    source: string,
+  ): "feedsTrendingSourceIndex" | "feedsTrendingSourceChart" | null {
+    if (source === "directory-index") return "feedsTrendingSourceIndex";
+    if (source === "directory-chart") return "feedsTrendingSourceChart";
+    return null;
+  }
+
+  function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
     return (
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {results.map((result) => {
           const title = result.title || t("feedsUntitled");
+          const sourceKey = "source" in result ? trendingSourceKey(result.source) : null;
           return (
             <li key={result.feedURL} className="flex items-center gap-3">
               <FeedArtwork title={title} src={result.artworkURL} />
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="font-medium">{title}</span>
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-medium">{title}</span>
+                  {sourceKey && (
+                    <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+                  )}
+                </div>
                 {result.description && (
                   <span className="break-words text-sm text-[var(--text-muted)]">
                     {brief(result.description)}

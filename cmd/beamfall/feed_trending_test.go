@@ -125,6 +125,62 @@ func TestTrendingFeedsCachesAndDegradesPerSource(t *testing.T) {
 	}
 }
 
+func TestTrendingFeedsCanceledContextDoesNotPoisonCache(t *testing.T) {
+	var failFirst atomic.Bool
+	failFirst.Store(true)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/pi", func(w http.ResponseWriter, r *http.Request) {
+		if failFirst.Load() {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"feeds":[{"title":"Recovered PI","url":"https://feeds.example.com/pi.xml"}]}`))
+	})
+	mux.HandleFunc("/chart/api/v2/ca/podcasts/top/25/podcasts.json", func(w http.ResponseWriter, r *http.Request) {
+		if failFirst.Load() {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"feed":{"results":[{"id":"11","name":"Recovered Chart"}]}}`))
+	})
+	mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"collectionId":11,"collectionName":"Recovered Chart","feedUrl":"https://feeds.example.com/chart.xml"}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	state := newTrendingState(true)
+	state.indexURL = srv.URL + "/pi"
+	state.appleChartBase = srv.URL + "/chart"
+	state.appleLookupBase = srv.URL
+	searcher := feedDirectorySearcher{
+		engine:   scrape.New(scrape.WithInsecureLoopback()),
+		secrets:  mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"},
+		trending: state,
+	}
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(25*time.Millisecond, cancel)
+	if got, err := searcher.TrendingFeeds(cancelCtx, "ca", "en"); err != nil || len(got) != 0 {
+		t.Fatalf("canceled call got %+v err %v, want empty nil", got, err)
+	}
+
+	deadlineCtx, cancelDeadline := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancelDeadline()
+	if got, err := searcher.TrendingFeeds(deadlineCtx, "ca", "en"); err != nil || len(got) != 0 {
+		t.Fatalf("expired deadline call got %+v err %v, want empty nil", got, err)
+	}
+
+	failFirst.Store(false)
+	got, err := searcher.TrendingFeeds(context.Background(), "ca", "en")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("healthy follow-up got %+v err %v, want 2 recovered results", got, err)
+	}
+	if got[0].Title != "Recovered PI" || got[1].Title != "Recovered Chart" {
+		t.Fatalf("unexpected follow-up results: %+v", got)
+	}
+}
+
 // TestTrendingFeedsLiveServerOverHTTP boots throwaway full beamfall server
 // instances (config.Load + app.New + Run) and queries trendingFeeds over real
 // HTTP POST /api/graphql against loopback directory fixtures.
