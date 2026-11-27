@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/app"
+	"github.com/beamfall/core/internal/config"
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/scrape"
 )
@@ -118,4 +123,177 @@ func TestTrendingFeedsCachesAndDegradesPerSource(t *testing.T) {
 	if f.hits.Load() == before {
 		t.Fatal("expired entry was not refetched")
 	}
+}
+
+// TestTrendingFeedsLiveServerOverHTTP boots throwaway full beamfall server
+// instances (config.Load + app.New + Run) and queries trendingFeeds over real
+// HTTP POST /api/graphql against loopback directory fixtures.
+func TestTrendingFeedsLiveServerOverHTTP(t *testing.T) {
+	var (
+		piHits     atomic.Int32
+		appleHits  atomic.Int32
+		lastPILang atomic.Value
+		lastPIKey  atomic.Value
+		lastCookie atomic.Value
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/pi", func(w http.ResponseWriter, r *http.Request) {
+		piHits.Add(1)
+		lastPILang.Store(r.URL.Query().Get("lang"))
+		lastPIKey.Store(r.Header.Get("X-Auth-Key"))
+		lastCookie.Store(r.Header.Get("Cookie"))
+		_, _ = w.Write([]byte(`{"feeds":[{"title":"PI Live","url":"https://feeds.example.com/pi-live.xml","image":"https://img.example.com/pi-live.jpg","description":"From PI"}]}`))
+	})
+	mux.HandleFunc("/chart/api/v2/ca/podcasts/top/25/podcasts.json", func(w http.ResponseWriter, r *http.Request) {
+		appleHits.Add(1)
+		_, _ = w.Write([]byte(`{"feed":{"results":[{"id":"101","name":"Chart Live"}]}}`))
+	})
+	mux.HandleFunc("/lookup", func(w http.ResponseWriter, r *http.Request) {
+		appleHits.Add(1)
+		if r.URL.Query().Get("id") != "101" || r.URL.Query().Get("country") != "ca" {
+			http.Error(w, "unexpected lookup params", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"collectionId":101,"collectionName":"Chart Live","feedUrl":"https://feeds.example.com/chart-live.xml","artworkUrl600":"https://img.example.com/chart-live.jpg"}]}`))
+	})
+	fixtures := httptest.NewServer(mux)
+	t.Cleanup(fixtures.Close)
+
+	t.Run("neither_enabled_makes_no_outbound_request", func(t *testing.T) {
+		piHits.Store(0)
+		appleHits.Store(0)
+		addr := bootTrendingLiveServer(t, t.TempDir(), map[string]string{}, fixtures.URL)
+		got := queryTrendingOverHTTP(t, addr, "CA", "fr")
+		if len(got) != 0 || piHits.Load() != 0 || appleHits.Load() != 0 {
+			t.Fatalf("got=%+v piHits=%d appleHits=%d, want empty and 0 requests", got, piHits.Load(), appleHits.Load())
+		}
+	})
+
+	t.Run("podcast_index_key_only", func(t *testing.T) {
+		piHits.Store(0)
+		appleHits.Store(0)
+		dataDir := t.TempDir()
+		secretsDir := filepath.Join(dataDir, "secrets")
+		if err := os.MkdirAll(secretsDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(secretsDir, "podcast-index-key"), []byte("live-key\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(secretsDir, "podcast-index-secret"), []byte("live-secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		addr := bootTrendingLiveServer(t, dataDir, map[string]string{}, fixtures.URL)
+		got := queryTrendingOverHTTP(t, addr, "CA", "fr")
+		if len(got) != 1 || got[0].Title != "PI Live" || got[0].Source != graph.TrendingSourceIndex {
+			t.Fatalf("got=%+v, want 1 PI Live entry", got)
+		}
+		if piHits.Load() != 1 || appleHits.Load() != 0 {
+			t.Fatalf("hits pi=%d apple=%d, want 1/0", piHits.Load(), appleHits.Load())
+		}
+		if lastPILang.Load() != "fr" || lastPIKey.Load() != "live-key" || lastCookie.Load() != "" {
+			t.Fatalf("unexpected PI request metadata lang=%v key=%v cookie=%v", lastPILang.Load(), lastPIKey.Load(), lastCookie.Load())
+		}
+	})
+
+	t.Run("apple_chart_opt_in_only", func(t *testing.T) {
+		piHits.Store(0)
+		appleHits.Store(0)
+		addr := bootTrendingLiveServer(t, t.TempDir(), map[string]string{"BEAMFALL_PODCAST_APPLE_CHART": "true"}, fixtures.URL)
+		got := queryTrendingOverHTTP(t, addr, "CA", "fr")
+		if len(got) != 1 || got[0].Title != "Chart Live" || got[0].Source != graph.TrendingSourceChart || got[0].FeedURL != "https://feeds.example.com/chart-live.xml" {
+			t.Fatalf("got=%+v, want 1 Chart Live entry", got)
+		}
+		if piHits.Load() != 0 || appleHits.Load() != 2 {
+			t.Fatalf("hits pi=%d apple=%d, want 0/2", piHits.Load(), appleHits.Load())
+		}
+	})
+}
+
+func bootTrendingLiveServer(t *testing.T, dataDir string, extraEnv map[string]string, fixtureURL string) string {
+	t.Helper()
+	env := map[string]string{
+		"BEAMFALL_ADDR":                   "127.0.0.1:0",
+		"BEAMFALL_DATA_DIR":               dataDir,
+		"BEAMFALL_SERVER_NAME":            "TrendingLiveCheck",
+		"BEAMFALL_DISCOVERY_ENABLED":      "false",
+		"BEAMFALL_SEED_PROFILE":           "conformance",
+		"BEAMFALL_ALLOW_CONFORMANCE_SEED": "true",
+	}
+	for k, v := range extraEnv {
+		env[k] = v
+	}
+	cfg, err := config.Load(nil, func(key string) (string, bool) {
+		v, ok := env[key]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+
+	hooks := firstPartyHooks()
+	origNew := hooks.FeedSearcher.New
+	hooks.FeedSearcher = &app.FeedSearcherHook{
+		PluginID:          hooks.FeedSearcher.PluginID,
+		RequiredScraperID: hooks.FeedSearcher.RequiredScraperID,
+		New: func(_ *scrape.Engine, secrets app.SecretSource, budgetFile string, opts app.FeedSearcherOptions) graph.FeedSearcher {
+			searcher := origNew(scrape.New(scrape.WithInsecureLoopback()), secrets, budgetFile, opts).(*feedDirectorySearcher)
+			searcher.trending.indexURL = fixtureURL + "/pi"
+			searcher.trending.appleChartBase = fixtureURL + "/chart"
+			searcher.trending.appleLookupBase = fixtureURL
+			return searcher
+		},
+	}
+
+	beamfall, err := app.New(context.Background(), cfg, discardLogger(), firstPartyBundles(), hooks)
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+
+	runCtx, cancel := context.WithCancel(context.Background())
+	runErr := make(chan error, 1)
+	go func() { runErr <- beamfall.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-runErr:
+			if err != nil {
+				t.Errorf("Run returned error: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("Run did not stop within 10s")
+		}
+	})
+
+	addrCtx, addrCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer addrCancel()
+	addr := beamfall.Addr(addrCtx)
+	if addr == "" {
+		t.Fatal("server did not bind a listener within 5s")
+	}
+	return addr
+}
+
+func queryTrendingOverHTTP(t *testing.T, addr, region, language string) []graph.FeedTrendingResult {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"query":     `query Trending($region: String, $language: String) { trendingFeeds(region: $region, language: $language) { title feedURL artworkURL description source } }`,
+		"variables": map[string]any{"region": region, "language": language},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Data struct {
+			TrendingFeeds []graph.FeedTrendingResult `json:"trendingFeeds"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	serveActionGraphQLJSON(t, addr, string(payload), &resp)
+	if len(resp.Errors) != 0 {
+		t.Fatalf("trendingFeeds over HTTP returned errors: %#v", resp.Errors)
+	}
+	return resp.Data.TrendingFeeds
 }
