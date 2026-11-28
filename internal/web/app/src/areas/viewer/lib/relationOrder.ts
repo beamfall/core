@@ -35,7 +35,7 @@ export function creditRoles(value: string): string[] {
 }
 
 /** A plain decimal sequence ("4", "4.5"); anything else ("IV", "1e3", "4a") shows as stored. */
-const DECIMAL_SEQUENCE = /^\d+(?:\.(\d{1,20}))?$/;
+const DECIMAL_SEQUENCE = /^\d+(?:\.\d+)?$/;
 
 /**
  * A sequence for display: a decimal in the locale's digits and decimal
