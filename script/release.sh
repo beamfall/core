@@ -24,6 +24,16 @@ case "${CHANNEL}" in
     ;;
 esac
 
+# A development-labelled build turns on development-only behaviour such as
+# App Attest development receipts (devAttestationAllowed), so a release can
+# never carry that label.
+case "${VERSION}" in
+  development*)
+    echo "release version must not use the development label: ${VERSION}" >&2
+    exit 2
+    ;;
+esac
+
 # First-party native build catalog (ADR-0063 build provenance). A release
 # without it refuses every native client (the Mac Manager, Viewer and TV apps),
 # so a missing manifest is an error, checked before any build work (CORE-1395).
