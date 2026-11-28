@@ -391,9 +391,11 @@ func (p *buildProgress) transcodeReporter(itemDuration time.Duration) func(Trans
 		} else {
 			p.s.clearBuildTranscodeSpeed(p.id)
 		}
-		dur := itemDuration
+		// The probed duration of the file being transcoded wins; the catalog
+		// item duration is only a fallback before FFmpeg reports one.
+		dur := tp.Duration
 		if dur <= 0 {
-			dur = tp.Duration
+			dur = itemDuration
 		}
 		if dur <= 0 || tp.OutTime <= 0 {
 			return

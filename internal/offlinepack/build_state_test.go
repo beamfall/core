@@ -176,6 +176,45 @@ func TestBuildTranscodeStreamsProgressAndSpeed(t *testing.T) {
 	}
 }
 
+func TestBuildTranscodeProgressPrefersProbedDuration(t *testing.T) {
+	svc, authService, st, _ := newFixture(t)
+	setFixtureClass(t, st, "media-alpha", store.MediaClassVideo)
+	scope := scopeFor(t, authService, "session-default")
+	id, err := NewPackID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{
+		TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, second float64
+	svc.SetTranscoder(func(_ context.Context, _ string, dst string, _ string, _ []store.MediaFileStream, onProgress func(TranscodeProgress)) error {
+		// The catalog says 120s but the selected file probes at 240s: progress
+		// must keep moving past the catalog length instead of pinning at full.
+		read := func() float64 {
+			row, err := st.OfflinePackBuildByID(t.Context(), id, scope.ProfileID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return row.Progress
+		}
+		onProgress(TranscodeProgress{OutTime: 120 * time.Second, Duration: 240 * time.Second})
+		first = read()
+		onProgress(TranscodeProgress{OutTime: 180 * time.Second, Duration: 240 * time.Second})
+		second = read()
+		return os.WriteFile(dst, []byte("transcoded-bytes"), 0o600)
+	})
+	if _, err := svc.HandleBuildJob(t.Context(), payload); err != nil {
+		t.Fatalf("HandleBuildJob: %v", err)
+	}
+	if first <= 0 || second <= first || second >= 1 {
+		t.Fatalf("progress %v then %v, want rising and below 1 with the probed duration", first, second)
+	}
+}
+
 func TestBuildTranscodeSpeedClearsOnFailure(t *testing.T) {
 	svc, authService, st, _ := newFixture(t)
 	setFixtureClass(t, st, "media-alpha", store.MediaClassVideo)
