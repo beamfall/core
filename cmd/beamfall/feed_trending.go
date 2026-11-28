@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/scrape"
 )
 
 // Trending shows (CORE-3554). Two public directories, each off until the
@@ -159,10 +160,10 @@ func (st *trendingState) cached(ctx context.Context, key string, fetch func(cont
 	}
 }
 
-// run performs one shared fetch. A failure is cached as empty for a short
-// period so an outage is not retried per request; a fetch abandoned by every
-// caller, or refused by the local request budget (which refills within a
-// minute), is never cached.
+// run performs one shared fetch. A failure, an upstream 429 included, is
+// cached as empty for a short period so an outage is not retried per request;
+// a fetch abandoned by every caller, or refused by the local request budget
+// (which refills within a minute), is never cached.
 func (st *trendingState) run(ctx context.Context, key string, call *trendingCall, fetch func(context.Context) ([]graph.FeedTrendingResult, error)) {
 	defer call.cancel()
 	results, err := fetch(ctx)
@@ -173,7 +174,7 @@ func (st *trendingState) run(ctx context.Context, key string, call *trendingCall
 		switch {
 		case err == nil:
 			st.cache[key] = trendingEntry{results: results, expires: st.now().Add(trendingTTL)}
-		case ctx.Err() == nil && !errors.Is(err, graph.ErrFeedSearchThrottled):
+		case ctx.Err() == nil && !budgetRefused(err):
 			st.cache[key] = trendingEntry{expires: st.now().Add(trendingFailureTTL)}
 		}
 	}
@@ -181,6 +182,12 @@ func (st *trendingState) run(ctx context.Context, key string, call *trendingCall
 		call.results = results
 	}
 	close(call.done)
+}
+
+// budgetRefused reports a fetch the local request budget refused before any
+// request left, as opposed to a directory answering 429.
+func budgetRefused(err error) bool {
+	return errors.Is(err, graph.ErrFeedSearchThrottled) && !errors.Is(err, scrape.ErrDocumentThrottled)
 }
 
 func (st *trendingState) fetchIndex(ctx context.Context, docs trendingDocs, key, secret, language string) ([]graph.FeedTrendingResult, error) {

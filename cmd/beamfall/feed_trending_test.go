@@ -29,11 +29,12 @@ func (m mapSecrets) Secret(name string) (string, error) {
 }
 
 type trendingFixture struct {
-	hits       atomic.Int32
-	brokenHits atomic.Int32
-	lastReq    atomic.Pointer[http.Request]
-	base       string
-	searcher   *feedDirectorySearcher
+	hits          atomic.Int32
+	brokenHits    atomic.Int32
+	throttledHits atomic.Int32
+	lastReq       atomic.Pointer[http.Request]
+	base          string
+	searcher      *feedDirectorySearcher
 }
 
 // trendingSearcher builds a searcher on the loopback-permitting fetcher with
@@ -67,6 +68,10 @@ func newTrendingFixture(t *testing.T, secrets mapSecrets, appleChart bool) *tren
 	mux.HandleFunc("/broken/", func(w http.ResponseWriter, _ *http.Request) {
 		f.brokenHits.Add(1)
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+	mux.HandleFunc("/throttled/", func(w http.ResponseWriter, _ *http.Request) {
+		f.throttledHits.Add(1)
+		http.Error(w, "slow down", http.StatusTooManyRequests)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -197,8 +202,77 @@ func TestTrendingFeedsSpendsTheSearchRequestBudget(t *testing.T) {
 	later := time.Now().Add(2 * time.Minute)
 	f.searcher.now = func() time.Time { return later }
 	got, err = f.searcher.TrendingFeeds(context.Background(), "ca", "en")
-	if err != nil || len(got) == 0 || f.hits.Load() == 0 {
-		t.Fatalf("got %+v err %v hits %d after the budget refilled, want results", got, err, f.hits.Load())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index, chart := countTrendingSources(got); index != 1 || chart != 2 {
+		t.Fatalf("after the budget refilled: %d index and %d chart results, want 1 and 2", index, chart)
+	}
+}
+
+func countTrendingSources(results []graph.FeedTrendingResult) (index, chart int) {
+	for _, r := range results {
+		switch r.Source {
+		case graph.TrendingSourceIndex:
+			index++
+		case graph.TrendingSourceChart:
+			chart++
+		}
+	}
+	return index, chart
+}
+
+func TestTrendingFeedsLookupRefusedByBudgetIsNotCached(t *testing.T) {
+	f := newTrendingFixture(t, mapSecrets{}, true)
+	for range feedRequestsPerMin - 1 {
+		if err := f.searcher.admitRequest(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The last token pays for the chart; the lookup is refused.
+	if got, err := f.searcher.TrendingFeeds(context.Background(), "ca", "en"); err != nil || len(got) != 0 {
+		t.Fatalf("got %+v err %v, want empty when the lookup is refused", got, err)
+	}
+	later := time.Now().Add(2 * time.Minute)
+	f.searcher.now = func() time.Time { return later }
+	got, err := f.searcher.TrendingFeeds(context.Background(), "ca", "en")
+	if _, chart := countTrendingSources(got); err != nil || chart != 2 {
+		t.Fatalf("got %+v err %v after the budget refilled, want the two chart results", got, err)
+	}
+}
+
+func TestTrendingFeedsCachesAnUpstream429(t *testing.T) {
+	f := newTrendingFixture(t, mapSecrets{}, true)
+	f.searcher.trending.appleChartBase = f.base + "/throttled"
+	for range 2 {
+		if got, err := f.searcher.TrendingFeeds(context.Background(), "ca", "en"); err != nil || len(got) != 0 {
+			t.Fatalf("got %+v err %v, want empty while the directory throttles", got, err)
+		}
+	}
+	if n := f.throttledHits.Load(); n != 1 {
+		t.Fatalf("throttled directory requests = %d, want 1 within the failure TTL", n)
+	}
+}
+
+// waitForTrendingWaiters waits until the single in-flight trending fetch has
+// want callers.
+func waitForTrendingWaiters(t *testing.T, state *trendingState, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		state.mu.Lock()
+		n := 0
+		for _, call := range state.inFlight {
+			n += call.waiters
+		}
+		state.mu.Unlock()
+		if n == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("in-flight trending waiters = %d, want %d", n, want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -244,11 +318,24 @@ func TestTrendingFeedsSlowRegionDoesNotBlockAnother(t *testing.T) {
 	if got, err := searcher.TrendingFeeds(ctx, "us", "en"); err != nil || len(got) != 1 {
 		t.Fatalf("us chart while ca is in flight: got %+v err %v", got, err)
 	}
-	// A caller whose deadline expires returns without waiting on the fetch.
-	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancelShort()
-	if got, _ := searcher.TrendingFeeds(short, "ca", "en"); len(got) != 0 {
-		t.Fatalf("expired waiter got %+v, want empty", got)
+	// A second ca caller joins the in-flight fetch, and leaving returns at
+	// once without waiting on it.
+	joined, leave := context.WithCancel(context.Background())
+	defer leave()
+	second := make(chan []graph.FeedTrendingResult, 1)
+	go func() {
+		got, _ := searcher.TrendingFeeds(joined, "ca", "en")
+		second <- got
+	}()
+	waitForTrendingWaiters(t, state, 2)
+	leave()
+	select {
+	case got := <-second:
+		if len(got) != 0 {
+			t.Fatalf("departed waiter got %+v, want empty", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("departed waiter did not return")
 	}
 	close(release)
 	if got := <-slow; len(got) != 1 {

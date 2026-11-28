@@ -346,7 +346,9 @@ func (s *feedDirectorySearcher) FetchDocument(ctx context.Context, rawURL string
 func (s *feedDirectorySearcher) fetchDocument(ctx context.Context, rawURL string, headers map[string]string) ([]byte, *url.URL, error) {
 	data, page, err := s.engine.FetchDocumentLimited(ctx, rawURL, headers, feedDocumentMaxBytes, s.admitRequest)
 	if errors.Is(err, scrape.ErrDocumentThrottled) {
-		return nil, nil, graph.ErrFeedSearchThrottled
+		// Keep the upstream cause so callers can tell a directory's 429 from
+		// a local budget refusal.
+		return nil, nil, fmt.Errorf("%w: %w", graph.ErrFeedSearchThrottled, err)
 	}
 	return data, page, err
 }
