@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlErrorCode } from "@/lib/api";
@@ -30,6 +30,17 @@ type SearchState =
   | { kind: "results"; query: string; results: FeedSearchResult[] }
   | { kind: "address"; feedURL: string };
 
+/** The language and region subtags of a BCP 47 tag ("zh-Hant-TW" is zh and tw). */
+function localeSubtags(locale: string): { language?: string; region?: string } {
+  try {
+    const parsed = new Intl.Locale(locale);
+    return { language: parsed.language.toLowerCase(), region: parsed.region?.toLowerCase() };
+  } catch {
+    const [language, region] = locale.split("-");
+    return { language: language?.toLowerCase(), region: region?.toLowerCase() };
+  }
+}
+
 // Follow a feed (CORE-2957): search the plugins' feed directories or paste a
 // feed address, pick how entries download (Latest 3 by default), then Follow.
 // Everything is not offered here: it needs the catalogue size, which the
@@ -47,6 +58,9 @@ export function FeedFollowPanel({
   const [trending, setTrending] = useState<FeedTrendingResult[]>([]);
   const [input, setInput] = useState("");
   const [state, setState] = useState<SearchState>({ kind: "idle" });
+  // Bumped by each search and each clear, so a search answered after the
+  // field changed cannot replace what is showing now.
+  const searchSeq = useRef(0);
   const [policy, setPolicy] = useState<string>("latest");
   const [following, setFollowing] = useState<string | null>(null);
   const [followed, setFollowed] = useState<Set<string>>(() => new Set());
@@ -56,8 +70,8 @@ export function FeedFollowPanel({
   // Trending is best-effort: no source enabled, or a failure, shows nothing.
   useEffect(() => {
     let live = true;
-    const [language, region] = locale.split("-");
-    fetchTrendingFeeds(region?.toLowerCase(), language?.toLowerCase())
+    const { language, region } = localeSubtags(locale);
+    fetchTrendingFeeds(region, language)
       .then((results) => live && setTrending(results))
       .catch(() => live && setTrending([]));
     return () => {
@@ -68,8 +82,12 @@ export function FeedFollowPanel({
   async function submit(event: FormEvent) {
     event.preventDefault();
     const value = input.trim();
-    if (!value) return;
+    const seq = ++searchSeq.current;
     setFollowFailed(null);
+    if (!value) {
+      setState({ kind: "idle" });
+      return;
+    }
     const feedURL = asFeedURL(value);
     if (feedURL && !canDiscoverFeedURL(feedURL)) {
       setState({ kind: "address", feedURL });
@@ -78,12 +96,14 @@ export function FeedFollowPanel({
     setState({ kind: "searching" });
     try {
       const results = await searchFeeds(feedURL ?? value);
+      if (seq !== searchSeq.current) return;
       if (feedURL && results.length === 0) {
         setState({ kind: "address", feedURL });
         return;
       }
       setState({ kind: "results", query: value, results });
     } catch (err) {
+      if (seq !== searchSeq.current) return;
       if (feedURL && (graphqlErrorCode(err) !== "INVALID" || hasOpaqueQuery(feedURL))) {
         // Keep direct Follow available when discovery fails on quota (THROTTLED),
         // the 1 MiB discovery cap, an upstream error, or an opaque query that
@@ -182,7 +202,15 @@ export function FeedFollowPanel({
           className="max-w-xl flex-1"
           placeholder={t("feedsSearchLabel")}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setInput(next);
+            if (!next.trim()) {
+              // Clearing the field leaves any search and shows Trending again.
+              searchSeq.current++;
+              setState({ kind: "idle" });
+            }
+          }}
         />
         <Button type="submit" variant="outline" disabled={state.kind === "searching"}>
           {t("feedsSearchButton")}

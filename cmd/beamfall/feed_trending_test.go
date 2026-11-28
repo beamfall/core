@@ -29,9 +29,20 @@ func (m mapSecrets) Secret(name string) (string, error) {
 }
 
 type trendingFixture struct {
-	hits     atomic.Int32
-	lastReq  atomic.Pointer[http.Request]
-	searcher feedDirectorySearcher
+	hits       atomic.Int32
+	brokenHits atomic.Int32
+	lastReq    atomic.Pointer[http.Request]
+	base       string
+	searcher   *feedDirectorySearcher
+}
+
+// trendingSearcher builds a searcher on the loopback-permitting fetcher with
+// its own request-budget file, as the compiled hook does.
+func trendingSearcher(t *testing.T, secrets app.SecretSource, state *trendingState) *feedDirectorySearcher {
+	t.Helper()
+	searcher := newFeedDirectorySearcher(scrape.New(scrape.WithInsecureLoopback()), secrets, "", "", filepath.Join(t.TempDir(), "feed-budget.json"), time.Now)
+	searcher.trending = state
+	return searcher
 }
 
 func newTrendingFixture(t *testing.T, secrets mapSecrets, appleChart bool) *trendingFixture {
@@ -53,13 +64,18 @@ func newTrendingFixture(t *testing.T, secrets mapSecrets, appleChart bool) *tren
 		f.lastReq.Store(r)
 		_, _ = w.Write([]byte(`{"results":[{"collectionId":22,"collectionName":"B","feedUrl":"https://feeds.example.com/b.xml","artworkUrl600":"https://img.example.com/b.jpg"},{"collectionId":11,"collectionName":"A","feedUrl":"https://feeds.example.com/a.xml"}]}`))
 	})
+	mux.HandleFunc("/broken/", func(w http.ResponseWriter, _ *http.Request) {
+		f.brokenHits.Add(1)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	f.base = srv.URL
 	state := newTrendingState(appleChart)
 	state.indexURL = srv.URL + "/pi"
 	state.appleChartBase = srv.URL + "/chart"
 	state.appleLookupBase = srv.URL
-	f.searcher = feedDirectorySearcher{engine: scrape.New(scrape.WithInsecureLoopback()), secrets: secrets, trending: state}
+	f.searcher = trendingSearcher(t, secrets, state)
 	return f
 }
 
@@ -108,20 +124,120 @@ func TestTrendingFeedsCachesAndDegradesPerSource(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	f.searcher.trending.now = func() time.Time { return now }
 	// Break the chart so only Podcast Index results arrive.
-	f.searcher.trending.appleChartBase = "http://127.0.0.1:1/none"
+	f.searcher.trending.appleChartBase = f.base + "/broken"
 	got, _ := f.searcher.TrendingFeeds(context.Background(), "ca", "en")
 	if len(got) != 1 || got[0].Source != graph.TrendingSourceIndex {
 		t.Fatalf("got %+v, want PI only when chart fails", got)
 	}
+	if n := f.brokenHits.Load(); n != 1 {
+		t.Fatalf("failing chart attempts = %d, want 1", n)
+	}
 	before := f.hits.Load()
 	_, _ = f.searcher.TrendingFeeds(context.Background(), "ca", "en")
-	if f.hits.Load() != before {
-		t.Fatal("second call within TTL hit upstream")
+	if f.hits.Load() != before || f.brokenHits.Load() != 1 {
+		t.Fatalf("second call within TTL hit upstream (hits %d, chart attempts %d)", f.hits.Load()-before, f.brokenHits.Load())
+	}
+	now = now.Add(trendingFailureTTL + time.Second)
+	_, _ = f.searcher.TrendingFeeds(context.Background(), "ca", "en")
+	if f.brokenHits.Load() != 2 || f.hits.Load() != before {
+		t.Fatalf("after the failure TTL: chart attempts %d (want 2), index hits %d (want 0)", f.brokenHits.Load(), f.hits.Load()-before)
 	}
 	now = now.Add(2 * time.Hour)
 	_, _ = f.searcher.TrendingFeeds(context.Background(), "ca", "en")
 	if f.hits.Load() == before {
 		t.Fatal("expired entry was not refetched")
+	}
+}
+
+func TestTrendingFeedsNilSecretsServesOptedInChart(t *testing.T) {
+	f := newTrendingFixture(t, nil, true)
+	f.searcher.secrets = nil
+	got, err := f.searcher.TrendingFeeds(context.Background(), "ca", "en")
+	if err != nil || len(got) != 2 || got[0].Source != graph.TrendingSourceChart {
+		t.Fatalf("got %+v err %v, want the chart without index credentials", got, err)
+	}
+}
+
+func TestTrendingFeedsDropsRefusedFeedAddresses(t *testing.T) {
+	var hits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/pi", func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`{"feeds":[{"title":"Creds","url":"https://user:pw@feeds.example.com/c.xml"},{"title":"Token","url":"https://feeds.example.com/t.xml?token=abc"},{"title":"Fine","url":"https://feeds.example.com/ok.xml"}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	state := newTrendingState(false)
+	state.indexURL = srv.URL + "/pi"
+	searcher := trendingSearcher(t, mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"}, state)
+	for range 2 { // the second read comes from the cache, which holds only the checked entries
+		got, err := searcher.TrendingFeeds(context.Background(), "ca", "en")
+		if err != nil || len(got) != 1 || got[0].Title != "Fine" {
+			t.Fatalf("got %+v err %v, want only the followable address", got, err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("index hits = %d, want 1", hits.Load())
+	}
+}
+
+func TestTrendingFeedsSpendsTheSearchRequestBudget(t *testing.T) {
+	f := newTrendingFixture(t, mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"}, true)
+	for i := range feedRequestsPerMin {
+		if err := f.searcher.admitRequest(); err != nil {
+			t.Fatalf("admitRequest %d: %v", i, err)
+		}
+	}
+	got, err := f.searcher.TrendingFeeds(context.Background(), "ca", "en")
+	if err != nil || len(got) != 0 || f.hits.Load() != 0 {
+		t.Fatalf("got %+v err %v hits %d, want empty and no request once the budget is spent", got, err, f.hits.Load())
+	}
+}
+
+func TestTrendingFeedsSlowRegionDoesNotBlockAnother(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/chart/api/v2/{region}/podcasts/top/25/podcasts.json", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("region") == "ca" {
+			close(entered)
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		_, _ = w.Write([]byte(`{"feed":{"results":[{"id":"11","name":"A"}]}}`))
+	})
+	mux.HandleFunc("/lookup", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"collectionId":11,"collectionName":"A","feedUrl":"https://feeds.example.com/a.xml"}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	state := newTrendingState(true)
+	state.appleChartBase = srv.URL + "/chart"
+	state.appleLookupBase = srv.URL
+	searcher := trendingSearcher(t, mapSecrets{}, state)
+
+	slow := make(chan []graph.FeedTrendingResult, 1)
+	go func() {
+		got, _ := searcher.TrendingFeeds(context.Background(), "ca", "en")
+		slow <- got
+	}()
+	<-entered
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if got, err := searcher.TrendingFeeds(ctx, "us", "en"); err != nil || len(got) != 1 {
+		t.Fatalf("us chart while ca is in flight: got %+v err %v", got, err)
+	}
+	// A caller whose deadline expires returns without waiting on the fetch.
+	short, cancelShort := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelShort()
+	if got, _ := searcher.TrendingFeeds(short, "ca", "en"); len(got) != 0 {
+		t.Fatalf("expired waiter got %+v, want empty", got)
+	}
+	close(release)
+	if got := <-slow; len(got) != 1 {
+		t.Fatalf("slow ca chart got %+v, want 1 result", got)
 	}
 }
 
@@ -153,11 +269,7 @@ func TestTrendingFeedsCanceledContextDoesNotPoisonCache(t *testing.T) {
 	state.indexURL = srv.URL + "/pi"
 	state.appleChartBase = srv.URL + "/chart"
 	state.appleLookupBase = srv.URL
-	searcher := feedDirectorySearcher{
-		engine:   scrape.New(scrape.WithInsecureLoopback()),
-		secrets:  mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"},
-		trending: state,
-	}
+	searcher := trendingSearcher(t, mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"}, state)
 
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(25*time.Millisecond, cancel)

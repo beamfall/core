@@ -1,10 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import {
+  type FeedSearchResult,
   type FeedSubscription,
   fetchTrendingFeeds,
   followFeed,
@@ -201,6 +202,47 @@ describe("FeedFollowPanel", () => {
     expect(fetchTrendingFeeds).toHaveBeenCalledWith("ca", "fr");
     expect(screen.getByText("Index du répertoire")).toBeInTheDocument();
     expect(screen.getByText("Classement du répertoire")).toBeInTheDocument();
+  });
+
+  it("asks Trending for the region of a script-tagged locale", async () => {
+    wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />, "/", {
+      locale: "en",
+      displayLocale: "zh-Hant-TW",
+    });
+    await screen.findByRole("search");
+    await waitFor(() => expect(fetchTrendingFeeds).toHaveBeenCalledWith("tw", "zh"));
+  });
+
+  it("shows Trending again when the search field is cleared", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchTrendingFeeds).mockResolvedValue([
+      {
+        title: "Big Show",
+        feedURL: "https://feeds.example.org/big.xml",
+        source: "directory-index",
+      },
+    ]);
+    let answer: (results: FeedSearchResult[]) => void = () => {};
+    vi.mocked(searchFeeds).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />);
+    expect(await screen.findByRole("heading", { name: "Trending" })).toBeInTheDocument();
+
+    await user.type(screen.getByRole("searchbox"), "morning");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(screen.queryByRole("heading", { name: "Trending" })).not.toBeInTheDocument();
+
+    // Clearing while the search is pending returns to Trending, and the late
+    // answer does not replace it.
+    await user.clear(screen.getByRole("searchbox"));
+    expect(await screen.findByRole("heading", { name: "Trending" })).toBeInTheDocument();
+    answer([{ title: "Morning Notes", feedURL: "https://feeds.example.org/morning.xml" }]);
+    await waitFor(() => expect(screen.queryByText("Morning Notes")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Trending" })).toBeInTheDocument();
   });
 
   it("shows no Trending section when none is enabled", async () => {
