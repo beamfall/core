@@ -192,15 +192,26 @@ func TestTrendingFeedsSpendsTheSearchRequestBudget(t *testing.T) {
 	if err != nil || len(got) != 0 || f.hits.Load() != 0 {
 		t.Fatalf("got %+v err %v hits %d, want empty and no request once the budget is spent", got, err, f.hits.Load())
 	}
+	// The refusal is not cached: once the budget refills, well inside the
+	// failure TTL, Trending answers again.
+	later := time.Now().Add(2 * time.Minute)
+	f.searcher.now = func() time.Time { return later }
+	got, err = f.searcher.TrendingFeeds(context.Background(), "ca", "en")
+	if err != nil || len(got) == 0 || f.hits.Load() == 0 {
+		t.Fatalf("got %+v err %v hits %d after the budget refilled, want results", got, err, f.hits.Load())
+	}
 }
 
 func TestTrendingFeedsSlowRegionDoesNotBlockAnother(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	var caHits atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/chart/api/v2/{region}/podcasts/top/25/podcasts.json", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("region") == "ca" {
-			close(entered)
+			if caHits.Add(1) == 1 {
+				close(entered)
+			}
 			select {
 			case <-release:
 			case <-r.Context().Done():
@@ -223,7 +234,11 @@ func TestTrendingFeedsSlowRegionDoesNotBlockAnother(t *testing.T) {
 		got, _ := searcher.TrendingFeeds(context.Background(), "ca", "en")
 		slow <- got
 	}()
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ca chart request never arrived")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if got, err := searcher.TrendingFeeds(ctx, "us", "en"); err != nil || len(got) != 1 {
@@ -238,6 +253,9 @@ func TestTrendingFeedsSlowRegionDoesNotBlockAnother(t *testing.T) {
 	close(release)
 	if got := <-slow; len(got) != 1 {
 		t.Fatalf("slow ca chart got %+v, want 1 result", got)
+	}
+	if n := caHits.Load(); n != 1 {
+		t.Fatalf("ca chart requests = %d, want 1 shared by both waiters", n)
 	}
 }
 

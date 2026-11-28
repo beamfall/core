@@ -5,6 +5,7 @@ import (
 	"crypto/sha1" //nolint:gosec // the directory API mandates a SHA-1 request signature; not used for secrecy
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -160,7 +161,8 @@ func (st *trendingState) cached(ctx context.Context, key string, fetch func(cont
 
 // run performs one shared fetch. A failure is cached as empty for a short
 // period so an outage is not retried per request; a fetch abandoned by every
-// caller is never cached.
+// caller, or refused by the local request budget (which refills within a
+// minute), is never cached.
 func (st *trendingState) run(ctx context.Context, key string, call *trendingCall, fetch func(context.Context) ([]graph.FeedTrendingResult, error)) {
 	defer call.cancel()
 	results, err := fetch(ctx)
@@ -171,7 +173,7 @@ func (st *trendingState) run(ctx context.Context, key string, call *trendingCall
 		switch {
 		case err == nil:
 			st.cache[key] = trendingEntry{results: results, expires: st.now().Add(trendingTTL)}
-		case ctx.Err() == nil:
+		case ctx.Err() == nil && !errors.Is(err, graph.ErrFeedSearchThrottled):
 			st.cache[key] = trendingEntry{expires: st.now().Add(trendingFailureTTL)}
 		}
 	}
