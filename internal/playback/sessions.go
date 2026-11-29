@@ -676,6 +676,7 @@ type sessionTeardown struct {
 	preparingLive    *encderiv.LiveRun
 	live             *encderiv.LiveSession
 	cleanupOnRelease bool
+	cutoff           sync.Once
 	cutoffDone       chan struct{}
 	probeReaps       []<-chan struct{}
 	spawnDone        <-chan struct{}
@@ -700,22 +701,24 @@ func (s *Sessions) joinTeardowns(teardowns []*sessionTeardown) {
 
 func (s *Sessions) signalTeardowns(teardowns []*sessionTeardown) {
 	for _, t := range teardowns {
-		if t.session.cancelCutoff != nil {
-			t.session.cancelCutoff()
-		}
-		if t.liveRun != nil {
-			t.liveRun.Abort()
-		}
-		if t.preparingLive != nil {
-			t.preparingLive.Abort()
-		}
-		if t.preparing != nil {
-			t.preparing.cancel()
-		}
-		if t.stopChild && s.stopEncoder == nil {
-			t.run.proc.RequestStop()
-		}
-		close(t.cutoffDone)
+		t.cutoff.Do(func() {
+			if t.session.cancelCutoff != nil {
+				t.session.cancelCutoff()
+			}
+			if t.liveRun != nil {
+				t.liveRun.Abort()
+			}
+			if t.preparingLive != nil {
+				t.preparingLive.Abort()
+			}
+			if t.preparing != nil {
+				t.preparing.cancel()
+			}
+			if t.stopChild && s.stopEncoder == nil {
+				t.run.proc.RequestStop()
+			}
+			close(t.cutoffDone)
+		})
 	}
 }
 
@@ -1003,6 +1006,7 @@ func (s *Sessions) RevokeDeviceTranscodes(deviceID store.DeviceID, sessionIDs []
 	stopped, signal, wait := s.detachBy(
 		func(a *scratchAllocation) bool { return matches(a.device, a.key.SessionID) },
 		func(h *hlsSession) bool { return matches(h.device, h.key.SessionID) },
+		true,
 	)
 	signal()
 	return stopped, wait
@@ -1040,6 +1044,7 @@ func (s *Sessions) detach(matches func(SessionKey) bool) (int, func()) {
 	stopped, signal, wait := s.detachBy(
 		func(a *scratchAllocation) bool { return matches(a.key) },
 		func(h *hlsSession) bool { return matches(h.key) },
+		false,
 	)
 	return stopped, func() {
 		signal()
@@ -1047,7 +1052,7 @@ func (s *Sessions) detach(matches func(SessionKey) bool) (int, func()) {
 	}
 }
 
-func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSession func(*hlsSession) bool) (int, func(), func()) {
+func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSession func(*hlsSession) bool, revokeDevice bool) (int, func(), func()) {
 	s.mu.Lock()
 	revoked := 0
 	for allocation := range s.allocations {
@@ -1056,27 +1061,31 @@ func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSessi
 		}
 	}
 	var joins []<-chan struct{}
+	var pendingRevocations []*sessionTeardown
 	for h, t := range s.revocations {
-		if matchSession(h) {
-			joins = append(joins, t.cutoffDone)
-			joins = append(joins, t.probeReaps...)
-			if t.run != nil {
-				joins = append(joins, t.run.reaped)
-			}
-			if t.lateChildReap != nil {
-				joins = append(joins, t.lateChildReap)
-			}
+		if !matchSession(h) {
+			continue
+		}
+		if revokeDevice {
+			pendingRevocations = append(pendingRevocations, t)
+		}
+		joins = append(joins, t.cutoffDone)
+		joins = append(joins, t.probeReaps...)
+		if t.run != nil {
+			joins = append(joins, t.run.reaped)
+		}
+		if t.lateChildReap != nil {
+			joins = append(joins, t.lateChildReap)
 		}
 	}
 	var teardowns []*sessionTeardown
-	for key, session := range s.sessions {
+	for _, session := range s.sessions {
 		if matchSession(session) && session.state < sessionRevoking {
 			if session.admitted || session.state == sessionRunning {
 				revoked++
 			}
 			s.detachFromSharedGroupLocked(session)
 			teardowns = append(teardowns, s.transitionLocked(session, detachSession{cleanupOnRelease: true}).teardown)
-			_ = key
 		}
 	}
 	for session := range s.continuations {
@@ -1089,7 +1098,19 @@ func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSessi
 		}
 	}
 	s.mu.Unlock()
-	return revoked, func() { s.signalTeardowns(teardowns) }, func() {
+	cutoffs := teardowns
+	if revokeDevice {
+		// Device revocation cuts off matches whose cleanup another caller
+		// already owns. A permitted start can still hand off a late child,
+		// so join the handoff too: it stops and reaps that child before done.
+		cutoffs = append(pendingRevocations, teardowns...)
+		for _, t := range cutoffs {
+			if t.spawnDone != nil {
+				joins = append(joins, t.spawnDone)
+			}
+		}
+	}
+	return revoked, func() { s.signalTeardowns(cutoffs) }, func() {
 		s.joinTeardowns(teardowns)
 		for _, done := range joins {
 			<-done

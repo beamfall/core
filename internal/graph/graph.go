@@ -536,6 +536,8 @@ type Handler struct {
 	// mutationAuditAppend is a test seam for mutation audit records.
 	// Nil uses store.AppendActivity in production.
 	mutationAuditAppend func(context.Context, store.ActivityEntry) error
+	// deviceTranscodeSessionIDs lets tests inject a lookup failure after revoke.
+	deviceTranscodeSessionIDs func(context.Context, store.DeviceID) ([]store.SessionID, error)
 	// audit records every admin-scoped GraphQL operation, including reads and
 	// authorization refusals. It never records arguments, values, or error text.
 	audit observability.AuditRecorder
@@ -889,11 +891,12 @@ type QueryEmbedder interface {
 // NewHandler creates a GraphQL handler. plugins may be nil (no overrides).
 func NewHandler(manifests *manifest.Service, authService *auth.Service, st *store.Store, plugins *plugin.Registry, options ...Options) *Handler {
 	h := &Handler{
-		manifest: manifests,
-		auth:     authService,
-		store:    st,
-		plugins:  plugins,
-		audit:    observability.NewAuditLogger(nil),
+		manifest:                  manifests,
+		auth:                      authService,
+		store:                     st,
+		plugins:                   plugins,
+		audit:                     observability.NewAuditLogger(nil),
+		deviceTranscodeSessionIDs: st.DeviceTranscodeSessionIDs,
 	}
 	h.engagementContainers = make(map[store.EngagementContainerKey]store.EngagementContainerRelations)
 	for _, id := range plugins.IDs() {

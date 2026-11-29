@@ -130,8 +130,8 @@ func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
 	}
 
 	// Three eligible devices are interleaved with the current and already-revoked
-	// devices. device-empty has no active session; session-default produces two
-	// ActiveSession rows and must still be terminated once.
+	// devices. device-empty has no active playback; session-default has two
+	// grant rows and must still be terminated once.
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-hls", "media-alpha", false)
 	recordActive(t, st, "session-lounge", "profile-default", "device-lounge", "media-hls", "media-alpha", false)
 	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", "media-archive", false)
@@ -152,10 +152,11 @@ func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
 	if got.RevokedCount != 3 {
 		t.Errorf("revokedCount = %d, want 3", got.RevokedCount)
 	}
-	if got.TranscodesAborted != 3 {
-		t.Errorf("transcodesAborted = %d, want 3", got.TranscodesAborted)
+	if got.TranscodesAborted != 4 {
+		t.Errorf("transcodesAborted = %d, want 4", got.TranscodesAborted)
 	}
-	wantCalls := []store.SessionID{"session-lounge", "session-default", "session-managed"}
+	// The already-revoked device still gets playback cleanup.
+	wantCalls := []store.SessionID{"session-lounge", "session-revoked", "session-default", "session-managed"}
 	if !slices.Equal(term.aborted, wantCalls) {
 		t.Fatalf("aborted sessions = %v, want %v", term.aborted, wantCalls)
 	}

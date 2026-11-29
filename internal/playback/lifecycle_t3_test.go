@@ -186,6 +186,88 @@ func (w latchedEncoderOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestRevokeDeviceTranscodesSignalsPendingPlaybackDetach(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{holdChild: true}, t.TempDir(), nil)
+	key := SessionKey{SessionID: "pending-detach", MediaID: "media-alpha"}
+	if _, err := filePath720(s, key, "720p/seg00000.m4s"); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	child := s.sessions[key].proc
+	s.mu.Unlock()
+	count, finishDetach := s.DetachPlayback(key.SessionID, key.MediaID)
+	defer finishDetach()
+	if count != 1 || child == nil || child.StopRequested() {
+		t.Fatal("expected one detached playback with its stop still pending")
+	}
+
+	count, wait := s.RevokeDeviceTranscodes("device-revoked", []store.SessionID{key.SessionID})
+	if count != 0 || !child.StopRequested() {
+		t.Fatalf("revoke count = %d, stop requested = %t before either caller waits", count, child.StopRequested())
+	}
+	wait()
+	// The deferred detach still owns cleanup and may safely signal again.
+}
+
+func TestRevokeDeviceTranscodesWaitsForHandoffAndLateChild(t *testing.T) {
+	childStarted, handoff := scratchLatch(t)
+	outputEntered, reap := scratchLatch(t)
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "printf x; exec sleep 60")
+	cmd.Stdout = latchedEncoderOutput{entered: outputEntered, release: reap.ch}
+	f := &blockedStartTranscoder{entered: childStarted, returnChild: handoff.ch, command: cmd}
+	s := newTestSessions(t, f, t.TempDir(), nil)
+	defer handoff.open()
+	defer reap.open()
+	key := SessionKey{SessionID: "bulk-revoke-handoff", MediaID: "media-alpha"}
+	started := make(chan error, 1)
+	go func() {
+		_, err := filePath720(s, key, "720p/seg00000.m4s")
+		started <- err
+	}()
+	waitScratchSignal(t, childStarted)
+	waitScratchSignal(t, outputEntered)
+	count, wait := s.RevokeDeviceTranscodes("device-revoked", []store.SessionID{key.SessionID})
+	if count != 1 {
+		t.Fatalf("revoked %d instances, want 1", count)
+	}
+	waiting := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		close(waiting)
+		wait()
+		close(done)
+	}()
+	waitScratchSignal(t, waiting)
+	select {
+	case <-done:
+		t.Fatal("revocation finished while handoff was blocked")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	handoff.open()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for !f.child.StopRequested() {
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("late child was never handed off and stopped")
+		}
+	}
+	select {
+	case <-done:
+		t.Fatal("revocation finished while child exit was blocked")
+	case <-time.After(50 * time.Millisecond):
+	}
+	reap.open()
+	waitScratchSignal(t, done)
+	if err := waitScratchResult(t, started); !errors.Is(err, ErrSessionEvicted) {
+		t.Fatalf("late starter = %v, want eviction", err)
+	}
+}
+
 func TestT3SecondTerminationJoinsLateChildReap(t *testing.T) {
 	childStarted, handoff := scratchLatch(t)
 	outputEntered, reap := scratchLatch(t)

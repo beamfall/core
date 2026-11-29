@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/mediahttp"
+	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/sessiontest"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -129,6 +131,88 @@ func TestRevokeDeviceAbortsTranscodeAfterSessionRenewal(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("revokeDevice did not finish after encoder exited")
+	}
+}
+
+func TestRevokeAllDevicesRetriesSessionOnlyTranscodeAfterLookupFailure(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	admin, err := h.auth.Scope(ctx, "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const deviceID store.DeviceID = "device-tv"
+	key := playback.SessionKey{SessionID: "session-default", MediaID: "media-alpha"}
+	ids, err := st.DeviceTranscodeSessionIDs(ctx, deviceID)
+	if err != nil || !slices.Contains(ids, key.SessionID) {
+		t.Fatalf("session lookup fixture = %v, %v", ids, err)
+	}
+	src := filepath.Join(t.TempDir(), "source.mp4")
+	if err := os.WriteFile(src, []byte("source"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exit := make(chan struct{})
+	encoder := &profileSwitchEncoder{entered: make(chan struct{}), release: exit}
+	sessions := sessiontest.New(t, encoder, t.TempDir(), nil)
+	release := sync.OnceFunc(func() { close(exit) })
+	defer release()
+	h.SetTranscodeTerminator(sessions)
+	// Start playback without a device binding so only the resolved session ID
+	// can identify this encoder.
+	artifact, err := sessions.LiveArtifactShaped(ctx, key, src, 120, 1280, 720, false, false,
+		playback.LadderCapsFromGrant(streamtoken.Grant{}), playback.VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
+		playback.StreamShape{}, playback.PriorityNormal, "720p/init.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact.Release()
+	select {
+	case <-encoder.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("encoder did not reach its exit latch")
+	}
+	release()
+
+	var lookupCtx context.Context
+	var attempts, audits int
+	h.deviceTranscodeSessionIDs = func(ctx context.Context, id store.DeviceID) ([]store.SessionID, error) {
+		if id == deviceID {
+			attempts++
+			if attempts == 1 {
+				lookupCtx = ctx
+				failed, cancel := context.WithCancel(ctx)
+				cancel()
+				return st.DeviceTranscodeSessionIDs(failed, id)
+			}
+		}
+		return st.DeviceTranscodeSessionIDs(ctx, id)
+	}
+	h.mutationAuditAppend = func(ctx context.Context, entry store.ActivityEntry) error {
+		if entry.Action == store.ActivityDeviceRevoke && entry.TargetID == string(deviceID) {
+			audits++
+			_, hasDeadline := ctx.Deadline()
+			if lookupCtx == nil || lookupCtx.Err() != context.Canceled || ctx.Err() != nil || !hasDeadline {
+				t.Error("revoke audit did not get a fresh context after lookup")
+			}
+		}
+		return st.AppendActivity(ctx, entry)
+	}
+	if _, err := h.revokeAllDevices(ctx, admin); !errors.Is(err, context.Canceled) {
+		t.Fatalf("first revoke error = %v, want canceled lookup", err)
+	}
+	device, err := st.Device(ctx, deviceID)
+	if err != nil || !device.Revoked || encoder.child.StopRequested() || audits != 1 {
+		t.Fatalf("after lookup failure: revoked = %t, error = %v, stop requested = %t, audits = %d",
+			device.Revoked, err, encoder.child.StopRequested(), audits)
+	}
+
+	result, err := h.revokeAllDevices(ctx, admin)
+	if want := (RevokeAllDevicesResult{TranscodesAborted: 1}); err != nil || result != want || attempts != 2 || audits != 1 {
+		t.Fatalf("retry = %+v, %v, attempts = %d, audits = %d, want %+v, 2 attempts and 1 audit", result, err, attempts, audits, want)
+	}
+	if !encoder.child.StopRequested() {
+		t.Fatal("retry left the session-only encoder running")
 	}
 }
 
