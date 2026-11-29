@@ -12,6 +12,6 @@
 
 ## 3. Verify and close
 
-- [ ] 3.1 Run `go test ./cmd/featurecheck`, gofmt, golangci-lint and `openspec validate --all --strict`
-- [ ] 3.2 Run the gate manifest test (the gate step command is unchanged), then `make gate` at landing
+- [x] 3.1 Run `go test ./cmd/featurecheck`, gofmt, golangci-lint and `openspec validate --all --strict`
+- [x] 3.2 Run the gate manifest test (the gate step command is unchanged); `make gate` runs at landing
 - [ ] 3.3 `openspec archive core-3592-release-feature-gate` after landing, then complete the ticket
