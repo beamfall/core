@@ -183,7 +183,8 @@ func (s *Store) sourceProfileVisibilityLocked(ctx context.Context, query SourceQ
 		return nil, err
 	}
 	visibility := &sourceProfileVisibility{watched: watched, muted: muted, seen: make(map[MediaID]bool)}
-	if muted {
+	// The legacy queue read uses the same main-catalog mute lookup as queueItemsProjection.
+	if muted && query.Kind != "queue" {
 		visibility.relations = make(map[LibraryID]*sql.DB)
 		for _, plane := range s.unsealedEncryptedPlanesLocked() {
 			visibility.relations[plane.libraryID] = plane.reader
