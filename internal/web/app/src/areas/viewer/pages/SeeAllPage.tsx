@@ -1,5 +1,5 @@
 import { ChevronLeft, LayoutGrid } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -14,6 +14,7 @@ import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { clearViewerCache } from "@/lib/viewerCache";
 import { useEngagementEpoch } from "../actions";
+import { GridControls } from "../components/GridControls";
 import { invalidateHomeRecentCache, reconcileHomeRecentCache } from "../components/HomeRecent";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
@@ -91,7 +92,7 @@ export function SeeAllPage() {
         }
       : null;
   }, [manifest, state]);
-  const { choices } = useGridChoices(identity, ctx?.layoutID, ctx?.section);
+  const { choices, setChoices } = useGridChoices(identity, ctx?.layoutID, ctx?.section);
   const pageContext = useMemo<PageContext | null>(
     () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
     [ctx, choices],
@@ -109,6 +110,11 @@ export function SeeAllPage() {
       ])}
       ctx={pageContext}
       identity={identity}
+      controls={
+        ctx?.layoutID && (
+          <GridControls section={ctx.section} choices={choices} onChange={setChoices} />
+        )
+      }
     />
   );
 }
@@ -150,7 +156,15 @@ async function fetchPage(
   return { items, libraryTitle };
 }
 
-function SeeAllResults({ ctx, identity }: { ctx: PageContext | null; identity: string | null }) {
+function SeeAllResults({
+  ctx,
+  identity,
+  controls,
+}: {
+  ctx: PageContext | null;
+  identity: string | null;
+  controls: ReactNode;
+}) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
@@ -336,6 +350,7 @@ function SeeAllResults({ ctx, identity }: { ctx: PageContext | null; identity: s
           </Button>
           {title && <IconHeading icon={LayoutGrid} title={displayString(title, displayLocale)} />}
         </div>
+        {controls}
         {firstPageLoading && (
           <div aria-busy="true" className="bf-grid">
             <span className="sr-only">{t("loading")}</span>

@@ -25,6 +25,7 @@ const configurableGrid: Section = {
   progressFilterOptions: ["any", "not-started", "in-progress", "finished"],
   defaultProgressFilter: "in-progress",
   sortKeyOptions: [
+    { sortKey: "title" },
     { sortKey: "person-relation", sortCreditRole: "author" },
     { sortKey: "person-relation", sortCreditRole: "narrator" },
     { sortKey: "ordered-container-position" },
@@ -106,14 +107,19 @@ it("renders an optionless grid without controls and uses the legacy Source read"
   expect(requests[0].variables).not.toHaveProperty("sectionID");
 });
 
-it("shows the localized manifest defaults in one row and lets Core apply them", async () => {
+it("shows the localized audiobook defaults in one row and lets Core apply them", async () => {
   const requests = recordRequests(() => rows.slice(0, 1));
-  renderLayout({ id: "defaults", sections: [configurableGrid] }, "fr");
+  const allBooks = {
+    ...configurableGrid,
+    defaultProgressFilter: "any",
+    defaultSortKey: { sortKey: "title" },
+  };
+  renderLayout({ id: "defaults", sections: [allBooks] }, "fr");
   const list = await screen.findByRole("list", { name: "All Books" });
   const progress = screen.getByRole("combobox", { name: "Progression" });
   const sort = screen.getByRole("combobox", { name: "Trier par" });
-  expect(progress).toHaveTextContent("En cours");
-  expect(sort).toHaveTextContent("Narrateur");
+  expect(progress).toHaveTextContent("Tout");
+  expect(sort).toHaveTextContent("Titre");
   expect(list.previousElementSibling).toContainElement(progress);
   expect(list.previousElementSibling).toContainElement(sort);
   expect(screen.getAllByRole("combobox")).toHaveLength(2);
@@ -202,6 +208,40 @@ it("uses the same addressed choice on every See All page and refreshes all loade
       sortKey: "recently-played",
     });
   }
+});
+
+it("replaces both loaded See All pages with page one when a choice changes", async () => {
+  const requests = recordRequests(({ offset, limit, sortKey }) =>
+    sortKey === "person-relation"
+      ? [{ id: "new-order", kind: "media", title: "First by author" }]
+      : rows.slice(offset, offset + limit),
+  );
+  const user = userEvent.setup();
+  const layout = { id: "seeall-choice", sections: [configurableGrid] };
+  renderLayout(layout);
+  await user.click(await screen.findByRole("button", { name: "See all" }));
+  await user.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(() => {
+    expect(screen.getByRole("link", { name: "Book 0" }).closest("li")).toHaveAttribute(
+      "aria-setsize",
+      "120",
+    );
+  });
+
+  await user.click(screen.getByRole("combobox", { name: "Sort by" }));
+  await user.click(await screen.findByRole("option", { name: "Author" }));
+  await screen.findByRole("link", { name: "First by author" });
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  const pages = requests.filter(({ variables }) => variables.limit === 60);
+  expect(pages.map(({ variables }) => variables.offset)).toEqual([0, 60, 0]);
+  expect(pages[2].variables).toMatchObject({
+    libraryID,
+    layoutID: layout.id,
+    sectionID: grid.id,
+    sortKey: "person-relation",
+    sortCreditRole: "author",
+  });
 });
 
 it("drops every cached choice when the addressed section becomes unavailable", async () => {

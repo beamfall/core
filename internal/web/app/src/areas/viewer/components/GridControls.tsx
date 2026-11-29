@@ -18,6 +18,7 @@ const progressLabels = new Map<string, StringKey>([
 ]);
 
 const sortLabels = new Map<string, StringKey>([
+  ["title", "libraryBrowseSortTitle"],
   ["ordered-container-position", "gridSortSeriesOrder"],
   ["recently-added", "gridSortRecentlyAdded"],
   ["recently-played", "historyRecent"],
