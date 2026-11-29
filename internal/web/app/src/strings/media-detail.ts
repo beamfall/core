@@ -1,5 +1,7 @@
 export const mediaDetailStrings = {
   en: {
+    entityChildSearch: "Search {title}",
+    entityChildSearchNone: "No matches for “{query}”",
     // Media detail page (CORE-1144). "Play", "Back" and "Try again" reuse the shared keys.
     mediaDetailResume: "Resume",
     mediaDetailPlayLabel: "Play {title}",
@@ -70,6 +72,8 @@ export const mediaDetailStrings = {
     entityDetailItemCount: "{count} items",
   },
   fr: {
+    entityChildSearch: "Rechercher dans {title}",
+    entityChildSearchNone: "Aucun résultat pour « {query} »",
     mediaDetailResume: "Reprendre",
     mediaDetailPlayLabel: "Lire {title}",
     mediaDetailResumeLabel: "Reprendre {title}",
@@ -128,6 +132,8 @@ export const mediaDetailStrings = {
     entityDetailItemCount: "{count} éléments",
   },
   de: {
+    entityChildSearch: "In {title} suchen",
+    entityChildSearchNone: "Keine Treffer für „{query}“",
     mediaDetailResume: "Fortsetzen",
     mediaDetailPlayLabel: "{title} abspielen",
     mediaDetailResumeLabel: "{title} fortsetzen",
@@ -187,6 +193,8 @@ export const mediaDetailStrings = {
     entityDetailItemCount: "{count} Einträge",
   },
   es: {
+    entityChildSearch: "Buscar en {title}",
+    entityChildSearchNone: "Sin resultados para «{query}»",
     mediaDetailResume: "Reanudar",
     mediaDetailPlayLabel: "Reproducir {title}",
     mediaDetailResumeLabel: "Reanudar {title}",
@@ -244,6 +252,8 @@ export const mediaDetailStrings = {
     entityDetailItemCount: "{count} elementos",
   },
   pt: {
+    entityChildSearch: "Pesquisar em {title}",
+    entityChildSearchNone: "Nenhum resultado para “{query}”",
     mediaDetailResume: "Retomar",
     mediaDetailPlayLabel: "Reproduzir {title}",
     mediaDetailResumeLabel: "Retomar {title}",

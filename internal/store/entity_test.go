@@ -1550,3 +1550,77 @@ func TestEntitiesForMediaConcurrentReadsDoNotExhaustThePool(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceItemsEntityMediaQuerySearchesTitleNotesAndTranscript(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE library SET plugin_id = 'fixture' WHERE id = 'library-local'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceMediaFieldSearchPolicies(ctx, []MediaFieldSearchPolicy{{
+		PluginID: "fixture", Field: "transcript", Type: EntityFieldText, Searchable: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []EntityID{"entity-show", "entity-other"} {
+		if err := st.UpsertEntity(ctx, widgetEntity(id, "library-local")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add := func(entity EntityID, path, title, notes, transcript string) MediaID {
+		t.Helper()
+		media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: path, Title: title,
+			Container: "mp4", Codec: "h264", ContentFingerprint: "sha256:" + path,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if notes != "" {
+			if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET summary = ? WHERE id = ?`, notes, media.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if transcript != "" {
+			if err := st.SetMediaFields(ctx, media.ID, []MediaField{{Name: "transcript", Type: EntityFieldText, Text: transcript}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: entity, Name: "linked", ToMediaID: media.ID}); err != nil {
+			t.Fatal(err)
+		}
+		return media.ID
+	}
+	byTitle := add("entity-show", "/m/one.mp4", "Volcano Basics", "", "")
+	byNotes := add("entity-show", "/m/two.mp4", "Episode Two", "Guest talks volcano chemistry", "")
+	byTranscript := add("entity-show", "/m/three.mp4", "Episode Three", "", "and then the volcano erupted overnight")
+	add("entity-show", "/m/four.mp4", "Unrelated", "", "nothing here")
+	add("entity-other", "/m/five.mp4", "Volcano Elsewhere", "", "volcano")
+
+	filter := LibraryFilter{AllLibraries: true}
+	got := mustSourceItems(t, st, filter, SourceQuery{Kind: "entity-media", EntityID: "entity-show", Query: "volcano"})
+	ids := map[MediaID]bool{}
+	for _, item := range got {
+		ids[item.ID] = true
+	}
+	if len(got) != 3 || !ids[byTitle] || !ids[byNotes] || !ids[byTranscript] {
+		t.Fatalf("search = %#v, want title, notes and transcript matches only within the show", got)
+	}
+
+	// A transcript-only match: the title and notes do not contain the phrase.
+	only := mustSourceItems(t, st, filter, SourceQuery{Kind: "entity-media", EntityID: "entity-show", Query: "erupted overnight"})
+	if len(only) != 1 || only[0].ID != byTranscript {
+		t.Fatalf("transcript-only search = %#v, want %s", only, byTranscript)
+	}
+
+	// Paging applies to the filtered list.
+	page := mustSourceItems(t, st, filter, SourceQuery{Kind: "entity-media", EntityID: "entity-show", Query: "volcano", Limit: 2, Offset: 2})
+	if len(page) != 1 {
+		t.Fatalf("page = %#v, want the third match", page)
+	}
+
+	// A hidden or missing Entity errors like the unfiltered read.
+	if _, err := st.SourceItems(ctx, filter, SourceQuery{Kind: "entity-media", EntityID: "missing", Query: "volcano"}); err == nil {
+		t.Fatal("missing entity search succeeded")
+	}
+}
