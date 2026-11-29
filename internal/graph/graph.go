@@ -298,12 +298,12 @@ type ArtworkCandidateFetcher interface {
 	FetchResource(ctx context.Context, rawURL string) ([]byte, error)
 }
 
-// ArtworkCandidateImporter stages outside the writers and publishes normalized
-// bytes under the shared-catalog policy and artwork directory locks.
+// ArtworkCandidateImporter settles a pick under the shared catalog policy
+// and artwork directory writers.
 type ArtworkCandidateImporter interface {
 	WithManualArtworkLock(context.Context, store.MediaID, string, func() error) error
-	StageManualArtwork(context.Context, store.MediaID, string, []byte) ([]byte, error)
-	PublishAuthorizedManualArtwork(store.MediaID, string, []byte) error
+	ManualArtworkCurrent(store.MediaID, string) bool
+	ApplyAuthorizedManualArtwork(context.Context, store.MediaID, string, []byte) (func() error, error)
 	KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error
 }
 

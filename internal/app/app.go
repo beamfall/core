@@ -606,6 +606,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		artworkGrabber = nil
 	}
 	artworkService := artwork.NewService(st, artworkGrabber, cfg.DataDir)
+	if err := artworkService.CleanInterruptedManualArtwork(); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	// Plugin wirings declare which Entity kinds borrow a poster from their own
 	// Media when no provider supplied one; the artwork sweep applies them.
 	// Category kinds without a declared rule derive a mosaic from what they
@@ -1137,9 +1141,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	precomputeSchedules.setSealed(sealedPredicate)
 	artworkService.SetSealed(sealedPredicate)
 	artworkService.SetEncrypted(encryptedPredicate)
-	if err := artworkService.RecoverManualArtwork(ctx); err != nil {
-		return nil, fmt.Errorf("recover manual artwork: %w", err)
-	}
 	// Encrypted-Library crash-recovery derivative reconcile (ADR-0045 §reconcile,
 	// ENCPRIV-10d): install the app-layer purge seam BEFORE the boot-unseal loop
 	// below, so the first unseal of each Library already runs the reconcile. At the

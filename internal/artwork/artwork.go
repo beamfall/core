@@ -129,10 +129,11 @@ type Service struct {
 	// entityRules declares which Entity kinds inherit a poster (inherit.go);
 	// entityPosterMu serializes an inherited copy against an imported Entity
 	// poster so the Entity's own artwork is never overwritten by a copy.
-	entityRules    []EntityPosterRule
-	entityPosterMu sync.Mutex
-	versions       versionCache
-	failed         scaleFailures
+	entityRules     []EntityPosterRule
+	entityPosterMu  sync.Mutex
+	manualArtworkMu sync.RWMutex // Orders a manual pick against Entity poster reads and publication.
+	versions        versionCache
+	failed          scaleFailures
 }
 
 type derivativeLock struct {
@@ -344,7 +345,7 @@ func (s *Service) HasEntityArtwork(id store.EntityID, slot string) bool {
 // artwork is file-only (there is no artwork DB row, and a new artwork table
 // near the guarded ADR-0011 schema freeze isn't justified by a cache token).
 func (s *Service) ArtworkVersion(id store.MediaID, slot string) (string, bool) {
-	if !ValidSlot(slot) || s.publicationPending(context.Background(), id, slot) {
+	if !ValidSlot(slot) {
 		return "", false
 	}
 	return s.slotVersion(s.ArtworkPath(id, slot))
@@ -385,21 +386,16 @@ func SlotFallback(slot string) (string, bool) {
 // fallback has stored bytes — the caller serves nothing (reveal-safe: an absent
 // slot is indistinguishable from a hidden one upstream).
 func (s *Service) ResolveSlot(id store.MediaID, slot string) (string, bool) {
-	ctx := context.Background()
-	if !ValidSlot(slot) || s.publicationPending(ctx, id, slot) {
+	if !ValidSlot(slot) {
 		return "", false
 	}
 	if regularFileExists(storedSlotPath(s.ArtworkPath(id, slot))) {
 		return slot, true
 	}
-	if fb, ok := slotFallback[slot]; ok && !s.publicationPending(ctx, id, fb) && regularFileExists(s.ArtworkPath(id, fb)) {
+	if fb, ok := slotFallback[slot]; ok && regularFileExists(s.ArtworkPath(id, fb)) {
 		return fb, true
 	}
 	return "", false
-}
-
-func (s *Service) publicationPending(ctx context.Context, id store.MediaID, slot string) bool {
-	return s.store != nil && s.store.ArtworkPublicationPending(ctx, id, slot)
 }
 
 // ResolveEntitySlot is ResolveSlot for an Entity artwork slot.
@@ -536,7 +532,7 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 		}
 		return nil
 	}
-	err := s.keepUploadedOriginal(id, data, guard)
+	err := s.keepUploadedOriginal(id, data, guard, "")
 	if errors.Is(err, errProtectedArtwork) {
 		return nil
 	}
@@ -547,10 +543,10 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 // policy writer for the shared Library. Concurrent keeps of the same digest
 // publish identical bytes with distinct temporary files.
 func (s *Service) KeepAuthorizedArtworkOriginal(id store.MediaID, data []byte) error {
-	return s.keepUploadedOriginal(id, data, nil)
+	return s.keepUploadedOriginal(id, data, nil, s.manualArtworkScratch())
 }
 
-func (s *Service) keepUploadedOriginal(id store.MediaID, data []byte, guard func() error) error {
+func (s *Service) keepUploadedOriginal(id store.MediaID, data []byte, guard func() error, scratch string) error {
 	sourceURL := UploadedSourceURL(data)
 	if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
 		return nil
@@ -559,7 +555,12 @@ func (s *Service) keepUploadedOriginal(id store.MediaID, data []byte, guard func
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	err := writeAtomicFile(dst, data, guard)
+	if scratch == "" {
+		scratch = filepath.Dir(dst)
+	} else if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return err
+	}
+	err := writeAtomicFileInDir(scratch, dst, data, guard)
 	if errors.Is(err, errProtectedArtwork) {
 		if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 			return rmErr
@@ -665,9 +666,6 @@ func (s *Service) PosterDerivative(ctx context.Context, id store.MediaID, bucket
 func (s *Service) ArtworkDerivative(ctx context.Context, id store.MediaID, slot, bucket string) (string, error) {
 	if !ValidSlot(slot) {
 		return "", fmt.Errorf("unknown artwork slot %q", slot)
-	}
-	if s.publicationPending(ctx, id, slot) {
-		return "", os.ErrNotExist
 	}
 	return s.derivative(ctx, storedSlotPath(s.ArtworkPath(id, slot)), string(id), slot, bucket)
 }
@@ -910,12 +908,20 @@ func (s *Service) scaleImageAtomic(ctx context.Context, src string, width int, d
 }
 
 func writeAtomicFile(path string, data []byte, beforePublish func() error) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".image-fingerprint-*.tmp")
+	return writeAtomicFileInDir(filepath.Dir(path), path, data, beforePublish)
+}
+
+func writeAtomicFileInDir(dir, path string, data []byte, beforePublish func() error) (err error) {
+	tmp, err := os.CreateTemp(dir, ".image-fingerprint-*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
+	defer func() {
+		if removeErr := os.Remove(tmpName); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, removeErr)
+		}
+	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
@@ -946,7 +952,10 @@ func writeAtomicFile(path string, data []byte, beforePublish func() error) error
 			return err
 		}
 	}
-	return syncDir(filepath.Dir(path))
+	if dir != filepath.Dir(path) {
+		return errors.Join(syncDir(dir), syncDir(filepath.Dir(path)))
+	}
+	return syncDir(dir)
 }
 
 func syncFile(path string) error {

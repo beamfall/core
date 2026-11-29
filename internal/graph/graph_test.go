@@ -4495,14 +4495,12 @@ type fakeManualArtworkImporter struct {
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) PublishAuthorizedManualArtwork(mediaID store.MediaID, slot string, data []byte) error {
+func (f *fakeManualArtworkImporter) ApplyAuthorizedManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte) (func() error, error) {
 	f.manual++
-	return f.fakeArtworkImporter.PublishAuthorizedManualArtwork(mediaID, slot, data)
+	return f.fakeArtworkImporter.ApplyAuthorizedManualArtwork(ctx, mediaID, slot, data)
 }
 
-func (*fakeArtworkImporter) StageManualArtwork(_ context.Context, _ store.MediaID, _ string, data []byte) ([]byte, error) {
-	return data, nil
-}
+func (*fakeArtworkImporter) ManualArtworkCurrent(store.MediaID, string) bool { return true }
 
 func (*fakeArtworkImporter) WithManualArtworkLock(_ context.Context, _ store.MediaID, _ string, run func() error) error {
 	return run()
@@ -4510,13 +4508,13 @@ func (*fakeArtworkImporter) WithManualArtworkLock(_ context.Context, _ store.Med
 
 func (*fakeArtworkImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error { return nil }
 
-func (f *fakeArtworkImporter) PublishAuthorizedManualArtwork(mediaID store.MediaID, slot string, data []byte) error {
+func (f *fakeArtworkImporter) ApplyAuthorizedManualArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) (func() error, error) {
 	f.imports = append(f.imports, struct {
 		mediaID store.MediaID
 		slot    string
 		data    string
 	}{mediaID: mediaID, slot: slot, data: string(data)})
-	return nil
+	return func() error { return nil }, nil
 }
 
 func TestArtworkCandidatesQueryIsManagerGatedRevealFilteredAndTokenized(t *testing.T) {
@@ -4709,7 +4707,73 @@ func TestUploadedArtworkRepairsMissingOriginal(t *testing.T) {
 	}
 }
 
-func TestUploadedArtworkPublicationRecoversAfterTrashAndRestart(t *testing.T) {
+func TestIdenticalArtworkUploadRepairsEvictedSlotAfterEncryptionCancellation(t *testing.T) {
+	ctx := t.Context()
+	dir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dir)
+	svc := artwork.NewService(st, nil, dir)
+	h := newTestHandlerWithStore(st)
+	h.SetArtworkCandidateServices(nil, svc)
+	scope := auth.Scope{ProfileID: "profile-default", Revealed: true, AllLibraries: true}
+	const id store.MediaID = "media-alpha"
+	const library store.LibraryID = "library-local"
+	const slot = artwork.SlotPoster
+	data := testPNG(t)
+	if err := applyUploadedArtworkForTest(ctx, h, st, scope, id, slot, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, library, false, true); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the Store's current policy with an upload prepared before the flag.
+	filter := scope.LibraryWriteFilter()
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: slot, SourceURL: artwork.UploadedSourceURL(data), Filter: &filter,
+		WithArtworkLock: func(run func() error) error { return svc.WithManualArtworkLock(ctx, id, slot, run) },
+		ApplyArtwork: func() (func() error, error) {
+			t.Error("an encrypting Library reached file publication")
+			return nil, errors.New("unexpected publication")
+		},
+	}); err != store.ValidationError("media not found") {
+		t.Fatalf("pin while encrypting = %v", err)
+	}
+	// Emulate the normal derivative eviction ahead of a canceled transition.
+	if err := svc.PurgeMediaArtwork(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, library, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dir)
+	svc = artwork.NewService(st, nil, dir)
+	h = newTestHandlerWithStore(st)
+	h.SetArtworkCandidateServices(nil, svc)
+	candidateID := store.ArtworkCandidateID(id, slot, artwork.UploadedSourceURL(data))
+	candidate, err := st.ArtworkCandidate(ctx, candidateID, scope.LibraryFilter())
+	if err != nil || !candidate.Applied {
+		t.Fatalf("fixture did not preserve the applied candidate: %+v, %v", candidate, err)
+	}
+	if _, present := svc.ResolveSlot(id, slot); present {
+		t.Fatal("fixture did not evict the prior slot")
+	}
+	if err := applyUploadedArtworkForTest(ctx, h, st, scope, id, slot, data); err != nil {
+		t.Fatal(err)
+	}
+	path := svc.ArtworkPath(id, slot)
+	got, err := os.ReadFile(path) // #nosec G304 -- server-derived path under the test data directory.
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("identical upload did not republish the evicted slot: %v", err)
+	}
+	candidates, err := st.ArtworkCandidates(ctx, id, slot, scope.LibraryFilter())
+	if err != nil || len(candidates) != 1 || candidates[0].ID != candidateID || !candidates[0].Applied {
+		t.Fatalf("identical repair changed candidate identity: %+v, %v", candidates, err)
+	}
+}
+
+func TestFailedUploadedArtworkDoesNotPublishAfterTrashAndRestart(t *testing.T) {
 	ctx := t.Context()
 	dir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dir)
@@ -4720,7 +4784,6 @@ func TestUploadedArtworkPublicationRecoversAfterTrashAndRestart(t *testing.T) {
 	data := testPNG(t)
 	const id store.MediaID = "media-alpha"
 	dst := svc.ArtworkPath(id, artwork.SlotPoster)
-	// Interrupt the publication with an old image still in the slot.
 	obstruction := dst + ".manual"
 	if err := os.MkdirAll(obstruction, 0o700); err != nil {
 		t.Fatal(err)
@@ -4728,134 +4791,29 @@ func TestUploadedArtworkPublicationRecoversAfterTrashAndRestart(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("prior artwork"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(obstruction, "child"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if err := applyUploadedArtworkForTest(ctx, handler, st, scope, id, artwork.SlotPoster, data); err == nil || !strings.Contains(err.Error(), obstruction) {
-		t.Fatalf("apply did not reach the interrupted marker publication: %v", err)
+		t.Fatalf("apply did not reach the obstructed marker: %v", err)
 	}
-	assertCommitted := func(st *store.Store) {
-		t.Helper()
-		candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, artwork.SlotPoster, artwork.UploadedSourceURL(data)), scope.LibraryFilter())
-		if err != nil || !candidate.Applied {
-			t.Fatalf("publication's candidate is not committed: %+v, %v", candidate, err)
-		}
-		entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: scope.LibraryFilter()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pins := 0
-		for _, entry := range entries {
-			if entry.Action == store.ActivityArtworkPin && entry.TargetID == string(id) {
-				pins++
-			}
-		}
-		if pins != 1 {
-			t.Fatalf("artwork pin activity count = %d, want one", pins)
-		}
-	}
-	assertCommitted(st)
 	if err := st.TrashMedia(ctx, id, scope.LibraryWriteFilter()); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(obstruction); err != nil {
+	if err := os.Remove(obstruction); err != nil {
 		t.Fatal(err)
 	}
 	reopened := storetest.OpenAt(t, dir)
-	if err := artwork.NewService(reopened, nil, dir).RecoverManualArtwork(ctx); err != nil {
-		t.Fatal(err)
-	}
 	if err := reopened.RestoreMedia(ctx, id, scope.LibraryFilter()); err != nil {
 		t.Fatal(err)
 	}
 	// #nosec G304 -- server-derived artwork path under this test's temporary root.
-	if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("restored Media does not have its committed artwork: %v", err)
+	if got, err := os.ReadFile(dst); err != nil || string(got) != "prior artwork" {
+		t.Fatalf("failed pin changed restored artwork: %q, %v", got, err)
 	}
-	if served, ok := artwork.NewService(reopened, nil, dir).ResolveSlot(id, artwork.SlotPoster); !ok || served != artwork.SlotPoster {
-		t.Fatalf("restored poster does not resolve: %q, %t", served, ok)
-	}
-	assertCommitted(reopened)
-}
-
-type blockingManualArtworkScaler struct {
-	started chan struct{}
-	resume  chan struct{}
-}
-
-func (*blockingManualArtworkScaler) FrameGrab(context.Context, string, float64, int, string) error {
-	return errors.New("unexpected frame grab")
-}
-
-func (s *blockingManualArtworkScaler) ScaleImage(ctx context.Context, src string, _ int, dst string) error {
-	close(s.started)
-	select {
-	case <-s.resume:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	data, err := os.ReadFile(src) // #nosec G304 -- the test service created this source in its private staging directory.
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, data, 0o600) // #nosec G703 -- the test service created this destination in the same directory.
-}
-
-func TestUploadArtworkRechecksRevealAfterNormalization(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	st := storetest.Open(t)
-	if err := st.SetSessionRevealed(ctx, "session-manager", true); err != nil {
-		t.Fatal(err)
-	}
-	scaler := &blockingManualArtworkScaler{started: make(chan struct{}), resume: make(chan struct{})}
-	svc := artwork.NewService(st, scaler, t.TempDir())
-	handler := newTestHandlerWithStore(st)
-	handler.SetArtworkCandidateServices(nil, svc)
-	scope := auth.Scope{ProfileID: "profile-default", SessionID: "session-manager", Revealed: true, AllLibraries: true}
-	const id store.MediaID = "media-archive"
-	data := testPNG(t)
-	apply, err := handler.PrepareUploadedArtwork(ctx, scope, id, artwork.SlotPoster, data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := make(chan error, 1)
-	go func() { result <- st.ApplyArtworkCandidate(ctx, apply) }()
-	select {
-	case <-scaler.started:
-	case err := <-result:
-		t.Fatalf("upload never reached normalization: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("upload never reached normalization")
-	}
-	relock := make(chan error, 1)
-	go func() { relock <- st.SetSessionRevealed(ctx, "session-manager", false) }()
-	select {
-	case err := <-relock:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		cancel()
-		<-result
-		<-relock
-		t.Fatal("normalization blocked Reveal revocation")
-	}
-	close(scaler.resume)
-	if err := <-result; err != store.ValidationError("media not found") {
-		t.Fatalf("upload after Reveal revocation = %v", err)
-	}
-	if _, err := os.Stat(svc.ArtworkPath(id, artwork.SlotPoster)); !os.IsNotExist(err) {
-		t.Fatalf("refused upload wrote live artwork: %v", err)
-	}
-	if _, err := svc.UploadedCandidate(id, artwork.UploadedSourceURL(data)); !errors.Is(err, artwork.ErrUploadedCandidateMissing) {
-		t.Fatalf("refused upload kept the original: %v", err)
-	}
-	if candidates, err := st.ArtworkCandidates(ctx, id, artwork.SlotPoster, scope.LibraryFilter()); err != nil || len(candidates) != 0 {
-		t.Fatalf("refused upload changed candidates: %+v, %v", candidates, err)
+	candidates, err := reopened.ArtworkCandidates(ctx, id, artwork.SlotPoster, scope.LibraryFilter())
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("failed pin changed candidates: %+v, %v", candidates, err)
 	}
 }
 

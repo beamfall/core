@@ -87,23 +87,16 @@ func (s *Service) EntityPosterInherited(id store.EntityID) bool {
 // posterCandidate is one source poster an Entity could inherit.
 type posterCandidate struct {
 	path string
-	// mediaID identifies Media slots whose bytes may be pending publication.
-	mediaID store.MediaID
+	// A generated Media poster is a fallback and is never inherited.
+	media bool
 }
 
-func (c posterCandidate) pending(ctx context.Context, s *Service) bool {
-	return c.mediaID != "" && s.publicationPending(ctx, c.mediaID, SlotPoster)
-}
-
-func (c posterCandidate) usable(ctx context.Context, s *Service) (os.FileInfo, bool) {
-	if c.pending(ctx, s) {
-		return nil, false
-	}
+func (c posterCandidate) usable() (os.FileInfo, bool) {
 	info, err := os.Stat(c.path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, false
 	}
-	if c.mediaID != "" && regularFileExists(generatedMarkerPath(c.path)) {
+	if c.media && regularFileExists(generatedMarkerPath(c.path)) {
 		return nil, false
 	}
 	return info, true
@@ -117,7 +110,7 @@ func (s *Service) posterCandidates(ctx context.Context, id store.EntityID, sourc
 		}
 		out := make([]posterCandidate, 0, len(members))
 		for _, member := range members {
-			out = append(out, posterCandidate{path: s.PosterPath(member), mediaID: member})
+			out = append(out, posterCandidate{path: s.PosterPath(member), media: true})
 		}
 		return out, nil
 	}
@@ -152,6 +145,8 @@ func (s *Service) inheritEntityPoster(ctx context.Context, ref store.EntityRef, 
 	if (s.sealed != nil && s.sealed(ref.LibraryID)) || (s.encrypted != nil && s.encrypted(ref.LibraryID)) {
 		return false, nil
 	}
+	s.manualArtworkMu.RLock()
+	defer s.manualArtworkMu.RUnlock()
 	dst := s.EntityPosterPath(ref.ID)
 	marker := inheritedMarkerPath(dst)
 	hasPoster := regularFileExists(dst)
@@ -180,14 +175,14 @@ read:
 			for i := range page {
 				candidate := page[i]
 				if seeking && s.sourceName(candidate.path) == recorded.Source {
-					if info, ok := candidate.usable(ctx, s); ok && recorded.matches(info) {
+					if info, ok := candidate.usable(); ok && recorded.matches(info) {
 						return false, nil
 					}
 					// The recorded source changed; resolve from the top.
 					seeking = false
 				}
 				if first == nil {
-					if info, ok := candidate.usable(ctx, s); ok {
+					if info, ok := candidate.usable(); ok {
 						first, firstInfo = &candidate, info
 					}
 				}
@@ -233,9 +228,6 @@ func (s *Service) copyInheritedPoster(ctx context.Context, dst string, candidate
 	data, err := os.ReadFile(candidate.path)
 	if err != nil {
 		return false, err
-	}
-	if candidate.pending(ctx, s) {
-		return false, s.removeInheritedPoster(ctx, dst)
 	}
 	if len(data) == 0 {
 		return false, nil

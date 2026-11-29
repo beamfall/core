@@ -228,7 +228,6 @@ func (h *Handler) PrepareUploadedArtwork(
 // candidate can be previewed and pinned again without a network fetch
 // (CORE-2937). *artwork.Service satisfies it.
 type uploadedCandidateKeeper interface {
-	KeepUploadedCandidate(ctx context.Context, id store.MediaID, data []byte) error
 	UploadedCandidate(id store.MediaID, sourceURL string) ([]byte, error)
 }
 
@@ -281,10 +280,12 @@ func (h *Handler) prepareArtworkPick(
 	apply.WithArtworkLock = func(run func() error) error {
 		return importer.WithManualArtworkLock(ctx, media.ID, slot, run)
 	}
-	apply.StageArtwork = func() ([]byte, error) {
-		return importer.StageManualArtwork(ctx, media.ID, slot, data)
+	apply.ArtworkCurrent = func() bool {
+		return importer.ManualArtworkCurrent(media.ID, slot)
 	}
-	apply.PublishArtwork = importer.PublishAuthorizedManualArtwork
+	apply.ApplyArtwork = func() (func() error, error) {
+		return importer.ApplyAuthorizedManualArtwork(ctx, media.ID, slot, data)
+	}
 	if !existingOnly {
 		apply.KeepOriginal = func() {
 			if err := importer.KeepAuthorizedArtworkOriginal(media.ID, data); err != nil {

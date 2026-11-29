@@ -381,38 +381,39 @@ func (i *uploadedArtworkTestImporter) ArtworkPath(mediaID store.MediaID, slot st
 	return filepath.Join(i.dir, string(mediaID), slot+".jpg")
 }
 
-func (i *uploadedArtworkTestImporter) StageManualArtwork(_ context.Context, _ store.MediaID, _ string, data []byte) ([]byte, error) {
-	return data, i.err
-}
-
-func (i *uploadedArtworkTestImporter) PublishAuthorizedManualArtwork(
+func (i *uploadedArtworkTestImporter) ApplyAuthorizedManualArtwork(
+	ctx context.Context,
 	mediaID store.MediaID,
 	slot string,
 	data []byte,
-) error {
-	if err := i.fakeArtworkImporter.PublishAuthorizedManualArtwork(mediaID, slot, data); err != nil {
-		return err
+) (func() error, error) {
+	if i.err != nil {
+		return nil, i.err
+	}
+	rollback, err := i.fakeArtworkImporter.ApplyAuthorizedManualArtwork(ctx, mediaID, slot, data)
+	if err != nil {
+		return nil, err
 	}
 	path := i.ArtworkPath(mediaID, slot)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Remove(path + ".generated"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	derivatives, err := filepath.Glob(filepath.Join(filepath.Dir(path), slot+".w*.jpg"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, derivative := range derivatives {
 		if err := os.Remove(derivative); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return rollback, nil
 }
 
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
@@ -502,7 +503,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 	}
 }
 
-func TestPreparedUploadedArtworkStagingFailureLeavesNoPartialState(t *testing.T) {
+func TestPreparedUploadedArtworkPublicationFailureLeavesNoPartialState(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/failed-artwork.mkv")
@@ -514,7 +515,7 @@ func TestPreparedUploadedArtworkStagingFailureLeavesNoPartialState(t *testing.T)
 	if err != nil {
 		t.Fatalf("createMediaFromUnmatched: %v", err)
 	}
-	injected := errors.New("injected staging failure")
+	injected := errors.New("injected publication failure")
 	importer := &uploadedArtworkTestImporter{
 		fakeArtworkImporter: &fakeArtworkImporter{},
 		dir:                 t.TempDir(),
@@ -578,7 +579,7 @@ func TestPreparedUploadedArtworkStagingFailureLeavesNoPartialState(t *testing.T)
 	}
 }
 
-func TestPreparedUploadedArtworkStagingFailurePreservesLatestPick(t *testing.T) {
+func TestPreparedUploadedArtworkPublicationFailurePreservesLatestPick(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/serialized-artwork.mkv")
@@ -701,25 +702,25 @@ func TestPrepareUploadedArtworkRejectsBadInputFailClosed(t *testing.T) {
 	}
 }
 
-type stagedRevocationImporter struct {
+type revokingArtworkImporter struct {
 	*uploadedArtworkTestImporter
 	revoke func() error
 	kept   int
 }
 
-func (i *stagedRevocationImporter) WithManualArtworkLock(_ context.Context, _ store.MediaID, _ string, run func() error) error {
+func (i *revokingArtworkImporter) WithManualArtworkLock(_ context.Context, _ store.MediaID, _ string, run func() error) error {
 	if err := i.revoke(); err != nil {
 		return err
 	}
 	return run()
 }
 
-func (i *stagedRevocationImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error {
+func (i *revokingArtworkImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error {
 	i.kept++
 	return nil
 }
 
-func TestStagedArtworkRefusesRevokedReveal(t *testing.T) {
+func TestArtworkPublicationRefusesRevokedReveal(t *testing.T) {
 	for _, operation := range []string{"pin", "inline upload", "prepared upload", "repeat upload"} {
 		t.Run(operation, func(t *testing.T) {
 			st := storetest.Open(t)
@@ -736,7 +737,7 @@ func TestStagedArtworkRefusesRevokedReveal(t *testing.T) {
 				t.Fatalf("artwork target must be visible: %v", err)
 			}
 			reached := false
-			importer := &stagedRevocationImporter{
+			importer := &revokingArtworkImporter{
 				uploadedArtworkTestImporter: &uploadedArtworkTestImporter{fakeArtworkImporter: &fakeArtworkImporter{}, dir: t.TempDir()},
 				revoke: func() error {
 					reached = true

@@ -557,3 +557,37 @@ func TestClearImportedAudioThumbRechecksManualLockUnderLockAndRunsInSweep(t *tes
 		t.Fatal("manual thumb survived RevertManualArtwork")
 	}
 }
+
+func TestManualArtworkNormalizationFailureRemovesRequestScratch(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	svc := NewService(st, nil, t.TempDir())
+	const id store.MediaID = "media-alpha"
+	const slot = SlotPoster
+	injected := errors.New("injected scaler failure")
+	svc.scaler = scalerFunc(func(_ context.Context, _ string, _ int, dst string) error {
+		if err := os.WriteFile(dst, []byte("partial normalized image"), 0o600); err != nil {
+			return err
+		}
+		return injected
+	})
+	filter := store.LibraryFilter{AllLibraries: true}
+	data := []byte("original upload")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: slot, SourceURL: UploadedSourceURL(data), Filter: &filter,
+		WithArtworkLock: func(run func() error) error { return svc.WithManualArtworkLock(ctx, id, slot, run) },
+		ApplyArtwork: func() (func() error, error) {
+			return svc.ApplyAuthorizedManualArtwork(ctx, id, slot, data)
+		},
+	})
+	if !errors.Is(err, injected) {
+		t.Fatalf("pin did not reach the injected normalization failure: %v", err)
+	}
+	entries, err := os.ReadDir(svc.manualArtworkScratch())
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("failed normalization retained request scratch: %v, %v", entries, err)
+	}
+	if _, ok := svc.ResolveSlot(id, slot); ok {
+		t.Fatal("failed normalization published a slot")
+	}
+}

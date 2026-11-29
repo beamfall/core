@@ -120,6 +120,8 @@ func (s *Service) IsEntityArtworkLocked(id store.EntityID, slot string) bool {
 // not take the slot back while the operator owns it; RevertManualArtwork
 // re-imports it.
 func (s *Service) ImportManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error {
+	s.manualArtworkMu.Lock()
+	defer s.manualArtworkMu.Unlock()
 	_, err := s.importMediaArtwork(ctx, id, slot, data, false, nil)
 	return err
 }
@@ -130,6 +132,8 @@ func (s *Service) WithManualArtworkLock(ctx context.Context, id store.MediaID, s
 	if !ValidSlot(slot) {
 		return os.ErrNotExist
 	}
+	s.manualArtworkMu.Lock()
+	defer s.manualArtworkMu.Unlock()
 	dst := s.ArtworkPath(id, slot)
 	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
 	if err != nil {
@@ -140,72 +144,151 @@ func (s *Service) WithManualArtworkLock(ctx context.Context, id store.MediaID, s
 	return apply()
 }
 
-// StageManualArtwork normalizes a pick before either the artwork or catalog
-// writer is acquired. The scaler only sees files inside a private directory.
-func (s *Service) StageManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) ([]byte, error) {
-	if len(data) == 0 {
-		return nil, errors.New("artwork data is empty")
-	}
-	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
-		return nil, store.ValidationError("media not found")
-	}
+// manualArtworkScratch is private to a pin and is removed before any live slot
+// files change. Start-up also removes scratch left by an interrupted process.
+func (s *Service) manualArtworkScratch() string {
+	return filepath.Join(s.dir, ".manual-artwork-scratch")
+}
+
+func (s *Service) normalizeManualArtwork(ctx context.Context, slot string, data []byte) (_ []byte, err error) {
 	if s.scaler == nil {
 		return data, nil
 	}
-	root := s.manualArtworkStagingPath()
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, err
-	}
+	root := s.manualArtworkScratch()
 	dir, err := os.MkdirTemp(root, "image-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		err = errors.Join(err, os.RemoveAll(dir), syncDir(root))
+	}()
 	src := filepath.Join(dir, "source")
 	if err := os.WriteFile(src, data, 0o600); err != nil {
 		return nil, err
 	}
 	dst := filepath.Join(dir, "normalized"+slotExt(slot))
-	if err := s.scaleImageAtomic(ctx, src, posterWidth, dst, nil); err != nil {
+	if err := s.scaler.ScaleImage(ctx, src, posterWidth, dst); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(dst) // #nosec G304 -- server-created path in the private scratch directory.
+}
+
+// CleanInterruptedManualArtwork clears plaintext scratch before artwork
+// writers or encrypted Library reconciliation can start.
+func (s *Service) CleanInterruptedManualArtwork() error {
+	dataDir := filepath.Dir(s.dir)
+	// Earlier development builds also left scratch in the cache and data roots.
+	for _, dir := range []string{
+		s.manualArtworkScratch(),
+		filepath.Join(dataDir, "cache", "manual-artwork-staging"),
+		filepath.Join(dataDir, "artwork-publications"),
+	} {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove manual artwork normalization scratch: %w", err)
+		}
+	}
+	return nil
+}
+
+// ManualArtworkCurrent reports whether a repeat upload still has a usable
+// manual slot. The caller holds the artwork directory lock.
+func (s *Service) ManualArtworkCurrent(id store.MediaID, slot string) bool {
+	dst := s.ArtworkPath(id, slot)
+	return nonEmptyRegularFile(dst) && regularFileExists(manualMarkerPath(dst))
+}
+
+// ApplyAuthorizedManualArtwork normalizes and installs a manual pick under
+// the artwork and catalog writers. On error the caller can restore the prior
+// slot from memory before releasing either lock.
+func (s *Service) ApplyAuthorizedManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) (func() error, error) {
+	dst := s.ArtworkPath(id, slot)
+	scratch := s.manualArtworkScratch()
+	rollback, err := snapshotManualArtwork(dst, slot, scratch)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		return nil, err
+	}
+	data, err = s.normalizeManualArtwork(ctx, slot, data)
+	if err != nil {
 		return nil, fmt.Errorf("normalizing imported artwork for %s: %w", id, err)
 	}
-	return os.ReadFile(dst) // #nosec G304 -- server-created path in the private staging directory.
-}
-
-func (s *Service) manualArtworkStagingPath() string {
-	return filepath.Join(filepath.Dir(s.dir), "cache", "manual-artwork-staging")
-}
-
-// RecoverManualArtwork finishes committed picks before artwork writers start.
-func (s *Service) RecoverManualArtwork(ctx context.Context) error {
-	if err := os.RemoveAll(s.manualArtworkStagingPath()); err != nil {
-		return fmt.Errorf("remove manual artwork normalization scratch: %w", err)
-	}
-	return s.store.RecoverArtworkPublications(ctx, s.WithManualArtworkLock, s.PublishAuthorizedManualArtwork)
-}
-
-// PublishAuthorizedManualArtwork installs already normalized bytes. The caller
-// holds the artwork lock and the shared catalog policy writer.
-func (s *Service) PublishAuthorizedManualArtwork(id store.MediaID, slot string, data []byte) error {
-	dst := s.ArtworkPath(id, slot)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
+		return nil, err
+	}
+	if err := writeAtomicFileInDir(scratch, dst, data, nil); err != nil {
+		return rollback, err
 	}
 	if err := s.invalidateImportedArtwork(dst, slot); err != nil {
-		return err
+		return rollback, err
 	}
 	if err := removeProvenanceMarkers(dst); err != nil {
-		return err
+		return rollback, err
 	}
 	for _, marker := range []string{manualMarkerPath(dst), importedMarkerPath(dst)} {
 		if err := writeAtomicFile(marker, nil, nil); err != nil {
-			return err
+			return rollback, err
 		}
 	}
-	if err := writeAtomicFile(dst, data, nil); err != nil {
-		return err
+	return rollback, syncDir(s.dir)
+}
+
+// snapshotManualArtwork keeps the files that a pin can change in memory.
+// An obstructed slot is refused before any of its files are replaced.
+func snapshotManualArtwork(dst, slot, scratch string) (func() error, error) {
+	type savedFile struct {
+		path string
+		data []byte
+		info os.FileInfo
 	}
-	return errors.Join(syncDir(s.dir), syncDir(filepath.Dir(s.dir)))
+	var files []savedFile
+	for _, original := range []string{dst, legacyOverlayPath(dst)} {
+		if original == "" {
+			continue
+		}
+		paths := []string{original, lockMarkerPath(original), manualMarkerPath(original),
+			importedMarkerPath(original), generatedMarkerPath(original), embeddedMarkerPath(original)}
+		for bucket := range bucketWidths {
+			paths = append(paths, filepath.Join(filepath.Dir(original), slot+"."+bucket+filepath.Ext(original)))
+		}
+		for _, path := range paths {
+			info, err := os.Lstat(path)
+			if errors.Is(err, os.ErrNotExist) {
+				files = append(files, savedFile{path: path})
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !info.Mode().IsRegular() {
+				return nil, &os.PathError{Op: "snapshot artwork", Path: path, Err: os.ErrInvalid}
+			}
+			data, err := os.ReadFile(path) // #nosec G304 -- server-derived paths beneath the artwork root.
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, savedFile{path: path, data: data, info: info})
+		}
+	}
+	return func() error {
+		var errs []error
+		for _, file := range files {
+			if file.info == nil {
+				if err := os.Remove(file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			if err := writeAtomicFileInDir(scratch, file.path, file.data, nil); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			mtime := file.info.ModTime()
+			errs = append(errs, os.Chtimes(file.path, mtime, mtime))
+		}
+		return errors.Join(append(errs, syncDir(filepath.Dir(dst)))...)
+	}, nil
 }
 
 // RevertManualArtwork gives a Media slot back from an operator pick. When the

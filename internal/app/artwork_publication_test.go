@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,7 +44,36 @@ func TestStartupFailsClosedWhenArtworkScratchCannotBeErased(t *testing.T) {
 	}
 }
 
-func TestRecoveredArtworkForTrashedMediaIsPurgedBeforeSeal(t *testing.T) {
+func TestStartupRemovesInterruptedArtworkScratch(t *testing.T) {
+	cfg := testConfig(t)
+	paths := []string{
+		filepath.Join(cfg.DataDir, "artwork", ".manual-artwork-scratch", "image-interrupted", "source"),
+		filepath.Join(cfg.DataDir, "artwork", ".manual-artwork-scratch", ".image-fingerprint-aborted.tmp"),
+		filepath.Join(cfg.DataDir, "cache", "manual-artwork-staging", "image-interrupted", "source"),
+		filepath.Join(cfg.DataDir, "artwork-publications", "orphaned-library", "unreferenced-stage"),
+		filepath.Join(cfg.DataDir, "artwork-publications", "finished-library", "stranded-after-publication"),
+	}
+	for _, path := range paths {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("stranded plaintext artwork"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box, err := New(t.Context(), cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = box.Close() })
+	for _, path := range paths {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("startup retained the interrupted scratch file %s: %v", path, err)
+		}
+	}
+}
+
+func TestTrashedManualArtworkIsPurgedBeforeSeal(t *testing.T) {
 	ctx := t.Context()
 	cfg := testConfig(t)
 	cfg.SeedDevelopmentData = true
@@ -62,27 +90,31 @@ func TestRecoveredArtworkForTrashedMediaIsPurgedBeforeSeal(t *testing.T) {
 		library store.LibraryID = "library-local"
 		slot                    = artwork.SlotPoster
 	)
-	data := []byte("normalized artwork recovered while trashed")
-	fault := errors.New("interrupt artwork publication after catalog commit")
-	err = st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: slot, SourceURL: "https://images.example.test/picked.jpg", Filter: &filter,
+	data := []byte("manual artwork pinned before trash")
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: slot, SourceURL: artwork.UploadedSourceURL(data), Filter: &filter,
 		WithArtworkLock: func(run func() error) error { return art.WithManualArtworkLock(ctx, id, slot, run) },
-		StageArtwork:    func() ([]byte, error) { return data, nil },
-		PublishArtwork:  func(store.MediaID, string, []byte) error { return fault },
-	})
-	if !errors.Is(err, fault) || !st.ArtworkPublicationPending(ctx, id, slot) {
-		t.Fatalf("pin did not leave a committed publication: %v", err)
-	}
-	if err := st.TrashMedia(ctx, id, filter); err != nil {
+		ApplyArtwork: func() (func() error, error) {
+			return art.ApplyAuthorizedManualArtwork(ctx, id, slot, data)
+		},
+		KeepOriginal: func() {
+			if err := art.KeepAuthorizedArtworkOriginal(id, data); err != nil {
+				t.Error(err)
+			}
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := art.RecoverManualArtwork(ctx); err != nil {
+	if err := st.TrashMedia(ctx, id, filter); err != nil {
 		t.Fatal(err)
 	}
 	path := art.ArtworkPath(id, slot)
 	got, err := os.ReadFile(path) // #nosec G304 -- server-derived path under the test data directory.
 	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("recovery did not publish the trashed Media image: %q, %v", got, err)
+		t.Fatalf("fixture did not retain the pinned image in trash: %q, %v", got, err)
+	}
+	if _, err := art.UploadedCandidate(id, artwork.UploadedSourceURL(data)); err != nil {
+		t.Fatalf("fixture did not retain the upload original in trash: %v", err)
 	}
 	if err := st.SetLibraryBacking(ctx, library, false, true); err != nil {
 		t.Fatal(err)
@@ -97,83 +129,58 @@ func TestRecoveredArtworkForTrashedMediaIsPurgedBeforeSeal(t *testing.T) {
 	if err := st.SealEncryptedLibraryDB(ctx, library, cipher); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("plaintext recovered artwork survives sealing: %v", err)
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("plaintext artwork or upload originals survive sealing: %v", err)
 	}
 }
 
-func TestStartupRecoversHealthyArtworkDespiteObstructedSlot(t *testing.T) {
+func TestStartupDoesNotRepublishAnUnlockedArtworkCandidate(t *testing.T) {
 	ctx := t.Context()
 	cfg := testConfig(t)
-	cfg.SeedDevelopmentData = true
 	st, err := store.Open(ctx, cfg.DataDir, store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	art := artwork.NewService(st, nil, cfg.DataDir)
-	filter := store.LibraryFilter{Revealed: true, AllLibraries: true}
+	filter := store.LibraryFilter{AllLibraries: true}
+	const id store.MediaID = "media-alpha"
 	const slot = artwork.SlotPoster
-	const badID store.MediaID = "media-alpha"
-	const goodID store.MediaID = "media-archive"
-	data := []byte("normalized artwork")
-	for _, id := range []store.MediaID{badID, goodID} {
-		dst := art.ArtworkPath(id, slot)
-		obstruction := dst + ".manual"
-		if err := os.MkdirAll(obstruction, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(obstruction, "child"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(dst, []byte("old artwork"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-			MediaID: id, Slot: slot, SourceURL: "https://images.example.test/picked.jpg", Filter: &filter,
-			WithArtworkLock: func(run func() error) error { return art.WithManualArtworkLock(ctx, id, slot, run) },
-			StageArtwork:    func() ([]byte, error) { return art.StageManualArtwork(ctx, id, slot, data) },
-			PublishArtwork:  art.PublishAuthorizedManualArtwork,
-		})
-		var pathErr *os.PathError
-		if !errors.As(err, &pathErr) || pathErr.Path != obstruction {
-			t.Fatalf("pin for %s did not hit the obstruction: %v", id, err)
-		}
+	const sourceURL = "https://images.example.test/picked.jpg"
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: slot, SourceURL: sourceURL, Filter: &filter,
+		WithArtworkLock: func(run func() error) error { return art.WithManualArtworkLock(ctx, id, slot, run) },
+		ApplyArtwork: func() (func() error, error) {
+			return art.ApplyAuthorizedManualArtwork(ctx, id, slot, []byte("old pick"))
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetMediaFieldLock(ctx, id, store.ArtworkLockField(slot), false, filter); err != nil {
+		t.Fatal(err)
+	}
+	if err := art.RevertManualArtwork(ctx, id, slot); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, slot, sourceURL), filter)
+	if err != nil || !candidate.Applied {
+		t.Fatalf("fixture did not leave an applied candidate after the unlock: %+v, %v", candidate, err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(art.ArtworkPath(goodID, slot) + ".manual"); err != nil {
+	box, err := New(ctx, cfg, discardLogger(), nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var logs bytes.Buffer
-	box, err := New(ctx, cfg, slog.New(slog.NewTextHandler(&logs, nil)), nil)
-	if err != nil {
-		t.Fatalf("startup with a persistent slot error: %v", err)
-	}
 	t.Cleanup(func() { _ = box.Close() })
-	if !strings.Contains(logs.String(), "artwork publication recovery failed") {
-		t.Fatalf("startup omitted the recovery failure: %s", logs.String())
+	for _, path := range []string{art.ArtworkPath(id, slot), art.ArtworkPath(id, slot) + ".manual"} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("startup recreated reverted artwork or its marker: %v", err)
+		}
 	}
-	reopened := artwork.NewService(box.store, nil, cfg.DataDir)
-	if _, err := box.store.Media(ctx, goodID, filter); err != nil {
-		t.Fatalf("healthy Media is unavailable: %v", err)
-	}
-	path, err := reopened.ArtworkDerivative(ctx, goodID, slot, artwork.BucketOriginal)
-	if err != nil || box.store.ArtworkPublicationPending(ctx, goodID, slot) {
-		t.Fatalf("healthy slot was skipped: %v", err)
-	}
-	got, err := os.ReadFile(path) // #nosec G304 -- server-derived path under the test data directory.
-	if err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("recovered healthy artwork = %q, %v", got, err)
-	}
-	if !box.store.ArtworkPublicationPending(ctx, badID, slot) {
-		t.Fatal("failed artwork lost its retry intent")
-	}
-	if _, ok := reopened.ResolveSlot(badID, slot); ok {
-		t.Fatal("failed artwork slot resolved to stale bytes")
-	}
-	if _, err := reopened.ArtworkDerivative(ctx, badID, slot, artwork.BucketOriginal); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("failed artwork derivative was available: %v", err)
+	manual, err := box.store.ArtworkSlotManual(ctx, id, slot)
+	if err != nil || manual {
+		t.Fatalf("startup recreated manual provenance: %t, %v", manual, err)
 	}
 }

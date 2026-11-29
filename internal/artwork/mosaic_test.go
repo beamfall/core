@@ -7,8 +7,9 @@ import (
 	"image/color"
 	"image/png"
 	"os"
-	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -136,51 +137,99 @@ func TestSweepComposesMosaicForGroupingEntity(t *testing.T) {
 	}
 }
 
-func TestEntitySweepExcludesPendingMemberPoster(t *testing.T) {
-	s := newMosaicShelf(t)
-	ctx := t.Context()
-	const (
-		box = "entity-box"
-		tag = "entity-tag"
-	)
-	s.entity(box, "box")
-	s.entity(tag, "tag")
-	blocked := s.item("blocked", solidCover(t, red, 40))
-	s.holds(box, blocked, 1)
-	s.tags(tag, blocked)
-	healthy := map[string]bool{}
-	for i, color := range []color.RGBA{green, blue, yellow} {
-		cover := solidCover(t, color, 42+i*2)
-		healthy[cover] = true
-		name := []string{"green", "blue", "yellow"}[i]
-		s.tags(tag, s.item(name, cover))
-	}
+func TestManualArtworkPinWaitsForEntityPosterCopyAndMosaic(t *testing.T) {
+	for _, mosaic := range []bool{false, true} {
+		name := "copy"
+		if mosaic {
+			name = "mosaic"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newMosaicShelf(t)
+			ctx := t.Context()
+			const entity store.EntityID = "entity-target"
+			rule := shelfRules()[0]
+			if mosaic {
+				rule = shelfMosaicRules()[len(shelfRules())]
+			}
+			s.entity(entity, rule.Kind)
+			cover := solidCover(t, red, 40)
+			member := s.item("red", cover)
+			if mosaic {
+				s.tags(entity, member)
+				for i, c := range []color.RGBA{green, blue, yellow} {
+					s.tags(entity, s.item([]string{"green", "blue", "yellow"}[i], solidCover(t, c, 42+i*2)))
+				}
+			} else {
+				s.holds(entity, member, 1)
+			}
 
-	obstruction := manualMarkerPath(s.svc.PosterPath(blocked))
-	if err := os.Mkdir(obstruction, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(obstruction, "child"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	filter := store.LibraryFilter{AllLibraries: true}
-	err := s.st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: blocked, Slot: SlotPoster, SourceURL: "https://images.example.test/picked.jpg", Filter: &filter,
-		WithArtworkLock: func(run func() error) error { return s.svc.WithManualArtworkLock(ctx, blocked, SlotPoster, run) },
-		StageArtwork:    func() ([]byte, error) { return []byte(solidCover(t, magenta, 48)), nil },
-		PublishArtwork:  s.svc.PublishAuthorizedManualArtwork,
-	})
-	var obstructionErr *os.PathError
-	if !errors.As(err, &obstructionErr) || obstructionErr.Path != obstruction {
-		t.Fatalf("pin did not encounter the obstructed marker: %v", err)
-	}
-	if s.svc.RecoverManualArtwork(ctx) != nil || !s.st.ArtworkPublicationPending(ctx, blocked, SlotPoster) {
-		t.Fatal("expected a persistently pending poster after recovery")
-	}
-	s.runSweep()
-	s.wantPoster(box, "", false)
-	if got := s.poster(tag); !healthy[got] || !s.svc.EntityPosterInherited(tag) {
-		t.Fatal("grouping did not fall back to a healthy member instead of using the obstructed fourth tile")
+			// The destination writer stalls publication after source selection.
+			s.svc.entityPosterMu.Lock()
+			sweepDone := make(chan error, 1)
+			go func() {
+				wrote, err := s.svc.inheritEntityPoster(ctx, store.EntityRef{ID: entity, LibraryID: s.lib}, rule)
+				if err == nil && !wrote {
+					err = errors.New("entity poster was not published")
+				}
+				sweepDone <- err
+			}()
+			deadline := time.Now().Add(3 * time.Second)
+			for s.svc.manualArtworkMu.TryLock() {
+				s.svc.manualArtworkMu.Unlock()
+				if time.Now().After(deadline) {
+					s.svc.entityPosterMu.Unlock()
+					t.Fatal("entity sweep did not lock the manual artwork sources")
+				}
+				runtime.Gosched()
+			}
+
+			obstruction := manualMarkerPath(s.svc.PosterPath(member))
+			if err := os.Mkdir(obstruction, 0o700); err != nil {
+				s.svc.entityPosterMu.Unlock()
+				t.Fatal(err)
+			}
+			filter := store.LibraryFilter{AllLibraries: true}
+			pinStarted, pinDone := make(chan struct{}), make(chan error, 1)
+			newCover := []byte(solidCover(t, magenta, 48))
+			go func() {
+				pinDone <- s.st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+					MediaID: member, Slot: SlotPoster, SourceURL: UploadedSourceURL(newCover), Filter: &filter,
+					WithArtworkLock: func(run func() error) error {
+						close(pinStarted)
+						return s.svc.WithManualArtworkLock(ctx, member, SlotPoster, run)
+					},
+					ApplyArtwork: func() (func() error, error) {
+						return s.svc.ApplyAuthorizedManualArtwork(ctx, member, SlotPoster, newCover)
+					},
+				})
+			}()
+			<-pinStarted
+			select {
+			case err := <-pinDone:
+				s.svc.entityPosterMu.Unlock()
+				t.Fatalf("pin finished before the Entity publication: %v", err)
+			case <-time.After(25 * time.Millisecond):
+			}
+			s.svc.entityPosterMu.Unlock()
+			if err := <-sweepDone; err != nil {
+				t.Fatal(err)
+			}
+			var obstructionErr *os.PathError
+			if err := <-pinDone; !errors.As(err, &obstructionErr) || obstructionErr.Path != obstruction {
+				t.Fatalf("pin did not reach its obstructed marker: %v", err)
+			}
+			if mosaic {
+				tiles := quarters(s.decodePoster(entity))
+				if !hasTile(tiles, red) || hasTile(tiles, magenta) {
+					t.Fatalf("mosaic used the failed pin: %v", tiles)
+				}
+			} else {
+				s.wantPoster(entity, cover, true)
+			}
+			if candidates, err := s.st.ArtworkCandidates(ctx, member, SlotPoster, filter); err != nil || len(candidates) != 0 {
+				t.Fatalf("failed pin left a candidate: %+v, %v", candidates, err)
+			}
+		})
 	}
 }
 

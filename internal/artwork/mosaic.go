@@ -106,7 +106,7 @@ func (s *Service) mosaicTiles(ctx context.Context, id store.EntityID, rule Entit
 				return nil, err
 			}
 			for _, candidate := range page {
-				info, ok := candidate.usable(ctx, s)
+				info, ok := candidate.usable()
 				if !ok || sizes[info.Size()] {
 					continue
 				}
@@ -132,15 +132,12 @@ func (s *Service) composeMosaic(ctx context.Context, tiles []mosaicTile) ([]byte
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(mosaicGutterColor), image.Point{}, draw.Src)
 	half := mosaicGutter / 2
 	for i, tile := range tiles {
-		if tile.candidate.pending(ctx, s) {
-			return nil, false
-		}
 		path, err := s.derivative(ctx, tile.candidate.path, "", SlotPoster, mosaicTileBucket)
 		if err != nil {
 			return nil, false
 		}
 		img, ok := decodeBoundedImage(path)
-		if !ok || tile.candidate.pending(ctx, s) {
+		if !ok {
 			return nil, false
 		}
 		col, row := i%2, i/2

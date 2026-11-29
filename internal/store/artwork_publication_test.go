@@ -3,123 +3,169 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
 
 const (
-	pendingArtworkMedia   MediaID   = "media-alpha"
-	pendingArtworkLibrary LibraryID = "library-local"
-	pendingArtworkSlot              = "poster"
+	artworkTestMedia   MediaID   = "media-alpha"
+	artworkTestLibrary LibraryID = "library-local"
+	artworkTestSlot              = "poster"
+	artworkTestURL               = "https://images.example.test/picked.jpg"
 )
 
-func artworkTestLock(_ context.Context, _ MediaID, _ string, run func() error) error {
-	return run()
-}
-
-func interruptArtworkPublication(t *testing.T, st *Store) ArtworkCandidateApply {
-	t.Helper()
-	fault := errors.New("interrupt artwork publication after catalog commit")
-	apply := ArtworkCandidateApply{
-		MediaID: pendingArtworkMedia, Slot: pendingArtworkSlot, SourceURL: "https://images.example.test/pending.jpg",
-		Filter:          &LibraryFilter{AllLibraries: true},
+func TestArtworkPublicationRollsBackAfterAuditCommitFailure(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	// The audit insert succeeds and COMMIT fails the deferred constraint.
+	for _, stmt := range []string{
+		`CREATE TEMP TABLE pin_fault_parent (id INTEGER PRIMARY KEY)`,
+		`CREATE TEMP TABLE pin_fault_child (parent INTEGER REFERENCES pin_fault_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TEMP TRIGGER pin_fault AFTER INSERT ON main.activity_entry WHEN NEW.action = 'artwork.pin'
+		 BEGIN INSERT INTO pin_fault_child VALUES (1); END`,
+	} {
+		if _, err := st.eventsW.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `INSERT INTO media_field_provenance(media_id, field, source, parser_owned)
+		VALUES (?, ?, ?, ?)`, artworkTestMedia, ArtworkLockField(artworkTestSlot), MutationSourceScan, parserOwnedProbe); err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true}
+	var installed, rolledBack bool
+	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
+		MediaID: artworkTestMedia, Slot: artworkTestSlot, SourceURL: artworkTestURL, Filter: &filter,
 		WithArtworkLock: func(run func() error) error { return run() },
-		StageArtwork:    func() ([]byte, error) { return []byte("pending normalized artwork"), nil },
-		PublishArtwork:  func(MediaID, string, []byte) error { return fault },
+		ApplyArtwork: func() (func() error, error) {
+			installed = true
+			return func() error { rolledBack = true; return nil }, nil
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") || !installed || !rolledBack {
+		t.Fatalf("expected a failed audit commit and artwork rollback: installed=%t rollback=%t err=%v", installed, rolledBack, err)
 	}
-	if err := st.ApplyArtworkCandidate(t.Context(), apply); !errors.Is(err, fault) {
-		t.Fatalf("pin did not reach the injected publication error: %v", err)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if !st.ArtworkPublicationPending(t.Context(), apply.MediaID, apply.Slot) {
-		t.Fatal("interrupted pin did not commit its recovery intent")
-	}
-	return apply
-}
-
-func TestArtworkPublicationLookupsConcurrentWithClose(t *testing.T) {
-	st := openSeeded(t)
-	ctx := t.Context()
-	apply := interruptArtworkPublication(t, st)
-	key := artworkPublicationKey(apply.MediaID, apply.Slot)
-	start := make(chan struct{})
-	closed := make(chan struct{})
-	var workers sync.WaitGroup
-	workers.Add(2)
-	go func() {
-		defer workers.Done()
-		<-start
-		for range 20 {
-			if !st.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-				t.Error("artwork read exposed the interrupted slot")
-			}
-		}
-		<-closed
-		if !st.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-			t.Error("artwork read after close did not fail closed")
-		}
-	}()
-	go func() {
-		defer workers.Done()
-		<-start
-		for range 20 {
-			_ = st.recoverArtworkPublication(ctx, key, artworkTestLock, apply.PublishArtwork)
-		}
-		<-closed
-		if err := st.recoverArtworkPublication(ctx, key, artworkTestLock, apply.PublishArtwork); !errors.Is(err, ErrClosed) {
-			t.Errorf("recovery lookup after close: %v", err)
-		}
-	}()
-	close(start)
-	err := st.Close()
-	close(closed)
-	workers.Wait()
+	reopened, err := Open(ctx, st.dataDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestArtworkRecoveryHonorsCommittedUnlock(t *testing.T) {
-	ctx := t.Context()
-	st := openSeeded(t)
-	apply := interruptArtworkPublication(t, st)
-	if _, err := st.SetMediaFieldLock(ctx, apply.MediaID, ArtworkLockField(apply.Slot), false, *apply.Filter); err != nil {
-		t.Fatal(err)
-	}
-	candidateID := ArtworkCandidateID(apply.MediaID, apply.Slot, apply.SourceURL)
-	candidate, err := st.ArtworkCandidate(ctx, candidateID, *apply.Filter)
-	if err != nil || !candidate.Applied || posterLocked(t, st) {
-		t.Fatalf("fixture did not reach the committed unlock before candidate cleanup: %+v, %v", candidate, err)
-	}
-	st = reopenPendingArtworkStore(t, st, Options{})
-	if err := st.RecoverArtworkPublications(ctx, artworkTestLock, func(MediaID, string, []byte) error {
-		t.Error("recovery tried to publish artwork after its provenance was unlocked")
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if st.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-		t.Fatal("unlocked pin still suppresses the artwork slot")
+	t.Cleanup(func() { _ = reopened.Close() })
+	assertArtworkPinRolledBack(t, reopened)
+	var source MutationSource
+	var parserOwned int
+	err = reopened.catalogR.QueryRowContext(ctx, `SELECT source, parser_owned FROM media_field_provenance
+		WHERE media_id = ? AND field = ?`, artworkTestMedia, ArtworkLockField(artworkTestSlot)).Scan(&source, &parserOwned)
+	if err != nil || source != MutationSourceScan || parserOwned != parserOwnedProbe {
+		t.Fatalf("audit rollback lost the prior provenance: %q/%d, %v", source, parserOwned, err)
 	}
 }
 
-func TestPendingArtworkRecoversFromProtectedBackup(t *testing.T) {
+func assertArtworkPinRolledBack(t *testing.T, st *Store) {
+	t.Helper()
+	ctx := t.Context()
+	filter := LibraryFilter{AllLibraries: true}
+	candidates, err := st.ArtworkCandidates(ctx, artworkTestMedia, artworkTestSlot, filter)
+	if err != nil || len(candidates) != 0 || posterLocked(t, st) {
+		t.Fatalf("failed pin committed a candidate or lock: %+v, %v", candidates, err)
+	}
+	var count int
+	if err := st.eventsR.QueryRowContext(ctx, `SELECT count(*) FROM activity_entry WHERE action = ?`, ActivityArtworkPin).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed pin audit count = %d, %v", count, err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT count(*) FROM server_config WHERE key GLOB 'artwork.*:*'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed pin left a publication record: %d, %v", count, err)
+	}
+}
+
+type inspectArtworkBackupSealer struct {
+	SnapshotSealer
+}
+
+func (s inspectArtworkBackupSealer) SealDirectory(ctx context.Context, sourceDir, envelopePath string) (string, error) {
+	root, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	for _, path := range []string{"operational/artwork-publications", "operational/artwork", "operational/cache", "artwork"} {
+		if _, err := root.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			return "", errors.New("destination staging contains artwork files")
+		}
+	}
+	return s.SnapshotSealer.SealDirectory(ctx, sourceDir, envelopePath)
+}
+
+func TestBackupWaitsForArtworkPublicationAndRestoresSettledState(t *testing.T) {
 	ctx := t.Context()
 	st := openSeeded(t)
-	apply := interruptArtworkPublication(t, st)
 	installBackupTestSealer(st, st.dataDir)
-	result, err := st.Backup(ctx, filepath.Join(st.dataDir, "pending-artwork-backup"))
-	if err != nil {
+	st.SetSnapshotSealer(inspectArtworkBackupSealer{st.snapshotSealer})
+	// An orphan left by an earlier process must never travel to the backup
+	// destination during plaintext assembly.
+	orphan := filepath.Join(st.dataDir, "artwork-publications", "orphan")
+	if err := os.MkdirAll(filepath.Dir(orphan), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(orphan, []byte("unreferenced image bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(st.dataDir, "artwork-backup")
+	reached, release := make(chan struct{}), make(chan struct{})
+	applyDone := make(chan error, 1)
+	fault := errors.New("injected artwork publication failure")
+	filter := LibraryFilter{AllLibraries: true}
+	go func() {
+		applyDone <- st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
+			MediaID: artworkTestMedia, Slot: artworkTestSlot, SourceURL: artworkTestURL, Filter: &filter,
+			WithArtworkLock: func(run func() error) error { return run() },
+			ApplyArtwork: func() (func() error, error) {
+				close(reached)
+				<-release
+				return nil, fault
+			},
+		})
+	}()
+	select {
+	case <-reached:
+	case err := <-applyDone:
+		t.Fatalf("pin did not reach publication: %v", err)
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("pin did not start")
+	}
+	type backupOutcome struct {
+		result BackupResult
+		err    error
+	}
+	backupDone := make(chan backupOutcome, 1)
+	go func() {
+		result, err := st.Backup(ctx, dest)
+		backupDone <- backupOutcome{result, err}
+	}()
+	select {
+	case outcome := <-backupDone:
+		close(release)
+		t.Fatalf("backup crossed an unsettled publication: %v", outcome.err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(release)
+	if err := <-applyDone; !errors.Is(err, fault) {
+		t.Fatalf("pin error = %v", err)
+	}
+	outcome := <-backupDone
+	if outcome.err != nil {
+		t.Fatal(outcome.err)
 	}
 	opener, _ := bootstrapBackupTestCredentials(t, st.dataDir, time.Now())
 	restoredDir := filepath.Join(t.TempDir(), "clean-restore")
-	if _, err := RestoreBackupWithOptions(ctx, result.Envelope, restoredDir, RestoreOptions{SnapshotOpener: opener}); err != nil {
+	if _, err := RestoreBackupWithOptions(ctx, outcome.result.Envelope, restoredDir, RestoreOptions{SnapshotOpener: opener}); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := Open(ctx, restoredDir, Options{})
@@ -127,92 +173,28 @@ func TestPendingArtworkRecoversFromProtectedBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restored.Close() })
-	if !restored.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-		t.Fatal("clean restore did not have the pending intent")
-	}
-	var got string
-	if err := restored.RecoverArtworkPublications(ctx, artworkTestLock, func(id MediaID, slot string, data []byte) error {
-		if id != apply.MediaID || slot != apply.Slot {
-			t.Errorf("recovered unexpected artwork slot %s/%s", id, slot)
-		}
-		got = string(data)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got != "pending normalized artwork" || restored.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-		t.Fatalf("restored publication did not finish with the backup payload: %q", got)
+	assertArtworkPinRolledBack(t, restored)
+	if _, err := os.Stat(filepath.Join(restoredDir, "artwork-publications")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restored backup includes a publication stage: %v", err)
 	}
 }
 
-func TestReplacementArtworkPinAfterEncryptionCancellationAndRestart(t *testing.T) {
-	ctx := t.Context()
+func TestOpenRejectsObsoleteArtworkPublicationState(t *testing.T) {
 	st := openSeeded(t)
-	apply := interruptArtworkPublication(t, st)
-	if err := st.SetLibraryBacking(ctx, pendingArtworkLibrary, false, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(st.artworkPublicationDir(pendingArtworkLibrary)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("encryption did not erase the staged image: %v", err)
-	}
-	if err := st.SetLibraryBacking(ctx, pendingArtworkLibrary, false, false); err != nil {
-		t.Fatal(err)
-	}
-	st = reopenPendingArtworkStore(t, st, Options{})
-	if err := st.RecoverArtworkPublications(ctx, artworkTestLock, func(MediaID, string, []byte) error {
-		t.Error("recovery attempted to publish the discarded image")
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !st.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-		t.Fatal("canceling encryption exposed stale artwork before replacement")
-	}
-	apply.SourceURL = "https://images.example.test/replacement.jpg"
-	apply.StageArtwork = func() ([]byte, error) { return []byte("replacement"), nil }
-	var published string
-	apply.PublishArtwork = func(_ MediaID, _ string, data []byte) error {
-		published = string(data)
-		return nil
-	}
-	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
-		t.Fatal(err)
-	}
-	if published != "replacement" || st.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-		t.Fatalf("replacement publication did not finish: %q", published)
-	}
-}
-
-func TestArtworkStageRecoveryRemovesOrphansAndKeepsPendingPayload(t *testing.T) {
 	ctx := t.Context()
-	st := openSeeded(t)
-	apply := interruptArtworkPublication(t, st)
-	// Both interrupted staging before commit and failed cleanup after intent
-	// retirement leave a stage file with no matching catalog key.
-	var orphanPaths []string
-	for _, slot := range []string{"backdrop", "thumbnail"} {
-		orphan := artworkPublication{
-			MediaID: apply.MediaID, Slot: slot, Activity: ActivityEntry{LibraryID: pendingArtworkLibrary},
-		}
-		if err := st.stageArtworkPublication(orphan, []byte("unreferenced plaintext")); err != nil {
-			t.Fatal(err)
-		}
-		orphanPaths = append(orphanPaths, st.artworkPublicationPath(orphan))
-	}
-	st = reopenPendingArtworkStore(t, st, Options{})
-	if err := st.RecoverArtworkPublications(ctx, artworkTestLock, apply.PublishArtwork); err != nil {
+	if _, err := st.catalogW.ExecContext(ctx, `INSERT INTO server_config(key, value, updated_at_ms)
+		VALUES ('artwork.publication:legacy', '{"Data":"legacy plaintext"}', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range orphanPaths {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("startup retained orphaned publication stage %s: %v", path, err)
-		}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
 	}
-	intent := artworkPublication{
-		MediaID: apply.MediaID, Slot: apply.Slot, Activity: ActivityEntry{LibraryID: pendingArtworkLibrary},
+	reopened, err := Open(ctx, st.dataDir, Options{})
+	if reopened != nil {
+		_ = reopened.Close()
 	}
-	if _, err := os.Stat(st.artworkPublicationPath(intent)); err != nil || !st.ArtworkPublicationPending(ctx, apply.MediaID, apply.Slot) {
-		t.Fatalf("startup removed a referenced stage after publication failed: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "unfinished artwork from a development build") {
+		t.Fatalf("opened a catalog with obsolete artwork publication state: %v", err)
 	}
 }
 
@@ -224,10 +206,10 @@ func TestSealWithoutArtworkScrubDoesNotWaitForSharedCatalogReader(t *testing.T) 
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	cipher := copyEncryptedLibraryDBCipher{}
-	if err := st.UnsealEncryptedLibraryDB(ctx, pendingArtworkLibrary, cipher); err != nil {
+	if err := st.UnsealEncryptedLibraryDB(ctx, artworkTestLibrary, cipher); err != nil {
 		t.Fatal(err)
 	}
-	holdArtworkTestCatalogSnapshot(t, st)
+	read := holdArtworkTestCatalogSnapshot(t, st)
 	if _, err := st.catalogW.ExecContext(ctx, `INSERT INTO server_config(key, value, updated_at_ms) VALUES ('unrelated', 'changed', 0)`); err != nil {
 		t.Fatal(err)
 	}
@@ -235,56 +217,15 @@ func TestSealWithoutArtworkScrubDoesNotWaitForSharedCatalogReader(t *testing.T) 
 	if err := st.catalogW.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &checkpointed); err != nil || busy == 0 {
 		t.Fatalf("fixture did not block the shared WAL checkpoint: busy=%d, %v", busy, err)
 	}
-	if err := st.SealEncryptedLibraryDB(ctx, pendingArtworkLibrary, cipher); err != nil {
+	if err := st.SealEncryptedLibraryDB(ctx, artworkTestLibrary, cipher); err != nil {
 		t.Fatalf("seal waited for an unrelated shared catalog reader: %v", err)
 	}
-	if st.EncryptedLibraryDBRegistered(pendingArtworkLibrary) {
+	if st.EncryptedLibraryDBRegistered(artworkTestLibrary) {
 		t.Fatal("seal left the private database registered")
-	}
-}
-
-func TestLegacyArtworkScrubMarkerSurvivesInterruptedCheckpoint(t *testing.T) {
-	ctx := t.Context()
-	st := openSeeded(t)
-	apply := interruptArtworkPublication(t, st)
-	key := artworkPublicationKey(apply.MediaID, apply.Slot)
-	data, err := apply.StageArtwork()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.catalogW.ExecContext(ctx, `UPDATE server_config SET value = json_set(value, '$.Data', ?) WHERE key = ?`,
-		base64.StdEncoding.EncodeToString(data), key); err != nil {
-		t.Fatal(err)
-	}
-	read := holdArtworkTestCatalogSnapshot(t, st)
-	if err := st.SetLibraryBacking(ctx, pendingArtworkLibrary, false, true); err == nil ||
-		!strings.Contains(err.Error(), "checkpoint shared catalog") {
-		t.Fatalf("legacy scrub did not reach the obstructed checkpoint: %v", err)
-	}
-	scrubKey := artworkScrubPrefix + string(pendingArtworkLibrary)
-	checkMarker := func(want bool) {
-		t.Helper()
-		var marker bool
-		if err := st.catalogR.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM server_config WHERE key = ?)`,
-			scrubKey).Scan(&marker); err != nil || marker != want {
-			t.Fatalf("durable scrub marker = %t, want %t (%v)", marker, want, err)
-		}
-	}
-	checkMarker(true)
-	var inline bool
-	if err := st.catalogR.QueryRowContext(ctx, `SELECT json_type(value, '$.Data') IS NOT NULL FROM server_config WHERE key = ?`,
-		key).Scan(&inline); err != nil || inline {
-		t.Fatalf("legacy bytes were not removed ahead of the checkpoint: %v", err)
 	}
 	if err := read.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	st = reopenPendingArtworkStore(t, st, Options{})
-	checkMarker(true)
-	if err := st.SetLibraryBacking(ctx, pendingArtworkLibrary, false, true); err != nil {
-		t.Fatalf("retry legacy scrub: %v", err)
-	}
-	checkMarker(false)
 }
 
 func holdArtworkTestCatalogSnapshot(t *testing.T, st *Store) *sql.Tx {
@@ -303,17 +244,4 @@ func holdArtworkTestCatalogSnapshot(t *testing.T, st *Store) *sql.Tx {
 		t.Fatal(err)
 	}
 	return read
-}
-
-func reopenPendingArtworkStore(t *testing.T, st *Store, opts Options) *Store {
-	t.Helper()
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(t.Context(), st.dataDir, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	return reopened
 }
