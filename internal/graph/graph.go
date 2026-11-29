@@ -554,6 +554,7 @@ type Handler struct {
 	governor        GovernorStatusProvider
 	feedSearcher    FeedSearcher
 	feedProber      FeedProber
+	feedPreviewer   FeedPreviewer
 	feedErrorClass  func(error) store.FeedErrorClass
 	feedPoller      SubscriptionPoller
 	// feedCatalogue overrides the store's feed-catalogue reads and writes;
@@ -7621,6 +7622,7 @@ var mutationFields = map[string]bool{
 	"setsubscriptionretention":           true,
 	"setsubscriptiondownloadpolicy":      true, // CORE-2957: manager-gated download policy
 	"followfeed":                         true, // CORE-2953: adult or manager follows a public feed
+	"previewfeed":                        true, // CORE-3672: adult previews a public feed and registers one entry stream, no Subscription
 	"refreshsubscription":                true, // CORE-2955: follower manual feed refresh, rate-limited
 	"refreshallsubscriptions":            true, // CORE-2955: Manager refresh of every feed
 	"runjob":                             true,

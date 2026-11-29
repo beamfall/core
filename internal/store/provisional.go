@@ -212,6 +212,16 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 				return "", "", ErrProvisionalRegistrationConflict
 			}
 		}
+		if isPreviewKey(p.GUID) {
+			// A preview played again is live again: it leaves the trash and its
+			// expiry clock restarts.
+			if _, err := tx.ExecContext(ctx, `UPDATE media SET trashed_at_ms = NULL WHERE id = ? AND extra = 1`, mediaID); err != nil {
+				return "", "", err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE media_file SET last_seen_at_ms = ? WHERE media_id = ? AND provisional = 1`, timeToMillis(time.Now().UTC()), mediaID); err != nil {
+				return "", "", err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return "", "", err
 		}
@@ -247,10 +257,10 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 		return "", "", err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by)
-		VALUES (?, ?, ?, 0, ?, ?, ?, 'scan')
+		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, extra)
+		VALUES (?, ?, ?, 0, ?, ?, ?, 'scan', ?)
 		ON CONFLICT(id) DO NOTHING
-	`, mediaID, p.LibraryID, p.Title, p.Container, p.Codec, p.Class); err != nil {
+	`, mediaID, p.LibraryID, p.Title, p.Container, p.Codec, p.Class, isPreviewKey(p.GUID)); err != nil {
 		return "", "", err
 	}
 	if err := insertProvisionalMediaFile(ctx, tx, mediaID, p.TeePath); err != nil {

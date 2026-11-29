@@ -47,6 +47,27 @@ type feedEntryLookup interface {
 	SubscriptionEntryForMedia(ctx context.Context, mediaID store.MediaID) (store.SubscriptionEntry, store.Subscription, bool, error)
 }
 
+// PreviewStream is the server-held origin of an entry played from a feed
+// preview before the feed is followed (CORE-3672). FeedStream.OriginURL and
+// FeedURL are server-only secrets, as for a catalogued entry.
+type PreviewStream struct {
+	FeedStream
+	// EnclosureType seeds container and codec until the file is probed.
+	EnclosureType string
+}
+
+// FeedPreviewLookup resolves a previewed entry's origin by the Media a preview
+// play registered. ok is false when the preview has expired or is unknown.
+type FeedPreviewLookup interface {
+	PreviewStreamForMedia(ctx context.Context, mediaID store.MediaID) (PreviewStream, bool)
+}
+
+// SetFeedPreviews wires the lookup that lets a previewed entry of an unfollowed
+// feed play through the proxy. Optional; nil leaves such a Media unavailable.
+func (s *Service) SetFeedPreviews(lookup FeedPreviewLookup) {
+	s.feedPreviews = lookup
+}
+
 // SetFeedStreams wires the origin-stream registrar so a catalogued feed entry
 // without a playable file plays through the proxy. Optional; nil (the
 // default) leaves such a Media unavailable.
@@ -73,11 +94,30 @@ func playableFiles(files []store.MediaFile) []store.MediaFile {
 // proxy. ok is false when media is not such an entry, so the caller keeps its
 // own unavailable verdict.
 func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, media store.Media, suffix string, timeline Timeline, profile CapabilityProfile, priority Priority, ov quirkOverlay) (dec decision, ok bool, err error) {
-	if s.feedStreams == nil || s.feedEntries == nil {
+	if s.feedStreams == nil {
 		return decision{}, false, nil
 	}
-	entry, sub, found, lookupErr := s.feedEntries.SubscriptionEntryForMedia(ctx, media.ID)
-	if lookupErr != nil || !found || entry.EnclosureURL == "" {
+	var stream FeedStream
+	var enclosureType string
+	if s.feedEntries != nil {
+		entry, sub, found, lookupErr := s.feedEntries.SubscriptionEntryForMedia(ctx, media.ID)
+		if lookupErr == nil && found && entry.EnclosureURL != "" {
+			stream = FeedStream{
+				LibraryID: sub.LibraryID,
+				Key:       store.SubscriptionEntryStreamKey(sub.ID, entry.GUID),
+				OriginURL: entry.EnclosureURL,
+				FeedURL:   sub.FeedURL,
+				AuthRef:   sub.AuthRef,
+			}
+			enclosureType = entry.EnclosureType
+		}
+	}
+	if stream.OriginURL == "" && s.feedPreviews != nil {
+		if preview, ok := s.feedPreviews.PreviewStreamForMedia(ctx, media.ID); ok && preview.OriginURL != "" {
+			stream, enclosureType = preview.FeedStream, preview.EnclosureType
+		}
+	}
+	if stream.OriginURL == "" {
 		return decision{}, false, nil
 	}
 	unavailable := func(reason string) (decision, bool, error) {
@@ -89,19 +129,10 @@ func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, medi
 	}
 	container, codec := media.Container, media.Codec
 	if container == "" || codec == "" {
-		container, codec = enclosureFormat(entry.EnclosureType)
+		container, codec = enclosureFormat(enclosureType)
 	}
-	registered, regErr := s.feedStreams.RegisterFeedStream(ctx, FeedStream{
-		LibraryID: sub.LibraryID,
-		Key:       store.SubscriptionEntryStreamKey(sub.ID, entry.GUID),
-		Title:     media.Title,
-		Container: container,
-		Codec:     codec,
-		Class:     class,
-		OriginURL: entry.EnclosureURL,
-		FeedURL:   sub.FeedURL,
-		AuthRef:   sub.AuthRef,
-	})
+	stream.Title, stream.Container, stream.Codec, stream.Class = media.Title, container, codec, class
+	registered, regErr := s.feedStreams.RegisterFeedStream(ctx, stream)
 	// A registration bound to another Media would front bytes this grant does
 	// not name; refuse rather than mint a token for it.
 	if regErr != nil || registered != media.ID {
@@ -142,6 +173,9 @@ func (s *Service) feedStreamDecision(ctx context.Context, scope auth.Scope, medi
 		timeline: timeline,
 	}, true, nil
 }
+
+// EnclosureFormat is enclosureFormat for the composition root's feed preview.
+func EnclosureFormat(mimeType string) (container, codec string) { return enclosureFormat(mimeType) }
 
 // enclosureFormat maps an enclosure MIME type to a container and codec; ""
 // lets the provisional writer apply its audio default.

@@ -1103,6 +1103,11 @@
       "tier": "session"
     },
     {
+      "field": "previewfeed",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "previewhomeshelf",
       "effect": "read",
       "tier": "session"
@@ -47361,6 +47366,67 @@
         {
           "name": "role",
           "kind": "scalar"
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "previewfeed",
+      "kind": "object",
+      "children": [
+        {
+          "name": "entries",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "durationSeconds",
+                "kind": "scalar"
+              },
+              {
+                "name": "entryID",
+                "kind": "scalar"
+              },
+              {
+                "name": "publishedAt",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "title",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "durationSeconds",
+              "kind": "scalar"
+            },
+            {
+              "name": "entryID",
+              "kind": "scalar"
+            },
+            {
+              "name": "publishedAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "title",

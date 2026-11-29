@@ -1,16 +1,21 @@
+import { Play } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlErrorCode } from "@/lib/api";
 import {
+  type FeedPreview,
   type FeedSearchResult,
   type FeedSubscription,
   type FeedTrendingResult,
   fetchTrendingFeeds,
   followFeed,
+  previewFeed,
   searchFeeds,
 } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useViewerIdentity } from "@/lib/session";
 import {
   asFeedURL,
   canDiscoverFeedURL,
@@ -22,6 +27,9 @@ import {
   policyHintKey,
   policyLabelKey,
 } from "../../lib/feeds";
+import { mediaPath } from "../../lib/mediaAddress";
+import { playState } from "../../lib/trackList";
+import { preloadPlayer } from "../../player/preload";
 
 type SearchState =
   | { kind: "idle" }
@@ -53,6 +61,13 @@ export function FeedFollowPanel({
   onFollowed: (subscription: FeedSubscription) => void;
 }) {
   const t = useT();
+  const identity = useViewerIdentity();
+  const navigate = useNavigate();
+  const [previewOpen, setPreviewOpen] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, FeedPreview>>({});
+  const [previewError, setPreviewError] = useState<
+    "feedsPreviewFailed" | "feedsPreviewPlayFailed" | null
+  >(null);
   const id = useId();
   const locale = useDisplayLocale();
   const [trending, setTrending] = useState<FeedTrendingResult[]>([]);
@@ -133,6 +148,79 @@ export function FeedFollowPanel({
     }
   }
 
+  async function togglePreview(feedURL: string) {
+    if (previewOpen === feedURL) {
+      setPreviewOpen(null);
+      return;
+    }
+    setPreviewOpen(feedURL);
+    setPreviewError(null);
+    if (previews[feedURL]) return;
+    try {
+      const preview = await previewFeed(feedURL, { libraryID });
+      setPreviews((prev) => ({ ...prev, [feedURL]: preview }));
+    } catch {
+      setPreviewError("feedsPreviewFailed");
+    }
+  }
+
+  // The server registers the episode's stream and answers with the Media it
+  // plays as; the ordinary player takes it from there. No Subscription exists.
+  async function playPreview(feedURL: string, entryID: string, title: string) {
+    setPreviewError(null);
+    try {
+      const preview = await previewFeed(feedURL, { libraryID, entryID });
+      if (!preview.mediaID) throw new Error("no media");
+      navigate(mediaPath("watch", preview.mediaID), {
+        state: playState(identity, [], { id: preview.mediaID, title }),
+      });
+    } catch {
+      setPreviewError("feedsPreviewPlayFailed");
+    }
+  }
+
+  function previewPanel(feedURL: string, title: string) {
+    if (previewOpen !== feedURL) return null;
+    const preview = previews[feedURL];
+    return (
+      <div className="ml-12 flex flex-col gap-1" data-preview={feedURL}>
+        {!preview && !previewError && (
+          <span role="status" className="text-sm text-[var(--text-muted)]">
+            {t("feedsPreviewLoading")}
+          </span>
+        )}
+        {previewError && (
+          <span role="alert" className="text-sm text-[var(--text-muted)]">
+            {t(previewError)}
+          </span>
+        )}
+        {preview && (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {preview.entries.map((entry) => {
+              const entryTitle = entry.title || t("feedsUntitled");
+              return (
+                <li key={entry.entryID} className="flex items-center gap-3 py-1">
+                  <button
+                    type="button"
+                    className="bf-row-play"
+                    aria-label={t("feedsPreviewPlay", { title: entryTitle })}
+                    onClick={() => void playPreview(feedURL, entry.entryID, entryTitle)}
+                    onPointerEnter={preloadPlayer}
+                    onFocus={preloadPlayer}
+                  >
+                    <Play aria-hidden />
+                  </button>
+                  <span className="min-w-0 flex-1 break-words text-sm">{entryTitle}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <span className="sr-only">{title}</span>
+      </div>
+    );
+  }
+
   function followButton(feedURL: string, title: string) {
     const done = followed.has(feedURL);
     return (
@@ -163,22 +251,34 @@ export function FeedFollowPanel({
           const title = result.title || t("feedsUntitled");
           const sourceKey = "source" in result ? trendingSourceKey(result.source) : null;
           return (
-            <li key={result.feedURL} className="flex items-center gap-3">
-              <FeedArtwork title={title} src={result.artworkURL} />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-medium">{title}</span>
-                  {sourceKey && (
-                    <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+            <li key={result.feedURL} className="flex flex-col gap-2">
+              <div className="flex items-center gap-3">
+                <FeedArtwork title={title} src={result.artworkURL} />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-medium">{title}</span>
+                    {sourceKey && (
+                      <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+                    )}
+                  </div>
+                  {result.description && (
+                    <span className="break-words text-sm text-[var(--text-muted)]">
+                      {brief(result.description)}
+                    </span>
                   )}
                 </div>
-                {result.description && (
-                  <span className="break-words text-sm text-[var(--text-muted)]">
-                    {brief(result.description)}
-                  </span>
-                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-expanded={previewOpen === result.feedURL}
+                  onClick={() => void togglePreview(result.feedURL)}
+                >
+                  {previewOpen === result.feedURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+                </Button>
+                {followButton(result.feedURL, title)}
               </div>
-              {followButton(result.feedURL, title)}
+              {previewPanel(result.feedURL, title)}
             </li>
           );
         })}

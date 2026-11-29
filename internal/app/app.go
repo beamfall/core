@@ -97,6 +97,7 @@ type App struct {
 	watcherDisabled bool
 	schedule        *schedulepkg.Service
 	proxyTee        *proxytee.Service
+	feedPreviews    *feedPreviewer
 	// webhook is the Webhook Emitter Integration Plugin and its console
 	// management surface. Endpoints are opt-in (ADR-0003): with none enabled
 	// the emitter idles. Run drives it as a long-lived goroutine.
@@ -1665,6 +1666,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
+	previewer := newFeedPreviewer(subscriptionPoller, st, proxyTee)
+	graphHandler.SetFeedPreviewer(previewer)
+	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
 	graphHandler.SetWebPushPublicKey(webPushPublicKey)
 	graphHandler.SetFeedErrorClassifier(ingest.ClassifyFeedError)
@@ -1686,6 +1690,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		watcherDisabled:        watcherDisabled,
 		schedule:               scheduleService,
 		proxyTee:               proxyTee,
+		feedPreviews:           previewer,
 		webhook:                webhookManager,
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
@@ -2815,6 +2820,11 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 		if resolved > 0 {
 			logger.Info("subscription seen entries reconciled", "entries", resolved)
 		}
+	}
+	if expired, err := st.TrashExpiredPreviewMedia(ctx, time.Now().UTC().Add(-store.PreviewMediaTTL), time.Now().UTC()); err != nil {
+		logger.Warn("feed preview expiry failed", "error", err)
+	} else if expired > 0 {
+		logger.Info("expired feed previews trashed", "media", expired)
 	}
 	if trashed, skipped, err := st.ApplySubscriptionRetentionPolicies(ctx); trashDisabledConfirmationRequired(skipped, err) {
 		// One line per sweep, not per item (hard invariant 6: autonomous

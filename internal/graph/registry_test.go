@@ -42,6 +42,7 @@ var originalScopedFields = []string{
 	"ambientqueue",
 	"associatesubscriptionentry",
 	"followfeed",
+	"previewfeed", // CORE-3672
 	"refreshsubscription",
 	"setsubscriptiondownloadpolicy",
 	"subscriptionentries",

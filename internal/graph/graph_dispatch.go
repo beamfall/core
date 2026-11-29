@@ -815,6 +815,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"searchfeeds":                        newFieldHandler("searchFeeds", "searchFeeds", fieldRead, roleSession, 23),
 	"trendingfeeds":                      newFieldHandler("trendingFeeds", "trendingFeeds", fieldRead, roleSession, 23),
 	"followfeed":                         newFieldHandler("followFeed", "followFeed", fieldMutation, roleSession, 23),
+	"previewfeed":                        newFieldHandler("previewFeed", "previewFeed", fieldMutation, roleSession, 23),
 	"searchresult":                       newFieldHandler("searchResult", "searchResult", fieldRead, roleSession, 20),
 	"semanticcapability":                 newFieldHandler("semanticCapability", "semanticCapability", fieldRead, roleSession, 21),
 	"serverinfo":                         newFieldHandler("serverInfo", "", fieldRead, rolePublic, 0),
@@ -1394,6 +1395,12 @@ func dispatchFieldBlock023(dispatch *fieldDispatchContext) response {
 	if fields["followfeed"] {
 		subscription, err := h.followFeed(ctx, scope, req)
 		if resp := resolveField(dispatch, "followfeed", subscription, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["previewfeed"] {
+		preview, err := h.previewFeed(ctx, scope, req)
+		if resp := resolveField(dispatch, "previewfeed", preview, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

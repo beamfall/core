@@ -107,6 +107,7 @@ var resultTypes = map[string]any{
 	"subscriptionentries":           SubscriptionEntryInfo{},
 	"subscriptionfollow":            FollowInfo{},
 	"followfeed":                    SubscriptionInfo{},
+	"previewfeed":                   FeedPreviewInfo{},
 	"setsubscriptiondownloadpolicy": SubscriptionInfo{},
 	"jobs":                          JobInfo{},
 	"job":                           JobInfo{},

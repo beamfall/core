@@ -1274,6 +1274,21 @@ export interface FeedSearchResult {
   description?: string | null;
 }
 
+/** One entry a feed preview lists (graph.FeedPreviewEntryInfo, CORE-3672). */
+export interface FeedPreviewEntry {
+  entryID: string;
+  title: string;
+  publishedAt?: string | null;
+  durationSeconds: number;
+}
+
+/** A feed preview (graph.FeedPreviewInfo). mediaID is set only when an entry was selected. */
+export interface FeedPreview {
+  title: string;
+  entries: FeedPreviewEntry[];
+  mediaID?: string | null;
+}
+
 /** One trendingFeeds result (graph.FeedTrendingResult, CORE-3554): a feed a
  * person can follow, with the directory it came from. */
 export interface FeedTrendingResult extends FeedSearchResult {
