@@ -342,9 +342,11 @@ type InfoResponse struct {
 	Streams             []StreamChoice `json:"streams"`
 	Timeline            Timeline       `json:"timeline"`
 	// Parts is the negotiated Version's ordered Parts, which play
-	// back-to-back as one timeline. A single-file item carries one Part; clients
-	// that ignore it play the first (primary) Part as today. Omitted when the
-	// item is unavailable.
+	// back-to-back as one timeline. Present only for a multi-Part Version (and
+	// an image's single Part); clients that ignore it play the first (primary)
+	// Part only. Each Part streams from the direct-play URL plus "/parts/" and
+	// its selector, and carries its duration and book-wide start offset when
+	// known (CORE-3636). Omitted when the item is unavailable.
 	Parts []PartInfo `json:"parts,omitempty"`
 	// Versions lists the Media's Versions when it has two or more, marking the
 	// negotiated one selected, so a client can offer a version picker. Omitted
@@ -652,6 +654,7 @@ type Service struct {
 	decisionLookup decisionLookup
 	feedStreams    FeedStreamRegistrar
 	feedEntries    feedEntryLookup
+	partDurations  partDurationCache
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -874,13 +877,24 @@ type decision struct {
 // position without exposing any path or content fingerprint, and resolves to the
 // file plane only server-side under current authorization. Ordinal is its
 // 0-based timeline position. The raw content fingerprint is never client-visible.
+//
+// A client streams a Part by appending "/parts/" + Selector to the direct-play
+// stream URL (CORE-3636). DurationSeconds is the Part's own runtime and
+// StartSeconds its offset on the book-wide timeline (the sum of the earlier
+// Parts' durations), so a client can lay the Parts out as one timeline. Both
+// are omitted when a Part's runtime is unknown, and StartSeconds is omitted
+// for every Part after the first unknown one.
 type PartInfo struct {
-	Ordinal  int    `json:"ordinal"`
-	Selector string `json:"selector"`
+	Ordinal         int      `json:"ordinal"`
+	Selector        string   `json:"selector"`
+	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
+	StartSeconds    *float64 `json:"startSeconds,omitempty"`
 	// versionLabel and partOrdinal are the internal coordinates the selector is
 	// minted from; they are never marshaled (the selector is the only wire form).
 	versionLabel string
 	partOrdinal  int
+	// file is the Part's catalog file, probed for its runtime; never marshaled.
+	file store.MediaFile
 }
 
 // mintSelectors stamps each Part's opaque Selector from its internal coordinates,
@@ -1374,6 +1388,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if media.DurationSeconds <= 0 && len(parts) <= 1 {
 		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate)
 	}
+	parts = s.stampPartTimeline(ctx, media, parts)
 	timeline.DurationSeconds = media.DurationSeconds
 	barred := unknownHeightBarred(media, profile, alternate || versioned || len(versions) > 0)
 	// Resolution badges (CORE-2485) describe the negotiated file as judged
@@ -1944,7 +1959,7 @@ func (s *Service) negotiateVersion(ctx context.Context, media store.Media, files
 	}
 	parts := make([]PartInfo, len(version))
 	for i, part := range version {
-		parts[i] = PartInfo{Ordinal: part.PartOrdinal, versionLabel: part.VersionLabel, partOrdinal: part.PartOrdinal}
+		parts[i] = PartInfo{Ordinal: part.PartOrdinal, versionLabel: part.VersionLabel, partOrdinal: part.PartOrdinal, file: part}
 	}
 	return version[0], streams[chosen], parts, infos, nil
 }

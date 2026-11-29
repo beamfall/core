@@ -102,10 +102,9 @@ type SelectedSource struct {
 // Resolve validates a selector's signature, expiry, and Profile binding against
 // the request scope, returning the logical coordinates it names. Resolve does
 // NOT perform Reveal/Sealed/visibility checks itself — that is the caller's job
-// at byte-serve time via the live LibraryFilter and sealed predicate. Resolve is
-// the server-side resolution seam: this slice exercises it via unit round-trip
-// tests; a future selector-accepting byte route (Part-navigate / asset-by-
-// selector) is its production consumer (listed as a MUSIC-2 residual).
+// at byte-serve time via the live LibraryFilter and sealed predicate. Its
+// production consumer is the direct route's Part request,
+// /api/media/direct/{token}/parts/{selector} (CORE-3636).
 func (s *SelectorService) Resolve(selector string, scope auth.Scope) (SelectedSource, error) {
 	if len(s.key) == 0 {
 		return SelectedSource{}, errors.New("selector key is required")

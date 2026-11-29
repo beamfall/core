@@ -47,6 +47,7 @@ type Handler struct {
 	encryptedBytes        EncryptedByteDecryptor
 	mediaResolver         func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
 	subtitleSearch        SubtitleSearcher
+	selectors             *playback.SelectorService
 	renditionUseMu        sync.Mutex
 	renditionUseAt        map[store.PlaybackRenditionID]time.Time
 }
@@ -61,6 +62,13 @@ type SealedPredicate func(libraryID store.LibraryID) bool
 // SetSealed wires the Sealed Library predicate (ADR-0098 area 2). Nil disables it.
 func (h *Handler) SetSealed(sealed SealedPredicate) {
 	h.sealed = sealed
+}
+
+// SetSelectors wires the Part selector service playbackInfo mints with, so the
+// direct route can serve a multi-Part Version's later Parts (CORE-3636). Nil
+// (the default) refuses every Part request.
+func (h *Handler) SetSelectors(selectors *playback.SelectorService) {
+	h.selectors = selectors
 }
 
 // EncryptedByteDecryptor decrypts one encrypted-Library ciphertext object after
@@ -1684,6 +1692,33 @@ func (h *Handler) grantFile(ctx context.Context, mediaID store.MediaID, fingerpr
 
 var errGrantFileGone = errors.New("granted media file is not available")
 
+// selectedPart resolves a Part selector (CORE-3636) to a live file of the
+// granted Media and Version. The selector must verify for the grant's Profile,
+// name the grant's Media and the Version the grant is bound to; anything else
+// fails closed, so a selector can never redirect a grant to other bytes.
+func (h *Handler) selectedPart(ctx context.Context, selector string, scope auth.Scope, mediaID store.MediaID, versionLabel string, filter store.LibraryFilter) (store.MediaFile, error) {
+	if h.selectors == nil {
+		return store.MediaFile{}, errGrantFileGone
+	}
+	selected, err := h.selectors.Resolve(selector, scope)
+	if err != nil {
+		return store.MediaFile{}, err
+	}
+	if selected.MediaID != mediaID || selected.VersionLabel != versionLabel {
+		return store.MediaFile{}, errGrantFileGone
+	}
+	files, err := h.store.MediaFilesForMedia(ctx, mediaID, filter)
+	if err != nil {
+		return store.MediaFile{}, err
+	}
+	for _, file := range files {
+		if file.VersionLabel == selected.VersionLabel && file.PartOrdinal == selected.PartOrdinal {
+			return file, nil
+		}
+	}
+	return store.MediaFile{}, errGrantFileGone
+}
+
 // regularFileExists reports whether path names a regular file, resolved through a
 // descriptor on its own directory rather than by re-walking the name. A cache
 // probe that followed a symlink would report a hit for content the server never
@@ -1698,6 +1733,13 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.URL.Path, "/api/media/direct/")
 	if token == "" || token == r.URL.Path {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
+		return
+	}
+	// /api/media/direct/{token}/parts/{selector} serves one Part of the
+	// granted Version (CORE-3636). A token never contains "/".
+	token, selector, partRequest := strings.Cut(token, "/parts/")
+	if partRequest && (strings.Contains(token, "/") || selector == "" || strings.Contains(selector, "/")) {
+		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
 	grant, scope, err := h.verifyMediaGrant(r.Context(), token, streamtoken.TargetMediaDirect)
@@ -1715,7 +1757,9 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		if refuseAccessScheduleEnded(w, err) {
 			return
 		}
-		if h.tokens == nil {
+		// A Circle lease carries no Profile, so it cannot resolve a
+		// Profile-bound Part selector.
+		if h.tokens == nil || partRequest {
 			http.Error(w, "invalid stream token", http.StatusUnauthorized)
 			return
 		}
@@ -1747,6 +1791,13 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
+	}
+	if partRequest {
+		file, err = h.selectedPart(r.Context(), selector, scope, mediaID, file.VersionLabel, filter)
+		if err != nil {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
 	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, filter)
 	if err != nil {

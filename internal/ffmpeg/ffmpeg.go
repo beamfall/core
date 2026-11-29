@@ -59,6 +59,10 @@ type Probe struct {
 	AudioCodec      string
 	HasVideo        bool
 	DurationSeconds int
+	// ExactDurationSeconds is the same runtime unrounded, for callers that
+	// place files on one timeline back to back (a multi-Part book's Part
+	// offsets, CORE-3636), where per-file rounding would accumulate.
+	ExactDurationSeconds float64
 	// VideoWidth/VideoHeight are the first video stream's frame size in
 	// pixels; 0 when there is no video stream or the probe omits it. The
 	// transcode ladder reads these to never advertise a rendition above the
@@ -3743,6 +3747,7 @@ func parseProbe(data []byte, path string) (Probe, error) {
 	}
 	if seconds := probeDurationSeconds(&doc); seconds > 0 {
 		probe.DurationSeconds = int(math.Round(seconds))
+		probe.ExactDurationSeconds = seconds
 	}
 	if probe.VideoCodec == "" && probe.AudioCodec == "" && probe.DurationSeconds == 0 {
 		return Probe{}, errors.New("ffprobe found no media streams or duration")
