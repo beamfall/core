@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -269,7 +270,9 @@ func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
 func TestFollowSuggestionsNeverExposeFeedCredentials(t *testing.T) {
 	handler, subs := suggestionFixture(t,
 		func(name string) string {
-			return "https://alice:hunter2pw@feeds.example.com/private/" + name + "-pathsecret.xml?token=querysecret"
+			u := url.URL{Scheme: "https", User: url.UserPassword("alice", "hunter2pw"), Host: "feeds.example.com",
+				Path: "/private/" + name + "-pathsecret.xml", RawQuery: "token=querysecret"}
+			return u.String()
 		},
 		func(string) string { return "" })
 	body, resp := rawGraph(t, handler, authorizeViewer,
