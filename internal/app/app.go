@@ -1514,6 +1514,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// frozen into a pack manifest and a member sealed AFTER issue is denied at
 	// serve time.
 	offlinePacks.SetSealed(sealedPredicate)
+	offlinePacks.SetSealPending(func(id store.LibraryID) bool { return libEncryptManager.SealPending(string(id)) })
 	// The pack byte route resolves each encrypted member's immutable identity
 	// from its persisted media-file row (content fingerprint keyed by the
 	// library's file inventory) — the path is only the lookup key, never the

@@ -154,6 +154,7 @@ type ProfileTargetResolver interface {
 // Narrow by intent so the package's store coupling is explicit.
 type Store interface {
 	CreateOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time) (store.OfflinePack, error)
+	CreateAuthorizedOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time, authorize func() (string, error)) (store.OfflinePack, error)
 	OfflinePackByID(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	OfflinePacksForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
 	OfflinePackItems(ctx context.Context, id store.OfflinePackID) ([]store.OfflinePackItem, error)
@@ -228,6 +229,7 @@ type Service struct {
 	now             func() time.Time
 	resolvers       map[string]TargetResolver
 	sealed          SealedPredicate
+	sealPending     func(store.LibraryID) bool
 	encrypted       EncryptedPredicate
 	reauthorize     ScopeReauthorizer
 	content         EncryptedContentSource
@@ -619,14 +621,14 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		encodeErr := s.encryptItem(file, cek, manifestDigestRaw, uint32(i), source.size, digest, reader)
 		closeFileErr := file.Close()
 		closeReaderErr := reader.Close()
+		if closeReaderErr != nil {
+			return store.OfflinePack{}, closeReaderErr
+		}
 		if encodeErr != nil {
 			return store.OfflinePack{}, encodeErr
 		}
 		if closeFileErr != nil {
 			return store.OfflinePack{}, closeFileErr
-		}
-		if closeReaderErr != nil {
-			return store.OfflinePack{}, closeReaderErr
 		}
 		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return store.OfflinePack{}, err
@@ -652,15 +654,6 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			Envelope: base64.RawURLEncoding.EncodeToString(envelope), EnvelopeSHA256: envelopeDigest,
 		},
 	}
-	// Last of all, so nothing revoked while the items were encrypted is
-	// signed or persisted.
-	if err := s.reauthorizeBuildSources(ctx, scope, sources...); err != nil {
-		return store.OfflinePack{}, err
-	}
-	manifestJWS, err := s.authority.SignManifest(manifestClaims)
-	if err != nil {
-		return store.OfflinePack{}, err
-	}
 	storeLibraryIDs := make([]store.LibraryID, len(libraryIDs))
 	for i := range libraryIDs {
 		storeLibraryIDs[i] = store.LibraryID(libraryIDs[i])
@@ -672,7 +665,6 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		TargetKind:          req.TargetKind,
 		TargetRef:           req.TargetRef,
 		State:               store.OfflinePackReady,
-		Manifest:            manifestJWS,
 		BytesTotal:          storageBytesTotal,
 		BytesReady:          storageBytesTotal,
 		ExpiresAt:           &expiry,
@@ -686,7 +678,28 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		RevGrant:            1, RevEnrollment: 1, RevProfile: 1, RevLibraryPolicy: 1, RevBackup: 1,
 		WrappedCEK: append([]byte(nil), envelope...),
 	}
-	created, err := s.store.CreateOfflinePack(ctx, pack, items, now)
+	var created store.OfflinePack
+	if slices.ContainsFunc(sources, func(source packBuildSource) bool {
+		return source.staged != nil || s.isEncrypted(source.libraryID)
+	}) {
+		created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, func() (string, error) {
+			for _, source := range sources {
+				if err := s.buildRevoked(ctx, scope, source.mediaID, source.libraryID); err != nil {
+					return "", fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+				}
+			}
+			return s.authority.SignManifest(manifestClaims)
+		})
+		if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
+			err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+		}
+	} else {
+		pack.Manifest, err = s.authority.SignManifest(manifestClaims)
+		if err != nil {
+			return store.OfflinePack{}, err
+		}
+		created, err = s.store.CreateOfflinePack(ctx, pack, items, now)
+	}
 	if err != nil {
 		return store.OfflinePack{}, err
 	}

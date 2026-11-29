@@ -463,7 +463,7 @@ func (s *Service) packSourceDigest(ctx context.Context, scope auth.Scope, source
 		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return digest, err
 		}
-		return s.hashPackSource(source.libraryID, source.path, source.storageSize)
+		return s.hashPackSource(ctx, source.libraryID, source.path, source.storageSize)
 	}
 	if source.staged.Size() != source.storageSize {
 		return digest, errors.New("offline pack staged item size differs from its transcode")
@@ -479,7 +479,7 @@ func (s *Service) openPackSource(ctx context.Context, scope auth.Scope, source p
 		return nil, err
 	}
 	if source.staged == nil {
-		return s.openContent(source.libraryID, source.path)
+		return s.openPackOriginal(ctx, source.libraryID, source.path)
 	}
 	return source.staged.Open()
 }
@@ -583,9 +583,9 @@ func uint64ToInt64(value uint64) (int64, error) {
 	return int64(value), nil
 }
 
-func (s *Service) hashPackSource(libraryID store.LibraryID, path string, size int64) ([sha256.Size]byte, error) {
+func (s *Service) hashPackSource(ctx context.Context, libraryID store.LibraryID, path string, size int64) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
-	reader, err := s.openContent(libraryID, path)
+	reader, err := s.openPackOriginal(ctx, libraryID, path)
 	if err != nil {
 		return digest, err
 	}

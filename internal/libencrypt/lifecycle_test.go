@@ -757,3 +757,29 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 		t.Fatalf("sealPending = %d after the Seal completed, want 0", lease.sealPending.Load())
 	}
 }
+
+func TestSealPreparedAnnouncesBeforeWaitingForReaders(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	release := m.acquireLibraryShared(testLib)
+	defer func() { release() }()
+	done := make(chan error, 1)
+	go func() { done <- m.SealPrepared(testLib, nil) }()
+	deadline := time.Now().Add(time.Second)
+	for !m.SealPending(testLib) {
+		if time.Now().After(deadline) {
+			t.Fatal("SealPrepared did not announce the pending Seal")
+		}
+		runtime.Gosched()
+	}
+	release()
+	release = func() {}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if m.SealPending(testLib) || !m.SealedEncrypted(testLib) {
+		t.Fatal("completed SealPrepared must leave the Library sealed and clear the pending flag")
+	}
+}

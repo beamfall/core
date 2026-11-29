@@ -117,6 +117,10 @@ func offlinePackItemsStillPresentTx(ctx context.Context, tx *sql.Tx, items []Off
 // pack is never created (e.g. a Station build whose generator returned nothing
 // errors out before reaching here).
 func (s *Store) CreateOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time) (OfflinePack, error) {
+	return s.createOfflinePack(ctx, pack, items, now, nil)
+}
+
+func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, snapshot []offlinePackPolicyRead) (OfflinePack, error) {
 	pack.TargetKind = strings.TrimSpace(pack.TargetKind)
 	if pack.ProfileID == "" {
 		return OfflinePack{}, ValidationError("profile ID is required")
@@ -149,8 +153,14 @@ func (s *Store) CreateOfflinePack(ctx context.Context, pack OfflinePack, items [
 	}
 	pack.CreatedAt = now.UTC()
 	pack.UpdatedAt = pack.CreatedAt
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	if snapshot == nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+	} else {
+		// Keep private catalog writes and plane replacement out until commit.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
 	if err := s.guardLocked(); err != nil {
 		return OfflinePack{}, err
 	}
@@ -174,6 +184,9 @@ func (s *Store) CreateOfflinePack(ctx context.Context, pack OfflinePack, items [
 		return OfflinePack{}, err
 	}
 	defer tx.Rollback()
+	if err := s.checkOfflinePackPolicyLocked(ctx, snapshot); err != nil {
+		return OfflinePack{}, err
+	}
 	// A purge commits its catalog transaction on this same writer, so it
 	// either landed before this transaction (and is seen here) or runs after
 	// it (and the pack items go with the Media) — CORE-1851.
@@ -222,10 +235,14 @@ func (s *Store) CreateOfflinePack(ctx context.Context, pack OfflinePack, items [
 			return OfflinePack{}, err
 		}
 	}
+	created, err := readOfflinePackByID(ctx, tx, pack.ID)
+	if err != nil {
+		return OfflinePack{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return OfflinePack{}, err
 	}
-	return s.offlinePackByIDLocked(ctx, pack.ID)
+	return created, nil
 }
 
 // OfflinePackByID returns a pack scoped to the owning Profile. A pack belonging
@@ -515,7 +532,13 @@ func (s *Store) ExpireOfflinePacks(ctx context.Context, now time.Time) (int, err
 }
 
 func (s *Store) offlinePackByIDLocked(ctx context.Context, id OfflinePackID) (OfflinePack, error) {
-	pack, err := scanOfflinePack(s.catalogR.QueryRowContext(ctx, `
+	return readOfflinePackByID(ctx, s.catalogR, id)
+}
+
+func readOfflinePackByID(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id OfflinePackID) (OfflinePack, error) {
+	pack, err := scanOfflinePack(db.QueryRowContext(ctx, `
 		SELECT p.id, p.profile_id, p.device_id, p.target_kind, p.target_ref, p.state,
 		       p.manifest_json, p.bytes_total, p.bytes_ready, p.created_at_ms, p.updated_at_ms,
 		       p.expires_at_ms, p.revoked_at_ms, COUNT(DISTINCT i.media_id),

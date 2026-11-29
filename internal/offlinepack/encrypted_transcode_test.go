@@ -82,6 +82,15 @@ type profileStore struct {
 	mu         sync.Mutex
 	edit       func(*store.Profile) error
 	onProgress func()
+	onVisible  func([]store.MediaID, map[store.MediaID]store.Media)
+}
+
+func (s *profileStore) VisibleMediaBatch(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]store.Media, error) {
+	visible, err := s.Store.VisibleMediaBatch(ctx, ids, filter)
+	if err == nil && s.onVisible != nil {
+		s.onVisible(ids, visible)
+	}
+	return visible, err
 }
 
 func (s *profileStore) Profile(ctx context.Context, id store.ProfileID) (store.Profile, error) {
@@ -620,6 +629,183 @@ func (h readHook) Read([]byte) (int, error) {
 // item is sealed but before signing discards the pack and its files.
 func TestBuildEncryptedOriginalRevokedWhileItemsSeal(t *testing.T) {
 	testBuildEncryptedRevokedWhileItemsSeal(t, QualityOriginal)
+}
+
+func TestBuildEncryptedOriginalRejectsGrantChangeBetweenFinalChecks(t *testing.T) {
+	fx := newEncryptedVideoFixture(t)
+	ctx := t.Context()
+	library, err := fx.st.CreateLibrary(ctx, "Another collection", false, "", fx.scope.ProfileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "second.mp4")
+	second, _, err := fx.st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: path, Title: "Second item", Container: "mp4", Codec: "h264",
+		Class: store.MediaClassVideo, ContentFingerprint: store.HashMediaFilePath(path), DurationSecondsHint: 120,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.source.serve(path, fx.body, fmp4Seconds*time.Second)
+	fx.scope = scopeFor(t, fx.auth, fx.scope.SessionID)
+	const first store.MediaID = "media-alpha"
+	fx.svc.RegisterResolver("two-libraries", resolverFunc(func(context.Context, string, store.LibraryFilter) (ResolvedTarget, error) {
+		return ResolvedTarget{MediaIDs: []store.MediaID{first, second.ID}}, nil
+	}))
+	encoded := 0
+	fx.svc.encryptItem = func(dst io.Writer, cek, manifestDigest []byte, index uint32, size uint64, digest []byte, src io.Reader) error {
+		err := EncryptPackItemTo(dst, cek, manifestDigest, index, size, digest, src)
+		if err == nil {
+			encoded++
+		}
+		return err
+	}
+	finalChecks := false
+	fx.profiles.onProgress = func() { finalChecks = encoded == 2 }
+	var checked []store.MediaID
+	fx.profiles.onVisible = func(ids []store.MediaID, visible map[store.MediaID]store.Media) {
+		if !finalChecks || len(ids) != 1 || visible[ids[0]].ID == "" {
+			return
+		}
+		checked = append(checked, ids[0])
+		if ids[0] == first {
+			if _, err := fx.st.SetProfileLibraries(ctx, fx.scope.ProfileID, []store.LibraryID{library.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	req := fx.request(QualityOriginal)
+	req.PackID, err = NewPackID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.TargetKind = "two-libraries"
+	_, err = fx.svc.BuildPack(ctx, fx.scope, req)
+	if encoded != 2 || !slices.Equal(checked, []store.MediaID{first, second.ID}) {
+		t.Fatalf("encoded %d and checked %v, want both items to encode and pass their final checks", encoded, checked)
+	}
+	if !errors.Is(err, store.ErrOfflinePackAuthorizationChanged) || !errors.Is(err, encderiv.ErrRevoked) {
+		t.Fatalf("BuildPack err = %v, want authorization changed", err)
+	}
+	fx.assertNothingLeft(t)
+}
+
+func TestQueuedEncryptedOriginalRejectsRevokedUnrevealedDevice(t *testing.T) {
+	fx := newEncryptedVideoFixture(t)
+	ctx := t.Context()
+	if fx.scope.Revealed {
+		t.Fatal("fixture must use an unrevealed session")
+	}
+	job, err := BuildJobPayloadFor(fx.scope, fx.request(QualityOriginal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.st.RevokeDevice(ctx, fx.scope.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.svc.HandleBuildJob(ctx, job); !errors.Is(err, store.ErrDeviceRevoked) || !errors.Is(err, encderiv.ErrRevoked) {
+		t.Fatalf("HandleBuildJob err = %v, want device revoked", err)
+	}
+	fx.assertNothingLeft(t)
+}
+
+type stalledDecryptSource struct {
+	*lockedDecryptSource
+	stallOnOpen int
+	started     chan struct{}
+	closed      chan struct{}
+	release     chan struct{}
+}
+
+func (s *stalledDecryptSource) OpenDecryptReader(libraryID, path, class, id string) (io.ReadSeekCloser, error) {
+	reader, err := s.lockedDecryptSource.OpenDecryptReader(libraryID, path, class, id)
+	if err != nil || s.openCount() != s.stallOnOpen {
+		return reader, err
+	}
+	return &stalledDecryptReader{ReadSeekCloser: reader, source: s}, nil
+}
+
+type stalledDecryptReader struct {
+	io.ReadSeekCloser
+	source  *stalledDecryptSource
+	started sync.Once
+}
+
+func (r *stalledDecryptReader) Read(p []byte) (int, error) {
+	r.started.Do(func() { close(r.source.started) })
+	select {
+	case <-r.source.closed:
+		return 0, os.ErrClosed
+	case <-r.source.release:
+		return r.ReadSeekCloser.Read(p)
+	}
+}
+
+func (r *stalledDecryptReader) Close() error {
+	close(r.source.closed)
+	return r.ReadSeekCloser.Close()
+}
+
+func TestBuildEncryptedOriginalInterruptsStalledReadOnSeal(t *testing.T) {
+	for pass, name := range []string{"digest", "encryption"} {
+		t.Run(name, func(t *testing.T) {
+			fx := newEncryptedVideoFixture(t)
+			// This fixture reads size with Seek before opening either byte pass.
+			source := &stalledDecryptSource{
+				lockedDecryptSource: fx.source, stallOnOpen: pass + 2,
+				started: make(chan struct{}), closed: make(chan struct{}), release: make(chan struct{}),
+			}
+			fx.svc.content = source
+			fx.svc.encrypted = func(store.LibraryID) bool {
+				if source.openCount() == source.stallOnOpen {
+					select {
+					case <-source.closed:
+					default:
+						t.Error("queried encryption status while holding the decrypt lease")
+					}
+				}
+				return true
+			}
+			var pending atomic.Bool
+			fx.svc.SetSealPending(func(store.LibraryID) bool { return pending.Load() })
+			done := make(chan struct{})
+			var buildErr error
+			go func() {
+				defer close(done)
+				_, buildErr = fx.build(QualityOriginal)
+			}()
+			t.Cleanup(func() {
+				close(source.release)
+				// If the assertion failed while the worker was stalled, let it
+				// retire before the fixture closes its store or files.
+				select {
+				case <-done:
+				case <-time.After(3 * time.Second):
+					t.Error("build worker did not retire")
+				}
+			})
+			select {
+			case <-source.started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("fixture did not start the targeted byte pass")
+			}
+			pending.Store(true)
+			select {
+			case <-source.closed:
+			case <-time.After(2 * time.Second):
+				t.Fatal("pending Seal did not close the stalled decrypt reader")
+			}
+			select {
+			case <-done:
+				if !errors.Is(buildErr, encderiv.ErrRevoked) {
+					t.Fatalf("BuildPack err = %v, want ErrRevoked", buildErr)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("build did not unwind after the read was interrupted")
+			}
+			fx.assertNothingLeft(t)
+		})
+	}
 }
 
 func TestBuildEncryptedTranscodeRevokedWhileItemsSeal(t *testing.T) {

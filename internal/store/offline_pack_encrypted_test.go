@@ -52,7 +52,7 @@ func openEncryptedPackLibrary(t *testing.T) (*Store, LibraryID, Entity, Entity, 
 // unsealed Encrypted Library answers as a public one does, and a pack may
 // freeze its Media.
 func TestEncryptedLibraryPackTargetsResolveLikePublicOnes(t *testing.T) {
-	st, _, parent, child, media := openEncryptedPackLibrary(t)
+	st, library, parent, child, media := openEncryptedPackLibrary(t)
 	ctx := context.Background()
 	filter := LibraryFilter{AllLibraries: true}
 
@@ -71,11 +71,14 @@ func TestEncryptedLibraryPackTargetsResolveLikePublicOnes(t *testing.T) {
 		t.Fatalf("MediaForEntity = %+v, want [%s]", items, media)
 	}
 
-	pack, err := st.CreateOfflinePack(ctx, OfflinePack{
+	pack, err := st.CreateAuthorizedOfflinePack(ctx, OfflinePack{
 		ProfileID: "profile-default", TargetKind: "media", TargetRef: string(media), State: OfflinePackReady,
-	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC())
+		LibraryIDs: []LibraryID{library},
+	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), func() (string, error) {
+		return "test manifest", nil
+	})
 	if err != nil {
-		t.Fatalf("CreateOfflinePack with encrypted Media: %v", err)
+		t.Fatalf("CreateAuthorizedOfflinePack with encrypted Media: %v", err)
 	}
 	frozen, err := st.OfflinePackItems(ctx, pack.ID)
 	if err != nil {

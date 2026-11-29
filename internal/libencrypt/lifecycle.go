@@ -176,6 +176,7 @@ func (m *Manager) runUnsealPrepareLocked(libraryID string, prepare func(Operatio
 }
 
 func (m *Manager) SealPrepared(libraryID string, prepare func(OperationCipher) error) error {
+	defer m.announceSeal(libraryID)()
 	release := m.acquireLibrary(libraryID)
 	defer release()
 	if m.sealedLocked(libraryID) {
@@ -264,6 +265,11 @@ func (m *Manager) Sealed(libraryID string) bool {
 	release := m.acquireLibraryShared(libraryID)
 	defer release()
 	return m.sealedLocked(libraryID)
+}
+
+// SealPending can be checked by a stream that already holds the shared lease.
+func (m *Manager) SealPending(libraryID string) bool {
+	return m.lease(libraryID).sealPending.Load() > 0
 }
 
 // SealedEncrypted reports whether libraryID is an Encrypted Library that is
