@@ -262,6 +262,60 @@ func TestDownloadGrantRevealRelockAndProfileSwitch(t *testing.T) {
 	}
 }
 
+func TestDownloadGrantRevokedWhenMemberLibraryBecomesRestricted(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, st, _ := newFixture(t)
+	session := store.SessionID("session-default")
+	if err := st.UpdateLibraryRestricted(ctx, "library-archive", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSessionRevealed(ctx, session, true); err != nil {
+		t.Fatal(err)
+	}
+	scope := scopeFor(t, authService, session)
+	pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha,media-archive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"}
+	grant, _, err := svc.IssueDownloadGrant(ctx, scope, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherPack, err := svc.BuildPack(ctx, scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: string(target.MediaID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTarget := store.OfflinePackDownloadTarget{PackID: otherPack.ID, MediaID: target.MediaID}
+	otherGrant, _, err := svc.IssueDownloadGrant(ctx, scope, otherTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateLibraryRestricted(ctx, "library-archive", true); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPHandlers(svc, authService)
+	for _, revealed := range []bool{false, true} {
+		if err := st.SetSessionRevealed(ctx, session, revealed); err != nil {
+			t.Fatal(err)
+		}
+		rec := fetchDownloadGrant(handler, pack.ID, string(target.MediaID), grant)
+		if rec.Code != http.StatusUnauthorized || bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")) {
+			t.Errorf("revoked grant with Reveal=%t: status=%d, want unauthorized without ciphertext", revealed, rec.Code)
+		}
+	}
+	if rec := fetchDownloadGrant(handler, otherPack.ID, string(otherTarget.MediaID), otherGrant); rec.Code != http.StatusOK {
+		t.Fatalf("unaffected grant: status=%d, want %d", rec.Code, http.StatusOK)
+	}
+	fresh, _, err := svc.IssueDownloadGrant(ctx, scopeFor(t, authService, session), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := fetchDownloadGrant(handler, pack.ID, string(target.MediaID), fresh); rec.Code != http.StatusOK || !bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")) {
+		t.Fatalf("fresh grant after Reveal: status=%d, want ciphertext", rec.Code)
+	}
+}
+
 func TestDownloadGrantRedemptionScopeFailure(t *testing.T) {
 	ctx := t.Context()
 	svc, authService, st, clock := newFixture(t)

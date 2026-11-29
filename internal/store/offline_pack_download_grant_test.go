@@ -115,6 +115,9 @@ func issueStoredDownloadGrant(t *testing.T, st *Store, hash [sha256.Size]byte, b
 func TestOfflinePackDownloadGrantSealInvalidatesMixedPack(t *testing.T) {
 	ctx := t.Context()
 	st, encryptedLibrary, _, _, encryptedMedia := openEncryptedPackLibrary(t)
+	if err := st.SetSessionRevealed(ctx, "session-default", true); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now()
 	binding := seedDownloadGrantPack(t, st, now, "media-archive", encryptedMedia)
 	libraries := []LibraryID{"library-archive", encryptedLibrary}
@@ -156,6 +159,43 @@ func TestOfflinePackDownloadGrantSealInvalidatesMixedPack(t *testing.T) {
 	issueStoredDownloadGrant(t, st, hash, binding, libraries, now)
 }
 
+func TestOfflinePackDownloadGrantIssueChecksCurrentMemberRestrictions(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	if err := st.UpdateLibraryRestricted(ctx, "library-archive", false); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	binding := seedDownloadGrantPack(t, st, now, "media-alpha", "media-archive")
+	libraries := []LibraryID{"library-local", "library-archive"}
+	hash := sha256.Sum256([]byte("grant with a newly restricted member"))
+	if err := st.SetSessionRevealed(ctx, binding.SessionID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateLibraryRestricted(ctx, "library-archive", true); err != nil {
+		t.Fatal(err)
+	}
+	// The store receives the same inputs even if the caller read the pack
+	// while the member Library was unrestricted.
+	created, err := st.CreateOfflinePackDownloadGrant(ctx, hash, binding, libraries, now, now.Add(3*time.Minute))
+	if err != nil || created {
+		t.Fatalf("issue without Reveal = %t, %v", created, err)
+	}
+	if err := st.SetSessionRevealed(ctx, binding.SessionID, true); err != nil {
+		t.Fatal(err)
+	}
+	issueStoredDownloadGrant(t, st, hash, binding, libraries, now)
+	for _, revealed := range []bool{false, true} {
+		if err := st.SetSessionRevealed(ctx, binding.SessionID, revealed); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := st.OfflinePackDownloadGrantBinding(ctx, hash, binding.OfflinePackDownloadTarget, now)
+		if err != nil || stored.SessionID != "" {
+			t.Fatalf("grant with Reveal=%t after relock = %+v, %v", revealed, stored, err)
+		}
+	}
+}
+
 func TestOfflinePackDownloadGrantConsumeChecksClosedPlane(t *testing.T) {
 	ctx := t.Context()
 	st := openSeeded(t)
@@ -181,6 +221,9 @@ func TestOfflinePackDownloadGrantConsumeMatchesFrozenPart(t *testing.T) {
 	st := openSeeded(t)
 	now := time.Now()
 	binding := seedDownloadGrantPack(t, st, now, "media-alpha", "media-archive")
+	if err := st.SetSessionRevealed(t.Context(), binding.SessionID, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.catalogW.ExecContext(t.Context(), `
 		INSERT INTO offline_pack_item (pack_id, media_id, part_ordinal) VALUES (?, ?, 1)
 	`, binding.PackID, binding.MediaID); err != nil {

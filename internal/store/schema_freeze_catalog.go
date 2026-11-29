@@ -164,4 +164,6 @@ package store
 // CORE-3736 adds 0147 for single-use Offline Pack ciphertext download grants.
 // CORE-3736 adds 0148 to bind download grants to frozen Parts and member
 // Libraries and scope relock invalidation, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 144
+// CORE-3736 adds 0149 to revoke outstanding grants on Library restriction,
+// off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 145

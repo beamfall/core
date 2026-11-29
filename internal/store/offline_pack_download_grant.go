@@ -28,7 +28,7 @@ type OfflinePackDownloadBinding struct {
 	ProfileID        ProfileID
 	DeviceID         DeviceID
 	ManifestRevision uint64
-	RequiresReveal   bool
+	RequiresReveal   bool // Live visibility check supplied at redemption.
 }
 
 const liveOfflinePackDownloadBinding = `
@@ -66,7 +66,7 @@ func (s *Store) registeredDownloadLibrariesLocked() string {
 
 func (b OfflinePackDownloadBinding) liveArgs(now time.Time) []any {
 	return []any{b.MediaID, b.PartOrdinal, b.SessionID, b.PackID, b.ProfileID, b.DeviceID,
-		b.ManifestRevision, now.UnixMilli(), now.UnixMilli(), b.RequiresReveal}
+		b.ManifestRevision, now.UnixMilli(), now.UnixMilli()}
 }
 
 const offlinePackDownloadLibrariesUnavailable = `) AS member
@@ -75,8 +75,8 @@ const offlinePackDownloadLibrariesUnavailable = `) AS member
 		library.id NOT IN (SELECT value FROM json_each(?)))
 `
 
-// CreateOfflinePackDownloadGrant inserts only the hash of the secret. The cap
-// and insert share the catalog writer transaction.
+// CreateOfflinePackDownloadGrant inserts only the hash of the secret. The cap,
+// member restriction check and insert share the catalog writer transaction.
 func (s *Store) CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding OfflinePackDownloadBinding, libraries []LibraryID, now, expires time.Time) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -103,10 +103,19 @@ func (s *Store) CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256
 		return false, ErrOfflinePackDownloadThrottled
 	}
 
+	var requiresReveal bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM json_each(?) AS member
+			JOIN library ON library.id = member.value
+			WHERE library.is_restricted = 1
+		)`, string(libraryJSON)).Scan(&requiresReveal); err != nil {
+		return false, err
+	}
 	args := []any{hash[:], binding.PackID, binding.SessionID, expires.UnixMilli(),
-		binding.MediaID, binding.PartOrdinal, binding.RequiresReveal, string(libraryJSON)}
+		binding.MediaID, binding.PartOrdinal, requiresReveal, string(libraryJSON)}
 	args = append(args, binding.liveArgs(now)...)
-	args = append(args, string(libraryJSON), s.registeredDownloadLibrariesLocked())
+	args = append(args, requiresReveal, string(libraryJSON), s.registeredDownloadLibrariesLocked())
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO offline_pack_download_grant
 			(secret_hash, pack_id, session_id, expires_at_ms, media_id, part_ordinal, requires_reveal, member_libraries_json)
@@ -156,7 +165,7 @@ func (s *Store) ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha25
 	}
 	args := []any{hash[:], binding.PackID, binding.MediaID, binding.PartOrdinal, binding.SessionID, now.UnixMilli()}
 	args = append(args, binding.liveArgs(now)...)
-	args = append(args, s.registeredDownloadLibrariesLocked())
+	args = append(args, binding.RequiresReveal, s.registeredDownloadLibrariesLocked())
 	result, err := s.catalogW.ExecContext(ctx, `
 		DELETE FROM offline_pack_download_grant AS grant
 		WHERE secret_hash = ? AND pack_id = ? AND media_id = ? AND part_ordinal = ?

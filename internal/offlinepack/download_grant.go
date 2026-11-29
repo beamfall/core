@@ -82,7 +82,7 @@ func (s *Service) IssueDownloadGrant(ctx context.Context, scope auth.Scope, targ
 	}
 	binding := store.OfflinePackDownloadBinding{
 		OfflinePackDownloadTarget: target, SessionID: scope.SessionID, ProfileID: scope.ProfileID,
-		DeviceID: scope.DeviceID, ManifestRevision: pack.ManifestRevision, RequiresReveal: content.requiresReveal,
+		DeviceID: scope.DeviceID, ManifestRevision: pack.ManifestRevision,
 	}
 	created, err := s.store.CreateOfflinePackDownloadGrant(ctx, sha256.Sum256(secret[:]), binding, content.libraries, now, expires)
 	if err != nil {
