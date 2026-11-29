@@ -31,6 +31,7 @@ import { CastRow } from "../components/CastRow";
 import { ContainerMediaRows } from "../components/ContainerMediaRows";
 import { DetailBackdrop, DetailOverview } from "../components/DetailStage";
 import { EntityMediaBrowse } from "../components/EntityMediaBrowse";
+import { FeedNotificationToggle } from "../components/FeedNotificationToggle";
 import { FeedRouteSelect } from "../components/feeds/FeedRouteSelect";
 import { findCachedSectionItem } from "../components/HydratedSection";
 import { LayoutView } from "../components/LayoutView";
@@ -753,10 +754,30 @@ export function EntityPage() {
                                 const saved = await setFollowNewEntryRoute(currentFollow.id, route);
                                 setFeedFollow((prev) =>
                                   prev?.id === feedSubscriptionID && prev.info.id === saved.id
-                                    ? { id: feedSubscriptionID, info: saved }
+                                    ? {
+                                        ...prev,
+                                        info: { ...prev.info, newEntryRoute: saved.newEntryRoute },
+                                      }
                                     : prev,
                                 );
                               }}
+                            />
+                            <FeedNotificationToggle
+                              key={currentFollow.id}
+                              follow={currentFollow}
+                              onSaved={(saved) =>
+                                setFeedFollow((prev) =>
+                                  prev?.id === feedSubscriptionID && prev.info.id === saved.id
+                                    ? {
+                                        ...prev,
+                                        info: {
+                                          ...prev.info,
+                                          newEntryNotifications: saved.newEntryNotifications,
+                                        },
+                                      }
+                                    : prev,
+                                )
+                              }
                             />
                             {(feedLatestEntry || nextUp) && (
                               <p className="bf-entity-next">

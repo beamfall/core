@@ -1,10 +1,12 @@
-import { ChevronRight, Gauge, Moon, Scissors } from "lucide-react";
+import { ChevronRight, Gauge, Moon, Scissors, SkipForward } from "lucide-react";
 import { type RefObject, useId } from "react";
 import { Menu, Popover, Slider } from "@/components/ui/astryx-primitives";
 import { Switch } from "@/components/ui/switch";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { CONTAINER_SKIP_CHOICES, type ContainerSkipEdge } from "../lib/preferences";
 import { formatClockTime } from "../lib/transport";
 import {
+  type ContainerSkips,
   minutesAndSeconds,
   SLEEP_MINUTES,
   type SleepTimer,
@@ -29,6 +31,9 @@ export interface ListeningControlsProps {
   /** Whether the container's own speed is in effect. */
   forContainer: boolean;
   onForContainer: (on: boolean) => void;
+  /** Seconds skipped at the start and end of the container's items. */
+  skips: ContainerSkips;
+  onSkip: (edge: ContainerSkipEdge, seconds: number) => void;
   removePauses: boolean;
   onRemovePauses: (on: boolean) => void;
   /** Whether this item has a silence map with long pauses to remove. */
@@ -64,6 +69,8 @@ export function ListeningControls(props: ListeningControlsProps) {
   return (
     <div className="bf-listen" role="group" aria-label={t("listenControls")}>
       <SpeedPopover {...props} speedText={speedText} />
+      {props.containerTitle && <SkipMenu {...props} edge="first" />}
+      {props.containerTitle && <SkipMenu {...props} edge="last" />}
       <label htmlFor={pausesId} className="bf-settings-row bf-listen-pauses">
         <span aria-hidden="true" className="bf-settings-tile">
           <Scissors />
@@ -179,6 +186,74 @@ function SpeedPopover({
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+// Skip the first or last seconds of every item of the container (CORE-3670).
+function SkipMenu({
+  container,
+  side = "left",
+  edge,
+  skips,
+  containerTitle,
+  onSkip,
+}: ListeningControlsProps & { edge: ContainerSkipEdge }) {
+  const t = useT();
+  const value = skips[edge];
+  const label = t(edge === "first" ? "listenSkipFirst" : "listenSkipLast");
+  const text = (seconds: number) =>
+    seconds > 0 ? t("listenSkipSeconds", { seconds }) : t("listenSkipOff");
+  // A stored offset the menu does not list still shows as chosen.
+  const choices = (CONTAINER_SKIP_CHOICES as readonly number[]).includes(value)
+    ? CONTAINER_SKIP_CHOICES
+    : [...CONTAINER_SKIP_CHOICES, value].sort((a, b) => a - b);
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        className="bf-settings-row"
+        data-active={value > 0 ? "" : undefined}
+        aria-label={t("listenSkipButton", { label, value: text(value), title: containerTitle })}
+      >
+        <span aria-hidden="true" className="bf-settings-tile">
+          <SkipForward />
+        </span>
+        <span aria-hidden="true" className="bf-settings-label">
+          {label}
+        </span>
+        <span aria-hidden="true" className="bf-settings-value">
+          {text(value)}
+        </span>
+        <ChevronRight aria-hidden="true" className="bf-settings-chevron" />
+      </Menu.Trigger>
+      <Menu.Portal container={container}>
+        <Menu.Positioner
+          className="bf-menu-positioner bf-listen-positioner"
+          side={side}
+          align={side === "top" ? "end" : "center"}
+          sideOffset={10}
+          collisionPadding={12}
+        >
+          <Menu.Popup className="bf-menu bf-listen-menu">
+            <Menu.RadioGroup
+              value={String(value)}
+              onValueChange={(next: string) => onSkip(edge, Number(next))}
+              aria-label={label}
+            >
+              {choices.map((seconds) => (
+                <Menu.RadioItem
+                  key={seconds}
+                  value={String(seconds)}
+                  closeOnClick
+                  className="bf-menu-option"
+                >
+                  {text(seconds)}
+                </Menu.RadioItem>
+              ))}
+            </Menu.RadioGroup>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }
 

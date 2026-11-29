@@ -15,10 +15,18 @@ export const NEW_SHELF_CARDS = 20;
 export const NEW_SHELF_FETCH = 100;
 
 export function groupsNewByContainer(section: Section): boolean {
-  return section.kind === "shelf" && section.source?.kind === "recently-added";
+  return (
+    section.kind === "shelf" &&
+    (section.source?.kind === "recently-added" || section.source?.kind === "focus-library")
+  );
 }
 
-const SHELF_CONTAINER_SOURCES = new Set(["recently-added", "recently-played", "most-played"]);
+const SHELF_CONTAINER_SOURCES = new Set([
+  "recently-added",
+  "focus-library",
+  "recently-played",
+  "most-played",
+]);
 
 /**
  * Whether a browse Section folds sibling items into their container card on

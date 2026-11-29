@@ -34,13 +34,14 @@ import (
 // server when the user acts on the notification (e.g. opening an extension
 // request); Core never interprets it. Times are RFC3339.
 type NotificationInfo struct {
-	ID        string `json:"id"`
-	Kind      string `json:"kind"`
-	Title     string `json:"title"`
-	Body      string `json:"body"`
-	Ref       string `json:"ref"`
-	CreatedAt string `json:"createdAt"`
-	Read      bool   `json:"read"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	Body       string `json:"body"`
+	Ref        string `json:"ref"`
+	CreatedAt  string `json:"createdAt"`
+	Read       bool   `json:"read"`
+	MediaCount int    `json:"mediaCount"`
 }
 
 type PushNotificationTarget struct {
@@ -65,17 +66,25 @@ func (h *Handler) notifications(ctx context.Context, scope auth.Scope, req reque
 	}
 	out := make([]NotificationInfo, len(items))
 	for i, n := range items {
-		out[i] = NotificationInfo{
-			ID:        n.ID,
-			Kind:      string(n.Kind),
-			Title:     notificationTitle(ctx, n),
-			Body:      notificationBody(ctx, n),
-			Ref:       n.Ref,
-			CreatedAt: n.CreatedAt.Format(time.RFC3339),
-			Read:      !n.ReadAt.IsZero(),
-		}
+		out[i] = notificationInfo(ctx, n)
 	}
 	return out, nil
+}
+
+func (h *Handler) notification(ctx context.Context, scope auth.Scope, req request) (*NotificationInfo, error) {
+	item, ok, err := h.store.NotificationByID(ctx, trimmedVariable(req, "id"), scope.ProfileID, scope.LibraryFilter())
+	if !ok || err != nil {
+		return nil, err
+	}
+	info := notificationInfo(ctx, item)
+	return &info, nil
+}
+
+func notificationInfo(ctx context.Context, n store.Notification) NotificationInfo {
+	return NotificationInfo{
+		ID: n.ID, Kind: string(n.Kind), Title: notificationTitle(ctx, n), Body: notificationBody(ctx, n),
+		Ref: n.Ref, CreatedAt: n.CreatedAt.Format(time.RFC3339), Read: !n.ReadAt.IsZero(), MediaCount: n.MediaCount,
+	}
 }
 
 // NotificationReadResult is the markNotificationRead echo: the id acted on and
@@ -127,19 +136,24 @@ func (h *Handler) registerDevicePushToken(ctx context.Context, scope auth.Scope,
 	if h.pushRegistrar == nil || !h.pushRegistrar.Enabled() {
 		return PushRegistrationResult{Registered: false, Enabled: false}, nil
 	}
+	if _, err := checkExpectedProfile(scope, req); err != nil {
+		return PushRegistrationResult{}, err
+	}
 	platform := trimmedVariable(req, "platform")
 	token := trimmedVariable(req, "token")
 	if platform == "" || token == "" {
 		return PushRegistrationResult{}, clientError("platform and token are required")
 	}
-	if scope.DeviceID == "" {
+	if scope.DeviceID == "" || (platform == "webpush" && !scope.IsEnrolledDeviceSession()) {
 		return PushRegistrationResult{}, clientError("an enrolled device session is required")
 	}
-	if err := h.pushRegistrar.Register(ctx, string(scope.DeviceID), string(scope.ProfileID), platform, token); err != nil {
-		// An unknown platform is a client error (closed vocabulary); anything else
-		// is surfaced as-is. push.ErrPushDisabled is mapped to enabled=false above
-		// before any Register call, so it does not reach here.
-		return PushRegistrationResult{}, clientError(err.Error())
+	if err := h.whileScopeProfile(ctx, scope, func() error {
+		if err := h.pushRegistrar.Register(ctx, string(scope.DeviceID), string(scope.ProfileID), platform, token); err != nil {
+			return clientError(err.Error())
+		}
+		return nil
+	}); err != nil {
+		return PushRegistrationResult{}, err
 	}
 	return PushRegistrationResult{Registered: true, Enabled: true}, nil
 }

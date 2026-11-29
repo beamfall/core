@@ -52,6 +52,7 @@ func (h *Handler) trendingFeeds(ctx context.Context, scope auth.Scope, req reque
 			continue
 		}
 		seen[result.FeedURL] = true
+		result.ArtworkURL = h.serverArtworkURL(result.ArtworkURL)
 		deduped = append(deduped, result)
 	}
 	return deduped, nil

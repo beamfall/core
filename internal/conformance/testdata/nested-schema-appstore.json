@@ -1534,6 +1534,16 @@
         }
       },
       {
+        "name": "home",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "homeFocus",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
         "name": "kind",
         "kind": "string",
         "optional": true
@@ -1614,6 +1624,11 @@
       },
       {
         "name": "sortKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
         "kind": "string",
         "optional": true
       },
@@ -2605,6 +2620,48 @@
   {
     "field": "cancelstagedrestore",
     "kind": "object"
+  },
+  {
+    "field": "categoryfeeds",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "category",
+        "kind": "string"
+      },
+      {
+        "name": "language",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "region",
+        "kind": "string",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "artworkURL",
+        "kind": "scalar"
+      },
+      {
+        "name": "description",
+        "kind": "scalar"
+      },
+      {
+        "name": "feedURL",
+        "kind": "scalar"
+      },
+      {
+        "name": "source",
+        "kind": "scalar"
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
   },
   {
     "field": "channels",
@@ -9104,6 +9161,27 @@
     ]
   },
   {
+    "field": "feedcategories",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "language",
+        "kind": "string",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "label",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "fixmatch",
     "kind": "object",
     "arguments": [
@@ -9836,6 +9914,75 @@
       {
         "name": "title",
         "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "followsuggestions",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "limit",
+        "kind": "int",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "anchorTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "items",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "artworkURL",
+              "kind": "scalar"
+            },
+            {
+              "name": "source",
+              "kind": "scalar"
+            },
+            {
+              "name": "subscriptionID",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "artworkURL",
+            "kind": "scalar"
+          },
+          {
+            "name": "source",
+            "kind": "scalar"
+          },
+          {
+            "name": "subscriptionID",
+            "kind": "scalar"
+          },
+          {
+            "name": "title",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "via",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
       }
     ]
   },
@@ -10839,12 +10986,285 @@
     ]
   },
   {
+    "field": "homefocus",
+    "kind": "object",
+    "children": [
+      {
+        "name": "listeningOrder",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "modes",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "destination",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "hiddenSectionIDs",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "name",
+              "kind": "scalar"
+            },
+            {
+              "name": "sectionOrder",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "hiddenSectionIDs",
+            "kind": "list",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          },
+          {
+            "name": "sectionOrder",
+            "kind": "list",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          }
+        ]
+      },
+      {
+        "name": "sections",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "map",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "title",
+            "kind": "map",
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          }
+        ]
+      },
+      {
+        "name": "watchingOrder",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "windows",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "days",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "scalar"
+            },
+            {
+              "name": "modeID",
+              "kind": "scalar"
+            },
+            {
+              "name": "start",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "days",
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "end",
+            "kind": "scalar"
+          },
+          {
+            "name": "modeID",
+            "kind": "scalar"
+          },
+          {
+            "name": "start",
+            "kind": "scalar"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "field": "homelayout",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "customized",
         "kind": "scalar"
+      },
+      {
+        "name": "focus",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "activeMode",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "destination",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "manual",
+            "kind": "scalar"
+          },
+          {
+            "name": "mediaView",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "modes",
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "object",
+              "children": [
+                {
+                  "name": "destination",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "id",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            "children": [
+              {
+                "name": "destination",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "nextChangeAt",
+            "kind": "scalar",
+            "optional": true,
+            "nullable": true
+          }
+        ]
       },
       {
         "name": "sections",
@@ -12282,6 +12702,18 @@
   {
     "field": "libraries",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "homeFocus",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "capabilities",
@@ -14864,6 +15296,13 @@
   {
     "field": "manifest",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "generatedAt",
@@ -14880,6 +15319,88 @@
               "name": "entityKind",
               "kind": "scalar",
               "optional": true
+            },
+            {
+              "name": "focus",
+              "kind": "object",
+              "optional": true,
+              "nullable": true,
+              "children": [
+                {
+                  "name": "activeMode",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "destination",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "manual",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "mediaView",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "modes",
+                  "kind": "list",
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "destination",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "id",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "name",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "destination",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "nextChangeAt",
+                  "kind": "scalar",
+                  "optional": true,
+                  "nullable": true
+                }
+              ]
             },
             {
               "name": "id",
@@ -15330,6 +15851,88 @@
             "name": "entityKind",
             "kind": "scalar",
             "optional": true
+          },
+          {
+            "name": "focus",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "activeMode",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "destination",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "id",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "manual",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaView",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "modes",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "destination",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "destination",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "id",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "nextChangeAt",
+                "kind": "scalar",
+                "optional": true,
+                "nullable": true
+              }
+            ]
           },
           {
             "name": "id",
@@ -19681,6 +20284,13 @@
   {
     "field": "navigationmanifest",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "generatedAt",
@@ -19697,6 +20307,88 @@
               "name": "entityKind",
               "kind": "scalar",
               "optional": true
+            },
+            {
+              "name": "focus",
+              "kind": "object",
+              "optional": true,
+              "nullable": true,
+              "children": [
+                {
+                  "name": "activeMode",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "destination",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "manual",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "mediaView",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "modes",
+                  "kind": "list",
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "destination",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "id",
+                        "kind": "scalar"
+                      },
+                      {
+                        "name": "name",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "destination",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
+                  "name": "nextChangeAt",
+                  "kind": "scalar",
+                  "optional": true,
+                  "nullable": true
+                }
+              ]
             },
             {
               "name": "id",
@@ -20147,6 +20839,88 @@
             "name": "entityKind",
             "kind": "scalar",
             "optional": true
+          },
+          {
+            "name": "focus",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "activeMode",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "destination",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "id",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "manual",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaView",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "modes",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "destination",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "id",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "destination",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "id",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "nextChangeAt",
+                "kind": "scalar",
+                "optional": true,
+                "nullable": true
+              }
+            ]
           },
           {
             "name": "id",
@@ -20899,6 +21673,44 @@
     ]
   },
   {
+    "field": "notification",
+    "kind": "object",
+    "children": [
+      {
+        "name": "body",
+        "kind": "scalar"
+      },
+      {
+        "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "kind",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaCount",
+        "kind": "scalar"
+      },
+      {
+        "name": "read",
+        "kind": "scalar"
+      },
+      {
+        "name": "ref",
+        "kind": "scalar"
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "notifications",
     "kind": "object",
     "children": [
@@ -20916,6 +21728,10 @@
       },
       {
         "name": "kind",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaCount",
         "kind": "scalar"
       },
       {
@@ -44015,6 +44831,67 @@
     ]
   },
   {
+    "field": "previewfeed",
+    "kind": "object",
+    "children": [
+      {
+        "name": "entries",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "durationSeconds",
+              "kind": "scalar"
+            },
+            {
+              "name": "entryID",
+              "kind": "scalar"
+            },
+            {
+              "name": "publishedAt",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "durationSeconds",
+            "kind": "scalar"
+          },
+          {
+            "name": "entryID",
+            "kind": "scalar"
+          },
+          {
+            "name": "publishedAt",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "title",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "previewhomeshelf",
     "kind": "object",
     "children": [
@@ -48578,6 +49455,88 @@
         "kind": "scalar"
       },
       {
+        "name": "focus",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "activeMode",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "destination",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "manual",
+            "kind": "scalar"
+          },
+          {
+            "name": "mediaView",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "modes",
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "object",
+              "children": [
+                {
+                  "name": "destination",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "id",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            "children": [
+              {
+                "name": "destination",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "nextChangeAt",
+            "kind": "scalar",
+            "optional": true,
+            "nullable": true
+          }
+        ]
+      },
+      {
         "name": "sections",
         "kind": "list",
         "nullable": true,
@@ -51037,6 +51996,262 @@
     ]
   },
   {
+    "field": "savehomefocus",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "modes",
+        "kind": "list",
+        "elem": {
+          "kind": "object",
+          "fields": [
+            {
+              "name": "destination",
+              "kind": "string",
+              "optional": true,
+              "enum": [
+                "listen",
+                "watch"
+              ]
+            },
+            {
+              "name": "hiddenSectionIDs",
+              "kind": "list",
+              "optional": true,
+              "elem": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "id",
+              "kind": "string"
+            },
+            {
+              "name": "name",
+              "kind": "string"
+            },
+            {
+              "name": "sectionOrder",
+              "kind": "list",
+              "optional": true,
+              "elem": {
+                "kind": "string"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "windows",
+        "kind": "list",
+        "elem": {
+          "kind": "object",
+          "fields": [
+            {
+              "name": "days",
+              "kind": "list",
+              "elem": {
+                "kind": "int"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "int"
+            },
+            {
+              "name": "modeID",
+              "kind": "string"
+            },
+            {
+              "name": "start",
+              "kind": "int"
+            }
+          ]
+        }
+      }
+    ],
+    "children": [
+      {
+        "name": "listeningOrder",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "modes",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "destination",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "hiddenSectionIDs",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "name",
+              "kind": "scalar"
+            },
+            {
+              "name": "sectionOrder",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "hiddenSectionIDs",
+            "kind": "list",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          },
+          {
+            "name": "sectionOrder",
+            "kind": "list",
+            "optional": true,
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          }
+        ]
+      },
+      {
+        "name": "sections",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "map",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "title",
+            "kind": "map",
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          }
+        ]
+      },
+      {
+        "name": "watchingOrder",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
+      },
+      {
+        "name": "windows",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "days",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "end",
+              "kind": "scalar"
+            },
+            {
+              "name": "modeID",
+              "kind": "scalar"
+            },
+            {
+              "name": "start",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "days",
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "scalar"
+            }
+          },
+          {
+            "name": "end",
+            "kind": "scalar"
+          },
+          {
+            "name": "modeID",
+            "kind": "scalar"
+          },
+          {
+            "name": "start",
+            "kind": "scalar"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "field": "savewebhook",
     "kind": "object",
     "children": [
@@ -51649,6 +52864,11 @@
         "name": "query",
         "kind": "string",
         "optional": true
+      },
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
       }
     ],
     "children": [
@@ -52154,6 +53374,11 @@
       },
       {
         "name": "query",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
         "kind": "string",
         "optional": true
       }
@@ -55466,6 +56691,10 @@
         "kind": "scalar"
       },
       {
+        "name": "newEntryNotifications",
+        "kind": "scalar"
+      },
+      {
         "name": "newEntryRoute",
         "kind": "scalar"
       },
@@ -55488,6 +56717,36 @@
         "kind": "scalar"
       },
       {
+        "name": "newEntryNotifications",
+        "kind": "scalar"
+      },
+      {
+        "name": "newEntryRoute",
+        "kind": "scalar"
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "setfollownotifications",
+    "kind": "object",
+    "children": [
+      {
+        "name": "followed",
+        "kind": "scalar"
+      },
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "newEntryNotifications",
+        "kind": "scalar"
+      },
+      {
         "name": "newEntryRoute",
         "kind": "scalar"
       },
@@ -55504,6 +56763,88 @@
       {
         "name": "customized",
         "kind": "scalar"
+      },
+      {
+        "name": "focus",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "activeMode",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "destination",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "manual",
+            "kind": "scalar"
+          },
+          {
+            "name": "mediaView",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "modes",
+            "kind": "list",
+            "nullable": true,
+            "elem": {
+              "kind": "object",
+              "children": [
+                {
+                  "name": "destination",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "id",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            "children": [
+              {
+                "name": "destination",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "name",
+                "kind": "scalar"
+              }
+            ]
+          },
+          {
+            "name": "nextChangeAt",
+            "kind": "scalar",
+            "optional": true,
+            "nullable": true
+          }
+        ]
       },
       {
         "name": "sections",
@@ -55556,6 +56897,102 @@
             }
           }
         ]
+      }
+    ]
+  },
+  {
+    "field": "sethomemediaview",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "view",
+        "kind": "string",
+        "enum": [
+          "all",
+          "listen",
+          "watch"
+        ]
+      }
+    ],
+    "children": [
+      {
+        "name": "activeMode",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "manual",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaView",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "modes",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "destination",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "name",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "nextChangeAt",
+        "kind": "scalar",
+        "optional": true,
+        "nullable": true
       }
     ]
   },
@@ -61174,6 +62611,32 @@
     ]
   },
   {
+    "field": "setsubscriptionnotificationsettings",
+    "kind": "object",
+    "children": [
+      {
+        "name": "enabled",
+        "kind": "scalar"
+      },
+      {
+        "name": "quietEnd",
+        "kind": "scalar"
+      },
+      {
+        "name": "quietStart",
+        "kind": "scalar"
+      },
+      {
+        "name": "timeZone",
+        "kind": "scalar"
+      },
+      {
+        "name": "webPushKey",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "setsubscriptionretention",
     "kind": "object",
     "children": [
@@ -61862,6 +63325,16 @@
         }
       },
       {
+        "name": "home",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "homeFocus",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
         "name": "kind",
         "kind": "string",
         "optional": true
@@ -61942,6 +63415,11 @@
       },
       {
         "name": "sortKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
         "kind": "string",
         "optional": true
       },
@@ -62908,11 +64386,41 @@
         "kind": "scalar"
       },
       {
+        "name": "newEntryNotifications",
+        "kind": "scalar"
+      },
+      {
         "name": "newEntryRoute",
         "kind": "scalar"
       },
       {
         "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "subscriptionnotificationsettings",
+    "kind": "object",
+    "children": [
+      {
+        "name": "enabled",
+        "kind": "scalar"
+      },
+      {
+        "name": "quietEnd",
+        "kind": "scalar"
+      },
+      {
+        "name": "quietStart",
+        "kind": "scalar"
+      },
+      {
+        "name": "timeZone",
+        "kind": "scalar"
+      },
+      {
+        "name": "webPushKey",
         "kind": "scalar"
       }
     ]
@@ -63025,6 +64533,97 @@
   {
     "field": "suppressunmatched",
     "kind": "object"
+  },
+  {
+    "field": "switchhomefocus",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "modeID",
+        "kind": "string"
+      },
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "activeMode",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "manual",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaView",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "modes",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "destination",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "name",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "nextChangeAt",
+        "kind": "scalar",
+        "optional": true,
+        "nullable": true
+      }
+    ]
   },
   {
     "field": "switchprofile",

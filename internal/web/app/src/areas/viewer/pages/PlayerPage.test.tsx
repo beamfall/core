@@ -100,6 +100,7 @@ vi.mock("@/lib/session", () => ({
     refresh: viewer.refresh,
   }),
   useViewerIdentity: () => viewer.identity,
+  useHomeMediaView: () => "all",
 }));
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
@@ -125,6 +126,14 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   requestWatchPartyTransport: vi.fn(),
   watchPartyAutoSkip: vi.fn(),
   watchPartyTransport: vi.fn(),
+}));
+// Notifications renders the subscription settings form (CORE-3667); keep its
+// load pending so it adds nothing to the Watch Party flows under test.
+vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
+  fetchNotification: vi.fn(() => new Promise(() => {})),
+  fetchSubscriptionNotificationSettings: vi.fn(() => new Promise(() => {})),
+  saveSubscriptionNotificationSettings: vi.fn(),
+  registerBrowserPush: vi.fn(),
 }));
 vi.mock("../lib/mediaDetail", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/mediaDetail")>()),
@@ -5088,7 +5097,10 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
       "playback.skip-interval.show.container-series-1",
       "30",
     );
-    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.skipInterval).toBe(30);
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]).toMatchObject({
+      skipBack: 30,
+      skipForward: 30,
+    });
   });
 
   it("shows no history title for an item the read finds unavailable", async () => {

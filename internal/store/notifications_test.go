@@ -41,6 +41,57 @@ func TestCreateNotificationValidation(t *testing.T) {
 	}
 }
 
+func TestRequestNotificationDeduplicationSurvivesRestart(t *testing.T) {
+	ctx := t.Context()
+	dir := migratedDataDir(t)
+	open := func() *Store {
+		st, err := Open(ctx, dir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	st := open()
+	note := Notification{
+		RecipientProfileID: "profile-default",
+		Kind:               NotificationExtensionRequest,
+		Title:              "More time?",
+		Ref:                "new-request:approval-token",
+	}
+	newKey := "extreq-profile-default-new-request"
+	id, err := st.CreateRequestNotification(ctx, note, newKey)
+	if err != nil || id == "" || id == newKey {
+		t.Fatalf("new request notification id=%q, err=%v", id, err)
+	}
+	legacy := note
+	legacy.ID = "extreq-profile-default-old-request"
+	legacy.Ref = "old-request"
+	if err := st.CreateNotification(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st = open()
+	if duplicate, err := st.CreateRequestNotification(ctx, note, newKey); err != nil || duplicate != "" {
+		t.Fatalf("duplicate after restart id=%q, err=%v", duplicate, err)
+	}
+	// Older rows can carry the bare request reference without an approval token.
+	retry := legacy
+	retry.Ref += ":approval-token"
+	if duplicate, err := st.CreateRequestNotification(ctx, retry, legacy.ID); err != nil || duplicate != "" {
+		t.Fatalf("duplicate legacy notification id=%q, err=%v", duplicate, err)
+	}
+	for _, want := range []Notification{{ID: id, Ref: note.Ref}, legacy} {
+		got, ok, err := st.NotificationByID(ctx, want.ID, note.RecipientProfileID, LibraryFilter{})
+		if err != nil || !ok || got.Ref != want.Ref {
+			t.Fatalf("looked up %q after restart: ref=%q, found=%v, err=%v", want.ID, got.Ref, ok, err)
+		}
+	}
+}
+
 // --- CRUD round-trip: create → list → mark read → unread count ---------------
 
 func TestNotificationCRUDRoundTrip(t *testing.T) {

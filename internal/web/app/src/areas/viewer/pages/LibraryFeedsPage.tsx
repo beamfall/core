@@ -17,6 +17,7 @@ import {
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { findNodeBySlug, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useSession } from "@/lib/session";
+import { FeedNotificationToggle } from "../components/FeedNotificationToggle";
 import { FeedCatalogue } from "../components/feeds/FeedCatalogue";
 import { FeedFollowPanel } from "../components/feeds/FeedFollowPanel";
 import { FeedHealth } from "../components/feeds/FeedHealth";
@@ -255,10 +256,29 @@ export function FeedCataloguePage() {
               // overwrite that feed's route.
               setState((prev) =>
                 prev.kind === "ready" && prev.follow?.id === saved.id
-                  ? { ...prev, follow: saved }
+                  ? { ...prev, follow: { ...prev.follow, newEntryRoute: saved.newEntryRoute } }
                   : prev,
               );
             }}
+          />
+        )}
+        {follow?.followed && (
+          <FeedNotificationToggle
+            key={follow.id}
+            follow={follow}
+            onSaved={(saved) =>
+              setState((prev) =>
+                prev.kind === "ready" && prev.follow?.id === saved.id
+                  ? {
+                      ...prev,
+                      follow: {
+                        ...prev.follow,
+                        newEntryNotifications: saved.newEntryNotifications,
+                      },
+                    }
+                  : prev,
+              )
+            }
           />
         )}
         {state.kind === "loading" && (

@@ -54,6 +54,7 @@ export interface SectionFetchContext {
   paging?: { limit: number; offset: number } | null;
   /** Hydrating Home: Libraries hidden from Home stay out of aggregate Sources (CORE-2360). */
   home?: boolean;
+  homeFocus?: boolean;
   /** Plugin grid to resolve on the server, with any explicit view-time choices. */
   grid?: { layoutID: string } & GridChoices;
 }
@@ -93,6 +94,7 @@ export async function fetchSectionItems(
     limit,
     offset: ctx.paging ? ctx.paging.offset : 0,
     ...(ctx.home ? { home: true } : {}),
+    ...(ctx.homeFocus ? { homeFocus: true } : {}),
   };
   if (ctx.grid) {
     const { layoutID, progressFilter, sort } = ctx.grid;

@@ -79,7 +79,7 @@ function installProductionTransport(authStatus: 401 | 403): HeldTransport[] {
           jsonResponse({ decision: "compatible", messageClass: "compat-compatible" }),
         );
       }
-      if (path === "/api/manifest") return Promise.resolve(jsonResponse(manifest));
+      if (path.split("?")[0] === "/api/manifest") return Promise.resolve(jsonResponse(manifest));
       if (path !== "/api/graphql") throw new Error(`Unexpected production request: ${path}`);
 
       const query = queryFrom(init);
@@ -200,7 +200,8 @@ function installProfileServer({
       if (path === "/api/compat/handshake") {
         return jsonResponse({ decision: "compatible", messageClass: "compat-compatible" });
       }
-      if (path === "/api/manifest") return jsonResponse({ ...manifest, profileID: currentID });
+      if (path.split("?")[0] === "/api/manifest")
+        return jsonResponse({ ...manifest, profileID: currentID });
       if (path !== "/api/graphql") throw new Error(`Unexpected request: ${path}`);
 
       const { query, variables } = JSON.parse(String(init?.body)) as {

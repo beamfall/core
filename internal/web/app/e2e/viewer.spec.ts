@@ -66,26 +66,29 @@ test.describe("viewer", () => {
         body: `<svg xmlns="http://www.w3.org/2000/svg" width="${image.width}" height="${image.height}"><rect width="100%" height="100%" fill="${image.color}"/><circle cx="50%" cy="50%" r="25%" fill="white" opacity=".28"/></svg>`,
       });
     });
-    await page.route("**/api/manifest", async (route) => {
-      const response = await route.fetch();
-      const manifest = await response.json();
-      manifest.libraries.push({
-        id: "library-extra",
-        title: "Second Library",
-        previewClips: false,
-      });
-      manifest.navigation.push({
-        id: "extra",
-        title: "Second Library",
-        view: "layout",
-        layoutID: "layout-home",
-        libraryID: "library-extra",
-      });
-      await route.fulfill({ response, json: manifest });
-    });
+    await page.route(
+      (url) => url.pathname === "/api/manifest",
+      async (route) => {
+        const response = await route.fetch();
+        const manifest = await response.json();
+        manifest.libraries.push({
+          id: "library-extra",
+          title: "Second Library",
+          previewClips: false,
+        });
+        manifest.navigation.push({
+          id: "extra",
+          title: "Second Library",
+          view: "layout",
+          layoutID: "layout-home",
+          libraryID: "library-extra",
+        });
+        await route.fulfill({ response, json: manifest });
+      },
+    );
     await page.route("**/api/graphql", async (route) => {
       const { query, variables } = route.request().postDataJSON();
-      if (query.startsWith("query HomeLibraries ")) {
+      if (/^query HomeLibraries\b/.test(query)) {
         // Exercise a session that can read the library visibility fields.
         return route.fulfill({
           json: {

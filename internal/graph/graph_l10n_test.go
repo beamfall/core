@@ -104,6 +104,8 @@ func TestEveryCreatedNotificationKindHasATitle(t *testing.T) {
 	for _, kind := range []store.NotificationKind{
 		store.NotificationAccessRequest,
 		store.NotificationExtensionRequest,
+		store.NotificationSubscriptionNew,
+
 		store.NotificationWatchPartyInvite,
 		store.NotificationWatchPartyRequest,
 	} {
@@ -158,6 +160,23 @@ func TestSearchFeedsInvalidURLIsLocalized(t *testing.T) {
 			})
 			if len(errs) != 1 || errs[0].Message != want || errs[0].Extensions.Code != ErrorCodeInvalid {
 				t.Fatalf("errors = %+v, want INVALID with %q", errs, want)
+			}
+		})
+	}
+}
+
+func TestSubscriptionNotificationQuietHoursErrorIsLocalized(t *testing.T) {
+	h := newTestHandler(t)
+	body := `{"query":"mutation { setSubscriptionNotificationSettings(enabled: true, quietStart: \"22:00\") { enabled } }"}`
+	for _, locale := range l10n.Shipped() {
+		t.Run(locale, func(t *testing.T) {
+			resp := notifPost(t, h, body, func(req *http.Request) {
+				authorizeViewer(req)
+				*req = *req.WithContext(l10n.WithLocale(req.Context(), locale))
+			})
+			want := l10n.Text(locale, l10n.NotificationInvalidQuietHours, nil)
+			if len(resp.Errors) != 1 || resp.Errors[0].Message != want {
+				t.Fatalf("errors=%+v, want %q", resp.Errors, want)
 			}
 		})
 	}

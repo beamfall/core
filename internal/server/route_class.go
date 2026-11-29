@@ -132,6 +132,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"DELETE /api/profiles/picture/{id}": AccessPrivateUI,
 	"GET /api/profiles/picture/{id}":    AccessPrivateUI,
 	"GET /api/entity/artwork/":          AccessPrivateUI,
+	"GET " + remoteArtworkPattern:       AccessPrivateUI,
 	"GET /api/media/hls/":               AccessPrivateUI,
 	"GET /api/media/assets/":            AccessPrivateUI,
 	"GET /api/media/subtitle/":          AccessPrivateUI,

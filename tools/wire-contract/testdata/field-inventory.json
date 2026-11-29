@@ -550,6 +550,18 @@
       ]
     },
     {
+      "field": "categoryfeeds",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "artworkURL",
+        "description",
+        "feedURL",
+        "source",
+        "title"
+      ]
+    },
+    {
       "field": "channels",
       "effect": "read",
       "tier": "session",
@@ -1320,6 +1332,15 @@
       ]
     },
     {
+      "field": "feedcategories",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "id",
+        "label"
+      ]
+    },
+    {
       "field": "fixmatch",
       "effect": "write",
       "tier": "session",
@@ -1471,6 +1492,16 @@
       ]
     },
     {
+      "field": "followsuggestions",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "anchorTitle",
+        "items",
+        "via"
+      ]
+    },
+    {
       "field": "formgroup",
       "effect": "write",
       "tier": "session",
@@ -1502,11 +1533,24 @@
       ]
     },
     {
+      "field": "homefocus",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "listeningOrder",
+        "modes",
+        "sections",
+        "watchingOrder",
+        "windows"
+      ]
+    },
+    {
       "field": "homelayout",
       "effect": "read",
       "tier": "session",
       "children": [
         "customized",
+        "focus",
         "sections"
       ]
     },
@@ -2353,6 +2397,21 @@
       ]
     },
     {
+      "field": "notification",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "body",
+        "createdAt",
+        "id",
+        "kind",
+        "mediaCount",
+        "read",
+        "ref",
+        "title"
+      ]
+    },
+    {
       "field": "notifications",
       "effect": "read",
       "tier": "session",
@@ -2361,6 +2420,7 @@
         "createdAt",
         "id",
         "kind",
+        "mediaCount",
         "read",
         "ref",
         "title"
@@ -3191,6 +3251,16 @@
       ]
     },
     {
+      "field": "previewfeed",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "entries",
+        "mediaID",
+        "title"
+      ]
+    },
+    {
       "field": "previewhomeshelf",
       "effect": "read",
       "tier": "session",
@@ -3864,6 +3934,7 @@
       "tier": "session",
       "children": [
         "customized",
+        "focus",
         "sections"
       ]
     },
@@ -4273,6 +4344,18 @@
         "hasOwnerTemplate",
         "hero",
         "shelves"
+      ]
+    },
+    {
+      "field": "savehomefocus",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "listeningOrder",
+        "modes",
+        "sections",
+        "watchingOrder",
+        "windows"
       ]
     },
     {
@@ -4701,6 +4784,7 @@
       "children": [
         "followed",
         "id",
+        "newEntryNotifications",
         "newEntryRoute",
         "title"
       ]
@@ -4712,6 +4796,19 @@
       "children": [
         "followed",
         "id",
+        "newEntryNotifications",
+        "newEntryRoute",
+        "title"
+      ]
+    },
+    {
+      "field": "setfollownotifications",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "followed",
+        "id",
+        "newEntryNotifications",
         "newEntryRoute",
         "title"
       ]
@@ -4722,7 +4819,20 @@
       "tier": "session",
       "children": [
         "customized",
+        "focus",
         "sections"
+      ]
+    },
+    {
+      "field": "sethomemediaview",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "activeMode",
+        "manual",
+        "mediaView",
+        "modes",
+        "nextChangeAt"
       ]
     },
     {
@@ -5193,6 +5303,18 @@
       ]
     },
     {
+      "field": "setsubscriptionnotificationsettings",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "enabled",
+        "quietEnd",
+        "quietStart",
+        "timeZone",
+        "webPushKey"
+      ]
+    },
+    {
       "field": "setsubscriptionretention",
       "effect": "write",
       "tier": "session",
@@ -5523,8 +5645,21 @@
       "children": [
         "followed",
         "id",
+        "newEntryNotifications",
         "newEntryRoute",
         "title"
+      ]
+    },
+    {
+      "field": "subscriptionnotificationsettings",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "enabled",
+        "quietEnd",
+        "quietStart",
+        "timeZone",
+        "webPushKey"
       ]
     },
     {
@@ -5561,6 +5696,18 @@
       "field": "suppressunmatched",
       "effect": "write",
       "tier": "session"
+    },
+    {
+      "field": "switchhomefocus",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "activeMode",
+        "manual",
+        "mediaView",
+        "modes",
+        "nextChangeAt"
+      ]
     },
     {
       "field": "switchprofile",

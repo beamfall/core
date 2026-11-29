@@ -16,6 +16,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"strings"
@@ -73,6 +74,7 @@ type Notification struct {
 	Ref                string
 	CreatedAt          time.Time
 	ReadAt             time.Time
+	MediaCount         int
 }
 
 // CreateNotification inserts one inbox notification for a recipient Profile. It
@@ -87,34 +89,61 @@ type Notification struct {
 // enforced on READ (ListNotifications / UnreadNotificationCount), so a restricted
 // notification simply stays hidden until the recipient reveals.
 func (s *Store) CreateNotification(ctx context.Context, n Notification) error {
+	_, err := s.insertNotification(ctx, n, "")
+	return err
+}
+
+// CreateRequestNotification persists an opaque inbox ID before it can be sent
+// to a push transport. The recipient, kind and request reference deduplicate
+// new rows. legacyID also matches rows written before inbox IDs were opaque.
+// A duplicate returns an empty ID so callers only dispatch newly inserted rows.
+func (s *Store) CreateRequestNotification(ctx context.Context, n Notification, legacyID string) (string, error) {
+	n.ID = rand.Text()
+	inserted, err := s.insertNotification(ctx, n, legacyID)
+	if !inserted || err != nil {
+		return "", err
+	}
+	return n.ID, nil
+}
+
+func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID string) (bool, error) {
 	if strings.TrimSpace(n.ID) == "" {
-		return ValidationError("notification ID is required")
+		return false, ValidationError("notification ID is required")
 	}
 	if n.RecipientProfileID == "" {
-		return ValidationError("recipient profile ID is required")
+		return false, ValidationError("recipient profile ID is required")
 	}
 	if n.Kind == "" {
-		return ValidationError("notification kind is required")
+		return false, ValidationError("notification kind is required")
 	}
 	if strings.TrimSpace(n.Title) == "" {
-		return ValidationError("notification title is required")
+		return false, ValidationError("notification title is required")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return err
+		return false, err
 	}
 	createdMS := time.Now().UTC().UnixMilli()
 	if !n.CreatedAt.IsZero() {
 		createdMS = n.CreatedAt.UTC().UnixMilli()
 	}
-	_, err := s.catalogW.ExecContext(ctx, `
+	result, err := s.catalogW.ExecContext(ctx, `
 		INSERT INTO notification
 			(id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL
+		WHERE ? = '' OR NOT EXISTS (
+			SELECT 1 FROM notification
+			WHERE recipient_profile_id = ? AND kind = ? AND (ref = ? OR id = ?)
+		)
 	`, n.ID, string(n.RecipientProfileID), string(n.Kind), n.Title, n.Body,
-		string(n.LibraryID), n.Ref, createdMS)
-	return err
+		string(n.LibraryID), n.Ref, createdMS,
+		legacyID, n.RecipientProfileID, n.Kind, n.Ref, legacyID)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count != 0, err
 }
 
 // ListNotifications returns the recipient Profile's inbox, newest first, both
@@ -149,7 +178,7 @@ func (s *Store) ListNotifications(ctx context.Context, recipient ProfileID, filt
 	}
 	args = append(args, limit)
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms
+		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
 		FROM notification
 		WHERE `+where+`
 		ORDER BY created_at_ms DESC, id DESC
@@ -190,7 +219,7 @@ func (s *Store) NotificationByID(ctx context.Context, id string, recipient Profi
 	}
 	args = append(args, id)
 	n, err := scanNotification(s.catalogR.QueryRowContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms
+		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
 		FROM notification
 		WHERE `+where+` AND id = ?`, args...))
 	if err != nil {
@@ -296,8 +325,13 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 			args = append(args, library.ID)
 		}
 	}
-	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")"
-	return where, args, nil
+	certification, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
+	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")" + `
+		AND (kind <> 'subscription-new' OR EXISTS (
+			SELECT 1 FROM media m WHERE m.id = notification.ref AND m.library_id = notification.library_id
+			  AND m.trashed_at_ms IS NULL` + certification + `
+		))`
+	return where, append(args, certArgs...), nil
 }
 
 // notificationLibraryVisible reports whether a notification's library_id is
@@ -330,7 +364,7 @@ func scanNotification(row rowScanner) (Notification, error) {
 	var recipient, kind, libraryID string
 	var createdMS int64
 	var readMS sql.NullInt64
-	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS); err != nil {
+	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS, &n.MediaCount); err != nil {
 		return Notification{}, err
 	}
 	n.RecipientProfileID = ProfileID(recipient)

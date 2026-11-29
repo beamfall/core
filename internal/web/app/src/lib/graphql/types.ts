@@ -59,6 +59,7 @@ export interface NavigationNode {
 /** An ordered set of Section primitives (manifest.Layout). */
 export interface Layout {
   id: string;
+  focus?: HomeFocusState;
   sections: Section[];
   /** "detail" distinguishes detail Layouts from the browse Layout; omitted on browse. */
   role?: string;
@@ -577,6 +578,7 @@ export interface MyStreamTokenInfo {
 
 /** One reveal-filtered inbox row (graph.NotificationInfo). */
 export interface NotificationInfo {
+  mediaCount?: number;
   id: string;
   kind: string;
   title: string;
@@ -1255,6 +1257,7 @@ export interface FollowInfo {
   title: string;
   followed: boolean;
   newEntryRoute: string;
+  newEntryNotifications?: boolean;
 }
 
 /** The viewer-safe refreshSubscription response. */
@@ -1271,10 +1274,51 @@ export interface FeedSearchResult {
   description?: string | null;
 }
 
+/** One entry a feed preview lists (graph.FeedPreviewEntryInfo, CORE-3672). */
+export interface FeedPreviewEntry {
+  entryID: string;
+  title: string;
+  publishedAt?: string | null;
+  durationSeconds: number;
+}
+
+/** A feed preview (graph.FeedPreviewInfo). mediaID is set only when an entry was selected. */
+export interface FeedPreview {
+  title: string;
+  entries: FeedPreviewEntry[];
+  mediaID?: string | null;
+}
+
 /** One trendingFeeds result (graph.FeedTrendingResult, CORE-3554): a feed a
  * person can follow, with the directory it came from. */
 export interface FeedTrendingResult extends FeedSearchResult {
-  source: "directory-index" | "directory-chart";
+  /** directory-search (keyless category browse) arrived with CORE-2966. */
+  source: "directory-index" | "directory-chart" | "directory-search";
+}
+
+/** One feedCategories entry (graph.FeedCategory, CORE-2966). */
+export interface FeedCategory {
+  id: string;
+  label: string;
+}
+
+/** One followSuggestions group (graph.FeedSuggestionGroup, CORE-2966): feeds
+ * on this server sharing related Entities (`via`) with a followed feed. */
+export interface FeedSuggestionGroup {
+  anchorTitle: string;
+  via: string[];
+  items: FeedSuggestion[];
+}
+
+/** One followSuggestions item (graph.FeedSuggestion, CORE-2966): a feed
+ * already on this server, followed with setFollow by its Subscription id. It
+ * never carries the feed address, which can hold a private feed's
+ * credentials; an untitled feed is named by its host. */
+export interface FeedSuggestion {
+  subscriptionID: string;
+  title: string;
+  artworkURL?: string | null;
+  source: "local";
 }
 
 /** One catalogue entry of a Subscription (graph.SubscriptionEntryInfo).
@@ -2408,7 +2452,45 @@ export interface HomeLayoutSection {
 /** The calling Profile's Home order and visibility (CORE-1972). */
 export interface HomeLayoutInfo {
   customized: boolean;
+  focus?: HomeFocusState;
   sections: HomeLayoutSection[];
+}
+
+export type HomeFocusDestination = "listen" | "watch";
+export type HomeMediaView = HomeFocusDestination | "all";
+
+export interface HomeFocusModeSummary {
+  id: string;
+  name: string;
+  destination?: HomeFocusDestination;
+}
+
+export interface HomeFocusMode extends HomeFocusModeSummary {
+  sectionOrder?: string[];
+  hiddenSectionIDs?: string[];
+}
+
+export interface HomeFocusState {
+  activeMode?: HomeFocusModeSummary;
+  nextChangeAt?: string;
+  manual: boolean;
+  modes: HomeFocusModeSummary[];
+  mediaView?: HomeMediaView;
+}
+
+export interface HomeFocusWindow {
+  modeID: string;
+  days: number[];
+  start: number;
+  end: number;
+}
+
+export interface HomeFocusSettings {
+  modes: HomeFocusMode[];
+  windows: HomeFocusWindow[];
+  sections: Pick<Section, "id" | "title">[];
+  listeningOrder: string[];
+  watchingOrder: string[];
 }
 
 // --- Home Studio (composable Home customization) ---

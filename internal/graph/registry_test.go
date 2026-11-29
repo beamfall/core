@@ -42,9 +42,12 @@ var originalScopedFields = []string{
 	"ambientqueue",
 	"associatesubscriptionentry",
 	"followfeed",
+	"previewfeed", // CORE-3672
 	"refreshsubscription",
 	"setsubscriptiondownloadpolicy",
 	"subscriptionentries",
+	"notification",
+	"subscriptionnotificationsettings",
 	"subscriptionfollow", // CORE-2959: viewer-safe follow state and route
 	"apikeys",
 	"apitokens",
@@ -344,7 +347,10 @@ var originalScopedFields = []string{
 	"search",
 	"searchentities",
 	"searchfeeds",
-	"trendingfeeds", // CORE-3554
+	"trendingfeeds",     // CORE-3554
+	"feedcategories",    // CORE-2966
+	"categoryfeeds",     // CORE-2966
+	"followsuggestions", // CORE-2966
 	"searchresult",
 	"semanticcapability",
 	"setaccessschedule",
@@ -368,6 +374,8 @@ var originalScopedFields = []string{
 	"setrating",                 // CORE-1194: personal rating set/clear
 	"setcontinuewatchinghidden", // CORE-2039: remove from / restore to Continue Watching, keeping progress
 	"setfollow",
+	"setfollownotifications",
+	"setsubscriptionnotificationsettings",
 	"setfollownewentryroute", // CORE-2958: per-follow new-entry route (own Profile)
 	"setlibraryaiindexing",
 	"skipdetectionenabled",    // ENR-7 (ADR-0048 Decision 3/6): per-Library skip-detection toggle (read)
@@ -447,6 +455,10 @@ var originalScopedFields = []string{
 	// ADR-0113 §2.3: per-title access grant (adult exception list + revoke).
 	"accessgrantsforprofile",   // adult or managed Profile lists active grants
 	"revokeaccessgrant",        // adult revokes a grant (mutation)
+	"homefocus",                // CORE-3664: read the calling Profile's Focus configuration
+	"savehomefocus",            // CORE-3664: save modes and schedule
+	"switchhomefocus",          // CORE-3664: switch modes manually or clear the override
+	"sethomemediaview",         // CORE-3664: select the device's Home media view
 	"homelayout",               // CORE-1972: read the calling Profile's Home layout
 	"sethomelayout",            // CORE-1972: save the calling Profile's Home order and hidden shelves
 	"resethomelayout",          // CORE-1972: return the calling Profile's Home to the default
