@@ -88,6 +88,60 @@ func TestScanImportsFilesByContentFingerprint(t *testing.T) {
 	}
 }
 
+func TestScanSkipsFingerprintsOwnedByAnotherLibrary(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	sourceRoot := t.TempDir()
+	content := []byte("already cataloged in the source library")
+	sourcePath := writeScanFile(t, sourceRoot, "original.mp3", content)
+	source, err := Scan(ctx, st, nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: sourceRoot})
+	if err != nil || len(source.Files) != 1 {
+		t.Fatalf("source Scan = %+v, %v; want one file", source, err)
+	}
+
+	root := t.TempDir()
+	standaloneCopy := writeScanFile(t, root, "A Copy.mp3", content)
+	standalone := writeScanFile(t, root, "B Unique.mp3", []byte("unique standalone content"))
+	part := writeScanFile(t, root, "Z Group/1 - Unique.mp3", []byte("unique group content"))
+	partCopy := writeScanFile(t, root, "Z Group/2 - Copy.mp3", content)
+	lastCopy := writeScanFile(t, root, "Z Group/3 - Copy.mp3", content)
+	library, err := st.CreateLibrary(ctx, "Destination", false, audiobook.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := captureJSONLogs(t)
+	result, err := Scan(ctx, st, nil, nil, map[string]FilenameParser{audiobook.PluginID: ordinalParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
+	if err != nil || result.FilesSeen != 2 || result.FilesAdded != 2 || result.MediaImported != 2 || len(result.Files) != 2 {
+		t.Fatalf("destination Scan = %+v, %v; want two imported files", result, err)
+	}
+	if result.Files[0].Path != standalone || result.Files[1].Path != part || result.LastPath != lastCopy {
+		t.Fatalf("imported files = %+v, checkpoint = %q; want the two unique files and last examined Part", result.Files, result.LastPath)
+	}
+
+	warnings := map[string]int{}
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var entry struct {
+			Message string `json:"msg"`
+			Path    string `json:"path"`
+			Error   string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("parse scan warning: %v", err)
+		}
+		if entry.Message == "scan: skipping unreadable or invalid file" && entry.Error == "a file with the same content is already in a library" {
+			warnings[entry.Path]++
+		}
+	}
+	wantWarnings := map[string]int{standaloneCopy: 1, partCopy: 1, lastCopy: 1}
+	if !reflect.DeepEqual(warnings, wantWarnings) {
+		t.Fatalf("scan warnings = %v, want %v; logs: %s", warnings, wantWarnings, logs.String())
+	}
+	files, err := st.MediaFilesForMedia(ctx, source.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
+	if err != nil || len(files) != 1 || files[0].Path != sourcePath {
+		t.Fatalf("source files = %+v, %v; want original file at %q", files, err, sourcePath)
+	}
+}
+
 func TestScanSkipsDotfilesAndDoesNotAbort(t *testing.T) {
 	// feature:scan-pipeline
 	// Regression: a real directory carries junk the scan must survive. A

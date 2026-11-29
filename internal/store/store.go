@@ -3827,6 +3827,23 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
 }
 
+// FingerprintOwnedByOtherLibraryError reports the incoming paths refused
+// because their content is already cataloged in another Library.
+type FingerprintOwnedByOtherLibraryError struct {
+	Paths    []string
+	retained bool
+}
+
+func (e *FingerprintOwnedByOtherLibraryError) Error() string { return e.Unwrap().Error() }
+
+// Unwrap preserves the managed file admission validation errors.
+func (e *FingerprintOwnedByOtherLibraryError) Unwrap() error {
+	if e.retained {
+		return ValidationError("a file with the same content is retained in a library's trash or missing files")
+	}
+	return ValidationError("a file with the same content is already in a library")
+}
+
 // ImportMediaFile upserts a Media row and primary Media File by content fingerprint.
 func (s *Store) ImportMediaFile(ctx context.Context, imported ImportMediaFile) (Media, MediaFile, error) {
 	// Authority face: an Attached node identifies its bytes
