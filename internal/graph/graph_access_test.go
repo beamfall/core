@@ -238,12 +238,12 @@ func TestAccessRequestStorePusherMinimalPayload(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{
-		DeviceID: "device-mac", ProfileID: "profile-default", Platform: "apns", Token: "adult-token",
+		DeviceID: "device-mac", ProfileID: "profile-default", Platform: "fcm", Token: "adult-token",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{
-		DeviceID: "device-tv", ProfileID: "profile-managed", Platform: "fcm", Token: "managed-token",
+		DeviceID: "device-tv", ProfileID: "profile-managed", Platform: "apns", Token: "managed-token",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -254,18 +254,14 @@ func TestAccessRequestStorePusherMinimalPayload(t *testing.T) {
 		push.PlatformAPNs: apns,
 		push.PlatformFCM:  fcm,
 	})
-	pusher := NewAccessRequestStorePusher(st, dispatcher)
-
-	if err := pusher.Push(ctx, []PushNotificationTarget{{ProfileID: "profile-default", NotificationID: "note-access"}}); err != nil {
-		t.Fatalf("Push: %v", err)
+	handler := newTestHandlerWithStore(st)
+	handler.accessRequestPusher = NewAccessRequestStorePusher(st, dispatcher)
+	request := store.AccessRequest{ID: "private-access-request-id", ProfileID: "profile-managed"}
+	if err := handler.notifyAdultsOfAccessRequest(ctx, request); err != nil {
+		t.Fatal(err)
 	}
-	if len(apns.payloads) != 1 {
-		t.Fatalf("adult APNs got %d payloads, want 1", len(apns.payloads))
-	}
-	if got := apns.payloads[0]; got.Type != "access_request" || got.EventID != "note-access" {
-		t.Fatalf("payload = %+v, want type=access_request eventId=note-access", got)
-	}
-	if len(fcm.payloads) != 0 {
-		t.Fatalf("managed device was pushed %d times; target map must stay per-recipient", len(fcm.payloads))
+	assertRequestPush(t, st, fcm.payloads, "access_request", request.ID, request.ID)
+	if len(apns.payloads) != 0 {
+		t.Fatalf("managed device was pushed %d times; target map must stay per-recipient", len(apns.payloads))
 	}
 }

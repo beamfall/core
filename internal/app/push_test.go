@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -37,8 +38,9 @@ func TestSubscriptionNotificationsFanOutOnlyOpaqueEvent(t *testing.T) {
 	}
 	recorder := make(pushRecorder, 4)
 	dispatcher := push.NewDispatcher(map[push.PushPlatform]push.Backend{push.PlatformAPNs: recorder, push.PlatformFCM: recorder})
+	eventID := rand.Text()
 	sendSubscriptionNotifications(ctx, st, dispatcher, slog.New(slog.NewTextHandler(io.Discard, nil)), []store.Notification{{
-		ID: "opaque", RecipientProfileID: "profile-default", Kind: store.NotificationSubscriptionNew,
+		ID: eventID, RecipientProfileID: "profile-default", Kind: store.NotificationSubscriptionNew,
 		Title: "private title", Ref: "private media ID", MediaCount: 7,
 	}})
 	close(recorder)
@@ -46,7 +48,7 @@ func TestSubscriptionNotificationsFanOutOnlyOpaqueEvent(t *testing.T) {
 	for delivery := range recorder {
 		tokens[delivery.token]++
 		body, err := json.Marshal(delivery.payload)
-		if err != nil || string(body) != `{"type":"subscription-new","eventId":"opaque"}` {
+		if err != nil || string(body) != `{"type":"subscription-new","eventId":"`+eventID+`"}` {
 			t.Fatalf("push body=%s, err=%v", body, err)
 		}
 	}

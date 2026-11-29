@@ -16,6 +16,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"strings"
@@ -88,34 +89,61 @@ type Notification struct {
 // enforced on READ (ListNotifications / UnreadNotificationCount), so a restricted
 // notification simply stays hidden until the recipient reveals.
 func (s *Store) CreateNotification(ctx context.Context, n Notification) error {
+	_, err := s.insertNotification(ctx, n, "")
+	return err
+}
+
+// CreateRequestNotification persists an opaque inbox ID before it can be sent
+// to a push transport. The recipient, kind and request reference deduplicate
+// new rows. legacyID also matches rows written before inbox IDs were opaque.
+// A duplicate returns an empty ID so callers only dispatch newly inserted rows.
+func (s *Store) CreateRequestNotification(ctx context.Context, n Notification, legacyID string) (string, error) {
+	n.ID = rand.Text()
+	inserted, err := s.insertNotification(ctx, n, legacyID)
+	if !inserted || err != nil {
+		return "", err
+	}
+	return n.ID, nil
+}
+
+func (s *Store) insertNotification(ctx context.Context, n Notification, legacyID string) (bool, error) {
 	if strings.TrimSpace(n.ID) == "" {
-		return ValidationError("notification ID is required")
+		return false, ValidationError("notification ID is required")
 	}
 	if n.RecipientProfileID == "" {
-		return ValidationError("recipient profile ID is required")
+		return false, ValidationError("recipient profile ID is required")
 	}
 	if n.Kind == "" {
-		return ValidationError("notification kind is required")
+		return false, ValidationError("notification kind is required")
 	}
 	if strings.TrimSpace(n.Title) == "" {
-		return ValidationError("notification title is required")
+		return false, ValidationError("notification title is required")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return err
+		return false, err
 	}
 	createdMS := time.Now().UTC().UnixMilli()
 	if !n.CreatedAt.IsZero() {
 		createdMS = n.CreatedAt.UTC().UnixMilli()
 	}
-	_, err := s.catalogW.ExecContext(ctx, `
+	result, err := s.catalogW.ExecContext(ctx, `
 		INSERT INTO notification
 			(id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL
+		WHERE ? = '' OR NOT EXISTS (
+			SELECT 1 FROM notification
+			WHERE recipient_profile_id = ? AND kind = ? AND (ref = ? OR id = ?)
+		)
 	`, n.ID, string(n.RecipientProfileID), string(n.Kind), n.Title, n.Body,
-		string(n.LibraryID), n.Ref, createdMS)
-	return err
+		string(n.LibraryID), n.Ref, createdMS,
+		legacyID, n.RecipientProfileID, n.Kind, n.Ref, legacyID)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count != 0, err
 }
 
 // ListNotifications returns the recipient Profile's inbox, newest first, both
