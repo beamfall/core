@@ -139,13 +139,6 @@ func (s *Store) SetProfileEntryPIN(ctx context.Context, profileID ProfileID, pin
 	if profileID == "" {
 		return ValidationError("profile ID is required")
 	}
-	if pin == "" {
-		return ValidationError("profile entry PIN is required")
-	}
-	verifier, err := newProfileEntryPINVerifier(pin)
-	if err != nil {
-		return err
-	}
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -167,6 +160,13 @@ func (s *Store) SetProfileEntryPIN(ctx context.Context, profileID ProfileID, pin
 	}
 	if kind != ProfileAdult {
 		return ErrNoProfileEntryPIN
+	}
+	if err := validateEnrollmentPIN(pin); err != nil {
+		return err
+	}
+	verifier, err := newProfileEntryPINVerifier(pin)
+	if err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO server_config(key, value, updated_at_ms)

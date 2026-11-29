@@ -86,7 +86,7 @@ func TestRevealPinSetTracksTheSessionProfilesRevealPIN(t *testing.T) {
 	}
 
 	// Setting a PIN (Manage > Restrictions) flips it on, and a reveal agrees.
-	if err := st.SetProfileRevealPIN(ctx, fresh.ID, "4321"); err != nil {
+	if err := st.SetProfileRevealPIN(ctx, fresh.ID, "4281"); err != nil {
 		t.Fatal(err)
 	}
 	if !currentPinSet(authorizeViewer) {
@@ -98,7 +98,7 @@ func TestRevealPinSetTracksTheSessionProfilesRevealPIN(t *testing.T) {
 		} `json:"data"`
 		Errors []struct{ Message string } `json:"errors"`
 	}
-	if err := json.Unmarshal(post(`{"query":"mutation R($pin: String!) { reveal(pin: $pin) { revealed revealPinSet } }","variables":{"pin":"4321"}}`, authorizeViewer), &reveal); err != nil {
+	if err := json.Unmarshal(post(`{"query":"mutation R($pin: String!) { reveal(pin: $pin) { revealed revealPinSet } }","variables":{"pin":"4281"}}`, authorizeViewer), &reveal); err != nil {
 		t.Fatal(err)
 	}
 	if len(reveal.Errors) != 0 || !reveal.Data.Reveal.Revealed || !reveal.Data.Reveal.RevealPinSet {

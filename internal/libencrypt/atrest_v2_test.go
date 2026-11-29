@@ -303,6 +303,7 @@ func TestV2IndexOverflowRejected(t *testing.T) {
 // v1 at-rest format, simulating a library provisioned before v2 existed.
 func forceV1Generation(t *testing.T, m *Manager, libraryID string) {
 	t.Helper()
+	m.Seal(libraryID)
 	bundle, err := m.loadBundle(libraryID)
 	if err != nil {
 		t.Fatalf("loadBundle: %v", err)
@@ -310,6 +311,9 @@ func forceV1Generation(t *testing.T, m *Manager, libraryID string) {
 	bundle.AtRestFormat = atRestFormatV1
 	if err := m.storeBundle(libraryID, bundle); err != nil {
 		t.Fatalf("storeBundle: %v", err)
+	}
+	if err := m.AutoUnseal(libraryID); err != nil {
+		t.Fatalf("AutoUnseal: %v", err)
 	}
 }
 
@@ -454,12 +458,16 @@ func TestLegacyV1GenerationSeekAndNoPartialUpgrade(t *testing.T) {
 	// After the generation commits to v2 (as Rewrap does), the same persisted
 	// v1 object is no longer readable — legacy seek/range dies with the
 	// legacy generation.
+	m.Seal(testLib)
 	bundle, err := m.loadBundle(testLib)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bundle.AtRestFormat = atRestFormatV2
 	if err := m.storeBundle(testLib, bundle); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AutoUnseal(testLib); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.OpenDecryptFile(testLib, ciphertext, testObj); err == nil {

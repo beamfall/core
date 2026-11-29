@@ -79,7 +79,7 @@ type truncatingDecryptSource struct {
 	path     string
 }
 
-func (s *truncatingDecryptSource) OpenDecryptReader(_ string, path string, _, _ string) (io.ReadSeekCloser, error) {
+func (s *truncatingDecryptSource) OpenDecryptReader(_ context.Context, _ string, path string, _, _ string) (io.ReadSeekCloser, error) {
 	if path != s.path {
 		return nil, errors.New("unknown decrypt path")
 	}
