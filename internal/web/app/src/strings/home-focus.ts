@@ -1,5 +1,7 @@
 export const homeFocusStrings = {
   en: {
+    homeMediaView: "Home media view",
+    homeMediaViewSaveFailed: "Could not save the Home media view. Try again.",
     homeFocusTitle: "Home Focus modes",
     homeFocusCurrent: "Focus: {name}",
     homeFocusNormal: "Normal Home",
@@ -29,6 +31,8 @@ export const homeFocusStrings = {
     homeFocusSaved: "Focus settings saved.",
   },
   fr: {
+    homeMediaView: "Affichage des médias sur l’accueil",
+    homeMediaViewSaveFailed: "Impossible d’enregistrer l’affichage des médias. Réessayez.",
     homeFocusTitle: "Modes de concentration de l’accueil",
     homeFocusCurrent: "Concentration : {name}",
     homeFocusNormal: "Accueil normal",
@@ -58,6 +62,8 @@ export const homeFocusStrings = {
     homeFocusSaved: "Réglages de concentration enregistrés.",
   },
   de: {
+    homeMediaView: "Medienansicht der Startseite",
+    homeMediaViewSaveFailed: "Die Medienansicht konnte nicht gespeichert werden. Erneut versuchen.",
     homeFocusTitle: "Fokusmodi für die Startseite",
     homeFocusCurrent: "Fokus: {name}",
     homeFocusNormal: "Normale Startseite",
@@ -87,6 +93,8 @@ export const homeFocusStrings = {
     homeFocusSaved: "Fokuseinstellungen gespeichert.",
   },
   es: {
+    homeMediaView: "Vista de contenido de Inicio",
+    homeMediaViewSaveFailed: "No se pudo guardar la vista de contenido. Inténtalo de nuevo.",
     homeFocusTitle: "Modos de concentración de Inicio",
     homeFocusCurrent: "Concentración: {name}",
     homeFocusNormal: "Inicio normal",
@@ -116,6 +124,8 @@ export const homeFocusStrings = {
     homeFocusSaved: "Ajustes de concentración guardados.",
   },
   pt: {
+    homeMediaView: "Vista de multimédia do Início",
+    homeMediaViewSaveFailed: "Não foi possível guardar a vista de multimédia. Tente novamente.",
     homeFocusTitle: "Modos de foco do Início",
     homeFocusCurrent: "Foco: {name}",
     homeFocusNormal: "Início normal",

@@ -2414,6 +2414,7 @@ export interface HomeLayoutInfo {
 }
 
 export type HomeFocusDestination = "listen" | "watch";
+export type HomeMediaView = HomeFocusDestination | "all";
 
 export interface HomeFocusModeSummary {
   id: string;
@@ -2431,6 +2432,7 @@ export interface HomeFocusState {
   nextChangeAt?: string;
   manual: boolean;
   modes: HomeFocusModeSummary[];
+  mediaView?: HomeMediaView;
 }
 
 export interface HomeFocusWindow {

@@ -2109,6 +2109,15 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	entityID := trimmedVariable(req, "entityID")
 	kind := source.Kind
 	focusLibrary := kind == manifest.FocusLibrarySource
+	if focusLibrary || kind == "home-shelf" || boolVar(req, "home") || boolVar(req, "homeFocus") {
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, source)
+		if err != nil {
+			return nil, err
+		}
+		if len(filter.AllowedIDs) == 0 && !filter.AllLibraries {
+			return []SourceItem{}, nil
+		}
+	}
 	if focusLibrary {
 		var ok bool
 		if source.Value == "" {
@@ -3326,8 +3335,16 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 	}, nil
 }
 
-func (h *Handler) libraries(ctx context.Context, scope auth.Scope) ([]LibraryInfo, error) {
-	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+func (h *Handler) libraries(ctx context.Context, scope auth.Scope, req request) ([]LibraryInfo, error) {
+	filter := scope.LibraryFilter()
+	if boolVar(req, "homeFocus") {
+		var err error
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, manifest.SourceSpec{})
+		if err != nil {
+			return nil, err
+		}
+	}
+	libraries, err := h.store.Libraries(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -4199,7 +4216,11 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 // search returns reveal-filtered Media title matches for the session scope.
 func (h *Handler) search(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
 	text := stringVar(req, "query")
-	items, err := h.store.SearchMedia(ctx, scope.LibraryFilter(), text, 50)
+	filter, err := h.homeMediaFilter(ctx, scope, req, scope.LibraryFilter(), manifest.SourceSpec{})
+	if err != nil {
+		return nil, err
+	}
+	items, err := h.store.SearchMedia(ctx, filter, text, 50)
 	if err != nil {
 		return nil, err
 	}
@@ -7484,6 +7505,7 @@ var mutationFields = map[string]bool{
 	"setclientpref":                      true,
 	"savehomefocus":                      true, // CORE-3664: save modes and the schedule
 	"switchhomefocus":                    true, // CORE-3664: switch the active mode
+	"sethomemediaview":                   true, // CORE-3664: select the device's Home media view
 	"sethomelayout":                      true, // CORE-1972: save the session Profile's Home layout
 	"resethomelayout":                    true, // CORE-1972: clear the session Profile's Home layout
 	"savehomeconfig":                     true, // Home customization: save session Profile's Home config

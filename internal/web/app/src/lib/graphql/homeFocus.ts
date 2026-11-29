@@ -1,8 +1,24 @@
 import { clientTimeZone, graphql } from "@/lib/api";
-import type { HomeFocusMode, HomeFocusSettings, HomeFocusState, HomeFocusWindow } from "./types";
+import type {
+  HomeFocusMode,
+  HomeFocusSettings,
+  HomeFocusState,
+  HomeFocusWindow,
+  HomeMediaView,
+} from "./types";
 
 const MODE_FIELDS = "id name destination";
-export const HOME_FOCUS_STATE_FIELDS = `activeMode { ${MODE_FIELDS} } nextChangeAt manual modes { ${MODE_FIELDS} }`;
+export const HOME_FOCUS_STATE_FIELDS = `activeMode { ${MODE_FIELDS} } nextChangeAt manual mediaView modes { ${MODE_FIELDS} }`;
+
+export async function setHomeMediaView(view: HomeMediaView): Promise<HomeFocusState> {
+  const result = await graphql<{ setHomeMediaView: HomeFocusState }>(
+    `mutation SetHomeMediaView($view: String!, $timeZone: String) {
+      setHomeMediaView(view: $view, timeZone: $timeZone) { ${HOME_FOCUS_STATE_FIELDS} }
+    }`,
+    { view, timeZone: clientTimeZone() },
+  );
+  return result.setHomeMediaView;
+}
 const SETTINGS_FIELDS = `modes { ${MODE_FIELDS} sectionOrder hiddenSectionIDs }
   windows { modeID days start end } sections { id title } listeningOrder watchingOrder`;
 

@@ -18,6 +18,33 @@ func homeTimeZone(req request) (*time.Location, error) {
 	return manifest.LoadHomeTimeZone(zone)
 }
 
+func (h *Handler) setHomeMediaView(ctx context.Context, scope auth.Scope, req request) (*manifest.HomeFocusState, error) {
+	zone, err := homeTimeZone(req)
+	if err != nil {
+		return nil, err
+	}
+	return h.manifest.SetHomeMediaView(ctx, scope, stringVar(req, "view"), zone)
+}
+
+func (h *Handler) homeMediaFilter(ctx context.Context, scope auth.Scope, req request, filter store.LibraryFilter, source manifest.SourceSpec) (store.LibraryFilter, error) {
+	if h.manifest == nil || scope.ProfileID == "" || scope.DeviceID == "" {
+		return filter, nil
+	}
+	zone, err := homeTimeZone(req)
+	if err != nil {
+		return store.LibraryFilter{}, err
+	}
+	view, err := h.manifest.HomeMediaView(ctx, scope, zone)
+	if err != nil {
+		return store.LibraryFilter{}, err
+	}
+	if !manifest.HomeMediaAllowsClass(view, manifest.HomeFocusSourceClass(source)) {
+		filter.AllLibraries, filter.AllowedIDs = false, nil
+		return filter, nil
+	}
+	return h.manifest.FilterHomeMediaLibraries(ctx, filter, view)
+}
+
 func (h *Handler) saveHomeFocus(ctx context.Context, scope auth.Scope, req request) (manifest.HomeFocusSettings, error) {
 	var modes []store.HomeFocusMode
 	if err := decodeGraphInput(req.Variables["modes"], &modes); err != nil {

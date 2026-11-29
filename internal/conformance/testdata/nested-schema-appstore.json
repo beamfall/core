@@ -1534,6 +1534,16 @@
         }
       },
       {
+        "name": "home",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "homeFocus",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
         "name": "kind",
         "kind": "string",
         "optional": true
@@ -1614,6 +1624,11 @@
       },
       {
         "name": "sortKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
         "kind": "string",
         "optional": true
       },
@@ -11069,6 +11084,11 @@
             "kind": "scalar"
           },
           {
+            "name": "mediaView",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "modes",
             "kind": "list",
             "nullable": true,
@@ -12550,6 +12570,18 @@
   {
     "field": "libraries",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "homeFocus",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "capabilities",
@@ -15188,6 +15220,11 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "mediaView",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "modes",
                   "kind": "list",
                   "nullable": true,
@@ -15713,6 +15750,11 @@
               {
                 "name": "manual",
                 "kind": "scalar"
+              },
+              {
+                "name": "mediaView",
+                "kind": "scalar",
+                "optional": true
               },
               {
                 "name": "modes",
@@ -20166,6 +20208,11 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "mediaView",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "modes",
                   "kind": "list",
                   "nullable": true,
@@ -20691,6 +20738,11 @@
               {
                 "name": "manual",
                 "kind": "scalar"
+              },
+              {
+                "name": "mediaView",
+                "kind": "scalar",
+                "optional": true
               },
               {
                 "name": "modes",
@@ -49199,6 +49251,11 @@
             "kind": "scalar"
           },
           {
+            "name": "mediaView",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "modes",
             "kind": "list",
             "nullable": true,
@@ -52572,6 +52629,11 @@
         "name": "query",
         "kind": "string",
         "optional": true
+      },
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
       }
     ],
     "children": [
@@ -53077,6 +53139,11 @@
       },
       {
         "name": "query",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
         "kind": "string",
         "optional": true
       }
@@ -56460,6 +56527,11 @@
             "kind": "scalar"
           },
           {
+            "name": "mediaView",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "modes",
             "kind": "list",
             "nullable": true,
@@ -56556,6 +56628,102 @@
             }
           }
         ]
+      }
+    ]
+  },
+  {
+    "field": "sethomemediaview",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "timeZone",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "view",
+        "kind": "string",
+        "enum": [
+          "all",
+          "listen",
+          "watch"
+        ]
+      }
+    ],
+    "children": [
+      {
+        "name": "activeMode",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "manual",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaView",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "modes",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "destination",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "name",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "destination",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "name",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "nextChangeAt",
+        "kind": "scalar",
+        "optional": true,
+        "nullable": true
       }
     ]
   },
@@ -62862,6 +63030,16 @@
         }
       },
       {
+        "name": "home",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "homeFocus",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
         "name": "kind",
         "kind": "string",
         "optional": true
@@ -62942,6 +63120,11 @@
       },
       {
         "name": "sortKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "timeZone",
         "kind": "string",
         "optional": true
       },
@@ -64065,6 +64248,11 @@
       {
         "name": "manual",
         "kind": "scalar"
+      },
+      {
+        "name": "mediaView",
+        "kind": "scalar",
+        "optional": true
       },
       {
         "name": "modes",

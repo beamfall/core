@@ -38,7 +38,12 @@ import {
   reveal as revealMutation,
   switchProfile as switchProfileMutation,
 } from "@/lib/graphql";
-import type { NavigationManifest, ProfileSummary, SessionInfo } from "@/lib/graphql/types";
+import type {
+  HomeMediaView,
+  NavigationManifest,
+  ProfileSummary,
+  SessionInfo,
+} from "@/lib/graphql/types";
 import {
   requestManifestRefresh,
   setManifestRefresher,
@@ -517,6 +522,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
  */
 export function useViewerIdentity(): string | null {
   return viewerIdentityKey(useContext(SessionContext)?.session ?? null);
+}
+
+export function useHomeMediaView(): HomeMediaView {
+  const manifest = useContext(SessionContext)?.manifest;
+  return manifest?.layouts?.find((layout) => layout.focus)?.focus?.mediaView ?? "all";
 }
 
 export function useSession(): SessionState {

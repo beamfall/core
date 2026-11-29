@@ -559,6 +559,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"homefocus":                          newFieldHandler("homeFocus", "homeFocus", fieldRead, roleSession, 158),
 	"savehomefocus":                      newFieldHandler("saveHomeFocus", "saveHomeFocus", fieldMutation, roleSession, 158),
 	"switchhomefocus":                    newFieldHandler("switchHomeFocus", "switchHomeFocus", fieldMutation, roleSession, 158),
+	"sethomemediaview":                   newFieldHandler("setHomeMediaView", "setHomeMediaView", fieldMutation, roleSession, 158),
 	"resethomelayout":                    newFieldHandler("resetHomeLayout", "resetHomeLayout", fieldMutation, roleSession, 158),
 	"sethomelayout":                      newFieldHandler("setHomeLayout", "setHomeLayout", fieldMutation, roleSession, 158),
 	"homeconfig":                         newFieldHandler("homeConfig", "homeConfig", fieldRead, roleSession, 160),
@@ -1901,7 +1902,7 @@ func dispatchFieldBlock045(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	fields := dispatch.fields
 	if fields["libraries"] {
-		libraries, err := h.libraries(ctx, scope)
+		libraries, err := h.libraries(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, "libraries", libraries, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -4934,6 +4935,12 @@ func dispatchFieldBlock158(dispatch *fieldDispatchContext) response {
 	if fields["switchhomefocus"] {
 		result, err := h.switchHomeFocus(ctx, scope, req)
 		if resp := resolveField(dispatch, "switchhomefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["sethomemediaview"] {
+		result, err := h.setHomeMediaView(ctx, scope, req)
+		if resp := resolveField(dispatch, "sethomemediaview", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

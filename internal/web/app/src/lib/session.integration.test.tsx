@@ -4,12 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PromotePage } from "@/areas/enroll/PromotePage";
+import { HomeMediaViewControl } from "@/areas/viewer/components/HomeMediaViewControl";
 import { usePlayer } from "@/areas/viewer/player/usePlayer";
 import { getIdentityEpochSignal } from "@/lib/api";
 import { fetchPlaybackMarkers } from "@/lib/graphql";
-import type { NavigationManifest, SessionInfo } from "@/lib/graphql/types";
+import type { HomeMediaView, NavigationManifest, SessionInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
-import { SessionProvider, useSession } from "./session";
+import { SessionProvider, useHomeMediaView, useSession } from "./session";
 
 const session: SessionInfo = {
   deviceRole: "viewer",
@@ -176,6 +177,63 @@ afterEach(() => {
 });
 
 describe("SessionProvider production identity wiring", () => {
+  it("saves the keyboard-selected Home media view and restores it in a new session provider", async () => {
+    let saved: HomeMediaView = "all";
+    const writes = vi.fn();
+    const focus = () => ({ mediaView: saved, manual: false, modes: [] });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.startsWith("/api/manifest")) {
+          return Promise.resolve(
+            jsonResponse({
+              ...manifest,
+              layouts: [{ id: "layout-home", sections: [], focus: focus() }],
+            }),
+          );
+        }
+        if (path === "/api/graphql" && queryFrom(init).includes("SetHomeMediaView")) {
+          const { variables } = JSON.parse(String(init?.body)) as {
+            variables: { view: HomeMediaView; timeZone: string };
+          };
+          writes(variables);
+          saved = variables.view;
+          return Promise.resolve(jsonResponse({ data: { setHomeMediaView: focus() } }));
+        }
+        return productionResponse(path, init);
+      }),
+    );
+    function HomeControl() {
+      const { manifest } = useSession();
+      const view = useHomeMediaView();
+      return manifest ? <HomeMediaViewControl view={view} /> : null;
+    }
+    const renderControl = () =>
+      render(
+        <I18nProvider initialLocale="en">
+          <SessionProvider>
+            <HomeControl />
+          </SessionProvider>
+        </I18nProvider>,
+      );
+    const user = userEvent.setup();
+    const first = renderControl();
+    await screen.findByRole("radiogroup", { name: "Home media view" });
+    await user.tab();
+    expect(screen.getByRole("radio", { name: "All" })).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Listen" })).toBeChecked());
+    expect(writes).toHaveBeenCalledExactlyOnceWith({
+      view: "listen",
+      timeZone: new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    first.unmount();
+    renderControl();
+    expect(await screen.findByRole("radio", { name: "Listen" })).toBeChecked();
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the device zone and refreshes Home at the server's announced boundary", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-08-01T02:00:00Z"));

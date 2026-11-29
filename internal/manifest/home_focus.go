@@ -18,6 +18,9 @@ const (
 	maxFocusWindows = 64
 	// FocusLibrarySource uses Value to identify the Library for a recent shelf.
 	FocusLibrarySource = "focus-library"
+	HomeMediaAll       = "all"
+	HomeMediaListen    = "listen"
+	HomeMediaWatch     = "watch"
 )
 
 var focusModeID = regexp.MustCompile("^[A-Za-z0-9_-]{1,80}$")
@@ -34,6 +37,7 @@ type HomeFocusState struct {
 	NextChangeAt *time.Time             `json:"nextChangeAt,omitempty"`
 	Manual       bool                   `json:"manual"`
 	Modes        []HomeFocusModeSummary `json:"modes"`
+	MediaView    string                 `json:"mediaView,omitempty"`
 }
 
 type HomeFocusSettings struct {
@@ -57,26 +61,106 @@ func focusModeIndex(modes []store.HomeFocusMode, id string) int {
 	return slices.IndexFunc(modes, func(mode store.HomeFocusMode) bool { return mode.ID == id })
 }
 
-func resolveHomeFocus(data *store.HomeFocusData, now time.Time) (store.SectionOverrideData, *HomeFocusState) {
-	if data == nil || len(data.Modes) == 0 {
+func resolveHomeFocus(data *store.HomeFocusData, deviceID store.DeviceID, now time.Time) (store.SectionOverrideData, *HomeFocusState) {
+	if data == nil {
 		return store.SectionOverrideData{}, nil
 	}
-	state := &HomeFocusState{Modes: make([]HomeFocusModeSummary, len(data.Modes))}
+	media := data.MediaViews[deviceID]
+	if len(data.Modes) == 0 && media.View == "" {
+		return store.SectionOverrideData{}, nil
+	}
+	state := &HomeFocusState{Modes: make([]HomeFocusModeSummary, len(data.Modes)), MediaView: HomeMediaAll}
+	if media.View != "" {
+		state.MediaView = media.View
+	}
 	for i, mode := range data.Modes {
 		state.Modes[i] = summarizeMode(mode)
 	}
 	week := compileFocusWeek(data.Windows)
 	id := week.slot(now).modeID
-	if manual := data.Override; manual != nil && (manual.ExpiresAt == nil || now.Before(*manual.ExpiresAt)) {
+	mediaOverride := media.Override
+	if mediaOverride != nil && mediaOverride.ExpiresAt != nil && !now.Before(*mediaOverride.ExpiresAt) {
+		mediaOverride = nil
+	}
+	switch manual := data.Override; {
+	case mediaOverride != nil && mediaOverride.ExpiresAt != nil:
+		id, state.Manual, state.NextChangeAt = mediaOverride.ModeID, true, mediaOverride.ExpiresAt
+	case manual != nil && (manual.ExpiresAt == nil || now.Before(*manual.ExpiresAt)):
 		id, state.Manual, state.NextChangeAt = manual.ModeID, true, manual.ExpiresAt
-	} else if len(data.Windows) > 0 {
+	case len(data.Windows) > 0:
 		state.NextChangeAt = week.next(now, false)
 	}
+	var preference store.SectionOverrideData
 	if index := focusModeIndex(data.Modes, id); index >= 0 {
 		state.ActiveMode = &state.Modes[index]
-		return data.Modes[index].SectionOverrideData, state
+		preference = data.Modes[index].SectionOverrideData
+		if state.ActiveMode.Destination != "" {
+			state.MediaView = state.ActiveMode.Destination
+		}
 	}
-	return store.SectionOverrideData{}, state
+	if mediaOverride != nil && mediaOverride.ModeID == id {
+		state.MediaView = mediaOverride.View
+	}
+	return preference, state
+}
+
+// HomeMediaView reads the same effective preference used to build Home.
+func (s *Service) HomeMediaView(ctx context.Context, scope auth.Scope, zone *time.Location) (string, error) {
+	data, err := s.profileNavOverride(ctx, scope)
+	if err != nil {
+		return "", err
+	}
+	_, state := resolveHomeFocus(data.HomeFocus, scope.DeviceID, s.clock().In(zone))
+	if state == nil {
+		return HomeMediaAll, nil
+	}
+	return state.MediaView, nil
+}
+
+// SetHomeMediaView atomically records the current device's selection.
+func (s *Service) SetHomeMediaView(ctx context.Context, scope auth.Scope, view string, zone *time.Location) (*HomeFocusState, error) {
+	if scope.ProfileID == "" || scope.DeviceID == "" {
+		return nil, errHomeLayoutNoProfile
+	}
+	if view != HomeMediaAll && view != HomeMediaListen && view != HomeMediaWatch {
+		return nil, store.ValidationError("invalid Home media view")
+	}
+	var state *HomeFocusState
+	err := s.store.UpdateProfileNavOverride(ctx, string(scope.ProfileID), s.clock(), func(data *store.NavOverrideData) error {
+		if data.HomeFocus == nil {
+			data.HomeFocus = &store.HomeFocusData{}
+		}
+		focus := data.HomeFocus
+		now := s.clock().In(zone)
+		_, current := resolveHomeFocus(focus, scope.DeviceID, now)
+		var modeID string
+		if current != nil && current.ActiveMode != nil {
+			modeID = current.ActiveMode.ID
+		}
+		media := focus.MediaViews[scope.DeviceID]
+		media.Override = nil
+		var expires *time.Time
+		if len(focus.Windows) > 0 {
+			week := compileFocusWeek(focus.Windows)
+			expires = week.next(now, true)
+		}
+		if expires == nil {
+			media.View = view
+		}
+		if expires != nil || modeID != "" {
+			media.Override = &store.HomeMediaViewOverride{
+				HomeFocusOverride: store.HomeFocusOverride{ModeID: modeID, ExpiresAt: expires},
+				View:              view,
+			}
+		}
+		if focus.MediaViews == nil {
+			focus.MediaViews = make(map[store.DeviceID]store.HomeMediaViewPreference)
+		}
+		focus.MediaViews[scope.DeviceID] = media
+		_, state = resolveHomeFocus(focus, scope.DeviceID, now)
+		return nil
+	})
+	return state, err
 }
 
 func (s *Service) profileNavOverride(ctx context.Context, scope auth.Scope) (store.NavOverrideData, error) {
@@ -168,11 +252,21 @@ func (s *Service) SaveHomeFocus(ctx context.Context, scope auth.Scope, modes []s
 			modes[i].SectionOrder = withUnseen(slices.Clone(out.SectionOrder), previous.SectionOrder, known)
 			modes[i].HiddenSectionIDs = withUnseen(slices.Clone(out.HiddenSectionIDs), previous.HiddenSectionIDs, known)
 		}
-		if previous := data.HomeFocus; previous != nil && previous.Override != nil &&
-			focusModeIndex(modes, previous.Override.ModeID) >= 0 && slices.EqualFunc(previous.Windows, windows, sameFocusWindow) {
-			next.Override = previous.Override
+		if previous := data.HomeFocus; previous != nil {
+			next.MediaViews = previous.MediaViews
+			sameSchedule := slices.EqualFunc(previous.Windows, windows, sameFocusWindow)
+			if sameSchedule && previous.Override != nil && focusModeIndex(modes, previous.Override.ModeID) >= 0 {
+				next.Override = previous.Override
+			}
+			for deviceID, media := range next.MediaViews {
+				if media.Override != nil && (!sameSchedule ||
+					(media.Override.ModeID != "" && focusModeIndex(modes, media.Override.ModeID) < 0)) {
+					media.Override = nil
+					next.MediaViews[deviceID] = media
+				}
+			}
 		}
-		if len(modes) == 0 {
+		if len(modes) == 0 && len(next.MediaViews) == 0 {
 			next = nil
 		}
 		data.HomeFocus = next
@@ -232,6 +326,10 @@ func (s *Service) SwitchHomeFocus(ctx context.Context, scope auth.Scope, modeID 
 	err := s.store.UpdateProfileNavOverride(ctx, string(scope.ProfileID), s.clock(), func(data *store.NavOverrideData) error {
 		now := s.clock().In(loc)
 		focus := data.HomeFocus
+		previousMode := ""
+		if focus != nil && focus.Override != nil {
+			previousMode = focus.Override.ModeID
+		}
 		if modeID != "" {
 			if focus == nil || focusModeIndex(focus.Modes, modeID) < 0 {
 				return store.ValidationError("unknown Home Focus mode")
@@ -245,7 +343,16 @@ func (s *Service) SwitchHomeFocus(ctx context.Context, scope auth.Scope, modeID 
 		} else if focus != nil {
 			focus.Override = nil
 		}
-		_, state = resolveHomeFocus(focus, now)
+		if focus != nil {
+			for deviceID, media := range focus.MediaViews {
+				if media.Override != nil && (deviceID == scope.DeviceID ||
+					(previousMode != modeID && media.Override.ExpiresAt == nil)) {
+					media.Override = nil
+					focus.MediaViews[deviceID] = media
+				}
+			}
+		}
+		_, state = resolveHomeFocus(focus, scope.DeviceID, now)
 		return nil
 	})
 	return state, err

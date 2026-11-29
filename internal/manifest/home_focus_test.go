@@ -184,12 +184,98 @@ func TestHomeFocusConcurrentProfilePreferences(t *testing.T) {
 			}
 		}
 	})
+	writers.Go(func() {
+		for range 5 {
+			if _, err := service.SetHomeMediaView(ctx, scope, HomeMediaListen, time.UTC); err != nil {
+				t.Error(err)
+			}
+		}
+	})
 	writers.Wait()
 	data, err := service.profileNavOverride(ctx, scope)
 	if err != nil || data.HomeFocus == nil || len(data.HomeFocus.Modes) != 1 ||
+		data.HomeFocus.MediaViews[scope.DeviceID].View != HomeMediaListen ||
 		!slices.Equal(data.LayoutSectionOverrides[HomeLayoutID].SectionOrder, []string{"recent"}) {
 		t.Fatalf("profile override = %+v, %v", data, err)
 	}
+}
+
+func TestHomeMediaViewPersistsPerProfileAndDevice(t *testing.T) {
+	ctx := context.Background()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	now := focusInstant(t, "2026-11-30T08:00:00Z")
+	clock := func() time.Time { return now }
+	service := NewService(st, clock, nil)
+	scope := homeScope(t, auth.NewService(st), "session-default")
+	otherDevice := scope
+	otherDevice.DeviceID = "other-device"
+	otherProfile := scope
+	otherProfile.ProfileID = "profile-managed"
+	read := func(scope auth.Scope, want string) {
+		t.Helper()
+		view, err := service.HomeMediaView(ctx, scope, time.UTC)
+		if err != nil || view != want {
+			t.Fatalf("Profile %s device %s: view = %q, %v, want %q", scope.ProfileID, scope.DeviceID, view, err, want)
+		}
+	}
+	set := func(scope auth.Scope, view string) *HomeFocusState {
+		t.Helper()
+		state, err := service.SetHomeMediaView(ctx, scope, view, time.UTC)
+		if err != nil || state == nil || state.MediaView != view {
+			t.Fatalf("set %q: state = %+v, %v", view, state, err)
+		}
+		return state
+	}
+	set(scope, HomeMediaWatch)
+	read(otherDevice, HomeMediaAll)
+	set(otherDevice, HomeMediaListen)
+	read(otherProfile, HomeMediaAll)
+	modes := []store.HomeFocusMode{
+		{ID: "first", Name: "First", Destination: HomeMediaListen},
+		{ID: "second", Name: "Second", Destination: HomeMediaWatch},
+	}
+	windows := []store.HomeFocusWindow{
+		{ModeID: "first", Days: []int{1}, Start: 480, End: 540},
+		{ModeID: "second", Days: []int{1}, Start: 540, End: 600},
+	}
+	if _, err := service.SaveHomeFocus(ctx, scope, modes, windows); err != nil {
+		t.Fatal(err)
+	}
+	read(scope, HomeMediaListen)
+	state := set(scope, HomeMediaAll)
+	boundary := now.Add(time.Hour)
+	if !state.Manual || state.ActiveMode == nil || state.ActiveMode.ID != "first" ||
+		state.NextChangeAt == nil || !state.NextChangeAt.Equal(boundary) {
+		t.Fatalf("manual scheduled view = %+v", state)
+	}
+	read(otherDevice, HomeMediaListen)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	service = NewService(st, clock, nil)
+	read(scope, HomeMediaAll)
+	now = boundary
+	read(scope, HomeMediaWatch)
+	read(otherDevice, HomeMediaWatch)
+	now = now.Add(time.Hour)
+	read(otherDevice, HomeMediaListen)
+	set(scope, HomeMediaListen)
+	if _, err := service.SaveHomeFocus(ctx, scope, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	profileID := string(scope.ProfileID)
+	history, err := st.NavOverrideHistory(ctx, navScopeProfile, &profileID, 10)
+	if err != nil || len(history) == 0 {
+		t.Fatalf("history = %+v, %v", history, err)
+	}
+	if _, err := st.RestoreNavOverride(ctx, navScopeProfile, &profileID, history[0].ID, now); err != nil {
+		t.Fatal(err)
+	}
+	read(scope, HomeMediaWatch)
+	read(otherDevice, HomeMediaListen)
+	read(otherProfile, HomeMediaAll)
 }
 
 func TestHomeFocusPresetsUseLibraryMediaClass(t *testing.T) {

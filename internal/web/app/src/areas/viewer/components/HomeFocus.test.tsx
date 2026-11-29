@@ -1,18 +1,27 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchHomeFocus, saveHomeFocus, switchHomeFocus } from "@/lib/graphql/homeFocus";
+import {
+  fetchHomeFocus,
+  saveHomeFocus,
+  setHomeMediaView,
+  switchHomeFocus,
+} from "@/lib/graphql/homeFocus";
 import type { HomeFocusSettings } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
+import { homeFocusStrings } from "@/strings/home-focus";
+import { viewerExperienceStrings } from "@/strings/viewer-experience";
 import { HomeFocusEditor } from "./HomeFocusEditor";
 import { HomeFocusSwitcher } from "./HomeFocusSwitcher";
+import { HomeMediaViewControl } from "./HomeMediaViewControl";
 
 vi.mock("@/lib/graphql/homeFocus", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql/homeFocus")>()),
   fetchHomeFocus: vi.fn(),
   saveHomeFocus: vi.fn(),
+  setHomeMediaView: vi.fn(),
   switchHomeFocus: vi.fn(),
 }));
 vi.mock("@/lib/manifestRefresh", () => ({ requestManifestRefresh: vi.fn() }));
@@ -34,6 +43,32 @@ afterEach(() => {
 });
 
 describe("Home Focus controls", () => {
+  it.each(["en", "fr", "de", "es", "pt"] as const)(
+    "localizes a failed media-view write in %s",
+    async (locale) => {
+      vi.mocked(setHomeMediaView).mockRejectedValue(new Error("offline"));
+      const user = userEvent.setup();
+      render(
+        <I18nProvider initialLocale={locale}>
+          <HomeMediaViewControl view="listen" />
+        </I18nProvider>,
+      );
+      const group = screen.getByRole("radiogroup", {
+        name: homeFocusStrings[locale].homeMediaView,
+      });
+      await user.click(
+        within(group).getByRole("radio", { name: viewerExperienceStrings[locale].lensModeWatch }),
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        homeFocusStrings[locale].homeMediaViewSaveFailed,
+      );
+      expect(
+        within(group).getByRole("radio", { name: viewerExperienceStrings[locale].lensModeListen }),
+      ).toBeChecked();
+      expect(requestManifestRefresh).not.toHaveBeenCalled();
+    },
+  );
+
   it("switches from Home and returns to the schedule", async () => {
     const user = userEvent.setup();
     const evening = { id: "evening", name: "Evening" };

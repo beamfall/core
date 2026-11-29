@@ -2,9 +2,15 @@ package graph
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/manifest"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
@@ -100,4 +106,112 @@ func TestHomeFocusLibrarySourceIsScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCount("library-local", false)
+}
+
+func TestHomeMediaViewFiltersHomeSearchAndSeeAll(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	browse := []plugin.LayoutSpec{{ID: "browse", Role: "browse"}}
+	registry, err := newTestPluginRegistry([]plugin.Bundle{
+		{ID: "amber", DisplayName: plugin.L("Amber"), MediaLabel: plugin.L("Entry"), MediaClasses: []string{"audio"}, Layouts: browse},
+		{ID: "violet", DisplayName: plugin.L("Violet"), MediaLabel: plugin.L("Entry"), MediaClasses: []string{"video"}, Layouts: browse},
+		{ID: "jade", DisplayName: plugin.L("Jade"), MediaLabel: plugin.L("Entry"), MediaClasses: []string{"audio", "video"}, Layouts: browse},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	post := func(t *testing.T, query string, vars map[string]any) map[string]any {
+		t.Helper()
+		reply := postHomeStudioJSON(t, h, query, vars)
+		if reply["errors"] != nil {
+			t.Fatalf("GraphQL errors for %s: %+v", query, reply["errors"])
+		}
+		return reply["data"].(map[string]any)
+	}
+	libraries := map[string]store.LibraryID{}
+	items := map[string][]string{}
+	for _, name := range []string{"amber", "violet", "jade"} {
+		library, err := st.CreateLibrary(ctx, name, false, name, "profile-default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		libraries[name] = library.ID
+		for i := range 2 {
+			filename := fmt.Sprintf("%s-%d", name, i)
+			// Each file has the same class. The Library bundle supplies the view class.
+			item, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+				LibraryID: library.ID, Path: "/view/" + filename + ".mp4", Title: "Quartz " + filename,
+				Container: "mp4", Codec: "h264", Class: store.MediaClassVideo, ContentFingerprint: filename,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items[name] = append(items[name], string(item.ID))
+		}
+	}
+	post(t, `mutation { saveHomeFocus(modes: [{ id: "custom", name: "Custom" }], windows: []) { modes { id } } }`, nil)
+	post(t, `mutation { switchHomeFocus(modeID: "custom") { manual } }`, nil)
+	ids := func(raw any) []string {
+		rows := raw.([]any)
+		result := make([]string, 0, len(rows))
+		for _, row := range rows {
+			result = append(result, row.(map[string]any)["id"].(string))
+		}
+		return result
+	}
+	for _, tc := range []struct {
+		view string
+		hide string
+	}{
+		{view: "listen", hide: "violet"},
+		{view: "watch", hide: "amber"},
+		{view: "all"},
+	} {
+		t.Run(tc.view, func(t *testing.T) {
+			data := post(t, `mutation Select($view: String!) { setHomeMediaView(view: $view, timeZone: "UTC") { mediaView } }`, map[string]any{"view": tc.view})
+			if data["setHomeMediaView"].(map[string]any)["mediaView"] != tc.view {
+				t.Fatalf("selection: %+v", data)
+			}
+			data = post(t, `query { navigationManifest(timeZone: "UTC") { layouts { id sections { id } focus { mediaView } } } }`, nil)
+			var sections []string
+			for _, raw := range data["navigationManifest"].(map[string]any)["layouts"].([]any) {
+				layout := raw.(map[string]any)
+				if layout["id"] == manifest.HomeLayoutID {
+					sections = ids(layout["sections"])
+				}
+			}
+			var want []string
+			for name, library := range libraries {
+				visible := name != tc.hide
+				if slices.Contains(sections, "focus-recent-"+string(library)) != visible {
+					t.Errorf("Library %q visibility in %v, want %v", name, sections, visible)
+				}
+				if visible {
+					want = append(want, items[name]...)
+				}
+			}
+			for _, query := range []string{
+				`query Page($offset: Int) { searchResult(query: "Quartz", limit: 1, offset: $offset, timeZone: "UTC") { hasMore items { id } } }`,
+				`query Page($offset: Int) { sourceItems(kind: "all-items", query: "Quartz", homeFocus: true, limit: 1, offset: $offset, timeZone: "UTC") { id } }`,
+				`query Page($offset: Int) { sourceItems(kind: "all-items", query: "Quartz", home: true, limit: 1, offset: $offset, timeZone: "UTC") { id } }`,
+			} {
+				var got []string
+				for i := 0; i <= len(want); i++ {
+					data := post(t, query, map[string]any{"offset": i})
+					rows := data["sourceItems"]
+					if search, ok := data["searchResult"].(map[string]any); ok {
+						rows = search["items"]
+						if search["hasMore"] != (i+1 < len(want)) {
+							t.Fatalf("search offset %d: %+v", i, search)
+						}
+					}
+					got = append(got, ids(rows)...)
+				}
+				if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
+					t.Errorf("filtered pages %v, want %v (%s)", got, want, query)
+				}
+			}
+		})
+	}
 }

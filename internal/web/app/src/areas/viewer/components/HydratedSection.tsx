@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { itemMatchesLens, useExperienceLens } from "@/components/chrome/experienceLens";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isAuthRejection } from "@/lib/api";
-import type { FieldFilters, Section, SourceItem } from "@/lib/graphql/types";
+import type { FieldFilters, HomeMediaView, Section, SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
 import {
@@ -52,10 +52,12 @@ export function sectionCacheKey(
   home = false,
   libraryIDs?: string[],
   grid?: SectionFetchContext["grid"],
+  mediaView: HomeMediaView = "all",
 ): string {
   const parts: unknown[] = [section, libraryID, entityID, extraFilters || null, home];
   if (libraryIDs !== undefined) parts.push(libraryIDs);
   if (grid) parts.push(grid);
+  if (mediaView !== "all") parts.push(mediaView);
   return SECTION_CACHE_PREFIX + JSON.stringify(parts);
 }
 
@@ -96,6 +98,7 @@ export function HydratedSection({
   libraryIDs,
   entityID,
   home = false,
+  mediaView = "all",
   extraFilters,
   seeAll,
   onConnectionLost,
@@ -110,6 +113,7 @@ export function HydratedSection({
   entityID: string;
   /** Hydrating Home: Libraries hidden from Home stay out (CORE-2360). */
   home?: boolean;
+  mediaView?: HomeMediaView;
   /** A filter-bar selection routed to this (target) section; null when none. */
   extraFilters?: FieldFilters | null;
   seeAll?: SeeAllTarget;
@@ -133,6 +137,7 @@ export function HydratedSection({
     home,
     libraryIDs,
     grid,
+    mediaView,
   );
   const [result, setResult] = useState(() => ({
     cacheKey,

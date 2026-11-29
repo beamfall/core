@@ -10,6 +10,6 @@
 
 ## 3. Media view
 
-- [ ] Persist the Profile and device selection and resolve its precedence with scheduled and manual Focus modes.
-- [ ] Filter Home, Search and See All by Library media class and publish the updated 3.11.0 contract.
-- [ ] Add the accessible localized Home control and verify persistence and filtering.
+- [x] Persist the Profile and device selection and resolve its precedence with scheduled and manual Focus modes.
+- [x] Filter Home, Search and See All by Library media class and publish the updated 3.11.0 contract.
+- [x] Add the accessible localized Home control and verify persistence and filtering.

@@ -91,7 +91,7 @@ func focusLayout(layout Layout, libraries []store.Library, override store.NavOve
 	return applyLayoutOverride([]Layout{layout}, override)[0]
 }
 
-func (s *Service) focusSectionClasses(sections []Section, libraries []store.Library, cfg *store.HomeConfig) map[string]string {
+func (s *Service) focusLibraryClasses(libraries []store.Library) map[store.LibraryID]string {
 	classes := make(map[store.LibraryID]string, len(libraries))
 	for _, library := range libraries {
 		if library.PluginID == nil || s.plugins == nil {
@@ -108,37 +108,90 @@ func (s *Service) focusSectionClasses(sections []Section, libraries []store.Libr
 			}
 		}
 	}
+	return classes
+}
+
+// HomeMediaAllowsClass keeps mixed and unclassified Libraries available.
+func HomeMediaAllowsClass(view, class string) bool {
+	switch view {
+	case HomeMediaListen:
+		return class != "video"
+	case HomeMediaWatch:
+		return class != "audio"
+	default:
+		return true
+	}
+}
+
+// FilterHomeMediaLibraries narrows the existing visibility grants before any
+// source or search applies its ranking, grouping or pagination.
+func (s *Service) FilterHomeMediaLibraries(ctx context.Context, filter store.LibraryFilter, view string) (store.LibraryFilter, error) {
+	if view == HomeMediaAll {
+		return filter, nil
+	}
+	libraries, err := s.store.Libraries(ctx, filter)
+	if err != nil {
+		return store.LibraryFilter{}, err
+	}
+	classes := s.focusLibraryClasses(libraries)
+	filter.AllLibraries = false
+	filter.AllowedIDs = make([]store.LibraryID, 0, len(libraries))
+	for _, library := range libraries {
+		if HomeMediaAllowsClass(view, classes[library.ID]) {
+			filter.AllowedIDs = append(filter.AllowedIDs, library.ID)
+		}
+	}
+	return filter, nil
+}
+
+// HomeFocusSourceClass identifies Sources that already select one media class.
+func HomeFocusSourceClass(source SourceSpec) string {
+	switch source.Kind {
+	case "next-up":
+		return source.Value
+	case "continue-watching":
+		return "video"
+	case "subscription-new":
+		return "audio"
+	default:
+		return ""
+	}
+}
+
+func (s *Service) focusSectionClasses(sections []Section, libraries []store.Library, cfg *store.HomeConfig) map[string]string {
+	classes := s.focusLibraryClasses(libraries)
 	out := make(map[string]string, len(sections))
 	for _, section := range sections {
-		switch section.Source.Kind {
-		case FocusLibrarySource:
+		switch class := HomeFocusSourceClass(section.Source); {
+		case class != "":
+			out[section.ID] = class
+		case section.Source.Kind == FocusLibrarySource:
 			out[section.ID] = classes[store.LibraryID(section.Source.Value)]
-		case "next-up":
-			out[section.ID] = section.Source.Value
-		case "continue-watching":
-			out[section.ID] = "video"
-		case "subscription-new":
-			out[section.ID] = "audio"
 		default:
 			out[section.ID] = classes[section.sourceLibraryID]
 		}
 	}
 	if cfg != nil {
 		for _, shelf := range cfg.Shelves {
-			if len(shelf.Source.LibraryIDs) == 0 {
-				continue
+			if len(shelf.Source.LibraryIDs) > 0 {
+				out[shelf.ID] = commonFocusLibraryClass(shelf.Source.LibraryIDs, classes)
 			}
-			class := classes[shelf.Source.LibraryIDs[0]]
-			for _, libraryID := range shelf.Source.LibraryIDs[1:] {
-				if classes[libraryID] != class {
-					class = ""
-					break
-				}
-			}
-			out[shelf.ID] = class
+		}
+		if cfg.Hero.Source != nil && len(cfg.Hero.Source.LibraryIDs) > 0 {
+			out["home-hero"] = commonFocusLibraryClass(cfg.Hero.Source.LibraryIDs, classes)
 		}
 	}
 	return out
+}
+
+func commonFocusLibraryClass(ids []store.LibraryID, classes map[store.LibraryID]string) string {
+	class := classes[ids[0]]
+	for _, id := range ids[1:] {
+		if classes[id] != class {
+			return ""
+		}
+	}
+	return class
 }
 
 func focusPresetOrder(sections []Section, classes map[string]string, preferred string) []string {

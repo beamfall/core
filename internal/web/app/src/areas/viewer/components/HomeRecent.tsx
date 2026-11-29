@@ -4,7 +4,7 @@ import { itemMatchesLens, useExperienceLens } from "@/components/chrome/experien
 import { Button } from "@/components/ui/button";
 import { getIdentityEpochSignal, isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
-import type { FieldFilters, Section, SourceItem } from "@/lib/graphql/types";
+import type { FieldFilters, HomeMediaView, Section, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
@@ -90,14 +90,15 @@ export function useHomeRecent(
   attempt: number,
   onConnectionLost: () => void,
   libraryIDFilter?: string[],
+  mediaView: HomeMediaView = "all",
 ) {
   const identity = useViewerIdentity();
   const engagementEpoch = useEngagementEpoch();
   const { activeLens } = useExperienceLens();
-  const scope =
-    libraryIDFilter !== undefined
-      ? JSON.stringify([section, extraFilters, libraryIDFilter])
-      : JSON.stringify([section, extraFilters]);
+  const scopeParts: unknown[] = [section, extraFilters];
+  if (libraryIDFilter !== undefined) scopeParts.push(libraryIDFilter);
+  if (mediaView !== "all") scopeParts.push(mediaView);
+  const scope = JSON.stringify(scopeParts);
   // Revalidate on engagement changes without remounting the current hero.
   const epoch = JSON.stringify([identity, scope, attempt]);
   const request = useMemo(

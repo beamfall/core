@@ -305,7 +305,7 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 	if err != nil {
 		return Document{}, err
 	}
-	focusPreference, focus := resolveHomeFocus(profile.HomeFocus, now.In(zone))
+	focusPreference, focus := resolveHomeFocus(profile.HomeFocus, scope.DeviceID, now.In(zone))
 	activeFocus := focus != nil && focus.ActiveMode != nil
 	preference := profile.LayoutSectionOverrides[HomeLayoutID]
 	cfg, err := s.configuredHome(ctx, scope)
@@ -329,6 +329,12 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 			layout = applyHomePreference(focusLayout(layout, libraries, override), focusPreference)
 		} else if cfg == nil {
 			layout = applyHomePreference(layout, preference)
+		}
+		if focus != nil && focus.MediaView != HomeMediaAll {
+			classes := s.focusSectionClasses(layout.Sections, libraries, cfg)
+			layout.Sections = slices.DeleteFunc(slices.Clone(layout.Sections), func(section Section) bool {
+				return !HomeMediaAllowsClass(focus.MediaView, classes[section.ID])
+			})
 		}
 		layout.Focus = focus
 		layouts[i] = layout

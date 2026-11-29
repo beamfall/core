@@ -55,7 +55,9 @@ export function LayoutView({
   const seenRecoveryEpochRef = useRef(recoveryEpoch);
   const { activeLens, libraryIDFilter } = useExperienceLens();
   const activeFocus = home && !libraryID && Boolean(layout?.focus?.activeMode);
-  const homeLensLibraryIDs = home && !libraryID && !activeFocus ? libraryIDFilter : undefined;
+  const mediaView = home ? (layout?.focus?.mediaView ?? "all") : "all";
+  const useHomeLens = home && !libraryID && !activeFocus && mediaView === "all";
+  const homeLensLibraryIDs = useHomeLens ? libraryIDFilter : undefined;
   const navigationType = useNavigationType();
   const [connectionLost, setConnectionLost] = useState(false);
   // Bumped by the failure state's retry: remounts every Section so each
@@ -91,7 +93,7 @@ export function LayoutView({
     const all = layout?.sections || [];
     const known = all
       .filter((s) => SECTION_KINDS.has(s.kind))
-      .filter((s) => !home || libraryID || activeFocus || sectionMatchesLens(s, activeLens));
+      .filter((s) => !useHomeLens || sectionMatchesLens(s, activeLens));
     // Unknown kinds are still dropped, but each distinct one is named once
     // (CORE-0203), like Apple's unknownSectionKind. The kind is plugin
     // vocabulary; the diagnostic carries no Section ids, titles or Reveal state.
@@ -115,7 +117,7 @@ export function LayoutView({
       console.warn("Beamfall rendering diagnostic: SectionLimitExceeded");
     }
     return { sections, homeRecent, homeHero, homeContinue };
-  }, [layout, home, libraryID, activeFocus, activeLens, t]);
+  }, [layout, home, libraryID, activeFocus, useHomeLens, activeLens, t]);
 
   // Map each filter-bar to the index of the section it narrows: the next
   // item-bearing section that is neither a filter-bar nor a hero (buildFilterBar).
@@ -153,6 +155,7 @@ export function LayoutView({
     attempt,
     reportConnectionLost,
     homeLensLibraryIDs,
+    mediaView,
   );
   const hydrationStates = hydration.layout === layout ? hydration.states : {};
   // A Profile with something to resume sees Continue Watching first, above the
@@ -404,13 +407,14 @@ export function LayoutView({
               : target;
           return (
             <HydratedSection
-              key={`${section.id}:${attempt}`}
+              key={`${section.id}:${attempt}:${mediaView}`}
               section={section}
               gridLayoutID={addressedLayoutID}
               libraryID={libraryID}
               libraryIDs={homeLensLibraryIDs}
               entityID={entityID}
               home={home}
+              mediaView={mediaView}
               extraFilters={extraFiltersForIndex(index)}
               seeAll={seeAll}
               onConnectionLost={reportConnectionLost}

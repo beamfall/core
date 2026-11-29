@@ -54,7 +54,7 @@ func (s *Service) HomeLayoutInZone(ctx context.Context, scope auth.Scope, zone *
 	if err != nil {
 		return HomeLayout{}, err
 	}
-	preference, focus := resolveHomeFocus(data.HomeFocus, s.clock().In(zone))
+	preference, focus := resolveHomeFocus(data.HomeFocus, scope.DeviceID, s.clock().In(zone))
 	var base Layout
 	if focus != nil && focus.ActiveMode != nil {
 		layout, libraries, override, _, err := s.profileFocusBase(ctx, scope)
