@@ -84,6 +84,7 @@ type scanWalkState struct {
 	// resume point has not passed yet (see completeFirst).
 	held              []heldCompletion
 	localArtwork      LocalArtworkImporter
+	folderPosters     bool
 	containerArtwork  ContainerArtworkImporter
 	containerResolver ContainerEntityResolver
 	containerArt      map[store.EntityID]*containerArtChoice

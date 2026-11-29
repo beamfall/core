@@ -5,6 +5,10 @@ import (
 	tagFolderPlugin "github.com/beamfall/plugin-audiobook"
 )
 
+type audiobookScanParser struct{ *tagFolderPlugin.Parser }
+
+func (audiobookScanParser) UseFolderPoster() {}
+
 // relationHydrationMapper turns the plugin's tag-and-folder plan
 // into Core's hydration plan: Person credits, Series membership and Genre
 // links on the Media (ADR-0055 amendment A). Every plan is marked

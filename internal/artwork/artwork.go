@@ -1005,7 +1005,7 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 	if err != nil {
 		return fmt.Errorf("loading primary file for %s: %w", id, err)
 	}
-	found, err := s.importEmbeddedPoster(ctx, id, file.Path)
+	found, err := s.importEmbeddedPoster(ctx, id, file)
 	if err != nil {
 		return err
 	}
@@ -1083,7 +1083,59 @@ func (s *Service) ImportEmbeddedPoster(ctx context.Context, id store.MediaID) (b
 	if s.HasArtwork(id, SlotPoster) && !s.IsGeneratedArtwork(id, SlotPoster) {
 		return false, nil
 	}
-	return s.importEmbeddedPoster(ctx, id, file.Path)
+	return s.importEmbeddedPoster(ctx, id, file)
+}
+
+// RefreshEmbeddedPoster reconciles the poster after folder cover discovery
+// found no sidecar. A formerly local poster stays in place until an embedded
+// replacement is published. If there is no replacement, release only its lock.
+func (s *Service) RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, observedAt time.Time) error {
+	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+		return nil
+	}
+	if s.embedded == nil {
+		return s.ReleaseLocalArtwork(ctx, id, SlotPoster, observedAt)
+	}
+	dst := s.PosterPath(id)
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	marker, locked := readSlotLock(dst)
+	if locked && (marker.Source != SourceLocal || !localLockPredates(dst, observedAt)) {
+		return nil
+	}
+	manual, err := s.store.ArtworkSlotManual(ctx, id, SlotPoster)
+	if err != nil {
+		return err
+	}
+	if !manual && !regularFileExists(manualMarkerPath(dst)) {
+		file, err := s.store.PrimaryMediaFile(ctx, id, store.LibraryFilter{Revealed: true, AllLibraries: true})
+		if err != nil {
+			return err
+		}
+		if !locked && embeddedPosterMatches(dst, file.ContentFingerprint) {
+			return nil
+		}
+		if _, err := s.writeEmbeddedPoster(ctx, id, file); err != nil {
+			return err
+		}
+	}
+	if locked {
+		return removeLocalLock(dst)
+	}
+	return nil
+}
+
+func embeddedPosterMatches(dst, fingerprint string) bool {
+	if fingerprint == "" || !nonEmptyRegularFile(dst) {
+		return false
+	}
+	// #nosec G304 -- the marker is under the server-owned artwork root.
+	source, err := os.ReadFile(embeddedMarkerPath(dst))
+	return err == nil && string(source) == fingerprint
 }
 
 // localPosterLocked reports whether the poster slot holds locked artwork.
@@ -1093,17 +1145,26 @@ func (s *Service) localPosterLocked(id store.MediaID) bool {
 }
 
 // importEmbeddedPoster runs with the poster directory lock held.
-func (s *Service) importEmbeddedPoster(ctx context.Context, id store.MediaID, src string) (bool, error) {
+func (s *Service) importEmbeddedPoster(ctx context.Context, id store.MediaID, file store.MediaFile) (bool, error) {
 	if s.embedded == nil || s.localPosterLocked(id) {
 		return false, nil
 	}
+	return s.writeEmbeddedPoster(ctx, id, file)
+}
+
+// writeEmbeddedPoster runs under the poster directory lock. The caller decides
+// whether a local lock may be replaced.
+func (s *Service) writeEmbeddedPoster(ctx context.Context, id store.MediaID, file store.MediaFile) (bool, error) {
 	dst := s.PosterPath(id)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return false, err
 	}
-	found, err := s.embedded.ExtractEmbeddedArtwork(ctx, src, posterWidth, dst)
+	found, err := s.embedded.ExtractEmbeddedArtwork(ctx, file.Path, posterWidth, dst)
 	s.versions.forget(dst)
 	if err != nil || !found {
+		return false, err
+	}
+	if err := syncFile(dst); err != nil {
 		return false, err
 	}
 	for _, marker := range []string{generatedMarkerPath(dst), importedMarkerPath(dst)} {
@@ -1111,13 +1172,13 @@ func (s *Service) importEmbeddedPoster(ctx context.Context, id store.MediaID, sr
 			return false, err
 		}
 	}
-	if err := os.WriteFile(embeddedMarkerPath(dst), nil, 0o600); err != nil {
-		return false, err
-	}
 	s.recordDominantColor(dst, SlotPoster)
 	s.clearImportedAudioThumbLocked(ctx, id)
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotPoster+"."+bucket+".jpg"))
+	}
+	if err := writeAtomicFile(embeddedMarkerPath(dst), []byte(file.ContentFingerprint), nil); err != nil {
+		return false, err
 	}
 	return true, nil
 }
