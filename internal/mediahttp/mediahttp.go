@@ -1880,18 +1880,25 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// The cataloged path is opened root-scoped against its own directory and bound
 	// to that directory entry, so the file the catalog authorised and the file
 	// whose bytes leave the process are the same inode — a media name replaced by
-	// a link to an unauthorised file after the catalog lookup is refused.
-	// A Part is opened from its Library root, so no directory on the catalog
-	// path can be swapped for a link that leads out of the Library.
-	rooted := rootedFile(file.Path)
+	// a link to an unauthorised file after the catalog lookup is refused. A
+	// directory on the way reached through a link younger than the catalog's
+	// last sighting of the file is refused too (CORE-3652). A Part is opened
+	// from its Library root, so no directory on the catalog path can be swapped
+	// for a link that leads out of the Library.
+	var (
+		f    *os.File
+		info fs.FileInfo
+	)
 	if partRequest {
-		rooted, err = h.libraryRootedPath(r.Context(), media.LibraryID, file.Path)
-		if err != nil {
+		rooted, rootErr := h.libraryRootedPath(r.Context(), media.LibraryID, file.Path)
+		if rootErr != nil {
 			http.Error(w, "media file unavailable", http.StatusNotFound)
 			return
 		}
+		f, info, err = openRooted(rooted)
+	} else {
+		f, info, err = openCatalogedFile(file.Path, file.LastSeenAt)
 	}
-	f, info, err := openRooted(rooted)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errRootScope) {

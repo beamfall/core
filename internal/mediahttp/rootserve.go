@@ -120,6 +120,13 @@ func rootedFile(path string) rootedPath {
 // name would reintroduce exactly the window this closes. The caller owns closing
 // it.
 func openRooted(p rootedPath) (*os.File, fs.FileInfo, error) {
+	return openRootedVerified(p, verifyRootUnreplaced)
+}
+
+// openRootedVerified is openRooted with the root-replacement check supplied by
+// the caller, so a route that must also refuse a root reached through a new
+// link (openCatalogedFile) keeps every other binding unchanged.
+func openRootedVerified(p rootedPath, verifyRoot func(*os.Root, string) error) (*os.File, fs.FileInfo, error) {
 	if !p.valid() {
 		return nil, nil, errRootScope
 	}
@@ -128,7 +135,7 @@ func openRooted(p rootedPath) (*os.File, fs.FileInfo, error) {
 		return nil, nil, err
 	}
 	defer root.Close()
-	if err := verifyRootUnreplaced(root, p.root); err != nil {
+	if err := verifyRoot(root, p.root); err != nil {
 		return nil, nil, err
 	}
 	entry, err := root.Lstat(p.rel)
@@ -151,7 +158,7 @@ func openRooted(p rootedPath) (*os.File, fs.FileInfo, error) {
 		_ = file.Close()
 		return nil, nil, errRootScope
 	}
-	if err := verifyRootUnreplaced(root, p.root); err != nil {
+	if err := verifyRoot(root, p.root); err != nil {
 		_ = file.Close()
 		return nil, nil, err
 	}
