@@ -200,12 +200,16 @@ export async function relock(signalOrCommitted?: AbortSignal | (() => void)): Pr
 // --- Catalog: Section feeds (sourceItems) ---------------------------------
 
 const SOURCE_ITEMS_QUERY =
-  "query SourceItems($kind: String, $entityKind: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query SourceItems($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /** Variables for one Section feed query (the Source context + paging cursor). */
 export interface SourceItemsVars {
   kind: string;
   entityKind: string;
+  creditRole?: string;
+  progressFilter?: string;
+  sortKey?: string;
+  sortCreditRole?: string;
   libraryID: string;
   /** Optional multi-library scope filter (used by Experience Lens views). */
   libraryIDs?: string[];

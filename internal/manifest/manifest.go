@@ -81,11 +81,14 @@ type Layout struct {
 // Section is a compiled client rendering primitive parameterized by data.
 // Title carries the same locale-map wire shape as NavigationNode.Title.
 type Section struct {
-	ID          string              `json:"id"`
-	Kind        string              `json:"kind"`
-	Title       plugin.LocaleString `json:"title"`
-	ArtworkSlot string              `json:"artworkSlot"`
-	Source      SourceSpec          `json:"source"`
+	ID             string              `json:"id"`
+	Kind           string              `json:"kind"`
+	Title          plugin.LocaleString `json:"title"`
+	ArtworkSlot    string              `json:"artworkSlot"`
+	Source         SourceSpec          `json:"source"`
+	ProgressFilter string              `json:"progressFilter,omitempty"`
+	SortKey        string              `json:"sortKey,omitempty"`
+	SortCreditRole string              `json:"sortCreditRole,omitempty"`
 	// Filters carries a filter-bar Section's declared filter options:
 	// selecting one narrows the adjacent Section's Source by equality on
 	// the named Media field (clients merge it into that Source's
@@ -115,6 +118,8 @@ type SourceSpec struct {
 	// EntityKind scopes an "entity-items" Source to one plugin-declared
 	// Entity Kind; omitted for every other kind.
 	EntityKind string `json:"entityKind,omitempty"`
+	// CreditRole selects a bundle-declared person credit on a Section Source.
+	CreditRole string `json:"creditRole,omitempty"`
 	// FieldFilters narrows a catalog feed by equality/range on plugin-
 	// declared Media fields. The wire shape is intentionally minimal and
 	// backward-compatible: plain strings stay text equality, numbers and
@@ -613,13 +618,17 @@ func bundleLayouts(bundle plugin.Bundle) []Layout {
 		}
 		for _, section := range spec.Sections {
 			layout.Sections = append(layout.Sections, Section{
-				ID:          section.ID,
-				Kind:        section.Kind,
-				Title:       section.Title,
-				ArtworkSlot: section.ArtworkSlot,
+				ID:             section.ID,
+				Kind:           section.Kind,
+				Title:          section.Title,
+				ArtworkSlot:    section.ArtworkSlot,
+				ProgressFilter: section.ProgressFilter,
+				SortKey:        section.SortKey,
+				SortCreditRole: section.SortCreditRole,
 				Source: SourceSpec{
 					Kind:         section.Source.Kind,
 					EntityKind:   section.Source.EntityKind,
+					CreditRole:   section.Source.CreditRole,
 					FieldFilters: section.Source.FieldFilters,
 					EntityFilter: wireEntityFilter(section.Source.EntityFilter),
 					Seed:         section.Source.Seed,

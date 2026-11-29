@@ -75,6 +75,9 @@ export interface Section {
   title: DisplayString;
   artworkSlot: string;
   source: SourceSpec;
+  progressFilter?: string;
+  sortKey?: string;
+  sortCreditRole?: string;
   /** A filter-bar's declared options; omitted on every other kind. */
   filters?: FilterOption[];
 }
@@ -91,6 +94,7 @@ export interface SourceSpec {
   kind: string;
   /** Scopes an "entity-items" Source to one Entity Kind; omitted otherwise. */
   entityKind?: string;
+  creditRole?: string;
   /**
    * Narrows a catalog feed by equality/range on plugin-declared Media fields.
    * Plain strings are text equality; numbers/booleans are typed equality;

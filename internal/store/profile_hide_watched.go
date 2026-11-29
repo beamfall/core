@@ -94,10 +94,10 @@ func cardMembers(item SourceItem) []MediaID {
 }
 
 // hiddenWatchedLocked returns the finished Media a Hide watched read leaves
-// out: nil when the Profile does not hide watched, the Source is one of its own
-// engagement lists, or nothing is finished. The caller holds s.mu.
+// out. An explicit Section progress filter takes precedence over the default
+// Hide Watched preference. The caller holds s.mu.
 func (s *Store) hiddenWatchedLocked(ctx context.Context, query SourceQuery) (map[MediaID]bool, error) {
-	if !hideWatchedApplies(query.Kind) {
+	if query.Layout.ProgressFilter != "" || !hideWatchedApplies(query.Kind) {
 		return nil, nil
 	}
 	hide, err := s.profileHideWatchedLocked(ctx, query.ProfileID)
@@ -130,49 +130,26 @@ var profileFilteredChunk = 500
 // ends early on a short page. A deep page still costs a scan of everything
 // above it. The caller holds s.mu.
 func (s *Store) profileSourceItemsLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
-	if query.ProfileID == "" || strings.TrimSpace(query.Query) != "" {
-		return s.sourceItemsForKind(ctx, filter, query, limit, offset)
-	}
-	// A smart playlist applies both filters itself, before its rule limit
-	// (CORE-2771).
-	if query.Kind == "smart-collection" && s.isSmartRuleCollectionLocked(ctx, query.Value) {
-		return s.sourceItemsForKind(ctx, filter, query, limit, offset)
-	}
-	watched, err := s.hiddenWatchedLocked(ctx, query)
+	visibility, err := s.sourceProfileVisibilityLocked(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	muted, err := s.profileHasMutesLocked(ctx, query.ProfileID)
-	if err != nil {
-		return nil, err
-	}
-	if watched == nil && !muted {
+	if visibility == nil {
 		return s.sourceItemsForKind(ctx, filter, query, limit, offset)
 	}
 	want := offset + limit
 	chunk := max(want, profileFilteredChunk)
 	kept := []SourceItem{}
-	seen := map[MediaID]bool{}
 	for read := 0; len(kept) < want; {
 		raw, err := s.sourceItemsForKind(ctx, filter, query, chunk, read)
 		if err != nil {
 			return nil, err
 		}
-		survivors, err := s.applyMuteFilterLocked(ctx, s.catalogR, query.ProfileID, filter, raw)
+		survivors, err := s.visibleSourceBatchLocked(ctx, filter, query.ProfileID, visibility, raw)
 		if err != nil {
 			return nil, err
 		}
-		if watched != nil {
-			survivors = dropWatched(survivors, watched)
-		}
-		// A row that moved down between chunk reads (a new play) comes back
-		// in the next chunk; it shows once.
-		for _, item := range survivors {
-			if !seen[item.ID] {
-				seen[item.ID] = true
-				kept = append(kept, item)
-			}
-		}
+		kept = append(kept, survivors...)
 		if len(raw) < chunk {
 			break
 		}
@@ -180,6 +157,53 @@ func (s *Store) profileSourceItemsLocked(ctx context.Context, filter LibraryFilt
 		chunk = profileFilteredChunk
 	}
 	return pageOf(kept, limit, offset), nil
+}
+
+type sourceProfileVisibility struct {
+	watched map[MediaID]bool
+	muted   bool
+	seen    map[MediaID]bool
+}
+
+func (s *Store) sourceProfileVisibilityLocked(ctx context.Context, query SourceQuery) (*sourceProfileVisibility, error) {
+	if query.ProfileID == "" || strings.TrimSpace(query.Query) != "" {
+		return nil, nil
+	}
+	// A smart playlist applies both filters before its rule limit (CORE-2771).
+	if query.Kind == "smart-collection" && s.isSmartRuleCollectionLocked(ctx, query.Value) {
+		return nil, nil
+	}
+	watched, err := s.hiddenWatchedLocked(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	muted, err := s.profileHasMutesLocked(ctx, query.ProfileID)
+	if err != nil || watched == nil && !muted {
+		return nil, err
+	}
+	return &sourceProfileVisibility{watched: watched, muted: muted, seen: make(map[MediaID]bool)}, nil
+}
+
+func (s *Store) visibleSourceBatchLocked(ctx context.Context, filter LibraryFilter, profileID ProfileID, visibility *sourceProfileVisibility, items []SourceItem) ([]SourceItem, error) {
+	if visibility == nil {
+		return items, nil
+	}
+	if visibility.muted {
+		var err error
+		items, err = s.applyMuteFilterLocked(ctx, s.catalogR, profileID, filter, items)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if visibility.watched != nil {
+		items = dropWatched(items, visibility.watched)
+	}
+	// A row that moved down between chunk reads comes back in the next chunk.
+	return slices.DeleteFunc(items, func(item SourceItem) bool {
+		seen := visibility.seen[item.ID]
+		visibility.seen[item.ID] = true
+		return seen
+	}), nil
 }
 
 // profileHasMutesLocked reports whether the Profile has any Mute. The caller holds s.mu.

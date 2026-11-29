@@ -20,6 +20,7 @@ type (
 	SectionSpec          = sdk.SectionSpec
 	FilterOption         = sdk.FilterOption
 	SourceSpec           = sdk.SourceSpec
+	CreditRoleSpec       = sdk.CreditRoleSpec
 	EntityFilter         = sdk.EntityFilter
 	MediaFieldRoute      = sdk.MediaFieldRoute
 	ScraperSpec          = sdk.ScraperSpec

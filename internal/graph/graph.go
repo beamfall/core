@@ -2098,7 +2098,8 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 			return []SourceItem{}, nil
 		}
 	}
-	if kind == "all-items" && queryText != "" {
+	layout := h.layoutSourceOptions(req, entityKind)
+	if kind == "all-items" && queryText != "" && layout.ProgressFilter == "" && layout.SortKey == "" {
 		mode, err := parseSearchMode(req)
 		if err != nil {
 			return nil, err
@@ -2169,6 +2170,7 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		Limit:                 boundedIntVar(req, "limit", 50, 200),
 		Offset:                nonNegativeIntVar(req, "offset"),
 		ProfileID:             scope.ProfileID,
+		Layout:                layout,
 		Query:                 queryText,
 		EntityKind:            entityKind,
 		EntityID:              store.EntityID(entityID),

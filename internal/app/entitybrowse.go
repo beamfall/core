@@ -26,6 +26,9 @@ func activeEntityBrowseRules(registry *plugin.Registry, rules []EntityBrowseRule
 		if !ok {
 			continue
 		}
+		if bundleDeclaresBrowseCredit(bundle, rule.Kind) {
+			continue
+		}
 		if !validEntityBrowseRule(bundle, rule) {
 			if logger != nil {
 				logger.Warn("invalid entity browse rule dropped", "plugin", id, "kind", rule.Kind)
@@ -76,4 +79,19 @@ func validEntityBrowseRule(bundle plugin.Bundle, rule EntityBrowseRule) bool {
 		}
 	}
 	return true
+}
+
+func bundleDeclaresBrowseCredit(bundle plugin.Bundle, kind string) bool {
+	for _, layout := range bundle.Layouts {
+		if layout.Role != "browse" {
+			continue
+		}
+		for _, section := range layout.Sections {
+			source := section.Source
+			if source.Kind == "entity-items" && source.EntityKind == kind && source.CreditRole != "" {
+				return true
+			}
+		}
+	}
+	return false
 }

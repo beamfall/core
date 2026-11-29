@@ -386,7 +386,14 @@ func (s *Store) libraryBrowseUnmutedLocked(ctx context.Context, relations *sql.D
 	return slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool { return !keep[c.item.ID] }), nil
 }
 
-func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID ProfileID, candidates []libraryBrowseCandidate) error {
+type browseProgress struct {
+	watched     bool
+	inProgress  bool
+	lastWatched int64
+	plays       int64
+}
+
+func (s *Store) browseProgressLocked(ctx context.Context, profileID ProfileID) (map[MediaID]browseProgress, error) {
 	rows, err := s.eventsR.QueryContext(ctx, `
 		SELECT media_id, watched, position_seconds, channel_context,
 		       last_played_at_ms, updated_at_ms, play_count
@@ -394,23 +401,17 @@ func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID Profi
 		WHERE profile_id = ?
 	`, profileID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	type progress struct {
-		watched     bool
-		inProgress  bool
-		lastWatched int64
-		plays       int64
-	}
-	byMedia := map[MediaID]progress{}
+	byMedia := map[MediaID]browseProgress{}
 	for rows.Next() {
 		var id MediaID
 		var watched, position, channelContext int
 		var played sql.NullInt64
 		var updated, plays int64
 		if err := rows.Scan(&id, &watched, &position, &channelContext, &played, &updated, &plays); err != nil {
-			return err
+			return nil, err
 		}
 		// A real play time always counts. Without one the row's update time
 		// stands in, unless nothing is watched on it: that is a cleared mark.
@@ -421,14 +422,19 @@ func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID Profi
 		case watched != 0 || position != 0:
 			last = updated
 		}
-		byMedia[id] = progress{
+		byMedia[id] = browseProgress{
 			watched:     watched != 0,
 			inProgress:  watched == 0 && position >= resumeFloorSeconds && channelContext == 0,
 			lastWatched: last,
 			plays:       max(plays, 0),
 		}
 	}
-	if err := rows.Err(); err != nil {
+	return byMedia, rows.Err()
+}
+
+func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID ProfileID, candidates []libraryBrowseCandidate) error {
+	byMedia, err := s.browseProgressLocked(ctx, profileID)
+	if err != nil {
 		return err
 	}
 	for i := range candidates {

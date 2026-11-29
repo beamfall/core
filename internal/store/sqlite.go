@@ -4017,7 +4017,7 @@ func nullableMillis(value time.Time) any {
 	return timeToMillis(value)
 }
 
-func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilters map[string]any, entityFilter *EntityFilter, rollUp *ContainerRollUp, limit, offset int) ([]SourceItem, error) {
+func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
 		return nil, err
@@ -4028,6 +4028,11 @@ func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilt
 			visible = append(visible, library.ID)
 		}
 	}
+	cert, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	return allItemsFrom(ctx, s.catalogR, visible, query, cert, certArgs, limit, offset)
+}
+
+func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, source SourceQuery, certClause string, certArgs []any, limit, offset int) ([]SourceItem, error) {
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
@@ -4037,14 +4042,13 @@ func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilt
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	filterClause, filterArgs, err := mediaFieldFilterSQL(fieldFilters)
+	filterClause, filterArgs, err := mediaFieldFilterSQL(source.FieldFilters)
 	if err != nil {
 		return nil, err
 	}
 	args = append(args, filterArgs...)
-	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, visible, false)
+	entityClause, entityArgs := entityRelationFilterSQL(source.EntityFilter, visible, false)
 	args = append(args, entityArgs...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	args = append(args, certArgs...)
 	matched := `
 		SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds
@@ -4055,6 +4059,7 @@ func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilt
 	query := matched + `
 		ORDER BY m.title COLLATE NOCASE, m.id
 		LIMIT ? OFFSET ?`
+	rollUp := source.RollUp
 	rolling := rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0)
 	if rolling {
 		var rollUpArgs []any
@@ -4062,7 +4067,7 @@ func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilt
 		args = append(args, rollUpArgs...)
 	}
 	args = append(args, limit, offset)
-	rows, err := s.catalogR.QueryContext(ctx, query, args...)
+	rows, err := reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

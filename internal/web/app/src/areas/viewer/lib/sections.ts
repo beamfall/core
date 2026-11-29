@@ -88,6 +88,10 @@ export async function fetchSectionItems(
       limit,
       offset: ctx.paging ? ctx.paging.offset : 0,
       ...(ctx.home ? { home: true } : {}),
+      ...(source.creditRole ? { creditRole: source.creditRole } : {}),
+      ...(section.progressFilter ? { progressFilter: section.progressFilter } : {}),
+      ...(section.sortKey ? { sortKey: section.sortKey } : {}),
+      ...(section.sortCreditRole ? { sortCreditRole: section.sortCreditRole } : {}),
       // A random Source's seed and a valued Source's band echo back like the
       // other Source parameters (CORE-0203); a Source that declares neither
       // sends neither.

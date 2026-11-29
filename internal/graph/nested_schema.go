@@ -765,6 +765,7 @@ func entityFilterArgument() NestedArgument {
 
 func sourceArguments() []NestedArgument {
 	return []NestedArgument{
+		{Name: "creditRole", Kind: "string", Optional: true},
 		entityFilterArgument(),
 		{Name: "entityID", Kind: "string", Optional: true},
 		{Name: "entityKind", Kind: "string", Optional: true},
@@ -794,8 +795,11 @@ func sourceArguments() []NestedArgument {
 		// before exclusive). Ignored by every other kind.
 		{Name: "playedAfter", Kind: "string", Optional: true},
 		{Name: "playedBefore", Kind: "string", Optional: true},
+		{Name: "progressFilter", Kind: "string", Optional: true},
 		{Name: "query", Kind: "string", Optional: true},
 		{Name: "seed", Kind: "string", Optional: true},
+		{Name: "sortCreditRole", Kind: "string", Optional: true},
+		{Name: "sortKey", Kind: "string", Optional: true},
 		{Name: "value", Kind: "string", Optional: true},
 	}
 }

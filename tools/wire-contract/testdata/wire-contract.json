@@ -3542,6 +3542,11 @@
       "kind": "object",
       "arguments": [
         {
+          "name": "creditRole",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "entityFilter",
           "kind": "object",
           "optional": true,
@@ -3678,12 +3683,27 @@
           "optional": true
         },
         {
+          "name": "progressFilter",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "query",
           "kind": "string",
           "optional": true
         },
         {
           "name": "seed",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "sortCreditRole",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "sortKey",
           "kind": "string",
           "optional": true
         },
@@ -17447,9 +17467,29 @@
                       }
                     },
                     {
+                      "name": "progressFilter",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
                       "name": "source",
                       "kind": "object",
                       "children": [
+                        {
+                          "name": "creditRole",
+                          "kind": "scalar",
+                          "optional": true
+                        },
                         {
                           "name": "entityFilter",
                           "kind": "object",
@@ -17576,9 +17616,29 @@
                     }
                   },
                   {
+                    "name": "progressFilter",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "source",
                     "kind": "object",
                     "children": [
+                      {
+                        "name": "creditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
                       {
                         "name": "entityFilter",
                         "kind": "object",
@@ -17733,9 +17793,29 @@
                     }
                   },
                   {
+                    "name": "progressFilter",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "source",
                     "kind": "object",
                     "children": [
+                      {
+                        "name": "creditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
                       {
                         "name": "entityFilter",
                         "kind": "object",
@@ -17862,9 +17942,29 @@
                   }
                 },
                 {
+                  "name": "progressFilter",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "sortCreditRole",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "sortKey",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "source",
                   "kind": "object",
                   "children": [
+                    {
+                      "name": "creditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
                     {
                       "name": "entityFilter",
                       "kind": "object",
@@ -21936,9 +22036,29 @@
                       }
                     },
                     {
+                      "name": "progressFilter",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
                       "name": "source",
                       "kind": "object",
                       "children": [
+                        {
+                          "name": "creditRole",
+                          "kind": "scalar",
+                          "optional": true
+                        },
                         {
                           "name": "entityFilter",
                           "kind": "object",
@@ -22065,9 +22185,29 @@
                     }
                   },
                   {
+                    "name": "progressFilter",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "source",
                     "kind": "object",
                     "children": [
+                      {
+                        "name": "creditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
                       {
                         "name": "entityFilter",
                         "kind": "object",
@@ -22222,9 +22362,29 @@
                     }
                   },
                   {
+                    "name": "progressFilter",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
                     "name": "source",
                     "kind": "object",
                     "children": [
+                      {
+                        "name": "creditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
                       {
                         "name": "entityFilter",
                         "kind": "object",
@@ -22351,9 +22511,29 @@
                   }
                 },
                 {
+                  "name": "progressFilter",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "sortCreditRole",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "sortKey",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "source",
                   "kind": "object",
                   "children": [
+                    {
+                      "name": "creditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
                     {
                       "name": "entityFilter",
                       "kind": "object",
@@ -64385,6 +64565,11 @@
       "kind": "object",
       "arguments": [
         {
+          "name": "creditRole",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "entityFilter",
           "kind": "object",
           "optional": true,
@@ -64521,12 +64706,27 @@
           "optional": true
         },
         {
+          "name": "progressFilter",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "query",
           "kind": "string",
           "optional": true
         },
         {
           "name": "seed",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "sortCreditRole",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "sortKey",
           "kind": "string",
           "optional": true
         },
@@ -71575,6 +71775,13 @@
                                 }
                               },
                               {
+                                "name": "creditRole",
+                                "shape": {
+                                  "type": "string",
+                                  "optional": true
+                                }
+                              },
+                              {
                                 "name": "fieldFilters",
                                 "shape": {
                                   "type": "string",
@@ -71617,6 +71824,27 @@
                                 }
                               }
                             ]
+                          }
+                        },
+                        {
+                          "name": "progressFilter",
+                          "shape": {
+                            "type": "string",
+                            "optional": true
+                          }
+                        },
+                        {
+                          "name": "sortKey",
+                          "shape": {
+                            "type": "string",
+                            "optional": true
+                          }
+                        },
+                        {
+                          "name": "sortCreditRole",
+                          "shape": {
+                            "type": "string",
+                            "optional": true
                           }
                         },
                         {

@@ -866,6 +866,8 @@ type SourceQuery struct {
 	Query string
 	// EntityKind scopes an "entity-items" query to one declared kind.
 	EntityKind string
+	// Layout holds the optional filters and sort of the requesting Section.
+	Layout LayoutSourceOptions
 	// EntityFieldFilters AND-composes registered, Filterable Entity field
 	// equality predicates for an "entity-items" query. Ignored by other kinds.
 	EntityFieldFilters []EntityField
@@ -4099,7 +4101,7 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 		}
 		filter = narrowed
 	}
-	items, err := s.profileSourceItemsLocked(ctx, filter, query, limit, offset)
+	items, err := s.layoutSourceItemsLocked(ctx, filter, query, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -4233,7 +4235,10 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		if text := strings.TrimSpace(query.Query); text != "" {
 			return s.archiveSearchMediaLocked(ctx, filter, text, limit, offset)
 		}
-		return s.allItemsSQL(ctx, filter, query.FieldFilters, query.EntityFilter, query.RollUp, limit, offset)
+		if query.Layout.ProgressFilter != "" || query.Layout.SortKey != "" {
+			return s.layoutAllItemsLocked(ctx, filter, query, limit, offset)
+		}
+		return s.allItemsSQL(ctx, filter, query, limit, offset)
 	case "on-this-day":
 		return s.onThisDayItemsSQL(ctx, filter, limit, offset)
 	case "random":
@@ -4252,6 +4257,9 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 	case "entity-items":
 		if query.EntityKind == "" {
 			return []SourceItem{}, nil
+		}
+		if query.Layout.CreditRole != "" {
+			return s.creditRoleEntityItemsLocked(ctx, filter, query, limit, offset)
 		}
 		return s.entityItemsSQL(ctx, filter, query, limit, offset)
 	case "entity-media":
