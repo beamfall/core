@@ -27,3 +27,26 @@ The server SHALL store up to eight named modes per Profile. Each mode SHALL have
 - **WHEN** the Profile manually picks a mode
 - **THEN** that mode applies until the next scheduled window boundary or until cleared
 - **AND** if no boundary exists the manual mode applies until cleared or the schedule changes
+
+### Requirement: Home offers a per-device media view
+
+The web Home SHALL offer a localized, keyboard-accessible Listen / Watch / All control. The server SHALL publish the effective view in the Home Focus state and classify Libraries using the media classes used by the Focus presets.
+
+#### Scenario: The viewer limits the media shown
+
+- **WHEN** the viewer selects Listen or Watch
+- **THEN** Home hides sections classified as video or audio, respectively
+- **AND** Home sources, Search and See All exclude the same opposite-class Libraries before pagination
+- **AND** mixed and unclassified Libraries remain available, and All restores both classes
+
+#### Scenario: A device returns to Home
+
+- **WHEN** a Profile opens a new session on the same device
+- **THEN** the saved view still applies for that Profile and device unless a Focus override expired or an active Focus mode specifies a destination
+
+#### Scenario: A scheduled Focus mode has a preferred destination
+
+- **WHEN** a mode with a preferred destination becomes active
+- **THEN** its destination selects Listen or Watch while it is active
+- **AND** a manual view selection holds the current Focus mode and selected view on that device until the next schedule boundary
+- **AND** at that boundary the active mode's destination, or the device preference saved outside the schedule, takes effect
