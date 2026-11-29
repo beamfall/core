@@ -394,7 +394,13 @@ export function useWatchParty({
       setNeedsTap(false);
       // Give back the speed this hook set; a lead's speed was always its own.
       const video = videoRef.current;
-      if (video && lastRole.current !== "lead" && video.playbackRate !== 1) video.playbackRate = 1;
+      if (
+        video &&
+        (lastRole.current === "member" || lastRole.current === "follower") &&
+        video.playbackRate !== 1
+      ) {
+        video.playbackRate = 1;
+      }
       lastRole.current = "off";
       return;
     }

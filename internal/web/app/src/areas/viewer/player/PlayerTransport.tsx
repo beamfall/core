@@ -271,6 +271,7 @@ export function PlayerTransport({
   // The transport's times are song seconds; an adjusted stream runs at song
   // time divided by the applied tempo (CORE-1659).
   const songScale = songSecondsPerStreamSecond(state.info);
+  const { multipart } = state;
   const [current, setCurrent] = useState(0);
   // The position a pointer drag on the scrubber previews; null when not dragging.
   const [scrubValue, setScrubValue] = useState<number | null>(null);
@@ -485,6 +486,7 @@ export function PlayerTransport({
     stop: onRemoteStop ?? onStop,
     restart: onRemoteRestart,
     songScale,
+    seek: multipart?.seek,
   });
   // The Media's Versions (CORE-1676), listed by playbackInfo only when there
   // are two or more; the default Version takes the client's own name.
@@ -505,14 +507,21 @@ export function PlayerTransport({
     const video = videoRef.current;
     if (!video) return;
     const sync = () => {
-      setCurrent(Number.isFinite(video.currentTime) ? video.currentTime * songScale : 0);
-      setDuration(playbackDurationSeconds(serverDuration, video.duration * songScale));
+      setCurrent(
+        multipart?.position() ??
+          (Number.isFinite(video.currentTime) ? video.currentTime * songScale : 0),
+      );
+      setDuration(
+        multipart?.durationSeconds ??
+          playbackDurationSeconds(serverDuration, video.duration * songScale),
+      );
       setPaused(video.paused);
       // A fade holds the element lower for a while; the slider shows the listener's own level.
       setVolumeState(fadeBaseVolume(video));
       setMuted(listenerMuted(video));
       setPlaybackRate(video.playbackRate);
-      setBuffered(bufferedEnd(video) * songScale);
+      const buffered = bufferedEnd(video);
+      setBuffered(multipart?.position(buffered) ?? buffered * songScale);
     };
     sync();
     video.addEventListener("timeupdate", sync);
@@ -533,7 +542,7 @@ export function PlayerTransport({
       video.removeEventListener("ratechange", sync);
       video.removeEventListener("progress", sync);
     };
-  }, [videoRef, songScale, serverDuration]);
+  }, [videoRef, songScale, serverDuration, multipart]);
 
   useEffect(() => {
     const sync = () => {
@@ -570,11 +579,12 @@ export function PlayerTransport({
     (seconds: number) => {
       const video = videoRef.current;
       if (!video) return;
+      if (multipart) return multipart.seek(multipart.position() + seconds);
       const dur =
         playbackDurationSeconds(serverDuration, video.duration * songScale) / songScale || Infinity;
       video.currentTime = Math.max(0, Math.min(dur, video.currentTime + seconds / songScale));
     },
-    [videoRef, songScale, serverDuration],
+    [videoRef, songScale, serverDuration, multipart],
   );
 
   const setVolume = useCallback(
@@ -719,6 +729,7 @@ export function PlayerTransport({
     speeds: SPEEDS,
     setSpeed: onSpeed,
     markers: state.markers,
+    multipart,
     togglePlay,
     // The audio stage has no fullscreen (CORE-1637): the shortcut does nothing there.
     toggleFullscreen: audioStage ? noop : toggleFullscreen,
@@ -766,7 +777,8 @@ export function PlayerTransport({
       // A scrub can commit long after the press that began it, so the seek
       // itself marks the viewer's intent for a Watch Party.
       markViewerIntent();
-      video.currentTime = value / songScale;
+      if (multipart) multipart.seek(value);
+      else video.currentTime = value / songScale;
       setCurrent(value);
     }
   }
@@ -851,7 +863,8 @@ export function PlayerTransport({
   function seekTo(seconds: number | null) {
     const video = videoRef.current;
     if (!video || seconds === null) return;
-    video.currentTime = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
+    if (multipart) multipart.seek(seconds);
+    else video.currentTime = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
   }
 
   const volumeLevel = muted ? 0 : volume;
@@ -867,7 +880,7 @@ export function PlayerTransport({
   const waveform = useWaveform({
     mediaID,
     infoMediaID: state.mediaID,
-    url: state.info?.assets?.waveform,
+    url: multipart ? undefined : state.info?.assets?.waveform,
     nextMediaID: waveformNext?.mediaID,
     nextURL: waveformNext?.assets?.waveform,
   });
@@ -898,7 +911,7 @@ export function PlayerTransport({
           onClick={() => {
             const video = videoRef.current;
             if (video && markerModel.skip) {
-              video.currentTime = markerModel.skip.endSeconds / songScale;
+              seekTo(markerModel.skip.endSeconds);
             }
           }}
           className="bf-control is-skip-segment"

@@ -13,14 +13,17 @@ export const BUFFERING_SPINNER_DELAY_MS = 500;
 export function useMediaLoading(
   videoRef: RefObject<HTMLVideoElement | null>,
   active: boolean,
+  preloadsParts = false,
 ): boolean {
   const [firstFrame, setFirstFrame] = useState(false);
   const [buffering, setBuffering] = useState(false);
 
   useEffect(() => {
-    setFirstFrame(false);
-    setBuffering(false);
     const video = videoRef.current;
+    setFirstFrame(
+      preloadsParts && !!video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
+    );
+    setBuffering(false);
     if (!active || !video) return;
     let timer: number | null = null;
     let stalledAt = 0;
@@ -66,7 +69,7 @@ export function useMediaLoading(
       clearTimer();
       for (const [type, listener] of listeners) video.removeEventListener(type, listener);
     };
-  }, [active, videoRef]);
+  }, [active, videoRef, preloadsParts]);
 
   return active && (!firstFrame || buffering);
 }

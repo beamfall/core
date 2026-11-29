@@ -624,7 +624,17 @@ function FeaturePlayer({
     }
   }, [serverQueueRun, mediaId, navState.startID, navState.tracks]);
 
-  const { videoRef, hlsRef, state, retry, restart, switchToHls, adjustment, adjust } = usePlayer(
+  const {
+    videoRef: mountedVideoRef,
+    partVideo,
+    hlsRef,
+    state,
+    retry,
+    restart,
+    switchToHls,
+    adjustment,
+    adjust,
+  } = usePlayer(
     queueReady ? mediaId : "",
     {
       couldNotReachServer: t("couldNotReachServer"),
@@ -651,6 +661,11 @@ function FeaturePlayer({
     activeTracks,
     effectiveStartID,
     entry.titleSelectionEpoch === undefined,
+  );
+  const multipart = state.mediaID === mediaId ? state.multipart : undefined;
+  const videoRef = useMemo(
+    () => (multipart && partVideo ? { current: partVideo } : mountedVideoRef),
+    [mountedVideoRef, multipart, partVideo],
   );
   // A new Version is another file: remember it, then reload at the playhead.
   const selectVersion = useCallback(
@@ -765,15 +780,16 @@ function FeaturePlayer({
     playing && state.info && sameAdjustment(state.adjustment, adjustment)
       ? adjustmentApplied(state.info, adjustment)
       : null;
-  const showSpinner = useMediaLoading(videoRef, state.phase === "loading" || playing);
-  const [videoNode, setVideoNode] = useState<HTMLVideoElement | null>(null);
+  const showSpinner = useMediaLoading(videoRef, state.phase === "loading" || playing, !!multipart);
+  const [mountedVideo, setMountedVideo] = useState<HTMLVideoElement | null>(null);
+  const videoNode = multipart && partVideo ? partVideo : mountedVideo;
   const bindVideo = useCallback(
     (node: HTMLVideoElement | null) => {
-      videoRef.current = node;
+      mountedVideoRef.current = node;
       if (node) applyPlayerVolume(node);
-      setVideoNode(node);
+      setMountedVideo(node);
     },
-    [videoRef],
+    [mountedVideoRef],
   );
   const captionLoad = useCaptionLoad(videoNode);
   const isAudio = state.info?.mediaClass === "audio";
@@ -946,14 +962,15 @@ function FeaturePlayer({
   const savedSpeed = resolveSpeed(clientPrefs, collectionID);
   const [speedDraft, setSpeedDraft] = useState<number | null>(null);
   const speed = speedDraft ?? savedSpeed.speed;
-  usePlaybackSpeed(videoRef, speed, listening);
-  const silenceMapURL = infoIsCurrent ? state.info?.assets?.silenceMap : undefined;
+  usePlaybackSpeed(multipart?.videoRef ?? videoRef, speed, listening);
+  const silenceMapURL = infoIsCurrent && !multipart ? state.info?.assets?.silenceMap : undefined;
   const pauses = useLongPauseSkip(videoRef, silenceMapURL, listening && resolvedPrefs.trimSilence);
   const sleep = useSleepTimer(
     videoRef,
     mediaId || "",
     listening,
     infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined,
+    multipart,
   );
   const { setTimer: setSleepTimer } = sleep;
   // A party, a karaoke song or a video takes the controls away, and the timer
@@ -1032,6 +1049,7 @@ function FeaturePlayer({
       showAudioStage &&
       !karaokeSong &&
       !partyLeads &&
+      !multipart &&
       !sleepEndsItem &&
       playModes.repeat !== "one" &&
       state.mediaID === (mediaId || "") &&
@@ -1493,6 +1511,7 @@ function FeaturePlayer({
     videoRef,
     itemKey: stage.key,
     enabled: isAudio && playing && !!nextTitle,
+    multipart,
   });
   // The card shows the next item's picture and artist from its own media read,
   // through the same scoped (server queue) or plain read as the stage, made
@@ -1728,6 +1747,7 @@ function FeaturePlayer({
     artist: people,
     album: collection?.title,
     artworkURL,
+    multipart,
     onNextTrack: playNext,
     onPreviousTrack: playPrevious,
     songScale,
@@ -1927,11 +1947,15 @@ function FeaturePlayer({
       if (choice === "off" || !video) return setSleepTimer(null);
       if (choice === "item") return setSleepTimer({ kind: "item" });
       if (choice === "chapter") {
-        const duration = playbackDurationSeconds(
-          infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined,
-          video.duration,
+        const duration =
+          multipart?.durationSeconds ??
+          playbackDurationSeconds(
+            infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined,
+            video.duration,
+          );
+        return setSleepTimer(
+          chapterSleep(state.markers, multipart?.position() ?? video.currentTime, duration),
         );
-        return setSleepTimer(chapterSleep(state.markers, video.currentTime, duration));
       }
       const minutes = Number(choice);
       setSleepTimer({
@@ -1940,7 +1964,14 @@ function FeaturePlayer({
         until: Date.now() + minutes * 60_000,
       });
     },
-    [setSleepTimer, state.markers, infoIsCurrent, state.info?.timeline?.durationSeconds],
+    [
+      videoRef,
+      setSleepTimer,
+      state.markers,
+      multipart,
+      infoIsCurrent,
+      state.info?.timeline?.durationSeconds,
+    ],
   );
 
   const shareAt = useCallback(
@@ -2088,7 +2119,7 @@ function FeaturePlayer({
                 credits={stage.credits}
                 queuePosition={stage.queuePosition}
                 videoRef={videoRef}
-                stream={state.stream}
+                stream={multipart ? null : state.stream}
                 trackKey={stage.key}
                 reason={radioReason}
                 next={
@@ -2357,6 +2388,7 @@ function FeaturePlayer({
           fallbackIcon={karaokeSong ? Mic : undefined}
           mediaID={mediaId}
           songScale={songScale}
+          multipart={multipart}
           durationSeconds={infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined}
           onNext={playNext}
           nextTitle={nextTitle}
@@ -2366,7 +2398,7 @@ function FeaturePlayer({
           onRestart={restart}
           waveform={{
             infoMediaID: state.mediaID,
-            url: state.info?.assets?.waveform,
+            url: multipart ? undefined : state.info?.assets?.waveform,
             nextMediaID: (serverQueueRun ? issuedNext : reportedNext)?.mediaID,
             nextURL: (serverQueueRun ? issuedNext : reportedNext)?.assets?.waveform,
           }}

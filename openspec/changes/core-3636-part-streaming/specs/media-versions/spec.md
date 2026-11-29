@@ -75,6 +75,12 @@ runtime SHALL only bound the token lifetime.
 - **WHEN** the primary Part's file is marked missing after the primary-only grant was issued
 - **THEN** the stream URL answers 404 and never serves a later Part
 
+#### Scenario: A multipart audio Version loses a file
+
+- **WHEN** the selected audio Version has fewer available files than catalogued Parts
+- **THEN** the response includes the available Part descriptors without timing, even if only one is available
+- **AND** it provides a primary-only grant so clients can recognize the incomplete Version
+
 #### Scenario: Selected subtitle on a video item
 
 - **WHEN** a two-Part video is requested with a subtitle track selected

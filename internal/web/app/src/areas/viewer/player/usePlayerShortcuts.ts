@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { PlaybackMarker } from "@/lib/graphql/types";
 import { chapterSeekTarget } from "../lib/transport";
+import type { PartPlayback } from "./partTimeline";
 import {
   type FrameClock,
   frameStepTarget,
@@ -24,6 +25,7 @@ export interface PlayerShortcutHandlers {
   /** Where a speed step goes when the player keeps a persisted speed (CORE-2960). */
   setSpeed?: (speed: number) => void;
   markers: PlaybackMarker[];
+  multipart?: PartPlayback;
   togglePlay: () => void;
   toggleFullscreen: () => void;
   toggleMute: () => void;
@@ -180,14 +182,15 @@ function apply(
       return;
     }
     case "previousChapter":
-    case "nextChapter":
-      return seekTo(
-        chapterSeekTarget(
-          h.markers,
-          video?.currentTime ?? 0,
-          shortcut.action === "nextChapter" ? 1 : -1,
-        ),
+    case "nextChapter": {
+      const target = chapterSeekTarget(
+        h.markers,
+        h.multipart?.position() ?? video?.currentTime ?? 0,
+        shortcut.action === "nextChapter" ? 1 : -1,
       );
+      if (h.multipart && target !== null) return h.multipart.seek(target);
+      return seekTo(target);
+    }
     case "previousItem":
       return h.onPreviousInQueue?.();
     case "nextItem":
@@ -197,6 +200,8 @@ function apply(
     case "nextVisual":
       return h.onNextVisual?.();
     case "seekPercent":
+      if (h.multipart)
+        return h.multipart.seek((h.multipart.durationSeconds * (shortcut.percent ?? 0)) / 100);
       if (video && Number.isFinite(video.duration) && video.duration > 0) {
         seekTo((video.duration * (shortcut.percent ?? 0)) / 100);
       }

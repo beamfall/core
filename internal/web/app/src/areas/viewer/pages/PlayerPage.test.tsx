@@ -29,6 +29,7 @@ import {
   fetchMedia,
   fetchNotifications,
   fetchPlaybackAdjustmentRanges,
+  fetchPlaybackMarkers,
   fetchPrePlayQueue,
   leaveWatchParty,
   leaveWatchPartyKeepalive,
@@ -2463,6 +2464,638 @@ describe("PlayerPage server Play Queue", () => {
       }
     },
   );
+});
+
+describe("PlayerPage multipart audio (CORE-3011)", () => {
+  const catalogMedia = {
+    id: "media-alpha",
+    title: "Recording",
+    durationSeconds: 181,
+    favorited: false,
+    credits: [],
+  };
+  const info: PlaybackInfo = {
+    mediaClass: "audio",
+    decision: "direct-play",
+    streams: [{ kind: "direct-play", url: "/api/media/direct/book-grant" }],
+    timeline: { durationSeconds: 181 },
+    parts: [
+      { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 60.25 },
+      { ordinal: 1, selector: "two", startSeconds: 60.25, durationSeconds: 59.5 },
+      { ordinal: 2, selector: "three", startSeconds: 119.75, durationSeconds: 60.5 },
+    ],
+  };
+  let paused: WeakSet<HTMLMediaElement>;
+  let ready: WeakSet<HTMLMediaElement>;
+  let played: WeakMap<HTMLMediaElement, { start: number; end: number }>;
+  let created: HTMLVideoElement[];
+  let graphql: MockInstance<typeof api.graphql>;
+
+  beforeEach(async () => {
+    const actual =
+      await vi.importActual<typeof import("../player/usePlayer")>("../player/usePlayer");
+    const transport = await vi.importActual<typeof import("../player/PlayerTransport")>(
+      "../player/PlayerTransport",
+    );
+    vi.mocked(usePlayer).mockImplementation(actual.usePlayer);
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(PlayerTransport).mockImplementation((props) => (
+      <transport.PlayerTransport {...props} />
+    ));
+    vi.mocked(fetchPlaybackInfo).mockReset().mockResolvedValue(info);
+    vi.mocked(fetchAddressMedia).mockResolvedValue(catalogMedia);
+    vi.mocked(fetchPlaybackMarkers).mockResolvedValue([
+      { segmentKind: "", title: "The crossing", startSeconds: 0, endSeconds: 75.25 },
+      { segmentKind: "", title: "The arrival", startSeconds: 75.25, endSeconds: 180.25 },
+    ]);
+    graphql = vi
+      .spyOn(api, "graphql")
+      .mockResolvedValue({ reportPlayback: { mediaID: "media-alpha" } });
+    paused = new WeakSet();
+    ready = new WeakSet();
+    played = new WeakMap();
+    created = [];
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((name, options) => {
+      const element = create(name, options);
+      if (element instanceof HTMLVideoElement) {
+        created.push(element);
+        paused.add(element);
+      }
+      return element;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      ready.delete(this);
+      played.delete(this);
+      this.currentTime = 0;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      return ready.has(this) ? HTMLMediaElement.HAVE_ENOUGH_DATA : HTMLMediaElement.HAVE_NOTHING;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      return (
+        info.parts?.find(({ selector }) => this.src.endsWith(`/parts/${selector}`))
+          ?.durationSeconds ?? 60
+      );
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      return paused.has(this);
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "played", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      const range = played.get(this);
+      return { length: range ? 1 : 0, start: () => range?.start ?? 0, end: () => range?.end ?? 0 };
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      paused.delete(this);
+      return Promise.resolve();
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      paused.add(this);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    writeVersionChoice("profile-a", "media-alpha", "");
+    vi.restoreAllMocks();
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport)
+      .mockReset()
+      .mockImplementation(() => null as never);
+    vi.mocked(fetchPlaybackMarkers).mockResolvedValue([]);
+    vi.mocked(fetchAddressMedia).mockReset();
+  });
+
+  function getPart(selector: string) {
+    const video = created.find((element) =>
+      element.getAttribute("src")?.endsWith(`/parts/${selector}`),
+    );
+    if (!video) throw new Error(`Part ${selector} has no stream`);
+    return video;
+  }
+
+  async function open() {
+    render(
+      <I18nProvider>
+        <MemoryRouter
+          initialEntries={[{ pathname: "/watch/media-alpha", state: { skipPrePlay: true } }]}
+        >
+          <Routes>
+            <Route path="/watch/*" element={<PlayerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    return screen.findByRole("slider", { name: "Playback position" });
+  }
+
+  function loadPart(video: HTMLVideoElement) {
+    ready.add(video);
+    fireEvent.loadedMetadata(video);
+    fireEvent.loadedData(video);
+    fireEvent.canPlay(video);
+  }
+
+  function endPart(video: HTMLVideoElement) {
+    video.currentTime = video.duration;
+    paused.add(video);
+    fireEvent.ended(video);
+  }
+
+  function playPartTo(video: HTMLVideoElement, seconds: number) {
+    expect(video.paused).toBe(false);
+    played.set(video, { start: video.currentTime, end: seconds });
+    video.currentTime = seconds;
+    fireEvent.timeUpdate(video);
+  }
+
+  it("opens a saved position in Part 3 of the negotiated Version", async () => {
+    writeVersionChoice("profile-a", "media-alpha", "alternate-version");
+    vi.mocked(fetchPlaybackInfo).mockImplementation(
+      async (_mediaID, _next, _adjustment, version) =>
+        version === "alternate-version"
+          ? { ...info, timeline: { ...info.timeline, positionSeconds: 125 } }
+          : { decision: "unavailable" },
+    );
+    await open();
+    const video = getPart("three");
+    expect(video).toBe(stageVideo());
+    loadPart(video);
+    expect(video.currentTime).toBe(5.25);
+    expect(document.querySelector("input.bf-scrubber-visual")).toHaveAttribute("max", "180.25");
+    expect(document.querySelector("input.bf-scrubber-visual")).toHaveValue("125");
+    fireEvent.seeked(video);
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("mutation ReportPlayback"),
+        expect.objectContaining({ positionSeconds: 125, durationSeconds: 181, finished: false }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it("seeks a chapter tap into Part 2 and keeps the whole-book scrubber", async () => {
+    await open();
+    loadPart(getPart("one"));
+    const second = getPart("two");
+    loadPart(second);
+    fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    const chapter = screen.getByRole("button", { name: /The arrival/ });
+    fireEvent.click(chapter);
+    expect(second.currentTime).toBe(15);
+    fireEvent.timeUpdate(second);
+    expect(chapter).toHaveAttribute("aria-current", "true");
+    expect(document.querySelector("input.bf-scrubber-visual")).toHaveValue("75.25");
+    expect(document.querySelector(".bf-time.is-start")).toHaveTextContent("1:15");
+    expect(document.querySelector(".bf-time.is-end")).toHaveTextContent("-1:45");
+  });
+
+  it("starts the preloaded Part at 1.5x and emits only a final-Part finish", async () => {
+    await open();
+    const first = getPart("one");
+    const second = getPart("two");
+    expect(second.preload).toBe("auto");
+    loadPart(first);
+    loadPart(second);
+    first.defaultPlaybackRate = 1.5;
+    first.playbackRate = 1.5;
+    first.preservesPitch = false;
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    const settingsAtPlay: Array<[number, number, boolean]> = [];
+    play.mockImplementationOnce(function (this: HTMLMediaElement) {
+      settingsAtPlay.push([this.playbackRate, this.defaultPlaybackRate, this.preservesPitch]);
+      paused.delete(this);
+      return Promise.resolve();
+    });
+    endPart(first);
+    expect(play.mock.contexts.at(-1)).toBe(second);
+    expect(settingsAtPlay).toEqual([[1.5, 1.5, false]]);
+    expect(second.playbackRate).toBe(1.5);
+    expect(second.preservesPitch).toBe(false);
+    await waitFor(() =>
+      expect(graphql.mock.calls.some(([, vars]) => vars?.positionSeconds === 60)).toBe(true),
+    );
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+
+    const third = getPart("three");
+    loadPart(third);
+    endPart(second);
+    await waitFor(() =>
+      expect(graphql.mock.calls.some(([, vars]) => vars?.positionSeconds === 119)).toBe(true),
+    );
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+    endPart(third);
+    await waitFor(() =>
+      expect(
+        graphql.mock.calls.filter(([, vars]) => vars?.finished).map(([, vars]) => vars),
+      ).toEqual([expect.objectContaining({ positionSeconds: 180, durationSeconds: 181 })]),
+    );
+  });
+
+  it.each([
+    { browserDuration: 990.25, partDuration: 990.25, tail: 10 },
+    { browserDuration: 990.4996, partDuration: 990.5, tail: 9.5 },
+  ])(
+    "keeps a resumable position at the $browserDuration-second handoff",
+    async ({ browserDuration, partDuration, tail }) => {
+      const timedInfo = {
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: partDuration },
+          { ordinal: 1, selector: "two", startSeconds: partDuration, durationSeconds: tail },
+        ],
+        timeline: { positionSeconds: 980, durationSeconds: 1000 },
+      };
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce(timedInfo);
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(browserDuration);
+      await open();
+      const first = getPart("one");
+      loadPart(first);
+      // Browsers can emit pause at EOF before ended fires.
+      first.currentTime = first.duration;
+      paused.add(first);
+      fireEvent.pause(first);
+      fireEvent.ended(first);
+      await waitFor(() => {
+        const reports = graphql.mock.calls.filter(([query]) =>
+          query.includes("mutation ReportPlayback"),
+        );
+        expect(reports.map(([, vars]) => vars)).toEqual([
+          expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+          expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+        ]);
+      });
+
+      cleanup();
+      created.length = 0;
+      const saved = graphql.mock.calls.at(-1)?.[1]?.positionSeconds as number;
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...timedInfo,
+        timeline: { ...timedInfo.timeline, positionSeconds: saved },
+      });
+      await open();
+      const reopened = getPart("one");
+      expect(reopened).toBe(stageVideo());
+      loadPart(reopened);
+      expect(reopened.currentTime).toBe(990);
+    },
+  );
+
+  it.each(["stop", "pagehide", "pause after a seek"] as const)(
+    "keeps playback resumable on %s when final-Part autoplay is rejected",
+    async (edge) => {
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990 },
+          { ordinal: 1, selector: "two", startSeconds: 990, durationSeconds: 10 },
+        ],
+        timeline: { durationSeconds: 1000 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockImplementation(function (
+        this: HTMLMediaElement,
+      ) {
+        return this.src.endsWith("/parts/one") ? 990 : 10;
+      });
+      const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
+      await open();
+      const first = getPart("one");
+      const last = getPart("two");
+      loadPart(first);
+      loadPart(last);
+      const play = vi.mocked(HTMLMediaElement.prototype.play);
+      play.mockRejectedValueOnce(new DOMException("Autoplay blocked", "NotAllowedError"));
+      endPart(first);
+      expect(play.mock.contexts.at(-1)).toBe(last);
+      expect(last.paused).toBe(true);
+      expect(last.currentTime).toBe(0);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 990,
+          finished: false,
+        }),
+      );
+
+      await act(async () => {
+        if (edge === "stop") cleanup();
+        else if (edge === "pagehide") fireEvent(window, new Event("pagehide"));
+        else {
+          last.currentTime = 5;
+          fireEvent.pause(last);
+        }
+      });
+      if (edge === "pause after a seek") {
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 995,
+          finished: false,
+        });
+      }
+      expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+      expect(
+        keepalive.mock.calls.some(([, body]) => JSON.stringify(body).includes("ReportPlayback")),
+      ).toBe(false);
+    },
+  );
+
+  it.each(["play", "seek", "cross-Part chapter seek and stop", "Version switch"] as const)(
+    "reports ordinary progress after a near-end pause followed by %s",
+    async (action) => {
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        timeline: { positionSeconds: 169, durationSeconds: 181 },
+      });
+      if (action === "cross-Part chapter seek and stop") {
+        vi.mocked(fetchPlaybackMarkers).mockResolvedValueOnce([
+          { segmentKind: "", title: "The arrival", startSeconds: 60.25, endSeconds: 180.25 },
+        ]);
+      }
+      await open();
+      const last = getPart("three");
+      loadPart(last);
+      playPartTo(last, 170 - 119.75);
+      paused.add(last);
+      fireEvent.pause(last);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 170,
+          finished: true,
+        }),
+      );
+
+      if (action === "play") {
+        paused.delete(last);
+        fireEvent.play(last);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 170,
+            paused: false,
+            finished: false,
+          }),
+        );
+      } else if (action === "cross-Part chapter seek and stop") {
+        fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+        fireEvent.click(screen.getByRole("button", { name: /The arrival/ }));
+        const second = getPart("two");
+        expect(second.currentTime).toBe(0);
+        expect(second.paused).toBe(true);
+        await act(async () => cleanup());
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 60,
+            paused: true,
+            finished: false,
+          }),
+        );
+        return;
+      } else if (action === "Version switch") {
+        vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+          ...info,
+          streams: [{ kind: "direct-play", url: "/api/media/direct/alternate-grant" }],
+          timeline: { durationSeconds: 220 },
+          parts: [
+            ...info.parts!.slice(0, 2),
+            { ordinal: 2, selector: "three", startSeconds: 119.75, durationSeconds: 100 },
+          ],
+        });
+        vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(100);
+        act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onSelectVersion?.("v-alt"));
+        await waitFor(() =>
+          expect(stageVideo()).toHaveAttribute(
+            "src",
+            "/api/media/direct/alternate-grant/parts/three",
+          ),
+        );
+        const alternate = stageVideo();
+        loadPart(alternate);
+        paused.add(alternate);
+        fireEvent.pause(alternate);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 170,
+            durationSeconds: 220,
+            paused: true,
+            finished: false,
+          }),
+        );
+        return;
+      }
+
+      last.currentTime = 120 - 119.75;
+      fireEvent.seeking(last);
+      fireEvent.seeked(last);
+      paused.add(last);
+      fireEvent.pause(last);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 120,
+          paused: true,
+          finished: false,
+        }),
+      );
+    },
+  );
+
+  it.each(["pause", "stop", "pagehide"] as const)(
+    "reports completion at 999/1000 during %s in the final Part",
+    async (edge) => {
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1002 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990.25 },
+          { ordinal: 1, selector: "two", startSeconds: 990.25, durationSeconds: 10 },
+        ],
+        timeline: { positionSeconds: 998, durationSeconds: 1000 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
+      const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
+      vi.spyOn(api, "getExpectedProfile").mockReturnValue("profile-a");
+      await open();
+      const last = getPart("two");
+      loadPart(last);
+      expect(last.currentTime).toBe(7.75);
+      playPartTo(last, 8.75);
+      const progress = expect.objectContaining({
+        positionSeconds: 999,
+        durationSeconds: 1000,
+        finished: true,
+      });
+      if (edge === "pagehide") {
+        vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        fireEvent.seeked(last);
+        const earlierEventTime = Number(graphql.mock.calls.at(-1)?.[1]?.eventTimeMS);
+        fireEvent(window, new Event("pagehide"));
+        expect(keepalive).toHaveBeenCalledWith(
+          "/api/graphql",
+          {
+            query: expect.stringContaining("mutation ReportPlayback"),
+            variables: progress,
+          },
+          "profile-a",
+        );
+        const body = keepalive.mock.calls.at(-1)?.[1] as { variables: { eventTimeMS: number } };
+        expect(body.variables.eventTimeMS).toBeGreaterThan(earlierEventTime);
+        return;
+      }
+      if (edge === "stop") {
+        cleanup();
+      } else {
+        paused.add(last);
+        fireEvent.pause(last);
+      }
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation ReportPlayback"),
+          progress,
+          expect.any(AbortSignal),
+        ),
+      );
+      if (edge === "pause") {
+        paused.delete(last);
+        fireEvent.play(last);
+        expect(last.currentTime).toBe(8.75);
+        expect(fetchPlaybackInfo).toHaveBeenCalledTimes(1);
+        endPart(last);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 1000,
+            finished: true,
+          }),
+        );
+      }
+    },
+  );
+
+  it.each(["timed", "fallback"] as const)(
+    "keeps resume after 991.2 seconds through the %s stream",
+    async (mode) => {
+      const timed = mode === "timed";
+      const parts = [
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 330.4 },
+        { ordinal: 1, selector: "two", startSeconds: 330.4, durationSeconds: 330.4 },
+        { ordinal: 2, selector: "three", startSeconds: 660.8, durationSeconds: 330.4 },
+        { ordinal: 3, selector: "four", startSeconds: 991.2, durationSeconds: 10 },
+      ];
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: timed ? parts : parts.map(({ ordinal, selector }) => ({ ordinal, selector })),
+        timeline: { positionSeconds: 980, durationSeconds: timed ? 1001 : 991 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(
+        timed ? 330.4 : 991.2,
+      );
+      await open();
+      const current = timed ? getPart("three") : stageVideo();
+      const advance = vi.fn();
+      current.addEventListener("ended", advance);
+      loadPart(current);
+      endPart(current);
+      await waitFor(() => {
+        const reports = graphql.mock.calls.filter(([query]) =>
+          query.includes("mutation ReportPlayback"),
+        );
+        expect(reports.map(([, vars]) => vars)).toEqual([
+          expect.objectContaining({
+            positionSeconds: 991,
+            durationSeconds: timed ? 1001 : 991,
+            finished: false,
+          }),
+        ]);
+      });
+      if (timed) expect(getPart("four")).not.toBe(current);
+      expect(advance).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports 40% and 80% against the selected Version's duration", async () => {
+    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1250 });
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+      ...info,
+      parts: [
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 900 },
+        { ordinal: 1, selector: "two", startSeconds: 900, durationSeconds: 100 },
+      ],
+      timeline: { durationSeconds: 1000 },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(900);
+    await open();
+    const first = getPart("one");
+    loadPart(first);
+    paused.add(first);
+    for (const positionSeconds of [400, 800]) {
+      first.currentTime = positionSeconds;
+      fireEvent.pause(first);
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation ReportPlayback"),
+          expect.objectContaining({ positionSeconds, durationSeconds: 1000, finished: false }),
+          expect.any(AbortSignal),
+        ),
+      );
+    }
+  });
+
+  it("keeps the primary fallback when only one Part of the Version is available", async () => {
+    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+      ...info,
+      parts: [{ ordinal: 0, selector: "one" }],
+      timeline: { durationSeconds: 991 },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(990.25);
+    await open();
+    const primary = stageVideo();
+    expect(primary.getAttribute("src")).toBe("/api/media/direct/book-grant");
+    const advance = vi.fn();
+    primary.addEventListener("ended", advance);
+    loadPart(primary);
+    endPart(primary);
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("mutation ReportPlayback"),
+        expect.objectContaining({ positionSeconds: 990, durationSeconds: 991, finished: false }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+    expect(advance).not.toHaveBeenCalled();
+  });
+
+  it("stops at a chapter end inside a later Part", async () => {
+    await open();
+    const first = getPart("one");
+    const second = getPart("two");
+    loadPart(first);
+    loadPart(second);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this chapter ends" }));
+    endPart(first);
+    expect(second.paused).toBe(false);
+    second.currentTime = 14.9;
+    fireEvent.timeUpdate(second);
+    expect(second.paused).toBe(false);
+    second.currentTime = 15;
+    fireEvent.timeUpdate(second);
+    expect(second.paused).toBe(true);
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+  });
 });
 
 describe("PlayerPage audio advance (CORE-2363)", () => {

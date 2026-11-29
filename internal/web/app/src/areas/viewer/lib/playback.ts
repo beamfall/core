@@ -195,6 +195,14 @@ export interface PlaybackTrackChoice {
   selectedSubtitleIndex?: number;
 }
 
+export interface PlaybackPart {
+  ordinal: number;
+  selector: string;
+  /** Timing is present only for Versions whose Parts can all be streamed. */
+  startSeconds?: number;
+  durationSeconds?: number;
+}
+
 /** The /api/playback-info response (ADR-0010 playbackInfo), narrowed to what the player reads. */
 export interface PlaybackInfo {
   /** "audio" | "video": the item's playback class; absent when unavailable. */
@@ -203,6 +211,7 @@ export interface PlaybackInfo {
   decision?: string;
   streams?: PlaybackStream[];
   timeline?: PlaybackTimeline;
+  parts?: PlaybackPart[];
   assets?: PlaybackAssets;
   /**
    * A machine token explaining the route: why it transcodes ("requires-transcode",

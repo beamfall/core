@@ -2113,37 +2113,47 @@ func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
 	}
 }
 
-func TestResumableAudioCompletionUsesCatalogBoundary(t *testing.T) {
+func TestAudioProgressCompletionByTimeline(t *testing.T) {
+	type check struct {
+		position int
+		played   bool
+	}
 	for _, tc := range []struct {
 		name           string
 		partDurations  []int
 		markerMethod   string
 		markers        []Marker
 		alternate      bool
+		noResume       bool
 		reportDuration int
-		wantAutoFinish bool
+		checks         []check
 	}{
 		{
-			name: "final Part", partDurations: []int{590, 10}, markerMethod: "part-boundary",
+			name: "fractional handoffs and final Part", partDurations: []int{990, 10}, markerMethod: "part-boundary",
 			markers: []Marker{
-				{Title: "First", EndSeconds: new(float64(590))},
-				{Title: "Last", StartSeconds: 590, EndSeconds: new(float64(600))},
+				{Title: "First", EndSeconds: new(float64(990))},
+				{Title: "Last", StartSeconds: 990, EndSeconds: new(float64(1000))},
 			},
-			reportDuration: 600, wantAutoFinish: true,
+			// Both a 990.25 and a 990.4996 second handoff report 990.
+			reportDuration: 1000, checks: []check{{980, false}, {990, false}, {999, false}},
 		},
 		{
 			name: "final chapter", partDurations: []int{600}, markerMethod: "chapter-import",
-			markers:        []Marker{{Title: "Last", StartSeconds: 590.25, EndSeconds: new(float64(600))}},
-			reportDuration: 600, wantAutoFinish: true,
+			markers:        []Marker{{Title: "Last", StartSeconds: 590, EndSeconds: new(float64(600))}},
+			reportDuration: 600, checks: []check{{560, false}, {580, false}, {590, true}},
 		},
 		{
 			name: "chapter belongs to earlier Part", partDurations: []int{590, 10}, markerMethod: "chapter-import",
 			markers:        []Marker{{Title: "Chapter", StartSeconds: 570, EndSeconds: new(float64(590))}},
-			reportDuration: 600,
+			reportDuration: 600, checks: []check{{580, false}, {590, false}, {595, false}},
 		},
-		{name: "missing timing", partDurations: []int{590, 10}, reportDuration: 600},
-		{name: "ambiguous Version", partDurations: []int{600}, alternate: true, reportDuration: 600},
-		{name: "inconsistent duration", partDurations: []int{600}, reportDuration: 596},
+		{
+			name: "selected Version duration for non-resumable audio", partDurations: []int{800, 450},
+			alternate: true, noResume: true, reportDuration: 1000, checks: []check{{400, false}, {800, true}},
+		},
+		{name: "missing timing", partDurations: []int{590, 10}, reportDuration: 600, checks: []check{{595, false}}},
+		{name: "ambiguous Version", partDurations: []int{600}, alternate: true, reportDuration: 600, checks: []check{{595, false}}},
+		{name: "inconsistent duration", partDurations: []int{600}, reportDuration: 596, checks: []check{{595, false}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := openSeeded(t)
@@ -2182,7 +2192,7 @@ func TestResumableAudioCompletionUsesCatalogBoundary(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			policy := ResumePolicy{Class: MediaClassAudio, Override: new(true)}
+			policy := ResumePolicy{Class: MediaClassAudio, Override: new(!tc.noResume)}
 			report := func(position int, finished, wantPlayed bool) {
 				t.Helper()
 				progress := PlaybackProgress{
@@ -2196,16 +2206,20 @@ func TestResumableAudioCompletionUsesCatalogBoundary(t *testing.T) {
 				if err != nil || !found {
 					t.Fatalf("progress read: found=%t err=%v", found, err)
 				}
-				wantPosition, wantCount := position, 0
+				wantPosition, wantCount := 0, 0
+				if !tc.noResume && !wantPlayed {
+					wantPosition = position
+				}
 				if wantPlayed {
-					wantPosition, wantCount = 0, 1
+					wantCount = 1
 				}
 				if stored.Watched != wantPlayed || stored.PositionSeconds != wantPosition || stored.PlayCount != wantCount {
 					t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d count=%d", position, finished, stored, wantPlayed, wantPosition, wantCount)
 				}
 			}
-			report(580, false, false)
-			report(595, false, tc.wantAutoFinish)
+			for _, check := range tc.checks {
+				report(check.position, false, check.played)
+			}
 			report(tc.reportDuration, true, true)
 		})
 	}
