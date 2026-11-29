@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +24,7 @@ type artworkSelection struct {
 	Data        []byte
 }
 
-type artworkDirectoryKey struct{}
+type artworkDirectoryKey struct{ service *Service }
 
 // WithMediaArtworkMutation keeps all writes to a Media's artwork directory
 // serialized across the catalog and file portions of an operator mutation.
@@ -34,21 +36,22 @@ func (s *Service) WithMediaArtworkMutation(ctx context.Context, id store.MediaID
 		return err
 	}
 	defer unlock()
-	ctx = context.WithValue(ctx, artworkDirectoryKey{}, dir)
+	ctx = context.WithValue(ctx, artworkDirectoryKey{s}, dir)
 	return use(ctx)
 }
 
 func (s *Service) lockMediaArtwork(ctx context.Context, id store.MediaID) (func(), error) {
 	dir := filepath.Dir(s.PosterPath(id))
+	if ctx.Value(artworkDirectoryKey{s}) == dir {
+		return func() {}, nil
+	}
 	unlock, err := s.lockDerivative(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Value(artworkDirectoryKey{}) != dir {
-		if err := s.recoverArtworkSelections(ctx, id); err != nil {
-			unlock()
-			return nil, err
-		}
+	if err := s.recoverArtworkSelections(ctx, id); err != nil {
+		unlock()
+		return nil, err
 	}
 	return unlock, nil
 }
@@ -60,9 +63,19 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 	if !ValidSlot(slot) {
 		return store.ValidationError("unknown artwork slot")
 	}
+	release := s.store.HoldArtworkPublication()
+	defer release()
 	return s.WithMediaArtworkMutation(store.WithArtworkOwner(ctx, owner), id, func(ctx context.Context) error {
 		dst := s.ArtworkPath(id, slot)
 		path := artworkSelectionPath(filepath.Dir(dst), slot, owner)
+		candidateID := store.ArtworkCandidateID(id, slot, strings.TrimSpace(sourceURL))
+		var current bool
+		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
+			current = hasArtworkSelection(dst, candidateID)
+			return nil
+		}); err != nil {
+			return err
+		}
 		return apply(store.ArtworkFilePublication{
 			Stage: func() (func() error, error) {
 				if _, err := s.importOwner(ctx, id); err != nil {
@@ -79,14 +92,14 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 				abort := func() error { return discardArtworkSelection(path) }
 				err := s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
 					return s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
-						record := artworkSelection{CandidateID: store.ArtworkCandidateID(id, slot, sourceURL), Manual: manual, Data: staged}
+						record := artworkSelection{CandidateID: candidateID, Manual: manual, Data: staged}
 						return writeArtworkSelection(path, record)
 					})
 				})
 				return abort, err
 			},
 			Finish:     func() error { return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path) },
-			NeedsWrite: !nonEmptyRegularFile(storedSlotPath(dst)),
+			NeedsWrite: !current,
 		})
 	})
 }
@@ -98,6 +111,8 @@ func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner
 	if !ValidSlot(slot) {
 		return store.ValidationError("unknown artwork slot")
 	}
+	release := s.store.HoldArtworkPublication()
+	defer release()
 	ctx = store.WithArtworkOwner(ctx, owner)
 	return s.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
 		path := artworkSelectionPath(filepath.Dir(s.ArtworkPath(id, slot)), slot, owner)
@@ -112,7 +127,8 @@ func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner
 			return err
 		}
 		if err := clear(ctx); err != nil {
-			return errors.Join(err, discardArtworkSelection(path))
+			// The refreshed lock read can fail after the clear commits.
+			return err
 		}
 		return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path)
 	})
@@ -153,26 +169,26 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 	if len(entries) == 0 {
 		return nil
 	}
-	current, err := s.store.Media(ctx, id, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	owner, err := s.store.MediaLibrary(ctx, id)
 	if err != nil {
 		return err
 	}
-	if expected := store.ExpectedArtworkOwner(ctx); expected != "" && expected != current.LibraryID {
+	if expected := store.ExpectedArtworkOwner(ctx); expected != "" && expected != owner {
 		return store.ValidationError("media not found")
 	}
 	slots := make(map[string]string, len(KnownSlots))
 	for _, slot := range KnownSlots {
-		slots[artworkSelectionPath(dir, slot, current.LibraryID)] = slot
+		slots[artworkSelectionPath(dir, slot, owner)] = slot
 	}
 	for _, entry := range entries {
 		path := filepath.Join(dir, selectionDir, entry.Name())
 		if slot, ok := slots[path]; ok {
-			if err := s.recoverArtworkSelection(ctx, id, current.LibraryID, slot, path); err != nil {
+			if err := s.recoverArtworkSelection(ctx, id, owner, slot, path); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := s.store.WithPlaintextMediaArtwork(ctx, id, current.LibraryID, func() error {
+		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
 			return discardArtworkSelection(path)
 		}); err != nil {
 			return err
@@ -182,53 +198,80 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 }
 
 func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string) error {
-	var record artworkSelection
-	err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
+	var revert bool
+	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID string, manual bool) error {
 		raw, err := os.ReadFile(path) // #nosec G304 -- slot journal is under the server-owned artwork directory.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(raw, &record)
+		var record artworkSelection
+		if err := json.Unmarshal(raw, &record); err != nil {
+			return err
+		}
+		if record.Revert && candidateID == "" && !manual {
+			revert = true
+			return nil
+		}
+		if !record.Revert && manual && candidateID != "" && candidateID == record.CandidateID {
+			if err := s.publishArtworkSelection(s.ArtworkPath(id, slot), slot, record); err != nil {
+				return err
+			}
+		}
+		return discardArtworkSelection(path)
 	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil || !revert {
 		return err
 	}
-	if record.Revert {
-		cleared, err := s.store.ArtworkRevertCommitted(ctx, id, owner, slot)
-		if err != nil {
+	if err := s.revertManualArtworkLocked(ctx, id, owner, slot); err != nil {
+		return err
+	}
+	return discardArtworkSelection(path)
+}
+
+func (s *Service) publishArtworkSelection(dst, slot string, record artworkSelection) error {
+	if err := s.publishArtwork(record.Data, dst, slot); err != nil {
+		return err
+	}
+	s.recordDominantColor(dst, slot)
+	if err := removeProvenanceMarkers(dst); err != nil {
+		return err
+	}
+	if record.Manual {
+		if err := writeAtomicFile(manualMarkerPath(dst), nil); err != nil {
 			return err
 		}
-		if cleared {
-			if err := s.revertManualArtworkLocked(ctx, id, owner, slot); err != nil {
-				return err
-			}
-		}
-		return discardArtworkSelection(path)
 	}
-	return s.store.WithArtworkSelection(ctx, id, owner, slot, record.CandidateID, func(selected bool) error {
-		if selected {
-			dst := s.ArtworkPath(id, slot)
-			if err := s.publishArtwork(record.Data, dst, slot); err != nil {
-				return err
-			}
-			s.recordDominantColor(dst, slot)
-			if err := removeProvenanceMarkers(dst); err != nil {
-				return err
-			}
-			if record.Manual {
-				if err := writeAtomicFile(manualMarkerPath(dst), nil); err != nil {
-					return err
-				}
-			}
-			if err := writeAtomicFile(importedMarkerPath(dst), nil); err != nil {
-				return err
-			}
-		}
-		return discardArtworkSelection(path)
-	})
+	if err := writeAtomicFile(importedMarkerPath(dst), nil); err != nil {
+		return err
+	}
+	sum := sha256.Sum256(record.Data)
+	return writeAtomicFile(selectionMarkerPath(dst), []byte(record.CandidateID+":"+hex.EncodeToString(sum[:])))
+}
+
+func selectionMarkerPath(dst string) string { return dst + ".selection" }
+
+// hasArtworkSelection verifies both the candidate and the published bytes.
+// Eviction or replacement can leave a provenance marker behind.
+func hasArtworkSelection(dst, candidateID string) bool {
+	marker, err := os.ReadFile(selectionMarkerPath(dst)) // #nosec G304 -- marker is under the server-owned artwork directory.
+	if err != nil {
+		return false
+	}
+	want, ok := strings.CutPrefix(string(marker), candidateID+":")
+	if !ok || !nonEmptyRegularFile(dst) || regularFileExists(generatedMarkerPath(dst)) {
+		return false
+	}
+	file, err := os.Open(dst) // #nosec G304 -- slot is under the server-owned artwork directory.
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	return err == nil && want == hex.EncodeToString(hash.Sum(nil))
 }
 
 func discardArtworkSelection(path string) error {
@@ -242,8 +285,8 @@ func discardArtworkSelection(path string) error {
 	return syncDir(filepath.Dir(path))
 }
 
-// RecoverArtworkPublications materializes committed selections on startup,
-// before workers or readers can act on the old active file.
+// RecoverArtworkPublications attempts every journal at startup. Unavailable
+// Media stay deferred until the next artwork access after restore or unseal.
 func (s *Service) RecoverArtworkPublications(ctx context.Context) error {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -252,6 +295,7 @@ func (s *Service) RecoverArtworkPublications(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var joined error
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -260,8 +304,23 @@ func (s *Service) RecoverArtworkPublications(ctx context.Context) error {
 		err := s.WithMediaArtworkMutation(ctx, id, func(context.Context) error { return nil })
 		if err != nil && !errors.Is(err, store.ErrArtworkProtected) &&
 			!errors.Is(err, store.ValidationError("media not found")) {
+			joined = errors.Join(joined, fmt.Errorf("media %s: %w", id, err))
+		}
+	}
+	return joined
+}
+
+// FinishLibraryArtworkPublications drains the same journal before enabling
+// encryption. If an owning Media is unavailable, leave both the journal and
+// the Library backing intact so restore can reconcile it first.
+func (s *Service) FinishLibraryArtworkPublications(ctx context.Context, owner store.LibraryID, ids []store.MediaID) error {
+	ctx = store.WithArtworkOwner(ctx, owner)
+	for _, id := range ids {
+		unlock, err := s.lockMediaArtwork(ctx, id)
+		if err != nil {
 			return err
 		}
+		unlock()
 	}
 	return nil
 }

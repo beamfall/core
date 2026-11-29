@@ -86,6 +86,13 @@ func (r *encryptedDerivativeReconciler) ReconcileArtworkCandidatePreviews(plaint
 	return err
 }
 
+func (r *encryptedDerivativeReconciler) FinishLibraryArtworkPublications(ctx context.Context, owner store.LibraryID, ids []store.MediaID) error {
+	if r.artwork == nil {
+		return nil
+	}
+	return r.artwork.FinishLibraryArtworkPublications(ctx, owner, ids)
+}
+
 func (r *encryptedDerivativeReconciler) DiscardArtworkPublications(ids []store.MediaID) error {
 	if r.artwork == nil {
 		return nil

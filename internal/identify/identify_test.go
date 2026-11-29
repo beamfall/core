@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/identify"
@@ -246,6 +247,49 @@ func TestApplyPersistsAndMarksArtworkCandidate(t *testing.T) {
 	wantID := store.ArtworkCandidateID("media-alpha", artwork.SlotPoster, "https://img.example.test/42.jpg")
 	if len(candidates.applied) != 1 || candidates.applied[0] != wantID {
 		t.Fatalf("applied = %#v, want %q", candidates.applied, wantID)
+	}
+}
+
+type observedArtworkCandidates struct {
+	*store.Store
+	beforeMark func(context.Context)
+}
+
+func (s observedArtworkCandidates) MarkArtworkCandidateApplied(ctx context.Context, id string) error {
+	s.beforeMark(ctx)
+	return s.Store.MarkArtworkCandidateApplied(ctx, id)
+}
+
+func TestApplyHoldsArtworkDirectoryThroughCandidateMark(t *testing.T) {
+	const id = store.MediaID("media-alpha")
+	const source = "https://img.example.test/42.jpg"
+	st := storetest.Open(t)
+	art := artwork.NewService(st, nil, t.TempDir())
+	engine := &fakeEngine{lookupResult: scrape.Result{
+		Fields:  map[string]any{"title": "Blue Harvest"},
+		Artwork: map[string]string{artwork.SlotPoster: source},
+	}}
+	service := identify.NewService(engine, demoBundles(plugin.ScraperSpec{ID: "lookup"}), &fakeStore{})
+	service.SetArtwork(&fakeFetcher{data: []byte("provider")}, art)
+	service.SetArtworkCandidates(observedArtworkCandidates{Store: st, beforeMark: func(context.Context) {
+		if !art.HasPoster(id) {
+			t.Fatal("provider artwork was missing when marking the candidate")
+		}
+		// A competing pin uses a different request context and must wait
+		// until provider bytes and catalog state have both been published.
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		err := art.WithMediaArtworkMutation(ctx, id, func(context.Context) error { return nil })
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("competing artwork mutation acquired directory before candidate mark: %v", err)
+		}
+	}})
+	if err := service.Apply(t.Context(), id, "demo", "lookup", "42"); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := st.ArtworkCandidate(t.Context(), store.ArtworkCandidateID(id, artwork.SlotPoster, source), store.LibraryFilter{AllLibraries: true})
+	if err != nil || !candidate.Applied {
+		t.Fatalf("provider candidate = %+v, %v", candidate, err)
 	}
 }
 

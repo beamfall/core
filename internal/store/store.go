@@ -1216,7 +1216,9 @@ type Store struct {
 	// (ADR-0045 §reconcile). The store stays a storage leaf: it owns the
 	// lifecycle timing, not the derivative filesystem layout. Guarded by mu.
 	encDerivativeReconciler EncryptedDerivativeReconciler
-	artworkPreviewMu        sync.RWMutex
+	// artworkBackingMu serializes backing changes and preview cleanup with
+	// journaled selections. Acquire it before artwork directory locks or mu.
+	artworkBackingMu sync.RWMutex
 	// encKeyEraser is the app-injected seam (nil by default) that destroys a
 	// purged encrypted Library's key material. Without it an encrypted Library
 	// cannot be purged. Guarded by mu; called only with mu released.
@@ -2591,8 +2593,13 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if id == "" {
 		return errors.New("library ID is required")
 	}
-	s.artworkPreviewMu.Lock()
-	defer s.artworkPreviewMu.Unlock()
+	s.artworkBackingMu.Lock()
+	defer s.artworkBackingMu.Unlock()
+	if encrypted {
+		if err := s.finishArtworkPublications(ctx, id); err != nil {
+			return fmt.Errorf("reconciling artwork publications: %w", err)
+		}
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -2869,9 +2876,6 @@ func (s *Store) MediaLibrary(ctx context.Context, id MediaID) (LibraryID, error)
 	}
 	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
 	if err != nil {
-		if errors.Is(err, ValidationError("media not found")) {
-			return "", errors.New("media not found")
-		}
 		return "", err
 	}
 	return plane.libraryID, nil

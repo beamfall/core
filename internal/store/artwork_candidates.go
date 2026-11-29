@@ -128,42 +128,60 @@ func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner 
 	}, func() error { return use(manual) })
 }
 
-// WithArtworkSelection checks whether this durable publication won the slot
-// before exposing its bytes. The callback runs under the owner guard.
-func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot, candidateID string, use func(selected bool) error) error {
-	var selected bool
+// WithArtworkSelection reads the durable slot decision under the owner guard.
+// The applied candidate ID can be empty independently of the manual lock.
+func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID string, manual bool) error) error {
+	var candidateID string
+	var manual bool
 	return s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM artwork_candidate c
-				JOIN media_field_provenance p ON p.media_id = c.media_id AND p.field = ?
-				WHERE c.id = ? AND c.media_id = ? AND c.slot = ? AND c.applied = 1 AND p.source = ?
-			)
-		`, ArtworkLockField(slot), candidateID, id, slot, MutationSourceManual).Scan(&selected)
-	}, func() error { return use(selected) })
-}
-
-// ArtworkRevertCommitted reports whether the durable catalog decision has
-// cleared both the manual field lock and the applied candidate.
-func (s *Store) ArtworkRevertCommitted(ctx context.Context, id MediaID, owner LibraryID, slot string) (bool, error) {
-	var cleared bool
-	err := s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `
-			SELECT NOT EXISTS (
-				SELECT 1 FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
-			) AND NOT EXISTS (
+			SELECT COALESCE((
+				SELECT id FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
+			), ''), EXISTS (
 				SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ? AND source = ?
 			)
-		`, id, slot, id, ArtworkLockField(slot), MutationSourceManual).Scan(&cleared)
-	}, nil)
-	return cleared, err
+		`, id, slot, id, ArtworkLockField(slot), MutationSourceManual).Scan(&candidateID, &manual)
+	}, func() error { return use(candidateID, manual) })
+}
+
+// HoldArtworkPublication keeps a journaled mutation ahead of any backing
+// change that would make its plaintext journal inaccessible.
+func (s *Store) HoldArtworkPublication() func() {
+	s.artworkBackingMu.RLock()
+	return s.artworkBackingMu.RUnlock
+}
+
+// finishArtworkPublications runs with the publication barrier held and the
+// store lock released so recovery can take the normal artwork and owner locks.
+func (s *Store) finishArtworkPublications(ctx context.Context, libraryID LibraryID) error {
+	s.mu.RLock()
+	if err := s.guardLocked(); err != nil {
+		s.mu.RUnlock()
+		return err
+	}
+	reconciler, ok := s.encDerivativeReconciler.(interface {
+		FinishLibraryArtworkPublications(context.Context, LibraryID, []MediaID) error
+	})
+	if !ok {
+		s.mu.RUnlock()
+		return nil
+	}
+	ids, err := queryIDs[MediaID](ctx, s.catalogR, `
+		SELECT m.id FROM media m JOIN library l ON l.id = m.library_id
+		WHERE l.id = ? AND l.encrypted = 0
+	`, libraryID)
+	s.mu.RUnlock()
+	if err != nil {
+		return err
+	}
+	return reconciler.FinishLibraryArtworkPublications(ctx, libraryID, ids)
 }
 
 // ReconcileArtworkCandidatePreviews clears old plaintext previews, including
 // caches from before the encryption gate and from interrupted backing changes.
 func (s *Store) ReconcileArtworkCandidatePreviews(ctx context.Context) error {
-	s.artworkPreviewMu.Lock()
-	defer s.artworkPreviewMu.Unlock()
+	s.artworkBackingMu.Lock()
+	defer s.artworkBackingMu.Unlock()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {

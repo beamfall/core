@@ -190,14 +190,18 @@ func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
 	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
 		t.Fatal(err)
 	}
-	path := artworkSelectionPath(filepath.Dir(svc.PosterPath(id)), SlotPoster, owner)
-	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
-		return writeArtworkSelection(path, artworkSelection{Revert: true})
-	}); err != nil {
-		t.Fatal(err)
+	err := svc.WithArtworkRevert(ctx, id, owner, SlotPoster, func(ctx context.Context) error {
+		if _, err := st.RevertArtworkFieldLock(ctx, id, SlotPoster, store.LibraryFilter{AllLibraries: true}); err != nil {
+			t.Fatal(err)
+		}
+		// The lock-list read can fail after the clear committed.
+		return context.Canceled
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("revert = %v, want post-commit error", err)
 	}
-	if _, err := st.RevertArtworkFieldLock(ctx, id, SlotPoster, store.LibraryFilter{AllLibraries: true}); err != nil {
-		t.Fatal(err)
+	if candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, SlotPoster, source), store.LibraryFilter{AllLibraries: true}); err != nil || candidate.Applied {
+		t.Fatalf("candidate after clear = %+v, %v", candidate, err)
 	}
 	if !svc.HasPoster(id) {
 		t.Fatal("fixture did not stop between the metadata and file operations")
@@ -212,6 +216,102 @@ func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
 	}
 	if svc.HasPoster(id) {
 		t.Fatal("recovery did not remove the reverted poster")
+	}
+}
+
+func TestArtworkSelectionDefersTrashedLibraryUntilRestore(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/trashed.jpg"
+	stop := errors.New("stop after catalog commit")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return stop }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, stop) || svc.HasPoster(id) {
+		t.Fatalf("fixture did not interrupt publication after the catalog commit: %v", err)
+	}
+	if err := st.DeleteLibrary(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	svc = NewService(st, nil, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatalf("startup with trashed Library: %v", err)
+	}
+	if svc.HasPoster(id) {
+		t.Fatal("published poster while Library was trashed")
+	}
+	if err := st.RestoreLibrary(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.WithArtworkDerivative(ctx, id, id, owner, false, SlotPoster, BucketOriginal, func(_ string, path string) error {
+		got, err := os.ReadFile(path) // #nosec G304 -- artwork fixture path is inside the test directory.
+		if err != nil || string(got) != "selected" {
+			t.Fatalf("poster after restore = %q, %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestArtworkRepinRepairsGeneratedReplacementAfterEviction(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/pinned.jpg"
+	setPrimaryFile(t, st, id)
+	svc := NewService(st, &fakeGrabber{}, t.TempDir())
+	apply := store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pinned"), true, apply)
+		},
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(svc.PosterPath(id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.GeneratePoster(ctx, id); err != nil || !svc.IsGeneratedArtwork(id, SlotPoster) {
+		t.Fatalf("fixture did not generate a replacement poster: %v", err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "pinned" {
+		t.Fatalf("re-pinned poster = %q, %v", got, err)
+	}
+	if svc.IsGeneratedArtwork(id, SlotPoster) {
+		t.Fatal("replacement's generated provenance survived re-pin")
+	}
+	// A marker left behind by a different replacement cannot prove what
+	// bytes are active, even when the replacement has no generated marker.
+	if err := writeAtomicFile(svc.PosterPath(id), []byte("wrong!")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "pinned" {
+		t.Fatalf("poster with stale selection marker = %q, %v", got, err)
 	}
 }
 

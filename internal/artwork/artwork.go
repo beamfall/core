@@ -1438,10 +1438,9 @@ func (s *Service) importMediaArtwork(ctx context.Context, id store.MediaID, slot
 	return err == nil, err
 }
 
-// removeProvenanceMarkers drops the generated, embedded, imported and manual
-// markers once new artwork replaces or removes the slot file.
+// removeProvenanceMarkers drops the previous slot file's provenance markers.
 func removeProvenanceMarkers(dst string) error {
-	for _, marker := range []string{generatedMarkerPath(dst), embeddedMarkerPath(dst), importedMarkerPath(dst), manualMarkerPath(dst)} {
+	for _, marker := range []string{generatedMarkerPath(dst), embeddedMarkerPath(dst), importedMarkerPath(dst), manualMarkerPath(dst), selectionMarkerPath(dst)} {
 		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

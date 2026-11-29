@@ -95,6 +95,62 @@ func TestEncryptLibraryPurgesArtworkCandidatePreviews(t *testing.T) {
 	mustBeGone(t, "candidate cache after backing rollback", first)
 }
 
+func TestEncryptLibraryFinishesCommittedArtworkBeforeBackingChange(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	art := artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const slot = artwork.SlotPoster
+	const source = "https://img.example.test/pin.jpg"
+	if err := art.ImportArtwork(ctx, id, slot, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop after catalog commit")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: slot, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return art.WithArtworkPublication(ctx, id, owner, slot, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return stop }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, stop) {
+		t.Fatalf("fixture did not interrupt publication after catalog commit: %v", err)
+	}
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("active poster before encryption = %q, %v", got, err)
+	}
+	if err := st.SetLibraryBacking(ctx, owner, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	art = artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, owner, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := art.WithArtworkDerivative(ctx, id, id, owner, false, slot, artwork.BucketOriginal, func(_, path string) error {
+		got, err := os.ReadFile(path) // #nosec G304 -- artwork fixture path is inside the test directory.
+		if err != nil || string(got) != "selected" {
+			t.Fatalf("active poster after backing rollback = %q, %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestEncryptedDerivativeReconcilerPurgesEveryClass is the ENCPRIV-10d acceptance
 // test for the concrete app-layer reconciler: it seeds a real plaintext
 // derivative in every class (artwork by MediaID, generated asset + subtitle

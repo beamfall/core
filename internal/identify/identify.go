@@ -1637,20 +1637,34 @@ func (s *Service) applyArtworkSlot(ctx context.Context, mediaID store.MediaID, p
 		}
 		return true
 	}
-	imported, err := s.importArtworkIf(ctx, mediaID, slot, data, stillWanted)
-	if err != nil {
-		slog.Debug("identify: artwork import failed", "slot", slot, "error", err.Error())
+	var imported bool
+	publish := func(ctx context.Context) error {
+		var err error
+		imported, err = s.importArtworkIf(ctx, mediaID, slot, data, stillWanted)
+		if err != nil || !imported || s.candidates == nil {
+			return err
+		}
+		id := store.ArtworkCandidateID(mediaID, slot, rawURL)
+		if err := s.candidates.MarkArtworkCandidateApplied(ctx, id); err != nil {
+			slog.Debug("identify: artwork candidate apply mark failed", "slot", slot, "error", err.Error())
+		}
+		return nil
+	}
+	var errImport error
+	if mutations, ok := s.artwork.(interface {
+		WithMediaArtworkMutation(context.Context, store.MediaID, func(context.Context) error) error
+	}); ok {
+		errImport = mutations.WithMediaArtworkMutation(ctx, mediaID, publish)
+	} else {
+		errImport = publish(ctx)
+	}
+	if errImport != nil {
+		slog.Debug("identify: artwork import failed", "slot", slot, "error", errImport.Error())
 		s.embeddedPosterFallback(ctx, mediaID, video)
 		return "import-failed"
 	}
 	if !imported {
 		return "kept"
-	}
-	if s.candidates != nil {
-		id := store.ArtworkCandidateID(mediaID, slot, rawURL)
-		if err := s.candidates.MarkArtworkCandidateApplied(ctx, id); err != nil {
-			slog.Debug("identify: artwork candidate apply mark failed", "slot", slot, "error", err.Error())
-		}
 	}
 	return "imported"
 }
