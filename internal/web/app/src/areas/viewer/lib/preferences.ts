@@ -97,6 +97,29 @@ export function containerSpeedKey(entityID: string): string {
   const key = `playback.speed.container.${encodeURIComponent(entityID)}`;
   return key.length <= 200 ? key : "";
 }
+/** The offset choices (seconds) the container skip menus offer; any stored 1..MAX is honoured. */
+export const CONTAINER_SKIP_CHOICES = [0, 5, 10, 15, 30, 45, 60, 90] as const;
+export const CONTAINER_SKIP_MAX = 600;
+export type ContainerSkipEdge = "first" | "last";
+
+/**
+ * The seconds skipped at the start or end of every item of one container
+ * Entity (CORE-3670), stored beside its speed in the Profile's own
+ * preferences so it follows the listener across devices. "" when the Entity
+ * id would push the key past the server's 200-character limit.
+ */
+export function containerSkipKey(edge: ContainerSkipEdge, entityID: string): string {
+  if (!entityID) return "";
+  const key = `playback.skip-${edge}.container.${encodeURIComponent(entityID)}`;
+  return key.length <= 200 ? key : "";
+}
+
+/** A stored offset as whole seconds: 0 when absent, malformed or out of 1..MAX. */
+export function parseContainerSkip(raw: string | undefined): number {
+  if (!raw || !/^\d{1,4}$/.test(raw)) return 0;
+  const value = Number(raw);
+  return value >= 1 && value <= CONTAINER_SKIP_MAX ? value : 0;
+}
 export const SKIP_INTERVALS = ["10", "15", "30", "45", "60"] as const;
 export type SkipInterval = (typeof SKIP_INTERVALS)[number];
 export const SKIP_INTERVAL_DEFAULT: SkipInterval = "10";

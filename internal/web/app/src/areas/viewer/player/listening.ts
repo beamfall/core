@@ -1,9 +1,11 @@
 import type { ClientPref, PlaybackMarker } from "@/lib/graphql/types";
 import {
+  containerSkipKey,
   containerSpeedKey,
   PLAYBACK_SPEED_MAX,
   PLAYBACK_SPEED_MIN,
   PREF_KEYS,
+  parseContainerSkip,
   parsePlaybackSpeed,
 } from "../lib/preferences";
 import { fadeOutGain } from "./trackFade";
@@ -43,6 +45,49 @@ export function resolveSpeed(prefs: readonly ClientPref[], containerID: string):
   const container = value(containerSpeedKey(containerID));
   if (container) return { speed: Number(container), fromContainer: true };
   return { speed: Number(value(PREF_KEYS.playbackSpeedDefault) || 1), fromContainer: false };
+}
+
+/** The seconds skipped at the start and end of an item (CORE-3670). */
+export interface ContainerSkips {
+  first: number;
+  last: number;
+}
+
+/** An item's container Entity skips from the Profile's preferences; 0 for none. */
+export function resolveContainerSkips(
+  prefs: readonly ClientPref[],
+  containerID: string,
+): ContainerSkips {
+  const value = (edge: "first" | "last") => {
+    const key = containerSkipKey(edge, containerID);
+    return key ? parseContainerSkip(prefs.find((pref) => pref.key === key)?.value) : 0;
+  };
+  return { first: value("first"), last: value("last") };
+}
+
+/**
+ * The skips that apply to an item of `duration` seconds. Offsets that would
+ * leave nothing to play (together as long as the item) are ignored, so a
+ * short item still plays whole; an unknown duration skips nothing.
+ */
+export function effectiveSkips(skips: ContainerSkips, duration: number): ContainerSkips {
+  if (!Number.isFinite(duration) || duration <= 0) return { first: 0, last: 0 };
+  if (skips.first + skips.last >= duration) return { first: 0, last: 0 };
+  return skips;
+}
+
+/**
+ * Where playback should jump on starting an item: the skip-first offset when
+ * it starts at 0 or inside the skipped range, else null (a resume past the
+ * range, or an explicit later start, is left alone).
+ */
+export function skipFirstTarget(position: number, skipFirst: number): number | null {
+  return skipFirst > 0 && position < skipFirst ? skipFirst : null;
+}
+
+/** Whether the playhead has reached the skip-last cutoff, so the item should end. */
+export function skipLastReached(position: number, duration: number, skipLast: number): boolean {
+  return skipLast > 0 && Number.isFinite(duration) && position >= duration - skipLast;
 }
 
 /** A silent span of the item, in file seconds (the element's own clock). */

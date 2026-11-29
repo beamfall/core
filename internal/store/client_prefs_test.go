@@ -111,3 +111,37 @@ func TestSetClientPrefValidation(t *testing.T) {
 		}
 	}
 }
+
+// CORE-3670: the per-container skip offsets are ordinary per-Profile prefs, so
+// one Profile never reads or overwrites another's, and a long Entity id still
+// fits the key limit the web client guards.
+func TestContainerSkipPrefsAreScopedPerProfile(t *testing.T) {
+	store := openSeeded(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	first := "playback.skip-first.container.entity%2F1"
+	last := "playback.skip-last.container.entity%2F1"
+
+	for key, value := range map[string]string{first: "30", last: "15"} {
+		if err := store.SetClientPref(ctx, "profile-default", key, value, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetClientPref(ctx, "profile-managed", first, "5", now); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.ClientPrefs(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(owner) != 2 || owner[0].Key != first || owner[0].Value != "30" || owner[1].Value != "15" {
+		t.Fatalf("owner prefs = %+v", owner)
+	}
+	other, err := store.ClientPrefs(ctx, "profile-managed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 1 || other[0].Value != "5" {
+		t.Fatalf("other profile prefs = %+v", other)
+	}
+}
