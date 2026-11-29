@@ -61,7 +61,7 @@ func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilte
 			return nil, err
 		}
 		defer rows.Close()
-		cursor := &layoutSourceCursor{rows: rows, ranked: sortKey != ""}
+		cursor := &layoutSourceCursor{rows: rows, ranked: sortKey != "", rollUp: query.RollUp}
 		if err := heads.advance(cursor); err != nil {
 			return nil, err
 		}
@@ -166,7 +166,7 @@ func orderLayoutSelection(statement string, args []any, ids []LibraryID, librari
 		ORDER BY 8, 9, 10, 11, 7, items.id`, args
 }
 
-func scanLayoutSourceItem(rows *sql.Rows, extra ...any) (SourceItem, error) {
+func scanLayoutSourceItem(rows *sql.Rows, rollUp *ContainerRollUp, extra ...any) (SourceItem, error) {
 	var item SourceItem
 	var duration int
 	var members string
@@ -178,6 +178,7 @@ func scanLayoutSourceItem(rows *sql.Rows, extra ...any) (SourceItem, error) {
 		item.Summary = mediaDurationSummary(duration)
 	}
 	if members != "" {
+		item.rollUp = rollUp
 		for _, member := range strings.Split(members, "\x1f") {
 			item.rollUpMembers = append(item.rollUpMembers, MediaID(member))
 		}
@@ -188,6 +189,7 @@ func scanLayoutSourceItem(rows *sql.Rows, extra ...any) (SourceItem, error) {
 type layoutSourceCursor struct {
 	rows   *sql.Rows
 	ranked bool
+	rollUp *ContainerRollUp
 	head   layoutRankedItem
 }
 
@@ -201,7 +203,7 @@ func (c *layoutSourceCursor) next() (bool, error) {
 	if c.ranked {
 		dest = append(dest, &missing, &head.key.sortLast, &head.key.name, &head.key.position)
 	}
-	item, err := scanLayoutSourceItem(c.rows, dest...)
+	item, err := scanLayoutSourceItem(c.rows, c.rollUp, dest...)
 	head.item, head.key.present = item, c.ranked && !missing
 	return err == nil, err
 }

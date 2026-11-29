@@ -2451,8 +2451,12 @@ func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []
 			  AND p.relation IN (`+parents+`)
 			JOIN entity t ON t.id = p.to_entity_id AND t.trashed_at_ms IS NULL
 			  AND t.library_id IN (`+strings.Join(placeholders, ", ")+`)
+			  AND sn.library_id IN (`+strings.Join(placeholders, ", ")+`)
 		)`)
 		topParts = append(topParts, `SELECT media_id, top_id, top_title, top_library_id FROM climbed`)
+		for _, id := range visible {
+			args = append(args, id)
+		}
 	}
 
 	if hasDirect {
@@ -4046,7 +4050,7 @@ func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, sour
 	defer rows.Close()
 	items := []SourceItem{}
 	for rows.Next() {
-		item, err := scanLayoutSourceItem(rows)
+		item, err := scanLayoutSourceItem(rows, source.RollUp)
 		if err != nil {
 			return nil, err
 		}

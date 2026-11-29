@@ -58,35 +58,19 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 		return err
 	}
 
-	var mediaIDs []MediaID
-	var containerIDs []string
-	var layoutIDs []MediaID
-	for i := range items {
-		if items[i].Kind == "entity" {
-			if items[i].layoutMembers != nil {
-				layoutIDs = append(layoutIDs, items[i].layoutMembers...)
-			} else {
-				containerIDs = append(containerIDs, string(items[i].ID))
-			}
+	// Re-read the paths under the current scope. A visible Media row can still
+	// be linked through a part that is now hidden or trashed.
+	current := slices.Clone(items)
+	if err := s.loadCardMembersLocked(ctx, filter, profileID, containers, current); err != nil {
+		return err
+	}
+	var lookup []MediaID
+	for _, item := range current {
+		if item.Kind == "entity" {
+			lookup = append(lookup, item.layoutMembers...)
 		} else {
-			mediaIDs = append(mediaIDs, items[i].ID)
+			lookup = append(lookup, item.ID)
 		}
-	}
-	children, err := s.orderedChildrenLocked(ctx, containerIDs, filter, containers, nil)
-	if err != nil {
-		return err
-	}
-	lookup := append([]MediaID{}, mediaIDs...)
-	for _, ids := range children {
-		lookup = append(lookup, ids...)
-	}
-	// A Library may have been sealed or the filter narrowed since SourceItems.
-	visible, err := s.visibleMediaIDsSQL(ctx, layoutIDs, filter)
-	if err != nil {
-		return err
-	}
-	for id := range visible {
-		lookup = append(lookup, id)
 	}
 	progress, err := s.progressByMediaLocked(ctx, profileID, lookup)
 	if err != nil {
@@ -96,29 +80,20 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 	for i := range items {
 		item := &items[i]
 		if item.Kind == "entity" {
-			ids := item.layoutMembers
-			total, remaining := 0, 0
-			if ids == nil {
-				ids = children[string(item.ID)]
+			ids := current[i].layoutMembers
+			item.Engagement = nil
+			if len(ids) == 0 {
+				continue
 			}
+			remaining := 0
 			for _, id := range ids {
-				if _, ok := visible[id]; item.layoutMembers != nil && !ok {
-					continue
-				}
-				total++
 				if !progress[id].Completed {
 					remaining++
 				}
 			}
-			if total == 0 {
-				if item.layoutMembers != nil {
-					item.Engagement = nil
-				}
-				continue
-			}
 			item.Engagement = &SourceEngagement{
 				Completed:      remaining == 0,
-				TotalCount:     total,
+				TotalCount:     len(ids),
 				RemainingCount: remaining,
 			}
 			continue
@@ -130,18 +105,92 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 	return nil
 }
 
-// orderedChildrenLocked returns, per container entity, the visible non-extra
-// Media reached through ordered relations. A declared container counts its
+// loadCardMembersLocked is shared by layout selection and card annotation.
+// Previously selected IDs bound the result when the annotation scope is wider
+// than the Source's scope. The current graph and profile still decide which
+// of those members are visible.
+func (s *Store) loadCardMembersLocked(ctx context.Context, filter LibraryFilter, profileID ProfileID, containers map[EngagementContainerKey]EngagementContainerRelations, items []SourceItem) error {
+	var roots []string
+	var rolledUp []SourceItem
+	for _, item := range items {
+		if item.rollUp != nil {
+			rolledUp = append(rolledUp, item)
+		} else if item.Kind == "entity" {
+			roots = append(roots, string(item.ID))
+		}
+	}
+	if len(roots) == 0 && len(rolledUp) == 0 {
+		return nil
+	}
+	var filterMembers sourceBatchFilter
+	if profileID != "" {
+		muted, err := s.profileHasMutesLocked(ctx, profileID)
+		if err != nil {
+			return err
+		}
+		if muted {
+			readers := make(map[LibraryID]*sql.DB)
+			for _, plane := range s.unsealedEncryptedPlanesLocked() {
+				readers[plane.libraryID] = plane.reader
+			}
+			filterMembers = func(members []SourceItem) ([]SourceItem, error) {
+				return s.applySourceMutesLocked(ctx, filter, profileID, readers, members)
+			}
+		}
+	}
+	children, err := s.orderedChildrenLocked(ctx, roots, filter, containers)
+	if err != nil {
+		return err
+	}
+	if err := s.loadRolledUpChildrenLocked(ctx, filter, rolledUp, children); err != nil {
+		return err
+	}
+	children, err = s.visibleCardChildrenLocked(ctx, filter, filterMembers, children)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Kind != "entity" {
+			continue
+		}
+		members := children[cardMemberKey{string(item.ID), item.rollUp}]
+		selected := item.layoutMembers
+		if selected == nil && item.rollUp != nil {
+			selected = item.rollUpMembers
+		}
+		if selected != nil {
+			allowed := make(map[MediaID]bool, len(selected))
+			for _, id := range selected {
+				allowed[id] = true
+			}
+			members = slices.DeleteFunc(slices.Clone(members), func(id MediaID) bool {
+				return !allowed[id]
+			})
+		}
+		item.layoutMembers = members
+		if item.layoutMembers == nil {
+			item.layoutMembers = []MediaID{}
+		}
+	}
+	return nil
+}
+
+type cardMemberKey struct {
+	entityID string
+	rollUp   *ContainerRollUp
+}
+
+// orderedChildrenLocked returns non-extra Media reached through visible
+// ordered container paths. A declared container counts its
 // direct ordered Media and the ordered Media of its immediate parts in the
 // same Library, using declared child-to-parent relations. Other kinds retain
 // their outgoing ordered relation semantics. Each open catalog plane is read.
-func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string, filter LibraryFilter, containers map[EngagementContainerKey]EngagementContainerRelations, filterMembers sourceBatchFilter) (map[string][]MediaID, error) {
+func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string, filter LibraryFilter, containers map[EngagementContainerKey]EngagementContainerRelations) (map[cardMemberKey][]MediaID, error) {
+	raw := map[cardMemberKey][]MediaID{}
 	if len(containerIDs) == 0 {
-		return nil, nil
+		return raw, nil
 	}
-	raw := map[string][]MediaID{}
-	seen := map[[2]string]struct{}{}
-	var all []MediaID
 	planes := s.openCatalogReadersLocked()
 	// The main catalog owns Library metadata even for encrypted catalog planes.
 	var libraries map[LibraryID]Library
@@ -199,7 +248,7 @@ func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string
 					JOIN entity sub ON sub.id = link.from_entity_id AND sub.trashed_at_ms IS NULL
 					WHERE root.declared = 1 AND sub.library_id = root.library_id
 				)
-				SELECT root.id, r.to_media_id, '', '', '', '', '', ''
+				SELECT root.id, r.to_media_id, '', root.library_id, '', '', '', ''
 				FROM roots root
 				JOIN entity_relation r ON r.from_entity_id = root.id
 				JOIN media m ON m.id = r.to_media_id AND m.extra = 0 AND m.library_id = root.library_id
@@ -221,15 +270,15 @@ func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string
 				return nil, err
 			}
 			for _, row := range found {
+				rootLibrary, err := libraryFor(row.rootLibrary)
+				if err != nil {
+					return nil, err
+				}
+				if rootLibrary.ID == "" || !libraryVisible(rootLibrary, filter) {
+					continue
+				}
 				if row.viaLibrary != "" {
-					rootLibrary, err := libraryFor(row.rootLibrary)
-					if err != nil {
-						return nil, err
-					}
-					var pluginID string
-					if rootLibrary.PluginID != nil {
-						pluginID = *rootLibrary.PluginID
-					}
+					pluginID := libraryPluginKey(rootLibrary)
 					declaredContainer := containers[EngagementContainerKey{PluginID: pluginID, Kind: row.rootKind}] != nil
 					incoming := row.parentRelation != ""
 					if declaredContainer != incoming {
@@ -249,14 +298,22 @@ func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string
 						continue
 					}
 				}
-				// One Media can be reached directly and through a sub-container.
-				key := [2]string{row.containerID, string(row.mediaID)}
-				if _, dup := seen[key]; dup {
-					continue
-				}
-				seen[key] = struct{}{}
-				raw[row.containerID] = append(raw[row.containerID], row.mediaID)
-				all = append(all, row.mediaID)
+				key := cardMemberKey{entityID: row.containerID}
+				raw[key] = append(raw[key], row.mediaID)
+			}
+		}
+	}
+	return raw, nil
+}
+
+func (s *Store) visibleCardChildrenLocked(ctx context.Context, filter LibraryFilter, filterMembers sourceBatchFilter, raw map[cardMemberKey][]MediaID) (map[cardMemberKey][]MediaID, error) {
+	var all []MediaID
+	collected := map[MediaID]bool{}
+	for _, ids := range raw {
+		for _, id := range ids {
+			if !collected[id] {
+				collected[id] = true
+				all = append(all, id)
 			}
 		}
 	}
@@ -283,11 +340,14 @@ func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string
 			}
 		}
 	}
-	out := make(map[string][]MediaID, len(raw))
-	for containerID, ids := range raw {
+	out := make(map[cardMemberKey][]MediaID, len(raw))
+	for key, ids := range raw {
+		// Multiple visible paths can reach the same Media from one card.
+		seen := make(map[MediaID]bool, len(ids))
 		for _, id := range ids {
-			if _, ok := visible[id]; ok {
-				out[containerID] = append(out[containerID], id)
+			if _, ok := visible[id]; ok && !seen[id] {
+				out[key] = append(out[key], id)
+				seen[id] = true
 			}
 		}
 	}

@@ -453,6 +453,68 @@ func TestLayoutEntityEngagementSortUsesVisibleMembers(t *testing.T) {
 	}
 }
 
+func TestLayoutEngagementRechecksNestedMembership(t *testing.T) {
+	ctx := t.Context()
+	st := openDemoSeeded(t)
+	const profile = ProfileID("profile-demo-default")
+	const card = EntityID("layout-open-card")
+	const part = EntityID("layout-guarded-part")
+	for _, entity := range []Entity{
+		{ID: card, LibraryID: "library-demo-open", Kind: "layout-fixture", Title: "Card"},
+		{ID: part, LibraryID: "library-demo-guarded", Kind: "container", Title: "Part"},
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO entity_relation (from_entity_id, relation, to_entity_id, to_media_id, sort_order)
+		VALUES (?, 'contains', ?, NULL, 1), (?, 'contains', NULL, 'media-demo-sintel', 1),
+		       (?, 'part-of', ?, NULL, NULL)
+	`, card, part, part, part, card); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.eventsW.ExecContext(ctx, `
+		INSERT INTO playback_progress (profile_id, media_id, watched, updated_at_ms)
+		VALUES (?, 'media-demo-sintel', 1, 10)
+		ON CONFLICT (profile_id, media_id) DO UPDATE SET watched = 1
+	`, profile); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []SourceQuery{
+		{Kind: "entity-items", EntityKind: "layout-fixture"},
+		{Kind: "all-items", RollUp: &ContainerRollUp{ParentRelations: []string{"part-of"}, MemberRelations: []string{"contains"}}},
+	} {
+		t.Run(query.Kind, func(t *testing.T) {
+			query.ProfileID = profile
+			query.Layout.SortKey = LibraryBrowseSortPlays
+			filter := LibraryFilter{AllLibraries: true, Revealed: true}
+			items, err := st.SourceItems(ctx, filter, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := slices.IndexFunc(items, func(item SourceItem) bool { return item.ID == MediaID(card) })
+			if index < 0 {
+				t.Fatalf("revealed results lack card %s", card)
+			}
+			items = items[index : index+1]
+			if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := items[0].Engagement; got == nil || got.TotalCount != 1 || !got.Completed {
+				t.Fatalf("revealed card engagement = %+v, want one finished member", got)
+			}
+			filter.Revealed = false
+			if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := items[0].Engagement; got != nil {
+				t.Fatalf("unrevealed card engagement = %+v, want no state through the hidden part", got)
+			}
+		})
+	}
+}
+
 func TestLayoutEntityProgressMatchesVisibleCard(t *testing.T) {
 	ctx := t.Context()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
@@ -502,17 +564,24 @@ func TestLayoutEntityProgressMatchesVisibleCard(t *testing.T) {
 	}
 	query := SourceQuery{
 		Kind: "entity-items", EntityKind: "container", ProfileID: profile,
-		Layout: LayoutSourceOptions{ProgressFilter: "finished"},
 	}
-	items, err := st.SourceItems(ctx, filter, query)
-	if err != nil || len(items) != 1 || items[0].ID != MediaID(card) {
-		t.Fatalf("finished cards = %v, err %v, want %s", items, err, card)
-	}
-	if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := items[0].Engagement; got == nil || !got.Completed || got.TotalCount != 1 || got.RemainingCount != 0 {
-		t.Fatalf("card engagement = %+v, want one finished member", got)
+	var items []SourceItem
+	for _, layout := range []LayoutSourceOptions{
+		{SortKey: LibraryBrowseSortTitle},
+		{SortKey: LibraryBrowseSortPlays},
+		{ProgressFilter: "finished"},
+	} {
+		query.Layout = layout
+		items, err = st.SourceItems(ctx, filter, query)
+		if err != nil || len(items) != 1 || items[0].ID != MediaID(card) {
+			t.Fatalf("layout %+v: cards = %v, err %v, want %s", layout, items, err, card)
+		}
+		if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := items[0].Engagement; got == nil || !got.Completed || got.TotalCount != 1 || got.RemainingCount != 0 {
+			t.Fatalf("layout %+v: card engagement = %+v, want one finished member", layout, got)
+		}
 	}
 
 	if err := st.SealEncryptedLibraryDB(ctx, library.ID, cipher); err != nil {

@@ -86,7 +86,7 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		if err != nil || !loadMembers {
 			return raw, err
 		}
-		if err := s.loadLayoutCardMembersLocked(ctx, filter, query, visibility, raw); err != nil {
+		if err := s.loadCardMembersLocked(ctx, filter, query.ProfileID, query.Layout.Containers, raw); err != nil {
 			return nil, err
 		}
 		if progressFilter == "" {
@@ -163,47 +163,6 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 	return pageOf(kept, limit, offset), nil
 }
 
-func (s *Store) loadLayoutCardMembersLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, visibility *sourceProfileVisibility, items []SourceItem) error {
-	var containers []string
-	for _, item := range items {
-		if item.Kind == "entity" && len(item.rollUpMembers) == 0 {
-			containers = append(containers, string(item.ID))
-		}
-	}
-	var filterMembers sourceBatchFilter
-	if visibility != nil && visibility.muted {
-		filterMembers = func(members []SourceItem) ([]SourceItem, error) {
-			return s.applySourceMutesLocked(ctx, filter, query.ProfileID, visibility.relations, members)
-		}
-	}
-	children, err := s.orderedChildrenLocked(ctx, containers, filter, query.Layout.Containers, filterMembers)
-	if err != nil {
-		return err
-	}
-	for i := range items {
-		item := &items[i]
-		if item.Kind != "entity" {
-			continue
-		}
-		if len(item.rollUpMembers) > 0 {
-			members := cardMembers(*item)
-			seen := make(map[MediaID]bool, len(members))
-			item.layoutMembers = make([]MediaID, 0, len(members))
-			for _, id := range members {
-				if !seen[id] {
-					item.layoutMembers = append(item.layoutMembers, id)
-					seen[id] = true
-				}
-			}
-		} else if members := children[string(item.ID)]; len(members) > 0 {
-			item.layoutMembers = members
-		} else {
-			item.layoutMembers = []MediaID{}
-		}
-	}
-	return nil
-}
-
 func (s *Store) layoutSourceLibrariesLocked(ctx context.Context, filter LibraryFilter, options LayoutSourceOptions) (map[LibraryID]layoutSortLibrary, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
@@ -232,6 +191,77 @@ func (s *Store) layoutSourceLibrariesLocked(ctx context.Context, filter LibraryF
 		}
 	}
 	return visible, nil
+}
+
+// loadRolledUpChildrenLocked checks the Source's matched Media against the
+// current roll-up paths, including relations that have no ordering.
+func (s *Store) loadRolledUpChildrenLocked(ctx context.Context, filter LibraryFilter, items []SourceItem, children map[cardMemberKey][]MediaID) error {
+	if len(items) == 0 {
+		return nil
+	}
+	libraries, err := s.layoutSourceLibrariesLocked(ctx, filter, LayoutSourceOptions{})
+	if err != nil {
+		return err
+	}
+	librariesByReader := make(map[*sql.DB][]LibraryID)
+	for id, library := range libraries {
+		librariesByReader[library.reader] = append(librariesByReader[library.reader], id)
+	}
+	type rollUpGroup struct {
+		reader *sql.DB
+		rules  *ContainerRollUp
+	}
+	candidates := make(map[rollUpGroup]map[MediaID]struct{})
+	for _, item := range items {
+		library, ok := libraries[item.LibraryID]
+		if !ok {
+			continue
+		}
+		key := rollUpGroup{reader: library.reader, rules: item.rollUp}
+		if candidates[key] == nil {
+			candidates[key] = make(map[MediaID]struct{})
+		}
+		for _, id := range item.rollUpMembers {
+			candidates[key][id] = struct{}{}
+		}
+	}
+	for group, members := range candidates {
+		visible := librariesByReader[group.reader]
+		placeholders := slices.Repeat([]string{"?"}, len(visible))
+		for batch := range slices.Chunk(slices.Collect(maps.Keys(members)), engagementChunkSize) {
+			// Only generated placeholders are interpolated. IDs are bound below.
+			matched := `SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds FROM media m
+				WHERE m.trashed_at_ms IS NULL AND m.id IN (` + sqlPlaceholders(len(batch)) + `)` + mediaExcludeExtrasClause
+			statement, args := containerRollUpSQL(matched, group.rules, placeholders, visible)
+			binds := make([]any, 0, len(batch)+len(args))
+			for _, id := range batch {
+				binds = append(binds, id)
+			}
+			if err := readRolledUpChildren(ctx, group.reader, group.rules, statement, append(binds, args...), children); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func readRolledUpChildren(ctx context.Context, reader *sql.DB, rules *ContainerRollUp, statement string, args []any, children map[cardMemberKey][]MediaID) error {
+	rows, err := reader.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item, err := scanLayoutSourceItem(rows, nil)
+		if err != nil {
+			return err
+		}
+		if item.Kind == "entity" {
+			key := cardMemberKey{string(item.ID), rules}
+			children[key] = append(children[key], item.rollUpMembers...)
+		}
+	}
+	return rows.Err()
 }
 
 func libraryPluginKey(library Library) string {

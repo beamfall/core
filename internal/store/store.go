@@ -961,12 +961,14 @@ type SourceItem struct {
 	// for (ContainerRollUp), so passive-rail mute filtering judges the
 	// container by its members exactly as the unrolled rail would.
 	rollUpMembers []MediaID
+	// rollUp supplies the relation rules for rechecking those memberships.
+	rollUp *ContainerRollUp
 	// visibleMembers are the rollUpMembers the Profile's Mutes left, set by
 	// the mute pass, so Hide watched judges the card by the same members
 	// while the Muted badge still sees them all.
 	visibleMembers []MediaID
-	// layoutMembers is the membership used for the layout's progress filter
-	// or engagement sort. A non-nil empty slice is a resolved empty card.
+	// layoutMembers holds the card membership resolved in the Source scope.
+	// A non-nil empty slice is a resolved empty card.
 	layoutMembers []MediaID
 	Kind          string
 	Title         string
@@ -4104,9 +4106,22 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 		}
 		filter = narrowed
 	}
+	if query.RollUp != nil {
+		// A card can outlive the query that supplied its membership rules.
+		rollUp := *query.RollUp
+		rollUp.MemberRelations = slices.Clone(rollUp.MemberRelations)
+		rollUp.ParentRelations = slices.Clone(rollUp.ParentRelations)
+		rollUp.DirectRelations = slices.Clone(rollUp.DirectRelations)
+		query.RollUp = &rollUp
+	}
 	items, err := s.layoutSourceItemsLocked(ctx, filter, query, limit, offset)
 	if err != nil {
 		return nil, err
+	}
+	if query.ProfileID != "" && query.Layout.ProgressFilter == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
+		if err := s.loadCardMembersLocked(ctx, filter, query.ProfileID, query.Layout.Containers, items); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.annotateRestrictedLocked(ctx, nil, items); err != nil {
 		return nil, err
