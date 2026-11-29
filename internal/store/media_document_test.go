@@ -135,13 +135,13 @@ func TestPublishMediaDocumentMatchesTrashedChapterAcrossReorder(t *testing.T) {
 	}
 }
 
-func TestPublishMediaDocumentPreservesRenamedLegacyChapter(t *testing.T) {
+func TestPublishMediaDocumentPreservesRenamedLegacyChapterAcrossReorder(t *testing.T) {
 	st := openSeeded(t)
 	ctx := t.Context()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
 	now := time.Now().UTC()
 	doc := MediaDocument{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: "https://example.test/chapters", FetchedAt: now}
-	chapters := []Marker{{Title: "Opening"}, {Title: "Closing", StartSeconds: 90}}
+	chapters := []Marker{{Title: "Opening", StartSeconds: 30}, {Title: "Closing", StartSeconds: 90}}
 	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -153,16 +153,27 @@ func TestPublishMediaDocumentPreservesRenamedLegacyChapter(t *testing.T) {
 	if _, err := st.catalogW.ExecContext(ctx, `UPDATE marker SET id = ? WHERE id = ?`, legacyID, stable.ID); err != nil {
 		t.Fatal(err)
 	}
-	edited, err := st.UpdateMarker(ctx, Marker{ID: legacyID, Title: "My opening"}, filter, now.Add(time.Minute))
+	edited, err := st.UpdateMarker(ctx, Marker{ID: legacyID, Title: "My opening", StartSeconds: 40}, filter, now.Add(time.Minute))
 	if err != nil || edited.Provenance != ProvenanceManual || edited.ID != legacyID {
 		t.Fatalf("legacy chapter edit = %+v, %v", edited, err)
 	}
-	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
+	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	markers, err := st.MarkersForMedia(ctx, doc.MediaID, filter)
-	if err != nil || len(markers) != 2 || markers[0].ID != legacyID || markers[0].Title != edited.Title ||
-		markers[0].Provenance != ProvenanceManual || markers[1].Title != chapters[1].Title || markers[1].Provenance != ProvenanceDetected {
+	reopened, err := Open(ctx, st.dataDir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	inserted := Marker{Title: "New chapter", StartSeconds: 10}
+	doc.FetchedAt = now.Add(2 * time.Minute)
+	if err := reopened.PublishMediaDocument(ctx, doc, append([]Marker{inserted}, chapters...), nil); err != nil {
+		t.Fatal(err)
+	}
+	markers, err := reopened.MarkersForMedia(ctx, doc.MediaID, filter)
+	if err != nil || len(markers) != 3 || markers[0].Title != inserted.Title || markers[0].Provenance != ProvenanceDetected ||
+		markers[1].ID != legacyID || markers[1].Title != edited.Title || markers[1].StartSeconds != edited.StartSeconds ||
+		markers[1].Provenance != ProvenanceManual || markers[2].Title != chapters[1].Title || markers[2].Provenance != ProvenanceDetected {
 		t.Fatalf("chapters after replay = %+v, %v", markers, err)
 	}
 }

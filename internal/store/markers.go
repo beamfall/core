@@ -313,6 +313,13 @@ func (s *Store) UpdateMarker(ctx context.Context, marker Marker, filter LibraryF
 	marker.MediaID = existing.MediaID
 	marker.CreatedAt = existing.CreatedAt
 	marker.UpdatedAt = now.UTC()
+	var sourceMarkerID MarkerID
+	if marker.Provenance == ProvenanceManual && existing.Provenance == ProvenanceDetected && isFeedChapterMethod(existing.Method) {
+		// Capture the identity before the manual edit overwrites the source fields.
+		if stableID := detectedChapterMarkerID(existing); stableID != existing.ID {
+			sourceMarkerID = stableID
+		}
+	}
 
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
@@ -321,12 +328,13 @@ func (s *Store) UpdateMarker(ctx context.Context, marker Marker, filter LibraryF
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE marker SET title = ?, start_seconds = ?, end_seconds = ?, segment_kind = ?, provenance = ?, method = ?, confidence = ?, flavor = ?, updated_at_ms = ?,
+			source_marker_id = COALESCE(source_marker_id, ?),
 			detection_run_id = CASE WHEN ? = 'manual' THEN NULL ELSE detection_run_id END,
 			detection_candidate_ordinal = CASE WHEN ? = 'manual' THEN NULL ELSE detection_candidate_ordinal END
 		WHERE id = ?
 	`, marker.Title, marker.StartSeconds, nullFloat(marker.EndSeconds),
 		nullString(marker.SegmentKind), string(marker.Provenance), marker.Method, marker.Confidence,
-		string(marker.Flavor), marker.UpdatedAt.UnixMilli(), string(marker.Provenance),
+		string(marker.Flavor), marker.UpdatedAt.UnixMilli(), nullString(string(sourceMarkerID)), string(marker.Provenance),
 		string(marker.Provenance), marker.ID); err != nil {
 		return Marker{}, err
 	}

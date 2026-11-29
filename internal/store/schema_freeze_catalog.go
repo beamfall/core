@@ -166,4 +166,6 @@ package store
 // and a receipt ledger scoped to the catalogue write path.
 // CORE-2965 adds 0147_media_document_publication to retry legacy document
 // rows whose derived data may be missing, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 144
+// CORE-2965 adds 0148_marker_source_identity for feed chapter overrides,
+// off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 145
