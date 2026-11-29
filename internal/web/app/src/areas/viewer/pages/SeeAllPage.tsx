@@ -12,6 +12,7 @@ import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { clearViewerCache } from "@/lib/viewerCache";
 import { useEngagementEpoch } from "../actions";
 import { invalidateHomeRecentCache, reconcileHomeRecentCache } from "../components/HomeRecent";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -25,17 +26,21 @@ import {
   useMultiItemContainers,
   withContainerPoster,
 } from "../lib/containerGroups";
+import { gridLayoutID, useGridChoices } from "../lib/gridChoices";
 import {
   fetchSectionItems,
   findHomeRecentSection,
+  isGridSourceRejection,
   MAX_RENDERED_SECTIONS,
   SECTION_KINDS,
   SEEALL_PAGE,
+  type SectionFetchContext,
 } from "../lib/sections";
 import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
 
 type ResolvedSeeAllContext = SeeAllContext & { homeLibraryShelf?: true };
+type PageContext = ResolvedSeeAllContext & { grid?: SectionFetchContext["grid"] };
 
 // See All (/seeall/:sourceId), ported from the vanilla openSeeAll /
 // loadSeeAllPage (app.js). Renders one Source as a full grid, paged 60 at a
@@ -52,6 +57,15 @@ export function SeeAllPage() {
   const ctx = useMemo<ResolvedSeeAllContext | null>(() => {
     if (!state) return null;
     if ("section" in state) {
+      if (state.layoutID) {
+        // A history entry can outlive the manifest that published the grid.
+        const section = manifest?.layouts
+          .find(({ id }) => id === state.layoutID)
+          ?.sections.find(({ id }) => id === state.section.id);
+        if (!section || !gridLayoutID(section, state.layoutID, state.libraryID)) return null;
+        if (!manifest?.libraries.some(({ id }) => id === state.libraryID)) return null;
+        return { ...state, section };
+      }
       // Older generated library shelves put their synthetic Section in history.
       const legacyLibraryShelf =
         state.home &&
@@ -77,19 +91,30 @@ export function SeeAllPage() {
         }
       : null;
   }, [manifest, state]);
+  const { choices } = useGridChoices(identity, ctx?.layoutID, ctx?.section);
+  const pageContext = useMemo<PageContext | null>(
+    () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
+    [ctx, choices],
+  );
   // A manifest refresh (Home visibility can change with it) remounts the page,
   // so every row is read again against the current visibility.
   return (
     <SeeAllResults
-      key={JSON.stringify([location.key, identity, Boolean(ctx), manifest?.generatedAt])}
-      ctx={ctx}
+      key={JSON.stringify([
+        location.key,
+        identity,
+        Boolean(ctx),
+        manifest?.generatedAt,
+        pageContext?.grid,
+      ])}
+      ctx={pageContext}
       identity={identity}
     />
   );
 }
 
 async function fetchPage(
-  ctx: ResolvedSeeAllContext,
+  ctx: PageContext,
   identity: string | null,
   offset: number,
   signal?: AbortSignal,
@@ -117,6 +142,7 @@ async function fetchPage(
       libraryID: ctx.libraryID,
       entityID: ctx.entityID,
       home: ctx.home,
+      ...(ctx.grid ? { grid: ctx.grid } : {}),
       paging: { limit: SEEALL_PAGE, offset },
     },
     signal,
@@ -124,13 +150,7 @@ async function fetchPage(
   return { items, libraryTitle };
 }
 
-function SeeAllResults({
-  ctx,
-  identity,
-}: {
-  ctx: ResolvedSeeAllContext | null;
-  identity: string | null;
-}) {
+function SeeAllResults({ ctx, identity }: { ctx: PageContext | null; identity: string | null }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
@@ -179,12 +199,13 @@ function SeeAllResults({
   const clearResults = useCallback(
     (authRejected = false) => {
       if (authRejected && ctx?.homeLibraryShelf) invalidateHomeRecentCache(identity);
+      if (authRejected && ctx?.grid) clearViewerCache();
       setItems([]);
       setLibraryTitle(undefined);
       offsetRef.current = 0;
       setHasMore(false);
     },
-    [ctx?.homeLibraryShelf, identity],
+    [ctx?.homeLibraryShelf, ctx?.grid, identity],
   );
 
   const loadPage = useCallback(async () => {
@@ -206,7 +227,9 @@ function SeeAllResults({
       setFailed(false);
     } catch (error) {
       if (generationRef.current === generation && !signal?.aborted) {
-        if (isAuthRejection(error)) clearResults(true);
+        if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
+          clearResults(true);
+        }
         setFailed(true);
       }
     } finally {
@@ -245,7 +268,11 @@ function SeeAllResults({
       setHasMore(more);
       setFailed(false);
     } catch (error) {
-      if (generationRef.current === generation && !signal?.aborted && isAuthRejection(error)) {
+      if (
+        generationRef.current === generation &&
+        !signal?.aborted &&
+        (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error)))
+      ) {
         clearResults(true);
         setFailed(true);
       }

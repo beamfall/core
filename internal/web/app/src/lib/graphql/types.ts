@@ -76,10 +76,20 @@ export interface Section {
   artworkSlot: string;
   source: SourceSpec;
   progressFilter?: string;
+  progressFilterOptions?: string[];
+  defaultProgressFilter?: string;
   sortKey?: string;
   sortCreditRole?: string;
+  sortKeyOptions?: SortKeySpec[];
+  defaultSortKey?: SortKeySpec;
   /** A filter-bar's declared options; omitted on every other kind. */
   filters?: FilterOption[];
+}
+
+/** A grid sort is identified by both its key and its optional credit role. */
+export interface SortKeySpec {
+  sortKey: string;
+  sortCreditRole?: string;
 }
 
 /** One filter-bar affordance (manifest.FilterOption). */

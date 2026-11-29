@@ -200,12 +200,15 @@ export async function relock(signalOrCommitted?: AbortSignal | (() => void)): Pr
 // --- Catalog: Section feeds (sourceItems) ---------------------------------
 
 const SOURCE_ITEMS_QUERY =
-  "query SourceItems($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query SourceItems($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $layoutID: String, $sectionID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, layoutID: $layoutID, sectionID: $sectionID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /** Variables for one Section feed query (the Source context + paging cursor). */
 export interface SourceItemsVars {
-  kind: string;
-  entityKind: string;
+  kind?: string;
+  entityKind?: string;
+  /** An addressed grid resolves its Source from the Library manifest. */
+  layoutID?: string;
+  sectionID?: string;
   creditRole?: string;
   progressFilter?: string;
   sortKey?: string;
@@ -219,7 +222,7 @@ export interface SourceItemsVars {
   /** Declared + view-time field filters merged; null when none. */
   fieldFilters: FieldFilters | null;
   /** Declared entity-relation filter, echoed whole; null when none. */
-  entityFilter: EntityFilter | null;
+  entityFilter?: EntityFilter | null;
   limit: number;
   offset: number;
   /** Home hydration: the server leaves out Libraries a manager hid from Home (CORE-2360). */

@@ -1,0 +1,230 @@
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import type { Layout, Section, SourceItem } from "@/lib/graphql/types";
+import type { SourceItemsVars } from "@/lib/graphql/viewer";
+import { I18nProvider } from "@/lib/i18n";
+import { clearViewerCache, viewerCacheSize } from "@/lib/viewerCache";
+import { notifyEngagementChanged } from "../actions/engagementSync";
+import { seeAllTargetFor } from "../lib/seeall";
+import { SeeAllPage } from "../pages/SeeAllPage";
+import { LayoutView } from "./LayoutView";
+
+const libraryID = "books";
+const grid: Section = {
+  id: "all-books",
+  kind: "grid",
+  title: "All Books",
+  artworkSlot: "poster",
+  source: { kind: "all-items" },
+};
+const configurableGrid: Section = {
+  ...grid,
+  progressFilterOptions: ["any", "not-started", "in-progress", "finished"],
+  defaultProgressFilter: "in-progress",
+  sortKeyOptions: [
+    { sortKey: "person-relation", sortCreditRole: "author" },
+    { sortKey: "person-relation", sortCreditRole: "narrator" },
+    { sortKey: "ordered-container-position" },
+    { sortKey: "recently-added" },
+    { sortKey: "recently-played" },
+  ],
+  defaultSortKey: { sortKey: "person-relation", sortCreditRole: "narrator" },
+};
+const rows: SourceItem[] = Array.from({ length: 120 }, (_, index) => ({
+  id: `book-${index}`,
+  kind: "media",
+  title: `Book ${index}`,
+}));
+let manifest: { libraries: { id: string }[]; layouts: Layout[] };
+
+vi.mock("@/lib/session", () => ({
+  useSession: () => ({ manifest, isManager: false }),
+  useViewerIdentity: () => "grid-profile",
+}));
+vi.mock("@/components/chrome/AppShell", () => ({
+  AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("./ViewerActions", () => ({ ViewerActions: () => null }));
+
+afterEach(() => {
+  cleanup();
+  clearViewerCache();
+  vi.unstubAllGlobals();
+});
+
+function renderLayout(layout: Layout, locale: "en" | "fr" = "en") {
+  manifest = { libraries: [{ id: libraryID }], layouts: [layout] };
+  return render(
+    <I18nProvider initialLocale={locale}>
+      <MemoryRouter>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <LayoutView
+                layout={layout}
+                libraryID={libraryID}
+                buildSeeAll={(section) =>
+                  seeAllTargetFor({ section, libraryID, entityID: "", returnTo: "/" })
+                }
+              />
+            }
+          />
+          <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+}
+
+function recordRequests(read: (vars: SourceItemsVars) => SourceItem[] | Response) {
+  const requests: { query: string; variables: SourceItemsVars }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      requests.push(request);
+      const result = read(request.variables);
+      return result instanceof Response
+        ? result
+        : new Response(JSON.stringify({ data: { sourceItems: result } }));
+    }),
+  );
+  return requests;
+}
+
+it("renders an optionless grid without controls and uses the legacy Source read", async () => {
+  const requests = recordRequests(() => rows.slice(0, 1));
+  renderLayout({ id: "plain", sections: [grid] });
+  await screen.findByRole("link", { name: "Book 0" });
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  expect(requests[0].variables).toMatchObject({ kind: "all-items", offset: 0 });
+  expect(requests[0].variables).not.toHaveProperty("layoutID");
+  expect(requests[0].variables).not.toHaveProperty("sectionID");
+});
+
+it("shows the localized manifest defaults in one row and lets Core apply them", async () => {
+  const requests = recordRequests(() => rows.slice(0, 1));
+  renderLayout({ id: "defaults", sections: [configurableGrid] }, "fr");
+  const list = await screen.findByRole("list", { name: "All Books" });
+  const progress = screen.getByRole("combobox", { name: "Progression" });
+  const sort = screen.getByRole("combobox", { name: "Trier par" });
+  expect(progress).toHaveTextContent("En cours");
+  expect(sort).toHaveTextContent("Narrateur");
+  expect(list.previousElementSibling).toContainElement(progress);
+  expect(list.previousElementSibling).toContainElement(sort);
+  expect(screen.getAllByRole("combobox")).toHaveLength(2);
+  expect(requests[0].query).toContain("layoutID: $layoutID, sectionID: $sectionID");
+  expect(requests[0].variables).toMatchObject({
+    libraryID,
+    layoutID: "defaults",
+    sectionID: grid.id,
+    offset: 0,
+  });
+  expect(requests[0].variables).not.toHaveProperty("progressFilter");
+  expect(requests[0].variables).not.toHaveProperty("sortKey");
+});
+
+it("restarts at page one for each choice and keeps the menus available on empty results", async () => {
+  const requests = recordRequests((vars) =>
+    vars.progressFilter === "finished" ? [] : rows.slice(0, 1),
+  );
+  const user = userEvent.setup();
+  const layout = { id: "changes", sections: [configurableGrid] };
+  const view = renderLayout(layout);
+  await screen.findByRole("link", { name: "Book 0" });
+  await user.click(screen.getByRole("combobox", { name: "Progress" }));
+  await user.click(await screen.findByRole("option", { name: "Finished" }));
+  await screen.findByText("Nothing in this library matches these filters.");
+  expect(screen.queryByRole("link", { name: "Book 0" })).not.toBeInTheDocument();
+  const progressRequest = {
+    libraryID,
+    layoutID: layout.id,
+    sectionID: grid.id,
+    offset: 0,
+    progressFilter: "finished",
+  };
+  expect(requests.at(-1)?.variables).toMatchObject(progressRequest);
+  await user.click(screen.getByRole("combobox", { name: "Sort by" }));
+  await user.click(await screen.findByRole("option", { name: "Author" }));
+  const chosen = { ...progressRequest, sortKey: "person-relation", sortCreditRole: "author" };
+  await waitFor(() => expect(requests.at(-1)?.variables).toMatchObject(chosen));
+
+  view.unmount();
+  clearViewerCache();
+  const unrelated = renderLayout({ ...layout, id: "other-layout" });
+  expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveTextContent("Narrator");
+  unrelated.unmount();
+  renderLayout(layout);
+  expect(screen.getByRole("combobox", { name: "Progress" })).toHaveTextContent("Finished");
+  expect(screen.getByRole("combobox", { name: "Sort by" })).toHaveTextContent("Author");
+  await waitFor(() => expect(requests.at(-1)?.variables).toMatchObject(chosen));
+
+  await user.click(screen.getByRole("combobox", { name: "Sort by" }));
+  await user.click(await screen.findByRole("option", { name: "Series order" }));
+  await waitFor(() =>
+    expect(requests.at(-1)?.variables).toMatchObject({
+      ...progressRequest,
+      sortKey: "ordered-container-position",
+    }),
+  );
+  expect(requests.at(-1)?.variables).not.toHaveProperty("sortCreditRole");
+});
+
+it("uses the same addressed choice on every See All page and refreshes all loaded pages", async () => {
+  const requests = recordRequests(({ offset, limit }) => rows.slice(offset, offset + limit));
+  const user = userEvent.setup();
+  const layout = { id: "paged", sections: [configurableGrid] };
+  renderLayout(layout);
+  await screen.findByRole("link", { name: "Book 0" });
+  await user.click(screen.getByRole("combobox", { name: "Sort by" }));
+  await user.click(await screen.findByRole("option", { name: "Recently played" }));
+  await user.click(await screen.findByRole("button", { name: "See all" }));
+  await user.click(await screen.findByRole("button", { name: "Load more" }));
+  await waitFor(() =>
+    expect(requests.filter(({ variables }) => variables.limit === 60)).toHaveLength(2),
+  );
+  act(() => notifyEngagementChanged());
+  await waitFor(() =>
+    expect(requests.filter(({ variables }) => variables.limit === 60)).toHaveLength(4),
+  );
+  const pages = requests
+    .filter(({ variables }) => variables.limit === 60)
+    .map(({ variables }) => variables);
+  expect(pages.map(({ offset }) => offset)).toEqual([0, 60, 0, 60]);
+  for (const page of pages) {
+    expect(page).toMatchObject({
+      layoutID: layout.id,
+      sectionID: grid.id,
+      sortKey: "recently-played",
+    });
+  }
+});
+
+it("drops every cached choice when the addressed section becomes unavailable", async () => {
+  let available = true;
+  recordRequests(() =>
+    available
+      ? rows.slice(0, 1)
+      : new Response(
+          JSON.stringify({
+            errors: [{ message: "section not found", extensions: { code: "NOT_FOUND" } }],
+          }),
+        ),
+  );
+  const user = userEvent.setup();
+  renderLayout({ id: "relocked", sections: [configurableGrid] });
+  await screen.findByRole("link", { name: "Book 0" });
+  await user.click(screen.getByRole("combobox", { name: "Progress" }));
+  await user.click(await screen.findByRole("option", { name: "All" }));
+  await waitFor(() => expect(viewerCacheSize()).toBe(2));
+
+  available = false;
+  act(() => notifyEngagementChanged());
+  await screen.findByRole("button", { name: "Try again" });
+  expect(screen.queryByRole("link", { name: "Book 0" })).not.toBeInTheDocument();
+  expect(viewerCacheSize()).toBe(0);
+});

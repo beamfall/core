@@ -1,5 +1,11 @@
 export const profileSearchLibraryStrings = {
   en: {
+    gridProgressLabel: "Progress",
+    gridProgressNotStarted: "Not started",
+    gridSortAuthor: "Author",
+    gridSortNarrator: "Narrator",
+    gridSortSeriesOrder: "Series order",
+    gridSortRecentlyAdded: "Recently added",
     notAvailableTitle: "Not available",
     notAvailableLead: "This isn’t available for the current profile.",
     // Library browse (CORE-1190).
@@ -78,6 +84,12 @@ export const profileSearchLibraryStrings = {
     seeAllLoadFailed: "Could not load these items.",
   },
   fr: {
+    gridProgressLabel: "Progression",
+    gridProgressNotStarted: "Non commencé",
+    gridSortAuthor: "Auteur",
+    gridSortNarrator: "Narrateur",
+    gridSortSeriesOrder: "Ordre de la série",
+    gridSortRecentlyAdded: "Ajouts récents",
     notAvailableTitle: "Non disponible",
     notAvailableLead: "Ceci n’est pas disponible pour le profil actuel.",
     libraryBrowseCount: "{count, plural, one {# élément} other {# éléments}}",
@@ -154,6 +166,12 @@ export const profileSearchLibraryStrings = {
     seeAllLoadFailed: "Impossible de charger ces éléments.",
   },
   de: {
+    gridProgressLabel: "Fortschritt",
+    gridProgressNotStarted: "Nicht begonnen",
+    gridSortAuthor: "Autor",
+    gridSortNarrator: "Sprecher",
+    gridSortSeriesOrder: "Reihenfolge der Serie",
+    gridSortRecentlyAdded: "Kürzlich hinzugefügt",
     notAvailableTitle: "Nicht verfügbar",
     notAvailableLead: "Das ist für das aktuelle Profil nicht verfügbar.",
     libraryBrowseCount: "{count, plural, one {# Eintrag} other {# Einträge}}",
@@ -230,6 +248,12 @@ export const profileSearchLibraryStrings = {
     seeAllLoadFailed: "Diese Einträge konnten nicht geladen werden.",
   },
   es: {
+    gridProgressLabel: "Progreso",
+    gridProgressNotStarted: "Sin empezar",
+    gridSortAuthor: "Autor",
+    gridSortNarrator: "Narrador",
+    gridSortSeriesOrder: "Orden de la serie",
+    gridSortRecentlyAdded: "Añadido recientemente",
     notAvailableTitle: "No disponible",
     notAvailableLead: "Esto no está disponible para el perfil actual.",
     libraryBrowseCount: "{count, plural, one {# elemento} other {# elementos}}",
@@ -306,6 +330,12 @@ export const profileSearchLibraryStrings = {
     seeAllLoadFailed: "No se pudieron cargar estos elementos.",
   },
   pt: {
+    gridProgressLabel: "Progresso",
+    gridProgressNotStarted: "Não iniciado",
+    gridSortAuthor: "Autor",
+    gridSortNarrator: "Narrador",
+    gridSortSeriesOrder: "Ordem da série",
+    gridSortRecentlyAdded: "Adicionado recentemente",
     notAvailableTitle: "Indisponível",
     notAvailableLead: "Isto não está disponível para o perfil atual.",
     libraryBrowseCount: "{count, plural, one {# item} other {# itens}}",
