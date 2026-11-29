@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/beamfall/core/internal/graph"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -214,5 +216,108 @@ func TestFeedPreviewRefusesPrivateAddress(t *testing.T) {
 	subs, _ := beamfall.store.Subscriptions(t.Context(), "library-local")
 	if len(subs) != 0 {
 		t.Fatalf("subscriptions = %+v", subs)
+	}
+}
+
+// TestFeedPreviewAdmissionReuseAndRetire covers CORE-3672 admission limits:
+// distinct selections past the per-profile cap are refused without creating
+// rows or slots, the same entry reuses one row, and expiry retires the slot
+// and trashes the unused row.
+func TestFeedPreviewAdmissionReuseAndRetire(t *testing.T) {
+	prevScrape := newScrapeEngine
+	newScrapeEngine = func(opts ...scrape.Option) *scrape.Engine {
+		return scrape.New(append([]scrape.Option{scrape.WithInsecureLoopback()}, opts...)...)
+	}
+	t.Cleanup(func() { newScrapeEngine = prevScrape })
+
+	const total = previewOwnerCap + 2
+	var origin *httptest.Server
+	origin = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/feed.xml" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rss+xml")
+		var items strings.Builder
+		for i := 0; i < total; i++ {
+			fmt.Fprintf(&items, `<item><title>Ep %d</title><guid>guid-%d</guid><enclosure url="%s/files/%d.mp3" type="audio/mpeg" length="10"/></item>`, i, i, origin.URL, i)
+		}
+		_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><rss version="2.0"><channel><title>Many</title>%s</channel></rss>`, items.String())
+	}))
+	t.Cleanup(origin.Close)
+
+	cfg := testConfig(t)
+	cfg.SeedDevelopmentData = true
+	beamfall, err := New(t.Context(), cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("app.New: %v", err)
+	}
+	t.Cleanup(func() { _ = beamfall.Close() })
+
+	feedURL := origin.URL + "/feed.xml"
+	pick := func(i int) (store.MediaID, error) {
+		listing, err := beamfall.feedPreviews.PreviewFeed(t.Context(), "profile-default", "library-local", feedURL, store.PreviewEntryID(fmt.Sprintf("guid-%d", i)), 50)
+		return listing.MediaID, err
+	}
+	rowExists := func(id store.MediaID) bool {
+		_, err := beamfall.store.Media(t.Context(), id, store.LibraryFilter{AllLibraries: true, Revealed: true})
+		return err == nil
+	}
+
+	var ids []store.MediaID
+	for i := 0; i < previewOwnerCap; i++ {
+		id, err := pick(i)
+		if err != nil {
+			t.Fatalf("pick %d: %v", i, err)
+		}
+		ids = append(ids, id)
+	}
+	again, err := pick(0)
+	if err != nil || again != ids[0] {
+		t.Fatalf("same entry again = %q, %v; want reuse of %q", again, err, ids[0])
+	}
+	refusedID := store.ProvisionalMediaID("library-local", store.PreviewStreamKey(feedURL, fmt.Sprintf("guid-%d", previewOwnerCap)))
+	if _, err := pick(previewOwnerCap); !errors.Is(err, graph.ErrPreviewLimit) {
+		t.Fatalf("pick past the cap = %v; want ErrPreviewLimit", err)
+	}
+	if rowExists(refusedID) || beamfall.proxyTee.Registered(refusedID) {
+		t.Fatal("a refused preview created a row or a proxy slot")
+	}
+	if got := len(beamfall.feedPreviews.streams); got != previewOwnerCap {
+		t.Fatalf("live previews = %d, want %d", got, previewOwnerCap)
+	}
+
+	// Expiry: after the TTL the next admission retires slots and trashes rows.
+	later := time.Now().Add(previewStreamTTL + time.Minute)
+	beamfall.feedPreviews.now = func() time.Time { return later }
+	if _, err := pick(previewOwnerCap); err != nil {
+		t.Fatalf("pick after expiry: %v", err)
+	}
+	for _, id := range ids {
+		if beamfall.proxyTee.Registered(id) {
+			t.Fatalf("expired preview %s kept its proxy slot", id)
+		}
+		if rowExists(id) {
+			t.Fatalf("expired preview %s kept its Media row", id)
+		}
+	}
+}
+
+func TestFeedPreviewRateLimit(t *testing.T) {
+	now := time.Now()
+	p := &feedPreviewer{now: func() time.Time { return now }, streams: map[store.MediaID]previewStreamEntry{}, starts: map[string][]time.Time{}}
+	for i := 0; i < previewRateMax; i++ {
+		id := store.MediaID(fmt.Sprintf("m%d", i))
+		if err := p.admit(t.Context(), "o", id); err != nil {
+			t.Fatalf("admit %d: %v", i, err)
+		}
+		delete(p.streams, id)
+	}
+	if err := p.admit(t.Context(), "o", "extra"); !errors.Is(err, graph.ErrPreviewLimit) {
+		t.Fatalf("admit past the rate = %v; want ErrPreviewLimit", err)
+	}
+	now = now.Add(previewRateWindow + time.Second)
+	if err := p.admit(t.Context(), "o", "extra"); err != nil {
+		t.Fatalf("admit after the window: %v", err)
 	}
 }

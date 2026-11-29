@@ -49,6 +49,25 @@ func (s *Store) TrashExpiredPreviewMedia(ctx context.Context, cutoff, now time.T
 	return int(n), err
 }
 
+// TrashPreviewMedia moves one unused preview Media to the recoverable trash.
+// A row that is not a preview (or is already trashed) is left alone.
+func (s *Store) TrashPreviewMedia(ctx context.Context, id MediaID, now time.Time) error {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	_, err := s.catalogW.ExecContext(ctx, `
+		UPDATE media SET trashed_at_ms = ?
+		WHERE id = ? AND trashed_at_ms IS NULL AND extra = 1
+		  AND id IN (SELECT media_id FROM media_external_id WHERE scheme = ? AND value LIKE 'preview:%')
+	`, timeToMillis(now.UTC()), id, ProvisionalExternalIDScheme)
+	return err
+}
+
 func previewFeedHash(feedURL string) string {
 	sum := sha256.Sum256([]byte("feed\x00" + feedURL))
 	return hex.EncodeToString(sum[:])[:16]

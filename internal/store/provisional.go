@@ -212,6 +212,16 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 				return "", "", ErrProvisionalRegistrationConflict
 			}
 		}
+		if isPreviewKey(p.GUID) {
+			// A preview played again is live again: it leaves the trash and its
+			// expiry clock restarts.
+			if _, err := tx.ExecContext(ctx, `UPDATE media SET trashed_at_ms = NULL WHERE id = ? AND extra = 1`, mediaID); err != nil {
+				return "", "", err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE media_file SET last_seen_at_ms = ? WHERE media_id = ? AND provisional = 1`, timeToMillis(time.Now().UTC()), mediaID); err != nil {
+				return "", "", err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return "", "", err
 		}

@@ -22,29 +22,35 @@ import (
 
 const (
 	previewStreamTTL  = 4 * time.Hour
-	previewStreamCap  = 256
+	previewStreamCap  = 64
+	previewOwnerCap   = 8
+	previewRateMax    = 12
+	previewRateWindow = time.Minute
 	previewTitleFloor = "Untitled"
 )
 
 type feedPreviewer struct {
 	poller *ingest.Poller
+	store  *store.Store
 	tee    *proxytee.Service
 	now    func() time.Time
 
 	mu      sync.Mutex
 	streams map[store.MediaID]previewStreamEntry
+	starts  map[string][]time.Time
 }
 
 type previewStreamEntry struct {
 	stream  playback.PreviewStream
+	owner   string
 	expires time.Time
 }
 
-func newFeedPreviewer(poller *ingest.Poller, tee *proxytee.Service) *feedPreviewer {
-	return &feedPreviewer{poller: poller, tee: tee, now: time.Now, streams: map[store.MediaID]previewStreamEntry{}}
+func newFeedPreviewer(poller *ingest.Poller, st *store.Store, tee *proxytee.Service) *feedPreviewer {
+	return &feedPreviewer{poller: poller, store: st, tee: tee, now: time.Now, streams: map[store.MediaID]previewStreamEntry{}, starts: map[string][]time.Time{}}
 }
 
-func (p *feedPreviewer) PreviewFeed(ctx context.Context, library store.LibraryID, feedURL, entryID string, limit int) (graph.FeedPreviewListing, error) {
+func (p *feedPreviewer) PreviewFeed(ctx context.Context, owner string, library store.LibraryID, feedURL, entryID string, limit int) (graph.FeedPreviewListing, error) {
 	title, entries, err := p.poller.PreviewFeed(ctx, feedURL, 0)
 	if err != nil {
 		return graph.FeedPreviewListing{}, err
@@ -78,6 +84,10 @@ func (p *feedPreviewer) PreviewFeed(ctx context.Context, library store.LibraryID
 	}
 	container, codec := playback.EnclosureFormat(selected.EnclosureType)
 	key := store.PreviewStreamKey(feedURL, selected.GUID)
+	stableID := store.ProvisionalMediaID(library, key)
+	if err := p.admit(ctx, owner, stableID); err != nil {
+		return graph.FeedPreviewListing{}, err
+	}
 	mediaID, err := p.tee.EnsureRegistered(ctx, proxytee.Registration{
 		LibraryID: library,
 		GUID:      key,
@@ -89,9 +99,10 @@ func (p *feedPreviewer) PreviewFeed(ctx context.Context, library store.LibraryID
 		FeedURL:   feedURL,
 	})
 	if err != nil {
+		p.forget(stableID)
 		return graph.FeedPreviewListing{}, err
 	}
-	p.remember(mediaID, playback.PreviewStream{
+	p.remember(mediaID, owner, playback.PreviewStream{
 		FeedStream: playback.FeedStream{
 			LibraryID: library,
 			Key:       key,
@@ -104,26 +115,80 @@ func (p *feedPreviewer) PreviewFeed(ctx context.Context, library store.LibraryID
 	return listing, nil
 }
 
-func (p *feedPreviewer) remember(mediaID store.MediaID, stream playback.PreviewStream) {
+// admit reserves a preview slot before anything is registered. An entry that is
+// already live is reused. A new one is refused when the owner or the server
+// holds too many unplayed previews, or the owner starts them too fast. Expired
+// previews are retired first, so their slots free up.
+func (p *feedPreviewer) admit(ctx context.Context, owner string, id store.MediaID) error {
 	now := p.now()
 	p.mu.Lock()
+	expired := p.reapLocked(now)
+	if entry, ok := p.streams[id]; ok {
+		entry.expires = now.Add(previewStreamTTL)
+		p.streams[id] = entry
+		p.mu.Unlock()
+		p.retire(ctx, expired)
+		return nil
+	}
+	owned := 0
+	for _, entry := range p.streams {
+		if entry.owner == owner {
+			owned++
+		}
+	}
+	recent := p.starts[owner][:0]
+	for _, at := range p.starts[owner] {
+		if now.Sub(at) < previewRateWindow {
+			recent = append(recent, at)
+		}
+	}
+	var err error
+	switch {
+	case owned >= previewOwnerCap, len(p.streams) >= previewStreamCap, len(recent) >= previewRateMax:
+		err = graph.ErrPreviewLimit
+	default:
+		p.starts[owner] = append(recent, now)
+		p.streams[id] = previewStreamEntry{owner: owner, expires: now.Add(previewStreamTTL)}
+	}
+	p.mu.Unlock()
+	p.retire(ctx, expired)
+	return err
+}
+
+// forget releases a reservation whose registration failed.
+func (p *feedPreviewer) forget(id store.MediaID) {
+	p.mu.Lock()
 	defer p.mu.Unlock()
+	if entry, ok := p.streams[id]; ok && entry.stream.Key == "" {
+		delete(p.streams, id)
+	}
+}
+
+func (p *feedPreviewer) remember(mediaID store.MediaID, owner string, stream playback.PreviewStream) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.streams[mediaID] = previewStreamEntry{stream: stream, owner: owner, expires: p.now().Add(previewStreamTTL)}
+}
+
+// reapLocked removes expired previews from the table and returns their ids.
+func (p *feedPreviewer) reapLocked(now time.Time) []store.MediaID {
+	var expired []store.MediaID
 	for id, entry := range p.streams {
 		if !entry.expires.After(now) {
 			delete(p.streams, id)
+			expired = append(expired, id)
 		}
 	}
-	for len(p.streams) >= previewStreamCap {
-		var oldest store.MediaID
-		var oldestAt time.Time
-		for id, entry := range p.streams {
-			if oldest == "" || entry.expires.Before(oldestAt) {
-				oldest, oldestAt = id, entry.expires
-			}
-		}
-		delete(p.streams, oldest)
+	return expired
+}
+
+// retire closes the proxy slot of each unused preview and trashes its Media
+// row, so neither outlives the preview's lookup entry.
+func (p *feedPreviewer) retire(ctx context.Context, ids []store.MediaID) {
+	for _, id := range ids {
+		p.tee.Retire(id)
+		_ = p.store.TrashPreviewMedia(context.WithoutCancel(ctx), id, p.now())
 	}
-	p.streams[mediaID] = previewStreamEntry{stream: stream, expires: now.Add(previewStreamTTL)}
 }
 
 // PreviewStreamForMedia resolves a previewed Media's origin for playback.
@@ -131,8 +196,7 @@ func (p *feedPreviewer) PreviewStreamForMedia(_ context.Context, mediaID store.M
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	entry, ok := p.streams[mediaID]
-	if !ok || !entry.expires.After(p.now()) {
-		delete(p.streams, mediaID)
+	if !ok || entry.stream.Key == "" || !entry.expires.After(p.now()) {
 		return playback.PreviewStream{}, false
 	}
 	return entry.stream, true

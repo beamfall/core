@@ -13,7 +13,7 @@ type fakeFeedPreviewer struct {
 	err     error
 }
 
-func (f *fakeFeedPreviewer) PreviewFeed(_ context.Context, _ store.LibraryID, feedURL, entryID string, _ int) (FeedPreviewListing, error) {
+func (f *fakeFeedPreviewer) PreviewFeed(_ context.Context, _ string, _ store.LibraryID, feedURL, entryID string, _ int) (FeedPreviewListing, error) {
 	f.calls++
 	f.lastURL = feedURL
 	if f.err != nil {

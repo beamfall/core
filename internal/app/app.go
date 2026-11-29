@@ -97,6 +97,7 @@ type App struct {
 	watcherDisabled bool
 	schedule        *schedulepkg.Service
 	proxyTee        *proxytee.Service
+	feedPreviews    *feedPreviewer
 	// webhook is the Webhook Emitter Integration Plugin and its console
 	// management surface. Endpoints are opt-in (ADR-0003): with none enabled
 	// the emitter idles. Run drives it as a long-lived goroutine.
@@ -1665,7 +1666,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
-	previewer := newFeedPreviewer(subscriptionPoller, proxyTee)
+	previewer := newFeedPreviewer(subscriptionPoller, st, proxyTee)
 	graphHandler.SetFeedPreviewer(previewer)
 	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
@@ -1688,6 +1689,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		watcherDisabled:        watcherDisabled,
 		schedule:               scheduleService,
 		proxyTee:               proxyTee,
+		feedPreviews:           previewer,
 		webhook:                webhookManager,
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,

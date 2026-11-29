@@ -22,6 +22,10 @@ const previewEntryLimit = 25
 // longer lists.
 var ErrPreviewEntryNotFound = errors.New("feed entry not found")
 
+// ErrPreviewLimit reports that the caller, or the server, has too many
+// unplayed previews open or is previewing too fast.
+var ErrPreviewLimit = errors.New("feed preview throttled")
+
 // FeedPreviewEntry is one entry a feed preview lists.
 type FeedPreviewEntry struct {
 	EntryID         string
@@ -42,7 +46,7 @@ type FeedPreviewListing struct {
 // lists its recent entries and, when entryID is set, registers that entry's
 // origin stream. It stores no Subscription.
 type FeedPreviewer interface {
-	PreviewFeed(ctx context.Context, library store.LibraryID, feedURL, entryID string, limit int) (FeedPreviewListing, error)
+	PreviewFeed(ctx context.Context, owner string, library store.LibraryID, feedURL, entryID string, limit int) (FeedPreviewListing, error)
 }
 
 // SetFeedPreviewer wires the previewer previewFeed uses.
@@ -85,9 +89,12 @@ func (h *Handler) previewFeed(ctx context.Context, scope auth.Scope, req request
 	if h.feedPreviewer == nil {
 		return FeedPreviewInfo{}, clientError("feed preview unavailable")
 	}
-	listing, err := h.feedPreviewer.PreviewFeed(ctx, library, feedURL, trimmedVariable(req, "entryID"), previewEntryLimit)
+	listing, err := h.feedPreviewer.PreviewFeed(ctx, previewOwner(scope), library, feedURL, trimmedVariable(req, "entryID"), previewEntryLimit)
 	if errors.Is(err, ErrPreviewEntryNotFound) {
 		return FeedPreviewInfo{}, clientError("feed entry not found")
+	}
+	if errors.Is(err, ErrPreviewLimit) {
+		return FeedPreviewInfo{}, clientError("feed preview throttled")
 	}
 	if err != nil {
 		return FeedPreviewInfo{}, clientError("feed could not be read: " + string(h.classifyFeedError(err)))
@@ -102,4 +109,12 @@ func (h *Handler) previewFeed(ctx context.Context, scope auth.Scope, req request
 		})
 	}
 	return info, nil
+}
+
+// previewOwner names who a preview counts against.
+func previewOwner(scope auth.Scope) string {
+	if scope.ProfileID != "" {
+		return string(scope.ProfileID)
+	}
+	return "session"
 }
