@@ -1555,8 +1555,7 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
       }),
       { title: "Alpha" },
     );
-    await waitFor(() => expect(vi.mocked(fetchMedia)).toHaveBeenCalled());
-    await act(async () => {});
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
     fireEvent.ended(stageVideo());
     await act(async () => {});
     expect(lastPlayedID()).not.toBe("media-t2");
@@ -1920,10 +1919,9 @@ describe("PlayerPage server Play Queue", () => {
       query.startsWith("query MusicQueueMedia") ? readMedia.promise : readQueue(),
     );
     renderQueue(a.id, b.id, "?t=0");
-    await screen.findByRole("heading", { name: catalogInfo.title });
+    await screen.findByRole("heading", { name: catalogInfo.title, level: 1 });
     act(() => controls()?.onPlayMusicQueue?.());
     await waitFor(() => expect(location.search).toBe("?playQueue=profile-a"));
-    expect(screen.queryByRole("heading", { name: catalogInfo.title })).toBeNull();
     // The scoped read starts only after the queue read returns, which can land
     // after the route change (CORE-2890).
     await waitFor(() =>
@@ -1931,6 +1929,7 @@ describe("PlayerPage server Play Queue", () => {
         true,
       ),
     );
+    await screen.findByRole("heading", { name: STRINGS.en.brand, level: 1 });
     expect(screen.queryByRole("heading", { name: catalogInfo.title })).toBeNull();
     await act(async () =>
       readMedia.resolve({
@@ -1938,7 +1937,7 @@ describe("PlayerPage server Play Queue", () => {
         currentSession: serverSession,
       }),
     );
-    expect(screen.getByRole("heading", { name: "Scoped title" })).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Scoped title", level: 1 });
   });
 
   it("waits for a successful queue read before starting the requested route", async () => {
@@ -2992,26 +2991,27 @@ describe("PlayerPage karaoke key and tempo controls", () => {
   });
 
   it("hides the controls when the server does not advertise the capability", async () => {
-    vi.mocked(fetchPlaybackAdjustmentRanges).mockResolvedValue(null);
+    const readRanges = deferred<Awaited<ReturnType<typeof fetchPlaybackAdjustmentRanges>>>();
+    vi.mocked(fetchPlaybackAdjustmentRanges).mockClear().mockReturnValue(readRanges.promise);
     renderPlayer(playerState({ phase: "playing", info: karaokeInfo }));
     await waitFor(() => expect(fetchPlaybackAdjustmentRanges).toHaveBeenCalled());
-    await act(async () => {});
+    await act(async () => readRanges.resolve(null));
     expect(screen.queryByRole("group", { name: "Key and tempo" })).not.toBeInTheDocument();
   });
 
   it("hides the controls for a Media that is not a karaoke song", async () => {
-    renderPlayer(
-      playerState({
-        phase: "playing",
-        info: {
-          mediaClass: "video",
-          reason: "direct-play",
-          streams: [],
-        } as unknown as PlaybackInfo,
-      }),
-    );
-    await waitFor(() => expect(fetchPlaybackAdjustmentRanges).toHaveBeenCalled());
-    await act(async () => {});
+    await act(async () => {
+      renderPlayer(
+        playerState({
+          phase: "playing",
+          info: {
+            mediaClass: "video",
+            reason: "direct-play",
+            streams: [],
+          } as unknown as PlaybackInfo,
+        }),
+      );
+    });
     expect(screen.queryByRole("group", { name: "Key and tempo" })).not.toBeInTheDocument();
   });
 
@@ -4408,7 +4408,8 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
   });
 
   it("wires autoskip.ad into useAutoSkip to skip ad markers (ADR-0193)", async () => {
-    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "autoskip.ad", value: "on" }]);
+    const readPrefs = deferred<Awaited<ReturnType<typeof fetchClientPrefs>>>();
+    vi.mocked(fetchClientPrefs).mockReturnValue(readPrefs.promise);
     renderPlayer(
       playerState({
         phase: "playing",
@@ -4416,8 +4417,8 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
       }),
     );
 
+    await act(async () => readPrefs.resolve([{ key: "autoskip.ad", value: "on" }]));
     const video = stageVideo();
-    await waitFor(() => expect(fetchClientPrefs).toHaveBeenCalled());
     act(() => {
       video.currentTime = 15;
       fireEvent.timeUpdate(video);
@@ -4459,11 +4460,12 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
 
   it("shows no history title for an item the read finds unavailable", async () => {
     viewer.revealed = false;
-    vi.mocked(fetchMedia).mockRejectedValue(new ApiError("unknown media", 200));
+    const readMedia = deferred<Awaited<ReturnType<typeof fetchMedia>>>();
+    vi.mocked(fetchMedia).mockReturnValue(readMedia.promise);
     renderPlayer(playerState({ phase: "playing" }), { title: "Restricted Title" });
 
     await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
-    await waitFor(() => expect(screen.queryByText("Restricted Title")).toBeNull());
+    await act(async () => readMedia.reject(new ApiError("unknown media", 200)));
     expect(document.body.textContent).not.toContain("Restricted Title");
     expect(document.title).not.toContain("Restricted Title");
   });
@@ -4511,10 +4513,8 @@ describe("PlayerPage standalone playsAlone audio vs music Play Queue", () => {
       }),
     );
 
-    await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onPlayMusicQueue).toBeUndefined(),
-    );
+    await screen.findByRole("heading", { name: "Audiobook One", level: 1 });
+    expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onPlayMusicQueue).toBeUndefined();
   });
 
   it("keeps onPlayMusicQueue enabled for non-playsAlone audio items", async () => {
@@ -4531,12 +4531,8 @@ describe("PlayerPage standalone playsAlone audio vs music Play Queue", () => {
       }),
     );
 
-    await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onPlayMusicQueue).toBeTypeOf(
-        "function",
-      ),
-    );
+    await screen.findByRole("heading", { name: "Track One", level: 1 });
+    expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onPlayMusicQueue).toBeTypeOf("function");
   });
 });
 
@@ -4829,12 +4825,12 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
   it("serializes delayed Add to queue across Next and rereads cleanly after partial import failure", async () => {
     const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
     const server = createServerQueueHarness();
-    let releaseConvert = () => {};
-    let holdConvert = false;
+    const conversion = deferred<void>();
+    let holdConvert = true;
     let partialBatchCount = 0;
     let failSecondChunk = false;
 
-    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
       const vars = (variables ?? {}) as Record<string, unknown>;
       if (query.startsWith("query MusicQueueMedia")) {
         return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
@@ -4846,11 +4842,7 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
         );
       }
       if (query.startsWith("mutation QueueAddManyEnd")) {
-        if (holdConvert) {
-          await new Promise<void>((resolve) => {
-            releaseConvert = resolve;
-          });
-        }
+        if (holdConvert) await conversion.promise;
         partialBatchCount++;
         if (failSecondChunk && partialBatchCount === 2) {
           throw new Error("chunk 2 lost");
@@ -4864,7 +4856,6 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
     });
 
     // 1. Delayed Add to queue (conversion) while user clicks Next: Next waits for conversion & reread.
-    holdConvert = true;
     renderAudioAt(
       "/watch/s-1",
       {
@@ -4890,7 +4881,11 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
       });
     });
 
-    await waitFor(() => expect(holdConvert).toBe(true));
+    await waitFor(() =>
+      expect(
+        graphql.mock.calls.some(([query]) => query.startsWith("mutation QueueAddManyEnd")),
+      ).toBe(true),
+    );
     // Trigger Next while conversion is still waiting on server response.
     act(() => {
       vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue?.();
@@ -4901,7 +4896,7 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
 
     await act(async () => {
       holdConvert = false;
-      releaseConvert();
+      conversion.resolve();
       await editPromise;
     });
 
@@ -5222,7 +5217,7 @@ describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
         "viewer-1",
       );
     });
-    await Promise.resolve();
+    await waitFor(() => expect(addManyCount).toBe(1));
 
     // User clicks Next (captures pre-conversion runCatalogAdvance).
     act(() => {
