@@ -2,15 +2,26 @@
 
 ### Requirement: Issue a single-use pack download grant
 
-The `issueOfflinePackDownloadGrant(id: String!)` mutation SHALL require an authenticated enrolled
-device Session, a ready pack bound to its Profile and attested Device, and live access to the pack.
+The `issueOfflinePackDownloadGrant(id: String!, mediaID: String!, partOrdinal: Int!)` mutation
+SHALL require an authenticated enrolled device Session, a ready pack bound to its Profile and
+attested Device, live access to the pack, and a matching frozen Media Part. Part 0 is the first Part.
 It SHALL return an opaque `grant` and an `expiresAt` timestamp at most three minutes in the future.
 The server SHALL persist a hash of the grant secret and audit issuance without logging the secret.
 
 #### Scenario: Hand a request to the OS
 
 - **WHEN** a member issues a download grant for their pack from its enrolled device
-- **THEN** the member receives a credential scoped to that pack and the issuing Profile and Device
+- **THEN** the member receives a credential scoped to that frozen Media Part and the issuing Session, Profile and Device
+
+### Requirement: Bound grant issuance
+
+The server SHALL rate-limit issuance before evaluating pack visibility and atomically limit each
+Session's outstanding grants. Both limits SHALL return `THROTTLED`.
+
+#### Scenario: Issuance is refused
+
+- **WHEN** issuance is refused for a missing or hidden target, a policy denial, or a storage failure
+- **THEN** the server returns `NOT_FOUND`, `FORBIDDEN`, or `INTERNAL`, respectively
 
 ### Requirement: Redeem one ciphertext request
 
@@ -27,5 +38,16 @@ off-origin. Each further request, including another Part or a range retry, SHALL
 
 #### Scenario: Invalid grant
 
-- **WHEN** a credential is reused, expires, targets a different pack, or its Device or Profile is revoked
+- **WHEN** a credential is reused, expires, targets a different pack, Media or Part, or its Device or Profile is revoked
 - **THEN** the server refuses the request without sending pack bytes
+
+#### Scenario: Seal or relock before redemption
+
+- **WHEN** a member Library is sealed, the Session switches Profile, or Reveal ends for a pack that requires it
+- **THEN** the server durably invalidates the affected outstanding grants, and unsealing or revealing again cannot revive them
+
+#### Scenario: Session authorization refused
+
+- **WHEN** the Session's managed Profile is outside its access schedule
+- **THEN** redemption returns 403 with `X-Beamfall-Denial-Reason: ACCESS_SCHEDULE_ENDED`
+- **AND** a session lookup storage failure returns a retryable server error
