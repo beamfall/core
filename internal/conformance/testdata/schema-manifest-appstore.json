@@ -205,6 +205,11 @@
     "tier": "admin"
   },
   {
+    "field": "categoryfeeds",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "channels",
     "effect": "read",
     "tier": "session"
@@ -490,6 +495,11 @@
     "tier": "session"
   },
   {
+    "field": "feedcategories",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fixmatch",
     "effect": "write",
     "tier": "session"
@@ -532,6 +542,11 @@
   {
     "field": "followfeed",
     "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "followsuggestions",
+    "effect": "read",
     "tier": "session"
   },
   {

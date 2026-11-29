@@ -550,6 +550,18 @@
       ]
     },
     {
+      "field": "categoryfeeds",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "artworkURL",
+        "description",
+        "feedURL",
+        "source",
+        "title"
+      ]
+    },
+    {
       "field": "channels",
       "effect": "read",
       "tier": "session",
@@ -1320,6 +1332,15 @@
       ]
     },
     {
+      "field": "feedcategories",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "id",
+        "label"
+      ]
+    },
+    {
       "field": "fixmatch",
       "effect": "write",
       "tier": "session",
@@ -1468,6 +1489,16 @@
         "retiredAt",
         "root",
         "title"
+      ]
+    },
+    {
+      "field": "followsuggestions",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "anchorTitle",
+        "items",
+        "via"
       ]
     },
     {
