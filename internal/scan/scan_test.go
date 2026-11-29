@@ -1881,6 +1881,11 @@ func TestScannedMediaCanDirectPlayAndServeRange(t *testing.T) {
 	body := []byte("0123456789abcdef")
 	writeScanFile(t, root, "clip.mp4", body)
 	st := storetest.Open(t)
+	// The direct byte route serves only files under a configured Library root
+	// (CORE-3652), so the scanned root is one of the Library's roots.
+	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
 	result, err := Scan(context.Background(), st, nil, nil, nil, nil, nil, Request{
 		LibraryID: "library-local",
 		Root:      root,
