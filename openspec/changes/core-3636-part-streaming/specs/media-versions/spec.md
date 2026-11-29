@@ -18,6 +18,32 @@ a live file of the granted Version.
 - **WHEN** the selector was minted for another Media
 - **THEN** the route answers 404 and serves no bytes
 
+### Requirement: The Part route serves only bound, contained files
+
+The Part route SHALL refuse a Part when the grant does not bind the negotiated Version's primary
+file, or when the Part's path does not resolve inside a Library root without leaving it.
+
+#### Scenario: Grant without a bound file
+
+- **WHEN** the token's grant names the Media but binds no primary file
+- **THEN** the route serves the primary stream but answers 404 for every Part
+
+#### Scenario: Book directory swapped for a link
+
+- **WHEN** the directory holding a Part is replaced by a link to a directory outside the Library
+- **THEN** the route refuses the Part and serves no bytes from the link's target
+
+### Requirement: Part selectors are issued only when every Part direct-plays
+
+playbackInfo SHALL list `parts[]` on a direct-play decision only when every Part of the negotiated
+Version direct-plays for the client, each judged on its own file, streams and runtime. Otherwise
+it SHALL omit `parts[]`, so the Version plays as one file.
+
+#### Scenario: Later Part in a container the client cannot play
+
+- **WHEN** Part 3 is FLAC and the client declares only MP3
+- **THEN** the decision stays direct-play and carries no `parts[]`
+
 ### Requirement: playbackInfo times each Part on one timeline
 
 For a Version with more than one Part, each `parts[]` entry SHALL carry `durationSeconds`, the
@@ -34,3 +60,9 @@ neither field, and every later Part SHALL omit `startSeconds`.
 
 - **WHEN** Part 2's runtime cannot be probed
 - **THEN** Part 2 carries neither field and Part 3 carries `durationSeconds` but no `startSeconds`
+
+#### Scenario: Grant outlives the whole book
+
+- **WHEN** the Parts run 4512.875 seconds in total
+- **THEN** the timeline `durationSeconds` is 4513 and the last Part still plays two hours after
+  playbackInfo

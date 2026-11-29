@@ -15,11 +15,21 @@ carried a runtime, so every client could play only Part 1.
   and compat checks, same Sealed and Library visibility checks) and then serves the Part the
   selector names, with Range support. The selector must verify for the grant's Profile, be
   unexpired, and name the grant's Media and the Version the grant is bound to; otherwise the route
-  answers 404. A Circle lease cannot fetch Parts, since it carries no Profile.
+  answers 404. A Circle lease cannot fetch Parts, since it carries no Profile. A multi-Part grant
+  binds the negotiated Version's primary file, and the Part route refuses a grant without that
+  binding. A Part is opened from its Library root, so no directory on its path can be swapped for
+  a link out of the Library, and its Content-Type comes from its own file.
+- playbackInfo issues Part selectors only when every Part direct-plays for the client (codec,
+  container, quirks and bitrate cap, each Part judged on its own file and runtime). Otherwise the
+  Version plays as one file with no `parts[]`, as before.
 - playbackInfo `parts[]` entries gain optional `durationSeconds` (sub-second, rounded to the
   millisecond) and `startSeconds` (the sum of the earlier Parts' durations). Runtimes come from an
-  on-demand probe of each Part, cached in memory per file. A Part whose runtime is unknown carries
-  neither field and every later Part carries no `startSeconds`. Encrypted Libraries are not probed.
+  on-demand probe of each Part, cached in memory per live file generation. Probes share one
+  service-wide limit of four, and concurrent requests for the same file share one probe. A Part
+  whose runtime is unknown carries neither field and every later Part carries no `startSeconds`.
+  Encrypted Libraries are not probed.
+- The timeline `durationSeconds`, and with it the stream token and selector lifetime, covers the
+  summed known Part runtimes.
 - One selector service instance mints selectors in playbackInfo and resolves them on the byte
   route. Access logs redact the selector segment like the token.
 

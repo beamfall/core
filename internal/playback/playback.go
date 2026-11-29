@@ -1205,7 +1205,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	}
 	if playerGrant != nil && dec.verdict != "unavailable" {
 		now := s.now().UTC()
-		tokenLifetime := max(time.Hour, 2*time.Duration(dec.media.DurationSeconds)*time.Second)
+		tokenLifetime := max(time.Hour, 2*time.Duration(max(dec.media.DurationSeconds, dec.timeline.DurationSeconds))*time.Second)
 		grantToSave := *playerGrant
 		grantToSave.LastPositionSeconds = dec.timeline.PositionSeconds
 		grantToSave.LastDurationSeconds = dec.timeline.DurationSeconds
@@ -1389,7 +1389,9 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate)
 	}
 	parts = s.stampPartTimeline(ctx, media, parts)
-	timeline.DurationSeconds = media.DurationSeconds
+	// A multi-Part Version's timeline, and so the credentials below, run the
+	// length of all its known Parts (CORE-3636), not the primary's runtime.
+	timeline.DurationSeconds = max(media.DurationSeconds, partsRuntimeSeconds(parts))
 	barred := unknownHeightBarred(media, profile, alternate || versioned || len(versions) > 0)
 	// Resolution badges (CORE-2485) describe the negotiated file as judged
 	// above, so an alternate Version's unknown frame size stays unlabelled.
@@ -1444,7 +1446,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// range requests against the same URL for the whole runtime (plus pauses and
 	// seeks). Revocation and relock are enforced live on every byte request via
 	// the session scope, so a long expiry only bounds URL replay, not access.
-	tokenLifetime := max(time.Hour, 2*time.Duration(media.DurationSeconds)*time.Second)
+	tokenLifetime := max(time.Hour, 2*time.Duration(timeline.DurationSeconds)*time.Second)
 	expiresAt := s.now().Add(tokenLifetime).UTC()
 	// Stamp each Part's opaque selector now that the grant expiry is known, so the
 	// selector and Stream Token share one expiry boundary (ADR-0098 area 2).
@@ -1467,7 +1469,10 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// exactly the bytes negotiated here. Unbound, a primary-file token would
 	// follow PrimaryMediaFile to another Version once its file went missing.
 	// A single-Version Media leaves it empty and keeps the primary-file path.
-	if len(versions) > 0 {
+	// A multi-Part Version binds its primary file the same way (CORE-3636): the
+	// Part route requires the binding, so a Part selector resolves within the
+	// Version negotiated here and never follows a primary-Version change.
+	if len(versions) > 0 || len(parts) > 1 {
 		grant.FileFingerprint = file.ContentFingerprint
 	}
 	if burnSubtitleIndex := selectedBurnSubtitleIndex(streams, profile, selectedSubtitleIndex, ov); burnSubtitleIndex >= 0 {
@@ -1648,6 +1653,15 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	p7BaseLayer := !barred && !directPlay && !audio.overridesDefault() &&
 		dolbyVisionP7BaseLayer(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	if directPlay || p7BaseLayer {
+		// Every Part must direct-play for its selector to be worth issuing;
+		// otherwise the Version plays as one file, the non-Part shape.
+		if len(parts) > 1 {
+			if ok, err := s.partsDirectPlayable(ctx, media, file, parts, profile, ov); err != nil {
+				return decision{}, err
+			} else if !ok {
+				parts, timeline.DurationSeconds = nil, media.DurationSeconds
+			}
+		}
 		grant.Target = streamtoken.TargetMediaDirect
 		token, err := s.issueDecisionGrant(ctx, grant)
 		if err != nil {

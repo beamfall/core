@@ -1719,6 +1719,22 @@ func (h *Handler) selectedPart(ctx context.Context, selector string, scope auth.
 	return store.MediaFile{}, errGrantFileGone
 }
 
+// libraryRootedPath names a cataloged file by the Library root that contains it
+// and its path below that root, so openRooted confines every directory on the
+// way down, not only the final component. A file outside every root fails
+// closed.
+func (h *Handler) libraryRootedPath(ctx context.Context, libraryID store.LibraryID, path string) (rootedPath, error) {
+	roots, err := h.store.LibraryRoots(ctx, libraryID)
+	if err != nil {
+		return rootedPath{}, err
+	}
+	root, rel, ok := containingRoot(roots, path)
+	if !ok {
+		return rootedPath{}, errRootScope
+	}
+	return newRootedPath(root, rel)
+}
+
 // regularFileExists reports whether path names a regular file, resolved through a
 // descriptor on its own directory rather than by re-walking the name. A cache
 // probe that followed a symlink would report a hit for content the server never
@@ -1750,6 +1766,13 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	fileFingerprint := ""
 	if err == nil {
 		fileFingerprint = grant.FileFingerprint
+		// A Part is served only under a grant bound to the negotiated
+		// Version's primary file, so its selector never resolves against a
+		// Version the primary has since moved to.
+		if partRequest && fileFingerprint == "" {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
 	}
 	if err != nil {
 		// A media grant that authenticated but whose Profile is outside its
@@ -1804,7 +1827,13 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
-	if ct := directMediaContentType(media.Container, file.Path); ct != "" {
+	// A Part's type comes from its own file: the Media row's container
+	// describes the primary Part only.
+	container := media.Container
+	if partRequest {
+		container = ""
+	}
+	if ct := directMediaContentType(container, file.Path); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
 	if library.Encrypted {
@@ -1845,7 +1874,17 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// to that directory entry, so the file the catalog authorised and the file
 	// whose bytes leave the process are the same inode — a media name replaced by
 	// a link to an unauthorised file after the catalog lookup is refused.
-	f, info, err := openRooted(rootedFile(file.Path))
+	// A Part is opened from its Library root, so no directory on the catalog
+	// path can be swapped for a link that leads out of the Library.
+	rooted := rootedFile(file.Path)
+	if partRequest {
+		rooted, err = h.libraryRootedPath(r.Context(), media.LibraryID, file.Path)
+		if err != nil {
+			http.Error(w, "media file unavailable", http.StatusNotFound)
+			return
+		}
+	}
+	f, info, err := openRooted(rooted)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errRootScope) {
