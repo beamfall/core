@@ -39,6 +39,7 @@ func localizeLibraryRootError(err error) error {
 // notificationTitleKeys maps each inbox notification kind the server creates
 // to its title. A kind without an entry keeps its stored title.
 var notificationTitleKeys = map[store.NotificationKind]l10n.Key{
+	store.NotificationSubscriptionNew:   l10n.NotificationSubscriptionNewTitle,
 	store.NotificationAccessRequest:     l10n.NotificationAccessRequestTitle,
 	store.NotificationExtensionRequest:  l10n.NotificationExtensionRequestTitle,
 	store.NotificationWatchPartyInvite:  l10n.NotificationWatchPartyInviteTitle,

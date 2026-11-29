@@ -12,6 +12,8 @@ import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { findNodeBySlug, HOME_NODE_ID, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useSession } from "@/lib/session";
 import { HomeEditor } from "../components/HomeEditor";
+import { HomeFocusSwitcher } from "../components/HomeFocusSwitcher";
+import { HomeMediaViewControl } from "../components/HomeMediaViewControl";
 import { SectionSkeleton } from "../components/HydratedSection";
 import { KaraokeLibraryView } from "../components/KaraokeLibraryView";
 import { LayoutView } from "../components/LayoutView";
@@ -113,7 +115,14 @@ export function BrowsePage() {
             (showModePill ? "justify-between" : "justify-end")
           }
         >
-          {showModePill && <ModeLensPill variant="inline" />}
+          <HomeMediaViewControl
+            key={`media:${manifest?.profileID}`}
+            view={layout?.focus?.mediaView ?? "all"}
+          />
+          {layout?.focus && layout.focus.modes.length > 0 && (
+            <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
+          )}
+          {showModePill && !layout?.focus?.activeMode && <ModeLensPill variant="inline" />}
           <Button variant="ghost" size="sm" onClick={() => setEditingHome(true)}>
             <Pencil aria-hidden />
             {t("homeEdit")}

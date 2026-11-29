@@ -90,7 +90,7 @@ func (s *feedDirectorySearcher) TrendingFeeds(ctx context.Context, region, langu
 	out := []graph.FeedTrendingResult{}
 	if key, secret, ok := s.indexCredentials(); ok {
 		out = append(out, state.cached(ctx, "pi:"+language, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
-			results, err := state.fetchIndex(ctx, s, key, secret, language)
+			results, err := state.fetchIndex(ctx, s, key, secret, language, "")
 			return s.validTrendingResults(results), err
 		})...)
 	}
@@ -190,7 +190,9 @@ func budgetRefused(err error) bool {
 	return errors.Is(err, graph.ErrFeedSearchThrottled) && !errors.Is(err, scrape.ErrDocumentThrottled)
 }
 
-func (st *trendingState) fetchIndex(ctx context.Context, docs trendingDocs, key, secret, language string) ([]graph.FeedTrendingResult, error) {
+// fetchIndex reads the keyed index trending list, narrowed to one category
+// name when category is set.
+func (st *trendingState) fetchIndex(ctx context.Context, docs trendingDocs, key, secret, language, category string) ([]graph.FeedTrendingResult, error) {
 	unix := strconv.FormatInt(st.now().UTC().Unix(), 10)
 	sum := sha1.Sum([]byte(key + secret + unix)) //nolint:gosec // signature scheme mandated by the directory API
 	headers := map[string]string{
@@ -198,7 +200,11 @@ func (st *trendingState) fetchIndex(ctx context.Context, docs trendingDocs, key,
 		"X-Auth-Date":   unix,
 		"Authorization": hex.EncodeToString(sum[:]),
 	}
-	data, err := docs.FetchDocument(ctx, fmt.Sprintf("%s?max=%d&lang=%s", st.indexURL, trendingLimit, url.QueryEscape(language)), headers)
+	rawURL := fmt.Sprintf("%s?max=%d&lang=%s", st.indexURL, trendingLimit, url.QueryEscape(language))
+	if category != "" {
+		rawURL += "&cat=" + url.QueryEscape(category)
+	}
+	data, err := docs.FetchDocument(ctx, rawURL, headers)
 	if err != nil {
 		return nil, err
 	}

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Section, SourceItem } from "@/lib/graphql/types";
+import type { Layout, Section, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
@@ -44,7 +44,7 @@ const recent: Section = {
 let manifest = {
   generatedAt: "t0",
   navigation: [{ id: "home", layoutID: "home", view: "layout" }],
-  layouts: [{ id: "home", sections: [recent] }],
+  layouts: [{ id: "home", sections: [recent] }] as Layout[],
 };
 let identity = "revealed";
 const rows = Array.from<unknown, SourceItem>({ length: 120 }, (_, index) => ({
@@ -76,7 +76,7 @@ function renderSeeAll(state: SeeAllContext | HomeLibrarySeeAllState) {
 afterEach(() => {
   cleanup();
   identity = "revealed";
-  manifest = { ...manifest, generatedAt: "t0" };
+  manifest = { ...manifest, generatedAt: "t0", layouts: [{ id: "home", sections: [recent] }] };
   vi.mocked(fetchHomeLibraries).mockReset();
   vi.mocked(fetchSectionItems).mockReset();
   vi.restoreAllMocks();
@@ -297,19 +297,30 @@ describe("See All rendering contract", () => {
     );
   }, 15_000);
 
-  it("reads the first page again when the manifest refreshes", async () => {
+  it("reads all loaded pages again when the Home media view changes", async () => {
     vi.mocked(fetchHomeLibraries).mockResolvedValue([{ id: "lib", title: "Library" }]);
     vi.mocked(fetchSectionItems)
       .mockResolvedValueOnce(rows.slice(0, 60))
       .mockResolvedValueOnce(rows.slice(60, 61))
-      .mockResolvedValueOnce(rows.slice(1, 61));
+      .mockResolvedValueOnce(rows.slice(1, 61))
+      .mockResolvedValueOnce(rows.slice(61, 62));
     const user = userEvent.setup();
     const view = renderSeeAll(scopedHome);
     await screen.findByRole("link", { name: "Item 0" });
     await user.click(screen.getByRole("button", { name: "Load more" }));
     await waitFor(() => expect(fetchSectionItems).toHaveBeenCalledTimes(2));
 
-    manifest = { ...manifest, generatedAt: "t1" };
+    manifest = {
+      ...manifest,
+      generatedAt: "t1",
+      layouts: [
+        {
+          id: "home",
+          sections: [recent],
+          focus: { mediaView: "listen", manual: false, modes: [] },
+        },
+      ],
+    };
     view.rerender(
       <I18nProvider>
         <MemoryRouter initialEntries={[{ pathname: "/seeall/source", state: scopedHome }]}>
@@ -323,6 +334,9 @@ describe("See All rendering contract", () => {
     expect(screen.queryByRole("link", { name: "Item 0" })).toBeNull();
     expect(vi.mocked(fetchSectionItems).mock.calls[2]?.[1]).toMatchObject({
       paging: { limit: 60, offset: 0 },
+    });
+    expect(vi.mocked(fetchSectionItems).mock.calls[3]?.[1]).toMatchObject({
+      paging: { limit: 60, offset: 60 },
     });
   });
 

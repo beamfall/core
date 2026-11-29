@@ -59,6 +59,7 @@ import (
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/qbittorrent"
 	"github.com/beamfall/core/internal/remoteaccess"
+	"github.com/beamfall/core/internal/remoteart"
 	"github.com/beamfall/core/internal/restorestage"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
@@ -97,6 +98,7 @@ type App struct {
 	watcherDisabled bool
 	schedule        *schedulepkg.Service
 	proxyTee        *proxytee.Service
+	feedPreviews    *feedPreviewer
 	// webhook is the Webhook Emitter Integration Plugin and its console
 	// management surface. Endpoints are opt-in (ADR-0003): with none enabled
 	// the emitter idles. Run drives it as a long-lived goroutine.
@@ -845,6 +847,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	tokenService.SetPlaybackGrantResolver(st)
 	playbackInfo := playback.NewService(st, tokenService, readClock)
 	playbackInfo.SetAuth(authService)
+	playbackInfo.SetResumableAudio(func(ctx context.Context, libraryID store.LibraryID) bool {
+		id, err := st.LibraryPluginID(ctx, libraryID)
+		if err != nil {
+			return false
+		}
+		bundle, ok := plugins.Bundle(plugin.ID(id))
+		return ok && (store.ResumePolicy{Class: store.MediaClassAudio, Override: bundle.Engagement.ResumeMedia}).Eligible()
+	})
 	// Console resource graphs: an in-memory ring of host samples, never persisted.
 	hostSampler := hostmetrics.New(hostmetrics.DefaultInterval, hostmetrics.DefaultWindow)
 	var hlsSessions *playback.Sessions
@@ -1180,27 +1190,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		queueHydrationTagBackfills(ctx, st, metadataHydrators, jobWake, logger)
 	}
 	backfillHydration(ctx)
-	// Device push-token registration: the persisting
-	// registrar replaces the old no-op seam. It is gated by the same default-off
-	// flag the seam used (config.PushRegistrationEnabled) and persists the token
-	// against the enrolled-device record so a later credential configure can
-	// dispatch without re-enrollment. The token is an opaque routing handle, not
-	// an invariant-#5 secret. Dispatch (APNs/FCM/Web-Push) is a separate,
-	// operator-credential-gated layer built in internal/push; it stays dormant
-	// until credentials are configured.
+	pushDispatcher := push.NewDispatcher(nil)
+	var webPush *push.ProtectedWebPush
+	var webPushPublicKey string
+	if cfg.PushRegistrationEnabled {
+		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger)
+	}
 	graphPushRegistrar := pushRegistrarAdapter{
 		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		webPush:   webPush,
 	}
-	// Parental extension-request push fan-out: an
-	// approval-pending request is pushed to every adult Profile's enrolled
-	// devices through the push.Dispatcher. The dispatcher is built from whatever
-	// operator backends are configured; APNs/FCM/Web-Push credentials are still
-	// deferred, so it is DORMANT (no backends → Configured()==false) and the
-	// fan-out is a best-effort no-op today — the request, the adults' inbox
-	// notifications, and the managed Profile's SSE outcome all still fire, and a
-	// later credential configure activates real push without touching this wiring.
-	// The payload carries only {type, eventId} (invariant #5).
-	pushDispatcher := push.NewDispatcher(nil)
+	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
+		sendSubscriptionNotifications(ctx, st, pushDispatcher, logger, notifications)
+	})
 	extensionPusher := graph.NewExtensionStorePusher(st, pushDispatcher)
 	accessRequestPusher := graph.NewAccessRequestStorePusher(st, pushDispatcher)
 	// Ambient Group Conductor: the in-memory registry of
@@ -1264,6 +1266,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	graphUpdateChecker := updateCheckAdapter{service: updatecheck.New(updateOpts...)}
 	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine,
 		secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
+	// Directory artwork reaches clients only through the server (CORE-2966):
+	// the graph registers each remote image address and hands out a
+	// server-relative path, fetched through the same egress-guarded engine.
+	remoteArtwork := remoteart.New(scrapeEngine, time.Now)
 	// Remote access (ADR-0012 §1 direct HTTPS + ACME; ADR-0018/0025 self-hosted
 	// relay carrier). Both paths are off by default (LAN-only). The relay token
 	// lives in <DataDir>/secrets/relay-token (0600, invariant 5).
@@ -1356,6 +1362,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		PlaybackCache:                graphPlaybackCache,
 		Governor:                     resourceGovernor,
 		FeedSearcher:                 graphFeedSearcher,
+		RemoteArtwork:                remoteArtwork,
 		PrePlayPolicy:                activePrePlayPolicy(executablePlugins, hooks.PrePlayPolicy, st),
 		AssetSweep:                   func(ctx context.Context) { enqueueAssetSweep(ctx, st, logger, jobWake) },
 		SonicAnalysisAvailable:       assetService.SonicAnalysisActive,
@@ -1668,13 +1675,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	graphHandler.SetJellyfinCompatController(compatSettings)
 	srv.SetProxyTee(proxyTee.ServeProxy)
+	srv.SetRemoteArtwork(remoteArtwork)
 	playbackInfo.SetFeedStreams(feedStreamRegistrar{
 		tee:     proxyTee,
 		secrets: secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
 	})
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
+	previewer := newFeedPreviewer(subscriptionPoller, st, proxyTee)
+	graphHandler.SetFeedPreviewer(previewer)
+	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
+	graphHandler.SetWebPushPublicKey(webPushPublicKey)
 	graphHandler.SetFeedErrorClassifier(ingest.ClassifyFeedError)
 	app := &App{
 		cfg:                    cfg,
@@ -1694,6 +1706,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		watcherDisabled:        watcherDisabled,
 		schedule:               scheduleService,
 		proxyTee:               proxyTee,
+		feedPreviews:           previewer,
 		webhook:                webhookManager,
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
@@ -2823,6 +2836,11 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 		if resolved > 0 {
 			logger.Info("subscription seen entries reconciled", "entries", resolved)
 		}
+	}
+	if expired, err := st.TrashExpiredPreviewMedia(ctx, time.Now().UTC().Add(-store.PreviewMediaTTL), time.Now().UTC()); err != nil {
+		logger.Warn("feed preview expiry failed", "error", err)
+	} else if expired > 0 {
+		logger.Info("expired feed previews trashed", "media", expired)
 	}
 	if trashed, skipped, err := st.ApplySubscriptionRetentionPolicies(ctx); trashDisabledConfirmationRequired(skipped, err) {
 		// One line per sweep, not per item (hard invariant 6: autonomous
@@ -4048,9 +4066,19 @@ func (s pushTokenStore) UpsertDevicePushToken(ctx context.Context, t push.TokenR
 // the default-off gate and the validation live in the registrar.
 type pushRegistrarAdapter struct {
 	registrar *push.Registrar
+	webPush   *push.ProtectedWebPush
 }
 
 func (a pushRegistrarAdapter) Register(ctx context.Context, deviceID, profileID, platform, token string) error {
+	if platform == string(push.PlatformWebPush) {
+		if a.webPush == nil {
+			return push.ErrPushNotConfigured{Platform: push.PlatformWebPush}
+		}
+		var err error
+		if token, err = a.webPush.SealSubscription(token); err != nil {
+			return err
+		}
+	}
 	return a.registrar.Register(ctx, push.Registration{
 		ProfileID: profileID,
 		DeviceID:  deviceID,

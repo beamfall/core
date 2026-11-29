@@ -160,4 +160,6 @@ package store
 // into, read by Library on the direct byte route's open, off the entity-query
 // hot path.
 // CORE-2794 binds pending artwork actions to the Library that queued them.
-const schemaFreezeCatalogMigrations = 142
+// CORE-3667 adds 0146 subscription notification preferences, inbox batch size
+// and a receipt ledger scoped to the catalogue write path.
+const schemaFreezeCatalogMigrations = 143

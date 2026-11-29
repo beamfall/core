@@ -7,13 +7,18 @@ import { ApiError } from "@/lib/api";
 import {
   type FeedSearchResult,
   type FeedSubscription,
+  fetchCategoryFeeds,
+  fetchFeedCategories,
+  fetchFollowSuggestions,
   fetchTrendingFeeds,
   followFeed,
+  previewFeed,
   queuePlayNextMedia,
   refreshSubscription,
   type SubscriptionEntry,
   type SubscriptionHealth,
   searchFeeds,
+  setFollow,
   setSubscriptionDownloadPolicy,
   setWatched,
 } from "@/lib/graphql";
@@ -47,9 +52,14 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     ...actual,
     searchFeeds: vi.fn(),
     fetchTrendingFeeds: vi.fn(),
+    fetchFeedCategories: vi.fn(),
+    fetchCategoryFeeds: vi.fn(),
+    fetchFollowSuggestions: vi.fn(),
     followFeed: vi.fn(),
+    previewFeed: vi.fn(),
     queuePlayNextMedia: vi.fn(),
     refreshSubscription: vi.fn(),
+    setFollow: vi.fn(),
     setSubscriptionDownloadPolicy: vi.fn(),
     setWatched: vi.fn(),
   };
@@ -60,7 +70,14 @@ beforeEach(() => {
   vi.mocked(searchFeeds).mockReset();
   vi.mocked(fetchTrendingFeeds).mockReset();
   vi.mocked(fetchTrendingFeeds).mockResolvedValue([]);
+  vi.mocked(fetchFeedCategories).mockReset();
+  vi.mocked(fetchFeedCategories).mockResolvedValue([]);
+  vi.mocked(fetchCategoryFeeds).mockReset();
+  vi.mocked(fetchFollowSuggestions).mockReset();
+  vi.mocked(fetchFollowSuggestions).mockResolvedValue([]);
   vi.mocked(followFeed).mockReset();
+  vi.mocked(previewFeed).mockReset();
+  vi.mocked(setFollow).mockReset();
   vi.mocked(queuePlayNextMedia).mockReset();
   vi.mocked(refreshSubscription).mockReset();
   vi.mocked(setSubscriptionDownloadPolicy).mockReset();
@@ -251,6 +268,92 @@ describe("FeedFollowPanel", () => {
     expect(screen.queryByRole("heading", { name: "Trending" })).not.toBeInTheDocument();
   });
 
+  it("shows on-box suggestions labelled with their provenance and what they share", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchFollowSuggestions).mockResolvedValue([
+      {
+        anchorTitle: "Morning Notes",
+        via: ["Deep Sea", "Ada Lovelace"],
+        items: [
+          {
+            subscriptionID: "sub-ocean",
+            title: "Ocean Hour",
+            artworkURL: "/artwork/ocean.jpg",
+            source: "local",
+          },
+        ],
+      },
+      { anchorTitle: "Empty", via: [], items: [] },
+    ]);
+    vi.mocked(setFollow).mockResolvedValue({
+      id: "sub-ocean",
+      title: "Ocean Hour",
+      followed: true,
+      newEntryRoute: "notify",
+    });
+    wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />);
+
+    const row = await screen.findByRole("region", { name: "Because you follow Morning Notes" });
+    expect(within(row).getByText("Shares Deep Sea, Ada Lovelace")).toBeInTheDocument();
+    expect(within(row).getByText("On this server")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Because you follow Empty" }),
+    ).not.toBeInTheDocument();
+    // No directory source answered, so there is no Trending shelf.
+    expect(screen.queryByRole("heading", { name: "Trending" })).not.toBeInTheDocument();
+    // A suggestion is followed by its Subscription id, never re-added by address.
+    await user.click(within(row).getByRole("button", { name: "Follow Ocean Hour" }));
+    expect(setFollow).toHaveBeenCalledWith("sub-ocean", true);
+    expect(followFeed).not.toHaveBeenCalled();
+    expect(await within(row).findByRole("button", { name: "Following" })).toBeDisabled();
+  });
+
+  it("browses a category and labels directory-search results", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchFeedCategories).mockResolvedValue([
+      { id: "1533", label: "Sciences" },
+      { id: "1318", label: "Technologie" },
+    ]);
+    vi.mocked(fetchCategoryFeeds).mockResolvedValue([
+      {
+        title: "Labo",
+        feedURL: "https://feeds.example.org/labo.xml",
+        source: "directory-search",
+      },
+    ]);
+    wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />, "/", {
+      locale: "fr",
+      displayLocale: "fr-CA",
+    });
+
+    expect(
+      await screen.findByRole("heading", { name: "Parcourir les catégories" }),
+    ).toBeInTheDocument();
+    expect(fetchFeedCategories).toHaveBeenCalledWith("fr");
+    await user.click(screen.getByRole("button", { name: "Sciences" }));
+    expect(fetchCategoryFeeds).toHaveBeenCalledWith("1533", "ca", "fr");
+    const results = await screen.findByRole("region", { name: "Sciences" });
+    expect(within(results).getByText("Labo")).toBeInTheDocument();
+    expect(within(results).getByText("Recherche dans le répertoire")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sciences" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("says when a category is empty or fails", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchFeedCategories).mockResolvedValue([{ id: "1301", label: "Arts" }]);
+    vi.mocked(fetchCategoryFeeds).mockResolvedValueOnce([]);
+    vi.mocked(fetchCategoryFeeds).mockRejectedValueOnce(new Error("down"));
+    wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />);
+
+    await user.click(await screen.findByRole("button", { name: "Arts" }));
+    expect(await screen.findByText("No feeds in this category right now.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Arts" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load this category.");
+  });
+
   it("searches, shows results and follows with the default Latest 3 policy", async () => {
     const user = userEvent.setup();
     vi.mocked(searchFeeds).mockResolvedValue([
@@ -281,6 +384,43 @@ describe("FeedFollowPanel", () => {
     });
     expect(onFollowed).toHaveBeenCalledWith(subscription());
     expect(await screen.findByRole("button", { name: "Following" })).toBeDisabled();
+  });
+
+  it("lists a feed's episodes and plays one without following", async () => {
+    const user = userEvent.setup();
+    vi.mocked(searchFeeds).mockResolvedValue([
+      { title: "Morning Notes", feedURL: "https://feeds.example.org/morning.xml" },
+    ]);
+    vi.mocked(previewFeed).mockImplementation(async (_url, options) =>
+      options?.entryID
+        ? { title: "Morning Notes", entries: [], mediaID: "preview-media-1" }
+        : {
+            title: "Morning Notes",
+            entries: [{ entryID: "e1", title: "Pilot", durationSeconds: 60 }],
+          },
+    );
+    wrap(
+      <Routes>
+        <Route path="/" element={<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />} />
+        <Route path="/watch/:id" element={<span>player</span>} />
+      </Routes>,
+    );
+    await user.type(screen.getByRole("searchbox"), "morning");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: "Preview episodes" }));
+
+    expect(previewFeed).toHaveBeenCalledWith("https://feeds.example.org/morning.xml", {
+      libraryID: "lib-1",
+    });
+    await user.click(await screen.findByRole("button", { name: "Play preview of Pilot" }));
+    await waitFor(() =>
+      expect(previewFeed).toHaveBeenCalledWith("https://feeds.example.org/morning.xml", {
+        libraryID: "lib-1",
+        entryID: "e1",
+      }),
+    );
+    expect(await screen.findByText("player")).toBeInTheDocument();
+    expect(followFeed).not.toHaveBeenCalled();
   });
 
   it("follows HTTP and credentialed feed addresses directly without calling discovery", async () => {

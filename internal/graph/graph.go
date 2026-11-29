@@ -442,6 +442,7 @@ type Options struct {
 	PlaybackCache                PlaybackCacheController
 	Governor                     GovernorStatusProvider
 	FeedSearcher                 FeedSearcher
+	RemoteArtwork                RemoteArtworkRegistrar
 	PrePlayPolicy                PrePlayPolicy
 	AssetSweep                   func(context.Context)
 	SonicAnalysisAvailable       func() bool
@@ -540,7 +541,9 @@ type Handler struct {
 	jobRunner       JobRunner
 	governor        GovernorStatusProvider
 	feedSearcher    FeedSearcher
+	remoteArtwork   RemoteArtworkRegistrar
 	feedProber      FeedProber
+	feedPreviewer   FeedPreviewer
 	feedErrorClass  func(error) store.FeedErrorClass
 	feedPoller      SubscriptionPoller
 	// feedCatalogue overrides the store's feed-catalogue reads and writes;
@@ -688,7 +691,8 @@ type Handler struct {
 	// back to the polled inbox. The seam takes a token + platform only; the
 	// resolver supplies the calling session's own Profile/Device, so a session
 	// can never register a token for another device.
-	pushRegistrar PushRegistrar
+	pushRegistrar    PushRegistrar
+	webPushPublicKey string
 	// extensionPusher fans a parental extension request out to every adult
 	// Profile's devices. Nil (the default) or a dormant
 	// dispatcher makes the push a no-op — the request, the adults' inbox
@@ -925,6 +929,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.playbackCache = o.PlaybackCache
 	h.governor = o.Governor
 	h.feedSearcher = o.FeedSearcher
+	h.remoteArtwork = o.RemoteArtwork
 	h.prePlayPolicy = o.PrePlayPolicy
 	h.assetSweep = o.AssetSweep
 	h.sonicAnalysisAvailable = o.SonicAnalysisAvailable
@@ -2095,6 +2100,29 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	libraryID := trimmedVariable(req, "libraryID")
 	entityID := trimmedVariable(req, "entityID")
 	kind := source.Kind
+	focusLibrary := kind == manifest.FocusLibrarySource
+	if focusLibrary || kind == "home-shelf" || boolVar(req, "home") || boolVar(req, "homeFocus") {
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, source)
+		if err != nil {
+			return nil, err
+		}
+		if len(filter.AllowedIDs) == 0 && !filter.AllLibraries {
+			return []SourceItem{}, nil
+		}
+	}
+	if focusLibrary {
+		var ok bool
+		if source.Value == "" {
+			return []SourceItem{}, nil
+		}
+		filter, ok = sourceItemsLibraryFilter(filter, store.LibraryID(source.Value))
+		if !ok {
+			return []SourceItem{}, nil
+		}
+		// Keep the query aggregate so Home visibility is enforced on the
+		// already narrowed Library filter, even for a stale manifest.
+		kind, libraryID = "recently-added", ""
+	}
 	queryText := trimmedVariable(req, "query")
 	if kind == "entity-media" && entityID == "" {
 		return nil, clientError("entityID is required")
@@ -2197,7 +2225,7 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		LibraryID:             store.LibraryID(libraryID),
 		// home marks an aggregate request as a Home shelf, which leaves out
 		// Libraries a manager hid from Home (CORE-2360).
-		Home:         boolVar(req, "home"),
+		Home:         focusLibrary || boolVar(req, "home"),
 		FieldFilters: source.FieldFilters,
 		EntityFilter: entityFilter,
 		RollUp:       h.genreRollUp(kind, entityFilter),
@@ -3299,8 +3327,16 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 	}, nil
 }
 
-func (h *Handler) libraries(ctx context.Context, scope auth.Scope) ([]LibraryInfo, error) {
-	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+func (h *Handler) libraries(ctx context.Context, scope auth.Scope, req request) ([]LibraryInfo, error) {
+	filter := scope.LibraryFilter()
+	if boolVar(req, "homeFocus") {
+		var err error
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, manifest.SourceSpec{})
+		if err != nil {
+			return nil, err
+		}
+	}
+	libraries, err := h.store.Libraries(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -4002,10 +4038,11 @@ func (h *Handler) subscriptions(ctx context.Context, scope auth.Scope, req reque
 // viewer sessions. (The private-feed credential itself is never in
 // SubscriptionInfo at all — it lives in the secure store.)
 type FollowInfo struct {
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	Followed      bool   `json:"followed"`
-	NewEntryRoute string `json:"newEntryRoute"`
+	ID                    string `json:"id"`
+	Title                 string `json:"title"`
+	Followed              bool   `json:"followed"`
+	NewEntryRoute         string `json:"newEntryRoute"`
+	NewEntryNotifications bool   `json:"newEntryNotifications"`
 }
 
 func (h *Handler) setFollow(ctx context.Context, scope auth.Scope, req request) (FollowInfo, error) {
@@ -4045,7 +4082,11 @@ func (h *Handler) followInfo(ctx context.Context, scope auth.Scope, subscription
 	if err != nil {
 		return FollowInfo{}, err
 	}
-	return FollowInfo{ID: string(subscription.ID), Title: subscription.Title, Followed: followed, NewEntryRoute: route}, nil
+	on, err := h.store.FollowNotifications(ctx, scope.ProfileID, subscription.ID)
+	if err != nil {
+		return FollowInfo{}, err
+	}
+	return FollowInfo{ID: string(subscription.ID), Title: subscription.Title, Followed: followed, NewEntryRoute: route, NewEntryNotifications: on}, nil
 }
 
 // followNewEntryRoute is the caller's route; a scope without a Profile reads
@@ -4172,7 +4213,11 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 // search returns reveal-filtered Media title matches for the session scope.
 func (h *Handler) search(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
 	text := stringVar(req, "query")
-	items, err := h.store.SearchMedia(ctx, scope.LibraryFilter(), text, 50)
+	filter, err := h.homeMediaFilter(ctx, scope, req, scope.LibraryFilter(), manifest.SourceSpec{})
+	if err != nil {
+		return nil, err
+	}
+	items, err := h.store.SearchMedia(ctx, filter, text, 50)
 	if err != nil {
 		return nil, err
 	}
@@ -4219,6 +4264,7 @@ func (h *Handler) searchFeeds(ctx context.Context, scope auth.Scope, req request
 			continue
 		}
 		seen[result.FeedURL] = true
+		result.ArtworkURL = h.serverArtworkURL(result.ArtworkURL)
 		deduped = append(deduped, result)
 	}
 	return deduped, nil
@@ -7223,6 +7269,9 @@ func formatOptionalTime(value time.Time) string {
 
 // queryFields are the scoped top-level fields that only read state.
 var queryFields = map[string]bool{
+	"notification":                     true,
+	"subscriptionnotificationsettings": true,
+
 	"connectionendpoints":    true,
 	"navigationmanifest":     true,
 	"manifest":               true,
@@ -7261,6 +7310,9 @@ var queryFields = map[string]bool{
 	"searchentities":         true,
 	"searchfeeds":            true,
 	"trendingfeeds":          true,
+	"feedcategories":         true,
+	"categoryfeeds":          true,
+	"followsuggestions":      true,
 	"preplayqueue":           true, // CORE-1701: items to play before a feature
 	"preplayclips":           true, // CORE-1701: the Owner's pre-play clip list
 	"media":                  true,
@@ -7273,6 +7325,7 @@ var queryFields = map[string]bool{
 	"encryptedlibrarystatus": true, // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
 	"accessschedule":         true,
 	"clientprefs":            true,
+	"homefocus":              true, // CORE-3664: read the session Profile's Focus settings
 	"homelayout":             true, // CORE-1972: the session Profile's Home layout
 	"homeconfig":             true, // Home customization: read effective Home config or owner template
 	"homefilterschema":       true, // Home customization: dynamic filter vocabulary and pinnables
@@ -7388,6 +7441,9 @@ var queryFields = map[string]bool{
 
 // mutationFields are the scoped top-level fields that write or command state.
 var mutationFields = map[string]bool{
+	"setfollownotifications":              true,
+	"setsubscriptionnotificationsettings": true,
+
 	"switchprofile":                true,
 	"precomputeplaybackrenditions": true,
 	"evictplaybackrenditioncache":  true,
@@ -7449,6 +7505,9 @@ var mutationFields = map[string]bool{
 	"linkscrobble":                       true, // SCROBBLE-1 (ADR-0049 §2.2): link own Profile to a scrobble service
 	"unlinkscrobble":                     true, // SCROBBLE-1 (ADR-0049 §2.9): unlink own Profile from a scrobble service
 	"setclientpref":                      true,
+	"savehomefocus":                      true, // CORE-3664: save modes and the schedule
+	"switchhomefocus":                    true, // CORE-3664: switch the active mode
+	"sethomemediaview":                   true, // CORE-3664: select the device's Home media view
 	"sethomelayout":                      true, // CORE-1972: save the session Profile's Home layout
 	"resethomelayout":                    true, // CORE-1972: clear the session Profile's Home layout
 	"savehomeconfig":                     true, // Home customization: save session Profile's Home config
@@ -7552,6 +7611,7 @@ var mutationFields = map[string]bool{
 	"setsubscriptionretention":           true,
 	"setsubscriptiondownloadpolicy":      true, // CORE-2957: manager-gated download policy
 	"followfeed":                         true, // CORE-2953: adult or manager follows a public feed
+	"previewfeed":                        true, // CORE-3672: adult previews a public feed and registers one entry stream, no Subscription
 	"refreshsubscription":                true, // CORE-2955: follower manual feed refresh, rate-limited
 	"refreshallsubscriptions":            true, // CORE-2955: Manager refresh of every feed
 	"runjob":                             true,

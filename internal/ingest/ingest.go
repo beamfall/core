@@ -77,7 +77,8 @@ type Poller struct {
 	certification func([]store.ProfileCertificationCeiling) []store.CertificationConstraint
 	// containers publishes the feed's container container and artwork after each
 	// catalogue upsert; nil disables it.
-	containers ContainerPublisher
+	containers       ContainerPublisher
+	notifyNewEntries func(context.Context, []store.Notification)
 }
 
 // ContainerPublisher turns a polled feed into its container container Entity and
@@ -90,6 +91,12 @@ type ContainerPublisher interface {
 
 // SetContainerPublisher wires the container publisher. Call before polling starts.
 func (p *Poller) SetContainerPublisher(containers ContainerPublisher) { p.containers = containers }
+
+// SetNewEntryNotifier wires best-effort delivery of committed inbox events.
+// Call before polling starts.
+func (p *Poller) SetNewEntryNotifier(notify func(context.Context, []store.Notification)) {
+	p.notifyNewEntries = notify
+}
 
 // SetCertificationResolver wires the resolver used when new entries are
 // routed to followers' Play Queues (CORE-2958). Call before polling starts.

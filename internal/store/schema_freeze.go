@@ -164,8 +164,9 @@ package store
 // reads them on a request path.
 // Encrypted-library 0021 (CORE-3647) stores the precise grouped Media runtime
 // in the owning Library plane.
+// Events 0035 (CORE-3667) persists per-follow notification opt-in, used by polls only.
 // Encrypted-library 0022 (CORE-2794) records the Library of pending artwork actions.
 const (
-	schemaFreezeEventsMigrations           = 34
+	schemaFreezeEventsMigrations           = 35
 	schemaFreezeEncryptedLibraryMigrations = 22
 )

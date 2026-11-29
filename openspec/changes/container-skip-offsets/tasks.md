@@ -1,0 +1,3 @@
+- [x] Preference keys and parsers for the two offsets
+- [x] Player hook applying skip-first and skip-last; settings rows to edit them
+- [x] Unit tests: clamping, resume inside the skipped range, per-Profile scoping

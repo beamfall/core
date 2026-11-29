@@ -16,6 +16,12 @@ type WorkerHandlers = {
   activate?: (event: ExtendableEvent) => void;
   fetch?: (event: FetchEvent) => void;
   install?: (event: ExtendableEvent) => void;
+  push?: (event: ExtendableEvent & { data: { json(): unknown } }) => void;
+  notificationclick?: (
+    event: ExtendableEvent & {
+      notification: { data: unknown; close(): void };
+    },
+  ) => void;
 };
 
 function cacheName(source: string): string {
@@ -32,6 +38,42 @@ function workerSource(indexSource: string): string {
 }
 
 describe("Beamfall shell service worker", () => {
+  it("shows an opaque push and opens only its authenticated inbox link", async () => {
+    const handlers: WorkerHandlers = {};
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    const openWindow = vi.fn().mockResolvedValue(undefined);
+    runInNewContext(workerSource("index"), {
+      self: {
+        addEventListener: <K extends keyof WorkerHandlers>(type: K, handler: WorkerHandlers[K]) => {
+          handlers[type] = handler;
+        },
+        registration: { showNotification },
+        clients: { openWindow },
+      },
+    });
+
+    const waitUntil = vi.fn();
+    const eventId = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    handlers.push?.({
+      waitUntil,
+      data: { json: () => ({ type: "subscription-new", eventId, title: "Private" }) },
+    });
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith("Beamfall", {
+      tag: eventId,
+      data: { eventId },
+    });
+    const close = vi.fn();
+    handlers.notificationclick?.({ waitUntil, notification: { close, data: { eventId } } });
+    expect(close).toHaveBeenCalledOnce();
+    expect(openWindow).toHaveBeenCalledExactlyOnceWith(`/web/notifications?eventId=${eventId}`);
+
+    handlers.push?.({
+      waitUntil,
+      data: { json: () => ({ type: "subscription-new", eventId: "../admin" }) },
+    });
+    expect(showNotification).toHaveBeenCalledOnce();
+  });
+
   it("changes cache names when bytes change behind the same filenames", () => {
     expect(cacheName(workerSource("first bytes"))).not.toBe(
       cacheName(workerSource("changed bytes")),

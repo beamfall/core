@@ -7,8 +7,11 @@
 
 import { getExpectedProfile, graphql } from "@/lib/api";
 import type {
+  FeedCategory,
+  FeedPreview,
   FeedSearchResult,
   FeedSubscription,
+  FeedSuggestionGroup,
   FeedTrendingResult,
   FollowInfo,
   SubscriptionEntry,
@@ -22,18 +25,26 @@ const SEARCH_FEEDS_QUERY =
   "query SearchFeeds($query: String!) { searchFeeds(query: $query) { title feedURL artworkURL description } }";
 const TRENDING_FEEDS_QUERY =
   "query TrendingFeeds($region: String, $language: String) { trendingFeeds(region: $region, language: $language) { title feedURL artworkURL description source } }";
+const FEED_CATEGORIES_QUERY =
+  "query FeedCategories($language: String) { feedCategories(language: $language) { id label } }";
+const CATEGORY_FEEDS_QUERY =
+  "query CategoryFeeds($category: String!, $region: String, $language: String) { categoryFeeds(category: $category, region: $region, language: $language) { title feedURL artworkURL description source } }";
+const FOLLOW_SUGGESTIONS_QUERY =
+  "query FollowSuggestions($limit: Int) { followSuggestions(limit: $limit) { anchorTitle via items { subscriptionID title artworkURL source } } }";
 const FEED_SUBSCRIPTIONS_QUERY = `query FeedSubscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const FEED_SUBSCRIPTION_IDS_QUERY =
   "query FeedSubscriptionIDs($libraryID: String!) { subscriptions(libraryID: $libraryID) { id } }";
 const FOLLOW_FEED_MUTATION = `mutation FollowFeed($feedURL: String!, $libraryID: String, $downloadPolicy: String, $latestN: Int) { followFeed(feedURL: $feedURL, libraryID: $libraryID, downloadPolicy: $downloadPolicy, latestN: $latestN) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
+const PREVIEW_FEED_MUTATION =
+  "mutation PreviewFeed($feedURL: String!, $libraryID: String, $entryID: String) { previewFeed(feedURL: $feedURL, libraryID: $libraryID, entryID: $entryID) { title mediaID entries { entryID title publishedAt durationSeconds } } }";
 const REFRESH_SUBSCRIPTION_MUTATION = `mutation RefreshSubscription($id: String!) { refreshSubscription(id: $id) { id title healthStatus lastErrorClass failingSince nextPollAt } }`;
 const SET_DOWNLOAD_POLICY_MUTATION = `mutation SetSubscriptionDownloadPolicy($id: String!, $downloadPolicy: String!, $latestN: Int, $confirmEverything: Boolean) { setSubscriptionDownloadPolicy(id: $id, downloadPolicy: $downloadPolicy, latestN: $latestN, confirmEverything: $confirmEverything) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const SET_FOLLOW_MUTATION =
-  "mutation SetFollow($subscriptionID: String!, $on: Boolean!) { setFollow(subscriptionID: $subscriptionID, on: $on) { id title followed newEntryRoute } }";
+  "mutation SetFollow($subscriptionID: String!, $on: Boolean!) { setFollow(subscriptionID: $subscriptionID, on: $on) { id title followed newEntryRoute newEntryNotifications } }";
 const SET_FOLLOW_NEW_ENTRY_ROUTE_MUTATION =
-  "mutation SetFollowNewEntryRoute($subscriptionID: String!, $route: String!) { setFollowNewEntryRoute(subscriptionID: $subscriptionID, route: $route) { id title followed newEntryRoute } }";
+  "mutation SetFollowNewEntryRoute($subscriptionID: String!, $route: String!) { setFollowNewEntryRoute(subscriptionID: $subscriptionID, route: $route) { id title followed newEntryRoute newEntryNotifications } }";
 const SUBSCRIPTION_FOLLOW_QUERY =
-  "query SubscriptionFollow($subscriptionID: String!) { subscriptionFollow(subscriptionID: $subscriptionID) { id title followed newEntryRoute } }";
+  "query SubscriptionFollow($subscriptionID: String!) { subscriptionFollow(subscriptionID: $subscriptionID) { id title followed newEntryRoute newEntryNotifications } }";
 const SUBSCRIPTION_ENTRIES_QUERY =
   "query SubscriptionEntries($subscriptionID: String!) { subscriptionEntries(subscriptionID: $subscriptionID) { mediaID title publishedAt feedPosition enclosureLength downloadState availability played } }";
 const QUEUE_NEXT_MUTATION =
@@ -63,6 +74,40 @@ export async function fetchTrendingFeeds(
     language,
   });
   return data.trendingFeeds ?? [];
+}
+
+/** Directory categories the server can browse (CORE-2966); empty when no
+ * directory is configured. Labels follow the two-letter language. */
+export async function fetchFeedCategories(language?: string): Promise<FeedCategory[]> {
+  const data = await graphql<{ feedCategories: FeedCategory[] | null }>(FEED_CATEGORIES_QUERY, {
+    language,
+  });
+  return data.feedCategories ?? [];
+}
+
+/** Feeds in one directory category: the keyed index when the operator added a
+ * key, otherwise a directory search for the category. */
+export async function fetchCategoryFeeds(
+  category: string,
+  region?: string,
+  language?: string,
+): Promise<FeedTrendingResult[]> {
+  const data = await graphql<{ categoryFeeds: FeedTrendingResult[] | null }>(CATEGORY_FEEDS_QUERY, {
+    category,
+    region,
+    language,
+  });
+  return data.categoryFeeds ?? [];
+}
+
+/** Feeds already on this server related to ones the Profile follows, grouped
+ * by followed feed. Built from on-box data only. */
+export async function fetchFollowSuggestions(limit?: number): Promise<FeedSuggestionGroup[]> {
+  const data = await graphql<{ followSuggestions: FeedSuggestionGroup[] | null }>(
+    FOLLOW_SUGGESTIONS_QUERY,
+    { limit },
+  );
+  return data.followSuggestions ?? [];
 }
 
 /** The followed feeds of one Library, with health and catalogue counts. */
@@ -96,6 +141,20 @@ export async function followFeed(
     latestN: options.latestN ?? null,
   });
   return data.followFeed;
+}
+
+/** List a feed's recent entries without following it; with entryID, also get the
+ * Media that entry plays as. Nothing is stored in the library (CORE-3672). */
+export async function previewFeed(
+  feedURL: string,
+  options: { libraryID?: string; entryID?: string } = {},
+): Promise<FeedPreview> {
+  const data = await graphql<{ previewFeed: FeedPreview }>(PREVIEW_FEED_MUTATION, {
+    feedURL,
+    libraryID: options.libraryID ?? null,
+    entryID: options.entryID ?? null,
+  });
+  return data.previewFeed;
 }
 
 /** Ask for a poll now. The server refuses with THROTTLED inside five minutes

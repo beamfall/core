@@ -2,11 +2,15 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { getIdentityEpochSignal } from "@/lib/api";
 import { playbackDurationSeconds } from "../lib/transport";
 import {
+  type ContainerSkips,
+  effectiveSkips,
   longPauseAt,
   nextPauseStart,
   parseSilenceMap,
   type SilentSpan,
   type SleepTimer,
+  skipFirstTarget,
+  skipLastReached,
   sleepFade,
   sleepFadeSeconds,
   sleepRemaining,
@@ -142,6 +146,65 @@ export function useLongPauseSkip(
     };
   }, [videoRef, enabled, spans]);
   return { mapped: spans !== null, saved };
+}
+
+/**
+ * Applies a container's skip-first and skip-last seconds to the item `mediaID`
+ * (CORE-3670) while `enabled`. Once the item is playing, a start at 0 or inside
+ * the skipped range jumps to the offset; a resume past it is left alone. Once
+ * the playhead reaches the skip-last cutoff the playhead moves to the end, so the element's own
+ * native `ended` event follows once and the queue advances as usual.
+ * Offsets that would leave nothing to play are ignored.
+ */
+export function useContainerSkips(
+  videoRef: VideoRef,
+  mediaID: string,
+  skips: ContainerSkips,
+  enabled: boolean,
+): void {
+  const { first, last } = skips;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!enabled || !video || !mediaID || (first === 0 && last === 0)) return;
+    let started = false;
+    let ended = false;
+    const check = () => {
+      // A preference changed mid-item: no `playing` event is coming, so a
+      // running playhead past the start counts as begun (without a jump).
+      if (!started && !video.paused && video.currentTime > 0) started = true;
+      if (!started) return;
+      const effective = effectiveSkips({ first, last }, video.duration);
+      if (!skipLastReached(video.currentTime, video.duration, effective.last)) {
+        ended = false;
+      } else if (!ended && !video.paused) {
+        // One ending per playback instance: the playhead goes to the end, so
+        // the element fires its own `ended` and every listener (queue advance,
+        // completion report, resume clear) sees the one native event.
+        ended = true;
+        video.currentTime = video.duration;
+      }
+    };
+    const begin = () => {
+      if (started) return;
+      started = true;
+      const effective = effectiveSkips({ first, last }, video.duration);
+      const target = skipFirstTarget(video.currentTime, effective.first);
+      if (target !== null) video.currentTime = target;
+      check();
+    };
+    const reload = () => {
+      started = false;
+      ended = false;
+    };
+    video.addEventListener("loadstart", reload);
+    video.addEventListener("playing", begin);
+    video.addEventListener("timeupdate", check);
+    return () => {
+      video.removeEventListener("loadstart", reload);
+      video.removeEventListener("playing", begin);
+      video.removeEventListener("timeupdate", check);
+    };
+  }, [videoRef, mediaID, first, last, enabled]);
 }
 
 /** How often the volume steps while the sleep timer fades it, so the fade sounds smooth. */

@@ -12,12 +12,14 @@ export function ShortcutHelpOverlay({
   open,
   onOpenChange,
   container,
-  skipInterval,
+  skipBack,
+  skipForward,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   container: React.RefObject<HTMLElement | null>;
-  skipInterval: number;
+  skipBack: number;
+  skipForward: number;
 }) {
   const t = useT();
   return (
@@ -41,7 +43,11 @@ export function ShortcutHelpOverlay({
                     </Fragment>
                   ))}
                 </dt>
-                <dd>{t(row.label, { seconds: skipInterval })}</dd>
+                <dd>
+                  {t(row.label, {
+                    seconds: row.label === "seekBackSeconds" ? skipBack : skipForward,
+                  })}
+                </dd>
               </Fragment>
             ))}
           </dl>

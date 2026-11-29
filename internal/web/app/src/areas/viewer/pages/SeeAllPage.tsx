@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getIdentityEpochSignal, isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
-import type { SourceItem } from "@/lib/graphql/types";
+import type { HomeMediaView, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
@@ -97,19 +97,14 @@ export function SeeAllPage() {
     () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
     [ctx, choices],
   );
-  // A manifest refresh (Home visibility can change with it) remounts the page,
-  // so every row is read again against the current visibility.
+  const mediaView = manifest?.layouts.find(({ focus }) => focus)?.focus?.mediaView ?? "all";
   return (
     <SeeAllResults
-      key={JSON.stringify([
-        location.key,
-        identity,
-        Boolean(ctx),
-        manifest?.generatedAt,
-        pageContext?.grid,
-      ])}
+      key={JSON.stringify([location.key, identity, Boolean(ctx), pageContext?.grid])}
       ctx={pageContext}
       identity={identity}
+      manifestRevision={manifest?.generatedAt}
+      mediaView={mediaView}
       controls={
         ctx?.layoutID && (
           <GridControls section={ctx.section} choices={choices} onChange={setChoices} />
@@ -148,6 +143,7 @@ async function fetchPage(
       libraryID: ctx.libraryID,
       entityID: ctx.entityID,
       home: ctx.home,
+      ...(!ctx.home ? { homeFocus: true } : {}),
       ...(ctx.grid ? { grid: ctx.grid } : {}),
       paging: { limit: SEEALL_PAGE, offset },
     },
@@ -159,17 +155,23 @@ async function fetchPage(
 function SeeAllResults({
   ctx,
   identity,
+  manifestRevision,
+  mediaView,
   controls,
 }: {
   ctx: PageContext | null;
   identity: string | null;
+  manifestRevision?: string;
+  mediaView: HomeMediaView;
   controls: ReactNode;
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
 
-  const [loaded, setItems] = useState<SourceItem[]>([]);
+  const [result, setResult] = useState({ items: [] as SourceItem[], mediaView, manifestRevision });
+  const current = result.mediaView === mediaView && result.manifestRevision === manifestRevision;
+  const loaded = useMemo(() => (current ? result.items : []), [current, result.items]);
   const [libraryTitle, setLibraryTitle] = useState<HomeLibrary["title"]>();
   const [hasMore, setHasMore] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -214,12 +216,12 @@ function SeeAllResults({
     (authRejected = false) => {
       if (authRejected && ctx?.homeLibraryShelf) invalidateHomeRecentCache(identity);
       if (authRejected && ctx?.grid) clearViewerCache();
-      setItems([]);
+      setResult({ items: [], mediaView, manifestRevision });
       setLibraryTitle(undefined);
       offsetRef.current = 0;
       setHasMore(false);
     },
-    [ctx?.homeLibraryShelf, ctx?.grid, identity],
+    [ctx?.homeLibraryShelf, ctx?.grid, identity, mediaView, manifestRevision],
   );
 
   const loadPage = useCallback(async () => {
@@ -231,7 +233,14 @@ function SeeAllResults({
       const page = await fetchPage(ctx, identity, offsetRef.current, signal);
       if (generationRef.current !== generation || signal?.aborted) return;
       if (page) {
-        setItems((prev) => [...prev, ...page.items]);
+        setResult((prev) => ({
+          items:
+            prev.mediaView === mediaView && prev.manifestRevision === manifestRevision
+              ? [...prev.items, ...page.items]
+              : page.items,
+          mediaView,
+          manifestRevision,
+        }));
         setLibraryTitle(page.libraryTitle);
         offsetRef.current += page.items.length;
         setHasMore(page.items.length >= SEEALL_PAGE);
@@ -249,7 +258,7 @@ function SeeAllResults({
     } finally {
       if (generationRef.current === generation) setBusy(false);
     }
-  }, [ctx, identity, clearResults]);
+  }, [ctx, identity, mediaView, manifestRevision, clearResults]);
 
   // Reads the span already shown again and swaps it in whole, so a list that
   // changed underneath (an item left the watchlist) neither keeps the old rows
@@ -276,25 +285,23 @@ function SeeAllResults({
         nextLibraryTitle = page.libraryTitle;
         more = page.items.length >= SEEALL_PAGE;
       }
-      setItems(next);
+      setResult({ items: next, mediaView, manifestRevision });
       setLibraryTitle(nextLibraryTitle);
       offsetRef.current = next.length;
       setHasMore(more);
       setFailed(false);
     } catch (error) {
-      if (
-        generationRef.current === generation &&
-        !signal?.aborted &&
-        (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error)))
-      ) {
-        clearResults(true);
+      if (generationRef.current === generation && !signal?.aborted) {
+        if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
+          clearResults(true);
+        }
         setFailed(true);
       }
       // Keep what is shown; the next change or Load More tries again.
     } finally {
       if (generationRef.current === generation) setBusy(false);
     }
-  }, [ctx, identity, clearResults]);
+  }, [ctx, identity, mediaView, manifestRevision, clearResults]);
 
   useEffect(() => {
     if (offsetRef.current > 0) void reloadShown();
@@ -310,10 +317,10 @@ function SeeAllResults({
     void reloadShown();
   }, [engagementEpoch, reloadShown]);
 
-  const firstPageLoading = busy && items.length === 0;
+  const firstPageLoading = (busy || (!current && !failed)) && items.length === 0;
   const loadFailed = !busy && failed && items.length === 0;
-  const empty = !busy && !failed && !hasMore && items.length === 0;
-  const title = ctx?.homeLibraryShelf ? libraryTitle : ctx?.section.title;
+  const empty = current && !busy && !failed && !hasMore && items.length === 0;
+  const title = ctx?.homeLibraryShelf ? (current ? libraryTitle : undefined) : ctx?.section.title;
 
   function goBack() {
     navigate(ctx?.returnTo || "/");
@@ -362,7 +369,7 @@ function SeeAllResults({
         {loadFailed && (
           <div role="alert" className="bf-empty flex flex-col gap-3">
             <p className="text-sm text-[var(--text-secondary)]">{t("seeAllLoadFailed")}</p>
-            <Button variant="outline" className="self-start" onClick={loadPage}>
+            <Button variant="outline" className="self-start" onClick={reloadShown}>
               {t("jobRetryAction")}
             </Button>
           </div>

@@ -67,22 +67,11 @@ func newSubscriptionContainers(st containerStore, bundles interface {
 // feedContainerKind finds the container kind and holder relation a feed's
 // items hang off, or "" when the bundle declares none.
 func feedContainerKind(bundle plugin.Bundle) (kind plugin.EntityKind, relation string, ok bool) {
-	outermost := identify.OutermostContainerKinds(bundle)
-	for _, candidate := range bundle.EntityKinds {
-		if !outermost[candidate.Name] {
-			continue
-		}
-		for _, rel := range candidate.Relations {
-			if rel.ToKind == plugin.MediaKindName && rel.Cardinality == "one" {
-				return candidate, rel.Name, true
-			}
-		}
-	}
-	return plugin.EntityKind{}, "", false
+	return identify.SubscriptionContainerKind(bundle)
 }
 
 func containerEntityID(library store.LibraryID, kind string, id store.SubscriptionID) store.EntityID {
-	return identify.EntityIDForName(library, kind, "subscription:"+string(id))
+	return identify.SubscriptionContainerID(library, kind, id)
 }
 
 func (p *subscriptionContainers) PublishContainer(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, _ []scrape.FeedEntry) error {
