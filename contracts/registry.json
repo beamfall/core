@@ -27,9 +27,9 @@
     {
       "boundary": "client-core-wire",
       "producer": "beamfall",
-      "artifact": "internal/conformance/wire-contract-v3.9.0.json",
-      "version": "3.9.0",
-      "activeArtifactVersion": "3.9.0",
+      "artifact": "internal/conformance/wire-contract-v3.10.0.json",
+      "version": "3.10.0",
+      "activeArtifactVersion": "3.10.0",
       "license": "AGPL",
       "consumers": ["beamfall-web", "beamfall-apple", "beamfall-android", "beamfall-windows"],
       "conformanceTest": "internal/conformance/wire_contract_test.go",
@@ -146,6 +146,17 @@
       "license": "AGPL",
       "consumers": ["beamfall-apple", "beamfall-android", "beamfall-windows"],
       "conformanceTest": "internal/conformance/backup_capture_upload_contract_test.go - fixtures pin the ADR-0045 §2.11 client capture loop against the existing /v1/backups/media upload endpoint; consumer repos vendor schema + fixtures one-way",
+      "knownDrift": []
+    },
+    {
+      "boundary": "listening-playback",
+      "producer": "beamfall",
+      "artifact": "contracts/listening-playback/v1/fixtures.json",
+      "version": "1.0.0",
+      "activeArtifactVersion": "1.0.0",
+      "license": "AGPL",
+      "consumers": ["beamfall-web", "beamfall-apple", "beamfall-android"],
+      "conformanceTest": "internal/playback/smart_rewind_test.go and internal/web/app/src/areas/viewer/player/smartRewind.test.ts",
       "knownDrift": []
     },
     {

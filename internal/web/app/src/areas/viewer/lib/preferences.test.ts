@@ -7,9 +7,11 @@ import {
   PREF_KEYS,
   parseStillWatchingAfter,
   resolvePreferences,
+  resolveSkipIntervals,
   SKIP_INTERVAL_DEFAULT,
   STILL_WATCHING_DEFAULT,
   skipIntervalOverrideKey,
+  skipIntervalOverrideValue,
 } from "./preferences";
 
 describe("resolvePreferences", () => {
@@ -23,7 +25,9 @@ describe("resolvePreferences", () => {
       reduceMotion: false,
       playbackSpeed: PLAYBACK_SPEED_DEFAULT,
       trimSilence: false,
-      skipInterval: SKIP_INTERVAL_DEFAULT,
+      skipBack: SKIP_INTERVAL_DEFAULT,
+      skipForward: SKIP_INTERVAL_DEFAULT,
+      smartRewind: true,
       downstreamAudio: DOWNSTREAM_AUDIO_DEFAULT,
       stillWatchingAfter: STILL_WATCHING_DEFAULT,
       prePlayEnabled: false,
@@ -106,26 +110,59 @@ describe("resolvePreferences", () => {
     ).toBe(DOWNSTREAM_AUDIO_DEFAULT);
   });
 
-  it("resolves global and per-show skip intervals", () => {
-    const showKey = skipIntervalOverrideKey("show/1");
-    expect(
-      resolvePreferences([
-        { key: PREF_KEYS.skipInterval, value: "30" },
-        { key: showKey, value: "45" },
-      ]).skipInterval,
-    ).toBe("30");
-    expect(
-      resolvePreferences(
-        [
-          { key: PREF_KEYS.skipInterval, value: "30" },
-          { key: showKey, value: "45" },
-        ],
-        "show/1",
-      ).skipInterval,
-    ).toBe("45");
-    expect(resolvePreferences([{ key: PREF_KEYS.skipInterval, value: "99" }]).skipInterval).toBe(
-      SKIP_INTERVAL_DEFAULT,
-    );
+  it("defaults by playback posture and ignores an invalid legacy choice", () => {
+    const prefs = resolvePreferences([{ key: PREF_KEYS.skipInterval, value: "99" }]);
+    expect(resolveSkipIntervals(prefs, true, "")).toEqual({ skipBack: 15, skipForward: 30 });
+    expect(resolveSkipIntervals(prefs, false, "")).toEqual({ skipBack: 10, skipForward: 10 });
+  });
+
+  it("preserves the legacy choice independently in both directions", () => {
+    const legacy = { key: PREF_KEYS.skipInterval, value: "45" };
+    const resolve = (back?: string, forward?: string) =>
+      resolveSkipIntervals(
+        resolvePreferences([
+          legacy,
+          { key: PREF_KEYS.skipBack, value: back ?? "" },
+          { key: PREF_KEYS.skipForward, value: forward ?? "" },
+        ]),
+        true,
+        "",
+      );
+    expect(resolve()).toEqual({ skipBack: 45, skipForward: 45 });
+    expect(resolve("10")).toEqual({ skipBack: 10, skipForward: 45 });
+    expect(resolve("default", "60")).toEqual({ skipBack: 15, skipForward: 60 });
+    expect(resolve("99", "15")).toEqual({ skipBack: 45, skipForward: 15 });
+    const explicitlySetTen = resolvePreferences([{ ...legacy, value: "10" }]);
+    expect(resolveSkipIntervals(explicitlySetTen, true, "")).toEqual({
+      skipBack: 10,
+      skipForward: 10,
+    });
+  });
+
+  it("preserves a collection's existing symmetric override", () => {
+    const raw = [
+      { key: PREF_KEYS.skipBack, value: "15" },
+      { key: PREF_KEYS.skipForward, value: "30" },
+      { key: skipIntervalOverrideKey("show/1"), value: "45" },
+    ];
+    const prefs = resolvePreferences(raw);
+    expect(resolveSkipIntervals(prefs, true, skipIntervalOverrideValue(raw, "show/1"))).toEqual({
+      skipBack: 45,
+      skipForward: 45,
+    });
+    expect(resolveSkipIntervals(prefs, true, skipIntervalOverrideValue(raw, "show/2"))).toEqual({
+      skipBack: 15,
+      skipForward: 30,
+    });
+  });
+
+  it.each([
+    ["off", false],
+    ["on", true],
+    ["", true],
+    ["bad value", true],
+  ])("resolves smart rewind value %s", (value, enabled) => {
+    expect(resolvePreferences([{ key: PREF_KEYS.smartRewind, value }]).smartRewind).toBe(enabled);
   });
 });
 

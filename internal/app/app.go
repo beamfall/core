@@ -845,6 +845,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	tokenService.SetPlaybackGrantResolver(st)
 	playbackInfo := playback.NewService(st, tokenService, readClock)
 	playbackInfo.SetAuth(authService)
+	playbackInfo.SetResumableAudio(func(ctx context.Context, libraryID store.LibraryID) bool {
+		id, err := st.LibraryPluginID(ctx, libraryID)
+		if err != nil {
+			return false
+		}
+		bundle, ok := plugins.Bundle(plugin.ID(id))
+		return ok && (store.ResumePolicy{Class: store.MediaClassAudio, Override: bundle.Engagement.ResumeMedia}).Eligible()
+	})
 	// Console resource graphs: an in-memory ring of host samples, never persisted.
 	hostSampler := hostmetrics.New(hostmetrics.DefaultInterval, hostmetrics.DefaultWindow)
 	var hlsSessions *playback.Sessions

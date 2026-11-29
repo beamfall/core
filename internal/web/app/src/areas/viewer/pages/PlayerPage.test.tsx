@@ -5088,7 +5088,10 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
       "playback.skip-interval.show.container-series-1",
       "30",
     );
-    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.skipInterval).toBe(30);
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]).toMatchObject({
+      skipBack: 30,
+      skipForward: 30,
+    });
   });
 
   it("shows no history title for an item the read finds unavailable", async () => {

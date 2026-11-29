@@ -8,7 +8,7 @@ import {
   setIdentityEpochReset,
   setIdentityEpochSignal,
 } from "@/lib/api";
-import { fetchPlaybackMarkers } from "@/lib/graphql";
+import { fetchClientPrefs, fetchPlaybackMarkers } from "@/lib/graphql";
 import type { PlaybackMarker } from "@/lib/graphql/types";
 import { ApiError, fetchPlaybackInfo } from "../lib/playback";
 import type { StartTracks } from "../lib/watchQueue";
@@ -16,6 +16,7 @@ import { deliverPlayerCommand, resetAppliedControlEvents } from "../remote/remot
 import { DEFAULT_ADJUSTMENT, selectHlsLevel, selectHlsRendition, usePlayer } from "./usePlayer";
 
 vi.mock("@/lib/graphql", () => ({
+  fetchClientPrefs: vi.fn().mockResolvedValue([]),
   fetchPlaybackMarkers: vi.fn().mockResolvedValue([]),
 }));
 
@@ -160,6 +161,7 @@ function Harness({
   startTracks,
   startID,
   unmountVideoOnMessage,
+  smartRewind,
 }: {
   mediaID?: string;
   startAtSeconds?: number;
@@ -170,6 +172,7 @@ function Harness({
   // Drop the <video> while a message shows, as the player page does, so Try
   // again plays on a new element.
   unmountVideoOnMessage?: boolean;
+  smartRewind?: boolean;
 }) {
   const { videoRef, state, retry, restart, switchToHls, adjust } = usePlayer(
     mediaID,
@@ -179,6 +182,9 @@ function Harness({
     selectedVersion,
     startTracks,
     startID,
+    false,
+    undefined,
+    smartRewind,
   );
   return (
     <>
@@ -280,6 +286,7 @@ function capturePendingProgress() {
 
 describe("usePlayer", () => {
   beforeEach(() => {
+    vi.mocked(fetchClientPrefs).mockReset().mockResolvedValue([]);
     vi.mocked(fetchPlaybackMarkers).mockResolvedValue([]);
     vi.mocked(graphql).mockResolvedValue({ reportPlayback: { mediaID: "media-alpha" } });
     resetIdentityEpoch.mockReset();
@@ -739,6 +746,102 @@ describe("usePlayer", () => {
       positionSeconds: 180,
       durationSeconds: 7260,
     });
+  });
+
+  it.each([
+    { resumableAudio: true, smartRewind: true, position: 90, want: 75 },
+    { resumableAudio: true, smartRewind: false, position: 90, want: 90 },
+    { resumableAudio: false, smartRewind: true, position: 90, want: 90 },
+    { resumableAudio: true, smartRewind: true, position: 5, want: 0 },
+  ])("resumes an open item at $want with $position before pause", async (test) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1783432800123 - 600_000);
+    vi.mocked(fetchPlaybackInfo).mockResolvedValue({
+      decision: "direct-play",
+      mediaClass: "audio",
+      streams: [{ kind: "direct-play", url: "/api/media/direct/token" }],
+      timeline: { durationSeconds: 300, resumableAudio: test.resumableAudio },
+    });
+    render(<Harness smartRewind={test.smartRewind} />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+
+    const video = screen.getByTestId("player") as HTMLVideoElement;
+    let paused = true;
+    Object.defineProperties(video, {
+      duration: { configurable: true, value: 300 },
+      paused: { configurable: true, get: () => paused },
+    });
+    video.currentTime = test.position;
+    fireEvent.pause(video);
+    clock.mockReturnValue(1783432800123);
+    paused = false;
+    fireEvent.play(video);
+    expect(video.currentTime).toBe(test.want);
+    fireEvent.play(video);
+    expect(video.currentTime).toBe(test.want);
+  });
+
+  it("rewinds across Parts of the selected Version", async () => {
+    const now = 1783432800123;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now - 600_000);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    vi.mocked(fetchPlaybackInfo).mockResolvedValue({
+      decision: "direct-play",
+      mediaClass: "audio",
+      streams: [{ kind: "direct-play", url: "/api/media/direct/alternate" }],
+      timeline: { durationSeconds: 300, resumableAudio: true },
+      parts: [
+        { ordinal: 0, selector: "part-1", startSeconds: 0, durationSeconds: 100 },
+        { ordinal: 1, selector: "part-2", startSeconds: 100, durationSeconds: 200 },
+      ],
+    });
+    const create = vi.spyOn(document, "createElement");
+    render(<Harness smartRewind selectedVersion="alternate" startAtSeconds={105} />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+    const current = screen.getByTestId("player") as HTMLVideoElement;
+    expect(current.getAttribute("src")).toBe("/api/media/direct/alternate/parts/part-2");
+    fireEvent.loadedMetadata(current);
+    expect(current.currentTime).toBe(5);
+    let paused = true;
+    Object.defineProperties(current, {
+      duration: { configurable: true, value: 200 },
+      paused: { configurable: true, get: () => paused },
+    });
+    fireEvent.pause(current);
+    clock.mockReturnValue(now);
+    paused = false;
+    fireEvent.play(current);
+    const prior = create.mock.results
+      .map((result) => result.value)
+      .find(
+        (element): element is HTMLVideoElement =>
+          element instanceof HTMLVideoElement &&
+          element.getAttribute("src") === "/api/media/direct/alternate/parts/part-1",
+      );
+    if (!prior) throw new Error("missing previous Part");
+    fireEvent.loadedMetadata(prior);
+    expect(prior.currentTime).toBe(90);
+    expect(vi.mocked(fetchPlaybackInfo).mock.calls[0]?.[3]).toBe("alternate");
+  });
+
+  it.each([
+    { value: "", startAtSeconds: undefined, want: 75 },
+    { value: "off", startAtSeconds: undefined, want: 90 },
+    { value: "", startAtSeconds: 22, want: 22 },
+  ])("opens a saved pause at $want", async ({ value, startAtSeconds, want }) => {
+    const now = 1783432800123;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "playback.smart-rewind", value }]);
+    vi.mocked(fetchPlaybackInfo).mockResolvedValue({
+      decision: "direct-play",
+      mediaClass: "audio",
+      streams: [{ kind: "direct-play", url: "/api/media/direct/token" }],
+      timeline: { positionSeconds: 90, pausedAtMS: now - 600_000, resumableAudio: true },
+    });
+    render(<Harness smartRewind startAtSeconds={startAtSeconds} />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+    const video = screen.getByTestId("player") as HTMLVideoElement;
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(want);
   });
 
   it("ends the playback session on unmount and on pagehide (CORE-2305)", async () => {

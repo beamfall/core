@@ -512,6 +512,59 @@ func (s *Store) PlaybackProgressFor(ctx context.Context, profileID ProfileID, me
 	return playbackProgressForSQL(ctx, s.eventsR, profileID, mediaID)
 }
 
+// PlaybackPauseTimeMS reads the pause that produced this resume position.
+// The projected report anchors the read. Earlier paused seeks from the same
+// play preserve the pause start, and stale reports cannot replace the anchor.
+func (s *Store) PlaybackPauseTimeMS(ctx context.Context, progress PlaybackProgress) (int64, error) {
+	if progress.EventTimeMS <= 0 || progress.PositionSeconds <= 0 || progress.Watched {
+		return 0, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, err
+	}
+	var pausedAt int64
+	err := s.eventsR.QueryRowContext(ctx, `
+		WITH latest AS (
+			SELECT rowid AS sequence, profile_id, media_id, kind, occurred_at_ms,
+			       json_extract(payload, '$.playbackId') AS playback_id,
+			       json_extract(payload, '$.eventTimeMs') AS event_time,
+			       json_extract(payload, '$.paused') AS paused
+			FROM engagement_event
+			WHERE profile_id = ? AND media_id = ? AND kind = ?
+			  AND occurred_at_ms = ? AND created_at_ms = occurred_at_ms
+			  AND json_extract(payload, '$.operation') = ?
+			  AND json_extract(payload, '$.eventTimeMs') = ?
+			  AND json_extract(payload, '$.positionSeconds') = ?
+			ORDER BY rowid DESC LIMIT 1
+		)
+		SELECT CASE
+			WHEN latest.paused IS NOT 1 THEN 0
+			WHEN COALESCE(latest.playback_id, '') = '' THEN latest.event_time
+			ELSE COALESCE((
+				SELECT MIN(event_time) FROM (
+					SELECT json_extract(e.payload, '$.eventTimeMs') AS event_time,
+					       SUM(CASE WHEN json_extract(e.payload, '$.paused') IS 1 THEN 0 ELSE 1 END)
+					       OVER (ORDER BY json_extract(e.payload, '$.eventTimeMs') DESC, e.rowid DESC) AS resumed
+					FROM engagement_event e
+					WHERE e.profile_id = latest.profile_id AND e.media_id = latest.media_id
+					  AND e.kind = latest.kind AND e.occurred_at_ms <= latest.occurred_at_ms
+					  AND e.rowid <= latest.sequence
+					  AND json_extract(e.payload, '$.playbackId') = latest.playback_id
+					  AND json_extract(e.payload, '$.eventTimeMs') BETWEEN 1 AND latest.event_time
+				) WHERE resumed = 0
+			), latest.event_time)
+		END FROM latest
+	`, progress.ProfileID, progress.MediaID, playbackProjectionEventKind,
+		timeToMillis(progress.UpdatedAt), playbackProjectionOperationProgress,
+		progress.EventTimeMS, progress.PositionSeconds).Scan(&pausedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return pausedAt, err
+}
+
 func playbackProgressForSQL(ctx context.Context, q queryRower, profileID ProfileID, mediaID MediaID) (PlaybackProgress, bool, error) {
 	var progress PlaybackProgress
 	var watched int
