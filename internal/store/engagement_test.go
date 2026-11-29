@@ -2205,6 +2205,7 @@ func TestResumableAudioCompletionUsesCatalogBoundary(t *testing.T) {
 				}
 			}
 			report(580, false, false)
+			report(590, false, false)
 			report(595, false, tc.wantAutoFinish)
 			report(tc.reportDuration, true, true)
 		})

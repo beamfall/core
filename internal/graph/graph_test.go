@@ -1414,20 +1414,19 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 			t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d", position, finished, result, wantPlayed, wantPosition)
 		}
 	}
-	// The web handoff encodes the last second of the outgoing Part as 989.
-	// At 990 the same report would already belong to the short final Part.
-	report(989, false, 989, false)
+	// Flooring the outgoing Part's EOF can land exactly on the catalog boundary.
+	report(990, false, 990, false)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
 	st = storetest.OpenAt(t, dataDir)
 	progress, found, err := st.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
-	if err != nil || !found || progress.Watched || progress.PositionSeconds != 989 {
+	if err != nil || !found || progress.Watched || progress.PositionSeconds != 990 {
 		t.Fatalf("progress after reopening store = %+v, found=%t, err=%v", progress, found, err)
 	}
 	h = NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
-	report(1000, true, 0, true)
-	report(989, false, 0, true)
+	report(999, false, 0, true)
+	report(990, false, 0, true)
 }
 
 // TestReportPlaybackEventTimeGuardsAgainstStaleReplay is ABPARITY-1 (ADR-0011

@@ -387,7 +387,8 @@ func (s *Store) inFinalPlaybackSegmentLocked(ctx context.Context, progress Playb
 	// For a grouped timeline, a chapter belonging to an earlier Part cannot
 	// establish where the final Part begins. Require a marker at the end.
 	// A trashed navigation marker still records the scan's timeline geometry.
-	return (lastStart.Valid || parts == 1) && float64(progress.PositionSeconds) >= lastStart.Float64, nil
+	// A report at the boundary may still come from the preceding Part's EOF.
+	return (lastStart.Valid || parts == 1) && float64(progress.PositionSeconds) > lastStart.Float64, nil
 }
 
 // positionAdvancedPredicate is the ON CONFLICT test

@@ -3,7 +3,6 @@ import type { PlaybackInfo, PlaybackStream } from "../lib/playback";
 interface TimedPart {
   startSeconds: number;
   durationSeconds: number;
-  catalogEndSeconds: number;
   url: string;
 }
 
@@ -23,7 +22,6 @@ export function partTimeline(info: PlaybackInfo, stream: PlaybackStream): PartTi
   const suffix = splitAt < 0 ? "" : stream.url.slice(splitAt);
   const parts: TimedPart[] = [];
   let end = 0;
-  let catalogEnd = 0;
   for (const { ordinal, selector, startSeconds, durationSeconds } of info.parts) {
     if (
       ordinal !== parts.length ||
@@ -39,11 +37,9 @@ export function partTimeline(info: PlaybackInfo, stream: PlaybackStream): PartTi
     }
     end = startSeconds + durationSeconds;
     if (!Number.isFinite(end)) return null;
-    catalogEnd += Math.round(durationSeconds);
     parts.push({
       startSeconds,
       durationSeconds,
-      catalogEndSeconds: catalogEnd,
       url: `${path}/parts/${encodeURIComponent(selector)}${suffix}`,
     });
   }
@@ -69,16 +65,6 @@ export function partAt(timeline: PartTimeline, seconds: number) {
 export function mediaPosition(timeline: PartTimeline, index: number, offset: number): number {
   const part = timeline.parts[index];
   return part.startSeconds + clampOffset(offset, part.durationSeconds);
-}
-
-export function partReportPosition(timeline: PartTimeline, index: number, offset: number): number {
-  const position = mediaPosition(timeline, index, offset);
-  const next = timeline.parts[index + 1];
-  if (!next) return position;
-  // Catalog markers accumulate whole-second runtimes. Keep rounded reports
-  // on the outgoing side of both the catalog boundary and the exact seam.
-  const catalogEnd = timeline.parts[index].catalogEndSeconds;
-  return Math.min(position, Math.max(0, Math.min(Math.ceil(next.startSeconds), catalogEnd) - 1));
 }
 
 export interface PartPlayback {
