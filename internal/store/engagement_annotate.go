@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 )
 
@@ -59,14 +60,19 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 
 	var mediaIDs []MediaID
 	var containerIDs []string
+	var layoutIDs []MediaID
 	for i := range items {
 		if items[i].Kind == "entity" {
-			containerIDs = append(containerIDs, string(items[i].ID))
+			if items[i].layoutMembers != nil {
+				layoutIDs = append(layoutIDs, items[i].layoutMembers...)
+			} else {
+				containerIDs = append(containerIDs, string(items[i].ID))
+			}
 		} else {
 			mediaIDs = append(mediaIDs, items[i].ID)
 		}
 	}
-	children, err := s.orderedChildrenLocked(ctx, containerIDs, filter, containers)
+	children, err := s.orderedChildrenLocked(ctx, containerIDs, filter, containers, nil)
 	if err != nil {
 		return err
 	}
@@ -74,33 +80,51 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 	for _, ids := range children {
 		lookup = append(lookup, ids...)
 	}
+	// A Library may have been sealed or the filter narrowed since SourceItems.
+	visible, err := s.visibleMediaIDsSQL(ctx, layoutIDs, filter)
+	if err != nil {
+		return err
+	}
+	for id := range visible {
+		lookup = append(lookup, id)
+	}
 	progress, err := s.progressByMediaLocked(ctx, profileID, lookup)
 	if err != nil {
 		return err
 	}
 
 	for i := range items {
-		if items[i].Kind == "entity" {
-			ids := children[string(items[i].ID)]
-			if len(ids) == 0 {
-				continue
+		item := &items[i]
+		if item.Kind == "entity" {
+			ids := item.layoutMembers
+			total, remaining := 0, 0
+			if ids == nil {
+				ids = children[string(item.ID)]
 			}
-			remaining := 0
 			for _, id := range ids {
+				if _, ok := visible[id]; item.layoutMembers != nil && !ok {
+					continue
+				}
+				total++
 				if !progress[id].Completed {
 					remaining++
 				}
 			}
-			// #nosec G602 -- i ranges over items.
-			items[i].Engagement = &SourceEngagement{
+			if total == 0 {
+				if item.layoutMembers != nil {
+					item.Engagement = nil
+				}
+				continue
+			}
+			item.Engagement = &SourceEngagement{
 				Completed:      remaining == 0,
-				TotalCount:     len(ids),
+				TotalCount:     total,
 				RemainingCount: remaining,
 			}
 			continue
 		}
-		if state, ok := progress[items[i].ID]; ok && (state.Completed || state.PositionSeconds > 0) {
-			items[i].Engagement = &state
+		if state, ok := progress[item.ID]; ok && (state.Completed || state.PositionSeconds > 0) {
+			item.Engagement = &state
 		}
 	}
 	return nil
@@ -111,7 +135,7 @@ func (s *Store) AnnotateEngagement(ctx context.Context, profileID ProfileID, fil
 // direct ordered Media and the ordered Media of its immediate parts in the
 // same Library, using declared child-to-parent relations. Other kinds retain
 // their outgoing ordered relation semantics. Each open catalog plane is read.
-func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string, filter LibraryFilter, containers map[EngagementContainerKey]EngagementContainerRelations) (map[string][]MediaID, error) {
+func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string, filter LibraryFilter, containers map[EngagementContainerKey]EngagementContainerRelations, filterMembers sourceBatchFilter) (map[string][]MediaID, error) {
 	if len(containerIDs) == 0 {
 		return nil, nil
 	}
@@ -242,6 +266,22 @@ func (s *Store) orderedChildrenLocked(ctx context.Context, containerIDs []string
 	visible, err := s.visibleMediaIDsSQL(ctx, all, filter)
 	if err != nil {
 		return nil, err
+	}
+	if filterMembers != nil {
+		members := make([]SourceItem, 0, len(visible))
+		for id, library := range visible {
+			members = append(members, SourceItem{ID: id, LibraryID: library, Kind: "media"})
+		}
+		clear(visible)
+		for batch := range slices.Chunk(members, engagementChunkSize) {
+			kept, err := filterMembers(batch)
+			if err != nil {
+				return nil, err
+			}
+			for _, member := range kept {
+				visible[member.ID] = member.LibraryID
+			}
+		}
 	}
 	out := make(map[string][]MediaID, len(raw))
 	for containerID, ids := range raw {

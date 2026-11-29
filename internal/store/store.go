@@ -965,10 +965,13 @@ type SourceItem struct {
 	// the mute pass, so Hide watched judges the card by the same members
 	// while the Muted badge still sees them all.
 	visibleMembers []MediaID
-	Kind           string
-	Title          string
-	Summary        string
-	Restricted     bool
+	// layoutMembers is the membership used for the layout's progress filter
+	// or engagement sort. A non-nil empty slice is a resolved empty card.
+	layoutMembers []MediaID
+	Kind          string
+	Title         string
+	Summary       string
+	Restricted    bool
 	// MediaClass is a media-kind item's playback class ("audio", "video"),
 	// set by AnnotateMediaClass; an entity item carries the class its linked
 	// Media share (CORE-2362). Empty for unknown or mixed classes.
@@ -4173,11 +4176,8 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		return s.smartCollectionSourceItemsLocked(ctx, filter, query, limit, offset)
 	case "collection":
 		return s.collectionSourceItemsLocked(ctx, filter, query, limit, offset)
-	case "continue-watching":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.continueWatchingSQL(ctx, query.ProfileID, filter, limit, offset)
+	case "continue-watching", "resume-progress", "recently-played", "most-played":
+		return s.engagementSourcePageLocked(ctx, filter, query, limit, offset, nil)
 	case "next-up":
 		if query.ProfileID == "" {
 			return []SourceItem{}, nil
@@ -4191,16 +4191,6 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 			return []SourceItem{}, nil
 		}
 		return s.nextUpSQL(ctx, query.ProfileID, filter, class, limit, offset)
-	case "recently-played":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, "last_played_at_ms DESC, media_id", limit, offset)
-	case "most-played":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, "play_count DESC, last_played_at_ms DESC, media_id", limit, offset)
 	case "watchlist":
 		if query.ProfileID == "" {
 			return []SourceItem{}, nil
@@ -4240,11 +4230,6 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		return s.onThisDayItemsSQL(ctx, filter, limit, offset)
 	case "random":
 		return s.randomItemsSQL(ctx, filter, query.Seed, limit, offset)
-	case "resume-progress":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.resumeProgressSQL(ctx, query.ProfileID, query.Value, filter, limit, offset)
 	case "availability":
 		return s.availabilitySQL(ctx, query.Value, filter, limit, offset)
 	case "watched-by-any-profile":

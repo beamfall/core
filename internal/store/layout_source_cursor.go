@@ -28,7 +28,7 @@ func init() {
 
 // layoutCatalogPageLocked opens one sorted cursor per catalog plane. Merge
 // the heads before filtering so offsets count only eligible items.
-func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, libraries map[LibraryID]layoutSortLibrary, filterBatch func([]SourceItem) ([]SourceItem, error), sortKey string, offset, limit int) ([]SourceItem, error) {
+func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, libraries map[LibraryID]layoutSortLibrary, filterBatch sourceBatchFilter, sortKey string, offset, limit int) ([]SourceItem, error) {
 	byPlane := make(map[*sql.DB][]LibraryID)
 	for id, library := range libraries {
 		byPlane[library.reader] = append(byPlane[library.reader], id)
@@ -46,7 +46,7 @@ func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilte
 		if sortKey != "" {
 			statement, args = orderLayoutSelection(statement, args, ids, libraries)
 		} else {
-			statement = "SELECT items.*, lower(title) FROM (" + statement + ") items ORDER BY 7, id"
+			statement = orderLayoutTitleSelection(statement)
 		}
 		// Keep cursor connections out of the pools used by the progress and
 		// mute lookups, which may need the same database with rows still open.
@@ -67,6 +67,10 @@ func (s *Store) layoutCatalogPageLocked(ctx context.Context, filter LibraryFilte
 		}
 	}
 	return heads.page(filterBatch, offset, limit)
+}
+
+func orderLayoutTitleSelection(statement string) string {
+	return "SELECT items.*, lower(title) FROM (" + statement + ") items ORDER BY title COLLATE NOCASE, id"
 }
 
 func (s *Store) layoutCatalogSelection(query SourceQuery, filter LibraryFilter, encrypted bool, ids []LibraryID, libraries map[LibraryID]layoutSortLibrary) (string, []any, error) {
@@ -225,17 +229,13 @@ func (h *layoutCursorHeap) advance(cursor *layoutSourceCursor) error {
 	return nil
 }
 
-func (h *layoutCursorHeap) page(filterBatch func([]SourceItem) ([]SourceItem, error), offset, limit int) ([]SourceItem, error) {
+func (h *layoutCursorHeap) page(filterBatch sourceBatchFilter, offset, limit int) ([]SourceItem, error) {
 	page := []SourceItem{}
 	var previous *layoutSourceCursor
 	raw := make([]SourceItem, 0, engagementChunkSize)
 	for limit != 0 {
-		size := engagementChunkSize
-		if limit > 0 && offset < size {
-			size = min(size, offset+limit)
-		}
 		raw = raw[:0]
-		for len(raw) < size {
+		for len(raw) < engagementChunkSize {
 			if previous != nil {
 				if err := h.advance(previous); err != nil {
 					return nil, err
@@ -257,10 +257,12 @@ func (h *layoutCursorHeap) page(filterBatch func([]SourceItem) ([]SourceItem, er
 		}
 		skip := min(offset, len(items))
 		offset -= skip
-		page = append(page, items[skip:]...)
+		items = items[skip:]
 		if limit > 0 {
-			limit -= len(items) - skip
+			items = items[:min(limit, len(items))]
+			limit -= len(items)
 		}
+		page = append(page, items...)
 	}
 	return page, nil
 }

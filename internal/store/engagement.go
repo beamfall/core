@@ -555,14 +555,33 @@ func (s *Store) extraMediaIDsSQL(ctx context.Context, ids []MediaID) (map[MediaI
 	return extras, nil
 }
 
-// continueWatchingSQL returns in-progress items for a Profile, most recent
-// first, reveal-filtered through catalog Media visibility. Extras
-// are excluded by default — a trailer/BTS clip never appears on
-// the Continue Watching shelf even if the Profile has a resume point for it.
-// Items the Profile removed from the shelf (SetContinueWatchingHidden) are
-// left out until a playback report moves their position.
-func (s *Store) continueWatchingSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
-	return s.inProgressItemsSQL(ctx, profileID, filter, limit, offset, true)
+func isCursorEngagementSource(kind string) bool {
+	switch kind {
+	case "continue-watching", "resume-progress", "recently-played", "most-played":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Store) engagementSourcePageLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int, filterBatch sourceBatchFilter) ([]SourceItem, error) {
+	if query.ProfileID == "" {
+		return []SourceItem{}, nil
+	}
+	switch query.Kind {
+	case "continue-watching":
+		return s.inProgressItemsSQL(ctx, query.ProfileID, filter, limit, offset, true, filterBatch)
+	case "resume-progress":
+		// ADR-0052 §2.6 defines only the in-progress band for this predicate.
+		if query.Value == "in-progress" {
+			return s.inProgressItemsSQL(ctx, query.ProfileID, filter, limit, offset, false, filterBatch)
+		}
+	case "recently-played":
+		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, "last_played_at_ms DESC, media_id", limit, offset, filterBatch)
+	case "most-played":
+		return s.playedItemsSQL(ctx, query.ProfileID, filter, query.Played, "play_count DESC, last_played_at_ms DESC, media_id", limit, offset, filterBatch)
+	}
+	return []SourceItem{}, nil
 }
 
 // inProgressItemsSQL is the shared "in-progress" engagement projection: the
@@ -583,7 +602,7 @@ func (s *Store) continueWatchingSQL(ctx context.Context, profileID ProfileID, fi
 // the shelf passes it: a removed item keeps its progress, so it still matches
 // the "in-progress" filter, and it still holds its container off Next Up, so
 // removing an abandoned item does not resurface it there.
-func (s *Store) inProgressItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int, excludeHidden bool) ([]SourceItem, error) {
+func (s *Store) inProgressItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, limit, offset int, excludeHidden bool, filterBatch sourceBatchFilter) ([]SourceItem, error) {
 	type progressRow struct {
 		mediaID         MediaID
 		positionSeconds int
@@ -593,12 +612,12 @@ func (s *Store) inProgressItemsSQL(ctx context.Context, profileID ProfileID, fil
 	if excludeHidden {
 		hiddenClause = " AND continue_hidden = 0"
 	}
-	return s.filteredEngagementPage(ctx, `
+	return s.matchedEngagementPage(ctx, `
 		SELECT media_id, position_seconds, duration_seconds
 		FROM playback_progress
 		WHERE profile_id = ? AND watched = 0 AND position_seconds >= ? AND channel_context = 0`+hiddenClause+`
 		ORDER BY updated_at_ms DESC, media_id
-	`, []any{profileID, resumeFloorSeconds}, filter, limit, offset, true,
+	`, []any{profileID, resumeFloorSeconds}, filter, limit, offset, true, nil, filterBatch,
 		func(rows *sql.Rows) (MediaID, func(Media) SourceItem, error) {
 			var row progressRow
 			if err := rows.Scan(&row.mediaID, &row.positionSeconds, &row.durationSeconds); err != nil {
@@ -619,7 +638,12 @@ func (s *Store) inProgressItemsSQL(ctx context.Context, profileID ProfileID, fil
 // visibility/Extras check resolves at a time while a shelf page fills.
 const engagementFilterBatch = 256
 
-// filteredEngagementPage returns the [offset, offset+limit) window of an
+// engagementMatch narrows one chunk of visible candidates further, before
+// they count against offset: it returns the IDs to keep. A nil match keeps
+// every visible candidate.
+type engagementMatch func(ctx context.Context, visible map[MediaID]Media) (map[MediaID]bool, error)
+
+// matchedEngagementPage returns the [offset, offset+limit) window of an
 // engagement shelf AFTER catalog-side filtering. The engagement projection lives
 // in the events database and visibility (library scope, reveal, certification,
 // trash) and the Extras flag live in the catalog, so the filters cannot ride in
@@ -628,7 +652,8 @@ const engagementFilterBatch = 256
 //
 // Instead the ordered candidate query runs once, without LIMIT/OFFSET, and is
 // consumed in engagementFilterBatch chunks: each chunk is filtered with one
-// visibleMediaBatchSQL and one extraMediaIDsSQL call, admitted rows are counted
+// visibleMediaBatchSQL and one extraMediaIDsSQL call. Optional match and
+// layout predicates further narrow the chunk. Admitted rows are counted
 // against offset (which is a position in the FILTERED sequence) and collected
 // until the page is full, and the cursor is closed as soon as it is — so a full
 // page reads only as many candidates as it needs, a short page means the source
@@ -640,25 +665,23 @@ const engagementFilterBatch = 256
 //
 // query must select media_id first; scan reads one row and returns its Media ID
 // with a builder that renders the SourceItem from the visible Media.
-func (s *Store) filteredEngagementPage(ctx context.Context, query string, args []any, filter LibraryFilter, limit, offset int, excludeIncomplete bool, scan func(*sql.Rows) (MediaID, func(Media) SourceItem, error)) ([]SourceItem, error) {
-	return s.matchedEngagementPage(ctx, query, args, filter, limit, offset, excludeIncomplete, nil, scan)
-}
-
-// engagementMatch narrows one chunk of visible candidates further, before
-// they count against offset: it returns the IDs to keep. A nil match keeps
-// every visible candidate.
-type engagementMatch func(ctx context.Context, visible map[MediaID]Media) (map[MediaID]bool, error)
-
-// matchedEngagementPage is filteredEngagementPage with an extra per-chunk
-// match, so a narrowed feed (History search, CORE-3333) still pages over the
-// filtered sequence and every page is full until the feed ends.
-func (s *Store) matchedEngagementPage(ctx context.Context, query string, args []any, filter LibraryFilter, limit, offset int, excludeIncomplete bool, match engagementMatch, scan func(*sql.Rows) (MediaID, func(Media) SourceItem, error)) ([]SourceItem, error) {
+func (s *Store) matchedEngagementPage(ctx context.Context, query string, args []any, filter LibraryFilter, limit, offset int, excludeIncomplete bool, match engagementMatch, filterBatch sourceBatchFilter, scan func(*sql.Rows) (MediaID, func(Media) SourceItem, error)) ([]SourceItem, error) {
 	items := []SourceItem{}
 	if limit == 0 {
 		return items, nil
 	}
 	offset = max(offset, 0)
-	rows, err := s.eventsR.QueryContext(ctx, query, args...)
+	reader := s.eventsR
+	if filterBatch != nil {
+		// Mute and protection lookups use eventsR while the cursor is open.
+		var err error
+		reader, err = openSQLiteReader(s.eventsPath)
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+	}
+	rows, err := reader.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -669,7 +692,7 @@ func (s *Store) matchedEngagementPage(ctx context.Context, query string, args []
 		build func(Media) SourceItem
 	}
 	batch := make([]candidate, 0, engagementFilterBatch)
-	skipped := 0
+	filtered := make([]SourceItem, 0, engagementFilterBatch)
 	// flush filters the buffered chunk and reports whether the page is full.
 	flush := func() (bool, error) {
 		if len(batch) == 0 {
@@ -701,6 +724,7 @@ func (s *Store) matchedEngagementPage(ctx context.Context, query string, args []
 				return false, err
 			}
 		}
+		filtered = filtered[:0]
 		for _, c := range batch {
 			media, ok := visible[c.id]
 			if !ok || extras[c.id] || incomplete[c.id] || (match != nil && !kept[c.id]) {
@@ -708,22 +732,29 @@ func (s *Store) matchedEngagementPage(ctx context.Context, query string, args []
 				// Extras are excluded from engagement shelves by default (ADR-0009 §3).
 				continue
 			}
-			if skipped < offset {
-				skipped++
-				continue
-			}
 			item := c.build(media)
 			item.LibraryID = media.LibraryID
 			if item.MediaClass == "" {
 				item.MediaClass = media.Class
 			}
-			items = append(items, item)
-			if limit > 0 && len(items) >= limit {
-				return true, nil
-			}
+			filtered = append(filtered, item)
 		}
 		batch = batch[:0]
-		return false, nil
+		keptItems := filtered
+		if filterBatch != nil {
+			keptItems, err = filterBatch(filtered)
+			if err != nil {
+				return false, err
+			}
+		}
+		skip := min(offset, len(keptItems))
+		offset -= skip
+		keptItems = keptItems[skip:]
+		if limit > 0 {
+			keptItems = keptItems[:min(limit-len(items), len(keptItems))]
+		}
+		items = append(items, keptItems...)
+		return limit > 0 && len(items) == limit, nil
 	}
 	for rows.Next() {
 		id, build, err := scan(rows)
@@ -745,19 +776,6 @@ func (s *Store) matchedEngagementPage(ctx context.Context, query string, args []
 		return nil, err
 	}
 	return items, nil
-}
-
-// resumeProgressSQL backs the "resume-progress" Source predicate (ADR-0052
-// §2.6): the per-Profile playback-progress axis. Only the "in-progress" band
-// is server-evaluated — it reuses the same engagement projection
-// continue-watching reads (started past the resume floor, not finished), so
-// the predicate and the shelf share one definition. An unrecognized value
-// yields an empty feed (never an error), like a missing entity.
-func (s *Store) resumeProgressSQL(ctx context.Context, profileID ProfileID, value string, filter LibraryFilter, limit, offset int) ([]SourceItem, error) {
-	if value != "in-progress" {
-		return []SourceItem{}, nil
-	}
-	return s.inProgressItemsSQL(ctx, profileID, filter, limit, offset, false)
 }
 
 // watchedByAnyProfileSQL backs the "watched-by-any-profile" Source predicate:
@@ -1100,7 +1118,7 @@ func anyHeld(held map[EntityID]bool, ids []EntityID) bool {
 // on Continue Watching and yields nothing here. Items the Profile removed from
 // the shelf still count, so their containers stay off Next Up too.
 func (s *Store) nextUpHeldSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, kinds []string, libraries []LibraryID) (map[EntityID]bool, error) {
-	resumable, err := s.inProgressItemsSQL(ctx, profileID, filter, -1, 0, false)
+	resumable, err := s.inProgressItemsSQL(ctx, profileID, filter, -1, 0, false, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1495,7 +1513,7 @@ type PlayedFilter struct {
 // playedItemsSQL backs the recently-played and most-played Source kinds:
 // the Profile's played Media in the given order, each summarised by its play
 // count, narrowed by PlayedFilter before paging.
-func (s *Store) playedItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, played PlayedFilter, orderBy string, limit, offset int) ([]SourceItem, error) {
+func (s *Store) playedItemsSQL(ctx context.Context, profileID ProfileID, filter LibraryFilter, played PlayedFilter, orderBy string, limit, offset int, filterBatch sourceBatchFilter) ([]SourceItem, error) {
 	where := "profile_id = ? AND play_count > 0"
 	args := []any{profileID}
 	if played.PlayedAfter > 0 {
@@ -1516,7 +1534,7 @@ func (s *Store) playedItemsSQL(ctx context.Context, profileID ProfileID, filter 
 		SELECT media_id, play_count
 		FROM playback_progress
 		WHERE `+where+`
-		ORDER BY `+orderBy, args, filter, limit, offset, false, match,
+		ORDER BY `+orderBy, args, filter, limit, offset, false, match, filterBatch,
 		func(rows *sql.Rows) (MediaID, func(Media) SourceItem, error) {
 			var mediaID MediaID
 			var playCount int

@@ -133,25 +133,37 @@ func scanLayoutBrowseKeys(rows *sql.Rows, byID map[MediaID]*libraryBrowseCandida
 	return rows.Err()
 }
 
+func layoutSortUsesMemberProgress(sortKey string) bool {
+	return sortKey == LibraryBrowseSortLastWatched || sortKey == layoutSortRecentlyPlayed || sortKey == LibraryBrowseSortPlays
+}
+
 func (s *Store) layoutEngagementSortKeysLocked(ctx context.Context, profileID ProfileID, sortKey string, candidates []libraryBrowseCandidate) error {
-	switch sortKey {
-	case LibraryBrowseSortLastWatched, layoutSortRecentlyPlayed, LibraryBrowseSortPlays:
+	switch {
+	case layoutSortUsesMemberProgress(sortKey):
 		progress, err := s.browseProgressLocked(ctx, profileID)
 		if err != nil {
 			return err
 		}
 		for i := range candidates {
 			c := &candidates[i]
+			members := c.item.layoutMembers
 			if c.item.Kind != "entity" {
-				p := progress[c.item.ID]
-				c.plays = p.plays + 1
-				c.lastWatched = p.lastWatched
+				members = []MediaID{c.item.ID}
+			}
+			for _, id := range members {
+				p := progress[id]
+				c.plays += p.plays
 				if sortKey == layoutSortRecentlyPlayed {
-					c.lastWatched = p.lastPlayed
+					c.lastWatched = max(c.lastWatched, p.lastPlayed)
+				} else {
+					c.lastWatched = max(c.lastWatched, p.lastWatched)
 				}
 			}
+			if len(members) > 0 {
+				c.plays++ // Zero plays is a known key. The browse sorter treats zero as missing.
+			}
 		}
-	case LibraryBrowseSortRating:
+	case sortKey == LibraryBrowseSortRating:
 		ratings := make(map[string]map[MediaID]int)
 		for i := range candidates {
 			c := &candidates[i]

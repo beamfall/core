@@ -1928,14 +1928,14 @@ func visibleMediaBatch(ctx context.Context, readers mediaReaders, ids []MediaID,
 
 // visibleMediaIDsSQL answers which of ids visibleMediaBatchSQL would return,
 // reading only each Media's id and Library.
-func (s *Store) visibleMediaIDsSQL(ctx context.Context, ids []MediaID, filter LibraryFilter) (map[MediaID]struct{}, error) {
-	visible := make(map[MediaID]struct{}, len(ids))
+func (s *Store) visibleMediaIDsSQL(ctx context.Context, ids []MediaID, filter LibraryFilter) (map[MediaID]LibraryID, error) {
+	visible := make(map[MediaID]LibraryID, len(ids))
 	err := eachVisibleMedia(ctx, s.mediaReadersLocked(), ids, filter, "m.id, m.library_id", func(rows *sql.Rows) (Media, error) {
 		var media Media
 		err := rows.Scan(&media.ID, &media.LibraryID)
 		return media, err
 	}, func(media Media) {
-		visible[media.ID] = struct{}{}
+		visible[media.ID] = media.LibraryID
 	})
 	if err != nil {
 		return nil, err

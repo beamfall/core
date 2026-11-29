@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -210,17 +212,17 @@ func TestLayoutCursorMergeStopsAtFilteredPage(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	var heads layoutCursorHeap
-	// The invalid tail rows fail Scan if the merge drains a cursor or reads
-	// the page's last cursor ahead unnecessarily.
-	for _, statement := range []string{
-		`SELECT 'a', 'media', 'Z', 'public', 1, '', 'z', 0, 0, 'a', 0
-		 UNION ALL SELECT 'c', 'media', 'X', 'public', 1, '', 'x', 0, 0, 'c', 0
-		 UNION ALL SELECT 'e', 'media', 'V', 'public', 'unread', '', 'v', 0, 0, 'e', 0`,
-		`SELECT 'b', 'media', 'Y', 'protected', 1, '', 'y', 0, 0, 'b', 0
-		 UNION ALL SELECT 'd', 'media', 'W', 'protected', 1, '', 'w', 0, 0, 'd', 0
-		 UNION ALL SELECT 'f', 'media', 'U', 'protected', 'unread', '', 'u', 0, 0, 'f', 0`,
-	} {
-		rows, err := db.QueryContext(t.Context(), statement)
+	// The streams interleave on the relation key. Reading a third batch
+	// encounters an invalid row, since the requested page fills in the second.
+	for start, library := range []string{"public", "protected"} {
+		rows, err := db.QueryContext(t.Context(), `
+			WITH RECURSIVE sequence(i) AS (
+				SELECT ? UNION ALL SELECT i + 2 FROM sequence WHERE i < 1002
+			)
+			SELECT printf('%04d', i), 'media', 'Title', ?,
+			       CASE WHEN i >= 1002 THEN 'unread' ELSE 1 END, '', 'title', 0, 0, '', i
+			FROM sequence
+		`, start, library)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,14 +231,297 @@ func TestLayoutCursorMergeStopsAtFilteredPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var merged []MediaID
+	var merged int
+	var sizes []int
 	page, err := heads.page(func(items []SourceItem) ([]SourceItem, error) {
+		sizes = append(sizes, len(items))
 		for _, item := range items {
-			merged = append(merged, item.ID)
+			if want := MediaID(fmt.Sprintf("%04d", merged)); item.ID != want {
+				t.Fatalf("merged %q, want %q", item.ID, want)
+			}
+			merged++
 		}
-		return slices.DeleteFunc(items, func(item SourceItem) bool { return item.ID == "a" }), nil
+		return slices.DeleteFunc(items, func(item SourceItem) bool {
+			return item.ID != "0501" && item.ID < "0997"
+		}), nil
 	}, 1, 1)
-	if err != nil || !slices.Equal(merged, []MediaID{"a", "b", "c"}) || len(page) != 1 || page[0].ID != "c" {
-		t.Fatalf("merged %v, page %v, err %v", merged, page, err)
+	if err != nil || !slices.Equal(sizes, []int{500, 500}) || len(page) != 1 || page[0].ID != "0997" {
+		t.Fatalf("batch sizes %v, page %v, err %v", sizes, page, err)
+	}
+}
+
+func TestLayoutCatalogTitleCursorUsesIndex(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const library = LibraryID("library-local")
+	query := SourceQuery{Kind: "all-items", Layout: LayoutSourceOptions{ProgressFilter: "not-started"}}
+	filter := LibraryFilter{AllowedIDs: []LibraryID{library}}
+	libraries, err := st.layoutSourceLibrariesLocked(ctx, filter, query.Layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement, args, err := st.layoutCatalogSelection(query, filter, false, []LibraryID{library}, libraries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G202 -- generated catalog SQL uses bound values.
+	rows, err := st.catalogR.QueryContext(ctx, "EXPLAIN QUERY PLAN "+orderLayoutTitleSelection(statement), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var steps []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(steps, "\n")
+	if !strings.Contains(plan, "media_library_title_nocase_idx") || strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Fatalf("title cursor does not stream in index order:\n%s", plan)
+	}
+}
+
+func TestLayoutEngagementHistoryScansVisibilityOnce(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const profile = ProfileID("layout-history")
+	const library = LibraryID("library-local")
+	const visibleCount, historyCount = 825, 1050
+	if _, err := st.catalogW.ExecContext(ctx, `
+		WITH RECURSIVE sequence(i) AS (
+			SELECT 1 UNION ALL SELECT i + 1 FROM sequence WHERE i < ?
+		)
+		INSERT INTO media (id, library_id, title, duration_seconds, container, codec)
+		SELECT printf('layout-history-%04d', i), ?, printf('Title %04d', i), 100, 'mkv', 'h264'
+		FROM sequence
+	`, visibleCount, library); err != nil {
+		t.Fatal(err)
+	}
+	// The newest history rows no longer exist in the catalog.
+	if _, err := st.eventsW.ExecContext(ctx, `
+		WITH RECURSIVE sequence(i) AS (
+			SELECT 1 UNION ALL SELECT i + 1 FROM sequence WHERE i < ?
+		)
+		INSERT INTO playback_progress
+			(profile_id, media_id, position_seconds, duration_seconds, updated_at_ms, play_count, last_played_at_ms)
+		SELECT ?, printf('layout-history-%04d', i), 20, 100, i, 1, i FROM sequence
+	`, historyCount, profile); err != nil {
+		t.Fatal(err)
+	}
+	installCountingCatalogReader(t, st)
+	filter := LibraryFilter{AllowedIDs: []LibraryID{library}}
+	query := SourceQuery{Kind: "recently-played", ProfileID: profile}
+
+	restrictedQueryCount.Store(0)
+	native, err := st.sourceItemsForKind(ctx, filter, query, -1, 0)
+	if err != nil || len(native) != visibleCount {
+		t.Fatalf("native history len = %d, err %v", len(native), err)
+	}
+	fullScanQueries := restrictedQueryCount.Load()
+	query.Layout.SortKey = "title"
+	restrictedQueryCount.Store(0)
+	page, err := st.layoutSourceItemsLocked(ctx, filter, query, 1, 1)
+	if err != nil || len(page) != 1 || page[0].ID != "layout-history-0002" {
+		t.Fatalf("scalar history page = %v, err %v", page, err)
+	}
+	// One library lookup and two batches of sort keys beyond the single
+	// native visibility scan. Reopening history repeats catalog lookups.
+	if got, want := restrictedQueryCount.Load(), fullScanQueries+3; got != want {
+		t.Fatalf("scalar history executed %d catalog queries, want %d", got, want)
+	}
+
+	query.Layout = LayoutSourceOptions{ProgressFilter: "in-progress"}
+	restrictedQueryCount.Store(0)
+	page, err = st.layoutSourceItemsLocked(ctx, filter, query, 1, 1)
+	if err != nil || len(page) != 1 || page[0].ID != "layout-history-0824" {
+		t.Fatalf("source-ordered history page = %v, err %v", page, err)
+	}
+	earlyQueries := restrictedQueryCount.Load()
+	restrictedQueryCount.Store(0)
+	if _, err := st.sourceItemsForKind(ctx, filter, query, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if want := restrictedQueryCount.Load() + 1; earlyQueries != want {
+		t.Fatalf("source-ordered history executed %d catalog queries, want %d", earlyQueries, want)
+	}
+}
+
+func addLayoutMember(t *testing.T, st *Store, library LibraryID, parent EntityID, title string) MediaID {
+	t.Helper()
+	ctx := t.Context()
+	in := encryptedImport(library, "sha256:layout-member-"+title, "/layout/"+title+".mkv")
+	in.Title = title
+	media, _, err := st.ImportMediaFile(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntityRelation(ctx, EntityRelation{
+		FromEntityID: parent, ToMediaID: media.ID, Name: "holds", SortOrder: new(0),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return media.ID
+}
+
+func TestLayoutEntityEngagementSortUsesVisibleMembers(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const profile = ProfileID("profile-default")
+	const plugin = "layout-fixture"
+	library, err := st.CreateLibrary(ctx, "Layout", false, plugin, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []struct {
+		id    EntityID
+		title string
+	}{{"group-a", "A"}, {"group-b", "C"}, {"group-c", "B"}} {
+		if err := st.UpsertEntity(ctx, Entity{ID: group.id, LibraryID: library.ID, Kind: "container", Title: group.title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, child := range []struct {
+		group         EntityID
+		title         string
+		plays, update int
+		lastPlay      any
+		muted, denied bool
+	}{
+		{"group-a", "a-1", 2, 10, 10, false, false},
+		{"group-a", "a-2", 3, 20, 20, false, false},
+		{"group-a", "a-3", 0, 70, nil, false, false},
+		{"group-a", "a-muted", 100, 100, 100, true, false},
+		{"group-b", "b-1", 4, 40, 40, false, false},
+		{"group-b", "b-denied", 200, 200, 200, false, true},
+		{"group-c", "c-1", 6, 30, 30, false, false},
+	} {
+		id := addLayoutMember(t, st, library.ID, child.group, child.title)
+		if _, err := st.eventsW.ExecContext(ctx, `
+			INSERT INTO playback_progress
+				(profile_id, media_id, watched, updated_at_ms, play_count, last_played_at_ms)
+			VALUES (?, ?, 1, ?, ?, ?)
+		`, profile, id, child.update, child.plays, child.lastPlay); err != nil {
+			t.Fatal(err)
+		}
+		if child.muted {
+			if err := st.SetMute(ctx, profile, MuteKindMedia, string(id), false, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if child.denied {
+			if err := st.UpsertMediaFields(ctx, id, []MediaField{{Name: certificationField, Type: EntityFieldText, Text: "blocked"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	filter := LibraryFilter{
+		AllowedIDs:    []LibraryID{library.ID},
+		Certification: []CertificationConstraint{{PluginID: plugin, AllowUnrated: true}},
+	}
+	for _, source := range []SourceQuery{
+		{Kind: "entity-items", EntityKind: "container", ProfileID: profile, Limit: 1},
+		{Kind: "all-items", RollUp: &ContainerRollUp{DirectRelations: []string{"holds"}}, ProfileID: profile, Limit: 1},
+	} {
+		t.Run(source.Kind, func(t *testing.T) {
+			for _, order := range []struct {
+				key string
+				ids []MediaID
+			}{
+				{layoutSortRecentlyPlayed, []MediaID{"group-b", "group-c", "group-a"}},
+				{LibraryBrowseSortLastWatched, []MediaID{"group-a", "group-b", "group-c"}},
+				{LibraryBrowseSortPlays, []MediaID{"group-c", "group-a", "group-b"}},
+			} {
+				t.Run(order.key, func(t *testing.T) {
+					for offset, id := range order.ids {
+						source.Offset = offset
+						source.Layout.SortKey = order.key
+						items, err := st.SourceItems(ctx, filter, source)
+						if err != nil || len(items) != 1 || items[0].ID != id {
+							t.Fatalf("offset %d: items %v, err %v, want card %s", offset, items, err, id)
+						}
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestLayoutEntityProgressMatchesVisibleCard(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	const profile = ProfileID("profile-default")
+	const plugin = "layout-fixture"
+	const card = EntityID("group-progress")
+	library, err := st.CreateLibrary(ctx, "Protected progress", false, plugin, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher := copyEncryptedLibraryDBCipher{}
+	if err := st.SetLibraryBacking(ctx, library.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, library.ID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(ctx, Entity{ID: card, Kind: "container", LibraryID: library.ID, Title: "Card"}); err != nil {
+		t.Fatal(err)
+	}
+
+	finished := addLayoutMember(t, st, library.ID, card, "finished")
+	muted := addLayoutMember(t, st, library.ID, card, "muted")
+	denied := addLayoutMember(t, st, library.ID, card, "denied")
+	if _, err := st.eventsW.ExecContext(ctx, `
+		INSERT INTO playback_progress (profile_id, media_id, watched, updated_at_ms) VALUES (?, ?, 1, 10)
+	`, profile, finished); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMute(ctx, profile, MuteKindMedia, string(muted), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMediaFields(ctx, denied, []MediaField{{Name: certificationField, Type: EntityFieldText, Text: "blocked"}}); err != nil {
+		t.Fatal(err)
+	}
+	trashed := addLayoutMember(t, st, library.ID, card, "trashed")
+	if moved, err := setMediaTrashedAt(ctx, st.encryptedDBs[library.ID].writer, trashed, time.Now()); err != nil || !moved {
+		t.Fatalf("seed trashed member: moved %t, err %v", moved, err)
+	}
+	filter := LibraryFilter{
+		AllowedIDs:    []LibraryID{library.ID},
+		Certification: []CertificationConstraint{{PluginID: plugin, AllowUnrated: true}},
+	}
+	query := SourceQuery{
+		Kind: "entity-items", EntityKind: "container", ProfileID: profile,
+		Layout: LayoutSourceOptions{ProgressFilter: "finished"},
+	}
+	items, err := st.SourceItems(ctx, filter, query)
+	if err != nil || len(items) != 1 || items[0].ID != MediaID(card) {
+		t.Fatalf("finished cards = %v, err %v, want %s", items, err, card)
+	}
+	if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Engagement; got == nil || !got.Completed || got.TotalCount != 1 || got.RemainingCount != 0 {
+		t.Fatalf("card engagement = %+v, want one finished member", got)
+	}
+
+	if err := st.SealEncryptedLibraryDB(ctx, library.ID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Engagement; got != nil {
+		t.Fatalf("sealed card engagement = %+v, want no playback state", got)
 	}
 }

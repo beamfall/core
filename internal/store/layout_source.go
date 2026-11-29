@@ -41,6 +41,8 @@ type LayoutSortRelation struct {
 	SortLastField string
 }
 
+type sourceBatchFilter func([]SourceItem) ([]SourceItem, error)
+
 // layoutSourceItemsLocked keeps a Source's visibility and profile predicates,
 // then filters and orders its results before taking the requested page. Only
 // explicit sorts need to exhaust the Source. Callers hold s.mu.
@@ -74,27 +76,24 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 	if err != nil {
 		return nil, err
 	}
+	loadMembers := progressFilter != "" || query.ProfileID != "" && layoutSortUsesMemberProgress(sortKey)
 	filterBatch := func(raw []SourceItem) ([]SourceItem, error) {
 		raw = slices.DeleteFunc(raw, func(item SourceItem) bool {
 			_, visible := libraries[item.LibraryID]
 			return !visible
 		})
 		raw, err := s.visibleSourceBatchLocked(ctx, filter, query.ProfileID, visibility, raw)
-		if err != nil || progressFilter == "" {
+		if err != nil || !loadMembers {
 			return raw, err
 		}
-		var containers []string
-		for _, item := range raw {
-			if item.Kind == "entity" && len(item.rollUpMembers) == 0 {
-				containers = append(containers, string(item.ID))
-			}
-		}
-		members, err := s.orderedChildrenLocked(ctx, containers, filter, query.Layout.Containers)
-		if err != nil {
+		if err := s.loadLayoutCardMembersLocked(ctx, filter, query, visibility, raw); err != nil {
 			return nil, err
 		}
+		if progressFilter == "" {
+			return raw, nil
+		}
 		return slices.DeleteFunc(raw, func(item SourceItem) bool {
-			return progressFilter != layoutItemProgress(item, progress, members)
+			return progressFilter != layoutItemProgress(item, progress)
 		}), nil
 	}
 
@@ -114,6 +113,15 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		kept, err = s.layoutCatalogPageLocked(ctx, filter, query, libraries, filterBatch, streamSort, skip, take)
 		if err != nil || streamSorted {
 			return kept, err
+		}
+	} else if isCursorEngagementSource(query.Kind) {
+		if sortKey == "" {
+			return s.engagementSourcePageLocked(ctx, filter, query, limit, offset, filterBatch)
+		}
+		// A different sort can move a later history row onto the first page.
+		kept, err = s.engagementSourcePageLocked(ctx, filter, query, -1, 0, filterBatch)
+		if err != nil {
+			return nil, err
 		}
 	} else {
 		const chunk = engagementChunkSize
@@ -155,6 +163,47 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 	return pageOf(kept, limit, offset), nil
 }
 
+func (s *Store) loadLayoutCardMembersLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, visibility *sourceProfileVisibility, items []SourceItem) error {
+	var containers []string
+	for _, item := range items {
+		if item.Kind == "entity" && len(item.rollUpMembers) == 0 {
+			containers = append(containers, string(item.ID))
+		}
+	}
+	var filterMembers sourceBatchFilter
+	if visibility != nil && visibility.muted {
+		filterMembers = func(members []SourceItem) ([]SourceItem, error) {
+			return s.applySourceMutesLocked(ctx, filter, query.ProfileID, visibility.relations, members)
+		}
+	}
+	children, err := s.orderedChildrenLocked(ctx, containers, filter, query.Layout.Containers, filterMembers)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Kind != "entity" {
+			continue
+		}
+		if len(item.rollUpMembers) > 0 {
+			members := cardMembers(*item)
+			seen := make(map[MediaID]bool, len(members))
+			item.layoutMembers = make([]MediaID, 0, len(members))
+			for _, id := range members {
+				if !seen[id] {
+					item.layoutMembers = append(item.layoutMembers, id)
+					seen[id] = true
+				}
+			}
+		} else if members := children[string(item.ID)]; len(members) > 0 {
+			item.layoutMembers = members
+		} else {
+			item.layoutMembers = []MediaID{}
+		}
+	}
+	return nil
+}
+
 func (s *Store) layoutSourceLibrariesLocked(ctx context.Context, filter LibraryFilter, options LayoutSourceOptions) (map[LibraryID]layoutSortLibrary, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
@@ -192,7 +241,7 @@ func libraryPluginKey(library Library) string {
 	return *library.PluginID
 }
 
-func layoutItemProgress(item SourceItem, progress map[MediaID]browseProgress, entityMembers map[string][]MediaID) string {
+func layoutItemProgress(item SourceItem, progress map[MediaID]browseProgress) string {
 	if item.Kind != "entity" {
 		p := progress[item.ID]
 		switch {
@@ -204,10 +253,7 @@ func layoutItemProgress(item SourceItem, progress map[MediaID]browseProgress, en
 			return "not-started"
 		}
 	}
-	members := cardMembers(item)
-	if len(item.rollUpMembers) == 0 {
-		members = entityMembers[string(item.ID)]
-	}
+	members := item.layoutMembers
 	if len(members) == 0 {
 		return ""
 	}
