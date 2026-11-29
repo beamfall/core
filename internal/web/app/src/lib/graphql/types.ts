@@ -1274,9 +1274,8 @@ export interface FeedSearchResult {
 /** One trendingFeeds result (graph.FeedTrendingResult, CORE-3554): a feed a
  * person can follow, with the directory it came from. */
 export interface FeedTrendingResult extends FeedSearchResult {
-  /** directory-search (keyless category browse) and local (a feed already on
-   * this server, from followSuggestions) arrived with CORE-2966. */
-  source: "directory-index" | "directory-chart" | "directory-search" | "local";
+  /** directory-search (keyless category browse) arrived with CORE-2966. */
+  source: "directory-index" | "directory-chart" | "directory-search";
 }
 
 /** One feedCategories entry (graph.FeedCategory, CORE-2966). */
@@ -1290,7 +1289,18 @@ export interface FeedCategory {
 export interface FeedSuggestionGroup {
   anchorTitle: string;
   via: string[];
-  items: FeedTrendingResult[];
+  items: FeedSuggestion[];
+}
+
+/** One followSuggestions item (graph.FeedSuggestion, CORE-2966): a feed
+ * already on this server, followed with setFollow by its Subscription id. It
+ * never carries the feed address, which can hold a private feed's
+ * credentials; an untitled feed is named by its host. */
+export interface FeedSuggestion {
+  subscriptionID: string;
+  title: string;
+  artworkURL?: string | null;
+  source: "local";
 }
 
 /** One catalogue entry of a Subscription (graph.SubscriptionEntryInfo).

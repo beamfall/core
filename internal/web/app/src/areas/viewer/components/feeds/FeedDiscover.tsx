@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   type FeedCategory,
+  type FeedSuggestion,
   type FeedSuggestionGroup,
   type FeedTrendingResult,
   fetchCategoryFeeds,
@@ -26,10 +27,12 @@ export function FeedDiscover({
   language,
   region,
   renderResults,
+  renderSuggestions,
 }: {
   language?: string;
   region?: string;
   renderResults: (results: ReadonlyArray<FeedTrendingResult>) => ReactNode;
+  renderSuggestions: (items: ReadonlyArray<FeedSuggestion>) => ReactNode;
 }) {
   const t = useT();
   const id = useId();
@@ -106,7 +109,7 @@ export function FeedDiscover({
               {t("feedsSuggestionVia", { names: group.via.join(", ") })}
             </p>
           )}
-          {renderResults(group.items)}
+          {renderSuggestions(group.items)}
         </section>
       ))}
       <EditionsSlot />
@@ -150,9 +153,7 @@ export function FeedDiscover({
                   </p>
                 )}
                 {category.kind === "results" && category.results.length === 0 && (
-                  <p className="m-0 text-sm text-[var(--text-muted)]">
-                    {t("feedsCategoryEmpty")}
-                  </p>
+                  <p className="m-0 text-sm text-[var(--text-muted)]">{t("feedsCategoryEmpty")}</p>
                 )}
               </div>
               {category.kind === "results" &&

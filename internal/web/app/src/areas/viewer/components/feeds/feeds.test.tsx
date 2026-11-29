@@ -17,6 +17,7 @@ import {
   type SubscriptionEntry,
   type SubscriptionHealth,
   searchFeeds,
+  setFollow,
   setSubscriptionDownloadPolicy,
   setWatched,
 } from "@/lib/graphql";
@@ -56,6 +57,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     followFeed: vi.fn(),
     queuePlayNextMedia: vi.fn(),
     refreshSubscription: vi.fn(),
+    setFollow: vi.fn(),
     setSubscriptionDownloadPolicy: vi.fn(),
     setWatched: vi.fn(),
   };
@@ -72,6 +74,7 @@ beforeEach(() => {
   vi.mocked(fetchFollowSuggestions).mockReset();
   vi.mocked(fetchFollowSuggestions).mockResolvedValue([]);
   vi.mocked(followFeed).mockReset();
+  vi.mocked(setFollow).mockReset();
   vi.mocked(queuePlayNextMedia).mockReset();
   vi.mocked(refreshSubscription).mockReset();
   vi.mocked(setSubscriptionDownloadPolicy).mockReset();
@@ -270,8 +273,8 @@ describe("FeedFollowPanel", () => {
         via: ["Deep Sea", "Ada Lovelace"],
         items: [
           {
+            subscriptionID: "sub-ocean",
             title: "Ocean Hour",
-            feedURL: "https://feeds.example.org/ocean.xml",
             artworkURL: "/artwork/ocean.jpg",
             source: "local",
           },
@@ -279,20 +282,27 @@ describe("FeedFollowPanel", () => {
       },
       { anchorTitle: "Empty", via: [], items: [] },
     ]);
-    vi.mocked(followFeed).mockResolvedValue(subscription());
+    vi.mocked(setFollow).mockResolvedValue({
+      id: "sub-ocean",
+      title: "Ocean Hour",
+      followed: true,
+      newEntryRoute: "notify",
+    });
     wrap(<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />);
 
     const row = await screen.findByRole("region", { name: "Because you follow Morning Notes" });
     expect(within(row).getByText("Shares Deep Sea, Ada Lovelace")).toBeInTheDocument();
     expect(within(row).getByText("On this server")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Because you follow Empty" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Because you follow Empty" }),
+    ).not.toBeInTheDocument();
     // No directory source answered, so there is no Trending shelf.
     expect(screen.queryByRole("heading", { name: "Trending" })).not.toBeInTheDocument();
+    // A suggestion is followed by its Subscription id, never re-added by address.
     await user.click(within(row).getByRole("button", { name: "Follow Ocean Hour" }));
-    expect(followFeed).toHaveBeenCalledWith(
-      "https://feeds.example.org/ocean.xml",
-      expect.objectContaining({ libraryID: "lib-1" }),
-    );
+    expect(setFollow).toHaveBeenCalledWith("sub-ocean", true);
+    expect(followFeed).not.toHaveBeenCalled();
+    expect(await within(row).findByRole("button", { name: "Following" })).toBeDisabled();
   });
 
   it("browses a category and labels directory-search results", async () => {
@@ -322,7 +332,10 @@ describe("FeedFollowPanel", () => {
     const results = await screen.findByRole("region", { name: "Sciences" });
     expect(within(results).getByText("Labo")).toBeInTheDocument();
     expect(within(results).getByText("Recherche dans le répertoire")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sciences" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Sciences" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("says when a category is empty or fails", async () => {

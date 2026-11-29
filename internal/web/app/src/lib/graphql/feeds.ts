@@ -29,7 +29,7 @@ const FEED_CATEGORIES_QUERY =
 const CATEGORY_FEEDS_QUERY =
   "query CategoryFeeds($category: String!, $region: String, $language: String) { categoryFeeds(category: $category, region: $region, language: $language) { title feedURL artworkURL description source } }";
 const FOLLOW_SUGGESTIONS_QUERY =
-  "query FollowSuggestions($limit: Int) { followSuggestions(limit: $limit) { anchorTitle via items { title feedURL artworkURL description source } } }";
+  "query FollowSuggestions($limit: Int) { followSuggestions(limit: $limit) { anchorTitle via items { subscriptionID title artworkURL source } } }";
 const FEED_SUBSCRIPTIONS_QUERY = `query FeedSubscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const FEED_SUBSCRIPTION_IDS_QUERY =
   "query FeedSubscriptionIDs($libraryID: String!) { subscriptions(libraryID: $libraryID) { id } }";
@@ -89,10 +89,11 @@ export async function fetchCategoryFeeds(
   region?: string,
   language?: string,
 ): Promise<FeedTrendingResult[]> {
-  const data = await graphql<{ categoryFeeds: FeedTrendingResult[] | null }>(
-    CATEGORY_FEEDS_QUERY,
-    { category, region, language },
-  );
+  const data = await graphql<{ categoryFeeds: FeedTrendingResult[] | null }>(CATEGORY_FEEDS_QUERY, {
+    category,
+    region,
+    language,
+  });
   return data.categoryFeeds ?? [];
 }
 

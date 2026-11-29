@@ -158,11 +158,13 @@ func TestDiscoverFieldsRejectManagedProfile(t *testing.T) {
 	}
 }
 
-// TestFollowSuggestionsSharesRelatedEntitiesOnBox builds a Library whose
-// plugin publishes one container per feed; a followed feed's container and
-// another feed's container point at the same topic, so the other feed is
-// suggested. No feed searcher is installed: suggestions never reach out.
-func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
+// suggestionFixture builds a Library whose plugin publishes one container per
+// feed; the followed feed's container and the related feed's container point
+// at the same topic, so the related feed is suggested. feedURL and title name
+// each of "followed", "related" and "unrelated". No feed searcher is
+// installed: suggestions never reach out.
+func suggestionFixture(t *testing.T, feedURL, title func(name string) string) (*Handler, map[string]store.Subscription) {
+	t.Helper()
 	ctx := context.Background()
 	bundle := plugin.Bundle{
 		ID:          "partkit",
@@ -200,14 +202,20 @@ func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
 	subs := map[string]store.Subscription{}
 	for _, name := range []string{"followed", "related", "unrelated"} {
 		sub, err := st.AddSubscription(ctx, store.Subscription{
-			LibraryID: library.ID, FeedURL: "https://feeds.example.com/" + name + ".xml", Root: "/media/parts", Title: "Feed " + name,
+			LibraryID: library.ID, FeedURL: feedURL(name), Root: "/media/parts", Title: title(name),
 		}, now)
 		if err != nil {
 			t.Fatal(err)
 		}
 		subs[name] = sub
 		id := identify.SubscriptionContainerID(library.ID, "part", sub.ID)
-		if err := st.UpsertEntity(ctx, store.Entity{ID: id, LibraryID: library.ID, Kind: "part", Title: "Feed " + name}); err != nil {
+		// An untitled feed's container falls back to its address, the worst case
+		// for a leak.
+		entityTitle := title(name)
+		if entityTitle == "" {
+			entityTitle = feedURL(name)
+		}
+		if err := st.UpsertEntity(ctx, store.Entity{ID: id, LibraryID: library.ID, Kind: "part", Title: entityTitle}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -224,24 +232,60 @@ func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
 	if err := st.SetFollow(ctx, "profile-default", subs["followed"].ID, true, now); err != nil {
 		t.Fatal(err)
 	}
+	return handler, subs
+}
 
+func TestFollowSuggestionsSharesRelatedEntitiesOnBox(t *testing.T) {
+	handler, subs := suggestionFixture(t,
+		func(name string) string { return "https://feeds.example.com/" + name + ".xml" },
+		func(name string) string { return "Feed " + name })
 	var groups []FeedSuggestionGroup
-	query := `query { followSuggestions(limit: 5) { anchorTitle via items { title feedURL source } } }`
+	query := `query { followSuggestions(limit: 5) { anchorTitle via items { subscriptionID title source } } }`
 	execGraph(t, handler, authorizeViewer, query, nil, "followSuggestions", &groups)
 	if len(groups) != 1 || groups[0].AnchorTitle != "Feed followed" || len(groups[0].Via) != 1 || groups[0].Via[0] != "Deep Sea" {
 		t.Fatalf("groups = %+v, want one group anchored on the followed feed via Deep Sea", groups)
 	}
 	items := groups[0].Items
-	if len(items) != 1 || items[0].FeedURL != "https://feeds.example.com/related.xml" || items[0].Source != SuggestionSourceLocal {
+	if len(items) != 1 || items[0].SubscriptionID != string(subs["related"].ID) || items[0].Title != "Feed related" || items[0].Source != SuggestionSourceLocal {
 		t.Fatalf("items = %+v, want only the related feed labelled local", items)
 	}
 
-	// Following the related feed too removes it from the suggestions.
-	if err := st.SetFollow(ctx, "profile-default", subs["related"].ID, true, now); err != nil {
-		t.Fatal(err)
+	// Following the related feed by its id, as a viewer does, removes it.
+	var info FollowInfo
+	execGraph(t, handler, authorizeViewer, `mutation F($id: String!) { setFollow(subscriptionID: $id, on: true) { id followed } }`,
+		map[string]any{"id": items[0].SubscriptionID}, "setFollow", &info)
+	if !info.Followed {
+		t.Fatalf("setFollow = %+v", info)
 	}
 	execGraph(t, handler, authorizeViewer, query, nil, "followSuggestions", &groups)
 	if len(groups) != 0 {
 		t.Fatalf("groups = %+v, want none once every related feed is followed", groups)
+	}
+}
+
+// TestFollowSuggestionsNeverExposeFeedCredentials covers private feeds whose
+// stored address carries credentials and which have no title: the response
+// names them by host alone and contains no part of the secret.
+func TestFollowSuggestionsNeverExposeFeedCredentials(t *testing.T) {
+	handler, subs := suggestionFixture(t,
+		func(name string) string {
+			return "https://alice:hunter2pw@feeds.example.com/private/" + name + "-pathsecret.xml?token=querysecret"
+		},
+		func(string) string { return "" })
+	body, resp := rawGraph(t, handler, authorizeViewer,
+		`query { followSuggestions(limit: 5) { anchorTitle via items { subscriptionID title artworkURL source } } }`, nil)
+	if len(resp.Errors) != 0 {
+		t.Fatalf("errors = %+v", resp.Errors)
+	}
+	for _, secret := range []string{"alice", "hunter2pw", "pathsecret", "querysecret", "private/", "token"} {
+		if strings.Contains(body, secret) {
+			t.Fatalf("response leaks %q: %s", secret, body)
+		}
+	}
+	var groups []FeedSuggestionGroup
+	execGraph(t, handler, authorizeViewer, `query { followSuggestions { anchorTitle items { subscriptionID title } } }`, nil, "followSuggestions", &groups)
+	if len(groups) != 1 || groups[0].AnchorTitle != "feeds.example.com" || len(groups[0].Items) != 1 ||
+		groups[0].Items[0].Title != "feeds.example.com" || groups[0].Items[0].SubscriptionID != string(subs["related"].ID) {
+		t.Fatalf("groups = %+v, want host-only names and the related Subscription id", groups)
 	}
 }

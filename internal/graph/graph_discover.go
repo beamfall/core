@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 
 	"github.com/beamfall/core/internal/artwork"
@@ -41,9 +42,19 @@ type FeedCategorizer interface {
 // the Profile follows: AnchorTitle names that feed and Via the related
 // Entities they share.
 type FeedSuggestionGroup struct {
-	AnchorTitle string               `json:"anchorTitle"`
-	Via         []string             `json:"via"`
-	Items       []FeedTrendingResult `json:"items"`
+	AnchorTitle string           `json:"anchorTitle"`
+	Via         []string         `json:"via"`
+	Items       []FeedSuggestion `json:"items"`
+}
+
+// FeedSuggestion is a feed already on this server, named by its Subscription
+// id so a viewer follows it with setFollow. It never carries the stored feed
+// address: a private feed's address can hold its credentials.
+type FeedSuggestion struct {
+	SubscriptionID string `json:"subscriptionID"`
+	Title          string `json:"title"`
+	ArtworkURL     string `json:"artworkURL"`
+	Source         string `json:"source"`
 }
 
 const (
@@ -220,7 +231,7 @@ func (h *Handler) librarySuggestions(ctx context.Context, libraryID store.Librar
 	groups := []FeedSuggestionGroup{}
 	for _, match := range matches {
 		candidate, isFeed := byContainer[match.Candidate.ID]
-		if !isFeed || strings.TrimSpace(candidate.FeedURL) == "" {
+		if !isFeed {
 			continue
 		}
 		at, seen := index[match.Anchor]
@@ -228,7 +239,7 @@ func (h *Handler) librarySuggestions(ctx context.Context, libraryID store.Librar
 			anchor := byContainer[match.Anchor]
 			at = len(groups)
 			index[match.Anchor] = at
-			groups = append(groups, FeedSuggestionGroup{AnchorTitle: subscriptionDisplayTitle(anchor, ""), Via: []string{}, Items: []FeedTrendingResult{}})
+			groups = append(groups, FeedSuggestionGroup{AnchorTitle: subscriptionDisplayTitle(anchor, ""), Via: []string{}, Items: []FeedSuggestion{}})
 		}
 		group := &groups[at]
 		for _, via := range match.Via {
@@ -236,22 +247,29 @@ func (h *Handler) librarySuggestions(ctx context.Context, libraryID store.Librar
 				group.Via = append(group.Via, title)
 			}
 		}
-		group.Items = append(group.Items, FeedTrendingResult{
-			Title:      subscriptionDisplayTitle(candidate, match.Candidate.Title),
-			FeedURL:    candidate.FeedURL,
-			ArtworkURL: h.entityArtworkSlots(match.Candidate.ID)[artwork.SlotPoster],
-			Source:     SuggestionSourceLocal,
+		group.Items = append(group.Items, FeedSuggestion{
+			SubscriptionID: string(candidate.ID),
+			Title:          subscriptionDisplayTitle(candidate, match.Candidate.Title),
+			ArtworkURL:     h.entityArtworkSlots(match.Candidate.ID)[artwork.SlotPoster],
+			Source:         SuggestionSourceLocal,
 		})
 	}
 	return groups, nil
 }
 
+// subscriptionDisplayTitle names a Subscription for any viewer. The stored
+// feed address can carry a private feed's credentials (userinfo, a token in
+// the path or query), so it is never returned: without a title the name is
+// the feed's host alone.
 func subscriptionDisplayTitle(subscription store.Subscription, fallback string) string {
-	if title := strings.TrimSpace(subscription.Title); title != "" {
-		return title
+	feedURL := strings.TrimSpace(subscription.FeedURL)
+	for _, title := range []string{subscription.Title, fallback} {
+		if title = strings.TrimSpace(title); title != "" && title != feedURL {
+			return title
+		}
 	}
-	if title := strings.TrimSpace(fallback); title != "" {
-		return title
+	if parsed, err := url.Parse(feedURL); err == nil {
+		return parsed.Hostname()
 	}
-	return subscription.FeedURL
+	return ""
 }

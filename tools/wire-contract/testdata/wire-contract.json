@@ -12270,15 +12270,11 @@
                 "kind": "scalar"
               },
               {
-                "name": "description",
-                "kind": "scalar"
-              },
-              {
-                "name": "feedURL",
-                "kind": "scalar"
-              },
-              {
                 "name": "source",
+                "kind": "scalar"
+              },
+              {
+                "name": "subscriptionID",
                 "kind": "scalar"
               },
               {
@@ -12293,15 +12289,11 @@
               "kind": "scalar"
             },
             {
-              "name": "description",
-              "kind": "scalar"
-            },
-            {
-              "name": "feedURL",
-              "kind": "scalar"
-            },
-            {
               "name": "source",
+              "kind": "scalar"
+            },
+            {
+              "name": "subscriptionID",
               "kind": "scalar"
             },
             {

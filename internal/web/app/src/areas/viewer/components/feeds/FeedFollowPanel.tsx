@@ -5,9 +5,11 @@ import { graphqlErrorCode } from "@/lib/api";
 import {
   type FeedSearchResult,
   type FeedSubscription,
+  type FeedSuggestion,
   type FeedTrendingResult,
   followFeed,
   searchFeeds,
+  setFollow,
 } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import {
@@ -104,17 +106,14 @@ export function FeedFollowPanel({
     }
   }
 
-  async function follow(feedURL: string) {
-    setFollowing(feedURL);
+  // key names the row in `following` and `followed`: a feed address, or
+  // "sub:<id>" for a suggestion, which is followed by its Subscription id.
+  async function runFollow(key: string, action: () => Promise<void>) {
+    setFollowing(key);
     setFollowFailed(null);
     try {
-      const subscription = await followFeed(feedURL, {
-        libraryID,
-        downloadPolicy: policy,
-        latestN: policy === "latest" ? DEFAULT_LATEST_N : undefined,
-      });
-      setFollowed((prev) => new Set(prev).add(feedURL));
-      onFollowed(subscription);
+      await action();
+      setFollowed((prev) => new Set(prev).add(key));
     } catch (err) {
       setFollowFailed(followErrorClass(err));
     } finally {
@@ -122,15 +121,35 @@ export function FeedFollowPanel({
     }
   }
 
-  function followButton(feedURL: string, title: string) {
-    const done = followed.has(feedURL);
+  function follow(feedURL: string) {
+    return runFollow(feedURL, async () => {
+      onFollowed(
+        await followFeed(feedURL, {
+          libraryID,
+          downloadPolicy: policy,
+          latestN: policy === "latest" ? DEFAULT_LATEST_N : undefined,
+        }),
+      );
+    });
+  }
+
+  // A suggestion is already on this server: follow its Subscription for this
+  // profile instead of adding the feed again.
+  function followSuggestion(subscriptionID: string) {
+    return runFollow(`sub:${subscriptionID}`, async () => {
+      await setFollow(subscriptionID, true);
+    });
+  }
+
+  function followButton(key: string, title: string, onFollow: () => Promise<void>) {
+    const done = followed.has(key);
     return (
       <Button
         type="button"
         size="sm"
         disabled={done || following !== null}
         aria-label={done ? undefined : t("feedsFollowLabel", { title })}
-        onClick={() => void follow(feedURL)}
+        onClick={() => void onFollow()}
       >
         {done ? t("feedsFollowingNow") : t("feedsFollow")}
       </Button>
@@ -153,32 +172,64 @@ export function FeedFollowPanel({
     }
   }
 
+  function resultRow(row: {
+    key: string;
+    title: string;
+    artworkURL?: string | null;
+    source?: string;
+    description?: string | null;
+    onFollow: () => Promise<void>;
+  }) {
+    const title = row.title || t("feedsUntitled");
+    const sourceKey = row.source ? trendingSourceKey(row.source) : null;
+    return (
+      <li key={row.key} className="flex items-center gap-3">
+        <FeedArtwork title={title} src={row.artworkURL} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="font-medium">{title}</span>
+            {sourceKey && <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>}
+          </div>
+          {row.description && (
+            <span className="break-words text-sm text-[var(--text-muted)]">
+              {brief(row.description)}
+            </span>
+          )}
+        </div>
+        {followButton(row.key, title, row.onFollow)}
+      </li>
+    );
+  }
+
   function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
     return (
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {results.map((result) => {
-          const title = result.title || t("feedsUntitled");
-          const sourceKey = "source" in result ? trendingSourceKey(result.source) : null;
-          return (
-            <li key={result.feedURL} className="flex items-center gap-3">
-              <FeedArtwork title={title} src={result.artworkURL} />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-medium">{title}</span>
-                  {sourceKey && (
-                    <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
-                  )}
-                </div>
-                {result.description && (
-                  <span className="break-words text-sm text-[var(--text-muted)]">
-                    {brief(result.description)}
-                  </span>
-                )}
-              </div>
-              {followButton(result.feedURL, title)}
-            </li>
-          );
-        })}
+        {results.map((result) =>
+          resultRow({
+            key: result.feedURL,
+            title: result.title,
+            artworkURL: result.artworkURL,
+            source: "source" in result ? result.source : undefined,
+            description: result.description,
+            onFollow: () => follow(result.feedURL),
+          }),
+        )}
+      </ul>
+    );
+  }
+
+  function suggestionList(items: ReadonlyArray<FeedSuggestion>) {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {items.map((item) =>
+          resultRow({
+            key: `sub:${item.subscriptionID}`,
+            title: item.title,
+            artworkURL: item.artworkURL,
+            source: item.source,
+            onFollow: () => followSuggestion(item.subscriptionID),
+          }),
+        )}
       </ul>
     );
   }
@@ -263,7 +314,7 @@ export function FeedFollowPanel({
               <span className="font-medium">{t("feedsPastedURL")}</span>
               <span className="break-all text-sm text-[var(--text-muted)]">{state.feedURL}</span>
             </div>
-            {followButton(state.feedURL, t("feedsPastedURL"))}
+            {followButton(state.feedURL, t("feedsPastedURL"), () => follow(state.feedURL))}
           </li>
         </ul>
       )}
@@ -274,7 +325,12 @@ export function FeedFollowPanel({
         hidden={state.kind !== "idle"}
         className={state.kind === "idle" ? "flex flex-col gap-4" : "hidden"}
       >
-        <FeedDiscover language={language} region={region} renderResults={resultList} />
+        <FeedDiscover
+          language={language}
+          region={region}
+          renderResults={resultList}
+          renderSuggestions={suggestionList}
+        />
       </div>
     </section>
   );
