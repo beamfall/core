@@ -990,6 +990,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, err
 	}
 	proxyTeeOwned := true
+	mediaHTTP.SetProxyArchiveRoot(proxyTee.ArchiveDir())
 	defer func() {
 		if proxyTeeOwned {
 			_ = proxyTee.Close()

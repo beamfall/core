@@ -152,4 +152,7 @@ package store
 // CORE-0706 adds 0142_artwork_action, the pending post-commit artwork actions
 // written by identification commits and drained by the artwork worker and its
 // restart replay, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 138
+// CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
+// into, read by Library on the direct byte route's open, off the entity-query
+// hot path.
+const schemaFreezeCatalogMigrations = 139
