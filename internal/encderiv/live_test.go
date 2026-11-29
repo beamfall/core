@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -49,11 +50,15 @@ type liveRunFixture struct {
 
 func newLiveRunFixture(t *testing.T, idle time.Duration) *liveRunFixture {
 	t.Helper()
-	session := newTestLiveSession(t)
+	return startLiveRunFixture(t, newTestLiveSession(t), testLiveRung, idle)
+}
+
+func startLiveRunFixture(t *testing.T, session *LiveSession, rung string, idle time.Duration) *liveRunFixture {
+	t.Helper()
 	source := &countingOpener{data: testPayload(1000)}
 	run, err := StartLiveRun(LiveRunConfig{
 		Session:     session,
-		Rung:        testLiveRung,
+		Rung:        rung,
 		Open:        source.open,
 		Size:        1000,
 		IdleTimeout: idle,
@@ -411,6 +416,93 @@ func TestLiveRunRefusesOversizedUploads(t *testing.T) {
 	}
 }
 
+func TestLiveRunUploadByteBudgets(t *testing.T) {
+	for _, scope := range []string{"run", "session"} {
+		t.Run(scope, func(t *testing.T) {
+			f := newLiveRunFixture(t, time.Minute)
+			// Measure the charge for one file, then leave exactly enough budget
+			// for one more. Empty bodies must still incur a storage charge.
+			if got := f.put(t, "seg00000.m4s", nil, nil); got.status != http.StatusCreated {
+				t.Fatalf("fixture upload status = %d, want 201", got.status)
+			}
+			info, err := os.Stat(filepath.Join(f.session.Dir(), testLiveRung, "seg00000.m4s"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			charge := info.Size() + liveUploadFileOverhead
+			f.session.uploadMu.Lock()
+			if scope == "session" {
+				f.session.uploadedBytes = liveSessionUploadBytes - charge
+			} else {
+				f.run.ep.sink.(*liveSink).uploadedBytes = liveRunUploadBytes - charge
+			}
+			f.session.uploadMu.Unlock()
+			if got := f.put(t, "seg00001.m4s", nil, nil); got.status != http.StatusCreated {
+				t.Fatalf("upload at budget boundary: status = %d, want 201", got.status)
+			}
+			if scope == "session" {
+				const otherRung = "other"
+				if err := os.Mkdir(filepath.Join(f.session.Dir(), otherRung), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				f.run.Finish()
+				f = startLiveRunFixture(t, f.session, otherRung, time.Minute)
+			}
+			got := f.put(t, "seg00002.m4s", nil, nil)
+			if got.status != http.StatusRequestEntityTooLarge || !strings.Contains(string(got.body), "byte budget") {
+				t.Fatalf("over-budget upload: status = %d, body = %q", got.status, got.body)
+			}
+			assertUploadLimitRevoked(t, f)
+			if names := sessionFiles(t, f.session.Dir()); len(names) != 2 {
+				t.Fatalf("over-budget upload left files: %v", names)
+			}
+		})
+	}
+}
+
+func TestLiveRunUploadConcurrency(t *testing.T) {
+	f := newLiveRunFixture(t, time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for i := range liveUploadConcurrency {
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+		started := make(chan struct{})
+		trace := &httptrace.ClientTrace{Got100Continue: func() { close(started) }}
+		url := fmt.Sprintf("%s/seg%05d.m4s", f.run.OutputURL(), i)
+		req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodPut, url, pr)
+		if err != nil {
+			t.Fatal("could not create test upload request")
+		}
+		req.Header.Set("Expect", "100-continue")
+		req.ContentLength = 1
+		go func() { _, _ = f.do(req) }()
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatalf("upload %d did not start", i)
+		}
+	}
+	// The refusal must arrive while every admitted upload is still held.
+	got := f.put(t, "seg99999.m4s", nil, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	if got.status != http.StatusRequestEntityTooLarge || !strings.Contains(string(got.body), "concurrent uploads") {
+		t.Fatalf("excess concurrent upload: status = %d, body = %q", got.status, got.body)
+	}
+	assertUploadLimitRevoked(t, f)
+}
+
+func assertUploadLimitRevoked(t *testing.T, f *liveRunFixture) {
+	t.Helper()
+	select {
+	case <-f.run.Failed():
+	default:
+		t.Fatal("upload limit did not signal encoder failure")
+	}
+	if got := f.put(t, "seg99998.m4s", nil, nil); got.status != http.StatusGone {
+		t.Fatalf("revoked token: upload status = %d, want 410", got.status)
+	}
+}
+
 // signalSink passes uploads to a live sink and closes reading once the sink
 // has consumed the first bytes of a body, by which time its .part file exists.
 type signalSink struct {
@@ -435,7 +527,7 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func TestLiveRunRevokeMidUploadLeavesNoFile(t *testing.T) {
 	session := newTestLiveSession(t)
-	sink := &signalSink{uploadSink: liveSink{session: session, rung: testLiveRung}, reading: make(chan struct{})}
+	sink := &signalSink{uploadSink: &liveSink{session: session, rung: testLiveRung}, reading: make(chan struct{})}
 	source := &countingOpener{data: testPayload(10)}
 	ep, err := startEndpoint(endpointConfig{
 		open:     source.open,
@@ -482,7 +574,7 @@ func TestLiveRunRevokeMidUploadLeavesNoFile(t *testing.T) {
 // Finish must let the upload complete, while refusing any new connection.
 func TestLiveRunFinishStoresTheUploadInFlight(t *testing.T) {
 	session := newTestLiveSession(t)
-	sink := &signalSink{uploadSink: liveSink{session: session, rung: testLiveRung}, reading: make(chan struct{})}
+	sink := &signalSink{uploadSink: &liveSink{session: session, rung: testLiveRung}, reading: make(chan struct{})}
 	source := &countingOpener{data: testPayload(10)}
 	ep, err := startEndpoint(endpointConfig{
 		open:     source.open,
