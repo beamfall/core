@@ -159,4 +159,6 @@ package store
 // CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
 // into, read by Library on the direct byte route's open, off the entity-query
 // hot path.
-const schemaFreezeCatalogMigrations = 141
+// CORE-3650 adds 0146_unowned_file_suppression, separating legacy and owned
+// suppression identities off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 142

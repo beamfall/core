@@ -64,6 +64,12 @@ func TestLibraryHealthIssues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO unmatched_suppression(scope, scope_key, source_handle, actor_profile_id, created_at_ms)
+		VALUES (?, 'sha256:legacy-refusal', '/fixtures/refused', 'profile-legacy', 1234)
+	`, SuppressionScopeFile); err != nil {
+		t.Fatal(err)
+	}
 	suppressed, err := st.QueueUnmatchedRecord(ctx, UnmatchedRecord{
 		Origin: UnmatchedOriginScan, LibraryID: lib.ID, SourceHandle: "/fixtures/suppressed",
 	})

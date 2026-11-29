@@ -19,6 +19,7 @@ import (
 	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/streamtoken"
 )
 
@@ -176,7 +177,8 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 
 func TestEncryptedFileSuppressionOverGraphQL(t *testing.T) {
 	ctx := t.Context()
-	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	dataDir := t.TempDir()
+	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,28 +284,36 @@ func TestEncryptedFileSuppressionOverGraphQL(t *testing.T) {
 	}
 	assertList(recordID, false)
 
-	// A pre-upgrade suppression can still carry this record's provenance in
-	// the catalog while the record itself is sealed.
+	// A plaintext record with the same path must never acquire legacy
+	// provenance while the encrypted record is sealed.
 	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SuppressUnmatched(ctx, store.UnmatchedSuppression{
-		Scope: store.SuppressionScopeFile, Key: fingerprint, SourceHandle: handle, ActorProfileID: "profile-default",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	plaintextID := queueTestRecord(t, st, handle)
+	storetest.SeedLegacyFileSuppression(t, dataDir, fingerprint, handle, "profile-legacy")
 	all := auth.Scope{AllLibraries: true, Revealed: true}
 	if listed, err := handler.unmatchedSuppressions(ctx, all, request{}); err != nil || len(listed) != 0 {
 		t.Fatalf("all-Libraries sealed suppressions = %#v, %v; want zero", listed, err)
 	}
+	if removed, err := handler.resetUnmatchedSuppression(ctx, all, request{
+		Variables: map[string]any{"scope": store.SuppressionScopeFile, "fingerprint": fingerprint},
+	}); err == nil || err.Error() != "unknown unmatched record" || removed {
+		t.Fatalf("all-Libraries recordless reset = %v, %v; want unknown unmatched record", removed, err)
+	}
+	assertList("", false)
+	grant("library-local")
+	assertList(plaintextID, false)
 	assertList("", false)
 	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
 		t.Fatal(err)
 	}
-	grant("library-local")
 	assertList("", false)
 	grant(libraryID)
-	assertList("", true)
+	assertList(recordID, false)
+	assertList("", false)
+	if active, err := st.UnmatchedSuppressed(ctx, store.SuppressionScopeFile, fingerprint); err != nil || !active {
+		t.Fatalf("legacy suppression after unsealing = %t, %v; want active", active, err)
+	}
 }
 
 func TestUnmatchedSuppressionVisibilityOverGraphQL(t *testing.T) {
@@ -326,7 +336,6 @@ func TestUnmatchedSuppressionVisibilityOverGraphQL(t *testing.T) {
 		{Scope: store.SuppressionScopeSourceRecord, Key: recordID, RecordID: recordID, SourceHandle: sourceHandle, ActorProfileID: actor},
 		{Scope: store.SuppressionScopeCandidate, Key: store.CandidateSuppressionKey(recordID, "cand-9"), RecordID: recordID, SourceHandle: sourceHandle, ActorProfileID: actor},
 		{Scope: store.SuppressionScopeSourceRecord, Key: otherID, RecordID: otherID},
-		{Scope: store.SuppressionScopeFile, Key: "fingerprint-global", SourceHandle: "/global/refused/item"},
 	} {
 		if err := st.SuppressUnmatched(ctx, suppression); err != nil {
 			t.Fatal(err)

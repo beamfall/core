@@ -34,7 +34,6 @@ type UnmatchedSuppression struct {
 	// and never parses it for meaning.
 	Key string
 	// RecordID names the Unmatched Record that supplies the suppression's provenance.
-	// It is empty for a recordless file suppression.
 	RecordID string
 	// SourceHandle is the display handle captured at suppression time (a path or
 	// an external-id summary). Context only — never the durable identity.
@@ -62,14 +61,9 @@ func validSuppressionScope(scope string) bool {
 }
 
 // SuppressUnmatched records one scoped suppression. It is idempotent on
-// (scope, key): re-suppressing the same identity refreshes the provenance rather
-// than creating a second row, so a retry after a transport error can never leave
-// a partial or duplicated suppression. Suppressing one scope leaves both sibling
-// scopes untouched — they are separate rows by construction. Server-internal
-// write; the calling surface resolves visibility and authorization. A
-// suppression naming a record is stored on that record's plane, so the
-// provenance of an Encrypted Library's record never reaches catalog.db; one
-// naming no record stays in catalog.db.
+// the owned (scope, key) on the record's plane. The catalog index separates
+// owned rows from older unowned rows so a new suppression preserves the
+// older row. The calling surface resolves visibility and authorization.
 func (s *Store) SuppressUnmatched(ctx context.Context, suppression UnmatchedSuppression) error {
 	if !validSuppressionScope(suppression.Scope) {
 		return ValidationError("scope must be source-record, file, or candidate")
@@ -93,12 +87,12 @@ func (s *Store) SuppressUnmatched(ctx context.Context, suppression UnmatchedSupp
 	_, err = plane.writer.ExecContext(ctx, `
 		INSERT INTO unmatched_suppression(scope, scope_key, record_id, source_handle, actor_profile_id, created_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(scope, scope_key) DO UPDATE SET
+		ON CONFLICT DO UPDATE SET
 			record_id = excluded.record_id,
 			source_handle = excluded.source_handle,
 			actor_profile_id = excluded.actor_profile_id,
 			created_at_ms = excluded.created_at_ms
-	`, suppression.Scope, suppression.Key, nullString(suppression.RecordID),
+	`, suppression.Scope, suppression.Key, suppression.RecordID,
 		suppression.SourceHandle, nullString(string(suppression.ActorProfileID)),
 		timeToMillis(createdAt.UTC()))
 	return err
@@ -108,13 +102,13 @@ func (s *Store) SuppressUnmatched(ctx context.Context, suppression UnmatchedSupp
 // suppression can never fall back to the shared catalog.
 func (s *Store) unmatchedSuppressionPlaneLocked(ctx context.Context, recordID string) (catalogPlane, error) {
 	if recordID == "" {
-		return catalogPlane{writer: s.catalogW, reader: s.catalogR}, nil
+		return catalogPlane{}, ErrUnmatchedRecordNotFound
 	}
 	return s.unmatchedRecordPlaneLocked(ctx, recordID)
 }
 
 // ResetUnmatchedSuppression lifts one scoped suppression with the specified
-// record provenance. An empty recordID addresses a recordless suppression.
+// record provenance.
 func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key, recordID string) (bool, error) {
 	if !validSuppressionScope(scope) {
 		return false, ValidationError("scope must be source-record, file, or candidate")
@@ -131,13 +125,8 @@ func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key, recor
 	if err != nil {
 		return false, err
 	}
-	if scope == SuppressionScopeFile && recordID != "" {
-		if err := s.adoptLegacyFileSuppressionsLocked(ctx, key); err != nil {
-			return false, err
-		}
-	}
 	result, err := plane.writer.ExecContext(ctx,
-		"DELETE FROM unmatched_suppression WHERE scope = ? AND scope_key = ? AND record_id IS ?", scope, key, nullString(recordID))
+		"DELETE FROM unmatched_suppression WHERE scope = ? AND scope_key = ? AND record_id = ?", scope, key, recordID)
 	if err != nil {
 		return false, err
 	}
@@ -173,12 +162,9 @@ func (s *Store) UnmatchedSuppressed(ctx context.Context, scope, key string) (boo
 // UnmatchedSuppressions lists visible active suppressions, newest first.
 // A recordID narrows the list to that record, including after resolution.
 func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string, filter LibraryFilter) ([]UnmatchedSuppression, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return nil, err
-	}
-	if err := s.adoptLegacyFileSuppressionsLocked(ctx, ""); err != nil {
 		return nil, err
 	}
 	libraries, err := loadLibraries(ctx, s.catalogR)

@@ -177,6 +177,22 @@ func OpenSQLiteDB(t testing.TB) *sql.DB {
 	return db
 }
 
+// SeedLegacyFileSuppression sets up an unowned row written by an older server.
+func SeedLegacyFileSuppression(t testing.TB, dataDir, fingerprint, handle string, actor store.ProfileID) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
+	if err != nil {
+		t.Fatalf("open catalog fixture: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO unmatched_suppression(scope, scope_key, source_handle, actor_profile_id, created_at_ms)
+		VALUES (?, ?, ?, ?, 1234)
+	`, store.SuppressionScopeFile, fingerprint, handle, actor); err != nil {
+		t.Fatalf("seed legacy file suppression: %v", err)
+	}
+}
+
 // RecordedSourceEnd reads the persisted EOF for a source generation in the
 // local fixture catalog.
 func RecordedSourceEnd(t testing.TB, dataDir, fingerprint, generation string) float64 {

@@ -157,3 +157,85 @@ func TestSuppressUnmatchedRefusesUnknownRecord(t *testing.T) {
 		t.Fatalf("UnmatchedSuppressed = %v, %v; want no row written", suppressed, err)
 	}
 }
+
+func TestLegacyFileSuppressionStaysUnowned(t *testing.T) {
+	ctx := t.Context()
+	dir := migratedDataDir(t)
+	open := func() *Store {
+		t.Helper()
+		st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	st := open()
+	const id = "urec-legacy-path"
+	const key = "sha256:legacy"
+	const handle = "/media/one.mkv"
+	queueSuppressionRecord(t, st, id)
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO unmatched_suppression(scope, scope_key, source_handle, actor_profile_id, created_at_ms)
+		VALUES (?, ?, ?, 'profile-legacy', 1234)
+	`, SuppressionScopeFile, key, handle); err != nil {
+		t.Fatal(err)
+	}
+
+	all := LibraryFilter{AllLibraries: true}
+	assertLegacy := func() {
+		t.Helper()
+		if active, err := st.UnmatchedSuppressed(ctx, SuppressionScopeFile, key); err != nil || !active {
+			t.Fatalf("legacy matching = %v, %v; want true", active, err)
+		}
+		var rows int
+		err := st.catalogR.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM unmatched_suppression
+			WHERE scope = ? AND scope_key = ? AND record_id IS NULL
+			AND source_handle = ? AND actor_profile_id = 'profile-legacy' AND created_at_ms = 1234
+		`, SuppressionScopeFile, key, handle).Scan(&rows)
+		if err != nil || rows != 1 {
+			t.Fatalf("unchanged legacy rows = %d, %v; want one", rows, err)
+		}
+	}
+	assertHidden := func() {
+		t.Helper()
+		for _, recordID := range []string{"", id} {
+			if rows, err := st.UnmatchedSuppressions(ctx, recordID, all); err != nil || len(rows) != 0 {
+				t.Fatalf("suppressions for %q = %#v, %v; want empty", recordID, rows, err)
+			}
+		}
+	}
+	assertHidden()
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, key, id); err != nil || removed {
+		t.Fatalf("record reset of legacy row = %v, %v; want false", removed, err)
+	}
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, key, ""); !errors.Is(err, ErrUnmatchedRecordNotFound) || removed {
+		t.Fatalf("recordless reset = %v, %v; want record not found", removed, err)
+	}
+	if err := st.SuppressUnmatched(ctx, UnmatchedSuppression{Scope: SuppressionScopeFile, Key: key}); !errors.Is(err, ErrUnmatchedRecordNotFound) {
+		t.Fatalf("recordless suppression error = %v; want record not found", err)
+	}
+	assertLegacy()
+
+	for range 2 {
+		if err := st.SuppressUnmatched(ctx, UnmatchedSuppression{
+			Scope: SuppressionScopeFile, Key: key, RecordID: id, SourceHandle: handle, ActorProfileID: "profile-new",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rows, err := st.UnmatchedSuppressions(ctx, id, all); err != nil || len(rows) != 1 || rows[0].ActorProfileID != "profile-new" {
+		t.Fatalf("owned suppression = %#v, %v; want one with the new actor", rows, err)
+	}
+	assertLegacy()
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, key, id); err != nil || !removed {
+		t.Fatalf("owned reset = %v, %v; want true", removed, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = open()
+	assertHidden()
+	assertLegacy()
+}

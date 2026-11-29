@@ -533,9 +533,6 @@ func (h *Handler) suppressUnmatched(ctx context.Context, scope auth.Scope, req r
 	if err != nil {
 		return false, err
 	}
-	if suppression.RecordID == "" {
-		return false, clientError("unknown unmatched record")
-	}
 	suppression.ActorProfileID = scope.ProfileID
 	suppression.CreatedAt = time.Now().UTC()
 	if err := h.store.SuppressUnmatched(ctx, suppression); err != nil {
@@ -574,10 +571,6 @@ func (h *Handler) suppressionTarget(ctx context.Context, scope auth.Scope, req r
 		fingerprint := trimmedVariable(req, "fingerprint")
 		if fingerprint == "" {
 			return store.UnmatchedSuppression{}, clientError("fingerprint is required for the file scope")
-		}
-		// An all-Libraries caller can still reset a legacy recordless suppression.
-		if recordID == "" && scope.AllLibraries {
-			return store.UnmatchedSuppression{Scope: suppressionScope, Key: fingerprint}, nil
 		}
 		record, err := h.visibleUnmatchedRecord(ctx, scope, recordID)
 		if err != nil {
