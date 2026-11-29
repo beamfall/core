@@ -7,6 +7,7 @@
 
 import { getExpectedProfile, graphql } from "@/lib/api";
 import type {
+  FeedPreview,
   FeedSearchResult,
   FeedSubscription,
   FeedTrendingResult,
@@ -26,6 +27,8 @@ const FEED_SUBSCRIPTIONS_QUERY = `query FeedSubscriptions($libraryID: String!) {
 const FEED_SUBSCRIPTION_IDS_QUERY =
   "query FeedSubscriptionIDs($libraryID: String!) { subscriptions(libraryID: $libraryID) { id } }";
 const FOLLOW_FEED_MUTATION = `mutation FollowFeed($feedURL: String!, $libraryID: String, $downloadPolicy: String, $latestN: Int) { followFeed(feedURL: $feedURL, libraryID: $libraryID, downloadPolicy: $downloadPolicy, latestN: $latestN) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
+const PREVIEW_FEED_MUTATION =
+  "mutation PreviewFeed($feedURL: String!, $libraryID: String, $entryID: String) { previewFeed(feedURL: $feedURL, libraryID: $libraryID, entryID: $entryID) { title mediaID entries { entryID title publishedAt durationSeconds } } }";
 const REFRESH_SUBSCRIPTION_MUTATION = `mutation RefreshSubscription($id: String!) { refreshSubscription(id: $id) { id title healthStatus lastErrorClass failingSince nextPollAt } }`;
 const SET_DOWNLOAD_POLICY_MUTATION = `mutation SetSubscriptionDownloadPolicy($id: String!, $downloadPolicy: String!, $latestN: Int, $confirmEverything: Boolean) { setSubscriptionDownloadPolicy(id: $id, downloadPolicy: $downloadPolicy, latestN: $latestN, confirmEverything: $confirmEverything) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const SET_FOLLOW_MUTATION =
@@ -96,6 +99,20 @@ export async function followFeed(
     latestN: options.latestN ?? null,
   });
   return data.followFeed;
+}
+
+/** List a feed's recent entries without following it; with entryID, also get the
+ * Media that entry plays as. Nothing is stored in the library (CORE-3672). */
+export async function previewFeed(
+  feedURL: string,
+  options: { libraryID?: string; entryID?: string } = {},
+): Promise<FeedPreview> {
+  const data = await graphql<{ previewFeed: FeedPreview }>(PREVIEW_FEED_MUTATION, {
+    feedURL,
+    libraryID: options.libraryID ?? null,
+    entryID: options.entryID ?? null,
+  });
+  return data.previewFeed;
 }
 
 /** Ask for a poll now. The server refuses with THROTTLED inside five minutes

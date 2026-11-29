@@ -7,4 +7,4 @@
 
 ## 2. Clients
 
-- [ ] 2.1 Web, Apple and Android preview UI (follow-up)
+- [x] 2.1 Web, Apple and Android preview UI (follow-up)

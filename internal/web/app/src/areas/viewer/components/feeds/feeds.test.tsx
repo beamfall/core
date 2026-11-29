@@ -9,6 +9,7 @@ import {
   type FeedSubscription,
   fetchTrendingFeeds,
   followFeed,
+  previewFeed,
   queuePlayNextMedia,
   refreshSubscription,
   type SubscriptionEntry,
@@ -48,6 +49,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     searchFeeds: vi.fn(),
     fetchTrendingFeeds: vi.fn(),
     followFeed: vi.fn(),
+    previewFeed: vi.fn(),
     queuePlayNextMedia: vi.fn(),
     refreshSubscription: vi.fn(),
     setSubscriptionDownloadPolicy: vi.fn(),
@@ -61,6 +63,7 @@ beforeEach(() => {
   vi.mocked(fetchTrendingFeeds).mockReset();
   vi.mocked(fetchTrendingFeeds).mockResolvedValue([]);
   vi.mocked(followFeed).mockReset();
+  vi.mocked(previewFeed).mockReset();
   vi.mocked(queuePlayNextMedia).mockReset();
   vi.mocked(refreshSubscription).mockReset();
   vi.mocked(setSubscriptionDownloadPolicy).mockReset();
@@ -281,6 +284,43 @@ describe("FeedFollowPanel", () => {
     });
     expect(onFollowed).toHaveBeenCalledWith(subscription());
     expect(await screen.findByRole("button", { name: "Following" })).toBeDisabled();
+  });
+
+  it("lists a feed's episodes and plays one without following", async () => {
+    const user = userEvent.setup();
+    vi.mocked(searchFeeds).mockResolvedValue([
+      { title: "Morning Notes", feedURL: "https://feeds.example.org/morning.xml" },
+    ]);
+    vi.mocked(previewFeed).mockImplementation(async (_url, options) =>
+      options?.entryID
+        ? { title: "Morning Notes", entries: [], mediaID: "preview-media-1" }
+        : {
+            title: "Morning Notes",
+            entries: [{ entryID: "e1", title: "Pilot", durationSeconds: 60 }],
+          },
+    );
+    wrap(
+      <Routes>
+        <Route path="/" element={<FeedFollowPanel libraryID="lib-1" onFollowed={vi.fn()} />} />
+        <Route path="/watch/:id" element={<span>player</span>} />
+      </Routes>,
+    );
+    await user.type(screen.getByRole("searchbox"), "morning");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await user.click(await screen.findByRole("button", { name: "Preview episodes" }));
+
+    expect(previewFeed).toHaveBeenCalledWith("https://feeds.example.org/morning.xml", {
+      libraryID: "lib-1",
+    });
+    await user.click(await screen.findByRole("button", { name: "Play preview of Pilot" }));
+    await waitFor(() =>
+      expect(previewFeed).toHaveBeenCalledWith("https://feeds.example.org/morning.xml", {
+        libraryID: "lib-1",
+        entryID: "e1",
+      }),
+    );
+    expect(await screen.findByText("player")).toBeInTheDocument();
+    expect(followFeed).not.toHaveBeenCalled();
   });
 
   it("follows HTTP and credentialed feed addresses directly without calling discovery", async () => {
