@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -264,6 +265,68 @@ func TestRevokeAllDevicesResolvesSessionsAfterEachRevoke(t *testing.T) {
 	}
 	if !slices.Equal(term.aborted, []store.SessionID{renewedID}) {
 		t.Fatalf("aborted session IDs = %v, want [%s]", term.aborted, renewedID)
+	}
+}
+
+func TestRevokeAllDevicesContinuesAfterRepeatedLookupFailure(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	const first store.DeviceID = "device-first"
+	const second store.DeviceID = "device-second"
+	const secondSession store.SessionID = "session-second"
+	enrollRevokeAllDevice(t, st, first, "A", "session-first")
+	enrollRevokeAllDevice(t, st, second, "B", secondSession)
+	if err := st.RevokeDevice(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	device, err := st.Device(ctx, second)
+	if err != nil || device.Revoked {
+		t.Fatalf("second device fixture: revoked = %t, err = %v", device.Revoked, err)
+	}
+	ids, err := st.DeviceTranscodeSessionIDs(ctx, second)
+	if err != nil || !slices.Contains(ids, secondSession) {
+		t.Fatalf("second device session fixture = %v, %v", ids, err)
+	}
+	admin, err := h.auth.Scope(ctx, "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	term := &fakeTerminator{live: map[store.SessionID]int{secondSession: 1}}
+	h.SetTranscodeTerminator(term)
+
+	firstErr := errors.New("first session lookup failed")
+	laterErr := errors.New("later session lookup failed")
+	var lookedUp []store.DeviceID
+	h.deviceTranscodeSessionIDs = func(ctx context.Context, id store.DeviceID) ([]store.SessionID, error) {
+		lookedUp = append(lookedUp, id)
+		switch id {
+		case first:
+			return nil, firstErr
+		case "device-revoked":
+			return nil, laterErr
+		}
+		return st.DeviceTranscodeSessionIDs(ctx, id)
+	}
+	for range 2 {
+		lookedUp = nil
+		_, revokeErr := h.revokeAllDevices(ctx, admin)
+		if !errors.Is(revokeErr, firstErr) {
+			t.Fatalf("revokeAllDevices error = %v, want %v", revokeErr, firstErr)
+		}
+		if len(lookedUp) < 2 || lookedUp[0] != first || lookedUp[1] != second {
+			t.Fatalf("lookups = %v, want failing device %s followed by %s", lookedUp, first, second)
+		}
+		device, err := st.Device(ctx, second)
+		if err != nil || !device.Revoked {
+			t.Fatalf("second device after lookup failure: revoked = %t, err = %v", device.Revoked, err)
+		}
+		if !errors.Is(revokeErr, laterErr) {
+			t.Fatalf("revokeAllDevices error = %v, want joined error containing %v", revokeErr, laterErr)
+		}
+	}
+	if !slices.Equal(term.aborted, []store.SessionID{secondSession}) {
+		t.Fatalf("aborted sessions = %v, want [%s]", term.aborted, secondSession)
 	}
 }
 

@@ -68,6 +68,11 @@ func (s *Store) SessionIDsByDevice(ctx context.Context) (map[DeviceID][]SessionI
 	return out, rows.Err()
 }
 
+const (
+	deviceGrantSessionIDsSQL = `SELECT DISTINCT session_id FROM stream_token_ledger WHERE device_id = ?`
+	deviceAuthSessionIDsSQL  = `SELECT id FROM auth_session WHERE device_id = ?`
+)
+
 // DeviceTranscodeSessionIDs returns the auth and retained grant session IDs
 // for a device. Either source may still identify a running transcode after
 // renewal, grant expiry, or playback ending.
@@ -77,13 +82,11 @@ func (s *Store) DeviceTranscodeSessionIDs(ctx context.Context, deviceID DeviceID
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	grants, err := queryIDs[SessionID](ctx, s.eventsR, `
-		SELECT DISTINCT session_id FROM stream_token_ledger WHERE device_id = ?`, deviceID)
+	grants, err := queryIDs[SessionID](ctx, s.eventsR, deviceGrantSessionIDsSQL, deviceID)
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := queryIDs[SessionID](ctx, s.catalogR, `
-		SELECT id FROM auth_session WHERE device_id = ?`, deviceID)
+	sessions, err := queryIDs[SessionID](ctx, s.catalogR, deviceAuthSessionIDsSQL, deviceID)
 	if err != nil {
 		return nil, err
 	}

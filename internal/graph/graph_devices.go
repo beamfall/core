@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -107,57 +108,51 @@ const deviceSessionLookupTimeout = 5 * time.Second
 // operator's own browser is never revoked from here — that would lock them
 // out). The Revoked flag fails the device's next per-event scope re-evaluation
 // and allows playback cleanup to be retried. Playback receives the stop signal
-// before each audit. Teardowns are joined on exit so a slow encoder cannot delay
-// revoking the next device. Admin-gated by the caller.
+// before each audit. Per-device errors are returned together after the remaining
+// devices are processed and all teardowns finish. Admin-gated by the caller.
 func (h *Handler) revokeAllDevices(ctx context.Context, scope auth.Scope) (RevokeAllDevicesResult, error) {
 	list, err := h.store.ListDevices(ctx)
 	if err != nil {
 		return RevokeAllDevicesResult{}, err
 	}
 	result := RevokeAllDevicesResult{}
-	var waits []func()
-	defer func() {
-		var pending sync.WaitGroup
-		for _, wait := range waits {
-			pending.Go(wait)
-		}
-		pending.Wait()
-	}()
+	var revocationErrors []error
+	var teardowns sync.WaitGroup
 	for _, d := range list {
 		if d.ID == scope.DeviceID {
 			continue
 		}
 		if !d.Revoked {
 			if err := h.store.RevokeDevice(ctx, d.ID); err != nil {
-				return RevokeAllDevicesResult{}, err
+				revocationErrors = append(revocationErrors, err)
+				continue
 			}
 			result.RevokedCount++
 		}
 
-		var resolveErr error
 		if h.transcodeTerminator != nil {
 			// The durable revoke fences renewal. Resolve sessions here so a renewal
 			// during an earlier device's audit is visible to playback.
 			lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deviceSessionLookupTimeout)
 			sessionIDs, err := h.deviceTranscodeSessionIDs(lookupCtx, d.ID)
 			cancel()
-			resolveErr = err
+			if err != nil {
+				revocationErrors = append(revocationErrors, err)
+			}
 			// Device matching still cuts off tagged playback if the lookup failed.
 			aborted, wait := h.transcodeTerminator.RevokeDeviceTranscodes(d.ID, sessionIDs)
 			result.TranscodesAborted += aborted
-			waits = append(waits, wait)
+			teardowns.Go(wait)
 		}
 		if !d.Revoked {
 			auditCtx, cancel := postDispatchAuditContext(ctx)
 			auditErr := h.logActivity(auditCtx, scope, store.ActivityDeviceRevoke, "device", string(d.ID), "")
 			cancel()
 			if auditErr != nil {
-				return RevokeAllDevicesResult{}, auditErr
+				revocationErrors = append(revocationErrors, auditErr)
 			}
 		}
-		if resolveErr != nil {
-			return RevokeAllDevicesResult{}, resolveErr
-		}
 	}
-	return result, nil
+	teardowns.Wait()
+	return result, errors.Join(revocationErrors...)
 }

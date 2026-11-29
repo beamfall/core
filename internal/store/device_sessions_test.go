@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,5 +81,40 @@ func TestDeviceTranscodeSessionIDs(t *testing.T) {
 	ids, err := st.DeviceTranscodeSessionIDs(ctx, device)
 	if want := []SessionID{authOnly, both, grantOnly}; err != nil || !slices.Equal(ids, want) {
 		t.Fatalf("DeviceTranscodeSessionIDs = %v, %v, want %v", ids, err, want)
+	}
+}
+
+func TestDeviceTranscodeSessionIDsUseCoveringIndexes(t *testing.T) {
+	st := openSeeded(t)
+	for _, lookup := range []struct {
+		table, query, index string
+		db                  *sql.DB
+	}{
+		{"stream_token_ledger", deviceGrantSessionIDsSQL, "idx_stream_token_ledger_device_session", st.eventsR},
+		{"auth_session", deviceAuthSessionIDsSQL, "idx_auth_session_device_id", st.catalogR},
+	} {
+		t.Run(lookup.table, func(t *testing.T) {
+			rows, err := lookup.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+lookup.query, "device-tv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			want := "SEARCH " + lookup.table + " USING COVERING INDEX " + lookup.index + " (device_id=?)"
+			if !slices.ContainsFunc(plan, func(detail string) bool { return strings.HasPrefix(detail, want) }) {
+				t.Fatalf("query plan = %q, want %q", plan, want)
+			}
+		})
 	}
 }
