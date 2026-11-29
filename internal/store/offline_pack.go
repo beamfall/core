@@ -120,7 +120,7 @@ func (s *Store) CreateOfflinePack(ctx context.Context, pack OfflinePack, items [
 	return s.createOfflinePack(ctx, pack, items, now, nil)
 }
 
-func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, snapshot []offlinePackPolicyRead) (OfflinePack, error) {
+func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, authorization *offlinePackAuthorization) (OfflinePack, error) {
 	pack.TargetKind = strings.TrimSpace(pack.TargetKind)
 	if pack.ProfileID == "" {
 		return OfflinePack{}, ValidationError("profile ID is required")
@@ -153,7 +153,7 @@ func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items [
 	}
 	pack.CreatedAt = now.UTC()
 	pack.UpdatedAt = pack.CreatedAt
-	if snapshot == nil {
+	if authorization == nil {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 	} else {
@@ -184,8 +184,10 @@ func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items [
 		return OfflinePack{}, err
 	}
 	defer tx.Rollback()
-	if err := s.checkOfflinePackPolicyLocked(ctx, snapshot); err != nil {
-		return OfflinePack{}, err
+	if authorization != nil {
+		if err := s.checkOfflinePackPolicyLocked(ctx, authorization.snapshot); err != nil {
+			return OfflinePack{}, err
+		}
 	}
 	// A purge commits its catalog transaction on this same writer, so it
 	// either landed before this transaction (and is seen here) or runs after
@@ -193,8 +195,8 @@ func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items [
 	if err := offlinePackItemsStillPresentTx(ctx, tx, items, planes); err != nil {
 		return OfflinePack{}, err
 	}
-	var profileExists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM profile WHERE id = ?`, pack.ProfileID).Scan(&profileExists); err != nil {
+	var profileKind ProfileKind
+	if err := tx.QueryRowContext(ctx, `SELECT kind FROM profile WHERE id = ?`, pack.ProfileID).Scan(&profileKind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return OfflinePack{}, ValidationError("profile not found")
 		}
@@ -239,7 +241,7 @@ func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items [
 	if err != nil {
 		return OfflinePack{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := authorization.commit(ctx, tx, pack.ProfileID, profileKind); err != nil {
 		return OfflinePack{}, err
 	}
 	return created, nil

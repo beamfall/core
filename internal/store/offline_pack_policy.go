@@ -7,14 +7,29 @@ import (
 	"time"
 )
 
-// ErrOfflinePackAuthorizationChanged means the final authorization reads
-// could have observed different policy or Media visibility snapshots.
+// ErrOfflinePackAuthorizationChanged means the final policy or Media
+// visibility could no longer authorize publication at commit.
 var ErrOfflinePackAuthorizationChanged = errors.New("offline pack authorization changed")
+
+// OfflinePackPublication binds the final policy reads to a commit-time clock
+// and to the encrypted Libraries' Seal state. Guard must invoke commit while
+// holding that state stable, or return an error without invoking it.
+type OfflinePackPublication struct {
+	SessionID SessionID
+	Now       func() time.Time
+	Guard     func(commit func() error) error
+}
 
 // CreateAuthorizedOfflinePack runs the caller's final authorization and manifest
 // signing before publishing a pack. A write to any catalog read by the check
 // invalidates the result, including a write that restores an old value.
-func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, authorize func() (string, error)) (OfflinePack, error) {
+func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePack, items []OfflinePackItem, now time.Time, publication OfflinePackPublication, authorize func() (string, time.Time, error)) (OfflinePack, error) {
+	if publication.Guard == nil {
+		return OfflinePack{}, ErrOfflinePackAuthorizationChanged
+	}
+	if publication.Now == nil {
+		publication.Now = time.Now
+	}
 	snapshot, err := s.offlinePackPolicySnapshot(ctx, pack.LibraryIDs)
 	for _, read := range snapshot {
 		defer read.db.Close()
@@ -23,11 +38,51 @@ func (s *Store) CreateAuthorizedOfflinePack(ctx context.Context, pack OfflinePac
 	if err != nil {
 		return OfflinePack{}, err
 	}
-	pack.Manifest, err = authorize()
+	manifest, revealUntil, err := authorize()
 	if err != nil {
 		return OfflinePack{}, err
 	}
-	return s.createOfflinePack(ctx, pack, items, now, snapshot)
+	pack.Manifest = manifest
+	return s.createOfflinePack(ctx, pack, items, now, &offlinePackAuthorization{
+		snapshot: snapshot, publication: publication, revealUntil: revealUntil,
+	})
+}
+
+type offlinePackAuthorization struct {
+	snapshot    []offlinePackPolicyRead
+	publication OfflinePackPublication
+	revealUntil time.Time
+}
+
+func (a *offlinePackAuthorization) commit(ctx context.Context, tx *sql.Tx, profileID ProfileID, kind ProfileKind) error {
+	if a == nil {
+		return tx.Commit()
+	}
+	var windows []ProfileAccessWindow
+	var extensionUntil time.Time
+	if kind == ProfileManaged {
+		var err error
+		windows, err = readProfileAccessWindows(ctx, tx, profileID)
+		if err != nil {
+			return err
+		}
+		if len(windows) != 0 && a.publication.SessionID != "" {
+			extensionUntil, err = extensionGrantExpiresAt(ctx, tx, profileID, a.publication.SessionID)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return a.publication.Guard(func() error {
+		at := a.publication.Now()
+		if !a.revealUntil.IsZero() && !at.Before(a.revealUntil) {
+			return ErrOfflinePackAuthorizationChanged
+		}
+		if !AllowedAt(windows, at.Local()) && (extensionUntil.IsZero() || !at.Before(extensionUntil)) {
+			return ErrOfflinePackAuthorizationChanged
+		}
+		return tx.Commit()
+	})
 }
 
 type offlinePackPolicyRead struct {

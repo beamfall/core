@@ -100,9 +100,15 @@ func (s *Service) SetSealed(sealed SealedPredicate) {
 	s.sealed = sealed
 }
 
-// SetSealPending wires the lease-free check used while streaming an Original.
+// SetSealPending wires the lease-free check used while opening and streaming
+// an encrypted source.
 func (s *Service) SetSealPending(pending func(store.LibraryID) bool) {
 	s.sealPending = pending
+}
+
+// SetCommitWhileUnsealed wires the Seal guard held through pack publication.
+func (s *Service) SetCommitWhileUnsealed(commit func([]string, func() error) error) {
+	s.commitUnsealed = commit
 }
 
 // SetScopeReauthorizer wires how a build rebuilds its scope from the current
@@ -124,13 +130,17 @@ func (s *Service) SetEncryptedContent(source EncryptedContentSource, encrypted E
 
 const contentReadaheadSize = 256 * 1024
 
-func (s *Service) openContent(libraryID store.LibraryID, path string) (io.ReadSeekCloser, error) {
-	return s.openLibraryContent(libraryID, path, s.isEncrypted(libraryID))
-}
-
-func (s *Service) openLibraryContent(libraryID store.LibraryID, path string, encrypted bool) (io.ReadSeekCloser, error) {
-	if s.content == nil || !encrypted {
+func (s *Service) openBuildContent(ctx context.Context, libraryID store.LibraryID, path string, encrypted bool) (io.ReadSeekCloser, error) {
+	// Resolve encryption before opening the reader. A queued Seal blocks any
+	// nested shared lease acquisition.
+	if !encrypted && !s.isEncrypted(libraryID) {
 		return os.Open(path) //nolint:gosec // authenticated store-owned media path
+	}
+	if s.content == nil {
+		return nil, errors.New("encrypted content source is not wired")
+	}
+	if s.sealPending != nil && s.sealPending(libraryID) {
+		return nil, encryptedBuildRevoked()
 	}
 	// Fail closed: an encrypted object without a resolvable immutable identity
 	// is never served.
@@ -141,7 +151,55 @@ func (s *Service) openLibraryContent(libraryID store.LibraryID, path string, enc
 	if err != nil {
 		return nil, err
 	}
-	reader, err := s.content.OpenDecryptReader(string(libraryID), path, objectClass, immutableObjectID)
+	if s.sealPending == nil {
+		return s.openEncryptedReader(ctx, libraryID, path, objectClass, immutableObjectID)
+	}
+
+	// Watch before opening: the decrypt lease is already held when the
+	// ciphertext header and final frame are first read.
+	ctx, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	poll := s.pipePoll
+	if poll <= 0 {
+		poll = encderiv.DefaultPollInterval
+	}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(poll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if s.sealPending(libraryID) {
+					cancel(encryptedBuildRevoked())
+					return
+				}
+			}
+		}
+	}()
+	src, err := s.openEncryptedReader(ctx, libraryID, path, objectClass, immutableObjectID)
+	if cause := context.Cause(ctx); cause != nil {
+		if src != nil {
+			_ = src.Close()
+		}
+		err = cause
+	}
+	if err != nil {
+		cancel(nil)
+		<-done
+		return nil, err
+	}
+	return &packContentReader{ReadSeekCloser: src, ctx: ctx, cancel: cancel, done: done}, nil
+}
+
+func encryptedBuildRevoked() error {
+	return fmt.Errorf("offline pack seal stopped: %w", encderiv.ErrRevoked)
+}
+
+func (s *Service) openEncryptedReader(ctx context.Context, libraryID store.LibraryID, path, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	reader, err := s.content.OpenDecryptReader(ctx, string(libraryID), path, objectClass, immutableObjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,71 +230,29 @@ func (r *readaheadReadSeekCloser) Seek(offset int64, whence int) (int64, error) 
 
 func (r *readaheadReadSeekCloser) Close() error { return r.src.Close() }
 
-// openPackOriginal lets a pending Seal close the decrypt reader even while a
-// read is stalled. Closing only touches the ciphertext file and releases its
-// lease, so it can run concurrently with the decoder and its readahead buffer.
-func (s *Service) openPackOriginal(ctx context.Context, libraryID store.LibraryID, path string) (io.ReadCloser, error) {
-	// The encryption predicate can take the Library lease. Resolve it before
-	// opening the reader, since a queued Seal blocks nested shared acquisition.
-	encrypted := s.isEncrypted(libraryID)
-	src, err := s.openLibraryContent(libraryID, path, encrypted)
-	if err != nil || s.sealPending == nil || !encrypted {
-		return src, err
-	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	reader := &packOriginalReader{src: src, ctx: ctx, stop: make(chan struct{}), done: make(chan struct{})}
-	poll := s.pipePoll
-	if poll <= 0 {
-		poll = encderiv.DefaultPollInterval
-	}
-	go func() {
-		defer close(reader.done)
-		defer cancel(nil)
-		defer func() { reader.closeErr = src.Close() }()
-		ticker := time.NewTicker(poll)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				reader.interrupted = context.Cause(ctx)
-				return
-			case <-reader.stop:
-				return
-			case <-ticker.C:
-				if s.sealPending(libraryID) {
-					reader.interrupted = fmt.Errorf("offline pack seal stopped: %w", encderiv.ErrRevoked)
-					cancel(reader.interrupted)
-					return
-				}
-			}
-		}
-	}()
-	return reader, nil
+type packContentReader struct {
+	io.ReadSeekCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	done   <-chan struct{}
 }
 
-type packOriginalReader struct {
-	src         io.Reader
-	ctx         context.Context
-	stop, done  chan struct{}
-	interrupted error
-	closeErr    error
-}
-
-func (r *packOriginalReader) Read(p []byte) (int, error) {
+func (r *packContentReader) Read(p []byte) (int, error) {
 	if err := context.Cause(r.ctx); err != nil {
 		return 0, err
 	}
-	n, err := r.src.Read(p)
+	n, err := r.ReadSeekCloser.Read(p)
 	if cause := context.Cause(r.ctx); cause != nil {
 		return 0, cause
 	}
 	return n, err
 }
 
-func (r *packOriginalReader) Close() error {
-	close(r.stop)
+func (r *packContentReader) Close() error {
+	cause := context.Cause(r.ctx)
+	r.cancel(nil)
 	<-r.done
-	return errors.Join(r.interrupted, r.closeErr)
+	return errors.Join(cause, r.ReadSeekCloser.Close())
 }
 
 // filter converts a caller scope into the store read policy with the caller's

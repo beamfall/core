@@ -201,6 +201,7 @@ type packBuildSource struct {
 	selectedVersion string
 	size            uint64
 	storageSize     int64
+	encrypted       bool
 	// transcode marks a video item to transcode before hashing; after the
 	// transcode, path names the temporary MP4 in the pack directory, or, for
 	// an Encrypted Library, staged holds the encrypted derivative instead.
@@ -229,7 +230,8 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 			return nil, errors.New("offline pack supports audio and video Media only")
 		}
 		transcode := media.Class == store.MediaClassVideo && quality != QualityOriginal
-		encryptedTranscode := transcode && s.isEncrypted(media.LibraryID)
+		encrypted := s.isEncrypted(media.LibraryID)
+		encryptedTranscode := transcode && encrypted
 		if encryptedTranscode && s.pipeTranscode == nil {
 			return nil, fmt.Errorf("%w: encrypted-library transcoder is not configured", ErrTranscode)
 		}
@@ -266,7 +268,7 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 		for _, file := range parts {
 			source := packBuildSource{
 				mediaID: id, partOrdinal: file.PartOrdinal, libraryID: media.LibraryID, path: file.Path,
-				selectedVersion: file.VersionLabel, transcode: transcode,
+				selectedVersion: file.VersionLabel, transcode: transcode, encrypted: encrypted,
 			}
 			if file.PartOrdinal == 0 {
 				source.markers = markers
@@ -285,7 +287,7 @@ func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, i
 				if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 					return nil, err
 				}
-				size, err := s.catalogPlaintextSize(media.LibraryID, file)
+				size, err := s.catalogPlaintextSize(ctx, media.LibraryID, file, encrypted)
 				if err != nil {
 					return nil, err
 				}
@@ -316,7 +318,8 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 		if !sources[i].transcode {
 			continue
 		}
-		if s.isEncrypted(sources[i].libraryID) {
+		if sources[i].encrypted || s.isEncrypted(sources[i].libraryID) {
+			sources[i].encrypted = true
 			if err := s.transcodeEncrypted(ctx, scope, &sources[i], packDir, i, quality); err != nil {
 				return err
 			}
@@ -354,6 +357,9 @@ func (s *Service) transcodeSources(ctx context.Context, scope auth.Scope, source
 }
 
 func (s *Service) isEncrypted(libraryID store.LibraryID) bool {
+	if s.sealPending != nil && s.sealPending(libraryID) {
+		return true
+	}
 	return s.encrypted != nil && s.encrypted(libraryID)
 }
 
@@ -375,7 +381,7 @@ func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, sour
 	if err != nil {
 		return err
 	}
-	plaintextSize, err := s.encryptedPlaintextSize(source.libraryID, source.path)
+	plaintextSize, err := s.encryptedPlaintextSize(ctx, source.libraryID, source.path)
 	if err != nil {
 		return err
 	}
@@ -385,7 +391,7 @@ func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, sour
 	}
 	mediaID, libraryID, path, streams := source.mediaID, source.libraryID, source.path, source.streams
 	result, err := encderiv.Run(ctx, encderiv.Job{
-		Open:          func() (io.ReadSeekCloser, error) { return s.openContent(libraryID, path) },
+		Open:          func() (io.ReadSeekCloser, error) { return s.openBuildContent(ctx, libraryID, path, true) },
 		Size:          size,
 		StageDir:      stageDir,
 		StageName:     fmt.Sprintf("%04d", index),
@@ -423,36 +429,45 @@ func (s *Service) transcodeEncrypted(ctx context.Context, scope auth.Scope, sour
 // outside its schedule, has lost its grant to the Library, or a tightened
 // certification ceiling or other change has taken the Media out of scope).
 func (s *Service) buildRevoked(ctx context.Context, scope auth.Scope, mediaID store.MediaID, libraryID store.LibraryID) error {
+	_, err := s.authorizeBuildSource(ctx, scope, mediaID, libraryID)
+	return err
+}
+
+// authorizeBuildSource also returns the expiry of any live Reveal the check used.
+func (s *Service) authorizeBuildSource(ctx context.Context, scope auth.Scope, mediaID store.MediaID, libraryID store.LibraryID) (time.Time, error) {
 	if s.sealed != nil && s.sealed(libraryID) {
-		return errors.New("library is sealed")
+		return time.Time{}, errors.New("library is sealed")
 	}
 	profile, err := s.store.Profile(ctx, scope.ProfileID)
 	if err != nil {
-		return errors.New("profile is unavailable")
+		return time.Time{}, errors.New("profile is unavailable")
 	}
 	if s.reauthorize == nil {
-		return errors.New("profile re-authorization is not configured")
+		return time.Time{}, errors.New("profile re-authorization is not configured")
 	}
 	current, err := s.reauthorize(ctx, scope, profile)
 	if err != nil {
-		return fmt.Errorf("profile authorization is withdrawn: %w", err)
+		return time.Time{}, fmt.Errorf("profile authorization is withdrawn: %w", err)
 	}
 	if !current.AllLibraries && !slices.Contains(current.LibraryIDs, libraryID) {
-		return errors.New("profile no longer has the library")
+		return time.Time{}, errors.New("profile no longer has the library")
 	}
 	filter, err := s.filter(ctx, current)
 	if err != nil {
-		return errors.New("library scope is unavailable")
+		return time.Time{}, errors.New("library scope is unavailable")
 	}
 	filter.PlaybackGate = true
 	visible, err := s.store.VisibleMediaBatch(ctx, []store.MediaID{mediaID}, filter)
 	if err != nil {
-		return errors.New("media visibility is unavailable")
+		return time.Time{}, errors.New("media visibility is unavailable")
 	}
 	if _, ok := visible[mediaID]; !ok {
-		return errors.New("media is no longer visible")
+		return time.Time{}, errors.New("media is no longer visible")
 	}
-	return nil
+	if current.Revealed {
+		return current.ExpiresAt, nil
+	}
+	return time.Time{}, nil
 }
 
 // packSourceDigest is the SHA-256 of the bytes an item seals. A staged
@@ -463,7 +478,7 @@ func (s *Service) packSourceDigest(ctx context.Context, scope auth.Scope, source
 		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return digest, err
 		}
-		return s.hashPackSource(ctx, source.libraryID, source.path, source.storageSize)
+		return s.hashPackSource(ctx, source)
 	}
 	if source.staged.Size() != source.storageSize {
 		return digest, errors.New("offline pack staged item size differs from its transcode")
@@ -479,7 +494,7 @@ func (s *Service) openPackSource(ctx context.Context, scope auth.Scope, source p
 		return nil, err
 	}
 	if source.staged == nil {
-		return s.openPackOriginal(ctx, source.libraryID, source.path)
+		return s.openBuildContent(ctx, source.libraryID, source.path, source.encrypted)
 	}
 	return source.staged.Open()
 }
@@ -488,7 +503,7 @@ func (s *Service) openPackSource(ctx context.Context, scope auth.Scope, source p
 // Library source, including Originals that never stage a derivative.
 func (s *Service) reauthorizeBuildSources(ctx context.Context, scope auth.Scope, sources ...packBuildSource) error {
 	for _, source := range sources {
-		if source.staged == nil && !s.isEncrypted(source.libraryID) {
+		if !source.encrypted && !s.isEncrypted(source.libraryID) {
 			continue
 		}
 		if err := s.buildRevoked(ctx, scope, source.mediaID, source.libraryID); err != nil {
@@ -534,12 +549,12 @@ func removeTranscodes(sources []packBuildSource) {
 	}
 }
 
-func (s *Service) catalogPlaintextSize(libraryID store.LibraryID, file store.MediaFile) (uint64, error) {
+func (s *Service) catalogPlaintextSize(ctx context.Context, libraryID store.LibraryID, file store.MediaFile, encrypted bool) (uint64, error) {
 	if file.SizeBytes > 0 {
 		return uint64(file.SizeBytes), nil
 	}
-	if s.encrypted != nil && s.encrypted(libraryID) {
-		return s.encryptedPlaintextSize(libraryID, file.Path)
+	if encrypted || s.isEncrypted(libraryID) {
+		return s.encryptedPlaintextSize(ctx, libraryID, file.Path)
 	}
 	info, err := os.Stat(file.Path)
 	if err != nil {
@@ -557,8 +572,8 @@ func (s *Service) catalogPlaintextSize(libraryID store.LibraryID, file store.Med
 // size_bytes was recorded); stat would report the ciphertext length.
 // hashPackSource then decrypts the whole stream, authenticating every chunk,
 // and refuses a stream that does not end at this length.
-func (s *Service) encryptedPlaintextSize(libraryID store.LibraryID, path string) (uint64, error) {
-	reader, err := s.openContent(libraryID, path)
+func (s *Service) encryptedPlaintextSize(ctx context.Context, libraryID store.LibraryID, path string) (uint64, error) {
+	reader, err := s.openBuildContent(ctx, libraryID, path, true)
 	if err != nil {
 		return 0, err
 	}
@@ -583,14 +598,14 @@ func uint64ToInt64(value uint64) (int64, error) {
 	return int64(value), nil
 }
 
-func (s *Service) hashPackSource(ctx context.Context, libraryID store.LibraryID, path string, size int64) ([sha256.Size]byte, error) {
+func (s *Service) hashPackSource(ctx context.Context, source packBuildSource) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
-	reader, err := s.openPackOriginal(ctx, libraryID, path)
+	reader, err := s.openBuildContent(ctx, source.libraryID, source.path, source.encrypted)
 	if err != nil {
 		return digest, err
 	}
 	hash := sha256.New()
-	written, readErr := io.Copy(hash, io.LimitReader(reader, size+1))
+	written, readErr := io.Copy(hash, io.LimitReader(reader, source.storageSize+1))
 	closeErr := reader.Close()
 	if readErr != nil {
 		return digest, readErr
@@ -598,7 +613,7 @@ func (s *Service) hashPackSource(ctx context.Context, libraryID store.LibraryID,
 	if closeErr != nil {
 		return digest, closeErr
 	}
-	if written != size {
+	if written != source.storageSize {
 		return digest, errors.New("offline pack item size differs from catalog")
 	}
 	copy(digest[:], hash.Sum(nil))

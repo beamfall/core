@@ -2,16 +2,114 @@ package libencrypt
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSealCanFinishWhileDecryptHeaderReadIsStalled(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ciphertext")
+	if err := m.EncryptObjectFrom(testLib, bytes.NewBufferString("lease-bound plaintext"), path, testObj); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := m.OpenDecryptReaderContext(t.Context(), testLib, path, testObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, readErr := io.ReadAll(baseline)
+	if err := errors.Join(readErr, baseline.Close()); err != nil || string(plain) != "lease-bound plaintext" {
+		t.Fatalf("valid ciphertext read = %q, %v", plain, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseRead sync.Once
+	unblock := func() { releaseRead.Do(func() { close(release) }) }
+	defer unblock()
+	openDone := make(chan error, 1)
+	go func() {
+		reader, err := m.openDecryptReaderContext(ctx, testLib, testObj, func() (ciphertextInput, error) {
+			input, err := openCiphertext(path)
+			if err != nil {
+				return ciphertextInput{}, err
+			}
+			stall := &stalledCiphertextHeader{input.reader, input.closer, started, release, closed}
+			return ciphertextInput{reader: stall, closer: stall, size: input.size}, nil
+		})
+		if reader != nil {
+			_ = reader.Close()
+		}
+		openDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture did not reach the ciphertext header read")
+	}
+
+	sealDone := make(chan struct{})
+	go func() { m.Seal(testLib); close(sealDone) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for !m.SealPending(testLib) {
+		if time.Now().After(deadline) {
+			t.Fatal("fixture did not announce Seal")
+		}
+		runtime.Gosched()
+	}
+	cancel()
+	select {
+	case err := <-openDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("open after cancellation = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel waited for the stalled header syscall")
+	}
+	select {
+	case <-sealDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Seal waited for the canceled reader's lease")
+	}
+	unblock()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ciphertext file remained open after the read retired")
+	}
+}
+
+type stalledCiphertextHeader struct {
+	io.ReaderAt
+	io.Closer
+	started, release, closed chan struct{}
+}
+
+func (r *stalledCiphertextHeader) ReadAt(p []byte, offset int64) (int, error) {
+	if offset == 0 && len(p) == atRestV2HeaderLen {
+		close(r.started)
+		<-r.release
+	}
+	return r.ReaderAt.ReadAt(p, offset)
+}
+
+func (r *stalledCiphertextHeader) Close() error {
+	err := r.Closer.Close()
+	close(r.closed)
+	return err
+}
 
 func TestSealWaitsForOpenDecryptReaderClose(t *testing.T) {
 	m, _ := newTestManager()

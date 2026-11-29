@@ -1,6 +1,7 @@
 package libencrypt
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // libraryLease is a library's ownership lease. sealPending counts the Seal and
@@ -17,6 +19,7 @@ import (
 // it without touching mu.
 type libraryLease struct {
 	mu          sync.RWMutex
+	sealOrder   sync.Mutex
 	sealPending atomic.Int32
 }
 
@@ -25,8 +28,31 @@ type libraryLease struct {
 // that finds the lease's writer side queued by this seal already sees the mark.
 func (m *Manager) announceSeal(libraryID string) func() {
 	lease := m.lease(libraryID)
+	lease.sealOrder.Lock()
 	lease.sealPending.Add(1)
+	lease.sealOrder.Unlock()
 	return func() { lease.sealPending.Add(-1) }
+}
+
+// CommitWhileUnsealed orders publication against Seal and Erase announcements.
+// It never waits for an ownership lease: an exclusive holder may be waiting on
+// the caller's transaction. The callback must not re-enter the Manager.
+func (m *Manager) CommitWhileUnsealed(libraryIDs []string, commit func() error) error {
+	for _, id := range libraryIDs {
+		lease := m.lease(id)
+		if !lease.sealOrder.TryLock() {
+			return ErrSealed
+		}
+		defer lease.sealOrder.Unlock()
+		if lease.sealPending.Load() > 0 || !lease.mu.TryRLock() {
+			return ErrSealed
+		}
+		defer lease.mu.RUnlock()
+		if m.sealedLocked(id) {
+			return ErrSealed
+		}
+	}
+	return commit()
 }
 
 func (m *Manager) lease(libraryID string) *libraryLease {
@@ -343,9 +369,26 @@ func (m *Manager) DecryptFile(libraryID, ciphertextPath, plaintextPath string, o
 // stream, because it waits for the shared side to drain. Closing the returned
 // reader also closes the ciphertext file.
 func (m *Manager) OpenDecryptReader(libraryID, ciphertextPath string, obj ObjectContext) (io.ReadSeekCloser, error) {
-	return m.openDecryptReader(libraryID, obj, func() (*os.File, io.Closer, error) {
-		src, err := os.Open(ciphertextPath) //nolint:gosec // path selected by the internal caller
-		return src, src, err
+	return m.openDecryptReader(context.Background(), libraryID, obj, func() (ciphertextInput, error) {
+		return openCiphertext(ciphertextPath)
+	})
+}
+
+// OpenDecryptReaderContext also makes ciphertext I/O cancellable, including
+// the header and final frame read during initialization. Close the returned
+// reader to release its lease after the caller has stopped using it.
+func (m *Manager) OpenDecryptReaderContext(ctx context.Context, libraryID, ciphertextPath string, obj ObjectContext) (io.ReadSeekCloser, error) {
+	return m.openDecryptReaderContext(ctx, libraryID, obj, func() (ciphertextInput, error) {
+		return openCiphertext(ciphertextPath)
+	})
+}
+
+func (m *Manager) openDecryptReaderContext(ctx context.Context, libraryID string, obj ObjectContext, open func() (ciphertextInput, error)) (io.ReadSeekCloser, error) {
+	return m.openDecryptReader(ctx, libraryID, obj, func() (ciphertextInput, error) {
+		if ctx.Done() == nil {
+			return open()
+		}
+		return openCancellableCiphertext(ctx, open)
 	})
 }
 
@@ -354,14 +397,27 @@ func (m *Manager) OpenDecryptReader(libraryID, ciphertextPath string, obj Object
 // ownership lease as OpenDecryptReader. The caller owns the ciphertext file
 // and must keep it open until the reader is closed.
 func (m *Manager) OpenDecryptFile(libraryID string, ciphertext *os.File, obj ObjectContext) (io.ReadSeekCloser, error) {
-	return m.openDecryptReader(libraryID, obj, func() (*os.File, io.Closer, error) {
-		return ciphertext, nil, nil
+	return m.openDecryptReader(context.Background(), libraryID, obj, func() (ciphertextInput, error) {
+		info, err := ciphertext.Stat()
+		if err != nil {
+			return ciphertextInput{}, err
+		}
+		return ciphertextInput{reader: ciphertext, size: info.Size()}, nil
 	})
 }
 
-func (m *Manager) openDecryptReader(libraryID string, obj ObjectContext, open func() (*os.File, io.Closer, error)) (io.ReadSeekCloser, error) {
-	release := m.acquireLibraryShared(libraryID)
+func (m *Manager) openDecryptReader(ctx context.Context, libraryID string, obj ObjectContext, open func() (ciphertextInput, error)) (io.ReadSeekCloser, error) {
+	release, err := m.acquireDecryptLease(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
 	reader, err := m.openDecryptReaderLocked(libraryID, obj, open)
+	if cause := context.Cause(ctx); cause != nil {
+		if reader != nil {
+			_ = reader.Close()
+		}
+		err = cause
+	}
 	if err != nil {
 		release()
 		return nil, err
@@ -369,6 +425,31 @@ func (m *Manager) openDecryptReader(libraryID string, obj ObjectContext, open fu
 	leased := &leasedReadSeekCloser{ReadSeekCloser: reader, release: release}
 	runtime.SetFinalizer(leased, (*leasedReadSeekCloser).finalize)
 	return leased, nil
+}
+
+func (m *Manager) acquireDecryptLease(ctx context.Context, libraryID string) (func(), error) {
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	if ctx.Done() == nil {
+		return m.acquireLibraryShared(libraryID), nil
+	}
+	lease := m.lease(libraryID)
+	if lease.mu.TryRLock() {
+		return lease.mu.RUnlock, nil
+	}
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		case <-ticker.C:
+			if lease.mu.TryRLock() {
+				return lease.mu.RUnlock, nil
+			}
+		}
+	}
 }
 
 type leasedReadSeekCloser struct {

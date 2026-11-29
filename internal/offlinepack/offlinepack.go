@@ -154,7 +154,7 @@ type ProfileTargetResolver interface {
 // Narrow by intent so the package's store coupling is explicit.
 type Store interface {
 	CreateOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time) (store.OfflinePack, error)
-	CreateAuthorizedOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time, authorize func() (string, error)) (store.OfflinePack, error)
+	CreateAuthorizedOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time, publication store.OfflinePackPublication, authorize func() (string, time.Time, error)) (store.OfflinePack, error)
 	OfflinePackByID(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	OfflinePacksForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
 	OfflinePackItems(ctx context.Context, id store.OfflinePackID) ([]store.OfflinePackItem, error)
@@ -202,7 +202,7 @@ type SealedPredicate func(libraryID store.LibraryID) bool
 // composition root adapts them onto libencrypt's ObjectContext so this package
 // stays decoupled from the crypto layer.
 type EncryptedContentSource interface {
-	OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
+	OpenDecryptReader(ctx context.Context, libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
 }
 
 // ObjectContextResolver derives the immutable object identity (class +
@@ -230,6 +230,7 @@ type Service struct {
 	resolvers       map[string]TargetResolver
 	sealed          SealedPredicate
 	sealPending     func(store.LibraryID) bool
+	commitUnsealed  func([]string, func() error) error
 	encrypted       EncryptedPredicate
 	reauthorize     ScopeReauthorizer
 	content         EncryptedContentSource
@@ -679,16 +680,42 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		WrappedCEK: append([]byte(nil), envelope...),
 	}
 	var created store.OfflinePack
-	if slices.ContainsFunc(sources, func(source packBuildSource) bool {
-		return source.staged != nil || s.isEncrypted(source.libraryID)
-	}) {
-		created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, func() (string, error) {
+	knownEncrypted := make(map[store.LibraryID]bool)
+	for _, source := range sources {
+		if source.encrypted {
+			knownEncrypted[source.libraryID] = true
+		}
+	}
+	var encryptedLibraries []string
+	for _, id := range storeLibraryIDs {
+		if knownEncrypted[id] || s.isEncrypted(id) {
+			encryptedLibraries = append(encryptedLibraries, string(id))
+		}
+	}
+	if len(encryptedLibraries) != 0 {
+		if s.commitUnsealed == nil {
+			return store.OfflinePack{}, encryptedBuildRevoked()
+		}
+		publication := store.OfflinePackPublication{
+			SessionID: scope.SessionID,
+			Now:       s.now,
+			Guard: func(commit func() error) error {
+				return s.commitUnsealed(encryptedLibraries, commit)
+			},
+		}
+		created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, publication, func() (string, time.Time, error) {
+			var revealUntil time.Time
 			for _, source := range sources {
-				if err := s.buildRevoked(ctx, scope, source.mediaID, source.libraryID); err != nil {
-					return "", fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+				revealExpiry, err := s.authorizeBuildSource(ctx, scope, source.mediaID, source.libraryID)
+				if err != nil {
+					return "", time.Time{}, fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+				}
+				if !revealExpiry.IsZero() && (revealUntil.IsZero() || revealExpiry.Before(revealUntil)) {
+					revealUntil = revealExpiry
 				}
 			}
-			return s.authority.SignManifest(manifestClaims)
+			manifest, err := s.authority.SignManifest(manifestClaims)
+			return manifest, revealUntil, err
 		})
 		if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
 			err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)

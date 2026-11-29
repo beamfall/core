@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -58,7 +60,7 @@ type bytesReadSeekCloser struct{ *bytes.Reader }
 
 func (bytesReadSeekCloser) Close() error { return nil }
 
-func (s *lockedDecryptSource) OpenDecryptReader(_ string, path string, _, _ string) (io.ReadSeekCloser, error) {
+func (s *lockedDecryptSource) OpenDecryptReader(_ context.Context, _ string, path string, _, _ string) (io.ReadSeekCloser, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	body, ok := s.bodies[path]
@@ -709,33 +711,266 @@ func TestQueuedEncryptedOriginalRejectsRevokedUnrevealedDevice(t *testing.T) {
 	fx.assertNothingLeft(t)
 }
 
+func TestQueuedEncryptedOriginalRejectsReboundUnrevealedDevice(t *testing.T) {
+	fx := newEncryptedVideoFixture(t)
+	ctx := t.Context()
+	if fx.scope.Revealed {
+		t.Fatal("fixture must use an unrevealed session")
+	}
+	job, err := BuildJobPayloadFor(fx.scope, fx.request(QualityOriginal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	player, err := fx.st.CreateProfile(ctx, "Other display", store.ProfilePlayer, fx.scope.LibraryFilter())
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := fx.st.SetDevicePlayerBinding(ctx, fx.scope.DeviceID, player.ID, "")
+	if err != nil || device.Revoked || device.PlayerProfileID != player.ID {
+		t.Fatalf("rebound device = %+v, %v; want enrolled device bound to %s", device, err, player.ID)
+	}
+	if _, err := fx.svc.HandleBuildJob(ctx, job); !errors.Is(err, encderiv.ErrRevoked) ||
+		!strings.Contains(err.Error(), "session profile does not match device player binding") {
+		t.Fatalf("HandleBuildJob err = %v, want player binding refusal", err)
+	}
+	fx.assertNothingLeft(t)
+}
+
+func originalRequestWithFinalAuthorizationHook(t *testing.T, fx *encryptedVideoFixture, change func()) BuildPackRequest {
+	t.Helper()
+	req := fx.request(QualityOriginal)
+	var err error
+	req.PackID, err = NewPackID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := false
+	fx.svc.encryptItem = func(dst io.Writer, cek, manifestDigest []byte, index uint32, size uint64, digest []byte, src io.Reader) error {
+		err := EncryptPackItemTo(dst, cek, manifestDigest, index, size, digest, src)
+		encoded = err == nil
+		return err
+	}
+	finalChecks := false
+	fx.profiles.onProgress = func() { finalChecks = encoded }
+	fx.profiles.onVisible = func(ids []store.MediaID, visible map[store.MediaID]store.Media) {
+		if finalChecks && slices.Equal(ids, []store.MediaID{"media-alpha"}) && visible["media-alpha"].ID != "" {
+			change()
+		}
+	}
+	return req
+}
+
+func TestBuildEncryptedOriginalRejectsScheduleExpiryAfterFinalCheck(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		endMinute int
+		extension bool
+	}{
+		{"scheduled window", 13 * 60, false},
+		{"approved extension", 12*60 + 30, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fx := newEncryptedVideoFixture(t)
+			ctx := t.Context()
+			at := time.Date(2026, 11, 29, 12, 59, 0, 0, time.Local)
+			clock := func() time.Time { return at }
+			fx.auth = auth.NewServiceWithClock(fx.st, clock)
+			fx.svc.now = clock
+			fx.svc.SetScopeReauthorizer(fx.auth.ReauthorizeProfileScope)
+			if err := fx.st.SetProfileAccessWindows(ctx, "profile-managed", []store.ProfileAccessWindow{
+				{Weekday: int(at.Weekday()), StartMinute: 12 * 60, EndMinute: test.endMinute},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if test.extension {
+				requested := at.Add(-9 * time.Minute)
+				req, err := fx.st.CreateExtensionRequest(ctx, store.ExtensionRequestInput{
+					ProfileID: "profile-managed", RequestingSessionID: "session-managed", Now: requested,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := fx.st.RespondExtensionRequest(ctx, req.ID, req.ApprovalNonce(), "profile-default", store.ExtensionApproved, 10, requested); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fx.scope = scopeFor(t, fx.auth, "session-managed")
+			crossed := false
+			req := originalRequestWithFinalAuthorizationHook(t, fx, func() {
+				at = at.Add(time.Minute)
+				crossed = true
+			})
+			_, err := fx.svc.BuildPack(ctx, fx.scope, req)
+			if !crossed {
+				t.Fatalf("fixture did not authorize and encode the item before time advanced: %v", err)
+			}
+			if !errors.Is(err, store.ErrOfflinePackAuthorizationChanged) || !errors.Is(err, encderiv.ErrRevoked) {
+				t.Fatalf("BuildPack err = %v, want authorization changed", err)
+			}
+			fx.assertNothingLeft(t)
+		})
+	}
+}
+
+func TestBuildEncryptedOriginalRejectsRevealExpiryAfterFinalCheck(t *testing.T) {
+	fx := newEncryptedVideoFixture(t)
+	ctx := t.Context()
+	at := fx.svc.now()
+	expires := at.Add(time.Minute)
+	clock := func() time.Time { return at }
+	fx.auth = auth.NewServiceWithClock(fx.st, clock)
+	fx.svc.now = clock
+	fx.svc.SetScopeReauthorizer(fx.auth.ReauthorizeProfileScope)
+	device := store.Device{ID: "expiring-device", Name: "Expiring device", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("fixture-secret")}
+	session := store.Session{ID: "expiring-session", DeviceID: device.ID, ProfileID: fx.scope.ProfileID, ExpiresAt: expires}
+	if err := fx.st.EnrollDevice(ctx, device, session); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.st.SetSessionRevealed(ctx, session.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	fx.scope = scopeFor(t, fx.auth, session.ID)
+	if !fx.scope.Revealed || !fx.scope.ExpiresAt.Equal(expires) {
+		t.Fatalf("fixture session has Reveal %v and expiry %v, want Reveal until %v", fx.scope.Revealed, fx.scope.ExpiresAt, expires)
+	}
+	crossed := false
+	req := originalRequestWithFinalAuthorizationHook(t, fx, func() {
+		at = expires
+		crossed = true
+	})
+	job, err := BuildJobPayloadFor(fx.scope, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fx.svc.HandleBuildJob(ctx, job)
+	if !crossed {
+		t.Fatalf("fixture did not authorize and encode the item before Reveal expired: %v", err)
+	}
+	if !errors.Is(err, store.ErrOfflinePackAuthorizationChanged) || !errors.Is(err, encderiv.ErrRevoked) {
+		t.Fatalf("HandleBuildJob err = %v, want authorization changed", err)
+	}
+	fx.assertNothingLeft(t)
+}
+
+type offlinePackTestSecrets map[string]string
+
+func (s offlinePackTestSecrets) Secret(ref string) (string, error) {
+	value, ok := s[ref]
+	if !ok {
+		return "", fs.ErrNotExist
+	}
+	return value, nil
+}
+
+func (s offlinePackTestSecrets) SetSecret(ref, value string) error {
+	if value == "" {
+		delete(s, ref)
+	} else {
+		s[ref] = value
+	}
+	return nil
+}
+
+func TestBuildEncryptedOriginalRejectsPendingSealAfterFinalCheck(t *testing.T) {
+	fx := newEncryptedVideoFixture(t)
+	const library = "library-local"
+	manager := libencrypt.NewManagerWithParams(offlinePackTestSecrets{}, libencrypt.TestArgon2Params)
+	if _, err := manager.Provision(library, libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "other.ciphertext")
+	object := libencrypt.MediaObjectContext(library, "other-object")
+	if err := manager.EncryptObjectFrom(library, strings.NewReader("other ciphertext fixture"), path, object); err != nil {
+		t.Fatal(err)
+	}
+	other, err := manager.OpenDecryptReader(library, path, object)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealDone := make(chan struct{})
+	started := false
+	t.Cleanup(func() {
+		_ = other.Close()
+		if started {
+			select {
+			case <-sealDone:
+			case <-time.After(3 * time.Second):
+				t.Error("Seal worker did not retire")
+			}
+		}
+	})
+	fx.svc.SetSealed(func(id store.LibraryID) bool { return manager.SealedEncrypted(string(id)) })
+	fx.svc.SetSealPending(func(id store.LibraryID) bool { return manager.SealPending(string(id)) })
+	fx.svc.SetCommitWhileUnsealed(func(ids []string, commit func() error) error {
+		if !slices.Equal(ids, []string{library}) {
+			t.Fatalf("guarded libraries = %v, want %s", ids, library)
+		}
+		err := manager.CommitWhileUnsealed(ids, commit)
+		if errors.Is(err, libencrypt.ErrSealed) {
+			return store.ErrOfflinePackAuthorizationChanged
+		}
+		return err
+	})
+	req := originalRequestWithFinalAuthorizationHook(t, fx, func() {
+		started = true
+		go func() { manager.Seal(library); close(sealDone) }()
+		deadline := time.Now().Add(3 * time.Second)
+		for !manager.SealPending(library) {
+			if time.Now().After(deadline) {
+				t.Fatal("fixture did not announce Seal")
+			}
+			runtime.Gosched()
+		}
+	})
+	_, err = fx.svc.BuildPack(t.Context(), fx.scope, req)
+	if !started {
+		t.Fatalf("fixture did not authorize and encode the item before Seal: %v", err)
+	}
+	if !errors.Is(err, store.ErrOfflinePackAuthorizationChanged) || !errors.Is(err, encderiv.ErrRevoked) {
+		t.Fatalf("BuildPack err = %v, want authorization changed", err)
+	}
+	fx.assertNothingLeft(t)
+}
+
 type stalledDecryptSource struct {
 	*lockedDecryptSource
 	stallOnOpen int
+	stallInit   bool
 	started     chan struct{}
 	closed      chan struct{}
 	release     chan struct{}
 }
 
-func (s *stalledDecryptSource) OpenDecryptReader(libraryID, path, class, id string) (io.ReadSeekCloser, error) {
-	reader, err := s.lockedDecryptSource.OpenDecryptReader(libraryID, path, class, id)
+func (s *stalledDecryptSource) OpenDecryptReader(ctx context.Context, libraryID, path, class, id string) (io.ReadSeekCloser, error) {
+	reader, err := s.lockedDecryptSource.OpenDecryptReader(ctx, libraryID, path, class, id)
 	if err != nil || s.openCount() != s.stallOnOpen {
 		return reader, err
 	}
-	return &stalledDecryptReader{ReadSeekCloser: reader, source: s}, nil
+	if s.stallInit {
+		close(s.started)
+		select {
+		case <-ctx.Done():
+			_ = reader.Close()
+			close(s.closed)
+			return nil, context.Cause(ctx)
+		case <-s.release:
+		}
+	}
+	return &stalledDecryptReader{ReadSeekCloser: reader, source: s, ctx: ctx}, nil
 }
 
 type stalledDecryptReader struct {
 	io.ReadSeekCloser
 	source  *stalledDecryptSource
+	ctx     context.Context
 	started sync.Once
 }
 
 func (r *stalledDecryptReader) Read(p []byte) (int, error) {
 	r.started.Do(func() { close(r.source.started) })
 	select {
-	case <-r.source.closed:
-		return 0, os.ErrClosed
+	case <-r.ctx.Done():
+		return 0, context.Cause(r.ctx)
 	case <-r.source.release:
 		return r.ReadSeekCloser.Read(p)
 	}
@@ -747,12 +982,21 @@ func (r *stalledDecryptReader) Close() error {
 }
 
 func TestBuildEncryptedOriginalInterruptsStalledReadOnSeal(t *testing.T) {
-	for pass, name := range []string{"digest", "encryption"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		open      int
+		stallInit bool
+	}{
+		{"digest/read", 2, false},
+		{"encryption/read", 3, false},
+		{"digest/initialization", 2, true},
+		{"encryption/initialization", 3, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			fx := newEncryptedVideoFixture(t)
 			// This fixture reads size with Seek before opening either byte pass.
 			source := &stalledDecryptSource{
-				lockedDecryptSource: fx.source, stallOnOpen: pass + 2,
+				lockedDecryptSource: fx.source, stallOnOpen: test.open, stallInit: test.stallInit,
 				started: make(chan struct{}), closed: make(chan struct{}), release: make(chan struct{}),
 			}
 			fx.svc.content = source

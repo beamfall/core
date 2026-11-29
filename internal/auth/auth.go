@@ -533,6 +533,8 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 	return scope, nil
 }
 
+var errDevicePlayerBinding = errors.New("session profile does not match device player binding")
+
 // ReauthorizeProfileScope rebuilds a Profile-bound scope's authorization from
 // profile, that Profile's current record, so a policy change after the scope
 // was resolved applies to what a long-running holder (an Offline Pack build)
@@ -556,6 +558,9 @@ func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, prof
 	if device.Revoked {
 		return Scope{}, store.ErrDeviceRevoked
 	}
+	if device.PlayerProfileID != "" && profile.ID != device.PlayerProfileID {
+		return Scope{}, errDevicePlayerBinding
+	}
 	if err := s.enforceProfileAccessSchedule(ctx, profile, scope.SessionID); err != nil {
 		return Scope{}, err
 	}
@@ -570,6 +575,9 @@ func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, prof
 	} else if scope.Revealed {
 		live, err := s.Scope(ctx, scope.SessionID)
 		scope.Revealed = err == nil && live.ProfileID == profile.ID && live.DeviceID == scope.DeviceID && live.Revealed
+		if scope.Revealed {
+			scope.ExpiresAt = live.ExpiresAt
+		}
 	}
 	if !scope.AllLibraries {
 		scope.LibraryIDs = append([]store.LibraryID(nil), profile.Library...)
@@ -663,7 +671,7 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	if device.PlayerProfileID != "" && session.ProfileID != device.PlayerProfileID {
 		noteCredentialRefusal(ctx, RefusalSessionInvalid)
-		return Scope{}, errors.New("session profile does not match device player binding")
+		return Scope{}, errDevicePlayerBinding
 	}
 	profile, err := s.store.Profile(ctx, session.ProfileID)
 	if err != nil {

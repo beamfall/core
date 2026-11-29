@@ -71,11 +71,12 @@ func TestEncryptedLibraryPackTargetsResolveLikePublicOnes(t *testing.T) {
 		t.Fatalf("MediaForEntity = %+v, want [%s]", items, media)
 	}
 
+	publication := OfflinePackPublication{Guard: func(commit func() error) error { return commit() }}
 	pack, err := st.CreateAuthorizedOfflinePack(ctx, OfflinePack{
 		ProfileID: "profile-default", TargetKind: "media", TargetRef: string(media), State: OfflinePackReady,
 		LibraryIDs: []LibraryID{library},
-	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), func() (string, error) {
-		return "test manifest", nil
+	}, []OfflinePackItem{{MediaID: media, PlaintextSize: 7, SHA256: "digest"}}, time.Now().UTC(), publication, func() (string, time.Time, error) {
+		return "test manifest", time.Time{}, nil
 	})
 	if err != nil {
 		t.Fatalf("CreateAuthorizedOfflinePack with encrypted Media: %v", err)
