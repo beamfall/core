@@ -87,35 +87,25 @@ func (s *Store) writeOperatorMediaRelation(ctx context.Context, relation EntityR
 	if hook := s.operatorRelationWriteHook; hook != nil {
 		hook()
 	}
-	// Library restriction lives only on the shared catalog, and only its
-	// single writer changes it. Holding that writer's transaction until the
-	// commit means a restriction change cannot hide either endpoint between
-	// the visibility check below and the write. On the shared plane it is the
-	// write transaction itself; an encrypted write takes it first.
-	gate, err := s.catalogW.BeginTx(ctx, nil)
+	gate, tx, release, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return "", err
 	}
-	defer gate.Rollback()
-	tx := gate
-	if plane.encrypted {
-		tx, err = plane.writer.BeginTx(ctx, nil)
-		if err != nil {
-			return "", err
-		}
-		defer tx.Rollback()
-	}
-	libraries, err := visibleLibraryIDsFrom(ctx, gate, filter)
+	defer release()
+	live, err := s.liveLibraryWriteFilter(ctx, gate, filter)
 	if err != nil {
 		return "", err
 	}
-	var live bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media
-		WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL)`, media.ID, media.LibraryID).Scan(&live); err != nil {
+	visible, err := visibleLibraryWriteMedia(ctx, plane.writeMediaReaders(gate, tx), []MediaID{media.ID}, filter, live)
+	if err != nil {
 		return "", err
 	}
-	if !live || !slices.Contains(libraries, media.LibraryID) {
+	if current, ok := visible[media.ID]; !ok || current.LibraryID != media.LibraryID {
 		return "", ValidationError("unknown media")
+	}
+	libraries, err := visibleLibraryIDsFrom(ctx, gate, live)
+	if err != nil {
+		return "", err
 	}
 	if entity.Title != "" {
 		entity.LibraryID = media.LibraryID
@@ -179,9 +169,7 @@ func (s *Store) writeOperatorMediaRelation(ctx context.Context, relation EntityR
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	if plane.encrypted {
-		_ = gate.Rollback()
-	}
+	release()
 	// Activity publication can be retried after a restart. Its recovery data
 	// was committed atomically with the change and stays on the owning plane.
 	if err := s.publishMediaRelationActivityLocked(ctx, plane.writer, activity); err != nil {

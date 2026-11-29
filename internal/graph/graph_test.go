@@ -1928,6 +1928,36 @@ func TestTrashRestoreLifecycle(t *testing.T) {
 	}
 }
 
+func TestTrashAuditsOnlyConfirmedMoves(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	body := `{"query":"mutation($mediaID:String!){ trashMedia(mediaID:$mediaID){ id } }","variables":{"mediaID":"media-alpha"}}`
+	for attempt := range 2 {
+		var resp response
+		if err := json.Unmarshal(graphPost(t, handler, authorizeManager, body), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(resp.Errors); got != attempt {
+			t.Fatalf("attempt %d returned errors %v", attempt, resp.Errors)
+		}
+	}
+	entries, err := st.ActivityEntries(t.Context(), store.ActivityQuery{
+		Filter: store.LibraryFilter{AllLibraries: true, Revealed: true}, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moves int
+	for _, entry := range entries {
+		if entry.Action == store.ActivityMediaTrash && entry.TargetID == "media-alpha" {
+			moves++
+		}
+	}
+	if moves != 1 {
+		t.Fatalf("trash audit entries = %d, want one", moves)
+	}
+}
+
 func TestRevealLifecycleAndThrottling(t *testing.T) {
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {

@@ -50,6 +50,7 @@ type ScopeReader interface {
 // It appends its media.updated rows only when it returns no error; the Host
 // releases the rows' causation bindings on an error.
 type MetadataWriter interface {
+	SnapshotLibraryWriteFilter(ctx context.Context, filter store.LibraryFilter) (store.LibraryFilter, error)
 	BulkEditApply(ctx context.Context, ids []store.MediaID, fields []store.MediaField, filter store.LibraryFilter, now time.Time) (store.BulkOpBatch, error)
 }
 
@@ -284,6 +285,10 @@ func (h *Host) WriteMetadata(ctx context.Context, rawIDs []string, rawFields []M
 		return store.BulkOpBatch{}, err
 	}
 	sc, err := h.scopedCall(ctx, PermWriteMetadata, h.deps.Metadata != nil)
+	if err != nil {
+		return store.BulkOpBatch{}, err
+	}
+	sc.filter, err = h.deps.Metadata.SnapshotLibraryWriteFilter(ctx, sc.filter.WithWriteScope(sc.profile, "", 0))
 	if err != nil {
 		return store.BulkOpBatch{}, err
 	}

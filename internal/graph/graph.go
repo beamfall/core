@@ -4837,7 +4837,7 @@ func (h *Handler) trashMedia(ctx context.Context, scope auth.Scope, req request)
 	if err != nil {
 		return nil, clientError("unknown media")
 	}
-	if err := h.store.TrashMedia(ctx, store.MediaID(mediaID), scope.LibraryFilter()); err != nil {
+	if err := h.store.TrashMedia(ctx, store.MediaID(mediaID), scope.LibraryWriteFilter(store.LibraryWriteManager)); err != nil {
 		return nil, clientError("unknown media")
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", mediaID, media.LibraryID); err != nil {

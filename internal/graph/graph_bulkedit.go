@@ -106,7 +106,7 @@ func (h *Handler) bulkEditApply(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
-	batch, err := h.store.BulkEditApply(ctx, ids, fields, scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.BulkEditApply(ctx, ids, fields, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BatchResultInfo{}, err
 	}

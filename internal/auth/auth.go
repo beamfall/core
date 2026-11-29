@@ -235,14 +235,8 @@ func (s Scope) HasClientCapability(capability string) bool {
 
 // Service resolves sessions.
 type Service struct {
-	store *store.Store
-	now   func() time.Time
-	// certificationScales maps plugin ID → that plugin's ordered
-	// certification scale (low→high), injected at wiring time from the
-	// activated bundles. It resolves a stored ceiling value into the
-	// allowed-value prefix; a ceiling against an unknown scale or value
-	// resolves fail-closed (no certified Media allowed).
-	certificationScales      map[string][]string
+	store                    *store.Store
+	now                      func() time.Time
 	integrationAttemptSecret []byte
 	integrationIPSecret      []byte
 	playerDisplaySecret      []byte
@@ -337,34 +331,12 @@ func deriveIntegrationAttemptSecret(secret []byte, info string) []byte {
 // SetCertificationScales wires the activated plugins' ordered certification
 // scales (plugin ID → values, low→high). Called once at wiring time.
 func (s *Service) SetCertificationScales(scales map[string][]string) {
-	s.certificationScales = scales
+	s.store.SetCertificationScales(scales)
 }
 
-// CertificationConstraints resolves a Profile's stored ceilings against the
-// wired scales: the allowed set is the scale prefix up to and including the
-// ceiling. A ceiling whose plugin scale is unknown, or whose value is not on
-// the scale, yields an empty allowed set — fail-closed, consistent with the
-// unrated-blocked-by-default posture.
+// CertificationConstraints resolves a Profile's ceilings against the active plugin scales.
 func (s *Service) CertificationConstraints(ceilings []store.ProfileCertificationCeiling) []store.CertificationConstraint {
-	if len(ceilings) == 0 {
-		return nil
-	}
-	constraints := make([]store.CertificationConstraint, 0, len(ceilings))
-	for _, ceiling := range ceilings {
-		constraint := store.CertificationConstraint{
-			PluginID:     ceiling.PluginID,
-			AllowUnrated: ceiling.AllowUnrated,
-			Locked:       ceiling.FilterVisibility == "locked",
-		}
-		for i, value := range s.certificationScales[ceiling.PluginID] {
-			if value == ceiling.Ceiling {
-				constraint.Allowed = append([]string(nil), s.certificationScales[ceiling.PluginID][:i+1]...)
-				break
-			}
-		}
-		constraints = append(constraints, constraint)
-	}
-	return constraints
+	return s.store.CertificationConstraints(ceilings)
 }
 
 // AddToQueue checks the authenticated scope again in the queue write transaction.
@@ -1383,6 +1355,12 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 		Certification:   s.Certification,
 		GrantedMediaIDs: s.GrantedMediaIDs,
 	}
+}
+
+// LibraryWriteFilter binds the request policy and its resolver requirements for
+// rechecking under the catalog writer.
+func (s Scope) LibraryWriteFilter(requirements store.LibraryWriteRequirements) store.LibraryFilter {
+	return s.LibraryFilter().WithWriteScope(s.ProfileID, s.SessionID, requirements)
 }
 
 // PlaybackFilter returns a LibraryFilter with PlaybackGate set, which causes

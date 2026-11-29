@@ -1080,6 +1080,8 @@ type AuthAttempt struct {
 // confidentiality boundary: IsRestricted Libraries stay hidden unless Revealed,
 // regardless of AllowedIDs/AllLibraries.
 type LibraryFilter struct {
+	writeScope libraryWriteScope
+
 	// AllowedIDs restricts visibility to the listed Libraries. Empty/nil means
 	// "no Libraries" (fails closed); use AllLibraries for the all-Libraries
 	// grant. A default-constructed filter is therefore the empty set.
@@ -1152,6 +1154,8 @@ type Store struct {
 	catalogPath    string
 	eventsPath     string
 	logger         *slog.Logger
+
+	certificationScales atomic.Pointer[map[string][]string]
 	// titleFolds is the title-fold index behind LiveFoldEqualEntities.
 	titleFolds entityTitleFoldIndex
 	// partySubtitler renders party entry subtitles from each Library
@@ -1178,6 +1182,8 @@ type Store struct {
 	// Test-only, like convertStepHook: it lets a deterministic test purge the
 	// Media in that exact window. Never set in production wiring.
 	offlinePackSealHook func()
+	// libraryWriteCommitHook pauses a field lock immediately before commit in tests.
+	libraryWriteCommitHook func()
 	// operatorRelationWriteHook, when non-nil, fires inside an operator
 	// Media relation write after the visibility pre-check and before the
 	// write transaction opens. Test-only, like convertStepHook: it lets a

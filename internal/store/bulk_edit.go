@@ -151,9 +151,6 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
-		return BulkOpBatch{}, err
-	}
 	editedNames := make([]string, 0, len(fields))
 	for _, f := range fields {
 		editedNames = append(editedNames, f.Name)
@@ -180,6 +177,22 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 		return BulkOpBatch{}, err
 	}
 	defer tx.Rollback()
+
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	readers := mediaReaders{catalog: tx, encrypted: s.encryptedMediaReaderLocked}
+	visible, err = visibleLibraryWriteMedia(ctx, readers, editIDs, filter, live)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if len(visible) != len(editIDs) {
+		return BulkOpBatch{}, errPlaneMediaNotFound
+	}
+	if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
+		return BulkOpBatch{}, err
+	}
 
 	batchID, err := newBatchID()
 	if err != nil {

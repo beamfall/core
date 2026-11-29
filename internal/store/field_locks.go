@@ -128,16 +128,27 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.visibleMediaSQLFrom(ctx, plane.reader, id, filter); err != nil {
-		return nil, err
-	}
-	tx, err := plane.writer.BeginTx(ctx, nil)
+	catalog, tx, release, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer release()
+	live, err := s.liveLibraryWriteFilter(ctx, catalog, filter)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := visibleLibraryWriteMedia(ctx, plane.writeMediaReaders(catalog, tx), []MediaID{id}, filter, live)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := visible[id]; !ok {
+		return nil, errPlaneMediaNotFound
+	}
 	if err := setMediaFieldLockTx(ctx, tx, id, field, locked, false); err != nil {
 		return nil, err
+	}
+	if hook := s.libraryWriteCommitHook; hook != nil {
+		hook()
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
