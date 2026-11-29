@@ -34,6 +34,8 @@ const (
 	// outPath is the prefix of the upload resources a live run accepts
 	// (ADR-0236 D1): out/<rung>/<name>.
 	outPath = "out"
+	// liveUploadConcurrency bounds the PUT handlers admitted per encoder run.
+	liveUploadConcurrency = 4
 )
 
 // Opener returns a fresh plaintext view of the source. The endpoint opens one
@@ -51,9 +53,9 @@ type uploadSink interface {
 	// uploadLimit reports whether name is on the closed upload list and the
 	// most bytes its body may carry.
 	uploadLimit(name string) (limit int64, ok bool)
-	// upload consumes body and stores it under name. errUploadExists means the
-	// name is already published and nothing was read.
-	upload(name string, body io.Reader) error
+	// upload consumes body and uses publish for the final rename. errUploadExists
+	// means the name is already published or reserved and nothing was read.
+	upload(name string, body io.Reader, publish func(func() error) error) error
 }
 
 var (
@@ -64,8 +66,10 @@ var (
 	// errUploadTruncated is a body that ended before its declared end. It
 	// must not reach the encryptor as io.ErrUnexpectedEOF, which there means
 	// a short final frame, or the partial file would be published.
-	errUploadTruncated = errors.New("encderiv: upload body ended early")
-	errUploadExists    = errors.New("encderiv: upload name already published")
+	errUploadTruncated   = errors.New("encderiv: upload body ended early")
+	errUploadExists      = errors.New("encderiv: upload name already published")
+	errUploadBudget      = errors.New("upload byte budget exceeded")
+	errUploadConcurrency = errors.New("too many concurrent uploads")
 )
 
 // endpoint serves one source over loopback HTTP for the life of one job.
@@ -91,15 +95,16 @@ type endpoint struct {
 	// encoder at once instead of waiting for it to exit.
 	failed chan struct{}
 
-	mu       sync.Mutex
-	open     Opener
-	revoked  bool
-	disabled bool
-	expired  bool
-	active   int
-	lastSeen time.Time
-	failErr  error
-	inflight sync.WaitGroup
+	mu            sync.Mutex
+	open          Opener
+	revoked       bool
+	disabled      bool
+	expired       bool
+	active        int
+	activeUploads int
+	lastSeen      time.Time
+	failErr       error
+	inflight      sync.WaitGroup
 
 	abortOnce  sync.Once
 	revokeOnce sync.Once
@@ -243,6 +248,15 @@ func (e *endpoint) Failed() <-chan struct{} { return e.failed }
 func (e *endpoint) fail(err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.failLocked(err)
+}
+
+func (e *endpoint) failLocked(err error) {
+	if err == errUploadBudget || err == errUploadConcurrency {
+		// Refuse the token immediately. The encoder owner handles process
+		// shutdown after Failed is signaled.
+		e.revoked = true
+	}
 	if e.failErr == nil {
 		e.failErr = err
 		close(e.failed)
@@ -259,7 +273,7 @@ func (e *endpoint) expire() {
 
 // enter admits one request while the token is live and registers it so
 // Revoke waits for it.
-func (e *endpoint) enter() (Opener, error) {
+func (e *endpoint) enter(upload bool) (Opener, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cutOffLocked() || e.disabled || e.open == nil {
@@ -270,15 +284,25 @@ func (e *endpoint) enter() (Opener, error) {
 		e.expired = true
 		return nil, ErrExpired
 	}
+	if upload {
+		if e.activeUploads >= liveUploadConcurrency {
+			e.failLocked(errUploadConcurrency)
+			return nil, errUploadConcurrency
+		}
+		e.activeUploads++
+	}
 	e.active++
 	e.lastSeen = now
 	e.inflight.Add(1)
 	return e.open, nil
 }
 
-func (e *endpoint) exit() {
+func (e *endpoint) exit(upload bool) {
 	e.mu.Lock()
 	e.active--
+	if upload {
+		e.activeUploads--
+	}
 	e.lastSeen = e.now()
 	e.mu.Unlock()
 	e.inflight.Done()
@@ -292,6 +316,20 @@ func (e *endpoint) cutOffLocked() bool {
 func (e *endpoint) live() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.liveLocked()
+}
+
+// publish serializes the final token check and rename with run revocation.
+func (e *endpoint) publish(rename func() error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.liveLocked(); err != nil {
+		return err
+	}
+	return rename()
+}
+
+func (e *endpoint) liveLocked() error {
 	if e.cutOffLocked() {
 		return ErrRevoked
 	}
@@ -376,14 +414,19 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	open, err := e.enter()
+	isUpload := upload != ""
+	open, err := e.enter(isUpload)
 	if err != nil {
+		if err == errUploadConcurrency {
+			e.failUpload(w, err)
+			return
+		}
 		e.fail(err)
 		http.Error(w, "gone", http.StatusGone)
 		return
 	}
-	defer e.exit()
-	if upload != "" {
+	defer e.exit(isUpload)
+	if isUpload {
 		e.receive(w, r, upload, limit)
 		return
 	}
@@ -404,7 +447,7 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 	rc := http.NewResponseController(w)
 	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
 	body := &uploadBody{e: e, src: r.Body, rc: rc, remaining: limit}
-	err := e.sink.upload(name, body)
+	err := e.sink.upload(name, body, e.publish)
 	switch {
 	case err == nil && body.err == nil:
 		w.WriteHeader(http.StatusCreated)
@@ -417,18 +460,25 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 			return
 		}
 		http.Error(w, "exists", http.StatusConflict)
+	case errors.Is(err, errUploadBudget):
+		e.failUpload(w, errUploadBudget)
+	case errors.Is(err, ErrRevoked), errors.Is(err, ErrExpired):
+		e.failUpload(w, err)
 	default:
 		e.failUpload(w, body.err)
 	}
 }
 
-// failUpload records an upload that did not complete and answers it. cause is
-// the body's own failure, nil when the sink failed. The connection closes
+// failUpload records an upload that did not complete and answers it. A nil
+// cause indicates an unexpected sink failure. The connection closes
 // after the answer: otherwise the server drains the rest of the body first,
 // with no deadline, and a stalled encoder never sees the refusal.
 func (e *endpoint) failUpload(w http.ResponseWriter, cause error) {
 	w.Header().Set("Connection", "close")
 	switch {
+	case cause == errUploadBudget, cause == errUploadConcurrency:
+		e.fail(cause)
+		http.Error(w, cause.Error(), http.StatusRequestEntityTooLarge)
 	case errors.Is(cause, errUploadTooLarge):
 		e.fail(errUploadTooLarge)
 		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
@@ -492,8 +542,8 @@ func (b *uploadBody) Read(p []byte) (int, error) {
 		b.err = err
 		return n, err
 	}
-	// Checked again after the read, which can block, so a body that finishes
-	// after revocation is never published.
+	// The read can block across revocation. Publication checks again under
+	// the endpoint lock.
 	if liveErr := b.e.live(); liveErr != nil {
 		b.err = liveErr
 		return 0, liveErr
