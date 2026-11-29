@@ -67,6 +67,16 @@ var parseQuery = parser.ParseQuery
 // Nesting budgets are checked lexically first, so the parser never recurses
 // past them.
 func PrepareOperation(query, operationName string, variables map[string]any) (Operation, error) {
+	return PrepareOperationWithSchema(query, operationName, variables, nil)
+}
+
+// SelectionValidator validates a field in its parent shape and returns the
+// validator for its children. Fragments use the same parent shape.
+type SelectionValidator func(*ast.Field) (SelectionValidator, error)
+
+// PrepareOperationWithSchema applies schema validation within the same bounded
+// traversal used for syntactic validation, including skipped selections.
+func PrepareOperationWithSchema(query, operationName string, variables map[string]any, schema SelectionValidator) (Operation, error) {
 	if err := checkNesting(query); err != nil {
 		return Operation{}, err
 	}
@@ -93,7 +103,7 @@ func PrepareOperation(query, operationName string, variables map[string]any) (Op
 		return Operation{}, err
 	}
 	state := validationState{fragments: fragments, declaredVariables: declared, reachedFragments: map[string]bool{}}
-	if err := state.validateSelections(operation.SelectionSet, 1, map[string]bool{}); err != nil {
+	if err := state.validateSelections(operation.SelectionSet, 1, map[string]bool{}, schema); err != nil {
 		return Operation{}, err
 	}
 	root := "Query"
@@ -178,7 +188,7 @@ type validationState struct {
 	reachedFragments  map[string]bool
 }
 
-func (s *validationState) validateSelections(selections ast.SelectionSet, depth int, visiting map[string]bool) error {
+func (s *validationState) validateSelections(selections ast.SelectionSet, depth int, visiting map[string]bool, schema SelectionValidator) error {
 	if len(selections) == 0 {
 		return nil
 	}
@@ -198,14 +208,22 @@ func (s *validationState) validateSelections(selections ast.SelectionSet, depth 
 			if _, err := includeSelection(selection.Directives, nil, s.declaredVariables, false); err != nil {
 				return fmt.Errorf("field %q: %w", selection.Name, err)
 			}
-			if err := s.validateSelections(selection.SelectionSet, depth+1, visiting); err != nil {
+			var children SelectionValidator
+			if schema != nil {
+				var err error
+				children, err = schema(selection)
+				if err != nil {
+					return err
+				}
+			}
+			if err := s.validateSelections(selection.SelectionSet, depth+1, visiting, children); err != nil {
 				return err
 			}
 		case *ast.InlineFragment:
 			if _, err := includeSelection(selection.Directives, nil, s.declaredVariables, false); err != nil {
 				return err
 			}
-			if err := s.validateSelections(selection.SelectionSet, depth+1, visiting); err != nil {
+			if err := s.validateSelections(selection.SelectionSet, depth+1, visiting, schema); err != nil {
 				return err
 			}
 		case *ast.FragmentSpread:
@@ -230,7 +248,7 @@ func (s *validationState) validateSelections(selections ast.SelectionSet, depth 
 			}
 			next := cloneBoolMap(visiting)
 			next[selection.Name] = true
-			if err := s.validateSelections(fragment.SelectionSet, depth+1, next); err != nil {
+			if err := s.validateSelections(fragment.SelectionSet, depth+1, next, schema); err != nil {
 				return err
 			}
 		}

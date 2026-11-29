@@ -169,6 +169,28 @@ func decodeCompatKeys(t *testing.T, body []byte) compatKeyResponse {
 	return resp
 }
 
+func TestCORE2878RejectsUndeclaredCompatKeyScope(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	openManagerAdminSession(t, st)
+	if _, err := st.SetProfileIntegrationSignIn(ctx, "profile-default", true); err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandlerWithStore(st)
+	const query = `mutation { createJellyfinCompatKey(profileID: "profile-default", name: "Homepage", scopes: ["compat.read"]) { token key { scopes } } }`
+	rec := postGraphQL(t, handler, authorizeManager, query, nil)
+	var result response
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Errors) != 1 || result.Errors[0].Extensions.Code != ErrorCodeInvalid || !strings.Contains(result.Errors[0].Message, "scopes") || len(result.Data) != 0 {
+		t.Errorf("expected a validation error naming scopes and no data, got %d errors and %d data fields", len(result.Errors), len(result.Data))
+	}
+	if keys, err := st.CompatIntegrationKeys(ctx); err != nil || len(keys) != 0 {
+		t.Fatalf("expected no stored keys, got %d (err %v)", len(keys), err)
+	}
+}
+
 // TestJellyfinCompatKeyConsoleFields covers CORE-2725: minting, listing and
 // revoking integration keys is Admin-Session gated and audited, a key holds
 // only the read and refresh scopes, the token is returned once and never

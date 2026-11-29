@@ -115,9 +115,13 @@ func (h *Handler) emitAccessCeilingInvalidation(ctx context.Context, profileID s
 // field is a stable client error (the store re-validates ranges). An absent
 // list yields nil — the clear-the-schedule case.
 func accessWindowsFromVariables(req request) ([]store.ProfileAccessWindow, error) {
-	raw, ok := req.Variables["windows"].([]any)
-	if !ok {
+	value := req.Variables["windows"]
+	if value == nil {
 		return nil, nil
+	}
+	raw, ok := value.([]any)
+	if !ok {
+		return nil, clientError("windows must be a list")
 	}
 	windows := make([]store.ProfileAccessWindow, 0, len(raw))
 	for _, item := range raw {

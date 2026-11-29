@@ -24,7 +24,7 @@ func TestGraphQLCostBudgetsRejectBeforeAuthAndAudit(t *testing.T) {
 		overDepth = "child { " + overDepth + " }"
 	}
 	amplified := "query { serverInfo { " + strings.Repeat("...Wide ", 33) + "} } " +
-		"fragment Wide on Query { " + strings.Repeat("leaf ", 128) + "}"
+		"fragment Wide on Query { " + strings.Repeat("name ", 128) + "}"
 	cases := map[string]struct {
 		document string
 		message  string
@@ -34,7 +34,7 @@ func TestGraphQLCostBudgetsRejectBeforeAuthAndAudit(t *testing.T) {
 			message:  "GraphQL selection depth exceeds 64",
 		},
 		"alias-repetition mutation": {
-			document: "mutation { " + strings.Repeat("a: startLibraryScan ", 65) + "}",
+			document: "mutation { " + strings.Repeat("a: scanLibrary ", 65) + "}",
 			message:  "GraphQL expanded field work exceeds 64",
 		},
 		"fragment-amplification query": {

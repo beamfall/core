@@ -777,7 +777,7 @@ export async function setAccessSchedule(
 // --- Enforced certification filters (ADR-0028 §5) -------------------------
 
 const ENFORCED_FILTERS_QUERY =
-  "query EnforcedFilters { profiles { id name kind libraryIDs remoteMaxBitrate certificationCeilings { pluginID ceiling allowUnrated } } plugins { id displayName certificationScale } }";
+  "query EnforcedFilters { profiles { id name kind remoteMaxBitrate certificationCeilings { pluginID ceiling allowUnrated } } plugins { id displayName certificationScale } }";
 
 /** The enforced-filters Console screen payload (profiles + plugins-with-scale). */
 export interface EnforcedFiltersData {
@@ -1036,8 +1036,7 @@ export async function setProfileSubtitleLanguages(
   return data.updateProfile.subtitleLanguages;
 }
 
-const PROFILES_ADMIN_QUERY =
-  "query Profiles { profiles { id name kind libraryIDs avatar pictureURL } }";
+const PROFILES_ADMIN_QUERY = "query Profiles { profiles { id name kind avatar pictureURL } }";
 
 /**
  * fetchProfilesAdmin — the household Profiles for the Console Profiles lane.
@@ -1289,7 +1288,7 @@ export async function setProfileRemoteBitrateCap(
 }
 
 const ACCESS_GRANTS_QUERY =
-  "query AccessGrantsForProfile($profileID: String!) { accessgrantsforprofile(profileID: $profileID) { profileID mediaID requestID actorProfileID createdAt updatedAt } }";
+  "query AccessGrantsForProfile($profileID: String!) { accessgrantsforprofile: accessGrantsForProfile(profileID: $profileID) { profileID mediaID requestID actorProfileID createdAt updatedAt } }";
 
 /**
  * accessGrantsForProfile — list active per-title access grants for a managed
@@ -1307,7 +1306,7 @@ export async function accessGrantsForProfile(
 }
 
 const REVOKE_ACCESS_GRANT_MUTATION =
-  "mutation RevokeAccessGrant($profileID: String!, $mediaID: String!) { revokeaccessgrant(profileID: $profileID, mediaID: $mediaID) { profileID mediaID } }";
+  "mutation RevokeAccessGrant($profileID: String!, $mediaID: String!) { revokeaccessgrant: revokeAccessGrant(profileID: $profileID, mediaID: $mediaID) { profileID mediaID } }";
 
 /**
  * revokeAccessGrant — revoke the active AccessGrant for a (profileID, mediaID)

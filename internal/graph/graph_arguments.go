@@ -968,7 +968,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"serverlogs":         fieldArguments["serverlogs"],
 	"setaccessschedule": {
 		{Name: "profileID", Kind: "string"},
-		{Name: "windows", Kind: "list", Optional: true},
+		{Name: "windows", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "object", Fields: []NestedArgument{
+			{Name: "endMinute", Kind: "int"},
+			{Name: "startMinute", Kind: "int"},
+			{Name: "weekday", Kind: "int"},
+		}}},
 	},
 	"setcapabilityenabled": {
 		{Name: "capability", Kind: "string"},

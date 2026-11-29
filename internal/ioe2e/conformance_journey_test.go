@@ -251,7 +251,7 @@ func (c *conformanceJourneyClient) sourceItems() []struct {
 	ID string `json:"id"`
 } {
 	c.t.Helper()
-	response := c.graphQL(`query { sourceItems(source: { kind: "recently-added" }) { id } }`)
+	response := c.graphQL(`query { sourceItems(kind: "recently-added") { id } }`)
 	requireNoConformanceGraphErrors(c.t, "sourceItems", response)
 	return response.Data.SourceItems
 }

@@ -9,23 +9,10 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-// H23-B: nested-field schema source-of-truth.
-//
-// The H23-A manifest (SchemaManifest) captures only TOP-LEVEL field names with
-// their effect/tier — it says nothing about the SHAPE each field resolves to.
-// The depth-1 dispatcher routes solely on those top-level names and never
-// inspects nested selection sets, so a client requesting a nonexistent NESTED
-// field (the H1 startMillis, an H2 mediaClass)
-// gets silently-incomplete data with no error.
-//
-// This file reflects over the dispatcher's own Go result structs to produce a
-// committed nested schema (NestedSchema) — the conformance gate byte-compares
-// it against testdata/nested-schema.json, so a struct-shape change without a
-// manifest regen fails CI, and clients/reviewers can diff their nested
-// selections against the real wire shape. It is a CI-time contract artifact; it
-// does NOT change runtime dispatch or authorization (see nested_schema_test
-// and the H23-B notes for why runtime nested rejection is gated on conforming
-// the shipped clients first).
+// H23-B: nested-field schema source of truth. The result registry is shared
+// by runtime selection validation (CORE-2878) and the committed nested schema.
+// The conformance gate byte-compares the reflected result shapes against the
+// schema golden so a change cannot silently invalidate a client's selections.
 
 // resultTypes maps each dispatchable top-level field (lowercased, matching
 // topLevelFields normalization) to a zero value of the Go type the dispatcher
@@ -386,7 +373,7 @@ var resultTypes = map[string]any{
 	"revokeapitoken":                     APITokenInfo{},
 	"setconsoleconfig":                   ConsoleConfigInfo{},
 	"setpluginactive":                    ConsoleConfigInfo{},
-	"uninstallplugindata":                ConsoleConfigInfo{},
+	"uninstallplugindata":                UninstallPluginDataResult{},
 	"setpluginconfig":                    ConsoleConfigInfo{},
 	"pluginworker":                       PluginWorkerInfo{},
 	"approvepluginpermission":            PluginWorkerInfo{},

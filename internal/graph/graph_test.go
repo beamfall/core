@@ -55,6 +55,40 @@ func TestServerInfoQuery(t *testing.T) {
 	}
 }
 
+func TestCORE2878RejectsUndeclaredGraphQLNames(t *testing.T) {
+	for _, tc := range []struct {
+		name, query, unknown string
+		variables            map[string]any
+	}{
+		{name: "query argument", query: `query { libraries(bogusArg: 1) { id } }`, unknown: "bogusArg"},
+		{name: "selected field", query: `query { libraries { id bogusField } }`, unknown: "bogusField"},
+		{name: "nested argument", query: `query { libraries { id(bogusArg: 1) } }`, unknown: "bogusArg"},
+		{name: "fragment field", query: `query { libraries { ...Fields } } fragment Fields on Library { bogusField }`, unknown: "bogusField"},
+		{name: "skipped field", query: `query { libraries { id bogusField @skip(if: true) } }`, unknown: "bogusField"},
+		{name: "recursive field", query: `query { folderTree { children { children { bogusField } } } }`, unknown: "bogusField"},
+		{name: "literal input field", query: `query { sourceItems(entityFilter: {kind: "tag", name: "one", bogusField: true}) { id } }`, unknown: "bogusField"},
+		{name: "variable input field", query: `query Q($filter: EntityFilter) { sourceItems(entityFilter: $filter) { id } }`, unknown: "bogusField", variables: map[string]any{
+			"filter": map[string]any{"kind": "tag", "name": "one", "bogusField": true},
+		}},
+		{name: "variable default input field", query: `query Q($filter: EntityFilter = {kind: "tag", name: "one", bogusField: true}) { sourceItems(entityFilter: $filter) { id } }`, unknown: "bogusField"},
+		{name: "access window field", query: `mutation { setAccessSchedule(profileID: "unused", windows: [{weekday: 1, startMinute: 0, endMinute: 60, bogusField: true}]) { profileID } }`, unknown: "bogusField"},
+		{name: "token argument", query: `mutation { createApiToken(name: "example", scope: "read") { token } }`, unknown: "scope"},
+		{name: "key argument", query: `mutation { createApiKey(name: "example", scope: "read") { key } }`, unknown: "scope"},
+		{name: "session argument", query: `mutation { verifyAdminSession(password: "unused", scope: "read") { active } }`, unknown: "scope"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := postGraphQL(t, newTestHandler(t), authorizeViewer, tc.query, tc.variables)
+			var result response
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusOK || len(result.Errors) != 1 || result.Errors[0].Extensions.Code != ErrorCodeInvalid || !strings.Contains(result.Errors[0].Message, tc.unknown) || len(result.Data) != 0 {
+				t.Fatalf("expected validation error naming %s, got HTTP %d and errors %+v", tc.unknown, rec.Code, result.Errors)
+			}
+		})
+	}
+}
+
 func TestServeHTTPSelectsNamedOperationBeforeAuth(t *testing.T) {
 	handler := newTestHandler(t)
 	body := []byte(`{
@@ -260,7 +294,7 @@ func TestCurrentSessionQuery(t *testing.T) {
 
 func TestSourceItemsQueryReturnsVisibleMedia(t *testing.T) {
 	handler := newTestHandler(t)
-	body := []byte(`{"query":"query SourceItems($kind: String!) { sourceItems(source: { kind: $kind }) { id kind title summary } }","variables":{"kind":"recently-added"}}`)
+	body := []byte(`{"query":"query SourceItems($kind: String!) { sourceItems(kind: $kind) { id kind title summary } }","variables":{"kind":"recently-added"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
 	authorizeViewer(req)
 	rec := httptest.NewRecorder()
@@ -584,35 +618,6 @@ func TestUnknownTopLevelFieldRejectsWholeBatch(t *testing.T) {
 	}
 	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0].Message, "phantomField") {
 		t.Fatalf("errors = %#v, want a single error naming phantomField", resp.Errors)
-	}
-}
-
-// TestUnknownNestedFieldRuntimeRejectionIsDeferred pins the H23-B contract:
-// runtime nested-field validation is intentionally deferred until shipped
-// clients conform to NestedSchema. The dispatcher rejects unknown top-level
-// fields, but a nonexistent nested selection is surfaced by the committed
-// nested schema instead of a runtime graph error.
-func TestUnknownNestedFieldRuntimeRejectionIsDeferred(t *testing.T) {
-	handler := newTestHandler(t)
-	body := []byte(`{"query":"query { sourceItems { id phantomField } }","variables":{"kind":"recently-added"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
-	authorizeViewer(req)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	var resp response
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(resp.Errors) != 0 {
-		t.Fatalf("errors = %#v, want no runtime nested-field error", resp.Errors)
-	}
-	for _, child := range topLevel(t, "sourceitems").Children {
-		if child.Name == "phantomField" {
-			t.Fatal("NestedSchema exposes sourceItems.phantomField; deferral no longer documents this client drift")
-		}
 	}
 }
 
@@ -2858,10 +2863,7 @@ func TestPluginsQueryListsActivatedBundles(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 	var resp struct {
-		Data map[string][]struct {
-			PluginInfo
-			LibraryDefaults plugin.LibraryDefaults `json:"libraryDefaults"`
-		} `json:"data"`
+		Data map[string][]PluginInfo `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v", err)
@@ -2870,7 +2872,7 @@ func TestPluginsQueryListsActivatedBundles(t *testing.T) {
 	if len(got) != 2 || got[0].ID != "demo" || got[0].DisplayName.Resolve("") != "Demo" || got[0].MediaLabel.Resolve("") != "Item" {
 		t.Fatalf("plugins = %#v, want the demo and plain bundles", got)
 	}
-	if !got[0].LibraryDefaults.Restricted {
+	if got[0].LibraryDefaults == nil || !got[0].LibraryDefaults.Restricted {
 		t.Fatalf("demo libraryDefaults.restricted = false, want true")
 	}
 	// Class labels ride PluginInfo as locale maps, resolved like every
@@ -5497,7 +5499,7 @@ func TestSetCertificationCeilingMutationEndToEnd(t *testing.T) {
 
 	// The viewer session (profile-default) now reads a filtered catalog:
 	// above-ceiling and unrated entries are gone from sourceItems.
-	items := `{"query":"query($kind:String!) { sourceItems(source: { kind: $kind }) { id title } }","variables":{"kind":"recently-added"}}`
+	items := `{"query":"query($kind:String!) { sourceItems(kind: $kind) { id title } }","variables":{"kind":"recently-added"}}`
 	rec = post(items, authorizeViewer)
 	body := rec.Body.String()
 	if !strings.Contains(body, titles["low"]) {

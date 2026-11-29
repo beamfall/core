@@ -33,7 +33,7 @@ type operationPlan struct {
 }
 
 func prepareOperation(req request) (operationPlan, error) {
-	parsed, err := graphquery.PrepareOperation(req.Query, req.OperationName, req.Variables)
+	parsed, err := graphquery.PrepareOperationWithSchema(req.Query, req.OperationName, req.Variables, validateRootSelection)
 	if err != nil {
 		return operationPlan{}, clientError(err.Error())
 	}
@@ -44,10 +44,7 @@ func prepareOperation(req request) (operationPlan, error) {
 	}
 	byResponseKey := map[string]*mergedResponse{}
 	for _, occurrence := range parsed.Occurrences {
-		handler, known := fieldHandlerRegistry[occurrence.Canonical]
-		if !known || occurrence.Name != handler.wireName {
-			return operationPlan{}, clientError("unknown top-level field(s): " + occurrence.Name)
-		}
+		handler := fieldHandlerRegistry[occurrence.Canonical]
 		if parsed.Kind == ast.Query && handler.kind != fieldRead {
 			return operationPlan{}, clientError(fmt.Sprintf("field %q is not readable by a query operation", occurrence.Canonical))
 		}
@@ -58,7 +55,13 @@ func prepareOperation(req request) (operationPlan, error) {
 		if occurrence.Aliased {
 			responseKey = occurrence.ResponseKey
 		}
-		normalized := operationOccurrence{canonical: occurrence.Canonical, responseKey: responseKey, input: effectiveArguments(occurrence)}
+		input := effectiveArguments(occurrence)
+		for _, argument := range fieldArgumentRegistry[occurrence.Canonical] {
+			if err := validateInputFields(argument, input[argument.Name], argument.Name); err != nil {
+				return operationPlan{}, clientError(fmt.Sprintf("field %q: %s", occurrence.Name, err))
+			}
+		}
+		normalized := operationOccurrence{canonical: occurrence.Canonical, responseKey: responseKey, input: input}
 		if prior, exists := byResponseKey[responseKey]; exists {
 			if prior.occurrence.canonical != normalized.canonical || !graphquery.EquivalentInputs(prior.occurrence.input, normalized.input) {
 				return operationPlan{}, clientError(fmt.Sprintf("conflicting selections for response key %q", responseKey))

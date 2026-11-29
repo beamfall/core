@@ -6183,19 +6183,14 @@ type PluginInfo struct {
 	MediaClasses    []string                `json:"mediaClasses,omitempty"`
 	Presentation    *PluginPresentationInfo `json:"presentation,omitempty"`
 	Capabilities    []string                `json:"capabilities,omitempty"`
-	libraryDefaults plugin.LibraryDefaults
+	LibraryDefaults *PluginLibraryDefaults  `json:"libraryDefaults,omitempty"`
 }
 
-func (p PluginInfo) MarshalJSON() ([]byte, error) {
-	type pluginInfo PluginInfo
-	out := struct {
-		pluginInfo
-		LibraryDefaults *plugin.LibraryDefaults `json:"libraryDefaults,omitempty"`
-	}{pluginInfo: pluginInfo(p)}
-	if p.libraryDefaults.Restricted {
-		out.LibraryDefaults = &p.libraryDefaults
-	}
-	return json.Marshal(out)
+type PluginLibraryDefaults struct {
+	plugin.LibraryDefaults
+	// Preserve the original SDK keys and expose the lower-case selector used
+	// by clients for the same restriction flag.
+	Restricted bool `json:"restricted"`
 }
 
 // pluginInfos lists the activated bundles in activation order.
@@ -6206,6 +6201,10 @@ func (h *Handler) pluginInfos() []PluginInfo {
 		if !ok {
 			continue
 		}
+		var libraryDefaults *PluginLibraryDefaults
+		if bundle.LibraryDefaults.Restricted {
+			libraryDefaults = &PluginLibraryDefaults{LibraryDefaults: bundle.LibraryDefaults, Restricted: true}
+		}
 		infos = append(infos, PluginInfo{
 			ID:                 string(bundle.ID),
 			DisplayName:        bundle.DisplayName,
@@ -6215,7 +6214,7 @@ func (h *Handler) pluginInfos() []PluginInfo {
 			MediaClasses:       slices.Clone(bundle.MediaClasses),
 			Presentation:       pluginPresentationOf(bundle),
 			Capabilities:       pluginCapabilitiesOf(bundle),
-			libraryDefaults:    bundle.LibraryDefaults,
+			LibraryDefaults:    libraryDefaults,
 		})
 	}
 	return infos

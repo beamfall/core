@@ -1119,7 +1119,7 @@ func TestAdminAPITokenDiscoversLibraries(t *testing.T) {
 		"setLibraryRestricted":   `{"query":"mutation { setLibraryRestricted(libraryID:\"` + id + `\", restricted:true) { id } }"}`,
 		"setLibraryPreviewClips": `{"query":"mutation { setLibraryPreviewClips(libraryID:\"` + id + `\", enabled:true) { id } }"}`,
 		"setLibraryShowOnHome":   `{"query":"mutation { setLibraryShowOnHome(libraryID:\"` + id + `\", enabled:false) { id } }"}`,
-		"deleteLibrary":          `{"query":"mutation { deleteLibrary(libraryID:\"` + id + `\") { id } }"}`,
+		"deleteLibrary":          `{"query":"mutation { deleteLibrary(libraryID:\"` + id + `\") }"}`,
 	} {
 		_, errs := post(t, handler, body, authorize)
 		if len(errs) == 0 || errs[0].Message != "admin session required" {

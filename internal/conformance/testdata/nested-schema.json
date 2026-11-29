@@ -44232,6 +44232,26 @@
         "kind": "scalar"
       },
       {
+        "name": "libraryDefaults",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "Icon",
+            "kind": "scalar"
+          },
+          {
+            "name": "Restricted",
+            "kind": "scalar"
+          },
+          {
+            "name": "restricted",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
         "name": "mediaClassLabels",
         "kind": "map",
         "optional": true,
@@ -66829,6 +66849,10 @@
             "kind": "scalar"
           }
         ]
+      },
+      {
+        "name": "purged",
+        "kind": "scalar"
       },
       {
         "name": "remoteEnrollmentEnabled",

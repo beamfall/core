@@ -23,12 +23,8 @@ import (
 //
 //	go run ./tools/nested-schema > internal/conformance/testdata/nested-schema.json
 //
-// This makes the nested wire shape a cheap, always-current contract artifact
-// clients and reviewers can diff their selection sets against — it can never
-// silently lag the Go structs execute() actually serializes. It is a CI-time
-// check only: it does not change runtime dispatch (runtime nested-field
-// rejection is gated on first conforming the shipped clients — see the H23-B
-// notes).
+// The reflected result shapes are also used to validate selections when Core
+// prepares a GraphQL request.
 func TestNestedSchema(t *testing.T) {
 	live, err := json.MarshalIndent(graph.NestedSchema(), "", "  ")
 	if err != nil {

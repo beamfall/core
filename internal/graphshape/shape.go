@@ -11,13 +11,14 @@ var timeType = reflect.TypeOf(time.Time{})
 
 // Field is one node in a JSON-shaped reflection tree.
 type Field struct {
-	Name      string  `json:"name,omitempty"`
-	Kind      string  `json:"kind"`
-	Optional  bool    `json:"optional,omitempty"`
-	Nullable  bool    `json:"nullable,omitempty"`
-	Recursive bool    `json:"recursive,omitempty"`
-	Elem      *Field  `json:"elem,omitempty"`
-	Children  []Field `json:"children,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	Kind          string  `json:"kind"`
+	Optional      bool    `json:"optional,omitempty"`
+	Nullable      bool    `json:"nullable,omitempty"`
+	Recursive     bool    `json:"recursive,omitempty"`
+	Elem          *Field  `json:"elem,omitempty"`
+	Children      []Field `json:"children,omitempty"`
+	recursiveType reflect.Type
 }
 
 // Shape describes v's recursive JSON serialization shape.
@@ -44,12 +45,21 @@ func shape(t reflect.Type, stack []reflect.Type) Field {
 			return Field{Kind: "scalar"}
 		}
 		if slices.Contains(stack, t) {
-			return Field{Kind: "object", Recursive: true}
+			return Field{Kind: "object", Recursive: true, recursiveType: t}
 		}
 		return Field{Kind: "object", Children: structFields(t, append(stack, t))}
 	default:
 		return Field{Kind: "scalar"}
 	}
+}
+
+// SelectionFields resolves a recursive object reference when a document
+// selects through it. The published shape keeps the reference finite.
+func (f Field) SelectionFields() []Field {
+	if f.recursiveType != nil {
+		return shape(f.recursiveType, nil).Children
+	}
+	return f.Children
 }
 
 func structFields(t reflect.Type, stack []reflect.Type) []Field {
