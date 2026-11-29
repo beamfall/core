@@ -270,7 +270,7 @@ func (s *Service) probePartTimings(ctx context.Context, parts []PartInfo) ([]par
 				continue
 			}
 			if err := s.partDurations.acquire(ctx); err != nil {
-				s.partDurations.finish(key, flight, 0, partProbeCanceled, s.now())
+				s.partDurations.finish(key, flight, 0, s.partProbeEnded(sources[i]), s.now())
 				return nil, false
 			}
 			owned.Add(1)
@@ -302,17 +302,14 @@ func (s *Service) probePartTimings(ctx context.Context, parts []PartInfo) ([]par
 }
 
 // probePartDuration is one Part file's unrounded runtime in seconds, or 0 when
-// it cannot be probed, and how the probe ended: canceled when the request
-// ended first, stale when the file changed while it was probed.
+// it cannot be probed, and how the probe ended: stale when the file changed
+// while it was probed, else canceled when the request ended first.
 func (s *Service) probePartDuration(ctx context.Context, prober durationProber, source sourceCapture) (float64, partProbeOutcome) {
 	probeCtx, cancel := context.WithTimeout(ctx, durationProbeTimeout)
 	defer cancel()
 	probe, err := prober.Probe(probeCtx, source.path)
-	if ctx.Err() != nil {
-		return 0, partProbeCanceled
-	}
-	if !source.matches(captureSource(source.path, nil, s.sessions.statSource)) {
-		return 0, partProbeStale
+	if outcome := s.partProbeEnded(source); outcome == partProbeStale || ctx.Err() != nil {
+		return 0, outcome
 	}
 	seconds := 0.0
 	if err == nil {
@@ -322,6 +319,16 @@ func (s *Service) probePartDuration(ctx context.Context, prober durationProber, 
 		}
 	}
 	return max(seconds, 0), partProbeDone
+}
+
+// partProbeEnded is how a flight for source ends without a runtime: stale
+// once the file has changed, which wins over its request ending, so no
+// waiter retries a generation that is already gone; canceled otherwise.
+func (s *Service) partProbeEnded(source sourceCapture) partProbeOutcome {
+	if !source.matches(captureSource(source.path, nil, s.sessions.statSource)) {
+		return partProbeStale
+	}
+	return partProbeCanceled
 }
 
 // partsRuntimeSeconds is the summed runtime of the Parts whose runtime is

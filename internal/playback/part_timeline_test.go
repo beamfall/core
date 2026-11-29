@@ -316,6 +316,47 @@ func TestProbePartTimingsEndsTheAttemptWhenThePartChangesUnderTheProbe(t *testin
 	}
 }
 
+// TestProbePartTimingsStaleWinsOverACanceledLeader covers CORE-3636: when the
+// leading request ends after its Part's file was replaced, the flight ends
+// stale rather than canceled, so its waiter does not retry the generation it
+// captured and probe the replaced file a second time.
+func TestProbePartTimingsStaleWinsOverACanceledLeader(t *testing.T) {
+	paths := partFiles(t, "1.mp3")
+	started := make(chan struct{})
+	prober := &partProbingTranscoder{durations: map[string]float64{paths[0]: 30}, probes: map[string]int{}, block: started}
+	service := partTimelineService(t, prober)
+	parts := partsFor(paths)
+
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	results := make(chan bool, 2)
+	go func() {
+		_, ok := service.probePartTimings(leaderCtx, parts)
+		results <- ok
+	}()
+	<-started
+	go func() {
+		_, ok := service.probePartTimings(t.Context(), parts)
+		results <- ok
+	}()
+	awaitFlightWaiters(t, service, paths[0], 1)
+	if err := os.WriteFile(paths[0], []byte("a replacement recording"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(paths[0], later, later); err != nil {
+		t.Fatal(err)
+	}
+	cancelLeader()
+	for range 2 {
+		if <-results {
+			t.Fatal("a request timed a Part that changed under its probe, want unknown")
+		}
+	}
+	if got := prober.probeCount(paths[0]); got != 1 {
+		t.Fatalf("probes = %d, want the one probe and no waiter retrying the gone generation", got)
+	}
+}
+
 // TestProbePartTimingsWaitsForItsProbesOnCancel covers CORE-3636: a request
 // that ends mid-probe cancels the probes it started and returns only once
 // they have exited, so the Library operation it holds outlives them.

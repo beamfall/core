@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -270,7 +271,7 @@ func (s *Sessions) releaseDurationLocked(retained *retainedDuration) {
 
 // probedDuration is the on-demand runtime of a video or audio Media's
 // negotiated file, or 0. An Encrypted Library's file is never probed.
-func (s *Service) probedDuration(ctx context.Context, op *libraryOperation, media store.Media, file store.MediaFile, primary bool) int {
+func (s *Service) probedDuration(ctx context.Context, op *libraryOperation, media store.Media, file store.MediaFile, primary, multipart bool) int {
 	if s.sessions == nil || media.Class != store.MediaClassVideo && media.Class != store.MediaClassAudio {
 		return 0
 	}
@@ -278,12 +279,19 @@ func (s *Service) probedDuration(ctx context.Context, op *libraryOperation, medi
 	if err != nil || encrypted {
 		return 0
 	}
+	if multipart {
+		// A Part shares the generation-keyed probes and probe limit of the
+		// Version's other Parts, so delivering them reuses this probe
+		// (CORE-3636).
+		timings, ok := s.probePartTimings(ctx, []PartInfo{{file: file}})
+		if !ok {
+			return 0
+		}
+		return int(math.Ceil(timings[0].seconds))
+	}
 	var mediaID store.MediaID
 	if primary && file.PartOrdinal == 0 && strings.HasPrefix(file.ContentFingerprint, "sample1:") {
-		multipart, err := s.store.MediaVersionHasAdditionalParts(ctx, media.ID, file.VersionLabel)
-		if err == nil && !multipart {
-			mediaID = media.ID
-		}
+		mediaID = media.ID
 	}
 	return s.sessions.probedSourceDuration(ctx, nil, op, mediaID, file.ContentFingerprint, file.Path)
 }

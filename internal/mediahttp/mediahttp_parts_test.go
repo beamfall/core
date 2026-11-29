@@ -185,10 +185,10 @@ func TestPartsFallBackToThePrimaryUnlessEveryPartProvablyDirectPlays(t *testing.
 		if tc.media.DurationSeconds != 4513 {
 			t.Fatalf("%s: Media runtime = %d, want the book's summed 4513s", name, tc.media.DurationSeconds)
 		}
-		if resp.Timeline.DurationSeconds != 1801 {
-			t.Fatalf("%s: timeline = %d, want the primary Part's own 1801s", name, resp.Timeline.DurationSeconds)
+		if resp.Timeline.DurationSeconds != 1802 {
+			t.Fatalf("%s: timeline = %d, want the primary Part's own 1801.25s rounded up", name, resp.Timeline.DurationSeconds)
 		}
-		if want := f.now().Add(2 * 1801 * time.Second).Format(time.RFC3339); resp.Streams[0].ExpiresAt != want {
+		if want := f.now().Add(2 * 1802 * time.Second).Format(time.RFC3339); resp.Streams[0].ExpiresAt != want {
 			t.Fatalf("%s: stream expiry = %s, want twice the primary Part's runtime %s", name, resp.Streams[0].ExpiresAt, want)
 		}
 		if len(resp.Parts) != 3 {
@@ -226,15 +226,41 @@ func TestPartsFallBackToThePrimaryUnlessEveryPartProvablyDirectPlays(t *testing.
 	if rec := f.get(resp.Streams[0].URL+"/parts/"+resp.Parts[2].Selector, ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("Part in an encrypted Library = %d %q, want 404", rec.Code, rec.Body.String())
 	}
-	encrypted := f.playbackInfo(t, f.media, f.allCodecs)
+	// A walk-up Player display, so the decision persists a player grant.
+	player, err := f.store.CreateProfile(t.Context(), "Lounge", store.ProfilePlayer, store.LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.SetPlayerWalkUp(t.Context(), player.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.EnrollDevice(t.Context(),
+		store.Device{ID: "device-lounge", Name: "Lounge TV", Role: store.DeviceRoleViewer, Surface: store.DeviceSurfaceTVOSViewer,
+			SecretHash: store.HashDeviceSecret("lounge-secret"), PlayerProfileID: player.ID, PlayerBindingGeneration: 1},
+		store.Session{ID: "session-lounge", DeviceID: "device-lounge", ProfileID: player.ID, ExpiresAt: time.Now().Add(24 * time.Hour)},
+	); err != nil {
+		t.Fatal(err)
+	}
+	display, err := f.auth.Scope(t.Context(), "session-lounge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := f.info.Info(t.Context(), display, playback.InfoRequest{MediaID: string(f.media.ID), CapabilityProfile: f.allCodecs})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// No file in an encrypted Library is probed, so the primary Part's own
 	// runtime is unknown: its timeline says so, and the book runtime only
-	// bounds its credential's lifetime.
+	// bounds its credential's lifetime, the persisted player grant's included.
 	if encrypted.Timeline.DurationSeconds != 0 || len(encrypted.Streams) == 0 {
 		t.Fatalf("encrypted timeline = %d with %d streams, want unknown", encrypted.Timeline.DurationSeconds, len(encrypted.Streams))
 	}
-	if want := f.now().Add(2 * 4513 * time.Second).Format(time.RFC3339); encrypted.Streams[0].ExpiresAt != want {
-		t.Fatalf("encrypted stream expiry = %s, want the book-bounded %s", encrypted.Streams[0].ExpiresAt, want)
+	want := f.now().Add(2 * 4513 * time.Second)
+	if encrypted.Streams[0].ExpiresAt != want.Format(time.RFC3339) {
+		t.Fatalf("encrypted stream expiry = %s, want the book-bounded %s", encrypted.Streams[0].ExpiresAt, want.Format(time.RFC3339))
+	}
+	if grant, ok, err := f.store.PlaybackGrant(t.Context(), encrypted.GrantID); err != nil || !ok || !grant.ExpiresAt.Equal(want) {
+		t.Fatalf("player grant = %+v, %v, %v, want one expiring with its stream at %s", grant, ok, err, want)
 	}
 	for i, part := range encrypted.Parts {
 		if part.DurationSeconds != nil {
@@ -264,6 +290,20 @@ func TestPartsFallbackGrantStaysBoundToThePrimaryFile(t *testing.T) {
 	}
 	if grant.FileFingerprint != f.files[0].ContentFingerprint || grant.Parts {
 		t.Fatalf("fallback grant binds %q with Parts %v, want the primary %q without Parts", grant.FileFingerprint, grant.Parts, f.files[0].ContentFingerprint)
+	}
+	// The Version stays multi-Part with its later Parts missing: the primary
+	// alone is timed on its own runtime and its grant stays bound to it.
+	for _, file := range f.files[1:] {
+		if err := f.store.MarkMediaFileMissing(t.Context(), "library-local", file.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alone := f.playbackInfo(t, f.media, f.allCodecs)
+	if alone.Decision != "direct-play" || len(alone.Streams) == 0 || alone.Timeline.DurationSeconds != 1802 {
+		t.Fatalf("primary-only playbackInfo = %s with timeline %d, want direct play on the primary's own 1802s", alone.Decision, alone.Timeline.DurationSeconds)
+	}
+	if grant, err := f.tokens.UnverifiedGrant(alone.Streams[0].Token, streamtoken.TargetMediaDirect); err != nil || grant.FileFingerprint != f.files[0].ContentFingerprint || grant.Parts {
+		t.Fatalf("primary-only grant = %+v, %v, want the primary %q without Parts", grant, err, f.files[0].ContentFingerprint)
 	}
 	if err := f.store.MarkMediaFileMissing(t.Context(), "library-local", f.files[0].Path); err != nil {
 		t.Fatal(err)
