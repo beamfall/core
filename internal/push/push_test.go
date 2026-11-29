@@ -123,7 +123,7 @@ func TestDispatcherRoutesByPlatform(t *testing.T) {
 	}
 }
 
-func TestDispatcherRejectsNonOpaqueEventID(t *testing.T) {
+func TestDispatcherRejectsLegacyStructuredEventID(t *testing.T) {
 	backend := &recordingBackend{}
 	d := NewDispatcher(map[PushPlatform]Backend{PlatformFCM: backend})
 	err := d.Fanout(t.Context(), []Target{{Platform: PlatformFCM, Token: "token"}},
