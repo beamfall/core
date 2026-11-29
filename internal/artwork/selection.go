@@ -72,13 +72,10 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 		dst := s.ArtworkPath(id, slot)
 		path := artworkSelectionPath(filepath.Dir(dst), slot, owner)
 		candidateID := store.ArtworkCandidateID(id, slot, strings.TrimSpace(sourceURL))
-		var current bool
-		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
-			current = regularFileExists(path+appliedSelectionSuffix) && hasArtworkSelection(dst, candidateID, "")
-			return nil
-		}); err != nil {
+		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, nil); err != nil {
 			return err
 		}
+		current := regularFileExists(path+appliedSelectionSuffix) && hasArtworkSelection(dst, candidateID, "")
 		return apply(store.ArtworkFilePublication{
 			Stage: func() (func() error, error) {
 				if _, err := s.importOwner(ctx, id); err != nil {
@@ -207,9 +204,6 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 // and its owner before storing or publishing the result.
 func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, owner store.LibraryID) error {
 	dst := s.PosterPath(id)
-	if nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
-		return nil
-	}
 	dir := filepath.Dir(dst)
 	if _, err := os.Stat(filepath.Join(dir, uploadedCandidateDir)); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -223,51 +217,67 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 			return err
 		}
 	}
-	var selectedID string
-	var original []byte
+	path := artworkSelectionPath(dir, SlotPoster, owner) + appliedSelectionSuffix
+	if regularFileExists(path) {
+		return nil
+	}
+	var selectedID, selectedSource string
 	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
-		if !manual || candidateID == "" || !IsUploadedSource(sourceURL) {
-			return nil
+		if manual && candidateID != "" && IsUploadedSource(sourceURL) {
+			selectedID, selectedSource = candidateID, sourceURL
 		}
-		selectedID = candidateID
-		var err error
-		original, err = s.UploadedCandidate(id, sourceURL)
-		if errors.Is(err, ErrUploadedCandidateMissing) {
-			return nil
-		}
-		return err
+		return nil
 	})
-	if err != nil || len(original) == 0 {
+	if err != nil || selectedID == "" {
+		return err
+	}
+	original, err := s.UploadedCandidate(id, selectedSource)
+	if errors.Is(err, ErrUploadedCandidateMissing) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	return s.stageArtwork(ctx, dst, string(id), original, func(staged []byte) error {
-		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, _ string, manual bool) error {
-			if !manual || candidateID != selectedID {
+		record := artworkSelection{CandidateID: selectedID, Manual: true, Data: staged}
+		digest := artworkDigest(staged)
+		current := hasArtworkSelection(dst, selectedID, digest)
+		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
+			if !manual || candidateID != selectedID || sourceURL != selectedSource {
 				return nil
 			}
-			record := artworkSelection{CandidateID: candidateID, Manual: true, Data: staged}
-			path := artworkSelectionPath(dir, SlotPoster, owner) + appliedSelectionSuffix
-			if err := writeArtworkSelection(path, record); err != nil {
+			if err := writeArtworkSelection(path, record); err != nil || current {
 				return err
 			}
-			return s.publishArtworkSelection(dst, SlotPoster, record)
+			return s.publishArtworkSelection(dst, SlotPoster, record, digest)
 		})
 	})
 }
 
 func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string, applied bool) error {
+	// The Media directory lock keeps the journal and active file stable while
+	// checking them. Take the catalog writer only to recheck the decision and
+	// settle any file changes it authorizes.
+	raw, readErr := os.ReadFile(path) // #nosec G304 -- slot journal is under the server-owned artwork directory.
+	var record artworkSelection
+	if readErr == nil {
+		readErr = json.Unmarshal(raw, &record)
+	}
+	dst := s.ArtworkPath(id, slot)
+	var digest string
+	var current bool
+	if readErr == nil && !record.Revert {
+		digest = artworkDigest(record.Data)
+		current = applied && hasArtworkSelection(dst, record.CandidateID, digest)
+	}
+
 	var revert bool
 	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID, _ string, manual bool) error {
-		raw, err := os.ReadFile(path) // #nosec G304 -- slot journal is under the server-owned artwork directory.
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(readErr, os.ErrNotExist) {
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		var record artworkSelection
-		if err := json.Unmarshal(raw, &record); err != nil {
-			return err
+		if readErr != nil {
+			return readErr
 		}
 		if !applied && record.Revert && candidateID == "" && !manual {
 			if err := discardArtworkSelection(path + appliedSelectionSuffix); err != nil {
@@ -277,11 +287,10 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 			return nil
 		}
 		if !record.Revert && manual && candidateID != "" && candidateID == record.CandidateID {
-			dst := s.ArtworkPath(id, slot)
-			if applied && hasArtworkSelection(dst, candidateID, artworkDigest(record.Data)) {
+			if current {
 				return nil
 			}
-			if err := s.publishArtworkSelection(dst, slot, record); err != nil {
+			if err := s.publishArtworkSelection(dst, slot, record, digest); err != nil {
 				return err
 			}
 			if applied {
@@ -305,7 +314,7 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 	return discardArtworkSelection(path)
 }
 
-func (s *Service) publishArtworkSelection(dst, slot string, record artworkSelection) error {
+func (s *Service) publishArtworkSelection(dst, slot string, record artworkSelection, digest string) error {
 	if err := s.publishArtwork(record.Data, dst, slot); err != nil {
 		return err
 	}
@@ -321,7 +330,7 @@ func (s *Service) publishArtworkSelection(dst, slot string, record artworkSelect
 	if err := writeAtomicFile(importedMarkerPath(dst), nil); err != nil {
 		return err
 	}
-	return writeAtomicFile(selectionMarkerPath(dst), []byte(record.CandidateID+":"+artworkDigest(record.Data)))
+	return writeAtomicFile(selectionMarkerPath(dst), []byte(record.CandidateID+":"+digest))
 }
 
 func artworkDigest(data []byte) string {

@@ -404,6 +404,63 @@ func TestArtworkStartupRepairsStaleSelectedPoster(t *testing.T) {
 	assertSelectedPoster(t, svc, id, owner, "pinned")
 }
 
+func TestArtworkStartupRepairsUnmarkedLegacyUploadedPoster(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	original := []byte("original upload")
+	source := UploadedSourceURL(original)
+	svc := NewService(st, &fakeScaler{}, dataDir)
+	if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		ApplyArtwork: func() (func() error, error) {
+			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath(id)
+	if got := readSlot(t, dst); got != "scaled jpeg" {
+		t.Fatalf("legacy poster before fallback = %q", got)
+	}
+	path := artworkSelectionPath(filepath.Dir(dst), SlotPoster, owner) + appliedSelectionSuffix
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy retained record stat = %v, want absent", err)
+	}
+	if err := removeProvenanceMarkers(dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicFile(dst, []byte("interrupted fallback")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	svc = NewService(st, &fakeScaler{}, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedPoster(t, svc, id, owner, "scaled jpeg")
+	// A later cache eviction must restore from the retained normalized bytes.
+	if err := os.Remove(svc.uploadedCandidatePath(id, source)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedPoster(t, svc, id, owner, "scaled jpeg")
+}
+
 func runSelectedArtworkSweep(t *testing.T, st *store.Store, svc *Service, id store.MediaID) {
 	t.Helper()
 	ctx := t.Context()
