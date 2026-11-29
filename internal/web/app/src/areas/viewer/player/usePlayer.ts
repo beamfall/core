@@ -283,6 +283,15 @@ function enqueueProgress(
   queue.queued.push({ progress, heartbeat });
 }
 
+function clearQueuedFinish(queue: ProgressQueue | null): void {
+  if (!queue?.finalQueued || queue.ended || queue.retiring) return;
+  queue.finalQueued = false;
+  // A pending near-end pause is the last queued report. Keep its play history
+  // event but withdraw completion when playback moves on before it is sent.
+  const pending = queue.queued.at(-1);
+  if (pending) pending.progress.finished = false;
+}
+
 function sendProgress(queue: ProgressQueue, progress: ReportPlaybackVars): void {
   const controller = new AbortController();
   queue.inFlight = { controller, progress };
@@ -356,6 +365,14 @@ function syncPlayedClock(queue: ProgressQueue, video: HTMLVideoElement): void {
     !video.ended &&
     video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
   queue.playingSince = playing ? now : null;
+}
+
+function playedWithin(video: HTMLVideoElement, secondsFromEnd: number): boolean {
+  const played = video.played;
+  const last = played.length - 1;
+  if (last < 0) return false;
+  const end = played.end(last);
+  return end > played.start(last) && end >= video.duration - secondsFromEnd;
 }
 
 // nextPlaybackEventTimeMS is the wall clock, never before the last time sent,
@@ -591,7 +608,13 @@ export function usePlayer(
   // Also a ref: a new pick reloads through retry(), so the reload resumes at
   // the playhead, and a renewed token keeps the Version that is playing.
   const selectedVersionRef = useRef(selectedVersion);
-  selectedVersionRef.current = selectedVersion;
+  useEffect(() => {
+    if (selectedVersionRef.current === selectedVersion) return;
+    selectedVersionRef.current = selectedVersion;
+    // The reload cleanup has already unbound the reporting ref.
+    const play = playRef.current;
+    if (play?.mediaID === mediaID) clearQueuedFinish(play.queue);
+  }, [mediaID, selectedVersion]);
   // The viewer's audio and caption picks: refs, since a pick that needs a new
   // stream reloads through retry() at the playhead. Another Media starts with
   // the server's choice.
@@ -731,8 +754,10 @@ export function usePlayer(
         multipart?.isFinalPart() &&
         !video.seeking &&
         video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        video.currentTime > 0 &&
         remaining >= 0 &&
-        remaining <= 30;
+        remaining <= 30 &&
+        playedWithin(video, 30);
       if (closing && !nearFinalPartEnd) return;
       if (queue.finalQueued && kind !== "end" && kind !== "unload") return;
 
@@ -740,18 +765,18 @@ export function usePlayer(
       const position = endPosition ?? presentedPositionRef.current;
       if (position === null) return;
       syncPlayedClock(queue, video);
-      // Use the selected Version's timeline. For transcodes this keeps the
-      // probed duration while the live video.duration grows (CORE-2314).
-      const duration =
-        multipart?.durationSeconds ??
-        playbackDurationSeconds(
-          stateRef.current.info?.timeline?.durationSeconds,
-          video.duration * songScaleRef.current,
-        );
+      // Multipart reports use the Version's advertised whole-second duration.
+      // When no duration is advertised, the GraphQL fallback still needs an Int.
+      const advertisedDuration = stateRef.current.info?.timeline?.durationSeconds;
+      const duration = multipart
+        ? advertisedDuration || Math.floor(multipart.durationSeconds)
+        : Math.floor(
+            playbackDurationSeconds(advertisedDuration, video.duration * songScaleRef.current),
+          );
       const progress: ReportPlaybackVars = {
         mediaID,
         positionSeconds: Math.floor(position),
-        durationSeconds: Math.floor(duration),
+        durationSeconds: duration,
         finished: kind === "end" || nearFinalPartEnd === true,
         eventTimeMS: nextPlaybackEventTimeMS(kind === "unload"),
         paused: closing || video.paused,
@@ -1637,6 +1662,7 @@ export function usePlayer(
           ),
         seek: (seconds: number) => {
           if (!alive || identity?.aborted || !parts) return;
+          clearQueuedFinish(progressQueueRef.current);
           const target = partAt(parts, seconds);
           if (target.index === partIndex && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
             video.currentTime = target.offset;
@@ -1855,6 +1881,7 @@ export function usePlayer(
         progressQueueRef.current = queue;
         startHeartbeat();
       }
+      clearQueuedFinish(progressQueueRef.current);
       reportProgress();
     };
     const reportActiveProgress = () => {
@@ -1873,6 +1900,11 @@ export function usePlayer(
       const queue = progressQueueRef.current;
       if (queue && video === activeVideo()) syncPlayedClock(queue, video);
     };
+    const onSeeking = () => {
+      if (video !== activeVideo()) return;
+      clearQueuedFinish(progressQueueRef.current);
+      syncPlayed();
+    };
     const onTimeUpdate = () => {
       syncPlayed();
       notePresentedPosition(video);
@@ -1885,7 +1917,7 @@ export function usePlayer(
       ["timeupdate", onTimeUpdate],
       ["playing", syncPlayed],
       ["waiting", syncPlayed],
-      ["seeking", syncPlayed],
+      ["seeking", onSeeking],
       ["emptied", syncPlayed],
     ];
     for (const [type, listener] of listeners) video.addEventListener(type, listener);

@@ -2488,6 +2488,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
   };
   let paused: WeakSet<HTMLMediaElement>;
   let ready: WeakSet<HTMLMediaElement>;
+  let played: WeakMap<HTMLMediaElement, { start: number; end: number }>;
   let created: HTMLVideoElement[];
   let graphql: MockInstance<typeof api.graphql>;
 
@@ -2513,6 +2514,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
       .mockResolvedValue({ reportPlayback: { mediaID: "media-alpha" } });
     paused = new WeakSet();
     ready = new WeakSet();
+    played = new WeakMap();
     created = [];
     const create = document.createElement.bind(document);
     vi.spyOn(document, "createElement").mockImplementation((name, options) => {
@@ -2527,6 +2529,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
       this: HTMLMediaElement,
     ) {
       ready.delete(this);
+      played.delete(this);
       this.currentTime = 0;
     });
     vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockImplementation(function (
@@ -2546,6 +2549,12 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
       this: HTMLMediaElement,
     ) {
       return paused.has(this);
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "played", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      const range = played.get(this);
+      return { length: range ? 1 : 0, start: () => range?.start ?? 0, end: () => range?.end ?? 0 };
     });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
       this: HTMLMediaElement,
@@ -2608,6 +2617,13 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     fireEvent.ended(video);
   }
 
+  function playPartTo(video: HTMLVideoElement, seconds: number) {
+    expect(video.paused).toBe(false);
+    played.set(video, { start: video.currentTime, end: seconds });
+    video.currentTime = seconds;
+    fireEvent.timeUpdate(video);
+  }
+
   it("opens a saved position in Part 3 of the negotiated Version", async () => {
     writeVersionChoice("profile-a", "media-alpha", "alternate-version");
     vi.mocked(fetchPlaybackInfo).mockImplementation(
@@ -2627,7 +2643,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     await waitFor(() =>
       expect(graphql).toHaveBeenCalledWith(
         expect.stringContaining("mutation ReportPlayback"),
-        expect.objectContaining({ positionSeconds: 125, durationSeconds: 180, finished: false }),
+        expect.objectContaining({ positionSeconds: 125, durationSeconds: 181, finished: false }),
         expect.any(AbortSignal),
       ),
     );
@@ -2687,7 +2703,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     await waitFor(() =>
       expect(
         graphql.mock.calls.filter(([, vars]) => vars?.finished).map(([, vars]) => vars),
-      ).toEqual([expect.objectContaining({ positionSeconds: 180, durationSeconds: 180 })]),
+      ).toEqual([expect.objectContaining({ positionSeconds: 180, durationSeconds: 181 })]),
     );
   });
 
@@ -2741,6 +2757,140 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     },
   );
 
+  it.each(["stop", "pagehide", "pause after a seek"] as const)(
+    "keeps playback resumable on %s when final-Part autoplay is rejected",
+    async (edge) => {
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990 },
+          { ordinal: 1, selector: "two", startSeconds: 990, durationSeconds: 10 },
+        ],
+        timeline: { durationSeconds: 1000 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockImplementation(function (
+        this: HTMLMediaElement,
+      ) {
+        return this.src.endsWith("/parts/one") ? 990 : 10;
+      });
+      const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
+      await open();
+      const first = getPart("one");
+      const last = getPart("two");
+      loadPart(first);
+      loadPart(last);
+      const play = vi.mocked(HTMLMediaElement.prototype.play);
+      play.mockRejectedValueOnce(new DOMException("Autoplay blocked", "NotAllowedError"));
+      endPart(first);
+      expect(play.mock.contexts.at(-1)).toBe(last);
+      expect(last.paused).toBe(true);
+      expect(last.currentTime).toBe(0);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 990,
+          finished: false,
+        }),
+      );
+
+      await act(async () => {
+        if (edge === "stop") cleanup();
+        else if (edge === "pagehide") fireEvent(window, new Event("pagehide"));
+        else {
+          last.currentTime = 5;
+          fireEvent.pause(last);
+        }
+      });
+      if (edge === "pause after a seek") {
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 995,
+          finished: false,
+        });
+      }
+      expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+      expect(
+        keepalive.mock.calls.some(([, body]) => JSON.stringify(body).includes("ReportPlayback")),
+      ).toBe(false);
+    },
+  );
+
+  it.each(["play", "seek", "Version switch"] as const)(
+    "reports ordinary progress after a near-end pause followed by %s",
+    async (action) => {
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        timeline: { positionSeconds: 169, durationSeconds: 181 },
+      });
+      await open();
+      const last = getPart("three");
+      loadPart(last);
+      playPartTo(last, 170 - 119.75);
+      paused.add(last);
+      fireEvent.pause(last);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 170,
+          finished: true,
+        }),
+      );
+
+      if (action === "play") {
+        paused.delete(last);
+        fireEvent.play(last);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 170,
+            paused: false,
+            finished: false,
+          }),
+        );
+      } else if (action === "Version switch") {
+        vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+          ...info,
+          streams: [{ kind: "direct-play", url: "/api/media/direct/alternate-grant" }],
+          timeline: { durationSeconds: 220 },
+          parts: [
+            ...info.parts!.slice(0, 2),
+            { ordinal: 2, selector: "three", startSeconds: 119.75, durationSeconds: 100 },
+          ],
+        });
+        vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(100);
+        act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onSelectVersion?.("v-alt"));
+        await waitFor(() =>
+          expect(stageVideo()).toHaveAttribute(
+            "src",
+            "/api/media/direct/alternate-grant/parts/three",
+          ),
+        );
+        const alternate = stageVideo();
+        loadPart(alternate);
+        paused.add(alternate);
+        fireEvent.pause(alternate);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 170,
+            durationSeconds: 220,
+            paused: true,
+            finished: false,
+          }),
+        );
+        return;
+      }
+
+      last.currentTime = 120 - 119.75;
+      fireEvent.seeking(last);
+      fireEvent.seeked(last);
+      paused.add(last);
+      fireEvent.pause(last);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 120,
+          paused: true,
+          finished: false,
+        }),
+      );
+    },
+  );
+
   it.each(["pause", "stop", "pagehide"] as const)(
     "reports completion at 999/1000 during %s in the final Part",
     async (edge) => {
@@ -2751,7 +2901,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
           { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990.25 },
           { ordinal: 1, selector: "two", startSeconds: 990.25, durationSeconds: 10 },
         ],
-        timeline: { positionSeconds: 999, durationSeconds: 1000 },
+        timeline: { positionSeconds: 998, durationSeconds: 1000 },
       });
       vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
       const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
@@ -2759,7 +2909,8 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
       await open();
       const last = getPart("two");
       loadPart(last);
-      expect(last.currentTime).toBe(8.75);
+      expect(last.currentTime).toBe(7.75);
+      playPartTo(last, 8.75);
       const progress = expect.objectContaining({
         positionSeconds: 999,
         durationSeconds: 1000,
