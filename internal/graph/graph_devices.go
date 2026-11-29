@@ -2,6 +2,9 @@ package graph
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
@@ -99,36 +102,57 @@ type RevokeAllDevicesResult struct {
 	TranscodesAborted int `json:"transcodesAborted"`
 }
 
+const deviceSessionLookupTimeout = 5 * time.Second
+
 // revokeAllDevices revokes every enrolled device EXCEPT the requesting one (the
 // operator's own browser is never revoked from here — that would lock them
-// out), and skips devices already revoked. Each revocation propagates exactly
-// like single-device revoke (graph_livesessions.go): the Revoked flag fails the
-// device's next per-event scope re-evaluation, and any in-flight transcode it
-// owns is aborted. ActiveSessions is enumerated once and fanned out across
-// devices. Each revocation is audited (ActivityDeviceRevoke). Admin-gated by the
-// caller.
+// out). The Revoked flag fails the device's next per-event scope re-evaluation
+// and allows playback cleanup to be retried. Playback receives the stop signal
+// before each audit. Per-device errors are returned together after the remaining
+// devices are processed and all teardowns finish. Admin-gated by the caller.
 func (h *Handler) revokeAllDevices(ctx context.Context, scope auth.Scope) (RevokeAllDevicesResult, error) {
 	list, err := h.store.ListDevices(ctx)
 	if err != nil {
 		return RevokeAllDevicesResult{}, err
 	}
-	activeByDevice, err := h.transcodeSessionIDsByDevice(ctx, scope)
-	if err != nil {
-		return RevokeAllDevicesResult{}, err
-	}
 	result := RevokeAllDevicesResult{}
+	var revocationErrors []error
+	var teardowns sync.WaitGroup
 	for _, d := range list {
-		if d.ID == scope.DeviceID || d.Revoked {
+		if d.ID == scope.DeviceID {
 			continue
 		}
-		if err := h.store.RevokeDevice(ctx, d.ID); err != nil {
-			return RevokeAllDevicesResult{}, err
+		if !d.Revoked {
+			if err := h.store.RevokeDevice(ctx, d.ID); err != nil {
+				revocationErrors = append(revocationErrors, err)
+				continue
+			}
+			result.RevokedCount++
 		}
-		result.RevokedCount++
-		result.TranscodesAborted += h.abortTranscodesForDevice(d.ID, activeByDevice[d.ID])
-		if err := h.logActivity(ctx, scope, store.ActivityDeviceRevoke, "device", string(d.ID), ""); err != nil {
-			return RevokeAllDevicesResult{}, err
+
+		if h.transcodeTerminator != nil {
+			// The durable revoke fences renewal. Resolve sessions here so a renewal
+			// during an earlier device's audit is visible to playback.
+			lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), deviceSessionLookupTimeout)
+			sessionIDs, err := h.deviceTranscodeSessionIDs(lookupCtx, d.ID)
+			cancel()
+			if err != nil {
+				revocationErrors = append(revocationErrors, err)
+			}
+			// Device matching still cuts off tagged playback if the lookup failed.
+			aborted, wait := h.transcodeTerminator.RevokeDeviceTranscodes(d.ID, sessionIDs)
+			result.TranscodesAborted += aborted
+			teardowns.Go(wait)
+		}
+		if !d.Revoked {
+			auditCtx, cancel := postDispatchAuditContext(ctx)
+			auditErr := h.logActivity(auditCtx, scope, store.ActivityDeviceRevoke, "device", string(d.ID), "")
+			cancel()
+			if auditErr != nil {
+				revocationErrors = append(revocationErrors, auditErr)
+			}
 		}
 	}
-	return result, nil
+	teardowns.Wait()
+	return result, errors.Join(revocationErrors...)
 }

@@ -162,4 +162,5 @@ package store
 // CORE-2794 binds pending artwork actions to the Library that queued them.
 // CORE-3667 adds 0146 subscription notification preferences, inbox batch size
 // and a receipt ledger scoped to the catalogue write path.
-const schemaFreezeCatalogMigrations = 143
+// CORE-2654 adds 0147 to cover the per-device auth session lookup.
+const schemaFreezeCatalogMigrations = 144
