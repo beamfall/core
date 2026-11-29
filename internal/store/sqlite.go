@@ -3177,6 +3177,23 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	defer tx.Rollback()
 
+	if !imported.managedAdmission {
+		_, foreign, err := importFingerprintOwnerTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+		if foreign {
+			return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
+		}
+	}
+	pathConflict, err := importPathOwnedByOtherLibraryTx(ctx, tx, imported)
+	if err != nil {
+		return Media{}, MediaFile{}, false, err
+	}
+	if pathConflict {
+		return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
+	}
+
 	var mediaID MediaID
 	var versionLabel string
 	var partOrdinal int
@@ -3227,20 +3244,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		}
 	}
-	// Bytes that turn up in another Library leave their Versions behind: moving
-	// the whole Media would carry its other files into a Library their viewers
-	// may not see. The file detaches into a Media of its own instead.
-	detachedFrom := MediaID("")
-	if mediaID != "" {
-		shared, err := mediaHoldsOtherFilesInAnotherLibraryTx(ctx, tx, mediaID, imported)
-		if err != nil {
-			return Media{}, MediaFile{}, false, err
-		}
-		if shared {
-			detachedFrom, mediaID = mediaID, ""
-			versionLabel, partOrdinal = "", 0
-		}
-	}
 	// A file a Subscription downloaded to its recorded target path joins the
 	// entry's file-less Media instead of minting a new one, keeping the
 	// feed's title (CORE-2953). The catalogue lives on the catalog plane only.
@@ -3266,9 +3269,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		} else {
 			mediaID = mediaIDForFingerprint(imported.ContentFingerprint)
-			if mediaID == detachedFrom {
-				mediaID = mediaIDForFingerprint(HashMediaFilePath(imported.ContentFingerprint + "\x00" + string(imported.LibraryID)))
-			}
 		}
 	}
 	// A re-imported file that is not its Media's first Version leaves the row's
@@ -3276,7 +3276,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// firstVersionFingerprintSQL), whose file playback trusts them for.
 	keepTitle, keepProbeFacts := false, false
 	splitReserved := 0
-	if mediaID != "" && detachedFrom == "" {
+	if mediaID != "" {
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS(SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ?)
 		`, mediaID, legacyPartReservationField).Scan(&splitReserved); err != nil {
@@ -3332,9 +3332,9 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			return Media{}, MediaFile{}, false, err
 		}
 	}
-	if detachedFrom != "" || splitReserved != 0 {
-		// A detached or split-reconnected standalone file is the only file of
-		// its Media: it takes the default slot whatever Version/Part it held before.
+	if splitReserved != 0 {
+		// A split-reconnected standalone file takes the default slot whatever
+		// Version/Part it held before.
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE media_file SET version_label = '', part_ordinal = 0 WHERE content_fingerprint = ?",
 			imported.ContentFingerprint); err != nil {
@@ -3388,20 +3388,36 @@ func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID 
 	return mediaID, err
 }
 
-// mediaHoldsOtherFilesInAnotherLibraryTx reports whether mediaID belongs to a
-// Library other than imported's and holds a live file other than imported's.
-func mediaHoldsOtherFilesInAnotherLibraryTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, imported ImportMediaFile) (bool, error) {
-	var found int
+// importFingerprintOwnerTx checks ownership even for retained missing or
+// trashed rows. Only an available file can anchor a Part group.
+func importFingerprintOwnerTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, bool, error) {
+	var mediaID MediaID
+	var foreign, available bool
 	err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM media m JOIN media_file f ON f.media_id = m.id
-		WHERE m.id = ? AND m.library_id <> ? AND f.content_fingerprint <> ? AND f.missing_at_ms IS NULL
-		LIMIT 1`,
-		mediaID, imported.LibraryID, imported.ContentFingerprint,
-	).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		SELECT f.media_id, m.library_id <> ?, f.missing_at_ms IS NULL
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.content_fingerprint = ?`,
+		imported.LibraryID, imported.ContentFingerprint,
+	).Scan(&mediaID, &foreign, &available)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
 	}
-	return err == nil, err
+	if !available {
+		mediaID = ""
+	}
+	return mediaID, foreign, nil
+}
+
+// importPathOwnedByOtherLibraryTx checks the available row a replacement
+// would mark missing. The caller's write transaction keeps that owner stable.
+func importPathOwnedByOtherLibraryTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (bool, error) {
+	var foreign bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+			WHERE f.path = ? AND f.missing_at_ms IS NULL AND m.library_id <> ?
+		)`, imported.Path, imported.LibraryID).Scan(&foreign)
+	return foreign, err
 }
 
 // checkManagedAdmissionFingerprintTx rejects a managed admission whose content is
@@ -3428,8 +3444,11 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 	if err != nil {
 		return "", err
 	}
+	if libraryID != imported.LibraryID {
+		return "", &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, retained: missingAt.Valid || trashed}
+	}
 	legacy := fingerprint == imported.legacyFingerprint
-	if path == imported.Path && libraryID == imported.LibraryID {
+	if path == imported.Path {
 		if missingAt.Valid && !legacy {
 			return "", nil
 		}
@@ -3445,10 +3464,14 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 // file. keepProbeFacts leaves an existing row's duration, container, codec and
 // frame size as they are.
 func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, imported ImportMediaFile, encrypted, keepTitle, keepProbeFacts bool) (Media, bool, error) {
-	var existed int
-	err := tx.QueryRowContext(ctx, "SELECT 1 FROM media WHERE id = ?", mediaID).Scan(&existed)
+	var owner LibraryID
+	err := tx.QueryRowContext(ctx, "SELECT library_id FROM media WHERE id = ?", mediaID).Scan(&owner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Media{}, false, err
+	}
+	// A derived Media ID can already exist even when the file has no row.
+	if err == nil && owner != imported.LibraryID {
+		return Media{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
 	}
 	created := errors.Is(err, sql.ErrNoRows)
 	media := Media{
@@ -3475,7 +3498,6 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 		INSERT INTO media(id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, mutated_by, extra)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scan', ?)
 		ON CONFLICT(id) DO UPDATE SET
-		  library_id = excluded.library_id,
 		  title = CASE WHEN ? OR media.title_identified = 1 THEN media.title ELSE excluded.title END,
 		  summary = CASE WHEN media.summary_identified = 1 THEN media.summary
 		                 WHEN excluded.summary <> ''       THEN excluded.summary
@@ -3544,20 +3566,30 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	defer tx.Rollback()
 
 	var mediaID MediaID
+	var foreignPaths []string
+	var pathConflict bool
 	for _, part := range ordered {
-		err = tx.QueryRowContext(ctx,
-			"SELECT media_id FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL",
-			part.File.ContentFingerprint,
-		).Scan(&mediaID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
+		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
 			return Media{}, nil, false, err
 		}
-		if mediaID != "" {
-			break
+		if foreign {
+			foreignPaths = append(foreignPaths, part.File.Path)
+			continue
 		}
+		occupied, err := importPathOwnedByOtherLibraryTx(ctx, tx, part.File)
+		if err != nil {
+			return Media{}, nil, false, err
+		}
+		if occupied {
+			pathConflict = true
+			foreignPaths = append(foreignPaths, part.File.Path)
+		} else if mediaID == "" {
+			mediaID = owner
+		}
+	}
+	if len(foreignPaths) > 0 {
+		return Media{}, nil, false, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
 	}
 	if mediaID == "" {
 		if plane.encrypted {

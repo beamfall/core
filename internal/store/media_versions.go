@@ -67,8 +67,8 @@ func ValidMediaVersionLabel(label string) bool {
 
 // ImportMediaFileVersion places a scanned file on an existing Media at Version
 // slot (req.Label, part 0) in one transaction. A file whose bytes are already
-// on that Media keeps its slot and is refreshed. Any conflict returns
-// ErrVersionNotAttached and rolls back, including the anchor relabel.
+// on that Media keeps its slot and is refreshed. Grouping conflicts return
+// ErrVersionNotAttached. A path owned by another Library refuses the import.
 // Server-internal scan path, like ImportMediaFile.
 func (s *Store) ImportMediaFileVersion(ctx context.Context, req MediaVersionImport) (MediaFile, error) {
 	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
@@ -136,6 +136,13 @@ func importMediaFileVersionSQL(ctx context.Context, plane catalogPlane, req Medi
 		return MediaFile{}, err
 	}
 	imported := req.File
+	pathConflict, err := importPathOwnedByOtherLibraryTx(ctx, tx, imported)
+	if err != nil {
+		return MediaFile{}, err
+	}
+	if pathConflict {
+		return MediaFile{}, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
+	}
 	file := MediaFile{
 		MediaID:            req.MediaID,
 		Path:               imported.Path,
