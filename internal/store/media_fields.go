@@ -374,11 +374,21 @@ func upsertMediaFieldsTx(ctx context.Context, tx *sql.Tx, id MediaID, fields []M
 				continue
 			}
 		}
-		allowed, err := canWriteFieldTx(ctx, tx, id, field.Name, source)
+		prior, err := fieldProvenanceTx(ctx, tx, id, field.Name)
 		if err != nil {
 			return false, err
 		}
-		if !allowed {
+		if source == MutationSourceHydrated && prior == "" {
+			// An existing field without provenance is treated as parsed.
+			// A genuinely unwritten field can take a hydrated value.
+			exists, err := mediaFieldExistsTx(ctx, tx, id, field.Name)
+			if err != nil {
+				return false, err
+			}
+			if exists {
+				continue
+			}
+		} else if metadataSourceRank(source) < metadataSourceRank(prior) {
 			continue // a higher-precedence source owns this field — preserve it
 		}
 		if standaloneTag {

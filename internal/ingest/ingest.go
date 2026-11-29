@@ -262,7 +262,9 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	}
 	stateBound := pollStateMatchesSubscription(prevState, hasPrevState, subscription)
 	requestETag, requestLastModified := subscription.ETag, subscription.LastModified
-	if (requestETag != "" || requestLastModified != "") && !stateBound {
+	// Existing validators may predate document ingest. Only a full pass
+	// makes them safe to use when the publisher is enabled.
+	if !stateBound || (p.documents != nil && !prevState.DocumentsPublished) {
 		requestETag, requestLastModified = "", ""
 	}
 	result, err := p.engine.FetchFeed(ctx, subscription.FeedURL, requestETag, requestLastModified, authHeader)
@@ -333,6 +335,8 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 		if err := p.documents.PublishDocuments(ctx, subscription, result.Data, document); err != nil {
 			p.logger.Warn("item documents incomplete", "subscription", subscription.ID, "error", err)
 			etag, lastModified = "", ""
+		} else if nextState != nil {
+			nextState.DocumentsPublished = true
 		}
 	}
 	// A Subscription imported without a title takes the feed's own title;

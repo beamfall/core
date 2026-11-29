@@ -3,6 +3,8 @@ package ingest
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -57,5 +59,83 @@ func TestPollPublishesItemDocumentsAndRetriesOnFailure(t *testing.T) {
 	}
 	if polled.ETag != "" || polled.LastModified != "" {
 		t.Fatalf("a failed document pass must drop the validators: %+v", polled)
+	}
+}
+
+func TestPollBackfillsDocumentsBeforeReusingValidators(t *testing.T) {
+	const etag = `"unchanged"`
+	const lastModified = "Mon, 02 Jan 2006 15:04:05 GMT"
+	type validators struct{ etag, lastModified string }
+	requests := make(chan validators, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := validators{r.Header.Get("If-None-Match"), r.Header.Get("If-Modified-Since")}
+		requests <- got
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", lastModified)
+		if got.etag == etag || got.lastModified == lastModified {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write([]byte(`<rss><channel><title>Feed</title><item><guid>one</guid><title>Entry</title></item></channel></rss>`))
+	}))
+	t.Cleanup(server.Close)
+
+	ctx := context.Background()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	sub := addHealthSubscription(t, st, server.URL)
+	engine := scrape.New(scrape.WithInsecureLoopback())
+	poll := func(p *Poller, want validators) {
+		t.Helper()
+		current := reloadSubscription(t, st, sub.ID)
+		now := time.Now().UTC()
+		if current.Health.NextPollAt.After(now) {
+			now = current.Health.NextPollAt
+		}
+		p.now = func() time.Time { return now }
+		if _, err := p.pollGuarded(ctx, sub.ID); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-requests:
+			if got != want {
+				t.Fatalf("request validators = %+v, want %+v", got, want)
+			}
+		default:
+			t.Fatal("poll made no feed request")
+		}
+	}
+
+	// A poll from before the publisher was wired leaves real validators.
+	poll(NewPoller(st, engine), validators{})
+	stored := reloadSubscription(t, st, sub.ID)
+	if got := (validators{stored.ETag, stored.LastModified}); got != (validators{etag, lastModified}) {
+		t.Fatalf("stored validators = %+v", got)
+	}
+
+	publisher := &fakeDocumentPublisher{err: errors.New("incomplete pass")}
+	poller := NewPoller(st, engine)
+	poller.SetDocumentPublisher(publisher)
+	poll(poller, validators{})
+	state, ok, err := st.SubscriptionPollState(ctx, sub.ID)
+	if err != nil || !ok || state.DocumentsPublished || publisher.calls != 1 {
+		t.Fatalf("incomplete poll state = %+v, found %t, error %v, calls %d", state, ok, err, publisher.calls)
+	}
+
+	publisher.err = nil
+	poll(poller, validators{})
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	state, ok, err = st.SubscriptionPollState(ctx, sub.ID)
+	if err != nil || !ok || !state.DocumentsPublished || publisher.calls != 2 {
+		t.Fatalf("reopened poll state = %+v, found %t, error %v, calls %d", state, ok, err, publisher.calls)
+	}
+	restarted := NewPoller(st, engine)
+	restarted.SetDocumentPublisher(publisher)
+	poll(restarted, validators{etag, lastModified})
+	if publisher.calls != 2 {
+		t.Fatalf("304 invoked the publisher, got %d total calls", publisher.calls)
 	}
 }

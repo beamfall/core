@@ -42,6 +42,12 @@ func validMediaDocumentKind(kind string) bool {
 // PutMediaDocument stores doc, replacing any document of its kind for its
 // Media item. Media in an Encrypted Library store none: the call is a no-op.
 func (s *Store) PutMediaDocument(ctx context.Context, doc MediaDocument) error {
+	return s.PublishMediaDocument(ctx, doc, nil, nil)
+}
+
+// PublishMediaDocument commits the document and its derived data together.
+// A nil chapter list leaves markers alone. A non-nil empty list clears them.
+func (s *Store) PublishMediaDocument(ctx context.Context, doc MediaDocument, chapters []Marker, fields []MediaField) error {
 	doc.SourceURL = strings.TrimSpace(doc.SourceURL)
 	switch {
 	case doc.MediaID == "":
@@ -56,6 +62,16 @@ func (s *Store) PutMediaDocument(ctx context.Context, doc MediaDocument) error {
 	if doc.Body == nil {
 		doc.Body = []byte{}
 	}
+	if chapters != nil {
+		prepared, err := prepareDetectedMarkers(doc.MediaID, ChapterDocumentMarkerMethod, chapters)
+		if err != nil {
+			return err
+		}
+		chapters = prepared
+	}
+	if err := validateMediaFields(fields); err != nil {
+		return err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -68,20 +84,43 @@ func (s *Store) PutMediaDocument(ctx context.Context, doc MediaDocument) error {
 	if plane.encrypted {
 		return nil
 	}
-	_, err = s.catalogW.ExecContext(ctx, `
-		INSERT INTO media_document(media_id, kind, source_url, media_type, body, fetched_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?)
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if chapters != nil {
+		if err := replaceDetectedMarkersTx(ctx, tx, doc.MediaID, ChapterDocumentMarkerMethod, chapters, doc.FetchedAt); err != nil {
+			return err
+		}
+	}
+	wroteFields, err := upsertMediaFieldsTx(ctx, tx, doc.MediaID, fields, MutationSourceHydrated, false)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO media_document(media_id, kind, source_url, media_type, body, fetched_at_ms, published)
+		VALUES (?, ?, ?, ?, ?, ?, 1)
 		ON CONFLICT(media_id, kind) DO UPDATE SET
 			source_url = excluded.source_url,
 			media_type = excluded.media_type,
 			body = excluded.body,
-			fetched_at_ms = excluded.fetched_at_ms
-	`, doc.MediaID, doc.Kind, doc.SourceURL, strings.TrimSpace(doc.MediaType), doc.Body, doc.FetchedAt.UTC().UnixMilli())
-	return err
+			fetched_at_ms = excluded.fetched_at_ms,
+			published = excluded.published
+	`, doc.MediaID, doc.Kind, doc.SourceURL, strings.TrimSpace(doc.MediaType), doc.Body, doc.FetchedAt.UTC().UnixMilli()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if wroteFields {
+		s.emitMediaUpdated(ctx, doc.MediaID)
+	}
+	return nil
 }
 
-// MediaDocumentSources returns the source URL of every stored document for
-// mediaID, keyed by kind, so the poller can skip a URL it already holds.
+// MediaDocumentSources returns the source URL of every fully published
+// document for mediaID, keyed by kind, so the poller can skip those URLs.
 // It is an ingest read and carries no reveal filter.
 func (s *Store) MediaDocumentSources(ctx context.Context, mediaID MediaID) (map[string]string, error) {
 	s.mu.RLock()
@@ -89,7 +128,7 @@ func (s *Store) MediaDocumentSources(ctx context.Context, mediaID MediaID) (map[
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `SELECT kind, source_url FROM media_document WHERE media_id = ?`, mediaID)
+	rows, err := s.catalogR.QueryContext(ctx, `SELECT kind, source_url FROM media_document WHERE media_id = ? AND published = 1`, mediaID)
 	if err != nil {
 		return nil, err
 	}

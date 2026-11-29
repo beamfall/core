@@ -33,12 +33,11 @@ const (
 // *store.Store satisfies it.
 type documentStore interface {
 	LibraryPluginID(ctx context.Context, id store.LibraryID) (string, error)
-	SubscriptionEntries(ctx context.Context, id store.SubscriptionID) ([]store.SubscriptionEntry, error)
+	SubscriptionDocumentEntries(ctx context.Context, id store.SubscriptionID) ([]store.SubscriptionEntry, error)
 	MediaDocumentSources(ctx context.Context, mediaID store.MediaID) (map[string]string, error)
-	PutMediaDocument(ctx context.Context, doc store.MediaDocument) error
+	PublishMediaDocument(ctx context.Context, doc store.MediaDocument, chapters []store.Marker, fields []store.MediaField) error
 	MarkersForMedia(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.Marker, error)
 	ReplaceDetectedMarkers(ctx context.Context, mediaID store.MediaID, method string, markers []store.Marker, filter store.LibraryFilter, now time.Time) error
-	UpsertMediaFieldsWithSource(ctx context.Context, id store.MediaID, fields []store.MediaField, source store.MutationSource) error
 }
 
 type documentFetcher interface {
@@ -78,8 +77,7 @@ func newSubscriptionDocuments(st documentStore, bundles interface {
 	}
 }
 
-// documentFilter is the ingest-side view: the poller writes for every
-// Library, hidden ones included.
+// documentFilter lets the poller write note chapters in hidden Libraries.
 var documentFilter = store.LibraryFilter{AllLibraries: true, Revealed: true}
 
 func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscription store.Subscription, data []byte, document scrape.FeedDocument) error {
@@ -98,7 +96,7 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 			return err
 		}
 	}
-	entries, err := p.store.SubscriptionEntries(ctx, subscription.ID)
+	entries, err := p.store.SubscriptionDocumentEntries(ctx, subscription.ID)
 	if err != nil {
 		return err
 	}
@@ -114,10 +112,11 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if entry.MediaID == "" {
+		description, inFeed := descriptions[entry.GUID]
+		if entry.MediaID == "" || !inFeed {
 			continue
 		}
-		if err := pass.entry(ctx, entry, links[entry.GUID], descriptions[entry.GUID]); err != nil {
+		if err := pass.entry(ctx, entry, links[entry.GUID], description); err != nil {
 			return err
 		}
 	}
@@ -220,27 +219,21 @@ func (p *subscriptionDocuments) fetchDocument(ctx context.Context, mediaID store
 	if mediaType == "" {
 		mediaType = mediaTypeFromURL(link.URL)
 	}
-	now := p.now().UTC()
-	if err := p.store.PutMediaDocument(ctx, store.MediaDocument{
-		MediaID: mediaID, Kind: kind, SourceURL: link.URL, MediaType: mediaType, Body: body, FetchedAt: now,
-	}); err != nil {
-		return errors.Join(errDocumentStore, err)
-	}
+	var markers []store.Marker
+	var fields []store.MediaField
 	switch kind {
 	case store.MediaDocumentChapters:
-		if err := p.store.ReplaceDetectedMarkers(ctx, mediaID, store.ChapterDocumentMarkerMethod, chapterMarkers(chapters.ParseDocument(body)), documentFilter, now); err != nil {
-			return errors.Join(errDocumentStore, err)
-		}
+		markers = chapterMarkers(chapters.ParseDocument(body))
 	case store.MediaDocumentTranscript:
-		if textField == "" || !textFields[textField] {
-			return nil
+		if textField != "" && textFields[textField] {
+			text := truncateUTF8(lyrics.PlainText(lyrics.ParseTranscript(body, mediaType)), maxTranscriptFieldBytes)
+			fields = []store.MediaField{{Name: textField, Type: store.EntityFieldText, Text: text}}
 		}
-		text := truncateUTF8(lyrics.PlainText(lyrics.ParseTranscript(body, mediaType)), maxTranscriptFieldBytes)
-		if err := p.store.UpsertMediaFieldsWithSource(ctx, mediaID, []store.MediaField{{
-			Name: textField, Type: store.EntityFieldText, Text: text,
-		}}, store.MutationSourceHydrated); err != nil {
-			return errors.Join(errDocumentStore, err)
-		}
+	}
+	if err := p.store.PublishMediaDocument(ctx, store.MediaDocument{
+		MediaID: mediaID, Kind: kind, SourceURL: link.URL, MediaType: mediaType, Body: body, FetchedAt: p.now().UTC(),
+	}, markers, fields); err != nil {
+		return errors.Join(errDocumentStore, err)
 	}
 	return nil
 }

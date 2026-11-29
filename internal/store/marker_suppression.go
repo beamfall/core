@@ -78,7 +78,7 @@ func (s *Store) RestoreMarker(ctx context.Context, id MarkerID, filter LibraryFi
 }
 
 // ReplaceDetectedMarkers replaces scan/detector-owned Markers for one method
-// while preserving manual/user-promoted rows.
+// while preserving manual/user-promoted rows and soft-deleted feed chapters.
 func (s *Store) ReplaceDetectedMarkers(ctx context.Context, mediaID MediaID, method string, markers []Marker, filter LibraryFilter, now time.Time) error {
 	method = strings.TrimSpace(method)
 	prepared, err := prepareDetectedMarkers(mediaID, method, markers)
@@ -155,10 +155,13 @@ func replaceDetectedMarkersTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, 
 	if lifecycleRuns > 0 {
 		return ValidationError("lifecycle-managed markers require ApplyDetectionRun")
 	}
+	// The poller replays feed chapters, including documents published before
+	// atomic writes were introduced. Keep user deletions on a replay.
+	keepTrashed := method == ChapterDocumentMarkerMethod || method == ChapterNotesMarkerMethod
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM marker
-		WHERE media_id = ? AND provenance = ? AND method = ?
-	`, mediaID, string(ProvenanceDetected), method); err != nil {
+		WHERE media_id = ? AND provenance = ? AND method = ? AND (trashed_at_ms IS NULL OR NOT ?)
+	`, mediaID, string(ProvenanceDetected), method, keepTrashed); err != nil {
 		return err
 	}
 	for _, marker := range markers {

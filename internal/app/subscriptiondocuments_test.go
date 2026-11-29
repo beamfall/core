@@ -35,7 +35,7 @@ func newFakeDocumentStore(entries ...store.SubscriptionEntry) *fakeDocumentStore
 func (f *fakeDocumentStore) LibraryPluginID(context.Context, store.LibraryID) (string, error) {
 	return "test.feeds", nil
 }
-func (f *fakeDocumentStore) SubscriptionEntries(context.Context, store.SubscriptionID) ([]store.SubscriptionEntry, error) {
+func (f *fakeDocumentStore) SubscriptionDocumentEntries(context.Context, store.SubscriptionID) ([]store.SubscriptionEntry, error) {
 	return append([]store.SubscriptionEntry(nil), f.entries...), nil
 }
 func (f *fakeDocumentStore) MediaDocumentSources(_ context.Context, id store.MediaID) (map[string]string, error) {
@@ -45,7 +45,15 @@ func (f *fakeDocumentStore) MediaDocumentSources(_ context.Context, id store.Med
 	}
 	return out, nil
 }
-func (f *fakeDocumentStore) PutMediaDocument(_ context.Context, doc store.MediaDocument) error {
+func (f *fakeDocumentStore) PublishMediaDocument(ctx context.Context, doc store.MediaDocument, markers []store.Marker, fields []store.MediaField) error {
+	if markers != nil {
+		if err := f.ReplaceDetectedMarkers(ctx, doc.MediaID, store.ChapterDocumentMarkerMethod, markers, documentFilter, doc.FetchedAt); err != nil {
+			return err
+		}
+	}
+	if len(fields) != 0 {
+		f.fields[doc.MediaID] = append(f.fields[doc.MediaID], fields...)
+	}
 	if f.docs[doc.MediaID] == nil {
 		f.docs[doc.MediaID] = map[string]store.MediaDocument{}
 	}
@@ -70,10 +78,6 @@ func (f *fakeDocumentStore) ReplaceDetectedMarkers(_ context.Context, id store.M
 		stamped[i] = marker
 	}
 	f.markers[id][method] = stamped
-	return nil
-}
-func (f *fakeDocumentStore) UpsertMediaFieldsWithSource(_ context.Context, id store.MediaID, fields []store.MediaField, _ store.MutationSource) error {
-	f.fields[id] = append(f.fields[id], fields...)
 	return nil
 }
 

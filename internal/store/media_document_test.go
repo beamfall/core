@@ -2,9 +2,131 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestPublishMediaDocumentRollsBackDerivedData(t *testing.T) {
+	for _, kind := range []string{MediaDocumentChapters, MediaDocumentTranscript} {
+		t.Run(kind, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			filter := LibraryFilter{Revealed: true, AllLibraries: true}
+			const mediaID MediaID = "media-alpha"
+			publish := func(value string) error {
+				doc := MediaDocument{MediaID: mediaID, Kind: kind, SourceURL: "https://example.test/" + value, Body: []byte(value), FetchedAt: time.Now()}
+				if kind == MediaDocumentChapters {
+					return st.PublishMediaDocument(ctx, doc, []Marker{{Title: value}}, nil)
+				}
+				return st.PublishMediaDocument(ctx, doc, nil, []MediaField{{Name: "transcript", Type: EntityFieldText, Text: value}})
+			}
+			assertPublished := func(want string) {
+				t.Helper()
+				doc, ok, err := st.MediaDocumentFor(ctx, mediaID, kind, filter)
+				if err != nil || !ok || string(doc.Body) != want {
+					t.Fatalf("document = %+v, found %t, error %v, want %q", doc, ok, err, want)
+				}
+				sources, err := st.MediaDocumentSources(ctx, mediaID)
+				if err != nil || sources[kind] != "https://example.test/"+want {
+					t.Fatalf("sources = %v, error %v, want %q", sources, err, want)
+				}
+				var derived string
+				if kind == MediaDocumentChapters {
+					err = st.catalogR.QueryRowContext(ctx, `SELECT title FROM marker WHERE media_id = ? AND method = ?`, mediaID, ChapterDocumentMarkerMethod).Scan(&derived)
+				} else {
+					err = st.catalogR.QueryRowContext(ctx, `SELECT value FROM media_field_text WHERE media_id = ? AND field = 'transcript'`, mediaID).Scan(&derived)
+				}
+				if err != nil || derived != want {
+					t.Fatalf("derived value = %q, error %v, want %q", derived, err, want)
+				}
+			}
+			if err := publish("old"); err != nil {
+				t.Fatal(err)
+			}
+			assertPublished("old")
+			derivedTrigger := `CREATE TRIGGER fail_publication BEFORE INSERT ON marker WHEN NEW.method = 'chapter-document'
+				BEGIN SELECT RAISE(ABORT, 'injected publication failure'); END`
+			if kind == MediaDocumentTranscript {
+				derivedTrigger = `CREATE TRIGGER fail_publication BEFORE INSERT ON media_field_text WHEN NEW.field = 'transcript'
+					BEGIN SELECT RAISE(ABORT, 'injected publication failure'); END`
+			}
+			for _, trigger := range []string{
+				derivedTrigger,
+				`CREATE TRIGGER fail_publication BEFORE UPDATE ON media_document
+				 BEGIN SELECT RAISE(ABORT, 'injected publication failure'); END`,
+			} {
+				if _, err := st.catalogW.ExecContext(ctx, trigger); err != nil {
+					t.Fatal(err)
+				}
+				if err := publish("new"); err == nil || !strings.Contains(err.Error(), "injected publication failure") {
+					t.Fatalf("expected injected publication failure, got %v", err)
+				}
+				assertPublished("old")
+				if _, err := st.catalogW.ExecContext(ctx, `DROP TRIGGER fail_publication`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := publish("new"); err != nil {
+				t.Fatal(err)
+			}
+			assertPublished("new")
+		})
+	}
+}
+
+func TestPublishMediaDocumentPreservesTrashedChapter(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	doc := MediaDocument{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: "https://example.test/chapters", FetchedAt: time.Now()}
+	chapters := []Marker{{Title: "Opening chapter"}}
+	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
+		t.Fatal(err)
+	}
+	id := deterministicDetectedMarkerID(doc.MediaID, ChapterDocumentMarkerMethod, 0)
+	if _, err := st.DeleteMarker(ctx, id, filter); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
+		t.Fatal(err)
+	}
+	trashed, err := st.TrashedMarkersForMedia(ctx, doc.MediaID, filter)
+	if err != nil || len(trashed) != 1 || trashed[0].ID != id {
+		t.Fatalf("trashed markers = %+v, %v", trashed, err)
+	}
+}
+
+func TestUnpublishedMediaDocumentIsReadableAndCanBeRetried(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	const mediaID MediaID = "media-alpha"
+	const source = "https://example.test/transcript"
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_document(media_id, kind, source_url, media_type, body, fetched_at_ms)
+		VALUES (?, ?, ?, 'text/plain', ?, 1000)`, mediaID, MediaDocumentTranscript, source, []byte("text")); err != nil {
+		t.Fatal(err)
+	}
+	doc, ok, err := st.MediaDocumentFor(ctx, mediaID, MediaDocumentTranscript, filter)
+	if err != nil || !ok || string(doc.Body) != "text" {
+		t.Fatalf("legacy document = %+v, found %t, error %v", doc, ok, err)
+	}
+	if sources, err := st.MediaDocumentSources(ctx, mediaID); err != nil || len(sources) != 0 {
+		t.Fatalf("legacy row was counted as published: %v, %v", sources, err)
+	}
+	field := MediaField{Name: "transcript", Type: EntityFieldText, Text: string(doc.Body)}
+	if err := st.PublishMediaDocument(ctx, doc, nil, []MediaField{field}); err != nil {
+		t.Fatal(err)
+	}
+	if sources, err := st.MediaDocumentSources(ctx, mediaID); err != nil || sources[MediaDocumentTranscript] != source {
+		t.Fatalf("repaired source = %v, %v", sources, err)
+	}
+	var text string
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT value FROM media_field_text WHERE media_id = ? AND field = ?`, mediaID, field.Name).Scan(&text); err != nil || text != field.Text {
+		t.Fatalf("repaired field = %q, %v", text, err)
+	}
+}
 
 func TestMediaDocumentPutAndRead(t *testing.T) {
 	st := openSeeded(t)

@@ -564,6 +564,15 @@ func scanSubscriptionEntryRow(scan func(...any) error) (SubscriptionEntry, error
 
 // SubscriptionEntries lists a Subscription's catalogued entries in feed order.
 func (s *Store) SubscriptionEntries(ctx context.Context, id SubscriptionID) ([]SubscriptionEntry, error) {
+	return s.subscriptionEntries(ctx, id, true)
+}
+
+// SubscriptionDocumentEntries excludes trashed Media from document ingest.
+func (s *Store) SubscriptionDocumentEntries(ctx context.Context, id SubscriptionID) ([]SubscriptionEntry, error) {
+	return s.subscriptionEntries(ctx, id, false)
+}
+
+func (s *Store) subscriptionEntries(ctx context.Context, id SubscriptionID, includeTrashed bool) ([]SubscriptionEntry, error) {
 	if id == "" {
 		return nil, errors.New("subscription ID is required")
 	}
@@ -573,7 +582,8 @@ func (s *Store) SubscriptionEntries(ctx context.Context, id SubscriptionID) ([]S
 		return nil, err
 	}
 	rows, err := s.catalogR.QueryContext(ctx, subscriptionEntryColumns+`
-		WHERE se.subscription_id = ? ORDER BY se.feed_position, se.first_seen_at_ms, se.guid`, id)
+		WHERE se.subscription_id = ? AND (? OR m.trashed_at_ms IS NULL)
+		ORDER BY se.feed_position, se.first_seen_at_ms, se.guid`, id, includeTrashed)
 	if err != nil {
 		return nil, err
 	}
