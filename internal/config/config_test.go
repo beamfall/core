@@ -782,4 +782,26 @@ func TestLoadResolvesRelativeAndDefaultDataDirToAbsolute(t *testing.T) {
 			t.Fatalf("TranscodeScratchDir = %q, want %q", cfg.TranscodeScratchDir, wantScratch)
 		}
 	})
+
+	t.Run("symlinked transcode-tmp parent is not collapsed to cwd", func(t *testing.T) {
+		volume := t.TempDir()
+		child := filepath.Join(volume, "child")
+		if err := os.MkdirAll(child, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(child, "alias"); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load([]string{"--data-dir", "./data-alias", "--transcode-tmp", "alias/.."}, noEnv)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		wantScratch, err := filepath.EvalSymlinks(volume)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.TranscodeScratchDir != wantScratch {
+			t.Fatalf("TranscodeScratchDir = %q, want %q (not cwd %q)", cfg.TranscodeScratchDir, wantScratch, wd)
+		}
+	})
 }

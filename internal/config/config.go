@@ -774,7 +774,18 @@ func validate(cfg Config) (Config, error) {
 		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
 			return Config{}, err
 		}
-		absScratch, err := filepath.Abs(cfg.TranscodeScratchDir)
+		// Resolve symlinks before making the path absolute: filepath.Abs is
+		// lexical, so "alias/.." would collapse to the working directory
+		// instead of the validated parent of alias's target, and playback
+		// sweeps session-* entries in this directory at startup.
+		// Absolute paths are kept verbatim for playback's own resolver.
+		scratch := cfg.TranscodeScratchDir
+		if !filepath.IsAbs(scratch) {
+			if resolved, evalErr := filepath.EvalSymlinks(scratch); evalErr == nil {
+				scratch = resolved
+			}
+		}
+		absScratch, err := filepath.Abs(scratch)
 		if err != nil {
 			return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
 		}
