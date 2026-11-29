@@ -127,6 +127,9 @@ func (s *Service) ImportManualArtwork(ctx context.Context, id store.MediaID, slo
 // WithManualArtworkLock serializes a prepared pick and any rollback with
 // other writers of the artwork directory.
 func (s *Service) WithManualArtworkLock(ctx context.Context, id store.MediaID, slot string, apply func() error) error {
+	if !ValidSlot(slot) {
+		return os.ErrNotExist
+	}
 	dst := s.ArtworkPath(id, slot)
 	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
 	if err != nil {
@@ -175,10 +178,10 @@ func (s *Service) manualArtworkStagingPath() string {
 
 // RecoverManualArtwork finishes committed picks before artwork writers start.
 func (s *Service) RecoverManualArtwork(ctx context.Context) error {
-	if err := os.RemoveAll(s.manualArtworkStagingPath()); err != nil {
-		return err
-	}
-	return s.store.RecoverArtworkPublications(ctx, s.WithManualArtworkLock, s.PublishAuthorizedManualArtwork)
+	return errors.Join(
+		os.RemoveAll(s.manualArtworkStagingPath()),
+		s.store.RecoverArtworkPublications(ctx, s.WithManualArtworkLock, s.PublishAuthorizedManualArtwork),
+	)
 }
 
 // PublishAuthorizedManualArtwork installs already normalized bytes. The caller
@@ -186,9 +189,6 @@ func (s *Service) RecoverManualArtwork(ctx context.Context) error {
 func (s *Service) PublishAuthorizedManualArtwork(id store.MediaID, slot string, data []byte) error {
 	dst := s.ArtworkPath(id, slot)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
-	}
-	if err := writeAtomicFile(dst, data, nil); err != nil {
 		return err
 	}
 	if err := s.invalidateImportedArtwork(dst, slot); err != nil {
@@ -201,6 +201,9 @@ func (s *Service) PublishAuthorizedManualArtwork(id store.MediaID, slot string, 
 		if err := writeAtomicFile(marker, nil, nil); err != nil {
 			return err
 		}
+	}
+	if err := writeAtomicFile(dst, data, nil); err != nil {
+		return err
 	}
 	return errors.Join(syncDir(s.dir), syncDir(filepath.Dir(s.dir)))
 }

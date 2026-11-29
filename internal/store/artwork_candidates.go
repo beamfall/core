@@ -259,8 +259,8 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	}
 	if apply.PublishArtwork != nil {
 		return s.commitArtworkPublication(ctx, tx, artworkPublication{
-			MediaID: mediaID, Slot: slot, CandidateID: candidateID, Activity: activity, Data: staged,
-		}, apply.PublishArtwork)
+			MediaID: mediaID, Slot: slot, CandidateID: candidateID, Activity: activity,
+		}, staged, apply.PublishArtwork)
 	}
 	rollbackArtwork, err := apply.ApplyArtwork()
 	if err != nil {

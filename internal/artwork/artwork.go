@@ -344,7 +344,7 @@ func (s *Service) HasEntityArtwork(id store.EntityID, slot string) bool {
 // artwork is file-only (there is no artwork DB row, and a new artwork table
 // near the guarded ADR-0011 schema freeze isn't justified by a cache token).
 func (s *Service) ArtworkVersion(id store.MediaID, slot string) (string, bool) {
-	if !ValidSlot(slot) {
+	if !ValidSlot(slot) || s.publicationPending(context.Background(), id, slot) {
 		return "", false
 	}
 	return s.slotVersion(s.ArtworkPath(id, slot))
@@ -385,16 +385,21 @@ func SlotFallback(slot string) (string, bool) {
 // fallback has stored bytes — the caller serves nothing (reveal-safe: an absent
 // slot is indistinguishable from a hidden one upstream).
 func (s *Service) ResolveSlot(id store.MediaID, slot string) (string, bool) {
-	if !ValidSlot(slot) {
+	ctx := context.Background()
+	if !ValidSlot(slot) || s.publicationPending(ctx, id, slot) {
 		return "", false
 	}
 	if regularFileExists(storedSlotPath(s.ArtworkPath(id, slot))) {
 		return slot, true
 	}
-	if fb, ok := slotFallback[slot]; ok && regularFileExists(s.ArtworkPath(id, fb)) {
+	if fb, ok := slotFallback[slot]; ok && !s.publicationPending(ctx, id, fb) && regularFileExists(s.ArtworkPath(id, fb)) {
 		return fb, true
 	}
 	return "", false
+}
+
+func (s *Service) publicationPending(ctx context.Context, id store.MediaID, slot string) bool {
+	return s.store != nil && s.store.ArtworkPublicationPending(ctx, id, slot)
 }
 
 // ResolveEntitySlot is ResolveSlot for an Entity artwork slot.
@@ -660,6 +665,9 @@ func (s *Service) PosterDerivative(ctx context.Context, id store.MediaID, bucket
 func (s *Service) ArtworkDerivative(ctx context.Context, id store.MediaID, slot, bucket string) (string, error) {
 	if !ValidSlot(slot) {
 		return "", fmt.Errorf("unknown artwork slot %q", slot)
+	}
+	if s.publicationPending(ctx, id, slot) {
+		return "", os.ErrNotExist
 	}
 	return s.derivative(ctx, storedSlotPath(s.ArtworkPath(id, slot)), string(id), slot, bucket)
 }

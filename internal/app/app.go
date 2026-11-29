@@ -1128,8 +1128,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	artworkService.SetSealed(sealedPredicate)
 	artworkService.SetEncrypted(encryptedPredicate)
 	if err := artworkService.RecoverManualArtwork(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("recover manual artwork: %w", err)
+		logger.WarnContext(ctx, "recover manual artwork", "error", err)
 	}
 	// Encrypted-Library crash-recovery derivative reconcile (ADR-0045 §reconcile,
 	// ENCPRIV-10d): install the app-layer purge seam BEFORE the boot-unseal loop

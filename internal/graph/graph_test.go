@@ -4709,7 +4709,7 @@ func TestUploadedArtworkRepairsMissingOriginal(t *testing.T) {
 	}
 }
 
-func TestUploadedArtworkPublicationRecoversAfterRestart(t *testing.T) {
+func TestUploadedArtworkPublicationRecoversAfterTrashAndRestart(t *testing.T) {
 	ctx := t.Context()
 	dir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dir)
@@ -4720,9 +4720,12 @@ func TestUploadedArtworkPublicationRecoversAfterRestart(t *testing.T) {
 	data := testPNG(t)
 	const id store.MediaID = "media-alpha"
 	dst := svc.ArtworkPath(id, artwork.SlotPoster)
-	// Let the image rename succeed, then interrupt publication at the marker.
+	// Interrupt the publication with an old image still in the slot.
 	obstruction := dst + ".manual"
 	if err := os.MkdirAll(obstruction, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("prior artwork"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(obstruction, "child"), nil, 0o600); err != nil {
@@ -4730,10 +4733,6 @@ func TestUploadedArtworkPublicationRecoversAfterRestart(t *testing.T) {
 	}
 	if err := applyUploadedArtworkForTest(ctx, handler, st, scope, id, artwork.SlotPoster, data); err == nil || !strings.Contains(err.Error(), obstruction) {
 		t.Fatalf("apply did not reach the interrupted marker publication: %v", err)
-	}
-	// #nosec G304 -- server-derived artwork path under this test's temporary root.
-	if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data) {
-		t.Fatalf("interrupted publication did not reach the image rename: %v", err)
 	}
 	assertCommitted := func(st *store.Store) {
 		t.Helper()
@@ -4756,6 +4755,9 @@ func TestUploadedArtworkPublicationRecoversAfterRestart(t *testing.T) {
 		}
 	}
 	assertCommitted(st)
+	if err := st.TrashMedia(ctx, id, scope.LibraryWriteFilter()); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -4766,8 +4768,15 @@ func TestUploadedArtworkPublicationRecoversAfterRestart(t *testing.T) {
 	if err := artwork.NewService(reopened, nil, dir).RecoverManualArtwork(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(obstruction); err != nil || !info.Mode().IsRegular() {
-		t.Fatalf("restart did not finish publishing the marker: %v", err)
+	if err := reopened.RestoreMedia(ctx, id, scope.LibraryFilter()); err != nil {
+		t.Fatal(err)
+	}
+	// #nosec G304 -- server-derived artwork path under this test's temporary root.
+	if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("restored Media does not have its committed artwork: %v", err)
+	}
+	if served, ok := artwork.NewService(reopened, nil, dir).ResolveSlot(id, artwork.SlotPoster); !ok || served != artwork.SlotPoster {
+		t.Fatalf("restored poster does not resolve: %q, %t", served, ok)
 	}
 	assertCommitted(reopened)
 }

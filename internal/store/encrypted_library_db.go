@@ -102,6 +102,9 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := s.clearPlaintextArtworkPublicationsLocked(ctx, libraryID); err != nil {
+		return err
+	}
 	paths := s.encryptedLibraryDBPaths(libraryID)
 	if err := os.MkdirAll(filepath.Dir(paths.ciphertext), 0o700); err != nil {
 		return err
@@ -253,6 +256,9 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 	}
 	if !s.encryptedDBLifecycleEnable {
 		return ErrEncryptedLibraryDBDisabled
+	}
+	if err := s.clearPlaintextArtworkPublicationsLocked(ctx, libraryID); err != nil {
+		return err
 	}
 	db := s.encryptedDBs[libraryID]
 	if db == nil {

@@ -2593,10 +2593,15 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if id == "" {
 		return errors.New("library ID is required")
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
 		return err
+	}
+	if encrypted {
+		if err := s.clearPlaintextArtworkPublicationsLocked(ctx, id); err != nil {
+			return err
+		}
 	}
 	result, err := s.catalogW.ExecContext(ctx,
 		"UPDATE library SET custodial = ?, encrypted = ? WHERE id = ?",

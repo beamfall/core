@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -377,6 +380,110 @@ func TestArtworkPublicationRecoversAuditAfterEventsCommitFailure(t *testing.T) {
 		if string(published) != "staged image" {
 			t.Fatalf("recovered artwork = %q", published)
 		}
+	}
+}
+
+func TestPendingArtworkPublicationDoesNotLeavePlaintextWhenLibraryIsSealed(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "private-stage"
+		if legacy {
+			name = "legacy-inline-payload"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			const libraryID LibraryID = "library-local"
+			const mediaID MediaID = "media-alpha"
+			const slot = "poster"
+			filter := LibraryFilter{AllLibraries: true}
+			data := []byte("unique normalized artwork bytes for this publication")
+			fault := errors.New("injected file publication failure")
+			err = st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
+				MediaID: mediaID, Slot: slot, SourceURL: "https://images.example.test/picked.jpg", Filter: &filter,
+				WithArtworkLock: func(run func() error) error { return run() },
+				StageArtwork:    func() ([]byte, error) { return data, nil },
+				PublishArtwork:  func(_ MediaID, _ string, _ []byte) error { return fault },
+			})
+			if !errors.Is(err, fault) {
+				t.Fatalf("pin did not reach publication: %v", err)
+			}
+			key := artworkPublicationKey(mediaID, slot)
+			assertCatalogPayload := func(want bool) {
+				t.Helper()
+				var hasPayload bool
+				err := st.catalogR.QueryRowContext(ctx, `SELECT EXISTS (
+					SELECT 1 FROM server_config WHERE key = ? AND json_type(value, '$.Data') = 'text'
+				)`, key).Scan(&hasPayload)
+				if err != nil || hasPayload != want {
+					t.Fatalf("catalog contains image payload = %t, want %t (%v)", hasPayload, want, err)
+				}
+			}
+			if legacy {
+				encoded := base64.StdEncoding.EncodeToString(data)
+				if _, err := st.catalogW.ExecContext(ctx, `UPDATE server_config SET value = json_set(value, '$.Data', ?) WHERE key = ?`, encoded, key); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertCatalogPayload(legacy)
+			if !st.ArtworkPublicationPending(ctx, mediaID, slot) {
+				t.Fatal("interrupted publication has no recovery intent")
+			}
+			stage := st.artworkPublicationPath(artworkPublication{
+				MediaID: mediaID, Slot: slot, Activity: ActivityEntry{LibraryID: libraryID},
+			})
+			if info, err := os.Stat(stage); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("pending artwork is absent from its private stage or has unsafe permissions: %v", err)
+			}
+			assertProtected := func() {
+				t.Helper()
+				assertCatalogPayload(false)
+				if _, err := os.Stat(st.artworkPublicationDir(libraryID)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("pending image still exists outside the encrypted Library: %v", err)
+				}
+				for _, path := range []string{st.catalogPath, st.catalogPath + "-wal"} {
+					raw, err := os.ReadFile(path) // #nosec G304 -- server-owned catalog paths in the test data directory.
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						t.Fatal(err)
+					}
+					if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(data))) {
+						t.Fatal("shared SQLite storage still contains the artwork payload")
+					}
+				}
+			}
+			if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+				t.Fatal(err)
+			}
+			assertProtected()
+			if err := st.RecoverArtworkPublications(ctx,
+				func(_ context.Context, _ MediaID, _ string, run func() error) error { return run() },
+				func(MediaID, string, []byte) error {
+					t.Fatal("recovery attempted to publish artwork on the encrypted Library")
+					return nil
+				}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetLibraryBacking(ctx, libraryID, false, false); err != nil {
+				t.Fatal(err)
+			}
+			if !st.ArtworkPublicationPending(ctx, mediaID, slot) {
+				t.Fatal("canceling encryption exposed the prior artwork under the pending pick")
+			}
+			if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+				t.Fatal(err)
+			}
+			cipher := copyEncryptedLibraryDBCipher{}
+			if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil || !st.EncryptedLibraryDBRegistered(libraryID) {
+				t.Fatalf("provision Library DB: %v", err)
+			}
+			if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil || st.EncryptedLibraryDBRegistered(libraryID) {
+				t.Fatalf("seal Library DB: %v", err)
+			}
+			assertProtected()
+		})
 	}
 }
 
