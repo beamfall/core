@@ -1361,6 +1361,63 @@ func TestReportPlaybackRecordsResumeAndContinueWatching(t *testing.T) {
 	}
 }
 
+func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	resume := true
+	registry, err := newTestPluginRegistry([]plugin.Bundle{{
+		ID: "long-form", Version: "1.0.0", DisplayName: plugin.L("Long Form"), MediaLabel: plugin.L("Recording"),
+		Engagement: plugin.Engagement{ResumeMedia: &resume},
+		Layouts:    []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	library, err := st.CreateLibrary(ctx, "Long Form", false, "long-form", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFileParts(ctx, []store.ImportMediaFilePart{
+		{SourceOrdinal: 1, File: store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/media/first.m4a", Title: "Recording",
+			Class: store.MediaClassAudio, Container: "m4a", Codec: "aac",
+			ContentFingerprint: "first", DurationSecondsHint: 590,
+		}},
+		{SourceOrdinal: 2, File: store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/media/last.m4a", Title: "Recording",
+			Class: store.MediaClassAudio, Container: "m4a", Codec: "aac",
+			ContentFingerprint: "last", DurationSecondsHint: 10,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceDetectedMarkers(ctx, media.ID, "part-boundary", []store.Marker{
+		{Title: "First", StartSeconds: 0, EndSeconds: new(float64(590))},
+		{Title: "Last", StartSeconds: 590, EndSeconds: new(float64(600))},
+	}, store.LibraryFilter{AllLibraries: true}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	scope := auth.Scope{ProfileID: "profile-default", AllLibraries: true}
+	report := func(position int, finished bool, wantPosition int, wantPlayed bool) {
+		t.Helper()
+		result, err := h.reportPlayback(ctx, scope, request{Variables: map[string]any{
+			"mediaID": string(media.ID), "positionSeconds": position, "durationSeconds": 600, "finished": finished,
+			"eventTimeMS": int64(position) * 1000,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Watched != wantPlayed || result.PositionSeconds != wantPosition {
+			t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d", position, finished, result, wantPlayed, wantPosition)
+		}
+	}
+	report(580, false, 580, false)
+	report(600, true, 0, true)
+	report(580, false, 0, true)
+}
+
 // TestReportPlaybackEventTimeGuardsAgainstStaleReplay is ABPARITY-1 (ADR-0011
 // §3): the reportPlayback wire contract now carries an optional monotonic
 // eventTimeMS. A late report whose eventTimeMS predates the profile's

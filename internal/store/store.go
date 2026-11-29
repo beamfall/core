@@ -594,9 +594,12 @@ type Media struct {
 	// Year is the identified release year (0 until identification applies one).
 	Year            int
 	DurationSeconds int
-	Container       string
-	Codec           string
-	Class           MediaClass
+	// MultiPartDurationMillis is the scanned default Version's precise total.
+	// Zero indicates that a precise grouped timeline has not been recorded.
+	MultiPartDurationMillis int64 `json:"-"`
+	Container               string
+	Codec                   string
+	Class                   MediaClass
 	// VideoWidth/VideoHeight are the probed frame size in pixels; 0 for
 	// audio-class Media or files scanned before probing captured dimensions.
 	// The transcode ladder reads these to never advertise a rendition above
@@ -3832,6 +3835,27 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 		return nil, err
 	}
 	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
+}
+
+// FingerprintOwnedByOtherLibraryError reports the incoming paths refused
+// because their content or available path belongs to another Library.
+type FingerprintOwnedByOtherLibraryError struct {
+	Paths        []string
+	retained     bool
+	pathConflict bool
+}
+
+func (e *FingerprintOwnedByOtherLibraryError) Error() string { return e.Unwrap().Error() }
+
+// Unwrap preserves the managed file admission validation errors.
+func (e *FingerprintOwnedByOtherLibraryError) Unwrap() error {
+	if e.pathConflict {
+		return ValidationError("import target already exists")
+	}
+	if e.retained {
+		return ValidationError("a file with the same content is retained in a library's trash or missing files")
+	}
+	return ValidationError("a file with the same content is already in a library")
 }
 
 // ImportMediaFile upserts a Media row and primary Media File by content fingerprint.

@@ -110,9 +110,8 @@ const watchedThreshold = 0.95
 // playedThreshold marks audio media played: min(80%, track end).
 const playedThreshold = 0.8
 
-// resumeFinishRemainingSeconds marks resume-eligible audio (long spoken-word
-// Media) played only once this little is left: a fraction threshold would
-// fire with hours to go in a long item and reset its resume position.
+// resumeFinishRemainingSeconds limits automatic completion of resume-eligible
+// audio to the end of its final Part or chapter.
 const resumeFinishRemainingSeconds = 30
 
 // resumeFloorSeconds hides barely-started playback from Continue Watching.
@@ -217,7 +216,7 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	if err := s.ensureNotPlayerProfileLocked(ctx, progress.ProfileID); err != nil {
 		return err
 	}
-	event, err := newPlaybackProgressEvent(progress, finished, policy, prov, timeToMillis(time.Now().UTC()))
+	event, err := s.newPlaybackProgressEventLocked(ctx, progress, finished, policy, prov, timeToMillis(time.Now().UTC()))
 	if err != nil {
 		return err
 	}
@@ -235,10 +234,11 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	return tx.Commit()
 }
 
-// newPlaybackProgressEvent validates a playback report and builds its progress
+// newPlaybackProgressEventLocked validates a playback report and builds its progress
 // projection event: the watched decision, resume position and play increment
 // shared by the online report and the offline replay (CORE-3182).
-func newPlaybackProgressEvent(progress PlaybackProgress, finished bool, policy ResumePolicy, prov EngagementProvenance, now int64) (playbackProjectionEvent, error) {
+// The caller holds s.mu for catalog access.
+func (s *Store) newPlaybackProgressEventLocked(ctx context.Context, progress PlaybackProgress, finished bool, policy ResumePolicy, prov EngagementProvenance, now int64) (playbackProjectionEvent, error) {
 	if progress.ProfileID == "" || progress.MediaID == "" {
 		return playbackProjectionEvent{}, ValidationError("profile ID and media ID are required")
 	}
@@ -254,11 +254,20 @@ func newPlaybackProgressEvent(progress PlaybackProgress, finished bool, policy R
 	}
 	resumeEligible := policy.Eligible()
 	watched := finished
-	if progress.DurationSeconds > 0 &&
-		float64(progress.PositionSeconds) >= threshold*float64(progress.DurationSeconds) &&
-		(policy.Class != MediaClassAudio || !resumeEligible ||
-			progress.DurationSeconds-progress.PositionSeconds <= resumeFinishRemainingSeconds) {
+	if !finished && progress.DurationSeconds > 0 &&
+		float64(progress.PositionSeconds) >= threshold*float64(progress.DurationSeconds) {
 		watched = true
+		if policy.Class == MediaClassAudio && resumeEligible {
+			watched = false
+			remaining := progress.DurationSeconds - progress.PositionSeconds
+			if remaining >= 0 && remaining <= resumeFinishRemainingSeconds {
+				var err error
+				watched, err = s.inFinalPlaybackSegmentLocked(ctx, progress)
+				if err != nil {
+					return playbackProjectionEvent{}, err
+				}
+			}
+		}
 	}
 	position := progress.PositionSeconds
 	if watched || !resumeEligible {
@@ -333,6 +342,52 @@ func newPlaybackProgressEvent(progress PlaybackProgress, finished bool, policy R
 		Paused:                  progress.Paused,
 		PlayedMS:                progress.PlayedMS,
 	}, nil
+}
+
+// inFinalPlaybackSegmentLocked checks the stored timeline in one catalog read.
+// Reports have no Version selector. Missing Parts or multiple Versions require
+// an explicit finish, as does an encrypted catalog without chapter metadata.
+func (s *Store) inFinalPlaybackSegmentLocked(ctx context.Context, progress PlaybackProgress) (bool, error) {
+	plane, err := s.catalogPlaneForMediaLocked(ctx, progress.MediaID)
+	if err == errPlaneMediaNotFound || plane.encrypted {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var parts int
+	var lastStart sql.NullFloat64
+	err = plane.reader.QueryRowContext(ctx, `
+		WITH timeline AS (
+			SELECT m.id, m.duration_seconds, COUNT(*) AS parts
+			FROM media m
+			JOIN media_file f ON f.media_id = m.id
+			WHERE m.id = ? AND m.trashed_at_ms IS NULL AND m.duration_seconds = ?
+			GROUP BY m.id
+			HAVING COUNT(DISTINCT f.version_label) = 1
+			   AND MIN(f.part_ordinal) = 0 AND MAX(f.part_ordinal) + 1 = COUNT(*)
+			   AND COUNT(DISTINCT f.part_ordinal) = COUNT(*)
+			   AND COUNT(f.missing_at_ms) = 0
+		)
+		SELECT t.parts, (
+			SELECT MAX(start_seconds)
+			FROM marker
+			WHERE media_id = t.id AND provenance = 'detected'
+			  AND method IN ('part-boundary', 'chapter-import')
+			  AND (t.parts = 1 OR ROUND(end_seconds) = t.duration_seconds)
+		)
+		FROM timeline t
+	`, progress.MediaID, progress.DurationSeconds).Scan(&parts, &lastStart)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// For a grouped timeline, a chapter belonging to an earlier Part cannot
+	// establish where the final Part begins. Require a marker at the end.
+	// A trashed navigation marker still records the scan's timeline geometry.
+	return (lastStart.Valid || parts == 1) && float64(progress.PositionSeconds) >= lastStart.Float64, nil
 }
 
 // positionAdvancedPredicate is the ON CONFLICT test
