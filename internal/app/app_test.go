@@ -3402,7 +3402,12 @@ func TestStartupWithLegacyUploadAndNoFFmpeg(t *testing.T) {
 			if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, original) { // #nosec G304 -- artwork fixture is inside the test directory.
 				t.Fatalf("legacy poster before startup = %q, %v", got, err)
 			}
-			if state == "unverified" {
+			if state == "intact" {
+				marker := fmt.Sprintf("%s:%x", candidateID, sha256.Sum256(original))
+				if err := os.WriteFile(dst+".selection", []byte(marker), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
 				// Simulate a replacement interrupted before updating provenance.
 				old := time.Now().Add(-time.Hour)
 				for _, marker := range []string{dst + ".manual", dst + ".imported"} {

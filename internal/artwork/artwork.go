@@ -639,7 +639,7 @@ func (s *Service) WithArtworkDerivative(ctx context.Context, id, cacheID store.M
 	}
 	defer unlock()
 	if cacheID == id && !encrypted {
-		if err := s.recoverArtworkSelections(store.WithArtworkOwner(ctx, owner), id); err != nil {
+		if err := s.recoverArtworkSelections(store.WithArtworkOwner(ctx, owner), id); err != nil && !errors.Is(err, errArtworkRepairDeferred) {
 			return err
 		}
 	}

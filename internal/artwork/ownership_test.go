@@ -461,6 +461,62 @@ func TestArtworkStartupRepairsUnmarkedLegacyUploadedPoster(t *testing.T) {
 	assertSelectedPoster(t, svc, id, owner, "scaled jpeg")
 }
 
+func TestArtworkStartupRepairsLegacyUploadWithUncommittedReplacement(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	original := []byte("committed upload")
+	replacement := []byte("uncommitted upload")
+	source := UploadedSourceURL(original)
+	svc := NewService(st, nil, dataDir)
+	for _, upload := range [][]byte{original, replacement} {
+		if err := svc.KeepUploadedCandidate(ctx, id, upload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		ApplyArtwork: func() (func() error, error) {
+			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The replacement reached the active file and both legacy markers before
+	// the process stopped. The catalog still selects the first upload.
+	dst := svc.PosterPath(id)
+	if err := writeAtomicFile(dst, replacement); err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{manualMarkerPath(dst), importedMarkerPath(dst)} {
+		if err := writeAtomicFile(marker, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := readSlot(t, dst); got != string(replacement) ||
+		!regularFileExists(manualMarkerPath(dst)) || !regularFileExists(importedMarkerPath(dst)) {
+		t.Fatalf("interrupted legacy publication did not write the poster and its markers: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dst), selectionDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy fixture journal stat = %v, want no journal", err)
+	}
+	candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, SlotPoster, source), store.LibraryFilter{AllLibraries: true})
+	if err != nil || !candidate.Applied {
+		t.Fatalf("committed candidate = %+v, %v", candidate, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = NewService(storetest.OpenAt(t, dataDir), nil, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedPoster(t, svc, id, owner, string(original))
+}
+
 func runSelectedArtworkSweep(t *testing.T, st *store.Store, svc *Service, id store.MediaID) {
 	t.Helper()
 	ctx := t.Context()

@@ -8,12 +8,14 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/artwork"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/genassets"
 	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/playback"
@@ -148,6 +150,60 @@ func TestEncryptLibraryFinishesCommittedArtworkBeforeBackingChange(t *testing.T)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEncryptLibraryWaitsForDeferredLegacyUploadRepair(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	art := artwork.NewService(st, nil, dataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	original := []byte("committed legacy upload")
+	if err := art.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	source := artwork.UploadedSourceURL(original)
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		ApplyArtwork: func() (func() error, error) {
+			return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dst := art.PosterPath(id)
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := exec.LookPath("ffmpeg"); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("FFmpeg lookup = %v, want executable not found", err)
+	}
+	art = artwork.NewService(st, ffmpeg.New(), dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := art.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatalf("startup artwork recovery: %v", err)
+	}
+	if err := st.SetLibraryBacking(ctx, owner, false, true); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("backing change during deferred repair = %v, want FFmpeg unavailable", err)
+	}
+	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, nil); err != nil {
+		t.Fatalf("Library backing changed before repair: %v", err)
+	}
+
+	art = artwork.NewService(st, copyArtworkTools{}, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := st.SetLibraryBacking(ctx, owner, false, true); err != nil {
+		t.Fatalf("retrying backing change: %v", err)
+	}
+	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, nil); !errors.Is(err, store.ErrArtworkProtected) {
+		t.Fatalf("artwork after backing change = %v, want protected", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != string(original) { // #nosec G304 -- fixture path is inside the test directory.
+		t.Fatalf("poster after backing change = %q, %v, want %q", got, err, original)
 	}
 }
 

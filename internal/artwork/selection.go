@@ -22,6 +22,8 @@ const (
 	appliedSelectionSuffix = ".applied"
 )
 
+var errArtworkRepairDeferred = errors.New("artwork repair deferred")
+
 type artworkSelection struct {
 	CandidateID string
 	Manual      bool
@@ -54,7 +56,7 @@ func (s *Service) lockMediaArtwork(ctx context.Context, id store.MediaID) (func(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.recoverArtworkSelections(ctx, id); err != nil {
+	if err := s.recoverArtworkSelections(ctx, id); err != nil && !errors.Is(err, errArtworkRepairDeferred) {
 		unlock()
 		return nil, err
 	}
@@ -233,15 +235,10 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	if err != nil || selectedID == "" {
 		return err
 	}
-	if hasArtworkSelection(dst, selectedID, "") || intactLegacyUploadedPoster(dst) {
+	// The old provenance markers carry no candidate identity. An interrupted
+	// upload can leave them next to a poster the catalog never selected.
+	if hasArtworkSelection(dst, selectedID, "") {
 		return nil
-	}
-	original, err := s.UploadedCandidate(id, selectedSource)
-	if errors.Is(err, ErrUploadedCandidateMissing) {
-		return nil
-	}
-	if err != nil {
-		return err
 	}
 	ifStillSelected := func(use func() error) error {
 		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
@@ -251,44 +248,31 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 			return use()
 		})
 	}
-	err = s.stageArtwork(ctx, dst, string(id), original, func(staged []byte) error {
-		record := artworkSelection{CandidateID: selectedID, Manual: true, Data: staged}
-		digest := artworkDigest(staged)
-		return ifStillSelected(func() error {
-			if err := writeArtworkSelection(path, record); err != nil {
-				return err
-			}
-			return s.publishArtworkSelection(dst, SlotPoster, record, digest)
+	original, err := s.UploadedCandidate(id, selectedSource)
+	if err == nil {
+		err = s.stageArtwork(ctx, dst, string(id), original, func(staged []byte) error {
+			record := artworkSelection{CandidateID: selectedID, Manual: true, Data: staged}
+			digest := artworkDigest(staged)
+			return ifStillSelected(func() error {
+				if err := writeArtworkSelection(path, record); err != nil {
+					return err
+				}
+				return s.publishArtworkSelection(dst, SlotPoster, record, digest)
+			})
 		})
-	})
-	if !errors.Is(err, exec.ErrNotFound) {
+	}
+	if !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, ErrUploadedCandidateMissing) {
 		return err
 	}
-	slog.WarnContext(ctx, "deferring legacy uploaded poster repair", "media", id, "error", err)
 	return ifStillSelected(func() error {
-		// The durable catalog pin and its verified upload are the retry
-		// record. Drop the unverified active file so inheritance cannot copy it.
-		return discardArtworkSelection(dst)
-	})
-}
-
-// Legacy imports wrote both provenance markers after publishing the poster.
-// A newer poster may be an interrupted replacement with old markers left behind.
-func intactLegacyUploadedPoster(dst string) bool {
-	if _, err := os.Lstat(selectionMarkerPath(dst)); !errors.Is(err, os.ErrNotExist) || regularFileExists(generatedMarkerPath(dst)) {
-		return false
-	}
-	poster, err := os.Stat(dst)
-	if err != nil || !poster.Mode().IsRegular() || poster.Size() == 0 {
-		return false
-	}
-	for _, path := range []string{manualMarkerPath(dst), importedMarkerPath(dst)} {
-		marker, err := os.Stat(path)
-		if err != nil || !marker.Mode().IsRegular() || marker.ModTime().Before(poster.ModTime()) {
-			return false
+		// Retain the catalog pin and any original upload for retry. Withhold
+		// the unverified active file from serving and Entity inheritance.
+		if discardErr := discardArtworkSelection(dst); discardErr != nil {
+			return discardErr
 		}
-	}
-	return true
+		slog.WarnContext(ctx, "deferring legacy uploaded poster repair", "media", id, "error", err)
+		return fmt.Errorf("%w: %w", errArtworkRepairDeferred, err)
+	})
 }
 
 func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string, applied bool) error {
@@ -439,16 +423,20 @@ func (s *Service) RecoverArtworkPublications(ctx context.Context) error {
 }
 
 // FinishLibraryArtworkPublications drains the same journal before enabling
-// encryption. If an owning Media is unavailable, leave both the journal and
-// the Library backing intact so restore can reconcile it first.
+// encryption. Deferred repairs keep the Library backing intact for retry.
 func (s *Service) FinishLibraryArtworkPublications(ctx context.Context, owner store.LibraryID, ids []store.MediaID) error {
 	ctx = store.WithArtworkOwner(ctx, owner)
 	for _, id := range ids {
-		unlock, err := s.lockMediaArtwork(ctx, id)
+		// The normal Media lock allows work to continue after deferral.
+		unlock, err := s.lockDerivative(ctx, filepath.Dir(s.PosterPath(id)))
 		if err != nil {
 			return err
 		}
+		err = s.recoverArtworkSelections(ctx, id)
 		unlock()
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
