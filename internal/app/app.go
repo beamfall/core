@@ -1154,7 +1154,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, fmt.Errorf("reconciling artwork candidate previews: %w", err)
 	}
 	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {
-		logger.Warn("recovering artwork publications", "error", err)
+		return nil, fmt.Errorf("recovering artwork publications: %w", err)
 	}
 	// Auto-unseal at boot: each auto-mode encrypted Library is
 	// unsealed via its KEK; passphrase-mode Libraries stay Sealed until the

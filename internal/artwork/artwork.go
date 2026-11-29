@@ -882,7 +882,7 @@ func (s *Service) setPreviewUnavailable(ctx context.Context, id store.MediaID, u
 }
 
 func (s *Service) lockDerivative(ctx context.Context, path string) (func(), error) {
-	if ctx.Value(artworkDirectoryKey{}) == path {
+	if ctx.Value(artworkDirectoryKey{s}) == path {
 		return func() {}, nil
 	}
 	sum := sha256.Sum256([]byte(path))
@@ -955,9 +955,6 @@ func (s *Service) GenerateDerivatives(ctx context.Context, id store.MediaID) {
 // locked by local artwork is kept: no embedded cover is extracted and no frame
 // is grabbed.
 func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
-	if s.grabber == nil {
-		return errors.New("no frame grabber configured")
-	}
 	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return err
@@ -981,9 +978,14 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 		return err
 	}
 	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
+	// Taking the directory lock reconciles the selected bytes after eviction.
+	// A manual selection without retained bytes still owns the slot.
 	manual, err := s.store.ArtworkSlotManual(ctx, id, SlotPoster)
-	if err != nil || (manual && s.HasArtwork(id, SlotPoster)) {
+	if err != nil || manual {
 		return err
+	}
+	if s.grabber == nil {
+		return errors.New("no frame grabber configured")
 	}
 	file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
 	if err != nil {

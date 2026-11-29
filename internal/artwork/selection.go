@@ -15,7 +15,10 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-const selectionDir = ".artwork-selections"
+const (
+	selectionDir           = ".artwork-selections"
+	appliedSelectionSuffix = ".applied"
+)
 
 type artworkSelection struct {
 	CandidateID string
@@ -71,7 +74,7 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 		candidateID := store.ArtworkCandidateID(id, slot, strings.TrimSpace(sourceURL))
 		var current bool
 		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
-			current = hasArtworkSelection(dst, candidateID)
+			current = regularFileExists(path+appliedSelectionSuffix) && hasArtworkSelection(dst, candidateID)
 			return nil
 		}); err != nil {
 			return err
@@ -98,7 +101,9 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 				})
 				return abort, err
 			},
-			Finish:     func() error { return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path) },
+			Finish: func() error {
+				return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path, false)
+			},
 			NeedsWrite: !current,
 		})
 	})
@@ -130,7 +135,7 @@ func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner
 			// The refreshed lock read can fail after the clear commits.
 			return err
 		}
-		return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path)
+		return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path, false)
 	})
 }
 
@@ -180,10 +185,17 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 	for _, slot := range KnownSlots {
 		slots[artworkSelectionPath(dir, slot, owner)] = slot
 	}
+	// ReadDir sorts by name, so pending changes settle before any retained
+	// selection for the same slot is considered for restoration.
 	for _, entry := range entries {
 		path := filepath.Join(dir, selectionDir, entry.Name())
-		if slot, ok := slots[path]; ok {
-			if err := s.recoverArtworkSelection(ctx, id, owner, slot, path); err != nil {
+		journal, applied := strings.CutSuffix(path, appliedSelectionSuffix)
+		if slot, ok := slots[journal]; ok {
+			dst := s.ArtworkPath(id, slot)
+			if applied && nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
+				continue
+			}
+			if err := s.recoverArtworkSelection(ctx, id, owner, slot, path, applied); err != nil {
 				return err
 			}
 			continue
@@ -197,7 +209,7 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 	return nil
 }
 
-func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string) error {
+func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string, applied bool) error {
 	var revert bool
 	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID string, manual bool) error {
 		raw, err := os.ReadFile(path) // #nosec G304 -- slot journal is under the server-owned artwork directory.
@@ -211,7 +223,10 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 		if err := json.Unmarshal(raw, &record); err != nil {
 			return err
 		}
-		if record.Revert && candidateID == "" && !manual {
+		if !applied && record.Revert && candidateID == "" && !manual {
+			if err := discardArtworkSelection(path + appliedSelectionSuffix); err != nil {
+				return err
+			}
 			revert = true
 			return nil
 		}
@@ -219,6 +234,15 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 			if err := s.publishArtworkSelection(s.ArtworkPath(id, slot), slot, record); err != nil {
 				return err
 			}
+			if applied {
+				return nil
+			}
+			// Retain the committed bytes for eviction recovery. A staged
+			// replacement can never overwrite them before its catalog commit.
+			if err := os.Rename(path, path+appliedSelectionSuffix); err != nil {
+				return err
+			}
+			return syncDir(filepath.Dir(path))
 		}
 		return discardArtworkSelection(path)
 	})

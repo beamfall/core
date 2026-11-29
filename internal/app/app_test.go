@@ -3369,6 +3369,66 @@ func TestRemoteAccessEndpointsOmitRelayWhenDisconnected(t *testing.T) {
 	}
 }
 
+func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfig(t)
+	cfg.SeedDevelopmentData = true
+	st := storetest.OpenAt(t, cfg.DataDir)
+	art := artwork.NewService(st, nil, cfg.DataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/replacement.jpg"
+	if err := art.ImportArtwork(ctx, id, artwork.SlotPoster, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("fixture interrupted publication after committing")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return art.WithArtworkPublication(ctx, id, owner, artwork.SlotPoster, source, []byte("replacement"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return interrupted }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("staging replacement = %v, want post-commit interruption", err)
+	}
+	candidateID := store.ArtworkCandidateID(id, artwork.SlotPoster, source)
+	if candidate, err := st.ArtworkCandidate(ctx, candidateID, store.LibraryFilter{AllLibraries: true}); err != nil || !candidate.Applied {
+		t.Fatalf("committed candidate = %+v, %v", candidate, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journalDir := filepath.Join(filepath.Dir(art.PosterPath(id)), ".artwork-selections")
+	entries, err := os.ReadDir(journalDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("publication journal = %v, %v", entries, err)
+	}
+	journal := filepath.Join(journalDir, entries[0].Name())
+	raw, err := os.ReadFile(journal) // #nosec G304 -- journal is inside the test data directory.
+	if err != nil || !json.Valid(raw) {
+		t.Fatalf("staged journal did not encode successfully: %v", err)
+	}
+	if err := os.WriteFile(journal, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(ctx, cfg, discardLogger(), nil)
+	if app != nil {
+		_ = app.store.Close()
+		t.Fatal("startup exposed the application with a failed publication")
+	}
+	var invalidJournal *json.SyntaxError
+	if !errors.As(err, &invalidJournal) || !strings.Contains(err.Error(), "recovering artwork publications") {
+		t.Fatalf("startup error = %v, want the recovery failure", err)
+	}
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("poster after failed startup = %q, %v", got, err)
+	}
+}
+
 func TestStartupWithOneBadModeLibraryBundleServesHealthyLibraries(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Discovery.Enabled = false

@@ -123,12 +123,14 @@ func TestManualArtworkBypassesLocalLock(t *testing.T) {
 }
 
 func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
 	sidecar := writeSidecar(t, t.TempDir(), "fanart.webp", testWEBP)
 	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotBackdrop, filepath.Dir(sidecar), sidecar); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	// A stale release, from a caller that looked before the import, keeps the
 	// lock.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotBackdrop, time.Now().Add(-time.Hour)); err != nil {
@@ -137,8 +139,10 @@ func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
 	if !svc.IsArtworkLocked("media-alpha", SlotBackdrop) {
 		t.Fatal("stale release unlocked a slot a newer import locked")
 	}
-	// A current release removes the lock even though the recorded sidecar
-	// still exists: the caller found no sidecar matching the slot.
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	// A scan that sees the sidecar has disappeared removes its lock.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotBackdrop, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

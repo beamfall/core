@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -269,14 +271,15 @@ func TestArtworkSelectionDefersTrashedLibraryUntilRestore(t *testing.T) {
 	}
 }
 
-func TestArtworkRepinRepairsGeneratedReplacementAfterEviction(t *testing.T) {
-	st := storetest.Open(t)
+func TestArtworkSweepRestoresManualSelectionAfterEviction(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
 	ctx := t.Context()
 	const id = store.MediaID("media-alpha")
 	const owner = store.LibraryID("library-local")
 	const source = "https://img.example.test/pinned.jpg"
 	setPrimaryFile(t, st, id)
-	svc := NewService(st, &fakeGrabber{}, t.TempDir())
+	svc := NewService(st, &fakeGrabber{}, dataDir)
 	apply := store.ArtworkCandidateApply{
 		MediaID: id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
@@ -290,17 +293,35 @@ func TestArtworkRepinRepairsGeneratedReplacementAfterEviction(t *testing.T) {
 	if err := os.Remove(svc.PosterPath(id)); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.GeneratePoster(ctx, id); err != nil || !svc.IsGeneratedArtwork(id, SlotPoster) {
-		t.Fatalf("fixture did not generate a replacement poster: %v", err)
-	}
-	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "pinned" {
-		t.Fatalf("re-pinned poster = %q, %v", got, err)
+	st = storetest.OpenAt(t, dataDir)
+	grabber := &fakeGrabber{}
+	svc = NewService(st, grabber, dataDir)
+	now := time.Now().UTC()
+	job, err := NewSelectedSweepJob([]store.MediaID{id}, now)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if svc.IsGeneratedArtwork(id, SlotPoster) {
-		t.Fatal("replacement's generated provenance survived re-pin")
+	if _, err := st.EnqueueJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	registry := jobs.NewRegistry(st, "worker")
+	registry.Register(SweepJobKind, SweepHandler(svc))
+	if _, err := registry.RunOne(ctx, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.HasPoster(id) || svc.IsGeneratedArtwork(id, SlotPoster) || len(grabber.calls) != 0 {
+		t.Fatal("sweep did not restore the selected poster without generating a frame")
+	}
+	if err := svc.WithArtworkDerivative(ctx, id, id, owner, false, SlotPoster, BucketOriginal, func(_ string, path string) error {
+		if got := readSlot(t, path); got != "pinned" {
+			t.Fatalf("served poster after sweep = %q, want pinned", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	// A marker left behind by a different replacement cannot prove what
 	// bytes are active, even when the replacement has no generated marker.
