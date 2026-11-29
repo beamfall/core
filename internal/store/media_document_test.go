@@ -2,6 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +179,104 @@ func TestPublishMediaDocumentPreservesRenamedLegacyChapterAcrossReorder(t *testi
 		markers[1].ID != legacyID || markers[1].Title != edited.Title || markers[1].StartSeconds != edited.StartSeconds ||
 		markers[1].Provenance != ProvenanceManual || markers[2].Title != chapters[1].Title || markers[2].Provenance != ProvenanceDetected {
 		t.Fatalf("chapters after replay = %+v, %v", markers, err)
+	}
+}
+
+func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	dbDir := filepath.Join(dataDir, "db")
+	if err := os.Mkdir(dbDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dbDir, "catalog.db")
+	db, err := openSQLite(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	before := migrationsBefore(t, catalogMigrations, "migrate/catalog", "0148")
+	if err := migrate(ctx, slog.Default(), db, dbPath, "catalog", before, "migrate/catalog", filepath.Join(dataDir, "backups")); err != nil {
+		t.Fatal(err)
+	}
+	const mediaID MediaID = "media-old"
+	const oldBody = `{"chapters":[{"startTime":30,"title":"Opening"}]}`
+	legacyID := deterministicDetectedMarkerID(mediaID, ChapterDocumentMarkerMethod, 0)
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO library(id, title) VALUES ('library-local', 'Local');
+		INSERT INTO media(id, library_id, title, duration_seconds, container, codec)
+			VALUES (:media, 'library-local', 'Old', 60, 'm4a', 'aac');
+		INSERT INTO media_document(media_id, kind, source_url, body, fetched_at_ms, published)
+			VALUES (:media, 'chapters', 'https://example.test/old.json', :body, 1000, 1);
+		INSERT INTO marker(id, media_id, title, start_seconds, provenance, method, confidence, created_at_ms, updated_at_ms)
+			VALUES (:marker, :media, 'Opening', 30, 'detected', 'chapter-document', 1, 1000, 1000);
+		UPDATE marker SET title = 'My opening', start_seconds = 40, provenance = 'manual',
+			method = '', confidence = 0, updated_at_ms = 2000 WHERE id = :marker;
+	`, sql.Named("media", mediaID), sql.Named("body", []byte(oldBody)), sql.Named("marker", legacyID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(ctx, dataDir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	sourceID := func() sql.NullString {
+		t.Helper()
+		var source sql.NullString
+		if err := st.catalogR.QueryRowContext(ctx, `SELECT source_marker_id FROM marker WHERE id = ?`, legacyID).Scan(&source); err != nil {
+			t.Fatal(err)
+		}
+		return source
+	}
+	if source := sourceID(); source.Valid {
+		t.Fatalf("source identity immediately after migration = %q, want NULL", source.String)
+	}
+	opening := Marker{Title: "Opening", StartSeconds: 30}
+	inserted := Marker{Title: "Earlier chapter", StartSeconds: 10}
+	doc := MediaDocument{MediaID: mediaID, Kind: MediaDocumentChapters, SourceURL: "https://example.test/refresh.json",
+		Body: []byte(`{"chapters":[{"startTime":10,"title":"Earlier chapter"},{"startTime":30,"title":"Opening"}]}`), FetchedAt: time.Unix(3, 0)}
+	if err := st.PublishMediaDocument(ctx, doc, []Marker{inserted, opening}, nil); err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	markers, err := st.MarkersForMedia(ctx, mediaID, filter)
+	if err != nil || len(markers) != 2 || markers[0].Title != inserted.Title || markers[0].Provenance != ProvenanceDetected ||
+		markers[1].ID != legacyID || markers[1].Title != "My opening" || markers[1].StartSeconds != 40 || markers[1].Provenance != ProvenanceManual {
+		t.Fatalf("chapters after insertion = %+v, %v", markers, err)
+	}
+	stable, err := prepareDetectedMarker(mediaID, ChapterDocumentMarkerMethod, 1, opening)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source := sourceID(); !source.Valid || source.String != string(stable.ID) {
+		t.Fatalf("backfilled identity = %+v, want %q", source, stable.ID)
+	}
+
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, dataDir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st = reopened
+	// The earlier chapter was at ordinal zero in the last stored document.
+	// Removing it on the next refresh must leave only the renamed chapter.
+	doc.Body = []byte(oldBody)
+	doc.FetchedAt = time.Unix(4, 0)
+	if err := st.PublishMediaDocument(ctx, doc, []Marker{opening}, nil); err != nil {
+		t.Fatal(err)
+	}
+	markers, err = st.MarkersForMedia(ctx, mediaID, filter)
+	if err != nil || len(markers) != 1 || markers[0].ID != legacyID || markers[0].Title != "My opening" {
+		t.Fatalf("chapters after removal = %+v, %v", markers, err)
+	}
+	if source := sourceID(); !source.Valid || source.String != string(stable.ID) {
+		t.Fatalf("source identity after another refresh = %+v, want %q", source, stable.ID)
 	}
 }
 

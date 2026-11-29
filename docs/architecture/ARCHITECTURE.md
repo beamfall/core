@@ -225,7 +225,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `causation` | — (leaf; ADR-0125 Integration Worker global-chain budget, per-worker action rate, authenticated causation tokens, and bounded/coalesced abort feed; stdlib only) |
 | `apptest` | app, config, plugin, store (in-process E2E test harness, mirrors `store/storetest` but top-level next to `app`: boots the composition root over `httptest` for the I/O E2E track. Test-support only, never imported by production code) |
 | `ioe2e` | — (I/O E2E journey package: `io_e2e`-tagged `*_test.go` journeys only — real ffmpeg ops + harness lifecycle happy-paths — plus an empty untagged `doc.go`. Test imports are arch-walk-invisible; no production imports) |
-| `store` (+ subpackages) | serverrole, partyqueue (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors and `partyqueue` for rotation order) |
+| `store` (+ subpackages) | serverrole, partyqueue, chapters (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors, `partyqueue` for rotation order, and `chapters` to recover legacy marker identities during document publication) |
 | `governor` | — |
 | `ffmpeg` | — |
 | `reveal` | — |

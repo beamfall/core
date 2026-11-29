@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/beamfall/core/internal/chapters"
 )
 
 // Media document kinds (CORE-2965); the media_document kind CHECK holds the
@@ -106,6 +108,11 @@ func (s *Store) publishMediaDocument(ctx context.Context, doc MediaDocument, cha
 	if err != nil || !eligible {
 		return err
 	}
+	if doc.Kind == MediaDocumentChapters {
+		if err := backfillLegacyChapterSourcesTx(ctx, tx, doc.MediaID); err != nil {
+			return err
+		}
+	}
 	if chapters != nil {
 		if err := replaceDetectedMarkersTx(ctx, tx, doc.MediaID, ChapterDocumentMarkerMethod, chapters, doc.FetchedAt); err != nil {
 			return err
@@ -132,6 +139,39 @@ func (s *Store) publishMediaDocument(ctx context.Context, doc MediaDocument, cha
 	}
 	if wroteFields {
 		s.emitMediaUpdated(ctx, doc.MediaID)
+	}
+	return nil
+}
+
+func backfillLegacyChapterSourcesTx(ctx context.Context, tx *sql.Tx, mediaID MediaID) error {
+	var body []byte
+	err := tx.QueryRowContext(ctx, `
+		SELECT body FROM media_document
+		WHERE media_id = ? AND kind = ? AND EXISTS (
+			SELECT 1 FROM marker m
+			WHERE m.media_id = media_document.media_id AND m.provenance = ?
+				AND m.id GLOB 'marker-detected-*' AND m.source_marker_id IS NULL
+		)
+	`, mediaID, MediaDocumentChapters, string(ProvenanceManual)).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// The old ID records the position in the previous normalized chapter list.
+	// Recover the original title and start there, since both may have been edited.
+	for ordinal, chapter := range chapters.ParseDocument(body) {
+		legacyID := deterministicDetectedMarkerID(mediaID, ChapterDocumentMarkerMethod, ordinal)
+		sourceID := detectedChapterMarkerID(Marker{
+			MediaID: mediaID, Method: ChapterDocumentMarkerMethod, Title: chapter.Title, StartSeconds: chapter.StartSeconds,
+		})
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE marker SET source_marker_id = ?
+			WHERE id = ? AND media_id = ? AND provenance = ? AND source_marker_id IS NULL
+		`, sourceID, legacyID, mediaID, string(ProvenanceManual)); err != nil {
+			return err
+		}
 	}
 	return nil
 }
