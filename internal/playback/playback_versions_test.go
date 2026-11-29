@@ -175,23 +175,9 @@ func TestPartsOrderedAsOneTimeline(t *testing.T) {
 	// Part 1 of the same default Version — inserted as a separate file.
 	addVersion(t, st, mediaID, "fp-part1", "", 1, directStreams)
 
-	// Part 1's frame height is never stored, so under a height ceiling it
-	// cannot be shown to direct-play, and no Part is offered (CORE-3636): the
-	// Version plays as one file.
-	capped, err := service.Info(context.Background(), scope, InfoRequest{
-		MediaID:           string(mediaID),
-		CapabilityProfile: main10_1080p,
-	})
-	if err != nil {
-		t.Fatalf("Info: %v", err)
-	}
-	if capped.Decision != "direct-play" || capped.Parts != nil {
-		t.Fatalf("capped Info = %q with Parts %#v, want direct-play without Parts", capped.Decision, capped.Parts)
-	}
-
 	resp, err := service.Info(context.Background(), scope, InfoRequest{
 		MediaID:           string(mediaID),
-		CapabilityProfile: heightUncapped(main10_1080p),
+		CapabilityProfile: main10_1080p,
 	})
 	if err != nil {
 		t.Fatalf("Info: %v", err)

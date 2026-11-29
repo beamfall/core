@@ -15,21 +15,31 @@ carried a runtime, so every client could play only Part 1.
   and compat checks, same Sealed and Library visibility checks) and then serves the Part the
   selector names, with Range support. The selector must verify for the grant's Profile, be
   unexpired, and name the grant's Media and the Version the grant is bound to; otherwise the route
-  answers 404. A Circle lease cannot fetch Parts, since it carries no Profile. A multi-Part grant
-  binds the negotiated Version's primary file, and the Part route refuses a grant without that
-  binding. A Part is opened from its Library root, so no directory on its path can be swapped for
-  a link out of the Library, and its Content-Type comes from its own file.
-- playbackInfo issues Part selectors only when every Part direct-plays for the client (codec,
-  container, quirks and bitrate cap, each Part judged on its own file and runtime). Otherwise the
-  Version plays as one file with no `parts[]`, as before.
-- playbackInfo `parts[]` entries gain optional `durationSeconds` (sub-second, rounded to the
-  millisecond) and `startSeconds` (the sum of the earlier Parts' durations). Runtimes come from an
-  on-demand probe of each Part, cached in memory per live file generation. Probes share one
-  service-wide limit of four, and concurrent requests for the same file share one probe. A Part
-  whose runtime is unknown carries neither field and every later Part carries no `startSeconds`.
-  Encrypted Libraries are not probed.
-- The timeline `durationSeconds`, and with it the stream token and selector lifetime, covers the
-  summed known Part runtimes.
+  answers 404. A Circle lease cannot fetch Parts, since it carries no Profile. A Part is opened
+  from its Library root, so no directory on its path can be swapped for a link out of the Library,
+  and its Content-Type comes from its own file (`.mka` is `audio/x-matroska`).
+- Parts are delivered only in the case that can be proven safe: a direct-play decision in an
+  unencrypted Library, with no selected subtitle track on a video item, where every Part's runtime
+  is known and every later Part's own recorded stream inventory (never the primary's) passes the
+  same direct-play policy as the primary, bitrate judged on the Part's fractional runtime and live
+  size. The primary is judged again on its own runtime.
+- Only then does the direct grant carry a signed `parts` flag, bound to the negotiated Version's
+  primary file, and the Part route refuses any grant without both. Only then do `parts[]` entries
+  carry `durationSeconds` (sub-second, rounded to the millisecond) and `startSeconds` (the sum of
+  the earlier Parts' durations), and only then do the timeline `durationSeconds`, the direct
+  stream token and the selectors run the summed runtime.
+- In every other case (a Part that cannot be shown to direct-play, a transcode, an encrypted
+  Library, a selected subtitle, an unknown runtime) playbackInfo answers exactly as before: the
+  primary's timeline and token lifetime, `parts[]` listed without timing, and a grant the Part
+  route refuses.
+- Runtimes come from an on-demand probe of each Part, cached in memory per live file generation.
+  Probes share one service-wide limit of four, and concurrent requests for the same file share one
+  probe. A probe whose request ended, or whose file changed, publishes nothing: a live waiter
+  probes again, and the canceled request treats the timing as unknown. A request that ends stops
+  scheduling probes, cancels the ones it started and returns only after they exit, so the Library
+  operation it holds outlives them. The catalog stores no per-file runtime (CORE-2025 only sums
+  Part runtimes into the Media row), so probing at scan time would need a migration and is out of
+  scope.
 - One selector service instance mints selectors in playbackInfo and resolves them on the byte
   route. Access logs redact the selector segment like the token.
 

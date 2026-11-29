@@ -153,6 +153,12 @@ type Grant struct {
 	// Meaningful for TargetMediaDirect, TargetMediaHLS, TargetMediaAssets and
 	// TargetMediaSidecar.
 	FileFingerprint string `json:"fileFingerprint,omitempty"`
+	// Parts records that playbackInfo proved every Part of the negotiated
+	// multi-Part Version direct-plays for this client (CORE-3636). The Part
+	// route serves a Part selector only under a grant that carries it, bound
+	// by FileFingerprint to the Version's primary file; omitted and legacy
+	// grants fail closed. Meaningful only for TargetMediaDirect.
+	Parts bool `json:"parts,omitempty"`
 	// SidecarRawASS carries the effective, quirk-overlay-filtered ASS-rendering
 	// capability from playbackInfo to the sidecar byte route. Raw ASS is served
 	// only when this signed bit is true; omitted and legacy grants fail closed.

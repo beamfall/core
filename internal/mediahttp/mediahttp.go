@@ -1766,10 +1766,11 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	fileFingerprint := ""
 	if err == nil {
 		fileFingerprint = grant.FileFingerprint
-		// A Part is served only under a grant bound to the negotiated
-		// Version's primary file, so its selector never resolves against a
-		// Version the primary has since moved to.
-		if partRequest && fileFingerprint == "" {
+		// A Part is served only under a grant whose decision proved every
+		// Part direct-plays, bound to the negotiated Version's primary file,
+		// so its selector never resolves against a Version the primary has
+		// since moved to.
+		if partRequest && (!grant.Parts || fileFingerprint == "") {
 			http.Error(w, "media unavailable", http.StatusNotFound)
 			return
 		}
@@ -1824,6 +1825,12 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, filter)
 	if err != nil {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	// Parts stream only from unencrypted Libraries; playbackInfo never
+	// offers them otherwise.
+	if partRequest && library.Encrypted {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
@@ -1922,8 +1929,11 @@ func directMediaContentType(container, path string) string {
 		}
 		return "video/mp4"
 	case "matroska", "matroska,webm", "mkv":
-		if strings.EqualFold(filepath.Ext(path), ".webm") {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".webm":
 			return "video/webm"
+		case ".mka":
+			return "audio/x-matroska"
 		}
 		return "video/x-matroska"
 	case "webm":
@@ -1948,8 +1958,10 @@ func directMediaContentType(container, path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".m4v":
 		return "video/mp4"
-	case ".mkv", ".mka":
+	case ".mkv":
 		return "video/x-matroska"
+	case ".mka":
+		return "audio/x-matroska"
 	case ".webm":
 		return "video/webm"
 	case ".mov":

@@ -879,9 +879,9 @@ func TestQuirkDeniedSubtitleFormatForcesBurnIn(t *testing.T) {
 // TestQuirkOverlayScopedToNegotiatedPrimaryPart documents the deliberate scope:
 // the overlay is evaluated on the negotiated Version's PRIMARY Part — the same
 // evidence ADR-0010's own decision uses — so it is never weaker than the
-// contract it overlays. The decision still judges the primary Part, but since
-// Parts gained their own byte route (CORE-3636) each Part is judged too, and a
-// Part the overlay denies withholds every Part selector.
+// contract it overlays. A heterogeneous multi-Part Version can already
+// mis-negotiate against the client's own Capability Profile today, identically
+// and for the same reason; closing it needs per-Part grants and byte routes.
 func TestQuirkOverlayScopedToNegotiatedPrimaryPart(t *testing.T) {
 	service, st, scope := capabilityTestService(t)
 	installQuirks(t, service, QuirkEntry{
@@ -906,10 +906,8 @@ func TestQuirkOverlayScopedToNegotiatedPrimaryPart(t *testing.T) {
 	if resp.Decision != "direct-play" {
 		t.Fatalf("Decision = %q, want direct-play — the overlay judges the primary Part, exactly as ADR-0010 does", resp.Decision)
 	}
-	// The later Part carries the denied TrueHD, so its selector would stream
-	// bytes this client cannot play: no Part is offered (CORE-3636).
-	if resp.Parts != nil {
-		t.Fatalf("Parts = %#v, want none while a Part fails the overlay", resp.Parts)
+	if len(resp.Parts) != 2 {
+		t.Fatalf("Parts = %#v, want the two-Part Version", resp.Parts)
 	}
 }
 

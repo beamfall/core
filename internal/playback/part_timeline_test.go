@@ -21,22 +21,41 @@ type partProbingTranscoder struct {
 	durations map[string]float64
 	probes    map[string]int
 	delay     time.Duration
-	running   int
-	peak      int
+	// block, when set, makes the next probe signal it and then run until its
+	// context ends.
+	block   chan struct{}
+	running int
+	peak    int
 }
 
-func (p *partProbingTranscoder) Probe(_ context.Context, path string) (ffmpeg.Probe, error) {
+func (p *partProbingTranscoder) Probe(ctx context.Context, path string) (ffmpeg.Probe, error) {
 	p.mu.Lock()
 	p.probes[path]++
 	p.running++
 	p.peak = max(p.peak, p.running)
-	seconds := p.durations[path]
+	seconds, block := p.durations[path], p.block
+	p.block = nil
 	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		p.running--
+		p.mu.Unlock()
+	}()
+	if block != nil {
+		// A blocked probe runs until its request's context ends, like an
+		// ffprobe killed with the request.
+		close(block)
+		<-ctx.Done()
+		return ffmpeg.Probe{}, ctx.Err()
+	}
 	time.Sleep(p.delay)
-	p.mu.Lock()
-	p.running--
-	p.mu.Unlock()
 	return ffmpeg.Probe{ExactDurationSeconds: seconds}, nil
+}
+
+func (p *partProbingTranscoder) runningProbes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.running
 }
 
 func (p *partProbingTranscoder) probeCount(path string) int {
@@ -77,10 +96,11 @@ func partTimelineService(t *testing.T, prober *partProbingTranscoder) *Service {
 	return service
 }
 
-// TestStampPartTimelineStopsOffsetsAtAnUnknownPart covers CORE-3636: Part
-// runtimes are probed once per file and summed into book-wide starts, and a
-// Part whose runtime is unknown leaves every later start unknown.
-func TestStampPartTimelineStopsOffsetsAtAnUnknownPart(t *testing.T) {
+// TestProbePartTimingsCachesRuntimesAndAnUnknownPartWithholdsAll covers
+// CORE-3636: Part runtimes are probed once per file generation and cached,
+// a Part whose runtime is unknown leaves the whole timing unknown, and a miss
+// is reprobed only after durationProbeMissTTL.
+func TestProbePartTimingsCachesRuntimesAndAnUnknownPartWithholdsAll(t *testing.T) {
 	paths := partFiles(t, "1.mp3", "2.mp3", "3.mp3")
 	prober := &partProbingTranscoder{
 		durations: map[string]float64{paths[0]: 10.0004, paths[2]: 20.25},
@@ -89,41 +109,33 @@ func TestStampPartTimelineStopsOffsetsAtAnUnknownPart(t *testing.T) {
 	service := partTimelineService(t, prober)
 	now := time.Unix(1000, 0)
 	service.now = func() time.Time { return now }
-	media := store.Media{LibraryID: "library-local", Class: store.MediaClassAudio}
 
-	parts := service.stampPartTimeline(t.Context(), media, partsFor(paths))
-	if parts[0].DurationSeconds == nil || *parts[0].DurationSeconds != 10 || parts[0].StartSeconds == nil || *parts[0].StartSeconds != 0 {
-		t.Fatalf("Part 0 timeline = %v/%v, want 10/0", parts[0].DurationSeconds, parts[0].StartSeconds)
+	if timings, ok := service.probePartTimings(t.Context(), partsFor(paths)); ok {
+		t.Fatalf("timings = %v, want unknown while Part 1 has no runtime", timings)
 	}
-	if parts[1].DurationSeconds != nil || parts[1].StartSeconds != nil {
-		t.Fatalf("unknown Part 1 timeline = %v/%v, want neither", parts[1].DurationSeconds, parts[1].StartSeconds)
+	known := partsFor([]string{paths[0], paths[2]})
+	timings, ok := service.probePartTimings(t.Context(), known)
+	if !ok || timings[0].seconds != 10.0004 || timings[1].seconds != 20.25 || timings[0].size != int64(len("1.mp3")) {
+		t.Fatalf("timings = %v/%v, want the probed runtimes and live sizes", timings, ok)
 	}
-	if parts[2].DurationSeconds == nil || *parts[2].DurationSeconds != 20.25 || parts[2].StartSeconds != nil {
-		t.Fatalf("Part 2 timeline = %v/%v, want duration 20.25 and no start", parts[2].DurationSeconds, parts[2].StartSeconds)
-	}
-	if got := partsRuntimeSeconds(parts); got != 31 {
-		t.Fatalf("known runtime = %d, want 31 (10 + 20.25, rounded up)", got)
-	}
-
-	service.stampPartTimeline(t.Context(), media, partsFor(paths))
-	if prober.probeCount(paths[0]) != 1 || prober.probeCount(paths[1]) != 1 {
+	service.probePartTimings(t.Context(), partsFor(paths))
+	if prober.probeCount(paths[0]) != 1 || prober.probeCount(paths[1]) != 1 || prober.probeCount(paths[2]) != 1 {
 		t.Fatalf("probes = %v, want each Part probed once while cached", prober.probes)
 	}
 	now = now.Add(durationProbeMissTTL)
-	service.stampPartTimeline(t.Context(), media, partsFor(paths))
+	service.probePartTimings(t.Context(), partsFor(paths))
 	if prober.probeCount(paths[0]) != 1 || prober.probeCount(paths[1]) != 2 {
 		t.Fatalf("probes = %v, want only the missed Part reprobed after the miss TTL", prober.probes)
 	}
 }
 
-// TestStampPartTimelineReprobesAReplacedPart covers CORE-3636: a Part file
+// TestProbePartTimingsReprobesAReplacedPart covers CORE-3636: a Part file
 // replaced in place is a new generation, so its cached runtime is not reused.
-func TestStampPartTimelineReprobesAReplacedPart(t *testing.T) {
+func TestProbePartTimingsReprobesAReplacedPart(t *testing.T) {
 	paths := partFiles(t, "1.mp3", "2.mp3")
 	prober := &partProbingTranscoder{durations: map[string]float64{paths[0]: 5, paths[1]: 7}, probes: map[string]int{}}
 	service := partTimelineService(t, prober)
-	media := store.Media{LibraryID: "library-local", Class: store.MediaClassAudio}
-	service.stampPartTimeline(t.Context(), media, partsFor(paths))
+	service.probePartTimings(t.Context(), partsFor(paths))
 
 	if err := os.WriteFile(paths[1], []byte("a longer replacement recording"), 0o600); err != nil {
 		t.Fatal(err)
@@ -135,19 +147,19 @@ func TestStampPartTimelineReprobesAReplacedPart(t *testing.T) {
 	prober.mu.Lock()
 	prober.durations[paths[1]] = 9.5
 	prober.mu.Unlock()
-	parts := service.stampPartTimeline(t.Context(), media, partsFor(paths))
-	if parts[1].DurationSeconds == nil || *parts[1].DurationSeconds != 9.5 {
-		t.Fatalf("replaced Part runtime = %v, want the new file's 9.5", parts[1].DurationSeconds)
+	timings, ok := service.probePartTimings(t.Context(), partsFor(paths))
+	if !ok || timings[1].seconds != 9.5 || timings[1].size != int64(len("a longer replacement recording")) {
+		t.Fatalf("replaced Part timing = %v/%v, want the new file's 9.5s and size", timings, ok)
 	}
 	if prober.probeCount(paths[0]) != 1 || prober.probeCount(paths[1]) != 2 {
 		t.Fatalf("probes = %v, want only the replaced Part reprobed", prober.probes)
 	}
 }
 
-// TestStampPartTimelineSharesProbesAcrossRequests covers CORE-3636: however
+// TestProbePartTimingsSharesProbesAcrossRequests covers CORE-3636: however
 // many playbackInfo requests time Parts at once, the service runs at most
 // partProbeParallelism probes, and requests needing the same file share one.
-func TestStampPartTimelineSharesProbesAcrossRequests(t *testing.T) {
+func TestProbePartTimingsSharesProbesAcrossRequests(t *testing.T) {
 	var names []string
 	for i := range 12 {
 		names = append(names, fmt.Sprintf("%02d.mp3", i))
@@ -158,15 +170,18 @@ func TestStampPartTimelineSharesProbesAcrossRequests(t *testing.T) {
 		prober.durations[path] = 60
 	}
 	service := partTimelineService(t, prober)
-	media := store.Media{LibraryID: "library-local", Class: store.MediaClassAudio}
 	books := [][]string{paths[:6], paths[6:], paths[:6], paths[6:], paths[3:9]}
 	var wg sync.WaitGroup
 	for _, book := range books {
 		wg.Go(func() {
-			parts := service.stampPartTimeline(t.Context(), media, partsFor(book))
-			for i, part := range parts {
-				if part.StartSeconds == nil || *part.StartSeconds != float64(60*i) {
-					t.Errorf("Part %d start = %v, want %d", i, part.StartSeconds, 60*i)
+			timings, ok := service.probePartTimings(t.Context(), partsFor(book))
+			if !ok {
+				t.Error("timings unknown, want every Part timed")
+				return
+			}
+			for i, timing := range timings {
+				if timing.seconds != 60 {
+					t.Errorf("Part %d runtime = %v, want 60", i, timing.seconds)
 				}
 			}
 		})
@@ -179,5 +194,107 @@ func TestStampPartTimelineSharesProbesAcrossRequests(t *testing.T) {
 	}
 	if prober.peak > partProbeParallelism {
 		t.Fatalf("peak concurrent probes = %d, want at most %d service-wide", prober.peak, partProbeParallelism)
+	}
+}
+
+// TestProbePartTimingsWaiterRetriesACanceledLeader covers CORE-3636: when the
+// request leading a shared probe ends, its flight publishes nothing about the
+// file; a live waiter probes again and gets the real runtime, never zero, and
+// no zero is cached.
+func TestProbePartTimingsWaiterRetriesACanceledLeader(t *testing.T) {
+	paths := partFiles(t, "1.mp3", "2.mp3")
+	started := make(chan struct{})
+	prober := &partProbingTranscoder{durations: map[string]float64{paths[0]: 30, paths[1]: 40}, probes: map[string]int{}, block: started}
+	service := partTimelineService(t, prober)
+	parts := partsFor(paths[:1])
+
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	leaderDone := make(chan bool)
+	go func() {
+		_, ok := service.probePartTimings(leaderCtx, parts)
+		leaderDone <- ok
+	}()
+	<-started
+	waiterDone := make(chan []partTiming)
+	go func() {
+		timings, ok := service.probePartTimings(t.Context(), parts)
+		if !ok {
+			timings = nil
+		}
+		waiterDone <- timings
+	}()
+	// The waiter joins the leader's flight before the leader is canceled.
+	for {
+		service.partDurations.mu.Lock()
+		flights := len(service.partDurations.flights)
+		service.partDurations.mu.Unlock()
+		if flights == 1 && prober.probeCount(paths[0]) == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(10 * time.Millisecond)
+	cancelLeader()
+	if <-leaderDone {
+		t.Fatal("canceled leader reported timings, want unknown")
+	}
+	timings := <-waiterDone
+	if len(timings) != 1 || timings[0].seconds != 30 {
+		t.Fatalf("waiter timings = %v, want the real 30s runtime after retrying", timings)
+	}
+	if got := prober.probeCount(paths[0]); got != 2 {
+		t.Fatalf("probes = %d, want the waiter to probe again after the leader ended", got)
+	}
+	service.partDurations.mu.Lock()
+	entry := service.partDurations.entries[partDurationKey{path: paths[0], generation: captureSource(paths[0], nil, service.sessions.statSource).generation}]
+	service.partDurations.mu.Unlock()
+	if entry.seconds != 30 {
+		t.Fatalf("cached runtime = %v, want 30 (a canceled probe caches nothing)", entry.seconds)
+	}
+}
+
+// TestProbePartTimingsWaitsForItsProbesOnCancel covers CORE-3636: a request
+// that ends mid-probe cancels the probes it started and returns only once
+// they have exited, so the Library operation it holds outlives them.
+func TestProbePartTimingsWaitsForItsProbesOnCancel(t *testing.T) {
+	paths := partFiles(t, "1.mp3", "2.mp3")
+	started := make(chan struct{})
+	prober := &partProbingTranscoder{durations: map[string]float64{paths[1]: 5}, probes: map[string]int{}, block: started, delay: 50 * time.Millisecond}
+	service := partTimelineService(t, prober)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-started
+		cancel()
+	}()
+	if timings, ok := service.probePartTimings(ctx, partsFor(paths)); ok {
+		t.Fatalf("timings = %v, want unknown after cancellation", timings)
+	}
+	if got := prober.runningProbes(); got != 0 {
+		t.Fatalf("running probes after return = %d, want 0", got)
+	}
+}
+
+// TestPartBitrateUsesTheFractionalRuntime covers CORE-3636: a Part's bitrate
+// is judged on its exact runtime, so a 1.1s Part over the cap is refused
+// even though a whole-second runtime would have halved its estimate.
+func TestPartBitrateUsesTheFractionalRuntime(t *testing.T) {
+	profile := CapabilityProfile{
+		Containers:  []string{"mp4"},
+		VideoCodecs: []VideoCodecCap{{Codec: "h264", MaxBitrate: 8_000_000}},
+	}
+	media := store.Media{Class: store.MediaClassVideo, Container: "mp4", Codec: "h264", VideoHeight: 720}
+	streams := []store.MediaFileStream{{Index: 0, Type: "video", Codec: "h264"}}
+	// 1,375,000 bytes over 1.1s is 10 Mb/s; over a rounded-up 2s it would
+	// read as 5.5 Mb/s, under the cap.
+	facts, file := withPartBitrate(media, store.MediaFile{}, partTiming{seconds: 1.1, size: 1_375_000})
+	if got := estimatedSourceBitrate(facts, file); got != 10_000_000 {
+		t.Fatalf("bitrate = %d, want 10000000", got)
+	}
+	if directPlayEligible(facts, file, streams, profile, nil, quirkOverlay{}) {
+		t.Fatal("1.1s Part at 10 Mb/s direct-plays under an 8 Mb/s cap, want refused")
+	}
+	facts, file = withPartBitrate(media, store.MediaFile{}, partTiming{seconds: 1.1, size: 1_000_000})
+	if !directPlayEligible(facts, file, streams, profile, nil, quirkOverlay{}) {
+		t.Fatal("1.1s Part at 7.3 Mb/s refused under an 8 Mb/s cap, want direct play")
 	}
 }
