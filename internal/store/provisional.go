@@ -247,10 +247,10 @@ func (s *Store) RegisterProvisionalMedia(ctx context.Context, p ProvisionalMedia
 		return "", "", err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by)
-		VALUES (?, ?, ?, 0, ?, ?, ?, 'scan')
+		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, extra)
+		VALUES (?, ?, ?, 0, ?, ?, ?, 'scan', ?)
 		ON CONFLICT(id) DO NOTHING
-	`, mediaID, p.LibraryID, p.Title, p.Container, p.Codec, p.Class); err != nil {
+	`, mediaID, p.LibraryID, p.Title, p.Container, p.Codec, p.Class, isPreviewKey(p.GUID)); err != nil {
 		return "", "", err
 	}
 	if err := insertProvisionalMediaFile(ctx, tx, mediaID, p.TeePath); err != nil {

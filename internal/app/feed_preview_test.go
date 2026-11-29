@@ -160,6 +160,20 @@ func TestFeedPreviewPlaysWithoutSubscription(t *testing.T) {
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("entries = %+v, %v", entries, err)
 	}
+	// Following promotes the item: the catalogue Media is browsable, the preview row is not.
+	browse, err := beamfall.store.LibraryBrowse(t.Context(), store.LibraryFilter{AllLibraries: true, Revealed: true},
+		store.LibraryBrowseQuery{LibraryID: "library-local", ProfileID: "profile-default", Limit: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawEntry, sawPreview bool
+	for _, item := range browse.Items {
+		sawEntry = sawEntry || item.ID == entries[0].MediaID
+		sawPreview = sawPreview || item.ID == previewMedia
+	}
+	if !sawEntry || sawPreview {
+		t.Fatalf("library after follow: entry listed=%v preview listed=%v", sawEntry, sawPreview)
+	}
 	got, ok, err := beamfall.store.PlaybackProgressFor(t.Context(), "profile-default", entries[0].MediaID)
 	if err != nil || !ok || got.PositionSeconds != 17 {
 		t.Fatalf("adopted progress = %+v ok=%v err=%v; want position 17", got, ok, err)

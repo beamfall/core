@@ -65,7 +65,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds
 		FROM media m
-		WHERE m.trashed_at_ms IS NULL
+		WHERE m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND m.library_id IN (`+strings.Join(placeholders, ", ")+`)`+certClause+`
 		ORDER BY m.title COLLATE NOCASE, m.id
 		LIMIT ?

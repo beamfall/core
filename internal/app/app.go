@@ -2818,6 +2818,11 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 			logger.Info("subscription seen entries reconciled", "entries", resolved)
 		}
 	}
+	if expired, err := st.TrashExpiredPreviewMedia(ctx, time.Now().UTC().Add(-store.PreviewMediaTTL), time.Now().UTC()); err != nil {
+		logger.Warn("feed preview expiry failed", "error", err)
+	} else if expired > 0 {
+		logger.Info("expired feed previews trashed", "media", expired)
+	}
 	if trashed, skipped, err := st.ApplySubscriptionRetentionPolicies(ctx); trashDisabledConfirmationRequired(skipped, err) {
 		// One line per sweep, not per item (hard invariant 6: autonomous
 		// destruction requires human confirmation while trash is disabled).

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"time"
 
 	"github.com/beamfall/core/internal/serverrole"
 )
@@ -13,6 +14,40 @@ import (
 // byte, so the proxy-tee never mistakes its prefix for a Subscription ID and
 // registers it without a Subscription (CORE-3672).
 const previewStreamPrefix = "preview:"
+
+// isPreviewKey reports whether a provisional registration key is a feed preview.
+// Such a Media is registered as an Extra, which every browse, search, Home and
+// resume funnel already excludes, and stays addressable by ID for playback.
+func isPreviewKey(key string) bool { return strings.HasPrefix(key, previewStreamPrefix) }
+
+// PreviewMediaTTL is how long an unfollowed preview Media is kept before the
+// maintenance sweep moves it to the recoverable trash.
+const PreviewMediaTTL = 24 * time.Hour
+
+// TrashExpiredPreviewMedia moves preview Media last registered before cutoff to
+// the recoverable trash, where the ordinary trash purge removes them. It
+// returns the number moved.
+func (s *Store) TrashExpiredPreviewMedia(ctx context.Context, cutoff, now time.Time) (int, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return 0, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, err
+	}
+	res, err := s.catalogW.ExecContext(ctx, `
+		UPDATE media SET trashed_at_ms = ?
+		WHERE trashed_at_ms IS NULL AND extra = 1
+		  AND id IN (SELECT media_id FROM media_external_id WHERE scheme = ? AND value LIKE 'preview:%')
+		  AND NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = media.id AND f.last_seen_at_ms >= ?)
+	`, timeToMillis(now.UTC()), ProvisionalExternalIDScheme, timeToMillis(cutoff.UTC()))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
 
 func previewFeedHash(feedURL string) string {
 	sum := sha256.Sum256([]byte("feed\x00" + feedURL))
