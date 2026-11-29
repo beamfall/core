@@ -846,6 +846,10 @@ type fakeEncryptedStreamingDecryptor struct {
 	openCalls int
 }
 
+func (f *fakeEncryptedStreamingDecryptor) OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return f.OpenDecryptReader(libraryID, ciphertext.Name(), objectClass, immutableObjectID)
+}
+
 func (f *fakeEncryptedStreamingDecryptor) OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
 	f.openCalls++
 	f.libraryID = libraryID
@@ -860,6 +864,10 @@ type testReadSeekCloser struct {
 }
 
 func (*testReadSeekCloser) Close() error { return nil }
+
+func (f *fakeEncryptedByteDecryptor) DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error) {
+	return f.DecryptBytes(libraryID, ciphertext.Name(), objectClass, immutableObjectID)
+}
 
 func (f *fakeEncryptedByteDecryptor) DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error) {
 	f.calls++

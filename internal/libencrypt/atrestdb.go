@@ -100,43 +100,48 @@ func (m *Manager) decryptFileLocked(libraryID, ciphertextPath, plaintextPath str
 	return decryptFileWithDEK(ciphertextPath, plaintextPath, dek, format, obj)
 }
 
-// OpenDecryptReader opens a seekable, streaming plaintext view of one encrypted
+// openDecryptReaderLocked opens a seekable plaintext view of one encrypted
 // object bound to the caller-supplied ObjectContext. The decoder is selected by
 // the library's committed key generation (v1 seek/range stays readable ONLY in
 // a legacy v1 generation; a v2 generation opens only context-bound v2 objects).
-// Closing the returned reader closes the ciphertext file; plaintext is never
-// materialized as a whole file or byte slice.
-func (m *Manager) openDecryptReaderLocked(libraryID, ciphertextPath string, obj ObjectContext) (io.ReadSeekCloser, error) {
+func (m *Manager) openDecryptReaderLocked(libraryID string, obj ObjectContext, open func() (*os.File, io.Closer, error)) (io.ReadSeekCloser, error) {
 	dek, format, err := m.objectKeyAndFormatLocked(libraryID, obj)
 	if err != nil {
 		return nil, err
 	}
 	defer zero(dek)
-	src, err := os.Open(ciphertextPath) //nolint:gosec // library-owned path selected by the authenticated byte route
+	src, closer, err := open()
 	if err != nil {
 		return nil, err
 	}
+	plaintext := &decryptReadSeekCloser{ciphertextCloser: closer}
 	info, err := src.Stat()
 	if err != nil {
-		_ = src.Close()
+		_ = plaintext.Close()
 		return nil, err
 	}
-	var reader io.ReadSeeker
 	if format == atRestFormatV2 {
-		reader, err = NewDecryptReaderV2(src, info.Size(), dek, obj)
+		plaintext.ReadSeeker, err = NewDecryptReaderV2(src, info.Size(), dek, obj)
 	} else {
-		reader, err = NewDecryptReader(src, info.Size(), dek)
+		plaintext.ReadSeeker, err = NewDecryptReader(src, info.Size(), dek)
 	}
 	if err != nil {
-		_ = src.Close()
+		_ = plaintext.Close()
 		return nil, err
 	}
-	return &decryptReadSeekCloser{ReadSeeker: reader, Closer: src}, nil
+	return plaintext, nil
 }
 
 type decryptReadSeekCloser struct {
 	io.ReadSeeker
-	io.Closer
+	ciphertextCloser io.Closer
+}
+
+func (r *decryptReadSeekCloser) Close() error {
+	if r.ciphertextCloser == nil {
+		return nil
+	}
+	return r.ciphertextCloser.Close()
 }
 
 // UnsealDBFile decrypts a Library's at-rest metadata DB (ciphertextPath) to a

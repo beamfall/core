@@ -55,7 +55,11 @@ func newEncryptedDirectPlayFixture(t *testing.T) encryptedDirectPlayFixture {
 	// the persisted content fingerprint is the PLAINTEXT identity — and the
 	// object is then encrypted in place under that identity as its AAD.
 	plaintext := []byte("0123456789")
-	mediaPath := filepath.Join(t.TempDir(), "media.bin")
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, libraryID, []string{root}); err != nil {
+		t.Fatalf("SetLibraryRoots: %v", err)
+	}
+	mediaPath := filepath.Join(root, "media.bin")
 	if err := os.WriteFile(mediaPath, plaintext, 0o600); err != nil {
 		t.Fatal(err)
 	}
