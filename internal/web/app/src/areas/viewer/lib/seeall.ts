@@ -11,6 +11,8 @@ export interface SeeAllContext {
   libraryID: string;
   /** "" on browse; the context entity id for a detail-Layout shelf. */
   entityID: string;
+  /** Address of a plugin grid whose choices are kept in the app session. */
+  layoutID?: string;
   /** The route See-All's Back returns to (browse, or an entity detail). */
   returnTo: string;
   /** Opened from Home: keeps Libraries hidden from Home out of the full list (CORE-2360). */

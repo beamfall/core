@@ -39,6 +39,7 @@ func TestLayoutSourceOptionsUseProtectedCatalog(t *testing.T) {
 		t.Helper()
 		input := encryptedImport(library, "sha256:layout-"+title, "/layout/"+title+".mkv")
 		input.Title = title
+		input.Summary = "Shared summary"
 		media, _, err := st.ImportMediaFile(ctx, input)
 		if err != nil {
 			t.Fatal(err)
@@ -76,11 +77,33 @@ func TestLayoutSourceOptionsUseProtectedCatalog(t *testing.T) {
 			got = append(got, item.ID)
 		}
 		if !slices.Equal(got, want) {
-			t.Fatalf("%s IDs = %v, want %v", query.Kind, got, want)
+			t.Fatalf("%s query %q IDs = %v, want %v", query.Kind, query.Query, got, want)
 		}
 	}
 	check(people, "Ada", "Zed")
 	check(grid, protectedID, plainID)
+	if err := st.ReplaceMediaFieldSearchPolicies(ctx, []MediaFieldSearchPolicy{{
+		PluginID: pluginID, Field: "note", Type: EntityFieldText, Searchable: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []MediaID{plainID, protectedID} {
+		if err := st.UpsertMediaFields(ctx, id, []MediaField{{Name: "note", Type: EntityFieldText, Text: "Shared annotation"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	search := SourceQuery{Kind: "all-items", SectionAddressed: true, EntityFilter: &EntityFilter{Kind: "contributor", Name: "Ada"},
+		FieldFilters: map[string]any{"note": "Shared annotation"}}
+	for _, keyword := range []string{"Zeta", "summary", "annotation"} {
+		search.Query = keyword
+		check(search, protectedID)
+	}
+	search.EntityKind = "contributor"
+	check(search)
+	search.EntityKind = ""
+	search.SectionAddressed = false
+	check(search, plainID, protectedID)
+	search.SectionAddressed = true
 	grid.Limit, grid.Offset = 1, 1
 	check(grid, plainID)
 
@@ -123,6 +146,7 @@ func TestLayoutSourceOptionsUseProtectedCatalog(t *testing.T) {
 	}
 	check(people, "Zed")
 	check(grid, plainID)
+	check(search)
 }
 
 func TestLayoutGridScalarSortsBeforePaging(t *testing.T) {

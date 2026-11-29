@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { useMemo, useRef } from "react";
+import { type ReactNode, useMemo, useRef } from "react";
 import { useNavigate } from "react-router";
 import { displayString } from "@/lib/display";
 import type { Section, SourceItem } from "@/lib/graphql/types";
@@ -7,6 +7,7 @@ import { useDisplayLocale, useT } from "@/lib/i18n";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { isRankedShelf, rankShelfItems } from "../lib/containerPage";
 import { SECTION_GRID_CAP } from "../lib/sections";
+import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
 import { MediaItemCard } from "./MediaItemCard";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "./useVirtualGrid";
@@ -14,7 +15,7 @@ import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "./useVirtualGrid";
 /** A See-All target: the route plus the navigation state carrying the Source context. */
 export interface SeeAllTarget {
   href: string;
-  state: unknown;
+  state: SeeAllContext | HomeLibrarySeeAllState | null;
 }
 
 // One rendered Section (shelf / grid / list / info), ported from the vanilla
@@ -37,6 +38,8 @@ export function SectionView({
   nameContainer = true,
   intrinsicArtwork = false,
   headingLevel = "h2",
+  controls,
+  gridStatus,
 }: {
   section: Section;
   items: SourceItem[];
@@ -51,6 +54,8 @@ export function SectionView({
   nameContainer?: boolean;
   intrinsicArtwork?: boolean;
   headingLevel?: "h2" | "h3";
+  controls?: ReactNode;
+  gridStatus?: string;
 }) {
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
@@ -99,6 +104,7 @@ export function SectionView({
             : undefined
         }
       />
+      {controls}
       <ul ref={gridRef} className={containerClass} aria-label={title}>
         {window && window.topPad > 0 && (
           <li
@@ -145,6 +151,11 @@ export function SectionView({
           />
         )}
       </ul>
+      {gridStatus && (
+        <p role="status" className="text-sm text-[var(--text-secondary)]">
+          {gridStatus}
+        </p>
+      )}
     </section>
   );
 }

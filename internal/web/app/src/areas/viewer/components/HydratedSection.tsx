@@ -24,7 +24,13 @@ import {
   useMultiItemContainers,
   withContainerPoster,
 } from "../lib/containerGroups";
-import { fetchSectionItems } from "../lib/sections";
+import { useGridChoices } from "../lib/gridChoices";
+import {
+  fetchSectionItems,
+  isGridSourceRejection,
+  type SectionFetchContext,
+} from "../lib/sections";
+import { GridControls } from "./GridControls";
 import { Hero } from "./Hero";
 import { SectionView, type SeeAllTarget } from "./SectionView";
 
@@ -45,9 +51,11 @@ export function sectionCacheKey(
   extraFilters: FieldFilters | null | undefined,
   home = false,
   libraryIDs?: string[],
+  grid?: SectionFetchContext["grid"],
 ): string {
   const parts: unknown[] = [section, libraryID, entityID, extraFilters || null, home];
   if (libraryIDs !== undefined) parts.push(libraryIDs);
+  if (grid) parts.push(grid);
   return SECTION_CACHE_PREFIX + JSON.stringify(parts);
 }
 
@@ -83,6 +91,7 @@ export function findCachedSectionItem(identity: string | null, id: string): Sour
 // notice; an authorization rejection drops the cache instead.
 export function HydratedSection({
   section,
+  gridLayoutID,
   libraryID,
   libraryIDs,
   entityID,
@@ -94,6 +103,7 @@ export function HydratedSection({
   navigationID,
 }: {
   section: Section;
+  gridLayoutID?: string;
   libraryID: string;
   /** Optional multi-library Experience Lens scope (when on unfiltered Home). */
   libraryIDs?: string[];
@@ -113,10 +123,25 @@ export function HydratedSection({
   // Watched, watchlist and rating changes (here or on another client) revalidate
   // the section behind the items already shown.
   const engagementEpoch = useEngagementEpoch();
-  const cacheKey = sectionCacheKey(section, libraryID, entityID, extraFilters, home, libraryIDs);
-  const [items, setItems] = useState<SourceItem[] | null>(
-    () => readViewerCache<SourceItem[]>(identity, cacheKey) ?? null,
+  const { choices, setChoices } = useGridChoices(identity, gridLayoutID, section);
+  const grid = gridLayoutID ? { layoutID: gridLayoutID, ...choices } : undefined;
+  const cacheKey = sectionCacheKey(
+    section,
+    libraryID,
+    entityID,
+    extraFilters,
+    home,
+    libraryIDs,
+    grid,
   );
+  const [result, setResult] = useState(() => ({
+    cacheKey,
+    identity,
+    items: readViewerCache<SourceItem[]>(identity, cacheKey) ?? null,
+    failed: false,
+  }));
+  const resultInScope = !grid || (result.cacheKey === cacheKey && result.identity === identity);
+  const items = resultInScope ? result.items : null;
   // Cards removed from Continue Watching here leave the row at once, and stay
   // out until this row holds a read that started after the removal's write
   // (CORE-2017).
@@ -127,6 +152,8 @@ export function HydratedSection({
     let alive = true;
     const controller = new AbortController();
     const cached = readViewerCache<SourceItem[]>(identity, cacheKey);
+    const setItems = (items: SourceItem[] | null, failed = false) =>
+      setResult({ cacheKey, identity, items, failed });
     setItems(cached ?? null);
     const readSeq = continueWatchingReadSeq();
     // A cached empty Section stays hidden but reports "loading" until the
@@ -142,7 +169,7 @@ export function HydratedSection({
     const fail = () => {
       onConnectionLost?.();
       if (cached?.length) return;
-      setItems([]);
+      setItems([], true);
       onHydrationStateChange?.("failed");
     };
     const timeout = window.setTimeout(() => {
@@ -158,6 +185,7 @@ export function HydratedSection({
         extraFilters,
         home,
         ...(libraryIDs !== undefined ? { libraryIDs } : {}),
+        ...(grid ? { grid } : {}),
       },
       controller.signal,
     )
@@ -171,25 +199,32 @@ export function HydratedSection({
         itemsReadSeq.set(next, readSeq);
         writeViewerCache(identity, cacheKey, next);
         setItems(next);
-        onHydrationStateChange?.(next.length ? "visible" : "empty");
+        onHydrationStateChange?.(grid || next.length ? "visible" : "empty");
       })
       .catch((err: unknown) => {
         if (!alive) return;
         window.clearTimeout(timeout);
         if (isAuthRejection(err)) {
           clearViewerCache();
-          setItems([]);
+          setItems([], true);
           onHydrationStateChange?.("empty");
+          onConnectionLost?.();
+          return;
+        }
+        if (grid && isGridSourceRejection(err)) {
+          // A sealed or inaccessible Library may have cached rows under other choices.
+          clearViewerCache();
+          setItems([], true);
+          onHydrationStateChange?.("failed");
           onConnectionLost?.();
           return;
         }
         fail();
       });
     return abandon;
-    // cacheKey serializes libraryID, entityID, home and extraFilters (a fresh object
-    // per selection) into a stable dependency. The Section object itself stays a
-    // dependency: a reloaded Layout must re-report hydration state (LayoutView
-    // tracks it per Layout object) and revalidates, served from the cache.
+    // cacheKey serializes the request scope and choices into a stable dependency.
+    // The Section object stays a dependency so a reloaded Layout gets a fresh
+    // hydration report as its cached content is revalidated.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identity, section, cacheKey, engagementEpoch]);
 
@@ -218,29 +253,35 @@ export function HydratedSection({
   useEffect(() => {
     if (!continueRow || reportRemoved.current === removedAll) return;
     reportRemoved.current = removedAll;
-    onHydrationStateChange?.(shown?.length ? "visible" : "empty");
+    onHydrationStateChange?.(grid || shown?.length ? "visible" : "empty");
     // onHydrationStateChange is a fresh closure per Layout render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [continueRow, removedAll]);
 
-  if (shown === null) {
+  if (shown === null && !grid) {
     return <SectionSkeleton hero={section.kind === "hero"} />;
   }
-  if (!shown.length) {
+  if (!shown?.length && (!grid || (resultInScope && result.failed))) {
     return null; // empty sections are hidden (ADR-0014)
   }
-  if (section.kind === "hero") {
+  if (section.kind === "hero" && shown?.length) {
     return <Hero section={section} item={shown[0]} navigationID={navigationID} />;
   }
   return (
     <SectionView
       section={section}
-      items={shown}
+      items={shown ?? []}
       seeAll={seeAll}
       navigationID={navigationID}
       showPlayButton={Boolean(entityID) && section.source?.kind === "entity-media"}
       nameContainer={!entityID}
       intrinsicArtwork={home}
+      controls={grid && <GridControls section={section} choices={choices} onChange={setChoices} />}
+      gridStatus={
+        grid && !shown?.length
+          ? t(shown === null ? "loading" : "libraryBrowseNoMatches")
+          : undefined
+      }
     />
   );
 }

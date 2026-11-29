@@ -81,14 +81,18 @@ type Layout struct {
 // Section is a compiled client rendering primitive parameterized by data.
 // Title carries the same locale-map wire shape as NavigationNode.Title.
 type Section struct {
-	ID             string              `json:"id"`
-	Kind           string              `json:"kind"`
-	Title          plugin.LocaleString `json:"title"`
-	ArtworkSlot    string              `json:"artworkSlot"`
-	Source         SourceSpec          `json:"source"`
-	ProgressFilter string              `json:"progressFilter,omitempty"`
-	SortKey        string              `json:"sortKey,omitempty"`
-	SortCreditRole string              `json:"sortCreditRole,omitempty"`
+	ID                    string              `json:"id"`
+	Kind                  string              `json:"kind"`
+	Title                 plugin.LocaleString `json:"title"`
+	ArtworkSlot           string              `json:"artworkSlot"`
+	Source                SourceSpec          `json:"source"`
+	ProgressFilter        string              `json:"progressFilter,omitempty"`
+	ProgressFilterOptions []string            `json:"progressFilterOptions,omitempty"`
+	DefaultProgressFilter string              `json:"defaultProgressFilter,omitempty"`
+	SortKey               string              `json:"sortKey,omitempty"`
+	SortCreditRole        string              `json:"sortCreditRole,omitempty"`
+	SortKeyOptions        []SortKeySpec       `json:"sortKeyOptions,omitempty"`
+	DefaultSortKey        *SortKeySpec        `json:"defaultSortKey,omitempty"`
 	// Filters carries a filter-bar Section's declared filter options:
 	// selecting one narrows the adjacent Section's Source by equality on
 	// the named Media field (clients merge it into that Source's
@@ -101,6 +105,12 @@ type Section struct {
 	// enabled/disabled state from playbackInfo. Omitted on every other kind
 	// so existing payloads keep their shape.
 	PlaybackAffordances []string `json:"playbackAffordances,omitempty"`
+}
+
+// SortKeySpec is one declared grid sort, identified by its key and credit role.
+type SortKeySpec struct {
+	SortKey        string `json:"sortKey"`
+	SortCreditRole string `json:"sortCreditRole,omitempty"`
 }
 
 // FilterOption is the wire form of one filter-bar affordance: a declared
@@ -222,7 +232,7 @@ func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, err
 				summary.Accent = bundle.Accent
 				declaredIcon = bundle.LibraryDefaults.Icon
 				mediaClasses = bundle.MediaClasses
-				for _, layout := range bundleLayouts(bundle) {
+				for _, layout := range BundleLayouts(bundle) {
 					pluginLayouts[layout.ID] = layout
 				}
 			}
@@ -599,14 +609,14 @@ func (s *Service) smartCollectionHomeSections(ctx context.Context, libraries []s
 	return sections, nil
 }
 
-// bundleLayouts converts a bundle's declared Layouts into wire Layouts.
+// BundleLayouts converts a bundle's declared Layouts into wire Layouts.
 // The browse Layout keeps the historical "layout-<plugin>" wire ID library
 // navigation entries reference; additional Layouts are emitted under the
 // stable "layout-<plugin>-<layoutID>" form — unreferenced by navigation,
 // addressable for detail views, and silently ignorable by clients that
 // don't use them. Validation already happened at activation; conversion is
 // mechanical.
-func bundleLayouts(bundle plugin.Bundle) []Layout {
+func BundleLayouts(bundle plugin.Bundle) []Layout {
 	layouts := make([]Layout, 0, len(bundle.Layouts))
 	for _, spec := range bundle.Layouts {
 		id := "layout-" + string(bundle.ID)
@@ -617,14 +627,16 @@ func bundleLayouts(bundle plugin.Bundle) []Layout {
 			layout.EntityKind = spec.EntityKind
 		}
 		for _, section := range spec.Sections {
-			layout.Sections = append(layout.Sections, Section{
-				ID:             section.ID,
-				Kind:           section.Kind,
-				Title:          section.Title,
-				ArtworkSlot:    section.ArtworkSlot,
-				ProgressFilter: section.ProgressFilter,
-				SortKey:        section.SortKey,
-				SortCreditRole: section.SortCreditRole,
+			wire := Section{
+				ID:                    section.ID,
+				Kind:                  section.Kind,
+				Title:                 section.Title,
+				ArtworkSlot:           section.ArtworkSlot,
+				ProgressFilter:        section.ProgressFilter,
+				ProgressFilterOptions: section.ProgressFilterOptions,
+				DefaultProgressFilter: section.DefaultProgressFilter,
+				SortKey:               section.SortKey,
+				SortCreditRole:        section.SortCreditRole,
 				Source: SourceSpec{
 					Kind:         section.Source.Kind,
 					EntityKind:   section.Source.EntityKind,
@@ -636,7 +648,15 @@ func bundleLayouts(bundle plugin.Bundle) []Layout {
 				},
 				Filters:             wireFilterOptions(section.FilterOptions),
 				PlaybackAffordances: section.PlaybackAffordances,
-			})
+			}
+			for _, option := range section.SortKeyOptions {
+				wire.SortKeyOptions = append(wire.SortKeyOptions, SortKeySpec(option))
+			}
+			if section.DefaultSortKey != nil {
+				value := SortKeySpec(*section.DefaultSortKey)
+				wire.DefaultSortKey = &value
+			}
+			layout.Sections = append(layout.Sections, wire)
 		}
 		layouts = append(layouts, layout)
 	}

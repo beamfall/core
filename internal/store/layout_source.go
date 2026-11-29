@@ -27,6 +27,14 @@ type LayoutSourceOptions struct {
 	Containers     map[EngagementContainerKey]EngagementContainerRelations
 }
 
+func (o LayoutSourceOptions) progressPredicate() string {
+	if o.ProgressFilter == "any" {
+		// An explicit "any" still takes precedence over Hide Watched.
+		return ""
+	}
+	return o.ProgressFilter
+}
+
 type LayoutSourcePlugin struct {
 	CreditRelations []string
 	SortRelations   []LayoutSortRelation
@@ -47,7 +55,7 @@ type sourceBatchFilter func([]SourceItem) ([]SourceItem, error)
 // then filters and orders its results before taking the requested page. Only
 // explicit sorts need to exhaust the Source. Callers hold s.mu.
 func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
-	progressFilter := query.Layout.ProgressFilter
+	progressFilter := query.Layout.progressPredicate()
 	switch progressFilter {
 	case "", "not-started", "in-progress", "finished":
 	default:
@@ -56,8 +64,15 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 	if query.Layout.CreditRole != "" && query.Kind != "entity-items" {
 		return []SourceItem{}, nil
 	}
+	text := strings.TrimSpace(query.Query)
+	sectionSearch := query.SectionAddressed && query.Kind == "all-items" && text != ""
+	if sectionSearch && query.EntityKind != "" {
+		// EntityKind is only valid on entity-items. An all-items search
+		// scores Media and cannot satisfy an Entity kind restriction.
+		return []SourceItem{}, nil
+	}
 	sortKey := query.Layout.SortKey
-	if progressFilter == "" && sortKey == "" && query.Layout.CreditRole == "" {
+	if !sectionSearch && progressFilter == "" && sortKey == "" && query.Layout.CreditRole == "" {
 		return s.profileSourceItemsLocked(ctx, filter, query, limit, offset)
 	}
 	var progress map[MediaID]browseProgress
@@ -98,10 +113,31 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 	}
 
 	relationSort := sortKey == LayoutSortPersonRelation || sortKey == LayoutSortContainerPosition
-	stream := (query.Kind == "all-items" && strings.TrimSpace(query.Query) == "") || query.Kind == "entity-items"
+	stream := (query.Kind == "all-items" && text == "") || query.Kind == "entity-items"
 	streamSorted := relationSort || sortKey == ""
 	var kept []SourceItem
-	if stream {
+	switch {
+	case sectionSearch:
+		fields, args, err := mediaFieldFilterSQL(query.FieldFilters)
+		if err != nil {
+			return nil, err
+		}
+		scope := archiveSearchScope{fields: fields, args: args, entity: query.EntityFilter}
+		// Use the same visible catalog planes as other Section reads.
+		sectionFilter := filter
+		sectionFilter.AllLibraries = false
+		sectionFilter.AllowedIDs = slices.Collect(maps.Keys(libraries))
+		// Take every candidate, then apply the Profile's mutes, hide-watched
+		// and progress predicates (with card members) before paging, so a
+		// page never holds rows the Section would hide.
+		raw, err := s.archiveSearchMediaLocked(ctx, sectionFilter, text, scope, SearchCandidateLimit, 0)
+		if err != nil {
+			return nil, err
+		}
+		if kept, err = filterBatch(raw); err != nil {
+			return nil, err
+		}
+	case stream:
 		streamSort := ""
 		if relationSort {
 			streamSort = sortKey
@@ -114,7 +150,7 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		if err != nil || streamSorted {
 			return kept, err
 		}
-	} else if isCursorEngagementSource(query.Kind) {
+	case isCursorEngagementSource(query.Kind):
 		if sortKey == "" {
 			return s.engagementSourcePageLocked(ctx, filter, query, limit, offset, filterBatch)
 		}
@@ -123,7 +159,7 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		if err != nil {
 			return nil, err
 		}
-	} else {
+	default:
 		const chunk = engagementChunkSize
 		for read := 0; ; read += chunk {
 			raw, err := s.sourceItemsForKind(ctx, filter, query, chunk, read)

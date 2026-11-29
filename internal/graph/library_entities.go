@@ -103,7 +103,10 @@ func libraryBrowsePlanFor(bundle plugin.Bundle) libraryBrowsePlan {
 		}
 		for _, section := range layout.Sections {
 			source := section.Source
-			if len(source.FieldFilters) > 0 || source.EntityFilter != nil || source.CreditRole != "" || section.ProgressFilter != "" {
+			progressNarrowed := (section.ProgressFilter != "" && section.ProgressFilter != "any") ||
+				(len(section.ProgressFilterOptions) > 0 && !slices.Contains(section.ProgressFilterOptions, "any"))
+			if len(source.FieldFilters) > 0 || source.EntityFilter != nil || source.CreditRole != "" ||
+				progressNarrowed {
 				continue
 			}
 			switch {

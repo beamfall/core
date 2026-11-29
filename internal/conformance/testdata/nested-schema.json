@@ -1539,6 +1539,11 @@
         "optional": true
       },
       {
+        "name": "layoutID",
+        "kind": "string",
+        "optional": true
+      },
+      {
         "name": "libraryID",
         "kind": "string",
         "optional": true
@@ -1589,6 +1594,11 @@
       },
       {
         "name": "query",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "sectionID",
         "kind": "string",
         "optional": true
       },
@@ -15303,6 +15313,28 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "defaultProgressFilter",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "defaultSortKey",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "filters",
                     "kind": "list",
                     "optional": true,
@@ -15372,6 +15404,15 @@
                     "optional": true
                   },
                   {
+                    "name": "progressFilterOptions",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
                     "name": "sortCreditRole",
                     "kind": "scalar",
                     "optional": true
@@ -15380,6 +15421,37 @@
                     "name": "sortKey",
                     "kind": "scalar",
                     "optional": true
+                  },
+                  {
+                    "name": "sortKeyOptions",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "object",
+                      "children": [
+                        {
+                          "name": "sortCreditRole",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "sortKey",
+                          "kind": "scalar"
+                        }
+                      ]
+                    },
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
                   },
                   {
                     "name": "source",
@@ -15452,6 +15524,28 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "defaultProgressFilter",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "defaultSortKey",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "filters",
                   "kind": "list",
                   "optional": true,
@@ -15521,6 +15615,15 @@
                   "optional": true
                 },
                 {
+                  "name": "progressFilterOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
                   "name": "sortCreditRole",
                   "kind": "scalar",
                   "optional": true
@@ -15529,6 +15632,37 @@
                   "name": "sortKey",
                   "kind": "scalar",
                   "optional": true
+                },
+                {
+                  "name": "sortKeyOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
                 },
                 {
                   "name": "source",
@@ -15629,6 +15763,28 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "defaultProgressFilter",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "defaultSortKey",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "filters",
                   "kind": "list",
                   "optional": true,
@@ -15698,6 +15854,15 @@
                   "optional": true
                 },
                 {
+                  "name": "progressFilterOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
                   "name": "sortCreditRole",
                   "kind": "scalar",
                   "optional": true
@@ -15706,6 +15871,37 @@
                   "name": "sortKey",
                   "kind": "scalar",
                   "optional": true
+                },
+                {
+                  "name": "sortKeyOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
                 },
                 {
                   "name": "source",
@@ -15778,6 +15974,28 @@
                 "kind": "scalar"
               },
               {
+                "name": "defaultProgressFilter",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "defaultSortKey",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "filters",
                 "kind": "list",
                 "optional": true,
@@ -15847,6 +16065,15 @@
                 "optional": true
               },
               {
+                "name": "progressFilterOptions",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
                 "name": "sortCreditRole",
                 "kind": "scalar",
                 "optional": true
@@ -15855,6 +16082,37 @@
                 "name": "sortKey",
                 "kind": "scalar",
                 "optional": true
+              },
+              {
+                "name": "sortKeyOptions",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar"
+                  }
+                ]
               },
               {
                 "name": "source",
@@ -19872,6 +20130,28 @@
                     "kind": "scalar"
                   },
                   {
+                    "name": "defaultProgressFilter",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "defaultSortKey",
+                    "kind": "object",
+                    "optional": true,
+                    "nullable": true,
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  {
                     "name": "filters",
                     "kind": "list",
                     "optional": true,
@@ -19941,6 +20221,15 @@
                     "optional": true
                   },
                   {
+                    "name": "progressFilterOptions",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "scalar"
+                    }
+                  },
+                  {
                     "name": "sortCreditRole",
                     "kind": "scalar",
                     "optional": true
@@ -19949,6 +20238,37 @@
                     "name": "sortKey",
                     "kind": "scalar",
                     "optional": true
+                  },
+                  {
+                    "name": "sortKeyOptions",
+                    "kind": "list",
+                    "optional": true,
+                    "nullable": true,
+                    "elem": {
+                      "kind": "object",
+                      "children": [
+                        {
+                          "name": "sortCreditRole",
+                          "kind": "scalar",
+                          "optional": true
+                        },
+                        {
+                          "name": "sortKey",
+                          "kind": "scalar"
+                        }
+                      ]
+                    },
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
                   },
                   {
                     "name": "source",
@@ -20021,6 +20341,28 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "defaultProgressFilter",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "defaultSortKey",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "filters",
                   "kind": "list",
                   "optional": true,
@@ -20090,6 +20432,15 @@
                   "optional": true
                 },
                 {
+                  "name": "progressFilterOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
                   "name": "sortCreditRole",
                   "kind": "scalar",
                   "optional": true
@@ -20098,6 +20449,37 @@
                   "name": "sortKey",
                   "kind": "scalar",
                   "optional": true
+                },
+                {
+                  "name": "sortKeyOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
                 },
                 {
                   "name": "source",
@@ -20198,6 +20580,28 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "defaultProgressFilter",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
+                  "name": "defaultSortKey",
+                  "kind": "object",
+                  "optional": true,
+                  "nullable": true,
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                {
                   "name": "filters",
                   "kind": "list",
                   "optional": true,
@@ -20267,6 +20671,15 @@
                   "optional": true
                 },
                 {
+                  "name": "progressFilterOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "scalar"
+                  }
+                },
+                {
                   "name": "sortCreditRole",
                   "kind": "scalar",
                   "optional": true
@@ -20275,6 +20688,37 @@
                   "name": "sortKey",
                   "kind": "scalar",
                   "optional": true
+                },
+                {
+                  "name": "sortKeyOptions",
+                  "kind": "list",
+                  "optional": true,
+                  "nullable": true,
+                  "elem": {
+                    "kind": "object",
+                    "children": [
+                      {
+                        "name": "sortCreditRole",
+                        "kind": "scalar",
+                        "optional": true
+                      },
+                      {
+                        "name": "sortKey",
+                        "kind": "scalar"
+                      }
+                    ]
+                  },
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
                 },
                 {
                   "name": "source",
@@ -20347,6 +20791,28 @@
                 "kind": "scalar"
               },
               {
+                "name": "defaultProgressFilter",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "defaultSortKey",
+                "kind": "object",
+                "optional": true,
+                "nullable": true,
+                "children": [
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
                 "name": "filters",
                 "kind": "list",
                 "optional": true,
@@ -20416,6 +20882,15 @@
                 "optional": true
               },
               {
+                "name": "progressFilterOptions",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
                 "name": "sortCreditRole",
                 "kind": "scalar",
                 "optional": true
@@ -20424,6 +20899,37 @@
                 "name": "sortKey",
                 "kind": "scalar",
                 "optional": true
+              },
+              {
+                "name": "sortKeyOptions",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "sortCreditRole",
+                      "kind": "scalar",
+                      "optional": true
+                    },
+                    {
+                      "name": "sortKey",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "sortCreditRole",
+                    "kind": "scalar",
+                    "optional": true
+                  },
+                  {
+                    "name": "sortKey",
+                    "kind": "scalar"
+                  }
+                ]
               },
               {
                 "name": "source",
@@ -62562,6 +63068,11 @@
         "optional": true
       },
       {
+        "name": "layoutID",
+        "kind": "string",
+        "optional": true
+      },
+      {
         "name": "libraryID",
         "kind": "string",
         "optional": true
@@ -62612,6 +63123,11 @@
       },
       {
         "name": "query",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "sectionID",
         "kind": "string",
         "optional": true
       },

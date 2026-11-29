@@ -871,6 +871,8 @@ type SourceQuery struct {
 	EntityKind string
 	// Layout holds the optional filters and sort of the requesting Section.
 	Layout LayoutSourceOptions
+	// SectionAddressed binds a keyword search to the declaring Section's Source.
+	SectionAddressed bool
 	// EntityFieldFilters AND-composes registered, Filterable Entity field
 	// equality predicates for an "entity-items" query. Ignored by other kinds.
 	EntityFieldFilters []EntityField
@@ -4142,7 +4144,7 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 	if err != nil {
 		return nil, err
 	}
-	if query.ProfileID != "" && query.Layout.ProgressFilter == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
+	if query.ProfileID != "" && query.Layout.progressPredicate() == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
 		if err := s.loadCardMembersLocked(ctx, filter, query.ProfileID, query.Layout.Containers, items); err != nil {
 			return nil, err
 		}
@@ -4262,7 +4264,7 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		return s.queueItemsSQL(ctx, query.ProfileID, filter, limit, offset)
 	case "all-items":
 		if text := strings.TrimSpace(query.Query); text != "" {
-			return s.archiveSearchMediaLocked(ctx, filter, text, limit, offset)
+			return s.archiveSearchMediaLocked(ctx, filter, text, archiveSearchScope{}, limit, offset)
 		}
 		return s.allItemsSQL(ctx, filter, query, limit, offset)
 	case "on-this-day":

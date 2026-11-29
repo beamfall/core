@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -48,7 +49,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
-	ranked, err := s.metadataSearchMediaLocked(ctx, filter, query, libraries)
+	ranked, err := s.metadataSearchMediaLocked(ctx, filter, query, libraries, archiveSearchScope{})
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +159,20 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 	return items, nil
 }
 
-func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilter, query string, limit, offset int) ([]SourceItem, error) {
+// archiveSearchScope carries the Section predicates. Its zero value preserves
+// the unrestricted keyword search within the caller's visible libraries.
+type archiveSearchScope struct {
+	fields string
+	args   []any
+	entity *EntityFilter
+}
+
+func (scope archiveSearchScope) catalogPredicate(visible []LibraryID) (string, []any) {
+	entityClause, entityArgs := entityRelationFilterSQL(scope.entity, visible, false)
+	return scope.fields + entityClause, slices.Concat(scope.args, entityArgs)
+}
+
+func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilter, query string, scope archiveSearchScope, limit, offset int) ([]SourceItem, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
 		return nil, err
@@ -176,7 +190,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
-	ranked, err := s.metadataSearchMediaLocked(ctx, filter, query, libraries)
+	ranked, err := s.metadataSearchMediaLocked(ctx, filter, query, libraries, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -188,12 +202,15 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 	}
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	args = append(args, certArgs...)
+	sectionClause, sectionArgs := scope.catalogPredicate(visible)
+	args = append(args, sectionArgs...)
 	args = append(args, fuzzySearchScanLimit)
+	// #nosec G202 -- the generated predicates use fixed SQL and bound values.
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, COALESCE(m.summary, ''), m.duration_seconds
 		FROM media m
 		WHERE m.trashed_at_ms IS NULL
-		  AND m.library_id IN (`+strings.Join(placeholders, ", ")+`)`+certClause+`
+		  AND m.library_id IN (`+strings.Join(placeholders, ", ")+`)`+certClause+sectionClause+`
 		ORDER BY m.title COLLATE NOCASE, m.id
 		LIMIT ?
 	`, args...)
@@ -233,12 +250,15 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 		args := []any{libraryID}
 		args = append(args, planeCertArgs...)
+		sectionClause, sectionArgs := scope.catalogPredicate([]LibraryID{libraryID})
+		args = append(args, sectionArgs...)
 		args = append(args, fuzzySearchScanLimit)
+		// #nosec G202 -- the generated predicates use fixed SQL and bound values.
 		rows, err := db.reader.QueryContext(ctx, `
 			SELECT m.id, m.title, COALESCE(m.summary, ''), m.duration_seconds
 			FROM media m
 			WHERE m.library_id = ?
-			  AND m.trashed_at_ms IS NULL`+planeCertClause+`
+			  AND m.trashed_at_ms IS NULL`+planeCertClause+sectionClause+`
 			ORDER BY m.title COLLATE NOCASE, m.id
 			LIMIT ?
 		`, args...)

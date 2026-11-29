@@ -97,13 +97,22 @@ var argumentBoundFields = map[string]bool{
 	"updateprofile": true,
 }
 
-// effectiveArguments is an argument-bound field's explicit argument
-// bindings; every other field keeps the full input.
+// effectiveArguments uses explicit bindings for argument-bound fields and
+// addressed grids, and keeps the legacy input for other reads.
 func effectiveArguments(occurrence graphquery.Occurrence) map[string]any {
-	if !argumentBoundFields[occurrence.Canonical] {
-		return occurrence.Input
+	if argumentBoundFields[occurrence.Canonical] {
+		return occurrence.Arguments
 	}
-	return occurrence.Arguments
+	if occurrence.Canonical == "sourceitems" || occurrence.Canonical == "ambientqueue" {
+		// Addressed grids use only this field's choices. An operation-wide
+		// variable used by a different grid cannot replace the defaults here.
+		if occurrence.Arguments["layoutID"] != nil || occurrence.Arguments["sectionID"] != nil {
+			return occurrence.Arguments
+		}
+		delete(occurrence.Input, "layoutID")
+		delete(occurrence.Input, "sectionID")
+	}
+	return occurrence.Input
 }
 
 // oneTimeSecretFields return a credential exactly once. A later mutation

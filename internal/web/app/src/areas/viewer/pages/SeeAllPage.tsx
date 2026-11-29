@@ -1,5 +1,5 @@
 import { ChevronLeft, LayoutGrid } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -12,7 +12,9 @@ import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { clearViewerCache } from "@/lib/viewerCache";
 import { useEngagementEpoch } from "../actions";
+import { GridControls } from "../components/GridControls";
 import { invalidateHomeRecentCache, reconcileHomeRecentCache } from "../components/HomeRecent";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
@@ -25,17 +27,21 @@ import {
   useMultiItemContainers,
   withContainerPoster,
 } from "../lib/containerGroups";
+import { gridLayoutID, useGridChoices } from "../lib/gridChoices";
 import {
   fetchSectionItems,
   findHomeRecentSection,
+  isGridSourceRejection,
   MAX_RENDERED_SECTIONS,
   SECTION_KINDS,
   SEEALL_PAGE,
+  type SectionFetchContext,
 } from "../lib/sections";
 import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
 
 type ResolvedSeeAllContext = SeeAllContext & { homeLibraryShelf?: true };
+type PageContext = ResolvedSeeAllContext & { grid?: SectionFetchContext["grid"] };
 
 // See All (/seeall/:sourceId), ported from the vanilla openSeeAll /
 // loadSeeAllPage (app.js). Renders one Source as a full grid, paged 60 at a
@@ -52,6 +58,15 @@ export function SeeAllPage() {
   const ctx = useMemo<ResolvedSeeAllContext | null>(() => {
     if (!state) return null;
     if ("section" in state) {
+      if (state.layoutID) {
+        // A history entry can outlive the manifest that published the grid.
+        const section = manifest?.layouts
+          .find(({ id }) => id === state.layoutID)
+          ?.sections.find(({ id }) => id === state.section.id);
+        if (!section || !gridLayoutID(section, state.layoutID, state.libraryID)) return null;
+        if (!manifest?.libraries.some(({ id }) => id === state.libraryID)) return null;
+        return { ...state, section };
+      }
       // Older generated library shelves put their synthetic Section in history.
       const legacyLibraryShelf =
         state.home &&
@@ -77,19 +92,35 @@ export function SeeAllPage() {
         }
       : null;
   }, [manifest, state]);
+  const { choices, setChoices } = useGridChoices(identity, ctx?.layoutID, ctx?.section);
+  const pageContext = useMemo<PageContext | null>(
+    () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
+    [ctx, choices],
+  );
   // A manifest refresh (Home visibility can change with it) remounts the page,
   // so every row is read again against the current visibility.
   return (
     <SeeAllResults
-      key={JSON.stringify([location.key, identity, Boolean(ctx), manifest?.generatedAt])}
-      ctx={ctx}
+      key={JSON.stringify([
+        location.key,
+        identity,
+        Boolean(ctx),
+        manifest?.generatedAt,
+        pageContext?.grid,
+      ])}
+      ctx={pageContext}
       identity={identity}
+      controls={
+        ctx?.layoutID && (
+          <GridControls section={ctx.section} choices={choices} onChange={setChoices} />
+        )
+      }
     />
   );
 }
 
 async function fetchPage(
-  ctx: ResolvedSeeAllContext,
+  ctx: PageContext,
   identity: string | null,
   offset: number,
   signal?: AbortSignal,
@@ -117,6 +148,7 @@ async function fetchPage(
       libraryID: ctx.libraryID,
       entityID: ctx.entityID,
       home: ctx.home,
+      ...(ctx.grid ? { grid: ctx.grid } : {}),
       paging: { limit: SEEALL_PAGE, offset },
     },
     signal,
@@ -127,9 +159,11 @@ async function fetchPage(
 function SeeAllResults({
   ctx,
   identity,
+  controls,
 }: {
-  ctx: ResolvedSeeAllContext | null;
+  ctx: PageContext | null;
   identity: string | null;
+  controls: ReactNode;
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
@@ -179,12 +213,13 @@ function SeeAllResults({
   const clearResults = useCallback(
     (authRejected = false) => {
       if (authRejected && ctx?.homeLibraryShelf) invalidateHomeRecentCache(identity);
+      if (authRejected && ctx?.grid) clearViewerCache();
       setItems([]);
       setLibraryTitle(undefined);
       offsetRef.current = 0;
       setHasMore(false);
     },
-    [ctx?.homeLibraryShelf, identity],
+    [ctx?.homeLibraryShelf, ctx?.grid, identity],
   );
 
   const loadPage = useCallback(async () => {
@@ -206,7 +241,9 @@ function SeeAllResults({
       setFailed(false);
     } catch (error) {
       if (generationRef.current === generation && !signal?.aborted) {
-        if (isAuthRejection(error)) clearResults(true);
+        if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
+          clearResults(true);
+        }
         setFailed(true);
       }
     } finally {
@@ -245,7 +282,11 @@ function SeeAllResults({
       setHasMore(more);
       setFailed(false);
     } catch (error) {
-      if (generationRef.current === generation && !signal?.aborted && isAuthRejection(error)) {
+      if (
+        generationRef.current === generation &&
+        !signal?.aborted &&
+        (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error)))
+      ) {
         clearResults(true);
         setFailed(true);
       }
@@ -309,6 +350,7 @@ function SeeAllResults({
           </Button>
           {title && <IconHeading icon={LayoutGrid} title={displayString(title, displayLocale)} />}
         </div>
+        {controls}
         {firstPageLoading && (
           <div aria-busy="true" className="bf-grid">
             <span className="sr-only">{t("loading")}</span>

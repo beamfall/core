@@ -8,6 +8,7 @@ import { useT } from "@/lib/i18n";
 import { useServerRecoveryEpoch } from "@/lib/serverConnection";
 import { useSession } from "@/lib/session";
 import { HiddenAwareEmpty } from "../actions/HiddenControls";
+import { gridLayoutID } from "../lib/gridChoices";
 import { applyRenderFocus } from "../lib/renderFocus";
 import { findHomeRecentSection, MAX_RENDERED_SECTIONS, SECTION_KINDS } from "../lib/sections";
 import { FilterBar } from "./FilterBar";
@@ -393,16 +394,23 @@ export function LayoutView({
               />
             );
           }
+          const addressedLayoutID = home ? undefined : gridLayoutID(section, layout.id, libraryID);
+          const target = section.kind === "hero" ? undefined : buildSeeAll?.(section);
+          const seeAll =
+            addressedLayoutID && target?.state && "section" in target.state
+              ? { ...target, state: { ...target.state, layoutID: addressedLayoutID } }
+              : target;
           return (
             <HydratedSection
               key={`${section.id}:${attempt}`}
               section={section}
+              gridLayoutID={addressedLayoutID}
               libraryID={libraryID}
               libraryIDs={homeLensLibraryIDs}
               entityID={entityID}
               home={home}
               extraFilters={extraFiltersForIndex(index)}
-              seeAll={section.kind === "hero" ? undefined : buildSeeAll?.(section)}
+              seeAll={seeAll}
               onConnectionLost={reportConnectionLost}
               onHydrationStateChange={(state) => updateHydrationState(section.id, state)}
               navigationID={navigationID}
