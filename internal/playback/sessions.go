@@ -1631,8 +1631,6 @@ func (s *Sessions) transcodeLatencyBudget(session *hlsSession, path string) time
 func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sourceCapture, durationSeconds int, timeline *keyframeTimeline, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, burnText bool, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, picture *ComposedPicture, adjust ffmpeg.AudioAdjust, audioOnly bool, audioSourceStream store.MediaFileStream, audioOnlyPeak int, secure *EncryptedSource, library store.LibraryID, priority Priority) (*hlsSession, *scratchPath, error) {
 	key, src := binding.session.key, source.path
 	sourceInfo, sourceGeneration := source.info, source.generation
-	var watchSession *hlsSession
-	var watchDone <-chan struct{}
 	var discard, predecessor *sessionTeardown
 	s.mu.Lock()
 	defer func() {
@@ -1643,9 +1641,6 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		if predecessor != nil {
 			s.signalTeardowns([]*sessionTeardown{predecessor})
 			go s.joinTeardown(predecessor)
-		}
-		if watchDone != nil {
-			go s.watchLiveRevocation(watchSession, watchDone, secure.Revoked, s.liveRevocationInterval())
 		}
 	}()
 	if !binding.validLocked() {
@@ -1726,7 +1721,17 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		s.allocations = make(map[*scratchAllocation]struct{})
 	}
 	s.allocations[allocation] = struct{}{}
-	defer func() { delete(s.allocations, allocation) }()
+	var revokeDone chan struct{}
+	if secure != nil && secure.Revoked != nil {
+		revokeDone = make(chan struct{})
+		go s.watchLiveRevocation(binding.session.cutoffCtx, allocation, revokeDone, secure.Revoked, s.liveRevocationInterval())
+	}
+	defer func() {
+		delete(s.allocations, allocation)
+		if revokeDone != nil && allocation.published == nil {
+			close(revokeDone)
+		}
+	}()
 	scratch, err := s.allocateScratchLocked(allocation, library)
 	if err != nil {
 		return nil, nil, err
@@ -1779,10 +1784,12 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	current := captureSource(src, secure, s.statSource)
 	now = s.now()
+	// CORE-2728: a seal during playlist I/O may precede the watcher's next poll.
+	sealed := revokeDone != nil && secure.Revoked()
 	s.mu.Lock()
 	// The setup claim excludes other publishers for this instance. Termination can still revoke this claim
 	// while its directory is being prepared.
-	if !binding.validLocked() || allocation.revoked {
+	if !binding.validLocked() || allocation.revoked || sealed {
 		err = ErrSessionEvicted
 	} else if canceled := ctx.Err(); canceled != nil {
 		err = canceled
@@ -1842,11 +1849,11 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 			session.resumeSeconds = hint.seconds
 		}
 	}
+	if revokeDone != nil {
+		allocation.published, session.revokeDone = session, revokeDone
+	}
 	s.transitionLocked(session, publishSession{composed: picture, picture: preparedPicture})
 	scratch.allocating = false
-	if session.revokeDone != nil {
-		watchSession, watchDone = session, session.revokeDone
-	}
 	return session, scratch, nil
 }
 

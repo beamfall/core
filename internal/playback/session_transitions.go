@@ -67,9 +67,6 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 		session.picture = change.picture
 		session.state = sessionRunning
 		s.sessions[session.key] = session
-		if session.secure != nil && session.secure.Revoked != nil {
-			session.revokeDone = make(chan struct{})
-		}
 		return transitionResult{accepted: true}
 	case detachSession:
 		if session.state >= sessionRevoking {

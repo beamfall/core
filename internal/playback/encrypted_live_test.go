@@ -263,6 +263,70 @@ func TestEncryptedLiveSessionEndsWhenRevoked(t *testing.T) {
 	}
 }
 
+func TestEncryptedLiveSetupRefusesRevocationDuringPlaylistWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		artifact string
+		poll     time.Duration
+	}{
+		{name: "playlist", artifact: masterPlaylistName, poll: 5 * time.Millisecond},
+		{name: "segment before first poll", artifact: "720p/seg00000.m4s", poll: time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transcoder := &fakeEncryptedTranscoder{}
+			s := newTestSessions(t, transcoder, t.TempDir(), nil)
+			s.revocationPoll = tc.poll
+			var sealed atomic.Bool
+			observed := make(chan struct{}, 1)
+			source := testEncryptedSource(nil)
+			source.Revoked = func() bool {
+				if !sealed.Load() {
+					return false
+				}
+				select {
+				case observed <- struct{}{}:
+				default:
+				}
+				return true
+			}
+			entered, release := scratchLatch(t)
+			defer release.open()
+			s.writeSetupPlaylist = func(session *hlsSession, rel string, data []byte) error {
+				if err := session.writePlaylist(rel, data); err != nil {
+					return err
+				}
+				if rel == masterPlaylistName {
+					close(entered)
+					<-release.ch
+				}
+				return nil
+			}
+			request := make(chan error, 1)
+			go func() {
+				key := SessionKey{SessionID: "sealed-during-setup", MediaID: "media"}
+				_, err := encryptedFilePath(s, key, source, 120, -1, false, tc.artifact)
+				request <- err
+			}()
+			waitScratchSignal(t, entered)
+			sealed.Store(true)
+			if tc.artifact == masterPlaylistName {
+				select {
+				case <-observed:
+				case <-time.After(time.Second):
+					t.Error("revocation was not checked while the playlist write was blocked")
+				}
+			}
+			release.open()
+			if err := waitScratchResult(t, request); !errors.Is(err, ErrSessionEvicted) {
+				t.Errorf("artifact request = %v, want ErrSessionEvicted (HTTP 410)", err)
+			}
+			if starts := transcoder.encryptedStarts(); starts != 0 {
+				t.Errorf("encoder starts = %d, want 0", starts)
+			}
+		})
+	}
+}
+
 // TestEncryptedLiveSessionRefusesUnsupportedShapes covers ADR-0236 D4.
 func TestEncryptedLiveSessionRefusesUnsupportedShapes(t *testing.T) {
 	t.Parallel()
