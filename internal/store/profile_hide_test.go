@@ -278,3 +278,25 @@ func TestRolledUpCardNeedsOneMemberPassingBoth(t *testing.T) {
 		t.Fatalf("after hide watched = %+v, want the card gone", got)
 	}
 }
+
+// TestMuteKeepsSectionSearchResults covers CORE-3660: keyword search on an
+// addressed all-items section follows explicit search, where a muted Media
+// stays searchable (mute suppresses rails only, §2.2).
+func TestMuteKeepsSectionSearchResults(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	const profile ProfileID = "profile-default"
+	muted := muteMediaInLibrary(t, st, "library-local", "zebra-muted")
+	if err := st.SetMute(ctx, profile, MuteKindMedia, string(muted), false, true); err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true}
+	search := SourceQuery{Kind: "all-items", ProfileID: profile, SectionAddressed: true, Query: "zebra", Limit: 200}
+	if got := mediaIDSet(mustSourceItems(t, st, filter, search)); !got[muted] {
+		t.Fatalf("section search = %v, want muted %s still found", got, muted)
+	}
+	shelf := SourceQuery{Kind: "all-items", ProfileID: profile, SectionAddressed: true, Limit: 200}
+	if got := mediaIDSet(mustSourceItems(t, st, filter, shelf)); got[muted] {
+		t.Fatalf("unsearched section = %v, want muted %s hidden", got, muted)
+	}
+}

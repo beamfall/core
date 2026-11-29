@@ -122,18 +122,20 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		if err != nil {
 			return nil, err
 		}
-		scope := archiveSearchScope{fields: fields, args: args, entity: query.EntityFilter, progressFilter: progressFilter, progress: progress}
-		take, skip := limit, offset
-		if sortKey != "" {
-			take, skip = SearchCandidateLimit, 0
-		}
+		scope := archiveSearchScope{fields: fields, args: args, entity: query.EntityFilter}
 		// Use the same visible catalog planes as other Section reads.
 		sectionFilter := filter
 		sectionFilter.AllLibraries = false
 		sectionFilter.AllowedIDs = slices.Collect(maps.Keys(libraries))
-		kept, err = s.archiveSearchMediaLocked(ctx, sectionFilter, text, scope, take, skip)
-		if err != nil || sortKey == "" {
-			return kept, err
+		// Take every candidate, then apply the Profile's mutes, hide-watched
+		// and progress predicates (with card members) before paging, so a
+		// page never holds rows the Section would hide.
+		raw, err := s.archiveSearchMediaLocked(ctx, sectionFilter, text, scope, SearchCandidateLimit, 0)
+		if err != nil {
+			return nil, err
+		}
+		if kept, err = filterBatch(raw); err != nil {
+			return nil, err
 		}
 	case stream:
 		streamSort := ""

@@ -162,11 +162,9 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 // archiveSearchScope carries the Section predicates. Its zero value preserves
 // the unrestricted keyword search within the caller's visible libraries.
 type archiveSearchScope struct {
-	fields         string
-	args           []any
-	entity         *EntityFilter
-	progressFilter string
-	progress       map[MediaID]browseProgress
+	fields string
+	args   []any
+	entity *EntityFilter
 }
 
 func (scope archiveSearchScope) catalogPredicate(visible []LibraryID) (string, []any) {
@@ -292,11 +290,6 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 			return nil, err
 		}
 		rows.Close()
-	}
-	if scope.progressFilter != "" {
-		ranked = slices.DeleteFunc(ranked, func(candidate rankedSourceItem) bool {
-			return layoutItemProgress(candidate.item, scope.progress) != scope.progressFilter
-		})
 	}
 	ranked = dedupeRankedSourceItems(ranked)
 	sortRankedSourceItems(ranked)
