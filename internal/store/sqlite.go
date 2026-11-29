@@ -126,6 +126,9 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 	if dataDir == "" {
 		return nil, errors.New("data-dir is required")
 	}
+	if err := validateEmbeddedMigrationOrdinals(); err != nil {
+		return nil, err
+	}
 	// SQLite opens a file: URI built from this path, and a relative path there
 	// parses as a URI authority ("invalid uri authority"), so resolve it against
 	// the working directory first (CORE-1599). Absolute paths are unchanged.

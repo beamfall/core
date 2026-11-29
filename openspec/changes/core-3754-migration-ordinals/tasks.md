@@ -1,7 +1,7 @@
 ## 1. Implementation
 
-- [ ] Reject duplicate ordinals before the store opens or the loader applies migrations.
-- [ ] Test the loader rejection and verify the embedded sets with a fast unit test.
+- [x] Reject duplicate ordinals before the store opens or the loader applies migrations.
+- [x] Test the loader rejection and verify the embedded sets with a fast unit test.
 
 ## 2. Landing
 

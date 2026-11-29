@@ -9,6 +9,36 @@ import (
 	"testing/fstest"
 )
 
+func TestEmbeddedMigrationOrdinalsAreUnique(t *testing.T) {
+	if err := validateEmbeddedMigrationOrdinals(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrateRejectsDuplicateOrdinals(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "catalog.db")
+	backupDir := filepath.Join(t.TempDir(), "backups")
+	db, err := openSQLite(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	migrations := fstest.MapFS{
+		"migrations/0001_first.sql":  {Data: []byte("CREATE TABLE migration_one (id INTEGER PRIMARY KEY);")},
+		"migrations/0001_second.sql": {Data: []byte("CREATE TABLE migration_two (id INTEGER PRIMARY KEY);")},
+	}
+	applied, err := migrateCounted(ctx, slog.Default(), db, dbPath, "catalog", migrations, "migrations", backupDir)
+	const want = `duplicate migration ordinal 0001 in migrations: "0001_first.sql" and "0001_second.sql"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("migrate error = %v, want %q", err, want)
+	}
+	if version := migrationUserVersion(t, db); applied != 0 || version != 0 {
+		t.Fatalf("applied %d migrations with user_version %d, want both zero", applied, version)
+	}
+}
+
 func TestMigrateUserVersionDoesNotRegressForOutOfOrderMigration(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "catalog.db")

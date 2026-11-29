@@ -12,9 +12,51 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
+	"strings"
 	"time"
 )
+
+func validateEmbeddedMigrationOrdinals() error {
+	sets := []struct {
+		migrations fs.FS
+		dir        string
+	}{
+		{catalogMigrations, "migrate/catalog"},
+		{eventsMigrations, "migrate/events"},
+		{encryptedLibraryMigrations, "migrate/encrypted_library"},
+	}
+	for _, set := range sets {
+		if _, err := loadMigrationFiles(set.migrations, set.dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadMigrationFiles(migrations fs.FS, dir string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(migrations, dir)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]fs.DirEntry, 0, len(entries))
+	seen := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		prefix, _, ok := strings.Cut(name, "_")
+		if ok && prefix != "" && strings.Trim(prefix, "0123456789") == "" {
+			ordinal := strings.TrimLeft(prefix, "0")
+			if previous, exists := seen[ordinal]; exists {
+				return nil, fmt.Errorf("duplicate migration ordinal %s in %s: %q and %q", prefix, dir, previous, name)
+			}
+			seen[ordinal] = name
+		}
+		files = append(files, entry)
+	}
+	return files, nil
+}
 
 func migrate(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, migrations fs.FS, dir string, backupDir string) error {
 	_, err := migrateCounted(ctx, logger, db, dbPath, name, migrations, dir, backupDir)
@@ -33,16 +75,9 @@ func migrateWithBackup(ctx context.Context, logger *slog.Logger, db *sql.DB, dbP
 }
 
 func migrateWithBackupCounted(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, migrations fs.FS, dir string, backupDir string, backup func(context.Context, *slog.Logger, *sql.DB, string, string, string) error) (int, error) {
-	entries, err := fs.ReadDir(migrations, dir)
+	files, err := loadMigrationFiles(migrations, dir)
 	if err != nil {
 		return 0, err
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	files := make([]fs.DirEntry, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			files = append(files, entry)
-		}
 	}
 	missing, err := missingRecordedMigration(ctx, db, files)
 	if err != nil {
