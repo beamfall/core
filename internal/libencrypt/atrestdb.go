@@ -53,16 +53,8 @@ func (m *Manager) objectKeyAndFormatLocked(libraryID string, obj ObjectContext) 
 	if _, err := obj.encode(); err != nil {
 		return nil, 0, err
 	}
-	dek, err := m.dekCopyLocked(libraryID)
-	if err != nil {
-		return nil, 0, err
-	}
-	format, err := m.atRestFormatLocked(libraryID)
-	if err != nil {
-		zero(dek)
-		return nil, 0, err
-	}
-	return dek, format, nil
+	key, err := m.copyActiveKeyLocked(libraryID)
+	return key.dek, key.format, err
 }
 
 // EncryptFile encrypts the file at plaintextPath into an at-rest stream written

@@ -733,7 +733,34 @@ func TestQueuedEncryptedOriginalRejectsReboundUnrevealedDevice(t *testing.T) {
 		!strings.Contains(err.Error(), "session profile does not match device player binding") {
 		t.Fatalf("HandleBuildJob err = %v, want player binding refusal", err)
 	}
+	device, err = fx.st.ClearDevicePlayerBinding(ctx, fx.scope.DeviceID)
+	if err != nil || device.PlayerProfileID != "" || device.PlayerBindingGeneration <= fx.scope.PlayerBindingGeneration {
+		t.Fatalf("cleared device = %+v, %v; want unbound with a newer generation", device, err)
+	}
+	if _, err := fx.svc.HandleBuildJob(ctx, job); !errors.Is(err, encderiv.ErrRevoked) {
+		t.Fatalf("HandleBuildJob after clearing binding = %v, want revoked", err)
+	}
 	fx.assertNothingLeft(t)
+
+	device, err = fx.st.SetDevicePlayerBinding(ctx, fx.scope.DeviceID, player.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := fx.st.RenewDeviceSession(ctx, device.ID, "session-new-binding", fx.svc.now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshScope := scopeFor(t, fx.auth, session.ID)
+	if freshScope.PlayerBindingGeneration != device.PlayerBindingGeneration {
+		t.Fatalf("fresh scope generation = %d, want %d", freshScope.PlayerBindingGeneration, device.PlayerBindingGeneration)
+	}
+	freshJob, err := BuildJobPayloadFor(freshScope, fx.request(QualityOriginal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.svc.HandleBuildJob(ctx, freshJob); err != nil {
+		t.Fatalf("HandleBuildJob with current nonzero binding generation: %v", err)
+	}
 }
 
 func originalRequestWithFinalAuthorizationHook(t *testing.T, fx *encryptedVideoFixture, change func()) BuildPackRequest {
@@ -928,6 +955,107 @@ func TestBuildEncryptedOriginalRejectsPendingSealAfterFinalCheck(t *testing.T) {
 	}
 	if !errors.Is(err, store.ErrOfflinePackAuthorizationChanged) || !errors.Is(err, encderiv.ErrRevoked) {
 		t.Fatalf("BuildPack err = %v, want authorization changed", err)
+	}
+	fx.assertNothingLeft(t)
+}
+
+type managerDecryptSource struct{ *libencrypt.Manager }
+
+func (s managerDecryptSource) OpenDecryptReader(ctx context.Context, libraryID, path, class, id string) (io.ReadSeekCloser, error) {
+	return s.OpenDecryptReaderContext(ctx, libraryID, path, libencrypt.ObjectContext{
+		LibraryID: libraryID, ObjectClass: libencrypt.ObjectClass(class), ImmutableObjectID: id,
+	})
+}
+
+type stalledPackWriter struct {
+	io.Writer
+	writes  int
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w *stalledPackWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes == 2 {
+		close(w.started)
+		<-w.release
+	}
+	return w.Writer.Write(p)
+}
+
+func TestBuildEncryptedOriginalSealFinishesWhileOutputWriteIsStalled(t *testing.T) {
+	fx := newEncryptedVideoFixture(t)
+	const library = "library-local"
+	manager := libencrypt.NewManagerWithParams(offlinePackTestSecrets{}, libencrypt.TestArgon2Params)
+	if _, err := manager.Provision(library, libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	file := fixtureMediaFiles(t, fx.st, fx.scope, "media-alpha")[0]
+	object := libencrypt.MediaObjectContext(library, file.ContentFingerprint)
+	if err := manager.EncryptObjectFrom(library, bytes.NewReader(fx.body), file.Path, object); err != nil {
+		t.Fatal(err)
+	}
+	fx.svc.SetEncryptedContent(managerDecryptSource{manager}, func(store.LibraryID) bool { return true }, func(store.LibraryID, string) (string, string, error) {
+		return string(object.ObjectClass), object.ImmutableObjectID, nil
+	})
+	fx.svc.SetSealed(func(id store.LibraryID) bool { return manager.SealedEncrypted(string(id)) })
+	fx.svc.SetSealPending(func(id store.LibraryID) bool { return manager.SealPending(string(id)) })
+	outputStarted, releaseOutput := make(chan struct{}), make(chan struct{})
+	fx.svc.encryptItem = func(dst io.Writer, cek, digest []byte, index uint32, size uint64, sum []byte, src io.Reader) error {
+		writer := &stalledPackWriter{Writer: dst, started: outputStarted, release: releaseOutput}
+		return EncryptPackItemTo(writer, cek, digest, index, size, sum, src)
+	}
+
+	buildDone := make(chan struct{})
+	var buildErr error
+	go func() {
+		defer close(buildDone)
+		_, buildErr = fx.build(QualityOriginal)
+	}()
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(releaseOutput) }) }
+	t.Cleanup(func() {
+		unblock()
+		select {
+		case <-buildDone:
+		case <-time.After(3 * time.Second):
+			t.Error("build worker did not retire")
+		}
+	})
+	select {
+	case <-outputStarted:
+	case <-buildDone:
+		t.Fatalf("build ended before writing ciphertext: %v", buildErr)
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture did not reach the ciphertext write")
+	}
+
+	sealDone := make(chan struct{})
+	go func() {
+		manager.Seal(library)
+		close(sealDone)
+	}()
+	t.Cleanup(func() {
+		unblock()
+		select {
+		case <-sealDone:
+		case <-time.After(3 * time.Second):
+			t.Error("Seal worker did not retire")
+		}
+	})
+	select {
+	case <-sealDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Seal waited for the stalled pack output")
+	}
+	unblock()
+	select {
+	case <-buildDone:
+		if !errors.Is(buildErr, encderiv.ErrRevoked) {
+			t.Fatalf("BuildPack err = %v, want revoked", buildErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("build did not unwind after the output write resumed")
 	}
 	fx.assertNothingLeft(t)
 }

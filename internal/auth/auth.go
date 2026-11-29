@@ -192,8 +192,8 @@ type Scope struct {
 	GrantedMediaIDs []store.MediaID
 	// DeviceSurface is the persisted client surface of the enrolled Device.
 	DeviceSurface store.DeviceSurface
-	// PlayerProfileID, PlayerDisplayName, and PlayerBindingGeneration carry the
-	// Device's durable player binding when bound to a Player Profile (ADR-0240 D2).
+	// These fields carry the Device's durable player binding. The generation
+	// stays with the Device after unbinding (ADR-0240 D2).
 	PlayerProfileID         store.ProfileID
 	PlayerDisplayName       string
 	PlayerBindingGeneration int
@@ -558,7 +558,10 @@ func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, prof
 	if device.Revoked {
 		return Scope{}, store.ErrDeviceRevoked
 	}
-	if device.PlayerProfileID != "" && profile.ID != device.PlayerProfileID {
+	// ADR-0240 ends the Device's sessions when its binding changes. A
+	// long-running scope can outlive those sessions, including on unbind.
+	if device.PlayerBindingGeneration != scope.PlayerBindingGeneration ||
+		(device.PlayerProfileID != "" && profile.ID != device.PlayerProfileID) {
 		return Scope{}, errDevicePlayerBinding
 	}
 	if err := s.enforceProfileAccessSchedule(ctx, profile, scope.SessionID); err != nil {
@@ -672,6 +675,15 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	if device.PlayerProfileID != "" && session.ProfileID != device.PlayerProfileID {
 		noteCredentialRefusal(ctx, RefusalSessionInvalid)
 		return Scope{}, errDevicePlayerBinding
+	}
+	if device.PlayerBindingGeneration != 0 {
+		// A binding change between the session and Device reads can pair an
+		// ended session with a newer generation. Binding changes delete the
+		// sessions in the same transaction as incrementing the generation.
+		if _, err := s.store.Session(ctx, session.ID); err != nil {
+			noteCredentialRefusal(ctx, RefusalSessionInvalid)
+			return Scope{}, err
+		}
 	}
 	profile, err := s.store.Profile(ctx, session.ProfileID)
 	if err != nil {

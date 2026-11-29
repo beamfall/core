@@ -91,6 +91,114 @@ func TestSealCanFinishWhileDecryptHeaderReadIsStalled(t *testing.T) {
 	}
 }
 
+type stalledBundleStore struct {
+	SecretStore
+	block   atomic.Bool
+	started sync.Once
+	waiting chan struct{}
+	release chan struct{}
+}
+
+func (s *stalledBundleStore) Secret(ref string) (string, error) {
+	if ref == bundleRef(testLib) && s.block.Load() {
+		s.started.Do(func() { close(s.waiting) })
+		<-s.release
+	}
+	return s.SecretStore.Secret(ref)
+}
+
+func TestActiveGenerationReadsAndSealsWhileBundleLookupIsStalled(t *testing.T) {
+	secrets := &stalledBundleStore{
+		SecretStore: newMemStore(), waiting: make(chan struct{}), release: make(chan struct{}),
+	}
+	m := NewManagerWithParams(secrets, TestArgon2Params)
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	const body = "active key generation fixture"
+	path := filepath.Join(t.TempDir(), "ciphertext")
+	if err := m.EncryptObjectFrom(testLib, bytes.NewBufferString(body), path, testObj); err != nil {
+		t.Fatal(err)
+	}
+	m.Seal(testLib)
+	m = NewManagerWithParams(secrets, TestArgon2Params)
+	if err := m.AutoUnseal(testLib); err != nil {
+		t.Fatal(err)
+	}
+	read := func() error {
+		reader, err := m.OpenDecryptReaderContext(t.Context(), testLib, path, testObj)
+		if err != nil {
+			return err
+		}
+		plain, err := io.ReadAll(reader)
+		if err := errors.Join(err, reader.Close()); err != nil {
+			return err
+		}
+		if string(plain) != body {
+			return errors.New("fixture decrypted unexpected plaintext")
+		}
+		return nil
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	secrets.block.Store(true)
+	lookupDone := make(chan error, 1)
+	go func() {
+		// Probe the underlying storage without taking the Manager's lease.
+		_, err := secrets.Secret(bundleRef(testLib))
+		lookupDone <- err
+	}()
+	defer func() {
+		close(secrets.release)
+		if err := <-lookupDone; err != nil {
+			t.Errorf("fixture bundle lookup: %v", err)
+		}
+	}()
+	select {
+	case <-secrets.waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fixture did not block a bundle lookup")
+	}
+	operationDone := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-finished:
+		case <-time.After(3 * time.Second):
+			t.Error("fixture reader and Seal worker did not retire")
+		}
+	})
+	go func() {
+		defer close(finished)
+		if !m.Provisioned(testLib) || m.SealedEncrypted(testLib) {
+			operationDone <- errors.New("fixture active generation was not recognized")
+			return
+		}
+		if err := read(); err != nil {
+			operationDone <- err
+			return
+		}
+		operationDone <- m.SealPrepared(testLib, func(cipher OperationCipher) error {
+			if cipher.format != atRestFormatV2 {
+				return errors.New("fixture Seal received the wrong generation format")
+			}
+			return nil
+		})
+	}()
+	select {
+	case err := <-operationDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !m.Sealed(testLib) {
+			t.Fatal("Seal returned without sealing the library")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader or Seal waited for the stalled key bundle lookup")
+	}
+}
+
 type stalledCiphertextHeader struct {
 	io.ReaderAt
 	io.Closer

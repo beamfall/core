@@ -200,7 +200,9 @@ type SealedPredicate func(libraryID store.LibraryID) bool
 // plaintext view. Every open carries the object's immutable identity as plain
 // strings (object class + persisted object id — TECHDUR-CORE-CRYPTO-1); the
 // composition root adapts them onto libencrypt's ObjectContext so this package
-// stays decoupled from the crypto layer.
+// stays decoupled from the crypto layer. Context cancellation releases the
+// Library lease after active decrypt operations stop, even if the build is
+// still writing pack output.
 type EncryptedContentSource interface {
 	OpenDecryptReader(ctx context.Context, libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
 }
@@ -316,6 +318,10 @@ type BuildJobPayload struct {
 	Quality           string                          `json:"quality,omitempty"`
 	PackID            store.OfflinePackID             `json:"packID,omitempty"`
 	ManifestParts     bool                            `json:"manifestParts,omitempty"`
+
+	// A legacy payload's zero value is valid only while the Device is still
+	// at its initial binding generation.
+	PlayerBindingGeneration int `json:"playerBindingGeneration,omitempty"`
 }
 
 // BuildJobPayloadFor snapshots the caller's pack authority into a job payload.
@@ -339,6 +345,8 @@ func BuildJobPayloadFor(scope auth.Scope, req BuildPackRequest) ([]byte, error) 
 		Quality:           req.Quality,
 		PackID:            req.PackID,
 		ManifestParts:     req.ManifestParts,
+
+		PlayerBindingGeneration: scope.PlayerBindingGeneration,
 	})
 }
 
@@ -364,6 +372,8 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 		LibraryIDs:    append([]store.LibraryID(nil), job.LibraryIDs...),
 		AllLibraries:  job.AllLibraries,
 		Certification: append([]store.CertificationConstraint(nil), job.Certification...),
+
+		PlayerBindingGeneration: job.PlayerBindingGeneration,
 	}, BuildPackRequest{
 		TargetKind:        job.TargetKind,
 		TargetRef:         job.TargetRef,
