@@ -27,6 +27,25 @@ The scan SHALL warn for each conflicting file and continue importing eligible fi
 - **WHEN** a scan submits a group with a Part whose fingerprint is owned by another Library's Media
 - **THEN** the store refuses the group without changing either Library and the scan warns for the conflicting Part and retries with the eligible Parts
 
+## ADDED Requirements
+
+### Requirement: Imports preserve occupied paths across Libraries
+
+An import SHALL refuse a destination path occupied by another Library's available file in the
+target catalog plane, including a file whose Media is trashed. A missing file reserves only its
+fingerprint. A path conflict uses the same whole-transaction refusal and per-file scan recovery as
+a fingerprint conflict.
+
+#### Scenario: An occupied destination path contains changed bytes
+
+- **WHEN** a scan imports a single file, Part, or Version whose destination path is occupied by another Library's available file
+- **THEN** the scan warns for that path and the other Library's file stays available
+
+#### Scenario: An occupied path is rescanned in its own Library
+
+- **WHEN** a file contains changed bytes and its path is rescanned in the Library that owns it
+- **THEN** the import can replace the old file at that path
+
 ## RENAMED Requirements
 
 - FROM: `### Requirement: A Version copied into another library detaches`
