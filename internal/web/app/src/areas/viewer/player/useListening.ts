@@ -152,8 +152,8 @@ export function useLongPauseSkip(
  * Applies a container's skip-first and skip-last seconds to the item `mediaID`
  * (CORE-3670) while `enabled`. Once the item is playing, a start at 0 or inside
  * the skipped range jumps to the offset; a resume past it is left alone. Once
- * the playhead reaches the skip-last cutoff the item is ended the way a natural
- * end does (the element's own `ended` event), so the queue advances as usual.
+ * the playhead reaches the skip-last cutoff the playhead moves to the end, so the element's own
+ * native `ended` event follows once and the queue advances as usual.
  * Offsets that would leave nothing to play are ignored.
  */
 export function useContainerSkips(
@@ -177,9 +177,11 @@ export function useContainerSkips(
       if (!skipLastReached(video.currentTime, video.duration, effective.last)) {
         ended = false;
       } else if (!ended && !video.paused) {
+        // One ending per playback instance: the playhead goes to the end, so
+        // the element fires its own `ended` and every listener (queue advance,
+        // completion report, resume clear) sees the one native event.
         ended = true;
-        video.pause();
-        video.dispatchEvent(new Event("ended"));
+        video.currentTime = video.duration;
       }
     };
     const begin = () => {
@@ -190,9 +192,15 @@ export function useContainerSkips(
       if (target !== null) video.currentTime = target;
       check();
     };
+    const reload = () => {
+      started = false;
+      ended = false;
+    };
+    video.addEventListener("loadstart", reload);
     video.addEventListener("playing", begin);
     video.addEventListener("timeupdate", check);
     return () => {
+      video.removeEventListener("loadstart", reload);
       video.removeEventListener("playing", begin);
       video.removeEventListener("timeupdate", check);
     };
