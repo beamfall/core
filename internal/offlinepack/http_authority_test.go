@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/store"
 )
 
 type authorityTestScoper struct {
@@ -19,6 +20,10 @@ type authorityTestScoper struct {
 }
 
 func (s authorityTestScoper) ScopeFromRequest(context.Context, *http.Request) (auth.Scope, error) {
+	return auth.Scope{}, s.err
+}
+
+func (s authorityTestScoper) Scope(context.Context, store.SessionID) (auth.Scope, error) {
 	return auth.Scope{}, s.err
 }
 

@@ -1545,7 +1545,7 @@ func readDevice(ctx context.Context, q queryRower, id DeviceID) (Device, error) 
 		"SELECT id, name, role, distribution_class, device_surface, secret_hash, revoked, COALESCE(player_profile_id, ''), player_display_name, player_binding_generation FROM device WHERE id = ?", id,
 	).Scan(&device.ID, &device.Name, &device.Role, &device.DistributionClass, &device.Surface, &device.SecretHash, &revoked, &playerProfileID, &device.PlayerDisplayName, &device.PlayerBindingGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Device{}, errors.New("device not found")
+		return Device{}, ErrDeviceNotFound
 	}
 	if err != nil {
 		return Device{}, err

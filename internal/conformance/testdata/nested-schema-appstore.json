@@ -12161,6 +12161,34 @@
     ]
   },
   {
+    "field": "issueofflinepackdownloadgrant",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "id",
+        "kind": "string"
+      },
+      {
+        "name": "mediaID",
+        "kind": "string"
+      },
+      {
+        "name": "partOrdinal",
+        "kind": "int"
+      }
+    ],
+    "children": [
+      {
+        "name": "expiresAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "grant",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "itemstate",
     "kind": "object",
     "arguments": [

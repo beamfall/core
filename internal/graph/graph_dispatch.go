@@ -793,6 +793,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"revokeapikey":                       newFieldHandler("revokeApiKey", "revokeApiKey", fieldMutation, roleSession|roleAdmin, 73),
 	"revokeapitoken":                     newFieldHandler("revokeApiToken", "revokeApiToken", fieldMutation, roleSession|roleAdmin, 79),
 	"revokedevice":                       newFieldHandler("revokeDevice", "revokeDevice", fieldMutation, roleSession|roleAdmin, 145),
+	"issueofflinepackdownloadgrant":      newFieldHandler("issueOfflinePackDownloadGrant", "issueOfflinePackDownloadGrant", fieldMutation, roleSession, 119),
 	"revokeofflinepack":                  newFieldHandler("revokeOfflinePack", "revokeOfflinePack", fieldMutation, roleSession, 119),
 	"rewrapencryptedlibrary":             newFieldHandler("rewrapEncryptedLibrary", "rewrapEncryptedLibrary", fieldMutation, roleSession|roleAdmin, 107),
 	"runeventscompaction":                newFieldHandler("runEventsCompaction", "runEventsCompaction", fieldMutation, roleSession|roleAdmin, 63),
@@ -4047,6 +4048,12 @@ func dispatchFieldBlock119(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
+	if fields["issueofflinepackdownloadgrant"] {
+		grant, err := h.issueOfflinePackDownloadGrant(ctx, scope, req)
+		if resp := resolveField(dispatch, "issueofflinepackdownloadgrant", grant, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	if fields["revokeofflinepack"] {
 		pack, err := h.revokeOfflinePack(ctx, scope, req)
 		if resp := resolveField(dispatch, "revokeofflinepack", pack, err); len(resp.Errors) > 0 {

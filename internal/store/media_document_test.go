@@ -195,7 +195,7 @@ func seedLegacyChapterOverride(t *testing.T, dataDir string, mediaID MediaID, bo
 		t.Fatal(err)
 	}
 	defer db.Close()
-	before := migrationsBefore(t, catalogMigrations, "migrate/catalog", "0148")
+	before := migrationsBefore(t, catalogMigrations, "migrate/catalog", "0153")
 	if err := migrate(ctx, slog.Default(), db, dbPath, "catalog", before, "migrate/catalog", filepath.Join(dataDir, "backups")); err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +290,7 @@ func TestPublishMediaDocumentLeavesRemovedLegacyChapterUnboundAcrossRefreshes(t 
 	ctx := t.Context()
 	dataDir := t.TempDir()
 	const mediaID MediaID = "media-old"
-	// The feed removed Opening before 0148, leaving its manual override behind.
+	// The feed removed Opening before 0153, leaving its manual override behind.
 	legacyID := seedLegacyChapterOverride(t, dataDir, mediaID, `{"chapters":[]}`, 2500)
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
 	doc := MediaDocument{MediaID: mediaID, Kind: MediaDocumentChapters, SourceURL: "https://example.test/refresh.json",

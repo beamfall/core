@@ -736,27 +736,34 @@ func manifestItemsMatch(manifest string, items []store.OfflinePackItem) bool {
 }
 
 // packMembersVisible reports whether every frozen Media member of the pack is
-// currently visible under filter, returning the pack's items when all members
+// currently visible under filter, returning the pack's items and libraries when all members
 // pass (CORE-3116).
-func (s *Service) packMembersVisible(ctx context.Context, pack store.OfflinePack, filter store.LibraryFilter) ([]store.OfflinePackItem, bool, error) {
+func (s *Service) packMembersVisible(ctx context.Context, pack store.OfflinePack, filter store.LibraryFilter) ([]store.OfflinePackItem, []store.LibraryID, error) {
 	items, err := s.store.OfflinePackItems(ctx, pack.ID)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 	if !manifestItemsMatch(pack.Manifest, items) {
-		return nil, false, nil
+		return nil, nil, nil
 	}
 	ids := packMediaIDs(items)
 	visible, err := s.store.VisibleMediaBatch(ctx, ids, filter)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
+	librarySet := make(map[store.LibraryID]struct{})
 	for _, id := range ids {
-		if _, ok := visible[id]; !ok {
-			return nil, false, nil
+		media, ok := visible[id]
+		if !ok {
+			return nil, nil, nil
 		}
+		librarySet[media.LibraryID] = struct{}{}
 	}
-	return items, true, nil
+	libraries := make([]store.LibraryID, 0, len(librarySet))
+	for id := range librarySet {
+		libraries = append(libraries, id)
+	}
+	return items, libraries, nil
 }
 
 // packRestricted reports whether any frozen member is in a restricted Library

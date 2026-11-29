@@ -159,14 +159,19 @@ package store
 // CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
 // into, read by Library on the direct byte route's open, off the entity-query
 // hot path.
-// CORE-2965 adds 0146_media_document, the chapters and transcript documents
-// feed items link, written by the subscription poller and read by the lyrics
-// read, off the entity-query hot path.
 // CORE-3667 adds 0146 subscription notification preferences, inbox batch size
 // and a receipt ledger scoped to the catalogue write path.
 // CORE-2654 adds 0147 to cover the per-device auth session lookup.
-// CORE-2965 adds 0147_media_document_publication to retry legacy document
-// rows whose derived data may be missing, off the entity-query hot path.
-// CORE-2965 adds 0148_marker_source_identity for feed chapter overrides,
+// CORE-3736 adds 0148 for single-use Offline Pack ciphertext download grants.
+// CORE-3736 adds 0149 to bind download grants to frozen Parts and member
+// Libraries and scope relock invalidation, off the entity-query hot path.
+// CORE-3736 adds 0150 to revoke outstanding grants on Library restriction,
 // off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 146
+// CORE-2965 adds 0151_media_document, the chapters and transcript documents
+// feed items link, written by the subscription poller and read by the lyrics
+// read, off the entity-query hot path.
+// CORE-2965 adds 0152_media_document_publication to retry legacy document
+// rows whose derived data may be missing, off the entity-query hot path.
+// CORE-2965 adds 0153_marker_source_identity for feed chapter overrides,
+// off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 149

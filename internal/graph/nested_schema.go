@@ -473,9 +473,16 @@ var resultTypes = map[string]any{
 	"retryofflinepack":          OfflinePackInfo{},
 	"syncofflinepackprogress":   OfflinePackInfo{},
 	"deletemypacktokens":        deleteMyPackTokensResult{},
+
+	"issueofflinepackdownloadgrant": OfflinePackDownloadGrant{},
 }
 
 var fieldArguments = map[string][]NestedArgument{
+	"issueofflinepackdownloadgrant": {
+		{Name: "id", Kind: "string"},
+		{Name: "mediaID", Kind: "string"},
+		{Name: "partOrdinal", Kind: "int"},
+	},
 	"homelayout":         {{Name: "timeZone", Kind: "string", Optional: true}},
 	"manifest":           {{Name: "timeZone", Kind: "string", Optional: true}},
 	"navigationmanifest": {{Name: "timeZone", Kind: "string", Optional: true}},
