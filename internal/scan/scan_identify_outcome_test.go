@@ -16,13 +16,18 @@ import (
 // outcomeIdentifier reports the same non-applied outcome for every item.
 type outcomeIdentifier struct {
 	outcome IdentifyOutcome
+	queue   *store.Store
 }
 
 func (o outcomeIdentifier) AutoIdentify(context.Context, store.MediaID, string, string, ParsedMedia) error {
 	return nil
 }
 
-func (o outcomeIdentifier) AutoIdentifyOutcome(context.Context, store.MediaID, string, string, ParsedMedia) (IdentifyOutcome, error) {
+func (o outcomeIdentifier) AutoIdentifyOutcome(ctx context.Context, mediaID store.MediaID, pluginID, _ string, _ ParsedMedia) (IdentifyOutcome, error) {
+	if o.queue != nil {
+		err := o.queue.QueueUnmatched(ctx, store.UnmatchedItem{MediaID: mediaID, PluginID: pluginID, ScraperID: o.outcome.ScraperID})
+		return o.outcome, err
+	}
 	return o.outcome, nil
 }
 
@@ -99,14 +104,18 @@ func TestScanLogsQueuedItemsAsInformation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identifier := outcomeIdentifier{outcome: IdentifyOutcome{Reason: IdentifyQueuedBelowThreshold, ScraperID: "test-scraper"}}
+	identifier := outcomeIdentifier{queue: st, outcome: IdentifyOutcome{Reason: IdentifyQueuedBelowThreshold, ScraperID: "test-scraper"}}
 	result, err := ScanWithWorkerGovernor(context.Background(), st, nil, nil, nil, nil, identifier, nil, nil, nil,
 		Request{LibraryID: library.ID, Root: root})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []IdentifyGroup{{Plugin: "filmtv", Scraper: "test-scraper", Reason: IdentifyQueuedBelowThreshold, Count: 2, Example: result.Unidentified[0].Example}}
-	if len(result.Unidentified) != 1 || result.Unidentified[0] != want[0] || !strings.HasPrefix(want[0].Example, root) {
+	want := IdentifyGroup{Plugin: "filmtv", Scraper: "test-scraper", Reason: IdentifyQueuedBelowThreshold, Count: 2}
+	if len(result.Unidentified) != 1 {
+		t.Fatalf("unidentified = %+v, want one group", result.Unidentified)
+	}
+	want.Example = result.Unidentified[0].Example
+	if result.Unidentified[0] != want || !strings.HasPrefix(want.Example, root) {
 		t.Fatalf("unidentified = %+v, want %+v", result.Unidentified, want)
 	}
 	infos := logs("scan: items not identified")

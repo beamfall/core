@@ -17,6 +17,60 @@ func queueSuppressionRecord(t *testing.T, st *Store, id string) {
 	}
 }
 
+func TestFileSuppressionChecksEveryFileOnTheOwningPlane(t *testing.T) {
+	ctx := t.Context()
+	st, anchor := seededEncryptedMedia(t, "suppression-1")
+	t.Cleanup(func() { _ = st.Close() })
+	first := encryptedImport(anchor.LibraryID, "sha256:suppression-1", "/enc/suppression-1.mkv")
+	second := encryptedImport(anchor.LibraryID, "sha256:suppression-2", "/enc/suppression-2.mkv")
+	media, _, err := st.ImportMediaFileParts(ctx, []ImportMediaFilePart{{File: first, SourceOrdinal: 1}, {File: second, SourceOrdinal: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := encryptedImport(anchor.LibraryID, "sha256:suppression-3", "/enc/suppression-3.mkv")
+	if _, err := st.ImportMediaFileVersion(ctx, MediaVersionImport{MediaID: media.ID, File: version, Label: "Alternate"}); err != nil {
+		t.Fatal(err)
+	}
+	files := []ImportMediaFile{first, second, version}
+	for _, file := range files {
+		if _, err := st.catalogW.ExecContext(ctx, `
+			INSERT INTO unmatched_suppression(scope, scope_key, created_at_ms) VALUES (?, ?, 1)
+		`, SuppressionScopeFile, file.ContentFingerprint); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.QueueUnmatched(ctx, UnmatchedItem{MediaID: media.ID, PluginID: "plugin", ScraperID: "scraper"}); err != nil {
+		t.Fatal(err)
+	}
+	assertQueued := func(want bool) {
+		t.Helper()
+		if got, err := st.IsUnmatched(ctx, media.ID); err != nil || got != want {
+			t.Fatalf("IsUnmatched = %v, %v, want %v", got, err, want)
+		}
+	}
+	assertQueued(true)
+	recordID, err := st.QueueUnmatchedRecord(ctx, UnmatchedRecord{Origin: UnmatchedOriginScan, LibraryID: media.LibraryID, MediaID: media.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, file := range files {
+		if err := st.SuppressUnmatched(ctx, UnmatchedSuppression{
+			Scope: SuppressionScopeFile, Key: file.ContentFingerprint, RecordID: recordID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		assertQueued(i < len(files)-1)
+	}
+	if err := st.SealEncryptedLibraryDB(ctx, media.LibraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	assertQueued(false)
+	if err := st.UnsealEncryptedLibraryDB(ctx, media.LibraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	assertQueued(false)
+}
+
 // METAPARITY-7 (ADR-0068 §A): the three suppression scopes must be
 // independently resettable, and each must carry the provenance the operator
 // surface renders beside its own reset control.

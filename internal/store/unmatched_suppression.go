@@ -25,6 +25,23 @@ const (
 	SuppressionScopeCandidate = "candidate"
 )
 
+// mediaEligibleForUnmatchedSQL applies to a Media row aliased as m on its own
+// catalog plane. A Media stays eligible if any available Part or Version file
+// is eligible, or if there are no available files. Owned suppressions must
+// belong to the same Library. Legacy rows have only their plane and fingerprint.
+const mediaEligibleForUnmatchedSQL = `NOT EXISTS (
+	SELECT 1 FROM media_file f
+	WHERE f.media_id = m.id AND f.missing_at_ms IS NULL
+	GROUP BY f.media_id
+	HAVING COUNT(*) = SUM(EXISTS (
+		SELECT 1 FROM unmatched_suppression s
+		WHERE s.scope = '` + SuppressionScopeFile + `' AND s.scope_key = f.content_fingerprint
+		AND (s.record_id IS NULL OR EXISTS (
+			SELECT 1 FROM unmatched_record r WHERE r.id = s.record_id AND r.library_id = m.library_id
+		))
+	))
+)`
+
 // UnmatchedSuppression is one scoped suppression with the provenance the
 // operator surface renders beside its own reset control.
 type UnmatchedSuppression struct {
@@ -134,8 +151,8 @@ func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key, recor
 	return affected > 0, err
 }
 
-// UnmatchedSuppressed is the eligibility predicate the re-import and re-scan
-// paths consult before re-surfacing an identity.
+// UnmatchedSuppressed reports whether any currently open plane holds the key.
+// File-backed Media eligibility uses mediaEligibleForUnmatchedSQL on its own plane.
 func (s *Store) UnmatchedSuppressed(ctx context.Context, scope, key string) (bool, error) {
 	if !validSuppressionScope(scope) {
 		return false, ValidationError("scope must be source-record, file, or candidate")
@@ -200,7 +217,7 @@ func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string, filt
 
 func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordID string, visible map[LibraryID]bool, allLibraries bool) ([]UnmatchedSuppression, error) {
 	// Require an owning record on the same visible plane. A legacy recordless
-	// row still participates in matching through UnmatchedSuppressed.
+	// row still participates in file matching on its plane.
 	// #nosec G202 -- unmatchedPlaneFilterSQL returns one of two closed literals.
 	query := `
 		SELECT s.scope, s.scope_key, s.record_id, s.source_handle, s.actor_profile_id, s.created_at_ms, r.library_id

@@ -54,10 +54,22 @@ func credentialLabel(identifier Identifier, ref string) string {
 // continues unidentified. Any other error is logged per file as before.
 func (s *scanWalkState) autoIdentify(path string, mediaID store.MediaID, fingerprint string, parsed ParsedMedia, failure string) {
 	var err error
+	var outcome IdentifyOutcome
 	if outcomes, ok := s.identifier.(OutcomeIdentifier); ok {
-		var outcome IdentifyOutcome
 		outcome, err = outcomes.AutoIdentifyOutcome(s.ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
-		if err == nil && outcome.Reason != "" {
+	} else {
+		err = s.identifier.AutoIdentify(s.ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
+	}
+	if err == nil {
+		queued := s.noteUnmatched(path, mediaID)
+		// The store can decline an attempted queue write for suppressed files.
+		switch outcome.Reason {
+		case IdentifyQueuedManual, IdentifyQueuedBelowThreshold, IdentifyQueuedNoCandidates:
+			if !queued {
+				return
+			}
+		}
+		if outcome.Reason != "" {
 			identifyTallyFrom(s.ctx).note(IdentifyGroup{
 				Plugin:  s.libraryPluginID,
 				Scraper: outcome.ScraperID,
@@ -66,11 +78,6 @@ func (s *scanWalkState) autoIdentify(path string, mediaID store.MediaID, fingerp
 				Example: path,
 			})
 		}
-	} else {
-		err = s.identifier.AutoIdentify(s.ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
-	}
-	if err == nil {
-		s.noteUnmatched(path, mediaID)
 		return
 	}
 	var missing MissingCredentialError
@@ -81,18 +88,18 @@ func (s *scanWalkState) autoIdentify(path string, mediaID store.MediaID, fingerp
 	slog.Warn(failure, "path", path, "media", string(mediaID), "error", err.Error())
 }
 
-// noteUnmatched counts the item for the scan summary when identification
-// left it in the Unmatched queue (CORE-2040). A failed lookup only loses the
-// count; the queue itself is unaffected.
-func (s *scanWalkState) noteUnmatched(path string, mediaID store.MediaID) {
+// noteUnmatched reports whether identification left the item in the
+// Unmatched queue and counts it in the scan summary (CORE-2040).
+func (s *scanWalkState) noteUnmatched(path string, mediaID store.MediaID) bool {
 	queued, err := s.st.IsUnmatched(s.ctx, mediaID)
 	if err != nil {
 		slog.Warn("scan: unmatched lookup failed", "media", string(mediaID), "error", err.Error())
-		return
+		return false
 	}
 	if queued {
 		s.noteFile(path, func(t *fileTally) { t.unmatched = true })
 	}
+	return queued
 }
 
 // noteUnmatchedRecord records a folder-level Unmatched record once per scan,

@@ -74,6 +74,97 @@ func TestScanJobRecordsSummary(t *testing.T) {
 	}
 }
 
+func TestScanKeepsFileSuppressionsAcrossRescan(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		legacy     bool
+		otherOwner bool
+	}{
+		{name: "legacy", legacy: true},
+		{name: "record-scoped"},
+		{name: "other Library", otherOwner: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			logs := captureIdentifyLogs(t)
+			root := t.TempDir()
+			path := writeScanFile(t, root, "clip.mp4", []byte("clip for review"))
+			fingerprint, err := store.SampleMediaFileContentChecked(ctx, path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dataDir := storetest.MigratedDataDir(t)
+			st := storetest.OpenAt(t, dataDir)
+			library, err := st.CreateLibrary(ctx, "Scan", false, "filmtv", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}}
+			outcome := IdentifyOutcome{Reason: IdentifyQueuedNoCandidates, ScraperID: "test-scraper"}
+			handler := Handler(st, nil, nil, nil, nil, outcomeIdentifier{queue: st, outcome: outcome})
+			if summary := runSummaryScanToCompletion(t, st, handler, "before-suppression", library.ID, root, 1); summary.Unmatched != 1 {
+				t.Fatalf("initial scan = %+v, want one unmatched item", summary)
+			}
+			items, err := st.UnmatchedItems(ctx, filter)
+			if err != nil || len(items) != 1 {
+				t.Fatalf("initial queue = %+v, %v", items, err)
+			}
+			mediaID := items[0].MediaID
+			switch {
+			case tc.legacy:
+				storetest.SeedLegacyFileSuppression(t, dataDir, fingerprint, path, "profile-default")
+			default:
+				owner := library.ID
+				if tc.otherOwner {
+					other, err := st.CreateLibrary(ctx, "Other", false, "filmtv", "profile-default")
+					if err != nil {
+						t.Fatal(err)
+					}
+					owner = other.ID
+				}
+				record, err := st.QueueUnmatchedRecord(ctx, store.UnmatchedRecord{Origin: store.UnmatchedOriginImport, LibraryID: owner})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SuppressUnmatched(ctx, store.UnmatchedSuppression{Scope: store.SuppressionScopeFile, Key: fingerprint, RecordID: record}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			st = storetest.OpenAt(t, dataDir)
+			want := 0
+			if tc.otherOwner {
+				want = 1
+			}
+			if items, err := st.UnmatchedItems(ctx, filter); err != nil || len(items) != want {
+				t.Errorf("reopened queue = %+v, %v, want %d items", items, err, want)
+			}
+			if cleared, err := st.ClearUnmatched(ctx, mediaID); err != nil || !cleared {
+				t.Fatalf("clear original row = %v, %v", cleared, err)
+			}
+			handler = Handler(st, nil, nil, nil, nil, outcomeIdentifier{queue: st, outcome: outcome})
+			if summary := runSummaryScanToCompletion(t, st, handler, "after-suppression", library.ID, root, 1); summary.FilesChecked != 1 || summary.Unmatched != want {
+				t.Errorf("rescan = %+v, want one file checked and %d unmatched", summary, want)
+			}
+			if reports := logs("scan: items not identified"); len(reports) != 1+want {
+				t.Errorf("identification reports = %+v, want one initial and %d rescan reports", reports, want)
+			}
+			if items, err := st.UnmatchedItems(ctx, filter, 1, 0); err != nil || len(items) != want {
+				t.Errorf("rescanned queue = %+v, %v, want %d items", items, err, want)
+			}
+			page, err := st.LibraryHealthIssues(ctx, filter, "filmtv", "", "", store.IssueUnmatched, 1, 0)
+			if err != nil || len(page.Items) != want || page.Counts[store.IssueUnmatched] != want {
+				t.Errorf("rescanned Library Health = %+v, %v, want %d items", page, err, want)
+			}
+			if cleared, err := st.ClearUnmatched(ctx, mediaID); err != nil || cleared != tc.otherOwner {
+				t.Errorf("rescan wrote a queue row = %v, %v, want %v", cleared, err, tc.otherOwner)
+			}
+		})
+	}
+}
+
 // TestScanSummarySurvivesWorkerPoolYield: with several workers, files whose
 // imports committed before the batch yield are still counted as added, though
 // the resumed run takes them through the fast path (CORE-2040).

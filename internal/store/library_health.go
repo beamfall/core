@@ -102,7 +102,7 @@ func dimensionPredicate(p LibraryHealthProfile, dim HealthDimension) (string, []
 	switch dim {
 	case HealthUnmatched, HealthNoScraper:
 		identified, args := identifiedPredicate(p)
-		return `NOT (` + identified + `)`, args
+		return `NOT (` + identified + `) AND ` + mediaEligibleForUnmatchedSQL, args
 	case HealthBroken:
 		// Broken = the Media cannot play. Two generic, domain-agnostic causes
 		// fold into this one dimension:
@@ -127,7 +127,7 @@ func dimensionPredicate(p LibraryHealthProfile, dim HealthDimension) (string, []
 		// (below threshold or no candidates). Manual-review queueing and Media
 		// never scraped are not failures.
 		identified, args := identifiedPredicate(p)
-		return `NOT (` + identified + `) AND EXISTS (
+		return `NOT (` + identified + `) AND ` + mediaEligibleForUnmatchedSQL + ` AND EXISTS (
 			SELECT 1 FROM unmatched_queue q
 			WHERE q.media_id = m.id AND q.scraper_id <> ?
 		)`, append(args, UnmatchedManualScraperID)

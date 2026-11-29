@@ -31,8 +31,8 @@ type UnmatchedItem struct {
 // auto-applies and never reaches here. The row is keyed by Media id (the queue is
 // a current-state set, not a log), so a rescan that re-scores the same item
 // UPSERTs its fresh confidence rather than duplicating it. candidateID/Title may
-// be empty when the search found no candidate at all. Server-internal write —
-// visibility gating belongs to the read side.
+// be empty when the search found no candidate at all. Fully suppressed Media
+// stays out of the queue.
 func (s *Store) QueueUnmatched(ctx context.Context, item UnmatchedItem) error {
 	if item.MediaID == "" {
 		return errors.New("media ID is required")
@@ -59,7 +59,8 @@ func (s *Store) QueueUnmatched(ctx context.Context, item UnmatchedItem) error {
 		INSERT INTO unmatched_queue(
 			media_id, plugin_id, scraper_id, confidence, threshold,
 			candidate_id, candidate_title, queued_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		SELECT m.id, ?, ?, ?, ?, ?, ?, ? FROM media m
+		WHERE m.id = ? AND `+mediaEligibleForUnmatchedSQL+`
 		ON CONFLICT(media_id) DO UPDATE SET
 			plugin_id       = excluded.plugin_id,
 			scraper_id      = excluded.scraper_id,
@@ -68,8 +69,8 @@ func (s *Store) QueueUnmatched(ctx context.Context, item UnmatchedItem) error {
 			candidate_id    = excluded.candidate_id,
 			candidate_title = excluded.candidate_title,
 			queued_at_ms    = excluded.queued_at_ms
-	`, item.MediaID, item.PluginID, item.ScraperID, item.Confidence, item.Threshold,
-		item.CandidateID, item.CandidateTitle, timeToMillis(queuedAt.UTC()))
+	`, item.PluginID, item.ScraperID, item.Confidence, item.Threshold,
+		item.CandidateID, item.CandidateTitle, timeToMillis(queuedAt.UTC()), item.MediaID)
 	return err
 }
 
@@ -125,8 +126,9 @@ func (s *Store) IsUnmatched(ctx context.Context, mediaID MediaID) (bool, error) 
 		return false, err
 	}
 	var one int
-	err = plane.reader.QueryRowContext(ctx,
-		"SELECT 1 FROM unmatched_queue WHERE media_id = ?", mediaID).Scan(&one)
+	err = plane.reader.QueryRowContext(ctx, `
+		SELECT 1 FROM unmatched_queue q JOIN media m ON m.id = q.media_id
+		WHERE q.media_id = ? AND `+mediaEligibleForUnmatchedSQL, mediaID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -212,7 +214,7 @@ func unmatchedItemsFrom(ctx context.Context, reader *sql.DB, visibleLibraries []
 	args = append(args, libraryArgs...)
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
-	//nolint:gosec // G202: only generated placeholders and the fixed certification fragment are interpolated; values are bound args.
+	//nolint:gosec // G202: only generated placeholders and fixed SQL fragments are interpolated; values are bound args.
 	rows, err := reader.QueryContext(ctx, `
 		SELECT q.media_id, m.title, q.plugin_id, q.scraper_id, q.confidence, q.threshold,
 		       q.candidate_id, q.candidate_title, q.queued_at_ms
@@ -220,6 +222,7 @@ func unmatchedItemsFrom(ctx context.Context, reader *sql.DB, visibleLibraries []
 		JOIN media m ON m.id = q.media_id
 		WHERE m.trashed_at_ms IS NULL
 		  AND m.library_id IN (`+libraries+`)`+certClause+`
+		  AND `+mediaEligibleForUnmatchedSQL+`
 		ORDER BY q.queued_at_ms DESC, q.media_id
 		LIMIT ? OFFSET ?
 	`, args...)
