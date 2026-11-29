@@ -308,6 +308,78 @@ func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
 	}
 }
 
+func TestArtworkPublicationRecoversAuditAfterEventsCommitFailure(t *testing.T) {
+	ctx := t.Context()
+	dir := migratedDataDir(t)
+	opts := Options{SeedDevelopmentData: true}
+	st, err := Open(ctx, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	// The audit INSERT succeeds, then COMMIT fails the deferred constraint.
+	for _, stmt := range []string{
+		`CREATE TEMP TABLE pin_fault_parent (id INTEGER PRIMARY KEY)`,
+		`CREATE TEMP TABLE pin_fault_child (parent INTEGER REFERENCES pin_fault_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+		`CREATE TEMP TRIGGER pin_fault AFTER INSERT ON main.activity_entry WHEN NEW.action = 'artwork.pin'
+		 BEGIN INSERT INTO pin_fault_child VALUES (1); END`,
+	} {
+		if _, err := st.eventsW.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter := LibraryFilter{AllLibraries: true}
+	const id MediaID = "media-alpha"
+	const url = "https://images.example.test/picked.jpg"
+	withLock := func(_ context.Context, _ MediaID, _ string, run func() error) error { return run() }
+	var published []byte
+	publish := func(_ MediaID, _ string, data []byte) error {
+		published = data
+		return nil
+	}
+	err = st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
+		MediaID: id, Slot: "poster", SourceURL: url, Filter: &filter,
+		WithArtworkLock: func(run func() error) error { return withLock(ctx, id, "poster", run) },
+		StageArtwork:    func() ([]byte, error) { return []byte("staged image"), nil },
+		PublishArtwork:  publish,
+	})
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+		t.Fatalf("apply did not reach events commit: %v", err)
+	}
+	assertState := func(st *Store, wantAudit int) {
+		t.Helper()
+		candidate, err := st.ArtworkCandidate(ctx, ArtworkCandidateID(id, "poster", url), filter)
+		if err != nil || !candidate.Applied || !posterLocked(t, st) {
+			t.Fatalf("candidate and lock were not committed: %+v, %v", candidate, err)
+		}
+		var count int
+		if err := st.eventsR.QueryRowContext(ctx, `SELECT count(*) FROM activity_entry WHERE action = ?`, ActivityArtworkPin).Scan(&count); err != nil || count != wantAudit {
+			t.Fatalf("audit count = %d, %v, want %d", count, err, wantAudit)
+		}
+	}
+	assertState(st, 0)
+	if published != nil {
+		t.Fatal("unaudited file was published")
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	for range 2 {
+		if err := reopened.RecoverArtworkPublications(ctx, withLock, publish); err != nil {
+			t.Fatal(err)
+		}
+		assertState(reopened, 1)
+		if string(published) != "staged image" {
+			t.Fatalf("recovered artwork = %q", published)
+		}
+	}
+}
+
 // TestApplyArtworkCandidateRelocksAfterRevert covers a re-upload of the same
 // image after "revert to provider" cleared the lock: the apply is a no-op on
 // files but the slot is a manual pick again.

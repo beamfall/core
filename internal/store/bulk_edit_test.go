@@ -26,6 +26,32 @@ func fieldByName(t *testing.T, st *Store, id MediaID) map[string]MediaField {
 	return byName
 }
 
+func TestBulkUndoPreservesBatchWhenCertificationHidesMedia(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const id MediaID = "media-alpha"
+	open := LibraryFilter{AllLibraries: true}
+	rateMedia(t, st, id, "high")
+	edit := []MediaField{{Name: "summary", Type: EntityFieldText, Text: "updated"}}
+	batch, err := st.BulkEditApply(ctx, []MediaID{id}, edit, open, time.Now())
+	if err != nil || batch.Affected != 1 {
+		t.Fatalf("prepare edit: %+v, %v", batch, err)
+	}
+	ceiling := LibraryFilter{AllLibraries: true, Certification: []CertificationConstraint{{PluginID: "photos", Allowed: []string{"low"}}}}
+	if _, err := st.Media(ctx, id, ceiling); err == nil {
+		t.Fatal("certification fixture did not hide the Media")
+	}
+	if _, err := st.UndoBatch(ctx, batch.ID, ceiling, time.Now()); err != ValidationError("batch not found") {
+		t.Errorf("hidden Media undo = %v, want batch not found", err)
+	}
+	if got := fieldByName(t, st, id)["summary"].Text; got != "updated" {
+		t.Errorf("hidden Media was modified: summary = %q", got)
+	}
+	if restored, err := st.UndoBatch(ctx, batch.ID, open, time.Now()); err != nil || restored.Affected != 1 {
+		t.Fatalf("authorized retry: %+v, %v", restored, err)
+	}
+}
+
 func TestBulkEditPreviewIsPureAndScoped(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

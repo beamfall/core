@@ -688,10 +688,8 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 		} else if err != nil {
 			return BulkOpBatch{}, err
 		}
-		// The caller must also pass the certification ceiling for the folded
-		// item and the survivor: Trash names neither when one is hidden, and
-		// an undo would rewrite the survivor's Versions and metadata.
-		if ok, err := certifiedMediaTx(ctx, tx, filter, item.MediaID, state.Survivor); err != nil {
+		// Replay also rewrites the survivor's Versions and metadata.
+		if ok, err := certifiedMediaTx(ctx, tx, filter, state.Survivor); err != nil {
 			return BulkOpBatch{}, err
 		} else if !ok {
 			return BulkOpBatch{}, ValidationError("batch not found")

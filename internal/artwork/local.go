@@ -137,11 +137,72 @@ func (s *Service) WithManualArtworkLock(ctx context.Context, id store.MediaID, s
 	return apply()
 }
 
-// PublishAuthorizedManualArtwork publishes staged bytes with the artwork lock
-// held. The store caller has checked that the Media is in a public catalog and
-// holds its writer through publication.
-func (s *Service) PublishAuthorizedManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error {
-	return s.publishMediaArtwork(ctx, id, slot, data, true)
+// StageManualArtwork normalizes a pick before either the artwork or catalog
+// writer is acquired. The scaler only sees files inside a private directory.
+func (s *Service) StageManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, errors.New("artwork data is empty")
+	}
+	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+		return nil, store.ValidationError("media not found")
+	}
+	if s.scaler == nil {
+		return data, nil
+	}
+	root := s.manualArtworkStagingPath()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(root, "image-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	src := filepath.Join(dir, "source")
+	if err := os.WriteFile(src, data, 0o600); err != nil {
+		return nil, err
+	}
+	dst := filepath.Join(dir, "normalized"+slotExt(slot))
+	if err := s.scaleImageAtomic(ctx, src, posterWidth, dst, nil); err != nil {
+		return nil, fmt.Errorf("normalizing imported artwork for %s: %w", id, err)
+	}
+	return os.ReadFile(dst) // #nosec G304 -- server-created path in the private staging directory.
+}
+
+func (s *Service) manualArtworkStagingPath() string {
+	return filepath.Join(filepath.Dir(s.dir), "cache", "manual-artwork-staging")
+}
+
+// RecoverManualArtwork finishes committed picks before artwork writers start.
+func (s *Service) RecoverManualArtwork(ctx context.Context) error {
+	if err := os.RemoveAll(s.manualArtworkStagingPath()); err != nil {
+		return err
+	}
+	return s.store.RecoverArtworkPublications(ctx, s.WithManualArtworkLock, s.PublishAuthorizedManualArtwork)
+}
+
+// PublishAuthorizedManualArtwork installs already normalized bytes. The caller
+// holds the artwork lock and the shared catalog policy writer.
+func (s *Service) PublishAuthorizedManualArtwork(id store.MediaID, slot string, data []byte) error {
+	dst := s.ArtworkPath(id, slot)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	if err := writeAtomicFile(dst, data, nil); err != nil {
+		return err
+	}
+	if err := s.invalidateImportedArtwork(dst, slot); err != nil {
+		return err
+	}
+	if err := removeProvenanceMarkers(dst); err != nil {
+		return err
+	}
+	for _, marker := range []string{manualMarkerPath(dst), importedMarkerPath(dst)} {
+		if err := writeAtomicFile(marker, nil, nil); err != nil {
+			return err
+		}
+	}
+	return errors.Join(syncDir(s.dir), syncDir(filepath.Dir(s.dir)))
 }
 
 // RevertManualArtwork gives a Media slot back from an operator pick. When the

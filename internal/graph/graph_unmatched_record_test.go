@@ -293,8 +293,8 @@ func TestCreateMediaFromUnmatchedBrowsesAndPlays(t *testing.T) {
 
 // TestPreparedUploadedArtworkAppliesAndAudits covers METAPARITY-6-ARTWORK-1's
 // server->graph seam: uploaded bytes for a hand-authored Media are imported
-// and pinned through the same store side effects pinArtworkCandidate uses for
-// a fetched candidate (ImportArtwork + MarkArtworkCandidateApplied), and the
+// and pinned through the same publication path pinArtworkCandidate uses for
+// a fetched candidate, and the
 // synthetic "upload:" candidate row never leaks its marker as a real fetch.
 func TestPreparedUploadedArtworkAppliesAndAudits(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
@@ -381,13 +381,16 @@ func (i *uploadedArtworkTestImporter) ArtworkPath(mediaID store.MediaID, slot st
 	return filepath.Join(i.dir, string(mediaID), slot+".jpg")
 }
 
-func (i *uploadedArtworkTestImporter) ImportArtwork(
-	ctx context.Context,
+func (i *uploadedArtworkTestImporter) StageManualArtwork(_ context.Context, _ store.MediaID, _ string, data []byte) ([]byte, error) {
+	return data, i.err
+}
+
+func (i *uploadedArtworkTestImporter) PublishAuthorizedManualArtwork(
 	mediaID store.MediaID,
 	slot string,
 	data []byte,
 ) error {
-	if err := i.fakeArtworkImporter.ImportArtwork(ctx, mediaID, slot, data); err != nil {
+	if err := i.fakeArtworkImporter.PublishAuthorizedManualArtwork(mediaID, slot, data); err != nil {
 		return err
 	}
 	path := i.ArtworkPath(mediaID, slot)
@@ -400,7 +403,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 	if err := os.Remove(path + ".generated"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	derivatives, err := uploadedArtworkDerivativePaths(path)
+	derivatives, err := filepath.Glob(filepath.Join(filepath.Dir(path), slot+".w*.jpg"))
 	if err != nil {
 		return err
 	}
@@ -409,7 +412,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 			return err
 		}
 	}
-	return i.err
+	return nil
 }
 
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
@@ -479,8 +482,8 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 	if err != nil || replayedID != mediaID {
 		t.Fatalf("lost-response retry media=%q err=%v, want %q", replayedID, err, mediaID)
 	}
-	if len(importer.imports) != 2 {
-		t.Fatalf("artwork imports = %d, want failed attempt plus successful retry only", len(importer.imports))
+	if len(importer.imports) != 1 {
+		t.Fatalf("artwork publications = %d, want only the successful retry", len(importer.imports))
 	}
 	candidates, err := st.ArtworkCandidates(
 		ctx, store.MediaID(mediaID), artwork.SlotPoster, store.LibraryFilter{AllLibraries: true},
@@ -499,7 +502,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 	}
 }
 
-func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
+func TestPreparedUploadedArtworkStagingFailureLeavesNoPartialState(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/failed-artwork.mkv")
@@ -511,7 +514,7 @@ func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("createMediaFromUnmatched: %v", err)
 	}
-	injected := errors.New("injected mid-apply failure")
+	injected := errors.New("injected staging failure")
 	importer := &uploadedArtworkTestImporter{
 		fakeArtworkImporter: &fakeArtworkImporter{},
 		dir:                 t.TempDir(),
@@ -575,7 +578,7 @@ func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
 	}
 }
 
-func TestPreparedUploadedArtworkFailureRestoresLatestSerializedState(t *testing.T) {
+func TestPreparedUploadedArtworkStagingFailurePreservesLatestPick(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
 	recordID := queueTestRecord(t, st, "/media/serialized-artwork.mkv")
@@ -709,10 +712,6 @@ func (i *stagedRevocationImporter) WithManualArtworkLock(_ context.Context, _ st
 		return err
 	}
 	return run()
-}
-
-func (i *stagedRevocationImporter) PublishAuthorizedManualArtwork(ctx context.Context, media store.MediaID, slot string, data []byte) error {
-	return i.ImportArtwork(ctx, media, slot, data)
 }
 
 func (i *stagedRevocationImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error {

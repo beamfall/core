@@ -298,23 +298,13 @@ type ArtworkCandidateFetcher interface {
 	FetchResource(ctx context.Context, rawURL string) ([]byte, error)
 }
 
+// ArtworkCandidateImporter stages outside the writers and publishes normalized
+// bytes under the shared-catalog policy and artwork directory locks.
 type ArtworkCandidateImporter interface {
-	ImportArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error
-}
-
-// manualArtworkImporter is the optional importer capability for an operator
-// pick: a manual pick outranks every lock, sidecar locks included (ADR-0072).
-type manualArtworkImporter interface {
-	ImportManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error
-}
-
-// importPickedArtwork stores artwork an admin chose (a pinned candidate or an
-// upload) as a manual pick when the importer supports it.
-func importPickedArtwork(ctx context.Context, importer ArtworkCandidateImporter, id store.MediaID, slot string, data []byte) error {
-	if manual, ok := importer.(manualArtworkImporter); ok {
-		return manual.ImportManualArtwork(ctx, id, slot, data)
-	}
-	return importer.ImportArtwork(ctx, id, slot, data)
+	WithManualArtworkLock(context.Context, store.MediaID, string, func() error) error
+	StageManualArtwork(context.Context, store.MediaID, string, []byte) ([]byte, error)
+	PublishAuthorizedManualArtwork(store.MediaID, string, []byte) error
+	KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error
 }
 
 // ScanObserver receives the Library/root pair after a scan enqueue succeeds.

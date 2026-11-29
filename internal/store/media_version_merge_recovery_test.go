@@ -367,7 +367,7 @@ func mergeVerifiedVersionPair(t *testing.T, st *Store, pair VersionCopyPair) (Ve
 }
 
 func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
-	for _, fail := range []string{"catalog commit", "queue move"} {
+	for _, fail := range []string{"catalog commit", "queue move", "queue move then Media erasure"} {
 		t.Run(fail, func(t *testing.T) {
 			ctx := t.Context()
 			dir := migratedDataDir(t)
@@ -380,13 +380,14 @@ func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
 			keep, drop, _, _ := splitTitle(t, st)
 			const profile = "profile-default"
 			insertRawQueueRow(t, st, profile, 0, drop)
+			insertRawQueueRow(t, st, "profile-managed", 0, drop)
 			now := time.Now()
 			filter := LibraryFilter{AllLibraries: true}
 			merge, err := st.MergeSplitVersions(ctx, "library-local", []MediaID{keep, drop}, now)
 			if err != nil || len(merge.Merged) != 1 {
 				t.Fatalf("prepare merge: %+v, %v", merge, err)
 			}
-			assertQueue := func(want MediaID) {
+			assertQueue := func(profile ProfileID, want MediaID) {
 				t.Helper()
 				var got MediaID
 				err := st.eventsR.QueryRowContext(ctx, `SELECT media_id FROM play_queue WHERE profile_id = ?`, profile).Scan(&got)
@@ -394,7 +395,7 @@ func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
 					t.Fatalf("queue item = %q, %v, want %q", got, err, want)
 				}
 			}
-			assertQueue(keep)
+			assertQueue(profile, keep)
 			if fail == "catalog commit" {
 				for _, stmt := range []string{
 					`CREATE TEMP TABLE undo_fault_parent (id INTEGER PRIMARY KEY)`,
@@ -420,9 +421,15 @@ func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
 			} else if err != nil || undone.Affected != 1 {
 				t.Fatalf("catalog undo with durable queue recovery: %+v, %v", undone, err)
 			}
-			assertQueue(keep)
+			assertQueue(profile, keep)
 			if count := tableRows(t, st.eventsR, "version_merge_undo"); count != 1 {
 				t.Fatalf("pending queue recovery records = %d, want 1", count)
+			}
+			if fail == "queue move then Media erasure" {
+				if err := st.DeleteMyEngagement(ctx, profile, MyDataDeleteMedia, drop, filter); err != nil {
+					t.Fatalf("erase restored Media engagement: %v", err)
+				}
+				assertQueue(profile, keep)
 			}
 			if err := st.Close(); err != nil {
 				t.Fatal(err)
@@ -436,7 +443,7 @@ func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
 				t.Errorf("pending queue recovery records after startup = %d, want 0", count)
 			}
 			if fail == "catalog commit" {
-				assertQueue(keep)
+				assertQueue(profile, keep)
 				if _, err := st.Media(ctx, drop, filter); err == nil {
 					t.Fatal("failed undo restored Media")
 				}
@@ -444,7 +451,12 @@ func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
 					t.Fatalf("retry after catalog rollback: %+v, %v", batch, err)
 				}
 			}
-			assertQueue(drop)
+			if fail == "queue move then Media erasure" {
+				assertQueue(profile, keep)
+			} else {
+				assertQueue(profile, drop)
+			}
+			assertQueue("profile-managed", drop)
 			if _, err := st.Media(ctx, drop, filter); err != nil {
 				t.Fatalf("queue references unavailable Media: %v", err)
 			}

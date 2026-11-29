@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -162,6 +163,54 @@ type versionMergeUndoQueue struct {
 	Survivor MediaID
 	LoserSeq int64
 	Moves    []queueMove
+}
+
+// Erase the pending moves in the same events transaction as the queue rows.
+// Before recovery the entry can still point to the survivor, so deleting by
+// the queue's current Media ID alone cannot erase the move to the loser.
+func deleteVersionUndoQueueMoves(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID) error {
+	rows, err := tx.QueryContext(ctx, `SELECT batch_id, payload FROM version_merge_undo`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	updates := make(map[string][]versionMergeUndoQueue)
+	for rows.Next() {
+		var batchID, payload string
+		if err := rows.Scan(&batchID, &payload); err != nil {
+			return err
+		}
+		var plan []versionMergeUndoQueue
+		if err := json.Unmarshal([]byte(payload), &plan); err != nil {
+			return err
+		}
+		for i := range plan {
+			entry := &plan[i]
+			if mediaID != "" && mediaID != entry.Loser && mediaID != entry.Survivor {
+				continue
+			}
+			before := len(entry.Moves)
+			entry.Moves = slices.DeleteFunc(entry.Moves, func(move queueMove) bool { return move.Profile == profileID })
+			if len(entry.Moves) != before {
+				updates[batchID] = plan
+			}
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for batchID, plan := range updates {
+		plan = slices.DeleteFunc(plan, func(entry versionMergeUndoQueue) bool { return len(entry.Moves) == 0 })
+		payload, err := json.Marshal(plan)
+		if err != nil {
+			return err
+		}
+		// Keep the batch marker so recovery still clears its playback staging.
+		if _, err := tx.ExecContext(ctx, `UPDATE version_merge_undo SET payload = ? WHERE batch_id = ?`, string(payload), batchID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) stageVersionMergeUndo(ctx context.Context, catalog *sql.Tx, batchID string, restored []versionMergeRestored) error {

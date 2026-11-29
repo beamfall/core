@@ -417,8 +417,14 @@ func claimUndoBatchTx(ctx context.Context, tx *sql.Tx, batchID string, now time.
 }
 
 func undoMediaVisibleTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryFilter) (bool, error) {
-	if _, err := visibleMediaTx(ctx, tx, id, filter); !errors.Is(err, errMediaNotVisible) {
-		return err == nil, err
+	if _, err := visibleMediaTx(ctx, tx, id, filter); err == nil {
+		ok, err := certifiedMediaTx(ctx, tx, filter, id)
+		if err == nil && !ok {
+			return false, ValidationError("batch not found")
+		}
+		return ok, err
+	} else if !errors.Is(err, errMediaNotVisible) {
+		return false, err
 	}
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id = ?)`, id).Scan(&exists); err != nil {
@@ -540,15 +546,16 @@ func fieldNameSet(fields []MediaField) map[string]bool {
 // those cases before deciding whether replay can proceed.
 var errMediaNotVisible = errors.New("media not visible")
 
-// visibleMediaTx confirms a Media is visible to the filter, inside a write
-// transaction. Returns errMediaNotVisible for an out-of-scope or missing item.
+// visibleMediaTx checks Library access for shared-catalog undo. Trashed Media
+// participate in replay, including merge losers. Trashed or encrypted Libraries
+// are outside the shared undo path.
 func visibleMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryFilter) (LibraryID, error) {
 	var libraryID LibraryID
 	var restricted int
 	err := tx.QueryRowContext(ctx, `
 		SELECT m.library_id, l.is_restricted
 		FROM media m JOIN library l ON l.id = m.library_id
-		WHERE m.id = ? AND l.trashed_at_ms IS NULL
+		WHERE m.id = ? AND l.trashed_at_ms IS NULL AND l.encrypted = 0
 	`, id).Scan(&libraryID, &restricted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errMediaNotVisible

@@ -165,6 +165,9 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 	if err := deleteMyQueueMedia(ctx, tx, profileID, mediaID); err != nil {
 		return err
 	}
+	if err := deleteVersionUndoQueueMoves(ctx, tx, profileID, mediaID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -300,6 +303,9 @@ func (s *Store) deleteProfileEventsLocked(ctx context.Context, profileID Profile
 		}
 	}
 	if err := deleteMyQueueAll(ctx, tx, profileID); err != nil {
+		return err
+	}
+	if err := deleteVersionUndoQueueMoves(ctx, tx, profileID, ""); err != nil {
 		return err
 	}
 	if err := deletePartyProfileTx(ctx, tx, profileID); err != nil {

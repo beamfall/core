@@ -1539,30 +1539,48 @@ func (s *Service) importArtwork(ctx context.Context, dst, owner, slot string, da
 			return fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
 		}
 	}
+	_ = s.invalidateImportedArtwork(dst, slot)
+	return nil
+}
+
+func (s *Service) invalidateImportedArtwork(dst, slot string) error {
+	var errs []error
 	for bucket := range bucketWidths {
-		_ = os.Remove(filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst)))
+		path := filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst))
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
 	if legacy := legacyOverlayPath(dst); legacy != "" {
-		s.removeLegacyOverlay(dst, legacy, slot)
+		errs = append(errs, s.removeLegacyOverlay(dst, legacy, slot))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // removeLegacyOverlay drops the JPEG an overlay slot was stored as before
 // overlay slots became PNG, with its buckets and markers, once the PNG at dst
 // is in place. A lock on the old file moves to the new one, so a manual pick
 // over locked local artwork stays locked.
-func (s *Service) removeLegacyOverlay(dst, legacy, slot string) {
-	if _, err := os.Lstat(lockMarkerPath(dst)); err != nil {
-		_ = os.Rename(lockMarkerPath(legacy), lockMarkerPath(dst))
+func (s *Service) removeLegacyOverlay(dst, legacy, slot string) error {
+	if _, err := os.Lstat(lockMarkerPath(dst)); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(lockMarkerPath(legacy), lockMarkerPath(dst)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
-	for _, path := range []string{legacy, generatedMarkerPath(legacy), embeddedMarkerPath(legacy), importedMarkerPath(legacy), manualMarkerPath(legacy), lockMarkerPath(legacy)} {
-		_ = os.Remove(path)
-	}
+	paths := []string{legacy, generatedMarkerPath(legacy), embeddedMarkerPath(legacy), importedMarkerPath(legacy), manualMarkerPath(legacy), lockMarkerPath(legacy)}
 	for bucket := range bucketWidths {
-		_ = os.Remove(filepath.Join(filepath.Dir(legacy), slot+"."+bucket+".jpg"))
+		paths = append(paths, filepath.Join(filepath.Dir(legacy), slot+"."+bucket+".jpg"))
+	}
+	var errs []error
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
 	s.versions.forget(legacy)
+	return errors.Join(errs...)
 }
 
 // sourceWidth reports the pixel width of a JPEG or PNG at path from its

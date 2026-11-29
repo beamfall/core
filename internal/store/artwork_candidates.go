@@ -125,23 +125,38 @@ type ArtworkCandidateApply struct {
 	WithArtworkLock func(func() error) error
 	// KeepOriginal may preserve the staged upload, including on a repeat.
 	KeepOriginal func()
-	// ApplyArtwork captures the current file state inside the store's
-	// serialized mutation boundary, publishes the replacement, and returns a
-	// callback that restores the captured state. The rollback must be usable
-	// even when publication returns an error after changing files.
+	// StageArtwork runs before the locks. PublishArtwork uses the durable
+	// staged bytes under the catalog and artwork writers.
+	StageArtwork   func() ([]byte, error)
+	PublishArtwork ArtworkPublisher
+	// ApplyArtwork is for internal callers with no recoverable slot files.
 	ApplyArtwork func() (rollback func() error, err error)
 }
 
 // ApplyArtworkCandidate authorizes, publishes and locks a manual pick. File
 // callbacks run under the catalog writer and must not call into the store.
 func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply) error {
-	if apply.WithArtworkLock != nil {
-		return apply.WithArtworkLock(func() error { return s.applyArtworkCandidate(ctx, apply) })
+	var staged []byte
+	if apply.Filter != nil && apply.PublishArtwork == nil {
+		return errors.New("incomplete artwork publication")
 	}
-	return s.applyArtworkCandidate(ctx, apply)
+	if apply.PublishArtwork != nil {
+		if apply.StageArtwork == nil || apply.Filter == nil || apply.WithArtworkLock == nil {
+			return errors.New("incomplete artwork publication")
+		}
+		var err error
+		staged, err = apply.StageArtwork()
+		if err != nil {
+			return err
+		}
+	}
+	if apply.WithArtworkLock != nil {
+		return apply.WithArtworkLock(func() error { return s.applyArtworkCandidate(ctx, apply, staged) })
+	}
+	return s.applyArtworkCandidate(ctx, apply, staged)
 }
 
-func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply) error {
+func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply, staged []byte) error {
 	mediaID := apply.MediaID
 	if mediaID == "" {
 		return ValidationError("media ID is required")
@@ -154,7 +169,7 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	if sourceURL == "" {
 		return ValidationError("artwork source URL is required")
 	}
-	if apply.ApplyArtwork == nil {
+	if apply.ApplyArtwork == nil && apply.PublishArtwork == nil {
 		return ValidationError("artwork apply is required")
 	}
 	candidateID := ArtworkCandidateID(mediaID, slot, sourceURL)
@@ -176,6 +191,11 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
 		return err
+	}
+	if apply.PublishArtwork != nil {
+		if err := s.finishArtworkPublicationLocked(ctx, artworkPublicationKey(mediaID, slot), apply.PublishArtwork); err != nil {
+			return err
+		}
 	}
 	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
 	if err != nil {
@@ -236,6 +256,11 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	}
 	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID); err != nil {
 		return err
+	}
+	if apply.PublishArtwork != nil {
+		return s.commitArtworkPublication(ctx, tx, artworkPublication{
+			MediaID: mediaID, Slot: slot, CandidateID: candidateID, Activity: activity, Data: staged,
+		}, apply.PublishArtwork)
 	}
 	rollbackArtwork, err := apply.ApplyArtwork()
 	if err != nil {

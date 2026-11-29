@@ -4489,19 +4489,28 @@ type fakeArtworkImporter struct {
 	}
 }
 
-// fakeManualArtworkImporter also offers the manual-pick import, which a pin
-// or an upload must prefer (ADR-0072).
+// fakeManualArtworkImporter counts manual publications (ADR-0072).
 type fakeManualArtworkImporter struct {
 	fakeArtworkImporter
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) ImportManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte) error {
+func (f *fakeManualArtworkImporter) PublishAuthorizedManualArtwork(mediaID store.MediaID, slot string, data []byte) error {
 	f.manual++
-	return f.ImportArtwork(ctx, mediaID, slot, data)
+	return f.fakeArtworkImporter.PublishAuthorizedManualArtwork(mediaID, slot, data)
 }
 
-func (f *fakeArtworkImporter) ImportArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) error {
+func (*fakeArtworkImporter) StageManualArtwork(_ context.Context, _ store.MediaID, _ string, data []byte) ([]byte, error) {
+	return data, nil
+}
+
+func (*fakeArtworkImporter) WithManualArtworkLock(_ context.Context, _ store.MediaID, _ string, run func() error) error {
+	return run()
+}
+
+func (*fakeArtworkImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error { return nil }
+
+func (f *fakeArtworkImporter) PublishAuthorizedManualArtwork(mediaID store.MediaID, slot string, data []byte) error {
 	f.imports = append(f.imports, struct {
 		mediaID store.MediaID
 		slot    string
@@ -4673,11 +4682,8 @@ func TestPinUploadedArtworkCandidateWithoutKeptBytesFailsClearly(t *testing.T) {
 	}
 }
 
-// TestUploadedArtworkKeepRollsBackAndRepairs is CORE-2937: an upload whose
-// candidate write rolls back restores the slot's artwork (its content-addressed
-// original stays until the Media's artwork is purged), and uploading the
-// applied candidate's bytes again restores an original that is missing.
-func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
+// Uploading an applied candidate again repairs its missing kept original.
+func TestUploadedArtworkRepairsMissingOriginal(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -4688,31 +4694,8 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	data := testPNG(t)
 	sourceURL := artwork.UploadedSourceURL(data)
 
-	apply, err := handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
-	if err != nil {
-		t.Fatalf("PrepareUploadedArtwork: %v", err)
-	}
-	apply.KeepOriginal()
-	rollback, err := apply.ApplyArtwork()
-	if err != nil {
-		t.Fatalf("ApplyArtwork: %v", err)
-	}
-	if _, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil {
-		t.Fatalf("applied upload kept no original: %v", err)
-	}
-	if err := rollback(); err != nil {
-		t.Fatalf("rollback: %v", err)
-	}
-	if _, err := os.Stat(svc.ArtworkPath("media-alpha", artwork.SlotPoster)); !os.IsNotExist(err) {
-		t.Fatalf("rolled-back upload left the poster in place: %v", err)
-	}
-
-	apply, err = handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
-	if err != nil {
-		t.Fatalf("PrepareUploadedArtwork: %v", err)
-	}
-	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
-		t.Fatalf("ApplyArtworkCandidate: %v", err)
+	if err := applyUploadedArtworkForTest(ctx, handler, st, scope, "media-alpha", artwork.SlotPoster, data); err != nil {
+		t.Fatalf("initial upload: %v", err)
 	}
 	kept := filepath.Join(dir, "artwork", "media-alpha", "uploads", strings.TrimPrefix(sourceURL, artwork.UploadedSourcePrefix)+".bin")
 	if err := os.Remove(kept); err != nil {
@@ -4723,6 +4706,147 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	}
 	if got, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("repeat upload of the applied candidate did not restore its original: %v", err)
+	}
+}
+
+func TestUploadedArtworkPublicationRecoversAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	dir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dir)
+	svc := artwork.NewService(st, nil, dir)
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(nil, svc)
+	scope := auth.Scope{ProfileID: "profile-default", Revealed: true, AllLibraries: true}
+	data := testPNG(t)
+	const id store.MediaID = "media-alpha"
+	dst := svc.ArtworkPath(id, artwork.SlotPoster)
+	// Let the image rename succeed, then interrupt publication at the marker.
+	obstruction := dst + ".manual"
+	if err := os.MkdirAll(obstruction, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obstruction, "child"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyUploadedArtworkForTest(ctx, handler, st, scope, id, artwork.SlotPoster, data); err == nil || !strings.Contains(err.Error(), obstruction) {
+		t.Fatalf("apply did not reach the interrupted marker publication: %v", err)
+	}
+	// #nosec G304 -- server-derived artwork path under this test's temporary root.
+	if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("interrupted publication did not reach the image rename: %v", err)
+	}
+	assertCommitted := func(st *store.Store) {
+		t.Helper()
+		candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, artwork.SlotPoster, artwork.UploadedSourceURL(data)), scope.LibraryFilter())
+		if err != nil || !candidate.Applied {
+			t.Fatalf("publication's candidate is not committed: %+v, %v", candidate, err)
+		}
+		entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: scope.LibraryFilter()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins := 0
+		for _, entry := range entries {
+			if entry.Action == store.ActivityArtworkPin && entry.TargetID == string(id) {
+				pins++
+			}
+		}
+		if pins != 1 {
+			t.Fatalf("artwork pin activity count = %d, want one", pins)
+		}
+	}
+	assertCommitted(st)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(obstruction); err != nil {
+		t.Fatal(err)
+	}
+	reopened := storetest.OpenAt(t, dir)
+	if err := artwork.NewService(reopened, nil, dir).RecoverManualArtwork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(obstruction); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("restart did not finish publishing the marker: %v", err)
+	}
+	assertCommitted(reopened)
+}
+
+type blockingManualArtworkScaler struct {
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (*blockingManualArtworkScaler) FrameGrab(context.Context, string, float64, int, string) error {
+	return errors.New("unexpected frame grab")
+}
+
+func (s *blockingManualArtworkScaler) ScaleImage(ctx context.Context, src string, _ int, dst string) error {
+	close(s.started)
+	select {
+	case <-s.resume:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	data, err := os.ReadFile(src) // #nosec G304 -- the test service created this source in its private staging directory.
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o600) // #nosec G703 -- the test service created this destination in the same directory.
+}
+
+func TestUploadArtworkRechecksRevealAfterNormalization(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	st := storetest.Open(t)
+	if err := st.SetSessionRevealed(ctx, "session-manager", true); err != nil {
+		t.Fatal(err)
+	}
+	scaler := &blockingManualArtworkScaler{started: make(chan struct{}), resume: make(chan struct{})}
+	svc := artwork.NewService(st, scaler, t.TempDir())
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(nil, svc)
+	scope := auth.Scope{ProfileID: "profile-default", SessionID: "session-manager", Revealed: true, AllLibraries: true}
+	const id store.MediaID = "media-archive"
+	data := testPNG(t)
+	apply, err := handler.PrepareUploadedArtwork(ctx, scope, id, artwork.SlotPoster, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- st.ApplyArtworkCandidate(ctx, apply) }()
+	select {
+	case <-scaler.started:
+	case err := <-result:
+		t.Fatalf("upload never reached normalization: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("upload never reached normalization")
+	}
+	relock := make(chan error, 1)
+	go func() { relock <- st.SetSessionRevealed(ctx, "session-manager", false) }()
+	select {
+	case err := <-relock:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		cancel()
+		<-result
+		<-relock
+		t.Fatal("normalization blocked Reveal revocation")
+	}
+	close(scaler.resume)
+	if err := <-result; err != store.ValidationError("media not found") {
+		t.Fatalf("upload after Reveal revocation = %v", err)
+	}
+	if _, err := os.Stat(svc.ArtworkPath(id, artwork.SlotPoster)); !os.IsNotExist(err) {
+		t.Fatalf("refused upload wrote live artwork: %v", err)
+	}
+	if _, err := svc.UploadedCandidate(id, artwork.UploadedSourceURL(data)); !errors.Is(err, artwork.ErrUploadedCandidateMissing) {
+		t.Fatalf("refused upload kept the original: %v", err)
+	}
+	if candidates, err := st.ArtworkCandidates(ctx, id, artwork.SlotPoster, scope.LibraryFilter()); err != nil || len(candidates) != 0 {
+		t.Fatalf("refused upload changed candidates: %+v, %v", candidates, err)
 	}
 }
 
