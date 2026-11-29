@@ -21,7 +21,7 @@ The player SHALL resolve each skip direction independently from the profile pref
 
 ### Requirement: Smart rewind after pause
 
-On resume from a pause of the current item, spoken-word playback SHALL rewind by zero for less than 10 seconds, five seconds from 10 seconds to under five minutes, 15 seconds from five minutes to under one hour, and 30 seconds from one hour onward. The resulting position SHALL be at or after the beginning of the item. The profile preference SHALL default to enabled and allow the listener to disable it.
+On resume from a pause of the current item, spoken-word playback SHALL rewind by two seconds for a pause of less than 10 seconds, five seconds from 10 seconds to under five minutes, 15 seconds from five minutes to under one hour, and 30 seconds from one hour onward. The resulting position SHALL be at or after the beginning of the item. The profile preference SHALL default to enabled and allow the listener to disable it.
 
 #### Scenario: Resume after a ten-minute pause
 

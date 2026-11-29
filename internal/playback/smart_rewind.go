@@ -13,6 +13,9 @@ func SmartRewindPosition(positionSeconds float64, pausedFor time.Duration) float
 		rewind = 15
 	case pausedFor >= 10*time.Second:
 		rewind = 5
+	case pausedFor > 0:
+		// A brief pause still backs up a word or two so the listener catches the sentence again.
+		rewind = 2
 	}
 	return max(0, positionSeconds-rewind)
 }
