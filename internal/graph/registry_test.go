@@ -189,6 +189,7 @@ var originalScopedFields = []string{
 	"libraryduplicategroups",
 	"libraryfolder", // CORE-2359: Library folder view read
 	"libraryhealth",
+	"libraryhealthissues", // CORE-3650: admin-only Library issue pages
 	"libraryhealthitems",
 	"libraryindexstatus",
 	"libraryentities", // CORE-2362: a Library's Entities by browse kind

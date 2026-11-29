@@ -173,6 +173,98 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 	}
 }
 
+func TestUnmatchedSuppressionVisibilityOverGraphQL(t *testing.T) {
+	handler, st := newIdentifyTestHandler(t)
+	ctx := t.Context()
+	library, err := st.CreateLibrary(ctx, "Other library", false, "demo", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sourceHandle = "/media/refused/item"
+	const actor = "profile-suppressor"
+	recordID := queueTestRecord(t, st, sourceHandle)
+	otherID, err := st.QueueUnmatchedRecord(ctx, store.UnmatchedRecord{
+		Origin: store.UnmatchedOriginScan, LibraryID: library.ID, SourceHandle: "/other/refused/item",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, suppression := range []store.UnmatchedSuppression{
+		{Scope: store.SuppressionScopeSourceRecord, Key: recordID, RecordID: recordID, SourceHandle: sourceHandle, ActorProfileID: actor},
+		{Scope: store.SuppressionScopeCandidate, Key: store.CandidateSuppressionKey(recordID, "cand-9"), RecordID: recordID, SourceHandle: sourceHandle, ActorProfileID: actor},
+		{Scope: store.SuppressionScopeSourceRecord, Key: otherID, RecordID: otherID},
+		{Scope: store.SuppressionScopeFile, Key: "fingerprint-global", SourceHandle: "/global/refused/item"},
+	} {
+		if err := st.SuppressUnmatched(ctx, suppression); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		grants  []store.LibraryID
+		admin   bool
+		visible bool
+	}{
+		{name: "manager without grant", grants: []store.LibraryID{library.ID}},
+		{name: "manager with grant", grants: []store.LibraryID{"library-local"}, visible: true},
+		{name: "admin with grant", grants: []store.LibraryID{"library-local"}, admin: true, visible: true},
+		{name: "admin without grant", grants: []store.LibraryID{library.ID}, admin: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := st.SetProfileLibraries(ctx, "profile-default", tc.grants); err != nil {
+				t.Fatal(err)
+			}
+			if tc.admin {
+				openManagerAdminSession(t, st)
+			}
+			query := func(id string) []UnmatchedSuppressionInfo {
+				t.Helper()
+				body, err := json.Marshal(map[string]any{
+					"query":     `query SuppressionVisibility($recordID: String) { unmatchedSuppressions(recordID: $recordID) { scope recordID sourceHandle actorProfileID } }`,
+					"variables": map[string]string{"recordID": id},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
+				authorizeManager(req)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				var resp struct {
+					Data   struct{ UnmatchedSuppressions []UnmatchedSuppressionInfo }
+					Errors []struct{ Message string }
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatal(err)
+				}
+				if rec.Code != http.StatusOK || len(resp.Errors) != 0 || resp.Data.UnmatchedSuppressions == nil {
+					t.Fatalf("query(%q) = HTTP %d: %s", id, rec.Code, rec.Body.String())
+				}
+				return resp.Data.UnmatchedSuppressions
+			}
+
+			targeted, listed := query(recordID), query("")
+			if !tc.visible {
+				if len(targeted) != 0 || len(listed) != 1 || listed[0].RecordID != otherID {
+					t.Fatalf("targeted = %#v, listed = %#v; want only the granted record in the list", targeted, listed)
+				}
+				return
+			}
+			for _, results := range [][]UnmatchedSuppressionInfo{targeted, listed} {
+				if len(results) != 2 {
+					t.Fatalf("suppressions = %#v, want both scopes for the granted record", results)
+				}
+				for _, info := range results {
+					if info.RecordID != recordID || info.SourceHandle != sourceHandle || info.ActorProfileID != actor {
+						t.Fatalf("suppression = %#v, want provenance for the granted record", info)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestSuppressUnmatchedRequiresAnExplicitScope keeps the ADR-0068 rule that
 // scope is never inferred from a generic "Ignore", and that each scope names the
 // identity it actually needs.

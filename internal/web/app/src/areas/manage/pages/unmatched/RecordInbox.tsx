@@ -53,10 +53,13 @@ export function RecordInbox({
 
   const load = useCallback(async () => {
     try {
-      const [pending, active] = await Promise.all([
-        fetchUnmatchedRecords(recordID),
-        fetchUnmatchedSuppressions(recordID),
-      ]);
+      const recordsRequest = fetchUnmatchedRecords(recordID);
+      const suppressionsRequest = recordID
+        ? recordsRequest.then((pending) =>
+            pending.length ? fetchUnmatchedSuppressions(recordID) : [],
+          )
+        : fetchUnmatchedSuppressions();
+      const [pending, active] = await Promise.all([recordsRequest, suppressionsRequest]);
       setRecords(pending);
       setSuppressions(active);
       setError("");

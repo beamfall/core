@@ -86,6 +86,23 @@ describe("RecordInbox", () => {
     expect(screen.queryByRole("button", { name: "Create Media" })).not.toBeInTheDocument();
   });
 
+  it("shows the empty refusal state without requesting suppressions for a missing record", async () => {
+    vi.mocked(fetchUnmatchedRecords).mockResolvedValue([]);
+    render(
+      <MemoryRouter initialEntries={["/manage/unmatched/urec-1"]}>
+        <I18nProvider>
+          <Routes>
+            <Route path="/manage/unmatched/:recordID" element={<UnmatchedRecordPage />} />
+          </Routes>
+        </I18nProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("No unmatched records.")).toBeVisible();
+    expect(fetchUnmatchedRecords).toHaveBeenCalledWith("urec-1");
+    expect(fetchUnmatchedSuppressions).not.toHaveBeenCalled();
+  });
+
   // METAPARITY-6 (ADR-0068): the hand-authored create path — required title,
   // optional year, and an explicit "no external ID" statement.
   it("creates a hand-authored Media with no external ID", async () => {

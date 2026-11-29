@@ -485,10 +485,10 @@ type UnmatchedSuppressionInfo struct {
 	CreatedAt      string `json:"createdAt,omitempty"`
 }
 
-// unmatchedSuppressions lists the active suppressions, optionally narrowed to
-// one record's panel. Manager-gated by the dispatch registry.
-func (h *Handler) unmatchedSuppressions(ctx context.Context, _ auth.Scope, req request) ([]UnmatchedSuppressionInfo, error) {
-	suppressions, err := h.store.UnmatchedSuppressions(ctx, trimmedVariable(req, "recordID"))
+// unmatchedSuppressions lists active suppressions within the caller's Library
+// scope. An invisible record returns the same empty list as an unknown record.
+func (h *Handler) unmatchedSuppressions(ctx context.Context, scope auth.Scope, req request) ([]UnmatchedSuppressionInfo, error) {
+	suppressions, err := h.store.UnmatchedSuppressions(ctx, trimmedVariable(req, "recordID"), scope.LibraryFilter())
 	if err != nil {
 		return nil, err
 	}

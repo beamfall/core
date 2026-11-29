@@ -106,7 +106,7 @@ func TestSuppressUnmatchedIsIdempotent(t *testing.T) {
 			t.Fatalf("SuppressUnmatched #%d: %v", i, err)
 		}
 	}
-	listed, err := st.UnmatchedSuppressions(ctx, "urec-1")
+	listed, err := st.UnmatchedSuppressions(ctx, "urec-1", LibraryFilter{AllLibraries: true})
 	if err != nil {
 		t.Fatalf("UnmatchedSuppressions: %v", err)
 	}

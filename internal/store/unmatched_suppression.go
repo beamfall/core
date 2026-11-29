@@ -170,20 +170,29 @@ func (s *Store) UnmatchedSuppressed(ctx context.Context, scope, key string) (boo
 	return false, nil
 }
 
-// UnmatchedSuppressions lists the active suppressions, newest first. With a
-// recordID it returns that record's own suppressions (its record scope plus any
-// candidate scopes); with "" it returns every active suppression — the operator
-// surface that shows what is currently being skipped and offers each reset.
-// It spans catalog.db and every unsealed Encrypted Library plane.
-func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string) ([]UnmatchedSuppression, error) {
+// UnmatchedSuppressions lists visible active suppressions, newest first.
+// A recordID narrows the list to that record, including after resolution. A
+// suppression with no Library is visible only to an all-Libraries scope.
+func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string, filter LibraryFilter) ([]UnmatchedSuppression, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
+	libraries, err := loadLibraries(ctx, s.catalogR)
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[LibraryID]bool, len(libraries))
+	for _, library := range libraries {
+		visible[library.ID] = libraryVisible(library, filter)
+	}
 	out := []UnmatchedSuppression{}
 	for _, plane := range s.expressionReadPlanesLocked() {
-		suppressions, err := planeUnmatchedSuppressions(ctx, plane, recordID)
+		if plane.encrypted && !visible[plane.libraryID] {
+			continue
+		}
+		suppressions, err := planeUnmatchedSuppressions(ctx, plane, recordID, visible, filter.AllLibraries)
 		if err != nil {
 			return nil, err
 		}
@@ -201,14 +210,20 @@ func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string) ([]U
 	return out, nil
 }
 
-func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordID string) ([]UnmatchedSuppression, error) {
+func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordID string, visible map[LibraryID]bool, allLibraries bool) ([]UnmatchedSuppression, error) {
+	// Join on the same plane. A dangling reference, including a legacy record
+	// on the shared plane for an Encrypted Library, is not a global suppression.
+	// #nosec G202 -- unmatchedPlaneFilterSQL returns one of two closed literals.
 	query := `
-		SELECT scope, scope_key, record_id, source_handle, actor_profile_id, created_at_ms
-		FROM unmatched_suppression
+		SELECT s.scope, s.scope_key, s.record_id, s.source_handle, s.actor_profile_id, s.created_at_ms, r.library_id
+		FROM unmatched_suppression AS s
+		LEFT JOIN (SELECT id, library_id FROM unmatched_record WHERE ` + unmatchedPlaneFilterSQL(plane) + `) AS r
+		ON r.id = s.record_id
+		WHERE (s.record_id IS NULL OR r.id IS NOT NULL)
 	`
 	args := []any{}
 	if recordID != "" {
-		query += " WHERE record_id = ?"
+		query += " AND s.record_id = ?"
 		args = append(args, recordID)
 	}
 	query += " ORDER BY created_at_ms DESC, scope, scope_key"
@@ -224,10 +239,18 @@ func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordI
 			record      sql.NullString
 			actor       sql.NullString
 			createdMS   int64
+			libraryID   sql.NullString
 		)
 		if err := rows.Scan(&suppression.Scope, &suppression.Key, &record,
-			&suppression.SourceHandle, &actor, &createdMS); err != nil {
+			&suppression.SourceHandle, &actor, &createdMS, &libraryID); err != nil {
 			return nil, err
+		}
+		if libraryID.Valid {
+			if !visible[LibraryID(libraryID.String)] {
+				continue
+			}
+		} else if !allLibraries {
+			continue
 		}
 		suppression.RecordID = record.String
 		suppression.ActorProfileID = ProfileID(actor.String)

@@ -84,8 +84,12 @@ func TestEncryptedUnmatchedRecordsStayOnPrivatePlane(t *testing.T) {
 	if suppressed, err := st.UnmatchedSuppressed(ctx, SuppressionScopeFile, "fingerprint-7c1f"); err != nil || !suppressed {
 		t.Fatalf("UnmatchedSuppressed(file) = %v, %v", suppressed, err)
 	}
-	if list, err := st.UnmatchedSuppressions(ctx, id); err != nil || len(list) != 2 {
+	if list, err := st.UnmatchedSuppressions(ctx, id, all); err != nil || len(list) != 2 {
 		t.Fatalf("UnmatchedSuppressions = %#v, %v", list, err)
+	}
+	withoutGrant := LibraryFilter{AllowedIDs: []LibraryID{"library-archive"}, Revealed: true}
+	if list, err := st.UnmatchedSuppressions(ctx, id, withoutGrant); err != nil || len(list) != 0 {
+		t.Fatalf("UnmatchedSuppressions without grant = %#v, %v; want none", list, err)
 	}
 	if reset, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeCandidate, CandidateSuppressionKey(id, "cand-1")); err != nil || !reset {
 		t.Fatalf("ResetUnmatchedSuppression = %v, %v", reset, err)
@@ -124,7 +128,7 @@ func TestEncryptedUnmatchedRecordsStayOnPrivatePlane(t *testing.T) {
 	if suppressed, err := st.UnmatchedSuppressed(ctx, SuppressionScopeFile, "fingerprint-7c1f"); err != nil || suppressed {
 		t.Fatalf("sealed UnmatchedSuppressed = %v, %v", suppressed, err)
 	}
-	if list, err := st.UnmatchedSuppressions(ctx, ""); err != nil || len(list) != 0 {
+	if list, err := st.UnmatchedSuppressions(ctx, "", all); err != nil || len(list) != 0 {
 		t.Fatalf("sealed UnmatchedSuppressions = %#v, %v", list, err)
 	}
 	// Suppressing a sealed record is refused, never parked in the catalog.
