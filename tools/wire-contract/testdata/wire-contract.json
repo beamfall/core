@@ -73349,6 +73349,13 @@
           }
         },
         {
+          "name": "parts",
+          "shape": {
+            "type": "boolean",
+            "optional": true
+          }
+        },
+        {
           "name": "sidecarRawASS",
           "shape": {
             "type": "boolean",

@@ -31,10 +31,12 @@ type partDurationEntry struct {
 
 // partProbeFlight is one in-flight probe of a file generation. Every request
 // that needs the same generation while it runs waits for it instead of
-// starting its own ffprobe.
+// starting its own ffprobe. An abandoned flight (its leader's request ended,
+// or the file changed under the probe) says nothing about the file.
 type partProbeFlight struct {
-	done    chan struct{}
-	seconds float64
+	done      chan struct{}
+	seconds   float64
+	abandoned bool
 }
 
 // partDurationCache remembers probed Part runtimes so a book is probed once,
@@ -68,8 +70,8 @@ func (c *partDurationCache) begin(key partDurationKey, now time.Time) (seconds f
 	return 0, flight, true
 }
 
-// finish publishes a leader's result to its waiters and, when cacheable,
-// remembers it.
+// finish publishes a leader's result to its waiters. A cacheable result is
+// remembered; any other abandons the flight, so a waiter probes again.
 func (c *partDurationCache) finish(key partDurationKey, flight *partProbeFlight, seconds float64, cacheable bool, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -80,7 +82,7 @@ func (c *partDurationCache) finish(key partDurationKey, flight *partProbeFlight,
 		}
 		c.entries[key] = partDurationEntry{seconds: seconds, at: now}
 	}
-	flight.seconds = seconds
+	flight.seconds, flight.abandoned = seconds, !cacheable
 	close(flight.done)
 }
 
@@ -103,78 +105,181 @@ func (c *partDurationCache) acquire(ctx context.Context) error {
 
 func (c *partDurationCache) release() { <-c.slots }
 
-// stampPartTimeline sets each Part's DurationSeconds and book-wide
-// StartSeconds (CORE-3636) so a client can play a multi-Part Version as one
-// timeline. Runtimes come from an on-demand probe of each Part's file, cached
-// per file generation and shared by concurrent requests; a probe goroutine
-// starts only once it holds a service-wide slot. A Part whose runtime is
-// unknown carries neither field, and every later Part loses StartSeconds,
-// since its offset is then unknown. An Encrypted Library's files are never
-// probed, matching probedDuration. Mutates parts in place and returns them.
-func (s *Service) stampPartTimeline(ctx context.Context, media store.Media, parts []PartInfo) []PartInfo {
-	if len(parts) < 2 || s.sessions == nil || media.Class != store.MediaClassVideo && media.Class != store.MediaClassAudio {
-		return parts
+// partTiming is one Part file's probed runtime in seconds and its live size.
+type partTiming struct {
+	seconds float64
+	size    int64
+}
+
+// deliverableParts returns parts with each Part's DurationSeconds and
+// book-wide StartSeconds stamped (CORE-3636) when, and only when, every Part
+// can be shown to direct-play for this client, so its selector is worth
+// streaming. That needs an unencrypted Library, no selected subtitle track on
+// a video item, a known runtime for every Part, and every later Part's own
+// recorded codec evidence passing the same direct-play policy as the primary,
+// bitrate included. Otherwise ok is false and the caller keeps the
+// primary-only shape. primary is the negotiated primary file, which the
+// decision itself judged on the Media row.
+func (s *Service) deliverableParts(ctx context.Context, media store.Media, primary store.MediaFile, parts []PartInfo, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) (_ []PartInfo, ok bool) {
+	if len(parts) < 2 || s.selector == nil || s.sessions == nil {
+		return nil, false
 	}
-	prober, ok := s.sessions.transcoder.(durationProber)
-	if !ok {
-		return parts
+	if media.Class != store.MediaClassAudio && (media.Class != store.MediaClassVideo || selectedSubtitleIndex != nil) {
+		return nil, false
 	}
 	if encrypted, err := s.store.LibraryEncrypted(ctx, media.LibraryID); err != nil || encrypted {
-		return parts
+		return nil, false
 	}
-	durations := make([]float64, len(parts))
-	flights := make([]*partProbeFlight, len(parts))
+	timings, ok := s.probePartTimings(ctx, parts)
+	if !ok {
+		return nil, false
+	}
+	for i, part := range parts {
+		facts, file := media, part.file
+		if part.file.ContentFingerprint != primary.ContentFingerprint {
+			streams, err := s.store.MediaFileStreams(ctx, part.file.ContentFingerprint)
+			if err != nil {
+				return nil, false
+			}
+			facts, ok = laterPartFacts(media, part.file, streams)
+			if !ok || unknownHeightBarred(facts, profile, true) {
+				return nil, false
+			}
+			facts, file = withPartBitrate(facts, file, timings[i])
+			if !directPlayEligible(facts, file, streams, profile, nil, ov) {
+				return nil, false
+			}
+			continue
+		}
+		// The primary passed on the Media row; judge its bitrate again on its
+		// own runtime, since a multi-Part row may carry the whole book's.
+		streams, err := s.store.MediaFileStreams(ctx, part.file.ContentFingerprint)
+		if err != nil {
+			return nil, false
+		}
+		facts, file = withPartBitrate(facts, file, timings[i])
+		if !directPlayEligible(facts, file, streams, profile, nil, ov) {
+			return nil, false
+		}
+	}
+	start := 0.0
+	for i := range parts {
+		duration := roundMillis(timings[i].seconds)
+		offset := roundMillis(start)
+		parts[i].DurationSeconds, parts[i].StartSeconds = &duration, &offset
+		start += duration
+	}
+	return parts, true
+}
+
+// laterPartFacts describes a Part other than the primary from its own
+// recorded streams. ok is false when the Part has no codec evidence of its
+// own: a missing inventory must never inherit the primary's codec.
+func laterPartFacts(media store.Media, file store.MediaFile, streams []store.MediaFileStream) (store.Media, bool) {
+	facts := versionFacts(media, file, streams, false)
+	if audioOnlyMedia(media) {
+		audio, ok := firstAudioStream(streams)
+		if !ok || audio.Codec == "" {
+			return facts, false
+		}
+		facts.Codec = audio.Codec
+		return facts, true
+	}
+	video, ok := primaryVideoStream(streams)
+	return facts, ok && video.Codec != ""
+}
+
+// withPartBitrate makes estimatedSourceBitrate read a Part's average bitrate
+// from its fractional runtime and live size: one second's worth of bytes,
+// rounded up, so the estimate never falls below the true average.
+func withPartBitrate(facts store.Media, file store.MediaFile, timing partTiming) (store.Media, store.MediaFile) {
+	facts.DurationSeconds = 1
+	file.SizeBytes = int64(math.Ceil(float64(timing.size) / timing.seconds))
+	return facts, file
+}
+
+// probePartTimings is every Part's runtime and live size, or ok false when
+// any runtime is unknown or ctx ends first. Runtimes are cached per file
+// generation and probed under a service-wide limit; concurrent requests
+// share one probe per generation, and a probe goroutine starts only once it
+// holds a slot. A waiter whose leader's request ended probes again itself.
+// The probes this request starts are canceled and have exited before it
+// returns, so the Library operation it holds outlives them. Encrypted
+// Libraries are never probed (deliverableParts checks first).
+func (s *Service) probePartTimings(ctx context.Context, parts []PartInfo) ([]partTiming, bool) {
+	prober, ok := s.sessions.transcoder.(durationProber)
+	if !ok {
+		return nil, false
+	}
+	timings := make([]partTiming, len(parts))
+	sources := make([]sourceCapture, len(parts))
+	pending := make([]int, 0, len(parts))
 	for i := range parts {
 		source := captureSource(parts[i].file.Path, nil, s.sessions.statSource)
 		if parts[i].file.Path == "" || source.generation == "" || !source.info.Mode().IsRegular() {
-			continue
+			return nil, false
 		}
-		key := partDurationKey{path: source.path, generation: source.generation}
-		seconds, flight, leader := s.partDurations.begin(key, s.now())
-		if flight == nil {
-			durations[i] = seconds
-			continue
-		}
-		flights[i] = flight
-		if !leader {
-			continue
-		}
-		if err := s.partDurations.acquire(ctx); err != nil {
-			s.partDurations.finish(key, flight, 0, false, s.now())
-			continue
-		}
-		go func() {
-			defer s.partDurations.release()
-			seconds, cacheable := s.probePartDuration(ctx, prober, source)
-			s.partDurations.finish(key, flight, seconds, cacheable, s.now())
-		}()
+		sources[i], timings[i].size = source, source.info.Size()
+		pending = append(pending, i)
 	}
-	for i, flight := range flights {
-		if flight == nil {
-			continue
+	probeCtx, cancel := context.WithCancel(ctx)
+	var owned sync.WaitGroup
+	defer owned.Wait()
+	defer cancel()
+	type wait struct {
+		part   int
+		flight *partProbeFlight
+		led    bool
+	}
+	for len(pending) > 0 {
+		var waits []wait
+		for _, i := range pending {
+			if ctx.Err() != nil {
+				return nil, false
+			}
+			key := partDurationKey{path: sources[i].path, generation: sources[i].generation}
+			seconds, flight, leader := s.partDurations.begin(key, s.now())
+			if flight == nil {
+				if seconds <= 0 {
+					return nil, false
+				}
+				timings[i].seconds = seconds
+				continue
+			}
+			waits = append(waits, wait{part: i, flight: flight, led: leader})
+			if !leader {
+				continue
+			}
+			if err := s.partDurations.acquire(ctx); err != nil {
+				s.partDurations.finish(key, flight, 0, false, s.now())
+				return nil, false
+			}
+			owned.Add(1)
+			go func() {
+				defer owned.Done()
+				defer s.partDurations.release()
+				seconds, cacheable := s.probePartDuration(probeCtx, prober, sources[i])
+				s.partDurations.finish(key, flight, seconds, cacheable, s.now())
+			}()
 		}
-		select {
-		case <-flight.done:
-			durations[i] = flight.seconds
-		case <-ctx.Done():
-			return parts
+		pending = pending[:0]
+		for _, w := range waits {
+			select {
+			case <-w.flight.done:
+			case <-ctx.Done():
+				return nil, false
+			}
+			switch {
+			case w.flight.abandoned && !w.led:
+				pending = append(pending, w.part)
+			case w.flight.abandoned || w.flight.seconds <= 0:
+				return nil, false
+			default:
+				timings[w.part].seconds = w.flight.seconds
+			}
 		}
 	}
-	start, known := 0.0, true
-	for i, seconds := range durations {
-		if seconds <= 0 {
-			known = false
-			continue
-		}
-		duration := roundMillis(seconds)
-		parts[i].DurationSeconds = &duration
-		if known {
-			offset := roundMillis(start)
-			parts[i].StartSeconds = &offset
-		}
-		start += duration
-	}
-	return parts
+	return timings, true
 }
 
 // probePartDuration is one Part file's unrounded runtime in seconds, or 0 when
@@ -208,37 +313,6 @@ func partsRuntimeSeconds(parts []PartInfo) int {
 		}
 	}
 	return int(math.Ceil(total))
-}
-
-// partsDirectPlayable reports whether every Part of a multi-Part Version
-// direct-plays for this client (CORE-3636), each judged on its own file,
-// streams and runtime: a later Part could carry a codec the client or a quirk
-// denies, or exceed a bitrate cap the primary fits. Part selectors are only
-// worth issuing when all of them pass. The primary file, which the decision
-// itself judged on the Media row, is not judged again.
-func (s *Service) partsDirectPlayable(ctx context.Context, media store.Media, primary store.MediaFile, parts []PartInfo, profile CapabilityProfile, ov quirkOverlay) (bool, error) {
-	for _, part := range parts {
-		if part.file.ContentFingerprint == primary.ContentFingerprint {
-			continue
-		}
-		streams, err := s.store.MediaFileStreams(ctx, part.file.ContentFingerprint)
-		if err != nil {
-			return false, err
-		}
-		facts := versionFacts(media, part.file, streams, false)
-		// An audio item's codec is its audio codec, which is the Part's own.
-		if audio, ok := firstAudioStream(streams); ok && audioOnlyMedia(facts) && audio.Codec != "" {
-			facts.Codec = audio.Codec
-		}
-		facts.DurationSeconds = 0
-		if part.DurationSeconds != nil {
-			facts.DurationSeconds = int(math.Ceil(*part.DurationSeconds))
-		}
-		if unknownHeightBarred(facts, profile, true) || !directPlayEligible(facts, part.file, streams, profile, nil, ov) {
-			return false, nil
-		}
-	}
-	return true, nil
 }
 
 // roundMillis rounds seconds to the millisecond, so summed offsets carry no
