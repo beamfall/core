@@ -236,7 +236,9 @@ func TestManifestRouteDeniesAfterCallerLosesMemberLibraryAccess(t *testing.T) {
 		t.Fatalf("post-loss visiblePack content part 1 = %d, want 200 with BFOP bytes", visiblePart1Rec.Code)
 	}
 	for part, legacy := range []*httptest.ResponseRecorder{visibleContentRec, visiblePart1Rec} {
-		grant, _, err := svc.IssueDownloadGrant(ctx, scopeFor(t, authService, "session-default"), visiblePack.ID)
+		grant, _, err := svc.IssueDownloadGrant(ctx, scopeFor(t, authService, "session-default"), store.OfflinePackDownloadTarget{
+			PackID: visiblePack.ID, MediaID: secondMedia.ID, PartOrdinal: part,
+		})
 		if err != nil {
 			t.Fatalf("issue Part %d grant: %v", part, err)
 		}

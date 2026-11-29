@@ -2,6 +2,11 @@ package store
 
 import (
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"os"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -16,21 +21,10 @@ func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *tes
 	}
 	t.Cleanup(func() { _ = source.Close() })
 	now := time.Now()
-	binding := OfflinePackDownloadBinding{
-		PackID: "pack-test", SessionID: "session-default", ProfileID: "profile-default", DeviceID: "device-tv",
-	}
-	if _, err := source.catalogW.ExecContext(ctx, `
-		INSERT INTO offline_pack (id, profile_id, target_kind, state, created_at_ms, updated_at_ms,
-			device_enrollment_id, device_attested, manifest_revision)
-		VALUES (?, ?, 'media', 'ready', ?, ?, ?, 1, 1)
-	`, binding.PackID, binding.ProfileID, now.UnixMilli(), now.UnixMilli(), binding.DeviceID); err != nil {
-		t.Fatal(err)
-	}
+	binding := seedDownloadGrantPack(t, source, now, "media-alpha")
 	hash := sha256.Sum256([]byte("synthetic grant secret"))
-	created, err := source.CreateOfflinePackDownloadGrant(ctx, hash, binding, now, now.Add(3*time.Minute))
-	if err != nil || !created {
-		t.Fatalf("create = %t, %v", created, err)
-	}
+	libraries := []LibraryID{"library-local"}
+	issueStoredDownloadGrant(t, source, hash, binding, libraries, now)
 	snapshot, err := source.backupPlaintextForTest(ctx, backupDir)
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +43,31 @@ func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *tes
 		t.Fatalf("consume after restart = %t, %v", consumed, err)
 	}
 
+	// Preserve the authentic database checksum while understating its schema
+	// version. Confirm the edited manifest still passes snapshot verification.
+	raw, err := os.ReadFile(snapshot.Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest backupSetManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	catalog := manifest.Databases["catalog"]
+	catalog.SchemaVersion = 142
+	manifest.Databases["catalog"] = catalog
+	manifest.SchemaVersions["catalog"] = catalog.SchemaVersion
+	raw, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapshot.Manifest, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyBackupManifest(ctx, snapshot.Manifest); err != nil {
+		t.Fatalf("stale-schema snapshot fixture was not accepted: %v", err)
+	}
+
 	restoreDir := t.TempDir()
 	if err := RestoreBackup(ctx, snapshot.Manifest, restoreDir); err != nil {
 		t.Fatal(err)
@@ -58,8 +77,171 @@ func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *tes
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = restored.Close() })
-	session, err := restored.OfflinePackDownloadGrantSession(ctx, hash, binding.PackID, now)
-	if err != nil || session != "" {
-		t.Fatalf("restore revived a spent grant: session present=%t, error=%v", session != "", err)
+	consumed, err = restored.ConsumeOfflinePackDownloadGrant(ctx, hash, binding, now)
+	if err != nil || consumed {
+		t.Fatalf("restore revived a spent grant: consumed=%t, error=%v", consumed, err)
 	}
+}
+
+// seedDownloadGrantPack freezes every supplied Media on its actual catalog
+// plane. The first Media is the target, and any others are pack-wide dependencies.
+func seedDownloadGrantPack(t *testing.T, st *Store, now time.Time, mediaIDs ...MediaID) OfflinePackDownloadBinding {
+	t.Helper()
+	items := make([]OfflinePackItem, 0, len(mediaIDs))
+	for _, id := range mediaIDs {
+		items = append(items, OfflinePackItem{MediaID: id})
+	}
+	pack, err := st.CreateOfflinePack(t.Context(), OfflinePack{
+		ProfileID: "profile-default", TargetKind: "media", State: OfflinePackReady,
+		DeviceEnrollmentID: "device-tv", DeviceAttested: true, ManifestRevision: 1,
+	}, items, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return OfflinePackDownloadBinding{
+		OfflinePackDownloadTarget: OfflinePackDownloadTarget{PackID: pack.ID, MediaID: mediaIDs[0]},
+		SessionID:                 "session-default", ProfileID: pack.ProfileID, DeviceID: "device-tv", ManifestRevision: pack.ManifestRevision,
+	}
+}
+
+func issueStoredDownloadGrant(t *testing.T, st *Store, hash [sha256.Size]byte, binding OfflinePackDownloadBinding, libraries []LibraryID, now time.Time) {
+	t.Helper()
+	created, err := st.CreateOfflinePackDownloadGrant(t.Context(), hash, binding, libraries, now, now.Add(3*time.Minute))
+	if err != nil || !created {
+		t.Fatalf("create = %t, %v", created, err)
+	}
+}
+
+func TestOfflinePackDownloadGrantSealInvalidatesMixedPack(t *testing.T) {
+	ctx := t.Context()
+	st, encryptedLibrary, _, _, encryptedMedia := openEncryptedPackLibrary(t)
+	now := time.Now()
+	binding := seedDownloadGrantPack(t, st, now, "media-archive", encryptedMedia)
+	libraries := []LibraryID{"library-archive", encryptedLibrary}
+	hash := sha256.Sum256([]byte("mixed pack"))
+	issueStoredDownloadGrant(t, st, hash, binding, libraries, now)
+	unaffected := seedDownloadGrantPack(t, st, now, "media-archive")
+	unaffectedHash := sha256.Sum256([]byte("plain pack"))
+	issueStoredDownloadGrant(t, st, unaffectedHash, unaffected, []LibraryID{"library-archive"}, now)
+
+	// Simulate the authorization read, then complete the Seal before the
+	// consuming writer runs, while that request holds its old binding.
+	authorized, err := st.OfflinePackDownloadGrantBinding(ctx, hash, binding.OfflinePackDownloadTarget, now)
+	if err != nil || authorized != binding {
+		t.Fatalf("pre-seal binding = %+v, %v", authorized, err)
+	}
+	cipher := copyEncryptedLibraryDBCipher{}
+	if err := st.SealEncryptedLibraryDB(ctx, encryptedLibrary, cipher); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err := st.ConsumeOfflinePackDownloadGrant(ctx, hash, authorized, now)
+	if err != nil || consumed {
+		t.Fatalf("stale authorization after seal: consumed=%t, error=%v", consumed, err)
+	}
+	afterSeal, err := st.OfflinePackDownloadGrantBinding(ctx, hash, binding.OfflinePackDownloadTarget, now)
+	if err != nil || afterSeal.SessionID != "" {
+		t.Fatalf("seal must delete the grant: %+v, %v", afterSeal, err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, encryptedLibrary, cipher); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err = st.ConsumeOfflinePackDownloadGrant(ctx, hash, authorized, now)
+	if err != nil || consumed {
+		t.Fatalf("seal followed by unseal revived the grant: consumed=%t, error=%v", consumed, err)
+	}
+	consumed, err = st.ConsumeOfflinePackDownloadGrant(ctx, unaffectedHash, unaffected, now)
+	if err != nil || !consumed {
+		t.Fatalf("seal affected an unrelated pack: consumed=%t, error=%v", consumed, err)
+	}
+	issueStoredDownloadGrant(t, st, hash, binding, libraries, now)
+}
+
+func TestOfflinePackDownloadGrantConsumeChecksClosedPlane(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	now := time.Now()
+	binding := seedDownloadGrantPack(t, st, now, "media-alpha")
+	hash := sha256.Sum256([]byte("catalog member became protected"))
+	issueStoredDownloadGrant(t, st, hash, binding, []LibraryID{"library-local"}, now)
+	// A catalog change can mark a Library encrypted before its plane registers.
+	// The row is still present, so only the atomic seal check can refuse it.
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := st.OfflinePackDownloadGrantBinding(ctx, hash, binding.OfflinePackDownloadTarget, now); err != nil || current != binding {
+		t.Fatalf("expected an outstanding grant for the closed plane: %+v, %v", current, err)
+	}
+	consumed, err := st.ConsumeOfflinePackDownloadGrant(ctx, hash, binding, now)
+	if err != nil || consumed {
+		t.Fatalf("closed plane: consumed=%t, error=%v", consumed, err)
+	}
+}
+
+func TestOfflinePackDownloadGrantConsumeMatchesFrozenPart(t *testing.T) {
+	st := openSeeded(t)
+	now := time.Now()
+	binding := seedDownloadGrantPack(t, st, now, "media-alpha", "media-archive")
+	if _, err := st.catalogW.ExecContext(t.Context(), `
+		INSERT INTO offline_pack_item (pack_id, media_id, part_ordinal) VALUES (?, ?, 1)
+	`, binding.PackID, binding.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte("part 0 grant"))
+	issueStoredDownloadGrant(t, st, hash, binding, []LibraryID{"library-local", "library-archive"}, now)
+	for _, target := range []OfflinePackDownloadTarget{
+		{PackID: binding.PackID, MediaID: "media-archive"},
+		{PackID: binding.PackID, MediaID: binding.MediaID, PartOrdinal: 1},
+	} {
+		wrong := binding
+		wrong.OfflinePackDownloadTarget = target
+		consumed, err := st.ConsumeOfflinePackDownloadGrant(t.Context(), hash, wrong, now)
+		if err != nil || consumed {
+			t.Fatalf("target %+v: consumed=%t, error=%v", target, consumed, err)
+		}
+	}
+	consumed, err := st.ConsumeOfflinePackDownloadGrant(t.Context(), hash, binding, now)
+	if err != nil || !consumed {
+		t.Fatalf("wrong target burned intended grant: consumed=%t, error=%v", consumed, err)
+	}
+}
+
+func TestOfflinePackDownloadGrantOutstandingCap(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	now := time.Now()
+	binding := seedDownloadGrantPack(t, st, now, "media-alpha")
+	libraries := []LibraryID{"library-local"}
+	expires := now.Add(3 * time.Minute)
+
+	// All contenders use the same Session and a different secret.
+	const contenders = offlinePackDownloadGrantLimit + 8
+	var wg sync.WaitGroup
+	results := make(chan error, contenders)
+	for i := range contenders {
+		wg.Go(func() {
+			hash := sha256.Sum256([]byte(strconv.Itoa(i)))
+			created, err := st.CreateOfflinePackDownloadGrant(ctx, hash, binding, libraries, now, expires)
+			if err == nil && !created {
+				err = errors.New("grant neither created nor throttled")
+			}
+			results <- err
+		})
+	}
+	wg.Wait()
+	close(results)
+	var created, throttled int
+	for err := range results {
+		switch {
+		case err == nil:
+			created++
+		case errors.Is(err, ErrOfflinePackDownloadThrottled):
+			throttled++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if created != offlinePackDownloadGrantLimit || throttled != contenders-offlinePackDownloadGrantLimit {
+		t.Fatalf("created %d, throttled %d", created, throttled)
+	}
+	issueStoredDownloadGrant(t, st, sha256.Sum256([]byte("after expiry")), binding, libraries, expires)
 }

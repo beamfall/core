@@ -447,11 +447,30 @@ func (h *Handler) issueOfflinePackDownloadGrant(ctx context.Context, scope auth.
 	if id == "" {
 		return OfflinePackDownloadGrant{}, clientError("id is required")
 	}
-	grant, expires, err := h.offlinePacks.IssueDownloadGrant(ctx, scope, id)
+	mediaID := store.MediaID(trimmedVariable(req, "mediaID"))
+	if mediaID == "" {
+		return OfflinePackDownloadGrant{}, clientError("mediaID is required")
+	}
+	part, err := optionalInt(req, "partOrdinal")
 	if err != nil {
 		return OfflinePackDownloadGrant{}, err
 	}
-	return OfflinePackDownloadGrant{Grant: grant, ExpiresAt: expires.Format(time.RFC3339Nano)}, nil
+	if part == nil || *part < 0 {
+		return OfflinePackDownloadGrant{}, clientError("partOrdinal must be a nonnegative integer")
+	}
+	grant, expires, err := h.offlinePacks.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{
+		PackID: id, MediaID: mediaID, PartOrdinal: *part,
+	})
+	switch {
+	case errors.Is(err, store.ErrOfflinePackNotFound):
+		return OfflinePackDownloadGrant{}, clientError("unknown offline pack item")
+	case errors.Is(err, offlinepack.ErrPackNotServable), errors.Is(err, store.ErrOfflinePackDownloadThrottled):
+		return OfflinePackDownloadGrant{}, clientError(err.Error())
+	case err != nil:
+		return OfflinePackDownloadGrant{}, err
+	default:
+		return OfflinePackDownloadGrant{Grant: grant, ExpiresAt: expires.Format(time.RFC3339Nano)}, nil
+	}
 }
 
 // revokeOfflinePack revokes a caller-owned pack. The serving layer then denies

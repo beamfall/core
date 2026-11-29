@@ -3,10 +3,14 @@ package offlinepack
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -33,7 +37,7 @@ func TestDownloadGrant(t *testing.T) {
 
 	issue := func(t *testing.T) string {
 		t.Helper()
-		grant, expires, err := svc.IssueDownloadGrant(ctx, scope, packID)
+		grant, expires, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: packID, MediaID: "media-alpha"})
 		if err != nil || grant == "" || !expires.Equal(svc.now().Add(3*time.Minute)) {
 			t.Fatalf("issue valid=%t, expiry=%v, error=%v", grant != "", expires, err)
 		}
@@ -136,7 +140,7 @@ func TestDownloadGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertOutcome(t, fetch(http.MethodGet, packID, grant), http.StatusUnauthorized)
-		if _, _, err := svc.IssueDownloadGrant(ctx, scope, packID); !errors.Is(err, ErrPackNotServable) {
+		if _, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: packID, MediaID: "media-alpha"}); !errors.Is(err, ErrPackNotServable) {
 			t.Fatalf("stale revoked device scope issued grant: %v", err)
 		}
 	})
@@ -144,7 +148,7 @@ func TestDownloadGrant(t *testing.T) {
 
 func TestDownloadGrantRefusesNonDeviceScope(t *testing.T) {
 	svc, _, _, _ := newFixture(t)
-	if _, _, err := svc.IssueDownloadGrant(t.Context(), auth.Scope{APITokenID: "api-test"}, "pack-test"); !errors.Is(err, ErrPackNotServable) {
+	if _, _, err := svc.IssueDownloadGrant(t.Context(), auth.Scope{APITokenID: "api-test"}, store.OfflinePackDownloadTarget{PackID: "pack-test", MediaID: "media-alpha"}); !errors.Is(err, ErrPackNotServable) {
 		t.Fatalf("API token scope returned %v", err)
 	}
 }
@@ -160,4 +164,205 @@ func (s *gatedDownloadGrantConsume) ConsumeOfflinePackDownloadGrant(ctx context.
 	s.arrived <- struct{}{}
 	<-s.release
 	return s.Store.ConsumeOfflinePackDownloadGrant(ctx, hash, binding, now)
+}
+
+func TestDownloadGrantOnlyServesIntendedFrozenPart(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, st, _ := newFixture(t)
+	scope := scopeFor(t, authService, "session-default")
+	if err := st.SetSessionRevealed(ctx, scope.SessionID, true); err != nil {
+		t.Fatal(err)
+	}
+	scope = scopeFor(t, authService, scope.SessionID)
+	partDir := t.TempDir()
+	for ordinal, part := range []string{"first", "second"} {
+		partPath := filepath.Join(partDir, part+".bin")
+		if err := os.WriteFile(partPath, []byte(part+" part"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.AddMediaFileVersion(ctx, "media-alpha", store.MediaFile{
+			Path: partPath, ContentFingerprint: "fp-media-alpha-grant-" + part,
+			VersionLabel: "alternate", PartOrdinal: ordinal,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{
+		TargetKind: TargetKindMedia, TargetRef: "media-alpha,media-archive", ManifestParts: true,
+		SelectedVersions: map[store.MediaID]string{"media-alpha": "alternate"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.OfflinePackItems(ctx, pack.ID)
+	if err != nil || len(items) != 3 || items[1].SelectedVersion != "alternate" || items[1].PartOrdinal != 1 {
+		t.Fatalf("unexpected frozen parts: %+v, %v", items, err)
+	}
+	target := store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha", PartOrdinal: 1}
+	grant, _, err := svc.IssueDownloadGrant(ctx, scope, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHTTPHandlers(svc, authService)
+	for _, path := range []string{"media-archive", "media-alpha", "media-alpha/1"} {
+		rec := fetchDownloadGrant(handler, pack.ID, path, grant)
+		want := http.StatusUnauthorized
+		if path == "media-alpha/1" {
+			want = http.StatusOK
+		}
+		if rec.Code != want || bytes.HasPrefix(rec.Body.Bytes(), []byte("BFOP")) != (want == http.StatusOK) {
+			t.Fatalf("%s: status=%d, want %d", path, rec.Code, want)
+		}
+	}
+}
+
+func TestDownloadGrantRevealRelockAndProfileSwitch(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, st, _ := newFixture(t)
+	session := store.SessionID("session-default")
+	if err := st.SetSessionRevealed(ctx, session, true); err != nil {
+		t.Fatal(err)
+	}
+	scope := scopeFor(t, authService, session)
+	issue := func(id store.MediaID) (store.OfflinePackID, string) {
+		t.Helper()
+		pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: string(id)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pack.ID, grant
+	}
+	publicPack, publicGrant := issue("media-alpha")
+	privatePack, privateGrant := issue("media-archive")
+	switchedPack, switchedGrant := issue("media-alpha")
+	handler := NewHTTPHandlers(svc, authService)
+	if err := st.SetSessionRevealed(ctx, session, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := fetchDownloadGrant(handler, publicPack, "media-alpha", publicGrant); rec.Code != http.StatusOK {
+		t.Fatalf("unrestricted grant lost on relock: status=%d", rec.Code)
+	}
+	if err := st.SetSessionRevealed(ctx, session, true); err != nil {
+		t.Fatal(err)
+	}
+	if rec := fetchDownloadGrant(handler, privatePack, "media-archive", privateGrant); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("Reveal grant revived after relock: status=%d", rec.Code)
+	}
+	for _, profile := range []store.ProfileID{"profile-managed", scope.ProfileID} {
+		if err := st.SetSessionProfile(ctx, session, profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rec := fetchDownloadGrant(handler, switchedPack, "media-alpha", switchedGrant); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unrestricted grant revived after profile switch: status=%d", rec.Code)
+	}
+}
+
+func TestDownloadGrantRedemptionScopeFailure(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, st, clock := newFixture(t)
+	scope := scopeFor(t, authService, "session-managed")
+	device, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RegisterDeviceKey(ctx, string(scope.DeviceID), device.PublicKey().Bytes(), []byte("attested")); err != nil {
+		t.Fatal(err)
+	}
+	pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, _, err := svc.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{PackID: pack.ID, MediaID: "media-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readFailure := &downloadScopeFailure{Scoper: authService}
+	handler := NewHTTPHandlers(svc, readFailure)
+	readFailure.err = errors.New("injected session storage outage")
+	if rec := fetchDownloadGrant(handler, pack.ID, "media-alpha", grant); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("session storage outage: status=%d", rec.Code)
+	}
+	if !readFailure.failed {
+		t.Fatal("redemption did not reach the injected session lookup failure")
+	}
+	readFailure.err = store.ErrSessionNotFound
+	if rec := fetchDownloadGrant(handler, pack.ID, "media-alpha", grant); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing session: status=%d", rec.Code)
+	}
+	readFailure.err = nil
+	if err := st.SetProfileAccessWindows(ctx, scope.ProfileID, []store.ProfileAccessWindow{
+		{Weekday: (int(clock().Local().Weekday()) + 1) % 7, StartMinute: 0, EndMinute: 1440},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := fetchDownloadGrant(handler, pack.ID, "media-alpha", grant); rec.Code != http.StatusForbidden ||
+		rec.Header().Get(auth.DenialReasonHeader) != auth.DenialReasonAccessScheduleEnded {
+		t.Fatalf("ended schedule: status=%d, reason=%q", rec.Code, rec.Header().Get(auth.DenialReasonHeader))
+	}
+	if err := st.SetProfileAccessWindows(ctx, scope.ProfileID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rec := fetchDownloadGrant(handler, pack.ID, "media-alpha", grant); rec.Code != http.StatusOK {
+		t.Fatalf("previous failures burned grant: status=%d", rec.Code)
+	}
+}
+
+type downloadScopeFailure struct {
+	Scoper
+	err    error
+	failed bool
+}
+
+func (s *downloadScopeFailure) Scope(ctx context.Context, id store.SessionID) (auth.Scope, error) {
+	if s.err != nil {
+		s.failed = true
+		return auth.Scope{}, s.err
+	}
+	return s.Scoper.Scope(ctx, id)
+}
+
+func TestDownloadGrantIssueThrottlesBeforePackReads(t *testing.T) {
+	svc, authService, st, clock := newFixture(t)
+	scope := scopeFor(t, authService, "session-default")
+	counted := &downloadGrantCountPackReads{Store: st}
+	svc.store = counted
+	target := store.OfflinePackDownloadTarget{PackID: "missing", MediaID: "media-alpha"}
+	for range downloadGrantIssueBurst {
+		if _, _, err := svc.IssueDownloadGrant(t.Context(), scope, target); !errors.Is(err, store.ErrOfflinePackNotFound) {
+			t.Fatalf("within burst: %v", err)
+		}
+	}
+	if _, _, err := svc.IssueDownloadGrant(t.Context(), scope, target); !errors.Is(err, store.ErrOfflinePackDownloadThrottled) {
+		t.Fatalf("above burst: %v", err)
+	}
+	if counted.reads != downloadGrantIssueBurst {
+		t.Fatalf("throttled issuance read the pack: %d reads", counted.reads)
+	}
+	svc.now = func() time.Time { return clock().Add(time.Second) }
+	if _, _, err := svc.IssueDownloadGrant(t.Context(), scope, target); !errors.Is(err, store.ErrOfflinePackNotFound) {
+		t.Fatalf("after throttling window: %v", err)
+	}
+}
+
+type downloadGrantCountPackReads struct {
+	Store
+	reads int
+}
+
+func (s *downloadGrantCountPackReads) OfflinePackByID(ctx context.Context, id store.OfflinePackID, profile store.ProfileID) (store.OfflinePack, error) {
+	s.reads++
+	return s.Store.OfflinePackByID(ctx, id, profile)
+}
+
+func fetchDownloadGrant(handler *HTTPHandlers, packID store.OfflinePackID, path, grant string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(packID)+"/"+path, nil)
+	req.Header.Set(DownloadGrantHeader, grant)
+	rec := httptest.NewRecorder()
+	handler.Content(rec, req)
+	return rec
 }

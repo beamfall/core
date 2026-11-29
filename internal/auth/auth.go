@@ -623,7 +623,7 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	if !session.ExpiresAt.IsZero() && !s.now().Before(session.ExpiresAt) {
 		noteCredentialRefusal(ctx, RefusalSessionExpired)
-		return Scope{}, errors.New("session expired")
+		return Scope{}, store.ErrSessionExpired
 	}
 	if session.Kind != store.SessionKindEnrolled {
 		noteCredentialRefusal(ctx, RefusalIntegrationRestricted)
@@ -648,11 +648,11 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	if device.Revoked {
 		noteCredentialRefusal(ctx, RefusalDeviceRevoked)
-		return Scope{}, errors.New("device revoked")
+		return Scope{}, store.ErrDeviceRevoked
 	}
 	if device.PlayerProfileID != "" && session.ProfileID != device.PlayerProfileID {
 		noteCredentialRefusal(ctx, RefusalSessionInvalid)
-		return Scope{}, errors.New("session profile does not match device player binding")
+		return Scope{}, store.ErrSessionProfileMismatch
 	}
 	profile, err := s.store.Profile(ctx, session.ProfileID)
 	if err != nil {

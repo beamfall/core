@@ -1,5 +1,5 @@
 {
-  "schemaFingerprint": "4be83f6d3381e36e3b51e3e7aa3db730973008e9081e3e05203d647e04155691",
+  "schemaFingerprint": "730aac9a4a435ec946931099c39259247bd8efbb57c89c4ab15450fbc4588565",
   "tables": {
     "catalog.access_grant": {
       "rows": 1,
@@ -351,7 +351,7 @@
     },
     "catalog.profile": {
       "rows": 2,
-      "checksum": "531a7a5c318fbcc78005ac320e4fecb90f54198d86c42c8067fb615e27440a28"
+      "checksum": "b3362386b82af08fc0f3956bd98e33c93f2141c900e96afe648232cf85c5d7b1"
     },
     "catalog.profile_access_schedules": {
       "rows": 1,
@@ -390,8 +390,8 @@
       "checksum": "78db107c4d13509a4581394e44b0bacc109b78bcfb28331592e09f2030821dbd"
     },
     "catalog.schema_migrations": {
-      "rows": 143,
-      "checksum": "6ccdb66cc1447e40e082cb0b72e3177d6d5dfcd2253e3fc6b5450f346db5b022"
+      "rows": 144,
+      "checksum": "965b382f28b266bcbf1dc40b74d7ecc9ec4c374d4b316988b4e06b5d9edf8676"
     },
     "catalog.scoped_api_key": {
       "rows": 1,
@@ -411,7 +411,7 @@
     },
     "catalog.server_config": {
       "rows": 2,
-      "checksum": "3d26f2661ae11cb686ab182da65c24fe99f301ce506697c0b78def8473eeb1f5"
+      "checksum": "41c9b193e7f8fc9bbc7bb6b3570f0f881ffa3dc101388b550c6e2124ca27e77b"
     },
     "catalog.smart_collection": {
       "rows": 1,
@@ -559,7 +559,7 @@
     },
     "encrypted:library-acc-archive.media_file": {
       "rows": 1,
-      "checksum": "09e0fcde9a8ac0abe9d2a70f717e63f42a71ec1401d9040756c0e646b1f30ae5"
+      "checksum": "842465c0fbfbb83a0d42bac15896508255c21357b72e15e6650fd8a30d87540b"
     },
     "encrypted:library-acc-archive.media_file_font_attachment": {
       "rows": 1,
@@ -611,7 +611,7 @@
     },
     "encrypted:library-acc-archive.schema_migrations": {
       "rows": 21,
-      "checksum": "10ac9483018893ec8bcdbea640e1356a0ea5a54d820f0d8128d875cb0183fe78"
+      "checksum": "88c31739ccf43a8cc3c058c3d884e8e8be6badbca153cef9e5ed9743fa70a5bb"
     },
     "encrypted:library-acc-archive.smart_collection": {
       "rows": 1,
@@ -663,7 +663,7 @@
     },
     "events.engagement_event": {
       "rows": 3,
-      "checksum": "bc662976c86c0bcc01471266c7bce2c2e4a5a65ce4329b8daee98acf869a95a7"
+      "checksum": "6b3c342436f5bf02096f3ca8cadefc8740773ae987d93f6c586628731c77b4ab"
     },
     "events.event_outbox": {
       "rows": 1,
@@ -763,7 +763,7 @@
     },
     "events.schema_migrations": {
       "rows": 35,
-      "checksum": "a7e0bd1af7fb5430e8ef55f9d3f2b0bfa6090ae536d836769a2b0c5d2a6f7bbe"
+      "checksum": "d2b8e51206187d274d5cf1895821d4b8d21cc5d78ad51ca3d16f03d939ea15b3"
     },
     "events.stream_token_ledger": {
       "rows": 1,
@@ -779,7 +779,7 @@
     }
   },
   "schemaVersions": {
-    "catalog": 143,
+    "catalog": 144,
     "encrypted:library-acc-archive": 21,
     "events": 35
   },

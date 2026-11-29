@@ -162,8 +162,8 @@ type Store interface {
 	ExpireOfflinePacks(ctx context.Context, now time.Time) (int, error)
 	SetOfflinePackProgress(ctx context.Context, id store.OfflinePackID, bytesReady, bytesTotal int64, now time.Time) (store.OfflinePack, error)
 	NextOfflinePackGrantSequence(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, now time.Time) (store.OfflinePack, error)
-	CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now, expires time.Time) (bool, error)
-	OfflinePackDownloadGrantSession(ctx context.Context, hash [sha256.Size]byte, packID store.OfflinePackID, now time.Time) (store.SessionID, error)
+	CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, libraries []store.LibraryID, now, expires time.Time) (bool, error)
+	OfflinePackDownloadGrantBinding(ctx context.Context, hash [sha256.Size]byte, target store.OfflinePackDownloadTarget, now time.Time) (store.OfflinePackDownloadBinding, error)
 	ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time) (bool, error)
 	BumpOfflinePackGeneration(ctx context.Context, id store.OfflinePackID, generation store.OfflinePackGeneration, now time.Time) (store.OfflinePack, error)
 	VisibleMediaBatch(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]store.Media, error)
@@ -245,6 +245,10 @@ type Service struct {
 	devices         map[string]deviceRegistration
 	speedMu         sync.RWMutex
 	buildSpeeds     map[store.OfflinePackID]float64
+
+	downloadGrantMu       sync.Mutex
+	downloadGrantWindow   time.Time
+	downloadGrantAttempts map[store.SessionID]int
 	// resolveContext binds each encrypted open to its immutable object identity.
 	resolveContext ObjectContextResolver
 	// pipePoll overrides the encrypted transcode's re-authorization interval;

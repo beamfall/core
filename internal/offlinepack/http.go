@@ -2,7 +2,6 @@ package offlinepack
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -146,20 +145,46 @@ func (h *HTTPHandlers) authorizeToken(r *http.Request, token string) (store.Offl
 		// Not-yet-ready or lazily-expired: deny without a terminal verdict.
 		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusForbidden, "offline pack not servable"
 	}
-	items, status, message := h.svc.livePackItems(r.Context(), pack, scope)
-	return pack, items, scope, grant, status, message
+	content, err := h.svc.livePackItems(r.Context(), pack, scope)
+	status, message := packContentStatus(err)
+	return pack, content.items, scope, grant, status, message
 }
 
-func (s *Service) livePackItems(ctx context.Context, pack store.OfflinePack, scope auth.Scope) ([]store.OfflinePackItem, int, string) {
+var (
+	errPackRequiresReveal   = errors.New("offline pack requires reveal")
+	errPackSealed           = errors.New("offline pack sealed")
+	errPackMediaUnavailable = errors.New("media unavailable")
+)
+
+type livePackContent struct {
+	items          []store.OfflinePackItem
+	libraries      []store.LibraryID
+	requiresReveal bool
+}
+
+func packContentStatus(err error) (int, string) {
+	switch err {
+	case nil:
+		return http.StatusOK, ""
+	case errPackRequiresReveal, errPackSealed:
+		return http.StatusForbidden, err.Error()
+	case errPackMediaUnavailable:
+		return http.StatusNotFound, err.Error()
+	default:
+		return http.StatusInternalServerError, "offline pack unavailable"
+	}
+}
+
+func (s *Service) livePackItems(ctx context.Context, pack store.OfflinePack, scope auth.Scope) (livePackContent, error) {
 	// Live Reveal re-check: a restricted pack requires the session to currently
 	// hold reveal. Re-derive from live membership so a member hidden after issue
 	// also denies.
 	restricted, err := s.packRestricted(ctx, pack, scope.LibraryFilter())
 	if err != nil {
-		return nil, http.StatusInternalServerError, "offline pack unavailable"
+		return livePackContent{}, err
 	}
 	if restricted && !scope.Revealed {
-		return nil, http.StatusForbidden, "offline pack requires reveal"
+		return livePackContent{}, errPackRequiresReveal
 	}
 	// Live Sealed re-check (ADR-0098 area 2): a Sealed Library serves NOTHING.
 	// Re-derive Sealed state from the encryption seam so a member sealed AFTER
@@ -167,23 +192,23 @@ func (s *Service) livePackItems(ctx context.Context, pack store.OfflinePack, sco
 	// does NOT lift Sealed, unlike restricted).
 	sealed, err := s.PackHasSealedMember(ctx, pack)
 	if err != nil {
-		return nil, http.StatusInternalServerError, "offline pack unavailable"
+		return livePackContent{}, err
 	}
 	if sealed {
-		return nil, http.StatusForbidden, "offline pack sealed"
+		return livePackContent{}, errPackSealed
 	}
 	// Live membership visibility re-check (CORE-3116): every frozen Media
 	// member must remain visible under the caller's live playback filter,
 	// matching Content and Manifest when the caller loses Library access, a
 	// certification ceiling tightens, or a member is trashed.
-	items, visible, err := s.packMembersVisible(ctx, pack, scope.PlaybackFilter())
+	items, libraries, err := s.packMembersVisible(ctx, pack, scope.PlaybackFilter())
 	if err != nil {
-		return nil, http.StatusInternalServerError, "media unavailable"
+		return livePackContent{}, err
 	}
-	if !visible {
-		return nil, http.StatusNotFound, "media unavailable"
+	if len(items) == 0 {
+		return livePackContent{}, errPackMediaUnavailable
 	}
-	return items, http.StatusOK, ""
+	return livePackContent{items: items, libraries: libraries, requiresReveal: restricted}, nil
 }
 
 // Manifest serves the encrypted-at-rest-eligible manifest blob for a pack after
@@ -220,18 +245,14 @@ func (h *HTTPHandlers) Content(w http.ResponseWriter, r *http.Request) {
 	}
 	var pack store.OfflinePack
 	var items []store.OfflinePackItem
-	var scope auth.Scope
-	var hash [sha256.Size]byte
-	var status int
-	var message string
-	if len(header) > 0 {
-		pack, items, scope, hash, status, message = h.authorizeDownload(r, header, store.OfflinePackID(credentialOrID))
-	} else {
+	if len(header) == 0 {
+		var status int
+		var message string
 		pack, items, _, _, status, message = h.authorizeToken(r, credentialOrID)
-	}
-	if status != http.StatusOK {
-		http.Error(w, message, status)
-		return
+		if status != http.StatusOK {
+			http.Error(w, message, status)
+			return
+		}
 	}
 	mediaIDText, partRaw, hasPart := strings.Cut(strings.Trim(mediaIDRaw, "/"), "/")
 	part := 0
@@ -243,14 +264,19 @@ func (h *HTTPHandlers) Content(w http.ResponseWriter, r *http.Request) {
 		}
 		part = parsed
 	}
-	mediaID := store.MediaID(mediaIDText)
-	var found store.OfflinePackItem
-	for _, item := range items {
-		if item.MediaID == mediaID && item.PartOrdinal == part {
-			found = item
-			break
-		}
+	target := store.OfflinePackDownloadTarget{
+		PackID: store.OfflinePackID(credentialOrID), MediaID: store.MediaID(mediaIDText), PartOrdinal: part,
 	}
+	var download downloadAuthorization
+	if len(header) > 0 {
+		var authorized bool
+		download, authorized = h.authorizeDownload(w, r, header, target)
+		if !authorized {
+			return
+		}
+		pack, items = download.pack, download.items
+	}
+	found := packPart(items, target)
 	if found.MediaID == "" {
 		http.Error(w, "unknown offline pack item", http.StatusNotFound)
 		return
@@ -265,11 +291,20 @@ func (h *HTTPHandlers) Content(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	if len(header) > 0 && !h.consumeDownload(w, r, hash, pack.ID, scope) {
+	if len(header) > 0 && !h.consumeDownload(w, r, download) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/vnd.beamfall.offline-pack")
 	http.ServeContent(w, r, filepath.Base(found.CiphertextPath), info.ModTime(), f)
+}
+
+func packPart(items []store.OfflinePackItem, target store.OfflinePackDownloadTarget) store.OfflinePackItem {
+	for _, item := range items {
+		if item.MediaID == target.MediaID && item.PartOrdinal == target.PartOrdinal {
+			return item
+		}
+	}
+	return store.OfflinePackItem{}
 }
 
 // errPackMemberScope is the single refusal for a pack member whose stored path

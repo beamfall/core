@@ -102,6 +102,11 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// A plane can start sealed after a restart. Invalidate its previous
+	// download grants before making it available again.
+	if err := s.invalidateOfflinePackDownloadGrantsForLibraryLocked(ctx, libraryID); err != nil {
+		return err
+	}
 	paths := s.encryptedLibraryDBPaths(libraryID)
 	if err := os.MkdirAll(filepath.Dir(paths.ciphertext), 0o700); err != nil {
 		return err
@@ -253,6 +258,11 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 	}
 	if !s.encryptedDBLifecycleEnable {
 		return ErrEncryptedLibraryDBDisabled
+	}
+	// Commit invalidation before closing the plane. The same store lock
+	// excludes grant creation and consumption until the seal finishes.
+	if err := s.invalidateOfflinePackDownloadGrantsForLibraryLocked(ctx, libraryID); err != nil {
+		return err
 	}
 	db := s.encryptedDBs[libraryID]
 	if db == nil {

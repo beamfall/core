@@ -1600,10 +1600,8 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	// A snapshot can predate redemption or revocation. Clear these short-lived
 	// credentials in the verified staging copy before a restore or rollback
 	// can publish it.
-	if manifest.Databases["catalog"].SchemaVersion >= offlinePackDownloadGrantSchemaVersion {
-		if err := clearRestoredOfflinePackDownloadGrants(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
-			return fmt.Errorf("clear restored offline pack download grants: %w", err)
-		}
+	if err := clearRestoredOfflinePackDownloadGrants(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
+		return fmt.Errorf("clear restored offline pack download grants: %w", err)
 	}
 	for key, snapshot := range manifest.Databases {
 		if snapshot.Database != encryptedLibraryDBLabel {
@@ -1634,13 +1632,20 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	}
 }
 
-func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) error {
+func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) (err error) {
 	db, err := openSQLiteWriter(path)
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	var exists bool
+	if err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'offline_pack_download_grant')
+	`).Scan(&exists); err != nil || !exists {
+		return err
+	}
 	_, err = db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`)
-	return errors.Join(err, db.Close())
+	return err
 }
 
 // copyVerified0600 copies a backup snapshot to dest and verifies the restored

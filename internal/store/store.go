@@ -325,6 +325,9 @@ var ErrSessionNotFound = errors.New("session not found")
 // ErrSessionExpired reports that the request's session has expired.
 var ErrSessionExpired = errors.New("session expired")
 
+// ErrDeviceNotFound reports that a Device lookup did not find its record.
+var ErrDeviceNotFound = errors.New("device not found")
+
 // IntegrationSetupAttemptKey names the throttle lane of an admin setup
 // sign-in for the owner Profile.
 func IntegrationSetupAttemptKey(owner ProfileID) string {

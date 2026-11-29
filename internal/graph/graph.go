@@ -771,7 +771,7 @@ type OfflinePackService interface {
 	Packs(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
 	SyncProgress(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, bytesReady, bytesTotal int64) (store.OfflinePack, error)
 	IssuePackGrant(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (string, error)
-	IssueDownloadGrant(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (string, time.Time, error)
+	IssueDownloadGrant(ctx context.Context, scope auth.Scope, target store.OfflinePackDownloadTarget) (string, time.Time, error)
 	// Background builds that have not sealed yet (CORE-1743).
 	TrackBuild(ctx context.Context, payload []byte) (store.OfflinePackBuild, error)
 	Builds(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)

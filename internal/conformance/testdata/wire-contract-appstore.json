@@ -14258,6 +14258,20 @@
     {
       "field": "issueofflinepackdownloadgrant",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "id",
+          "kind": "string"
+        },
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "partOrdinal",
+          "kind": "int"
+        }
+      ],
       "children": [
         {
           "name": "expiresAt",
