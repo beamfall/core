@@ -110,7 +110,9 @@ func TestDispatcherRoutesByPlatform(t *testing.T) {
 	if !d.Configured() {
 		t.Fatal("dispatcher with backends must report configured")
 	}
-	_ = d.SendTo(context.Background(), PlatformFCM, "tok-fcm", Payload{Type: "t", EventID: "e1"})
+	if err := d.SendTo(t.Context(), PlatformFCM, "tok-fcm", Payload{Type: "t", EventID: rand.Text()}); err != nil {
+		t.Fatal(err)
+	}
 	if apns.calls != 0 || fcm.calls != 1 {
 		t.Fatalf("expected FCM-only routing, got apns=%d fcm=%d", apns.calls, fcm.calls)
 	}
@@ -118,6 +120,16 @@ func TestDispatcherRoutesByPlatform(t *testing.T) {
 	err := d.SendTo(context.Background(), PlatformWebPush, "tok", Payload{Type: "t", EventID: "e"})
 	if !errors.As(err, &ErrPushNotConfigured{}) {
 		t.Fatalf("unconfigured platform should refuse, got %v", err)
+	}
+}
+
+func TestDispatcherRejectsNonOpaqueEventID(t *testing.T) {
+	backend := &recordingBackend{}
+	d := NewDispatcher(map[PushPlatform]Backend{PlatformFCM: backend})
+	err := d.Fanout(t.Context(), []Target{{Platform: PlatformFCM, Token: "token"}},
+		Payload{Type: "access_request", EventID: "acreq-profile-default-private-request-id"})
+	if err == nil || backend.calls != 0 {
+		t.Fatalf("unsafe ID: err=%v, backend calls=%d, want rejection before delivery", err, backend.calls)
 	}
 }
 

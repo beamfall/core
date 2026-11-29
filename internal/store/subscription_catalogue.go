@@ -137,63 +137,75 @@ func (s *Store) UpsertSubscriptionCatalog(ctx context.Context, id SubscriptionID
 // selection in the same transaction as the first catalogue. The selector runs
 // only for an empty catalogue. It may be nil when no initial selection is needed.
 func (s *Store) UpsertSubscriptionCatalogWithInitialDownloads(ctx context.Context, id SubscriptionID, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string) ([]SubscriptionEntry, error) {
+	created, _, err := s.upsertSubscriptionCatalog(ctx, id, entries, now, selectInitial, false, nil)
+	return created, err
+}
+
+// UpsertPolledSubscriptionCatalog commits the catalogue and inbox events
+// together, then returns the events eligible for best-effort push delivery.
+func (s *Store) UpsertPolledSubscriptionCatalog(ctx context.Context, id SubscriptionID, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]Notification, error) {
+	_, pushes, err := s.upsertSubscriptionCatalog(ctx, id, entries, now, selectInitial, true, resolveCertification)
+	return pushes, err
+}
+
+func (s *Store) upsertSubscriptionCatalog(ctx context.Context, id SubscriptionID, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string, notify bool, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]SubscriptionEntry, []Notification, error) {
 	if id == "" {
-		return nil, errors.New("subscription ID is required")
+		return nil, nil, errors.New("subscription ID is required")
 	}
 	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	subscription, err := scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var encrypted int
 	if err := s.catalogR.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, subscription.LibraryID).Scan(&encrypted); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if encrypted != 0 {
-		return nil, ErrSubscriptionCatalogUnsupported
+		return nil, nil, ErrSubscriptionCatalogUnsupported
 	}
-	created, minted, err := s.upsertSubscriptionCatalogSQL(ctx, subscription, entries, now.UTC(), selectInitial)
+	created, minted, pushes, err := s.upsertSubscriptionCatalogSQL(ctx, subscription, entries, now.UTC(), selectInitial, notify, resolveCertification)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, mediaID := range minted {
 		if eventErr := s.appendMediaEventLocked(ctx, MediaEventCreated, mediaID, nil, now.UTC()); eventErr != nil {
 			slog.Warn("media outbox event append failed", "kind", MediaEventCreated, "media", mediaID, "error", eventErr)
 		}
 	}
-	return created, nil
+	return created, pushes, nil
 }
 
-func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription Subscription, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string) ([]SubscriptionEntry, []MediaID, error) {
+func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription Subscription, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string, notify bool, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]SubscriptionEntry, []MediaID, []Notification, error) {
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer tx.Rollback()
 
 	known := map[string]MediaID{}
 	rows, err := tx.QueryContext(ctx, `SELECT guid, media_id FROM subscription_entry WHERE subscription_id = ?`, subscription.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for rows.Next() {
 		var guid string
 		var mediaID MediaID
 		if err := rows.Scan(&guid, &mediaID); err != nil {
 			_ = rows.Close()
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		known[guid] = mediaID
 	}
 	if err := rows.Close(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	firstSeen := now
 	initialSelection := len(known) == 0 && selectInitial != nil && len(entries) > 0
@@ -236,7 +248,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription S
 				continue // a duplicate GUID later in the same document
 			}
 			if err := refreshSubscriptionEntryTx(ctx, tx, subscription.ID, guid, mediaID, title, entry); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			known[guid] = ""
 			continue
@@ -256,7 +268,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription S
 		}
 		archived, path, err := archivedSubscriptionMediaTx(ctx, tx, subscription, guid)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if archived != "" {
 			row.MediaID, row.DownloadState, row.DownloadPath, row.Downloaded = archived, EntryDownloadDownloaded, path, true
@@ -267,7 +279,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription S
 			row.MediaID = SubscriptionEntryMediaID(subscription.LibraryID, subscription.ID, guid)
 			inserted, err := insertSubscriptionEntryMediaTx(ctx, tx, subscription, row, entry)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			if inserted {
 				minted = append(minted, row.MediaID)
@@ -276,7 +288,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription S
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO media_external_id(media_id, scheme, value) VALUES (?, ?, ?)
 		`, row.MediaID, subscriptionFeedGUIDScheme, feedGUIDExternalID(guid)); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO subscription_entry(subscription_id, guid, media_id, feed_position, published_at_ms,
@@ -285,7 +297,7 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription S
 		`, row.SubscriptionID, row.GUID, row.MediaID, row.FeedPosition, unixMilliOrZero(row.PublishedAt),
 			row.FirstSeenAt.UnixMilli(), row.EnclosureURL, row.EnclosureType, row.EnclosureLength,
 			row.DownloadState, row.DownloadPath); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		created = append(created, row)
 	}
@@ -293,18 +305,25 @@ func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription S
 	slices.SortStableFunc(created, func(a, b SubscriptionEntry) int { return a.FeedPosition - b.FeedPosition })
 	if subscription.Title == "" && feedTitle != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE subscription SET title = ? WHERE id = ? AND title = ''`, feedTitle, subscription.ID); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if initialSelection && len(created) > 0 {
 		if err := recordInitialSubscriptionPollTx(ctx, tx, subscription.ID, now); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
+		}
+	}
+	var pushes []Notification
+	if notify {
+		pushes, err = s.recordSubscriptionNotifications(ctx, tx, subscription, created, minted, now, resolveCertification)
+		if err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return created, minted, nil
+	return created, minted, pushes, nil
 }
 
 // refreshSubscriptionEntryTx updates a known entry's feed-sourced fields. The

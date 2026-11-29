@@ -845,6 +845,11 @@
     "tier": "session"
   },
   {
+    "field": "notification",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "notifications",
     "effect": "read",
     "tier": "session"
@@ -1575,6 +1580,11 @@
     "tier": "session"
   },
   {
+    "field": "setfollownotifications",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "sethomelayout",
     "effect": "write",
     "tier": "session"
@@ -1720,6 +1730,11 @@
     "tier": "session"
   },
   {
+    "field": "setsubscriptionnotificationsettings",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setsubscriptionretention",
     "effect": "write",
     "tier": "session"
@@ -1816,6 +1831,11 @@
   },
   {
     "field": "subscriptionfollow",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "subscriptionnotificationsettings",
     "effect": "read",
     "tier": "session"
   },

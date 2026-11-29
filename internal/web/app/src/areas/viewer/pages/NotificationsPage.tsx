@@ -1,12 +1,14 @@
 import { Bell } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
+import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
 import type { NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { SubscriptionNotificationSettings } from "../components/SubscriptionNotificationSettings";
 import { ViewerActions } from "../components/ViewerActions";
 import { mediaPath } from "../lib/mediaAddress";
 import {
@@ -34,6 +36,29 @@ type TFunction = ReturnType<typeof useT>;
 export function NotificationsPage() {
   const t = useT();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const eventID = params.get("eventId");
+  const [missingEvent, setMissingEvent] = useState<string | null>(null);
+  useEffect(() => {
+    if (!eventID) return;
+    let live = true;
+    void fetchNotification(eventID).then(
+      (notification) => {
+        if (!live) return;
+        if (notification?.kind === "subscription-new" && notification.ref) {
+          navigate(mediaPath("media", notification.ref), { replace: true });
+        } else {
+          setMissingEvent(eventID);
+        }
+      },
+      () => {
+        if (live) setMissingEvent(eventID);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [eventID, navigate]);
   const [notifications, setNotifications] = useState<NotificationInfo[]>([]);
   const [joiningID, setJoiningID] = useState("");
   const [loading, setLoading] = useState(true);
@@ -139,6 +164,9 @@ export function NotificationsPage() {
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
         <IconHeading icon={Bell} title={t("notificationsTitle")} lead={t("notificationsLead")} />
 
+        <SubscriptionNotificationSettings />
+        {eventID && missingEvent === eventID && <p role="status">{t("notificationUnavailable")}</p>}
+
         <section aria-labelledby="notifications-inbox" className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 items-baseline gap-3">
@@ -208,6 +236,7 @@ function NotificationRow({
       : "watchPartyJoin";
   // Requests filed before they had their own kind arrived as invites to the
   // host's own party; those are not invites.
+  const newEntries = notification.kind === "subscription-new";
   const joinable =
     notification.kind === "watch-party-invite" &&
     notification.ref !== "" &&
@@ -233,20 +262,30 @@ function NotificationRow({
         />
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--text-muted)]">
-            <span>{notificationKindLabel(notification.kind, t)}</span>
+            {!newEntries && <span>{notificationKindLabel(notification.kind, t)}</span>}
             {!notification.read && <span className="sr-only">{t("notificationsUnread")}</span>}
             <span aria-hidden>·</span>
             <span>{formatDateTime(notification.createdAt)}</span>
           </div>
           <span className="text-sm font-medium text-[var(--text-primary)]">
-            {notification.title}
+            {newEntries ? t("notificationNewEntries") : notification.title}
           </span>
+          {newEntries && (notification.mediaCount ?? 0) > 1 && (
+            <span className="text-sm text-[var(--text-secondary)]">
+              {t("notificationBatchCount", { count: notification.mediaCount ?? 0 })}
+            </span>
+          )}
           {notification.body && (
             <span className="text-sm text-[var(--text-secondary)]">{notification.body}</span>
           )}
         </div>
       </div>
       <div className="flex gap-2 self-start sm:self-center">
+        {newEntries && notification.ref && (
+          <Link className="text-sm underline" to={mediaPath("media", notification.ref)}>
+            {t("notificationOpenMedia")}
+          </Link>
+        )}
         {joinable && (
           <Button size="sm" disabled={joining} onClick={() => onJoinParty(notification)}>
             {t(joining ? "watchPartyJoining" : joinLabel)}

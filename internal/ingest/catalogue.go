@@ -55,10 +55,13 @@ func (p *Poller) catalogue(ctx context.Context, subscription store.Subscription,
 			return selectByPolicy(policy, true, document.Serial, subscription.AddedAt, entries, nil)
 		}
 	}
-	_, err = p.store.UpsertSubscriptionCatalogWithInitialDownloads(ctx, subscription.ID, rows, now, selectInitial)
+	pushes, err := p.store.UpsertPolledSubscriptionCatalog(ctx, subscription.ID, rows, now, selectInitial, p.certification)
 	encrypted := errors.Is(err, store.ErrSubscriptionCatalogUnsupported)
 	if err != nil && !encrypted {
 		return nil, false, err
+	}
+	if len(pushes) > 0 && p.notifyNewEntries != nil {
+		p.notifyNewEntries(ctx, pushes)
 	}
 	firstPoll := subscription.LastPolledAt.IsZero()
 	if !firstPoll && !encrypted && p.certification != nil {

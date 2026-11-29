@@ -511,9 +511,15 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	159: dispatchFieldBlock159,
 	160: dispatchFieldBlock160,
 	161: dispatchFieldBlock161,
+	162: dispatchFieldBlock162,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
+	"notification":                        newFieldHandler("notification", "notification", fieldRead, roleSession, 162),
+	"subscriptionnotificationsettings":    newFieldHandler("subscriptionNotificationSettings", "subscriptionNotificationSettings", fieldRead, roleSession, 162),
+	"setfollownotifications":              newFieldHandler("setFollowNotifications", "setFollowNotifications", fieldMutation, roleSession, 162),
+	"setsubscriptionnotificationsettings": newFieldHandler("setSubscriptionNotificationSettings", "setSubscriptionNotificationSettings", fieldMutation, roleSession, 162),
+
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
 	"accessgrantsforprofile":             newFieldHandler("accessGrantsForProfile", "accessGrantsForProfile", fieldRead, roleSession, 101),
@@ -5107,6 +5113,28 @@ func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
 	if fields["managedlivesessions"] {
 		sessions, err := dispatch.handler.managedLiveSessions(dispatch.ctx, dispatch.scope)
 		return resolveField(dispatch, "managedlivesessions", sessions, err)
+	}
+	return response{}
+}
+
+func dispatchFieldBlock162(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["notification"] {
+		item, err := h.notification(ctx, scope, req)
+		return resolveField(dispatch, "notification", item, err)
+	}
+	if fields["subscriptionnotificationsettings"] {
+		settings, err := h.subscriptionNotificationSettings(ctx, scope)
+		return resolveField(dispatch, "subscriptionnotificationsettings", settings, err)
+	}
+	if fields["setsubscriptionnotificationsettings"] {
+		settings, err := h.setSubscriptionNotificationSettings(ctx, scope, req)
+		return resolveField(dispatch, "setsubscriptionnotificationsettings", settings, err)
+	}
+	if fields["setfollownotifications"] {
+		info, err := h.setFollowNotifications(ctx, scope, req)
+		return resolveField(dispatch, "setfollownotifications", info, err)
 	}
 	return response{}
 }

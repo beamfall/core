@@ -701,7 +701,8 @@ type Handler struct {
 	// back to the polled inbox. The seam takes a token + platform only; the
 	// resolver supplies the calling session's own Profile/Device, so a session
 	// can never register a token for another device.
-	pushRegistrar PushRegistrar
+	pushRegistrar    PushRegistrar
+	webPushPublicKey string
 	// extensionPusher fans a parental extension request out to every adult
 	// Profile's devices. Nil (the default) or a dormant
 	// dispatcher makes the push a no-op — the request, the adults' inbox
@@ -4046,10 +4047,11 @@ func (h *Handler) subscriptions(ctx context.Context, scope auth.Scope, req reque
 // viewer sessions. (The private-feed credential itself is never in
 // SubscriptionInfo at all — it lives in the secure store.)
 type FollowInfo struct {
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	Followed      bool   `json:"followed"`
-	NewEntryRoute string `json:"newEntryRoute"`
+	ID                    string `json:"id"`
+	Title                 string `json:"title"`
+	Followed              bool   `json:"followed"`
+	NewEntryRoute         string `json:"newEntryRoute"`
+	NewEntryNotifications bool   `json:"newEntryNotifications"`
 }
 
 func (h *Handler) setFollow(ctx context.Context, scope auth.Scope, req request) (FollowInfo, error) {
@@ -4089,7 +4091,11 @@ func (h *Handler) followInfo(ctx context.Context, scope auth.Scope, subscription
 	if err != nil {
 		return FollowInfo{}, err
 	}
-	return FollowInfo{ID: string(subscription.ID), Title: subscription.Title, Followed: followed, NewEntryRoute: route}, nil
+	on, err := h.store.FollowNotifications(ctx, scope.ProfileID, subscription.ID)
+	if err != nil {
+		return FollowInfo{}, err
+	}
+	return FollowInfo{ID: string(subscription.ID), Title: subscription.Title, Followed: followed, NewEntryRoute: route, NewEntryNotifications: on}, nil
 }
 
 // followNewEntryRoute is the caller's route; a scope without a Profile reads
@@ -7276,6 +7282,9 @@ func formatOptionalTime(value time.Time) string {
 
 // queryFields are the scoped top-level fields that only read state.
 var queryFields = map[string]bool{
+	"notification":                     true,
+	"subscriptionnotificationsettings": true,
+
 	"connectionendpoints":    true,
 	"navigationmanifest":     true,
 	"manifest":               true,
@@ -7442,6 +7451,9 @@ var queryFields = map[string]bool{
 
 // mutationFields are the scoped top-level fields that write or command state.
 var mutationFields = map[string]bool{
+	"setfollownotifications":              true,
+	"setsubscriptionnotificationsettings": true,
+
 	"switchprofile":                true,
 	"precomputeplaybackrenditions": true,
 	"evictplaybackrenditioncache":  true,

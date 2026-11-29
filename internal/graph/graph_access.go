@@ -283,17 +283,19 @@ func (h *Handler) notifyAdultsOfAccessRequest(ctx context.Context, r store.Acces
 		if p.Kind != store.ProfileAdult {
 			continue
 		}
-		notificationID := "acreq-" + string(p.ID) + "-" + r.ID
-		if err := h.store.CreateNotification(ctx, store.Notification{
-			ID:                 notificationID,
+		legacyID := "acreq-" + string(p.ID) + "-" + r.ID
+		notificationID, err := h.store.CreateRequestNotification(ctx, store.Notification{
 			RecipientProfileID: p.ID,
 			Kind:               store.NotificationAccessRequest,
 			Title:              storedNotificationTitle(store.NotificationAccessRequest),
 			Ref:                r.ID,
-		}); err != nil {
+		}, legacyID)
+		if err != nil {
 			return err
 		}
-		pushTargets = append(pushTargets, PushNotificationTarget{ProfileID: p.ID, NotificationID: notificationID})
+		if notificationID != "" {
+			pushTargets = append(pushTargets, PushNotificationTarget{ProfileID: p.ID, NotificationID: notificationID})
+		}
 	}
 	if h.accessRequestPusher != nil {
 		_ = h.accessRequestPusher.Push(ctx, pushTargets)

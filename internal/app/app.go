@@ -1179,27 +1179,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		queueHydrationTagBackfills(ctx, st, metadataHydrators, jobWake, logger)
 	}
 	backfillHydration(ctx)
-	// Device push-token registration: the persisting
-	// registrar replaces the old no-op seam. It is gated by the same default-off
-	// flag the seam used (config.PushRegistrationEnabled) and persists the token
-	// against the enrolled-device record so a later credential configure can
-	// dispatch without re-enrollment. The token is an opaque routing handle, not
-	// an invariant-#5 secret. Dispatch (APNs/FCM/Web-Push) is a separate,
-	// operator-credential-gated layer built in internal/push; it stays dormant
-	// until credentials are configured.
+	pushDispatcher := push.NewDispatcher(nil)
+	var webPush *push.ProtectedWebPush
+	var webPushPublicKey string
+	if cfg.PushRegistrationEnabled {
+		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger)
+	}
 	graphPushRegistrar := pushRegistrarAdapter{
 		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		webPush:   webPush,
 	}
-	// Parental extension-request push fan-out: an
-	// approval-pending request is pushed to every adult Profile's enrolled
-	// devices through the push.Dispatcher. The dispatcher is built from whatever
-	// operator backends are configured; APNs/FCM/Web-Push credentials are still
-	// deferred, so it is DORMANT (no backends → Configured()==false) and the
-	// fan-out is a best-effort no-op today — the request, the adults' inbox
-	// notifications, and the managed Profile's SSE outcome all still fire, and a
-	// later credential configure activates real push without touching this wiring.
-	// The payload carries only {type, eventId} (invariant #5).
-	pushDispatcher := push.NewDispatcher(nil)
+	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
+		sendSubscriptionNotifications(ctx, st, pushDispatcher, logger, notifications)
+	})
 	extensionPusher := graph.NewExtensionStorePusher(st, pushDispatcher)
 	accessRequestPusher := graph.NewAccessRequestStorePusher(st, pushDispatcher)
 	// Ambient Group Conductor: the in-memory registry of
@@ -1674,6 +1666,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
+	graphHandler.SetWebPushPublicKey(webPushPublicKey)
 	graphHandler.SetFeedErrorClassifier(ingest.ClassifyFeedError)
 	app := &App{
 		cfg:                    cfg,
@@ -4047,9 +4040,19 @@ func (s pushTokenStore) UpsertDevicePushToken(ctx context.Context, t push.TokenR
 // the default-off gate and the validation live in the registrar.
 type pushRegistrarAdapter struct {
 	registrar *push.Registrar
+	webPush   *push.ProtectedWebPush
 }
 
 func (a pushRegistrarAdapter) Register(ctx context.Context, deviceID, profileID, platform, token string) error {
+	if platform == string(push.PlatformWebPush) {
+		if a.webPush == nil {
+			return push.ErrPushNotConfigured{Platform: push.PlatformWebPush}
+		}
+		var err error
+		if token, err = a.webPush.SealSubscription(token); err != nil {
+			return err
+		}
+	}
 	return a.registrar.Register(ctx, push.Registration{
 		ProfileID: profileID,
 		DeviceID:  deviceID,

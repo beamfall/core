@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -290,5 +291,52 @@ func TestRegisterDevicePushTokenDisabled(t *testing.T) {
 	}
 	if reg.called {
 		t.Fatal("disabled registrar must not be called")
+	}
+}
+
+func TestSubscriptionNotificationPreferencesAndPrivateLookup(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	ctx := t.Context()
+	const settingsQuery = `{ subscriptionNotificationSettings { enabled quietStart quietEnd timeZone } }`
+	var prefs SubscriptionNotificationSettingsInfo
+	execGraph(t, handler, authorizeViewer, settingsQuery, nil, "subscriptionNotificationSettings", &prefs)
+	if prefs.Enabled {
+		t.Fatal("profile preference defaulted on")
+	}
+	execGraph(t, handler, authorizeViewer,
+		`mutation { setSubscriptionNotificationSettings(enabled: true, quietStart: "22:00", quietEnd: "07:00", timeZone: "America/Toronto") { enabled timeZone } }`,
+		nil, "setSubscriptionNotificationSettings", &prefs)
+	if !prefs.Enabled || prefs.TimeZone != "America/Toronto" {
+		t.Fatalf("saved settings = %+v", prefs)
+	}
+	sub, err := st.AddSubscription(ctx, store.Subscription{
+		LibraryID: "library-local", FeedURL: "https://feeds.example.com/follow", Root: "/media/follow",
+	}, time.Now().Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetFollow(ctx, "profile-default", sub.ID, true, sub.AddedAt); err != nil {
+		t.Fatal(err)
+	}
+	const opts = `mutation Opt($id: String!) { setFollowNotifications(subscriptionID: $id, on: true) { followed newEntryNotifications } }`
+	var follow FollowInfo
+	execGraph(t, handler, authorizeViewer, opts, map[string]any{"id": sub.ID}, "setFollowNotifications", &follow)
+	if !follow.Followed || !follow.NewEntryNotifications {
+		t.Fatalf("saved follow = %+v", follow)
+	}
+
+	// The single-event lookup is owner-bound, even if the recipient shared
+	// its opaque ID with another enrolled Profile.
+	if err := st.CreateNotification(ctx, store.Notification{
+		ID: "another-profile-event", RecipientProfileID: "profile-managed", Kind: store.NotificationSystem,
+		Title: "private",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var event *NotificationInfo
+	execGraph(t, handler, authorizeViewer, `{ notification(id: "another-profile-event") { id ref } }`, nil, "notification", &event)
+	if event != nil {
+		t.Fatalf("found other Profile's event: %+v", event)
 	}
 }

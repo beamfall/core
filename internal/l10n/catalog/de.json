@@ -22,6 +22,8 @@
   "manifest.shelf.continue_listening": "Weiter hören",
   "media_relation.invalid_input": "Prüfen Sie das Medium, den Entitätstyp, die Beziehung und die Attribute.",
   "media_relation.undo_conflict": "Diese Zusammenführung kann nicht rückgängig gemacht werden, da danach eine Beziehung bearbeitet wurde.",
+  "notification.subscription_new.title": "Neue Einträge in einem gefolgten Abonnement",
+  "notification.invalid_quiet_hours": "Gib unterschiedliche Start- und Endzeiten und eine gültige Zeitzone ein.",
   "notification.access_request.title": "Zugriff angefragt",
   "notification.extension_request.title": "Mehr Zeit angefragt",
   "notification.watch_party_invite.title": "Watch-Party-Einladung",

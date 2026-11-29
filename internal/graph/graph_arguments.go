@@ -524,6 +524,22 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"markers": {
 		{Name: "mediaID", Kind: "string"},
 	},
+	"notification": {
+		{Name: "id", Kind: "string"},
+	},
+	"subscriptionnotificationsettings": {},
+	"setfollownotifications": {
+		{Name: "subscriptionID", Kind: "string"},
+		{Name: "on", Kind: "boolean"},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+	},
+	"setsubscriptionnotificationsettings": {
+		{Name: "enabled", Kind: "boolean"},
+		{Name: "quietStart", Kind: "string", Optional: true},
+		{Name: "quietEnd", Kind: "string", Optional: true},
+		{Name: "timeZone", Kind: "string", Optional: true},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+	},
 	"marknotificationread": {
 		{Name: "id", Kind: "string"},
 	},
@@ -748,6 +764,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string"},
 	},
 	"registerdevicepushtoken": {
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
 		{Name: "platform", Kind: "string"},
 		{Name: "token", Kind: "string"},
 	},

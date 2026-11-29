@@ -87,10 +87,24 @@ func (e ErrPushNotConfigured) Error() string {
 	return fmt.Sprintf("push dispatch not configured for platform %q", e.Platform)
 }
 
+// validEventID accepts the format produced by crypto/rand.Text for persisted
+// delivery IDs, excluding structured inbox keys at the transport boundary.
+func validEventID(id string) bool {
+	if len(id) < 26 {
+		return false
+	}
+	for _, c := range id {
+		if (c < 'A' || c > 'Z') && (c < '2' || c > '7') {
+			return false
+		}
+	}
+	return true
+}
+
 // SendTo dispatches one payload to one device, routing to the backend for the
 // device's platform. It returns ErrPushNotConfigured when no backend serves that
-// platform (dormant), ErrInvalidPlatform for an unknown platform, or the
-// backend's error on a send failure.
+// platform (dormant), ErrInvalidPlatform for an unknown platform, and an error
+// if the event ID is invalid or delivery fails.
 func (d *Dispatcher) SendTo(ctx context.Context, platform PushPlatform, token string, payload Payload) error {
 	if !platform.valid() {
 		return ErrInvalidPlatform{}
@@ -101,6 +115,9 @@ func (d *Dispatcher) SendTo(ctx context.Context, platform PushPlatform, token st
 	backend, ok := d.backends[platform]
 	if !ok {
 		return ErrPushNotConfigured{Platform: platform}
+	}
+	if !validEventID(payload.EventID) {
+		return errors.New("invalid push event ID")
 	}
 	return backend.Send(ctx, token, payload)
 }

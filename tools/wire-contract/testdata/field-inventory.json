@@ -2366,6 +2366,21 @@
       ]
     },
     {
+      "field": "notification",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "body",
+        "createdAt",
+        "id",
+        "kind",
+        "mediaCount",
+        "read",
+        "ref",
+        "title"
+      ]
+    },
+    {
       "field": "notifications",
       "effect": "read",
       "tier": "session",
@@ -2374,6 +2389,7 @@
         "createdAt",
         "id",
         "kind",
+        "mediaCount",
         "read",
         "ref",
         "title"
@@ -4727,6 +4743,7 @@
       "children": [
         "followed",
         "id",
+        "newEntryNotifications",
         "newEntryRoute",
         "title"
       ]
@@ -4738,6 +4755,19 @@
       "children": [
         "followed",
         "id",
+        "newEntryNotifications",
+        "newEntryRoute",
+        "title"
+      ]
+    },
+    {
+      "field": "setfollownotifications",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "followed",
+        "id",
+        "newEntryNotifications",
         "newEntryRoute",
         "title"
       ]
@@ -5232,6 +5262,18 @@
       ]
     },
     {
+      "field": "setsubscriptionnotificationsettings",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "enabled",
+        "quietEnd",
+        "quietStart",
+        "timeZone",
+        "webPushKey"
+      ]
+    },
+    {
       "field": "setsubscriptionretention",
       "effect": "write",
       "tier": "session",
@@ -5562,8 +5604,21 @@
       "children": [
         "followed",
         "id",
+        "newEntryNotifications",
         "newEntryRoute",
         "title"
+      ]
+    },
+    {
+      "field": "subscriptionnotificationsettings",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "enabled",
+        "quietEnd",
+        "quietStart",
+        "timeZone",
+        "webPushKey"
       ]
     },
     {

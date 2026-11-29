@@ -22,6 +22,8 @@
   "manifest.shelf.continue_listening": "Continue Listening",
   "media_relation.invalid_input": "Check the media, entity kind, relation, and attributes.",
   "media_relation.undo_conflict": "This merge cannot be undone because a relation was edited afterward.",
+  "notification.subscription_new.title": "New entries from a followed subscription",
+  "notification.invalid_quiet_hours": "Enter different start and end times and a valid time zone.",
   "notification.access_request.title": "Access requested",
   "notification.extension_request.title": "More time requested",
   "notification.watch_party_invite.title": "Watch Party invitation",

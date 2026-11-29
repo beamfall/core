@@ -29,11 +29,11 @@ const FOLLOW_FEED_MUTATION = `mutation FollowFeed($feedURL: String!, $libraryID:
 const REFRESH_SUBSCRIPTION_MUTATION = `mutation RefreshSubscription($id: String!) { refreshSubscription(id: $id) { id title healthStatus lastErrorClass failingSince nextPollAt } }`;
 const SET_DOWNLOAD_POLICY_MUTATION = `mutation SetSubscriptionDownloadPolicy($id: String!, $downloadPolicy: String!, $latestN: Int, $confirmEverything: Boolean) { setSubscriptionDownloadPolicy(id: $id, downloadPolicy: $downloadPolicy, latestN: $latestN, confirmEverything: $confirmEverything) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const SET_FOLLOW_MUTATION =
-  "mutation SetFollow($subscriptionID: String!, $on: Boolean!) { setFollow(subscriptionID: $subscriptionID, on: $on) { id title followed newEntryRoute } }";
+  "mutation SetFollow($subscriptionID: String!, $on: Boolean!) { setFollow(subscriptionID: $subscriptionID, on: $on) { id title followed newEntryRoute newEntryNotifications } }";
 const SET_FOLLOW_NEW_ENTRY_ROUTE_MUTATION =
-  "mutation SetFollowNewEntryRoute($subscriptionID: String!, $route: String!) { setFollowNewEntryRoute(subscriptionID: $subscriptionID, route: $route) { id title followed newEntryRoute } }";
+  "mutation SetFollowNewEntryRoute($subscriptionID: String!, $route: String!) { setFollowNewEntryRoute(subscriptionID: $subscriptionID, route: $route) { id title followed newEntryRoute newEntryNotifications } }";
 const SUBSCRIPTION_FOLLOW_QUERY =
-  "query SubscriptionFollow($subscriptionID: String!) { subscriptionFollow(subscriptionID: $subscriptionID) { id title followed newEntryRoute } }";
+  "query SubscriptionFollow($subscriptionID: String!) { subscriptionFollow(subscriptionID: $subscriptionID) { id title followed newEntryRoute newEntryNotifications } }";
 const SUBSCRIPTION_ENTRIES_QUERY =
   "query SubscriptionEntries($subscriptionID: String!) { subscriptionEntries(subscriptionID: $subscriptionID) { mediaID title publishedAt feedPosition enclosureLength downloadState availability played } }";
 const QUEUE_NEXT_MUTATION =

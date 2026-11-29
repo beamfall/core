@@ -36,6 +36,8 @@ const (
 
 // Notification inbox titles, rendered per request from the notification kind.
 const (
+	NotificationSubscriptionNewTitle  Key = "notification.subscription_new.title"
+	NotificationInvalidQuietHours     Key = "notification.invalid_quiet_hours"
 	NotificationAccessRequestTitle    Key = "notification.access_request.title"
 	NotificationExtensionRequestTitle Key = "notification.extension_request.title"
 	NotificationWatchPartyInviteTitle Key = "notification.watch_party_invite.title"
