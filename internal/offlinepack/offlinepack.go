@@ -436,7 +436,7 @@ func (s *Service) resolveBuildSources(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.preflightBuildSources(ctx, resolved.MediaIDs, visible, filter, req, quality)
+	sources, err := s.preflightBuildSources(ctx, scope, resolved.MediaIDs, visible, filter, req, quality)
 	if err != nil {
 		return nil, err
 	}
@@ -544,7 +544,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	manifestItems := make([]ManifestItem, 0, len(sources))
 	librarySet := map[string]struct{}{}
 	for _, source := range sources {
-		sum, err := s.packSourceDigest(source)
+		sum, err := s.packSourceDigest(ctx, scope, source)
 		if err != nil {
 			return store.OfflinePack{}, err
 		}
@@ -628,7 +628,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		if closeReaderErr != nil {
 			return store.OfflinePack{}, closeReaderErr
 		}
-		if err := s.reauthorizeStaged(ctx, scope, source); err != nil {
+		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return store.OfflinePack{}, err
 		}
 		items[i].CiphertextPath = path
@@ -654,7 +654,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	}
 	// Last of all, so nothing revoked while the items were encrypted is
 	// signed or persisted.
-	if err := s.reauthorizeStaged(ctx, scope, sources...); err != nil {
+	if err := s.reauthorizeBuildSources(ctx, scope, sources...); err != nil {
 		return store.OfflinePack{}, err
 	}
 	manifestJWS, err := s.authority.SignManifest(manifestClaims)

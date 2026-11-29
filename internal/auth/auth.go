@@ -539,8 +539,8 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 // still reads. A disabled Profile, or a managed one outside its access
 // schedule, is refused; the Library grants, certification ceilings and access
 // grants are re-derived as a session of the Profile would resolve them, and
-// Reveal and admin authority can only narrow. The session and device are not
-// re-checked.
+// Reveal and admin authority can only narrow. A captured Reveal requires a
+// live, revealed session still bound to the same Profile and Device.
 func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, profile store.Profile) (Scope, error) {
 	if scope.ProfileID == "" || profile.ID != scope.ProfileID {
 		return Scope{}, errors.New("profile does not match the scope")
@@ -559,6 +559,9 @@ func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, prof
 		scope.Revealed = false
 		scope.Admin = false
 		scope.AdminUntil = time.Time{}
+	} else if scope.Revealed {
+		live, err := s.Scope(ctx, scope.SessionID)
+		scope.Revealed = err == nil && live.ProfileID == profile.ID && live.DeviceID == scope.DeviceID && live.Revealed
 	}
 	if !scope.AllLibraries {
 		scope.LibraryIDs = append([]store.LibraryID(nil), profile.Library...)

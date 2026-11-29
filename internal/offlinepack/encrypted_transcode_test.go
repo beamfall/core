@@ -327,7 +327,6 @@ func newEncryptedVideoFixture(t *testing.T) *encryptedVideoFixture {
 		return "media-file", "object-1", nil
 	})
 	svc.SetSealed(func(store.LibraryID) bool { return fx.sealed.Load() })
-	svc.SetScopeReauthorizer(authService.ReauthorizeProfileScope)
 	svc.SetTranscoder(fx.fileCalls.transcode)
 	svc.SetPipeDurationProbe(fx.probe)
 	svc.pipePoll = time.Millisecond
@@ -617,30 +616,46 @@ func (h readHook) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
-// TestBuildEncryptedTranscodeRevokedWhileItemsSeal pins that a Seal, a
-// disabled Profile, a withdrawn Library grant or a tightened certification
-// ceiling landing while the final item is encrypted into the pack, or after it
-// is sealed but before the pack is signed, discards the pack: nothing ready is
-// persisted and nothing is left.
+// CORE-2002: an authorization change during item encryption or after the final
+// item is sealed but before signing discards the pack and its files.
+func TestBuildEncryptedOriginalRevokedWhileItemsSeal(t *testing.T) {
+	testBuildEncryptedRevokedWhileItemsSeal(t, QualityOriginal)
+}
+
 func TestBuildEncryptedTranscodeRevokedWhileItemsSeal(t *testing.T) {
+	testBuildEncryptedRevokedWhileItemsSeal(t, QualityMedium)
+}
+
+func testBuildEncryptedRevokedWhileItemsSeal(t *testing.T, quality string) {
+	t.Helper()
 	revocations := []struct {
 		name string
 		// setup, when set, prepares the build's target and returns its ref.
 		setup  func(*testing.T, *encryptedVideoFixture) string
-		revoke func(*encryptedVideoFixture)
+		revoke func(*testing.T, *encryptedVideoFixture)
 	}{
-		{"library sealed", nil, func(fx *encryptedVideoFixture) { fx.sealed.Store(true) }},
-		{"profile disabled", nil, func(fx *encryptedVideoFixture) {
+		{"library sealed", nil, func(_ *testing.T, fx *encryptedVideoFixture) { fx.sealed.Store(true) }},
+		{"profile disabled", nil, func(_ *testing.T, fx *encryptedVideoFixture) {
 			fx.profiles.setEdit(func(p *store.Profile) error { p.Disabled = true; return nil })
 		}},
-		{"library withdrawn", nil, func(fx *encryptedVideoFixture) {
+		{"library withdrawn", nil, func(_ *testing.T, fx *encryptedVideoFixture) {
 			fx.profiles.setEdit(func(p *store.Profile) error { p.Library = nil; return nil })
 		}},
-		// The build resolves an R-rated film under a ceiling of R, then the
-		// ceiling drops to PG and hides it.
-		{"certification ceiling tightened", certifiedFilmTarget, func(fx *encryptedVideoFixture) {
+		{"reveal withdrawn", func(t *testing.T, fx *encryptedVideoFixture) string {
+			setFixtureClass(t, fx.st, "media-archive", store.MediaClassVideo)
+			fx.scope = scopeFor(t, fx.auth, "session-revealed")
+			file := fixtureMediaFiles(t, fx.st, fx.scope, "media-archive")[0]
+			fx.source.serve(file.Path, fx.body, fmp4Seconds*time.Second)
+			return "media-archive"
+		}, func(t *testing.T, fx *encryptedVideoFixture) {
+			if err := fx.st.SetSessionRevealed(t.Context(), fx.scope.SessionID, false); err != nil {
+				t.Fatalf("withdraw Reveal: %v", err)
+			}
+		}},
+		// The item stays listed when the ceiling drops, but its bytes are denied.
+		{"certification ceiling tightened", certifiedFilmTarget, func(_ *testing.T, fx *encryptedVideoFixture) {
 			fx.profiles.setEdit(func(p *store.Profile) error {
-				p.CertificationCeilings = []store.ProfileCertificationCeiling{{PluginID: "filmtv", Ceiling: "PG", FilterVisibility: "hide"}}
+				p.CertificationCeilings = []store.ProfileCertificationCeiling{{PluginID: "filmtv", Ceiling: "PG", FilterVisibility: "locked"}}
 				return nil
 			})
 		}},
@@ -676,12 +691,12 @@ func TestBuildEncryptedTranscodeRevokedWhileItemsSeal(t *testing.T) {
 					encrypted.Add(1)
 					if during {
 						src = io.MultiReader(io.LimitReader(src, 1024), readHook(func() {
-							rv.revoke(fx)
+							rv.revoke(t, fx)
 							revokedMid.Store(true)
 						}), src)
 					}
 					err := EncryptPackItemTo(dst, cek, manifestDigest, index, size, digest, src)
-					itemSealed.Store(true)
+					itemSealed.Store(err == nil)
 					return err
 				}
 				fx.profiles.mu.Lock()
@@ -691,7 +706,7 @@ func TestBuildEncryptedTranscodeRevokedWhileItemsSeal(t *testing.T) {
 					}
 					reportedAfter.Store(true)
 					if !during {
-						rv.revoke(fx)
+						rv.revoke(t, fx)
 					}
 				}
 				fx.profiles.mu.Unlock()
@@ -699,17 +714,21 @@ func TestBuildEncryptedTranscodeRevokedWhileItemsSeal(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				req := fx.request(QualityMedium)
+				req := fx.request(quality)
 				req.PackID = packID
 				req.TargetRef = target
-				if _, err := fx.svc.BuildPack(context.Background(), fx.scope, req); !errors.Is(err, encderiv.ErrRevoked) {
-					t.Fatalf("BuildPack err = %v, want ErrRevoked", err)
-				}
+				pack, buildErr := fx.svc.BuildPack(t.Context(), fx.scope, req)
 				if encrypted.Load() != 1 || during != revokedMid.Load() {
 					t.Fatalf("items encrypted = %d, revoked mid-item = %v; want 1, %v", encrypted.Load(), revokedMid.Load(), during)
 				}
+				if !itemSealed.Load() {
+					t.Fatalf("fixture did not encode a complete item: %v", buildErr)
+				}
 				if !reportedAfter.Load() && !during {
 					t.Fatal("the revocation never landed after the item sealed")
+				}
+				if !errors.Is(buildErr, encderiv.ErrRevoked) {
+					t.Fatalf("BuildPack state = %q, err = %v, want ErrRevoked", pack.State, buildErr)
 				}
 				// Revoked mid-item, the build stops at that item rather than
 				// counting it sealed.

@@ -216,7 +216,7 @@ type packBuildSource struct {
 	markers []ManifestMarker
 }
 
-func (s *Service) preflightBuildSources(ctx context.Context, ids []store.MediaID, visible map[store.MediaID]store.Media, filter store.LibraryFilter, req BuildPackRequest, quality string) ([]packBuildSource, error) {
+func (s *Service) preflightBuildSources(ctx context.Context, scope auth.Scope, ids []store.MediaID, visible map[store.MediaID]store.Media, filter store.LibraryFilter, req BuildPackRequest, quality string) ([]packBuildSource, error) {
 	sources := make([]packBuildSource, 0, len(ids))
 	var total uint64
 	markerTotal, markerTitleBytes := 0, 0
@@ -282,6 +282,9 @@ func (s *Service) preflightBuildSources(ctx context.Context, ids []store.MediaID
 			} else {
 				// Fail before any transcode work when original bytes already break
 				// a bound; checkBuildBytes re-checks the final set.
+				if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
+					return nil, err
+				}
 				size, err := s.catalogPlaintextSize(media.LibraryID, file)
 				if err != nil {
 					return nil, err
@@ -441,6 +444,7 @@ func (s *Service) buildRevoked(ctx context.Context, scope auth.Scope, mediaID st
 	if err != nil {
 		return errors.New("library scope is unavailable")
 	}
+	filter.PlaybackGate = true
 	visible, err := s.store.VisibleMediaBatch(ctx, []store.MediaID{mediaID}, filter)
 	if err != nil {
 		return errors.New("media visibility is unavailable")
@@ -453,9 +457,12 @@ func (s *Service) buildRevoked(ctx context.Context, scope auth.Scope, mediaID st
 
 // packSourceDigest is the SHA-256 of the bytes an item seals. A staged
 // derivative's digest was taken over its final layout as it was staged.
-func (s *Service) packSourceDigest(source packBuildSource) ([sha256.Size]byte, error) {
+func (s *Service) packSourceDigest(ctx context.Context, scope auth.Scope, source packBuildSource) ([sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	if source.staged == nil {
+		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
+			return digest, err
+		}
 		return s.hashPackSource(source.libraryID, source.path, source.storageSize)
 	}
 	if source.staged.Size() != source.storageSize {
@@ -465,25 +472,23 @@ func (s *Service) packSourceDigest(source packBuildSource) ([sha256.Size]byte, e
 	return digest, nil
 }
 
-// openPackSource opens the bytes an item seals. A staged derivative is
-// re-authorized first, so a Seal that lands after its transcode still keeps
-// it out of the pack.
+// openPackSource opens the bytes an item seals, checking authorization first
+// for originals and staged derivatives from Encrypted Libraries.
 func (s *Service) openPackSource(ctx context.Context, scope auth.Scope, source packBuildSource) (io.ReadCloser, error) {
+	if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
+		return nil, err
+	}
 	if source.staged == nil {
 		return s.openContent(source.libraryID, source.path)
-	}
-	if err := s.reauthorizeStaged(ctx, scope, source); err != nil {
-		return nil, err
 	}
 	return source.staged.Open()
 }
 
-// reauthorizeStaged re-runs the build's authorization for each staged
-// derivative among sources. The build calls it before and after each one is
-// encrypted into the pack and over all of them before the pack is signed.
-func (s *Service) reauthorizeStaged(ctx context.Context, scope auth.Scope, sources ...packBuildSource) error {
+// reauthorizeBuildSources checks current authorization for each Encrypted
+// Library source, including Originals that never stage a derivative.
+func (s *Service) reauthorizeBuildSources(ctx context.Context, scope auth.Scope, sources ...packBuildSource) error {
 	for _, source := range sources {
-		if source.staged == nil {
+		if source.staged == nil && !s.isEncrypted(source.libraryID) {
 			continue
 		}
 		if err := s.buildRevoked(ctx, scope, source.mediaID, source.libraryID); err != nil {

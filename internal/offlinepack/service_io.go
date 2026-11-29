@@ -100,7 +100,7 @@ func (s *Service) SetSealed(sealed SealedPredicate) {
 
 // SetScopeReauthorizer wires how a build rebuilds its scope from the current
 // Profile policy at each re-check of an Encrypted Library item. Without one,
-// an encrypted transcode is refused.
+// a build containing an Encrypted Library item is refused.
 func (s *Service) SetScopeReauthorizer(reauthorize ScopeReauthorizer) {
 	s.reauthorize = reauthorize
 }

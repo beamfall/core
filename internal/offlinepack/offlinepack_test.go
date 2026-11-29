@@ -181,6 +181,7 @@ func newFixture(t *testing.T) (*Service, *auth.Service, *store.Store, func() tim
 	svc := NewService(st, authority, clock)
 	svc.SetPackRoot(t.TempDir())
 	svc.SetDeviceKeyAttestationVerifier(testAttester{})
+	svc.SetScopeReauthorizer(authService.ReauthorizeProfileScope)
 	deviceKey, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
