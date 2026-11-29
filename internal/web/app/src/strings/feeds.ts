@@ -1,4 +1,5 @@
 import { feedCatalogueStrings } from "./feeds-catalogue";
+import { feedDiscoverStrings } from "./feeds-discover";
 import { feedHealthStrings } from "./feeds-health";
 
 // CORE-2957 — following a feed, the feed home and a feed's catalogue. The
@@ -8,6 +9,7 @@ export const feedStrings = {
   en: {
     ...feedHealthStrings.en,
     ...feedCatalogueStrings.en,
+    ...feedDiscoverStrings.en,
     feedsPivot: "Following",
     feedsTrendingHeading: "Trending",
     feedsTrendingSourceIndex: "Directory index",
@@ -58,6 +60,7 @@ export const feedStrings = {
   fr: {
     ...feedHealthStrings.fr,
     ...feedCatalogueStrings.fr,
+    ...feedDiscoverStrings.fr,
     feedsPivot: "Abonnements",
     feedsTrendingHeading: "Tendances",
     feedsTrendingSourceIndex: "Index du répertoire",
@@ -108,6 +111,7 @@ export const feedStrings = {
   de: {
     ...feedHealthStrings.de,
     ...feedCatalogueStrings.de,
+    ...feedDiscoverStrings.de,
     feedsPivot: "Abonniert",
     feedsTrendingHeading: "Im Trend",
     feedsTrendingSourceIndex: "Verzeichnisindex",
@@ -160,6 +164,7 @@ export const feedStrings = {
   es: {
     ...feedHealthStrings.es,
     ...feedCatalogueStrings.es,
+    ...feedDiscoverStrings.es,
     feedsPivot: "Siguiendo",
     feedsTrendingHeading: "Tendencias",
     feedsTrendingSourceIndex: "Índice del directorio",
@@ -211,6 +216,7 @@ export const feedStrings = {
   pt: {
     ...feedHealthStrings.pt,
     ...feedCatalogueStrings.pt,
+    ...feedDiscoverStrings.pt,
     feedsPivot: "Seguindo",
     feedsTrendingHeading: "Em alta",
     feedsTrendingSourceIndex: "Índice do diretório",

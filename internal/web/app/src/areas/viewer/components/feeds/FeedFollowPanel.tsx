@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlErrorCode } from "@/lib/api";
@@ -6,7 +6,6 @@ import {
   type FeedSearchResult,
   type FeedSubscription,
   type FeedTrendingResult,
-  fetchTrendingFeeds,
   followFeed,
   searchFeeds,
 } from "@/lib/graphql";
@@ -22,6 +21,7 @@ import {
   policyHintKey,
   policyLabelKey,
 } from "../../lib/feeds";
+import { FeedDiscover } from "./FeedDiscover";
 
 type SearchState =
   | { kind: "idle" }
@@ -55,7 +55,6 @@ export function FeedFollowPanel({
   const t = useT();
   const id = useId();
   const locale = useDisplayLocale();
-  const [trending, setTrending] = useState<FeedTrendingResult[]>([]);
   const [input, setInput] = useState("");
   const [state, setState] = useState<SearchState>({ kind: "idle" });
   // Bumped by each search and each clear, so a search answered after the
@@ -67,17 +66,7 @@ export function FeedFollowPanel({
   // null: no failure; "" a failure without a classified cause.
   const [followFailed, setFollowFailed] = useState<string | null>(null);
 
-  // Trending is best-effort: no source enabled, or a failure, shows nothing.
-  useEffect(() => {
-    let live = true;
-    const { language, region } = localeSubtags(locale);
-    fetchTrendingFeeds(region, language)
-      .then((results) => live && setTrending(results))
-      .catch(() => live && setTrending([]));
-    return () => {
-      live = false;
-    };
-  }, [locale]);
+  const { language, region } = localeSubtags(locale);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -148,12 +137,20 @@ export function FeedFollowPanel({
     );
   }
 
-  function trendingSourceKey(
-    source: string,
-  ): "feedsTrendingSourceIndex" | "feedsTrendingSourceChart" | null {
-    if (source === "directory-index") return "feedsTrendingSourceIndex";
-    if (source === "directory-chart") return "feedsTrendingSourceChart";
-    return null;
+  // Every Discover result says where it came from (provenance, CORE-2966).
+  function trendingSourceKey(source: string) {
+    switch (source) {
+      case "directory-index":
+        return "feedsTrendingSourceIndex";
+      case "directory-chart":
+        return "feedsTrendingSourceChart";
+      case "directory-search":
+        return "feedsTrendingSourceSearch";
+      case "local":
+        return "feedsSuggestionSourceLocal";
+      default:
+        return null;
+    }
   }
 
   function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
@@ -271,14 +268,14 @@ export function FeedFollowPanel({
         </ul>
       )}
       {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
-      {state.kind === "idle" && trending.length > 0 && (
-        <section aria-labelledby={`${id}-trending`} className="flex flex-col gap-2">
-          <h3 id={`${id}-trending`} className="m-0 text-base font-semibold">
-            {t("feedsTrendingHeading")}
-          </h3>
-          {resultList(trending)}
-        </section>
-      )}
+      {/* Kept mounted while a search shows, so clearing the field returns to
+          Discover without fetching it again. */}
+      <div
+        hidden={state.kind !== "idle"}
+        className={state.kind === "idle" ? "flex flex-col gap-4" : "hidden"}
+      >
+        <FeedDiscover language={language} region={region} renderResults={resultList} />
+      </div>
     </section>
   );
 }

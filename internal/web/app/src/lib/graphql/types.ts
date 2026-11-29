@@ -1274,7 +1274,23 @@ export interface FeedSearchResult {
 /** One trendingFeeds result (graph.FeedTrendingResult, CORE-3554): a feed a
  * person can follow, with the directory it came from. */
 export interface FeedTrendingResult extends FeedSearchResult {
-  source: "directory-index" | "directory-chart";
+  /** directory-search (keyless category browse) and local (a feed already on
+   * this server, from followSuggestions) arrived with CORE-2966. */
+  source: "directory-index" | "directory-chart" | "directory-search" | "local";
+}
+
+/** One feedCategories entry (graph.FeedCategory, CORE-2966). */
+export interface FeedCategory {
+  id: string;
+  label: string;
+}
+
+/** One followSuggestions group (graph.FeedSuggestionGroup, CORE-2966): feeds
+ * on this server sharing related Entities (`via`) with a followed feed. */
+export interface FeedSuggestionGroup {
+  anchorTitle: string;
+  via: string[];
+  items: FeedTrendingResult[];
 }
 
 /** One catalogue entry of a Subscription (graph.SubscriptionEntryInfo).
