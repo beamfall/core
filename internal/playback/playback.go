@@ -1382,13 +1382,26 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if ov.styledSubtitleBurnIn && VideoSignalFromStreams(streams).fullTranscodeRefusal(ctx) != "" {
 		ov.styledSubtitleBurnIn = false
 	}
-	// The catalog runtime belongs to the primary Version. Probe single-Part
-	// alternatives and files whose runtime is missing on demand (CORE-2314).
-	if alternate {
+	// The catalog runtime belongs to the primary Version, and for a multi-Part
+	// Version it is the whole book's (ImportMediaFileParts stores the sum).
+	// So the negotiated file's own runtime is probed on demand for a
+	// single-Part alternative, for a multi-Part Version's primary Part and for
+	// a file whose runtime is missing (CORE-2314, CORE-3636). Delivered Parts
+	// put the probed book runtime back on the timeline below. A primary Part
+	// whose runtime stays unknown keeps the book runtime as an upper bound on
+	// its credentials' lifetime only, never on its timeline.
+	expirySeconds := 0
+	if !alternate && len(parts) > 1 {
+		expirySeconds = media.DurationSeconds
+	}
+	if alternate || len(parts) > 1 {
 		media.DurationSeconds = 0
 	}
-	if media.DurationSeconds <= 0 && len(parts) <= 1 {
+	if media.DurationSeconds <= 0 {
 		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate)
+	}
+	if media.DurationSeconds > 0 {
+		expirySeconds = media.DurationSeconds
 	}
 	timeline.DurationSeconds = media.DurationSeconds
 	barred := unknownHeightBarred(media, profile, alternate || versioned || len(versions) > 0)
@@ -1445,7 +1458,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// range requests against the same URL for the whole runtime (plus pauses and
 	// seeks). Revocation and relock are enforced live on every byte request via
 	// the session scope, so a long expiry only bounds URL replay, not access.
-	tokenLifetime := max(time.Hour, 2*time.Duration(media.DurationSeconds)*time.Second)
+	tokenLifetime := max(time.Hour, 2*time.Duration(expirySeconds)*time.Second)
 	expiresAt := s.now().Add(tokenLifetime).UTC()
 	// Stamp each Part's opaque selector now that the grant expiry is known, so the
 	// selector and Stream Token share one expiry boundary (ADR-0098 area 2).
@@ -1463,12 +1476,14 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		Foreground:              priority == PriorityForeground,
 		ExpiresAt:               expiresAt,
 	}
-	// A Media with several Versions binds the negotiated file into every token
-	// minted from this grant, the primary's included, so the byte routes serve
-	// exactly the bytes negotiated here. Unbound, a primary-file token would
-	// follow PrimaryMediaFile to another Version once its file went missing.
-	// A single-Version Media leaves it empty and keeps the primary-file path.
-	if len(versions) > 0 {
+	// A Media with several Versions, or a Version split into Parts, binds the
+	// negotiated file into every token minted from this grant, the primary's
+	// included, so the byte routes serve exactly the bytes negotiated here.
+	// Unbound, a primary-file token would follow PrimaryMediaFile to another
+	// Version, or to a later Part this decision never judged, once its file
+	// went missing. A single-file Media leaves it empty and keeps the
+	// primary-file path.
+	if len(versions) > 0 || len(parts) > 1 {
 		grant.FileFingerprint = file.ContentFingerprint
 	}
 	if burnSubtitleIndex := selectedBurnSubtitleIndex(streams, profile, selectedSubtitleIndex, ov); burnSubtitleIndex >= 0 {
@@ -1654,13 +1669,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		// A multi-Part Version streams its Parts (CORE-3636) only when every
 		// Part provably direct-plays; then, and only then, the timeline and the
 		// direct credential run the whole book, and the grant carries the Parts
-		// flag the Part route requires, bound to the negotiated primary file.
-		// Otherwise it plays exactly as before: the primary file alone.
+		// flag the Part route requires. Otherwise it plays exactly as before:
+		// the primary file alone, on its own runtime.
 		if delivered, ok := s.deliverableParts(ctx, media, file, parts, profile, selectedSubtitleIndex, ov); ok {
-			timeline.DurationSeconds = max(media.DurationSeconds, partsRuntimeSeconds(delivered))
+			timeline.DurationSeconds = partsRuntimeSeconds(delivered)
 			directExpiry = s.now().Add(max(time.Hour, 2*time.Duration(timeline.DurationSeconds)*time.Second)).UTC()
 			parts = s.mintSelectors(delivered, media.ID, scope.ProfileID, directExpiry)
-			direct.Parts, direct.FileFingerprint, direct.ExpiresAt = true, file.ContentFingerprint, directExpiry
+			direct.Parts, direct.ExpiresAt = true, directExpiry
 		}
 		token, err := s.issueDecisionGrant(ctx, direct)
 		if err != nil {

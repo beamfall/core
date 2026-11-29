@@ -31,13 +31,30 @@ type partDurationEntry struct {
 
 // partProbeFlight is one in-flight probe of a file generation. Every request
 // that needs the same generation while it runs waits for it instead of
-// starting its own ffprobe. An abandoned flight (its leader's request ended,
-// or the file changed under the probe) says nothing about the file.
+// starting its own ffprobe; waiters counts them. The outcome is set when done
+// closes.
 type partProbeFlight struct {
-	done      chan struct{}
-	seconds   float64
-	abandoned bool
+	done    chan struct{}
+	waiters int
+	seconds float64
+	outcome partProbeOutcome
 }
+
+// partProbeOutcome is how a Part probe ended.
+type partProbeOutcome int
+
+const (
+	// partProbeDone: the probe ran against the captured generation; seconds
+	// is its runtime, or 0 when it has none. Cached.
+	partProbeDone partProbeOutcome = iota
+	// partProbeCanceled: the leader's request ended first. It says nothing
+	// about the file, so a live waiter probes again itself.
+	partProbeCanceled
+	// partProbeStale: the file changed under the probe, so the generation
+	// every waiter captured is gone. Their attempt ends with the runtime
+	// unknown rather than each re-probing a file it no longer describes.
+	partProbeStale
+)
 
 // partDurationCache remembers probed Part runtimes so a book is probed once,
 // not on every playbackInfo. A miss (failed probe, no duration) is retried
@@ -60,6 +77,7 @@ func (c *partDurationCache) begin(key partDurationKey, now time.Time) (seconds f
 		return entry.seconds, nil, false
 	}
 	if flight := c.flights[key]; flight != nil {
+		flight.waiters++
 		return 0, flight, false
 	}
 	if c.flights == nil {
@@ -70,19 +88,19 @@ func (c *partDurationCache) begin(key partDurationKey, now time.Time) (seconds f
 	return 0, flight, true
 }
 
-// finish publishes a leader's result to its waiters. A cacheable result is
-// remembered; any other abandons the flight, so a waiter probes again.
-func (c *partDurationCache) finish(key partDurationKey, flight *partProbeFlight, seconds float64, cacheable bool, now time.Time) {
+// finish publishes a leader's result to its waiters. Only a completed probe
+// is remembered.
+func (c *partDurationCache) finish(key partDurationKey, flight *partProbeFlight, seconds float64, outcome partProbeOutcome, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.flights, key)
-	if cacheable {
+	if outcome == partProbeDone {
 		if c.entries == nil || len(c.entries) >= partDurationCacheLimit {
 			c.entries = make(map[partDurationKey]partDurationEntry)
 		}
 		c.entries[key] = partDurationEntry{seconds: seconds, at: now}
 	}
-	flight.seconds, flight.abandoned = seconds, !cacheable
+	flight.seconds, flight.outcome = seconds, outcome
 	close(flight.done)
 }
 
@@ -202,7 +220,8 @@ func withPartBitrate(facts store.Media, file store.MediaFile, timing partTiming)
 // any runtime is unknown or ctx ends first. Runtimes are cached per file
 // generation and probed under a service-wide limit; concurrent requests
 // share one probe per generation, and a probe goroutine starts only once it
-// holds a slot. A waiter whose leader's request ended probes again itself.
+// holds a slot. A waiter whose leader's request ended probes again itself;
+// a file that changed under a probe ends the attempt with its runtime unknown.
 // The probes this request starts are canceled and have exited before it
 // returns, so the Library operation it holds outlives them. Encrypted
 // Libraries are never probed (deliverableParts checks first).
@@ -251,15 +270,15 @@ func (s *Service) probePartTimings(ctx context.Context, parts []PartInfo) ([]par
 				continue
 			}
 			if err := s.partDurations.acquire(ctx); err != nil {
-				s.partDurations.finish(key, flight, 0, false, s.now())
+				s.partDurations.finish(key, flight, 0, partProbeCanceled, s.now())
 				return nil, false
 			}
 			owned.Add(1)
 			go func() {
 				defer owned.Done()
 				defer s.partDurations.release()
-				seconds, cacheable := s.probePartDuration(probeCtx, prober, sources[i])
-				s.partDurations.finish(key, flight, seconds, cacheable, s.now())
+				seconds, outcome := s.probePartDuration(probeCtx, prober, sources[i])
+				s.partDurations.finish(key, flight, seconds, outcome, s.now())
 			}()
 		}
 		pending = pending[:0]
@@ -270,9 +289,9 @@ func (s *Service) probePartTimings(ctx context.Context, parts []PartInfo) ([]par
 				return nil, false
 			}
 			switch {
-			case w.flight.abandoned && !w.led:
+			case w.flight.outcome == partProbeCanceled && !w.led:
 				pending = append(pending, w.part)
-			case w.flight.abandoned || w.flight.seconds <= 0:
+			case w.flight.outcome != partProbeDone || w.flight.seconds <= 0:
 				return nil, false
 			default:
 				timings[w.part].seconds = w.flight.seconds
@@ -283,15 +302,17 @@ func (s *Service) probePartTimings(ctx context.Context, parts []PartInfo) ([]par
 }
 
 // probePartDuration is one Part file's unrounded runtime in seconds, or 0 when
-// it cannot be probed. cacheable is false when the request ended or the file
-// changed while it was probed, so the result says nothing about the captured
-// generation.
-func (s *Service) probePartDuration(ctx context.Context, prober durationProber, source sourceCapture) (float64, bool) {
+// it cannot be probed, and how the probe ended: canceled when the request
+// ended first, stale when the file changed while it was probed.
+func (s *Service) probePartDuration(ctx context.Context, prober durationProber, source sourceCapture) (float64, partProbeOutcome) {
 	probeCtx, cancel := context.WithTimeout(ctx, durationProbeTimeout)
 	defer cancel()
 	probe, err := prober.Probe(probeCtx, source.path)
-	if ctx.Err() != nil || !source.matches(captureSource(source.path, nil, s.sessions.statSource)) {
-		return 0, false
+	if ctx.Err() != nil {
+		return 0, partProbeCanceled
+	}
+	if !source.matches(captureSource(source.path, nil, s.sessions.statSource)) {
+		return 0, partProbeStale
 	}
 	seconds := 0.0
 	if err == nil {
@@ -300,7 +321,7 @@ func (s *Service) probePartDuration(ctx context.Context, prober durationProber, 
 			seconds = float64(probe.DurationSeconds)
 		}
 	}
-	return max(seconds, 0), true
+	return max(seconds, 0), partProbeDone
 }
 
 // partsRuntimeSeconds is the summed runtime of the Parts whose runtime is
