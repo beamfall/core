@@ -7,9 +7,11 @@
 
 import { getExpectedProfile, graphql } from "@/lib/api";
 import type {
+  FeedCategory,
   FeedPreview,
   FeedSearchResult,
   FeedSubscription,
+  FeedSuggestionGroup,
   FeedTrendingResult,
   FollowInfo,
   SubscriptionEntry,
@@ -23,6 +25,12 @@ const SEARCH_FEEDS_QUERY =
   "query SearchFeeds($query: String!) { searchFeeds(query: $query) { title feedURL artworkURL description } }";
 const TRENDING_FEEDS_QUERY =
   "query TrendingFeeds($region: String, $language: String) { trendingFeeds(region: $region, language: $language) { title feedURL artworkURL description source } }";
+const FEED_CATEGORIES_QUERY =
+  "query FeedCategories($language: String) { feedCategories(language: $language) { id label } }";
+const CATEGORY_FEEDS_QUERY =
+  "query CategoryFeeds($category: String!, $region: String, $language: String) { categoryFeeds(category: $category, region: $region, language: $language) { title feedURL artworkURL description source } }";
+const FOLLOW_SUGGESTIONS_QUERY =
+  "query FollowSuggestions($limit: Int) { followSuggestions(limit: $limit) { anchorTitle via items { subscriptionID title artworkURL source } } }";
 const FEED_SUBSCRIPTIONS_QUERY = `query FeedSubscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { ${FEED_SUBSCRIPTION_FIELDS} } }`;
 const FEED_SUBSCRIPTION_IDS_QUERY =
   "query FeedSubscriptionIDs($libraryID: String!) { subscriptions(libraryID: $libraryID) { id } }";
@@ -66,6 +74,40 @@ export async function fetchTrendingFeeds(
     language,
   });
   return data.trendingFeeds ?? [];
+}
+
+/** Directory categories the server can browse (CORE-2966); empty when no
+ * directory is configured. Labels follow the two-letter language. */
+export async function fetchFeedCategories(language?: string): Promise<FeedCategory[]> {
+  const data = await graphql<{ feedCategories: FeedCategory[] | null }>(FEED_CATEGORIES_QUERY, {
+    language,
+  });
+  return data.feedCategories ?? [];
+}
+
+/** Feeds in one directory category: the keyed index when the operator added a
+ * key, otherwise a directory search for the category. */
+export async function fetchCategoryFeeds(
+  category: string,
+  region?: string,
+  language?: string,
+): Promise<FeedTrendingResult[]> {
+  const data = await graphql<{ categoryFeeds: FeedTrendingResult[] | null }>(CATEGORY_FEEDS_QUERY, {
+    category,
+    region,
+    language,
+  });
+  return data.categoryFeeds ?? [];
+}
+
+/** Feeds already on this server related to ones the Profile follows, grouped
+ * by followed feed. Built from on-box data only. */
+export async function fetchFollowSuggestions(limit?: number): Promise<FeedSuggestionGroup[]> {
+  const data = await graphql<{ followSuggestions: FeedSuggestionGroup[] | null }>(
+    FOLLOW_SUGGESTIONS_QUERY,
+    { limit },
+  );
+  return data.followSuggestions ?? [];
 }
 
 /** The followed feeds of one Library, with health and catalogue counts. */

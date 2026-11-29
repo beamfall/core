@@ -455,6 +455,7 @@ type Options struct {
 	PlaybackCache                PlaybackCacheController
 	Governor                     GovernorStatusProvider
 	FeedSearcher                 FeedSearcher
+	RemoteArtwork                RemoteArtworkRegistrar
 	PrePlayPolicy                PrePlayPolicy
 	AssetSweep                   func(context.Context)
 	SonicAnalysisAvailable       func() bool
@@ -553,6 +554,7 @@ type Handler struct {
 	jobRunner       JobRunner
 	governor        GovernorStatusProvider
 	feedSearcher    FeedSearcher
+	remoteArtwork   RemoteArtworkRegistrar
 	feedProber      FeedProber
 	feedPreviewer   FeedPreviewer
 	feedErrorClass  func(error) store.FeedErrorClass
@@ -940,6 +942,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.playbackCache = o.PlaybackCache
 	h.governor = o.Governor
 	h.feedSearcher = o.FeedSearcher
+	h.remoteArtwork = o.RemoteArtwork
 	h.prePlayPolicy = o.PrePlayPolicy
 	h.assetSweep = o.AssetSweep
 	h.sonicAnalysisAvailable = o.SonicAnalysisAvailable
@@ -4274,6 +4277,7 @@ func (h *Handler) searchFeeds(ctx context.Context, scope auth.Scope, req request
 			continue
 		}
 		seen[result.FeedURL] = true
+		result.ArtworkURL = h.serverArtworkURL(result.ArtworkURL)
 		deduped = append(deduped, result)
 	}
 	return deduped, nil
@@ -7324,6 +7328,9 @@ var queryFields = map[string]bool{
 	"searchentities":         true,
 	"searchfeeds":            true,
 	"trendingfeeds":          true,
+	"feedcategories":         true,
+	"categoryfeeds":          true,
+	"followsuggestions":      true,
 	"preplayqueue":           true, // CORE-1701: items to play before a feature
 	"preplayclips":           true, // CORE-1701: the Owner's pre-play clip list
 	"media":                  true,

@@ -347,7 +347,10 @@ var originalScopedFields = []string{
 	"search",
 	"searchentities",
 	"searchfeeds",
-	"trendingfeeds", // CORE-3554
+	"trendingfeeds",     // CORE-3554
+	"feedcategories",    // CORE-2966
+	"categoryfeeds",     // CORE-2966
+	"followsuggestions", // CORE-2966
 	"searchresult",
 	"semanticcapability",
 	"setaccessschedule",

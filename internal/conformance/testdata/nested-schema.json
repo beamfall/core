@@ -2794,6 +2794,48 @@
     ]
   },
   {
+    "field": "categoryfeeds",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "category",
+        "kind": "string"
+      },
+      {
+        "name": "language",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "region",
+        "kind": "string",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "artworkURL",
+        "kind": "scalar"
+      },
+      {
+        "name": "description",
+        "kind": "scalar"
+      },
+      {
+        "name": "feedURL",
+        "kind": "scalar"
+      },
+      {
+        "name": "source",
+        "kind": "scalar"
+      },
+      {
+        "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "channels",
     "kind": "object",
     "children": [
@@ -9345,6 +9387,27 @@
     ]
   },
   {
+    "field": "feedcategories",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "language",
+        "kind": "string",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "id",
+        "kind": "scalar"
+      },
+      {
+        "name": "label",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "fixmatch",
     "kind": "object",
     "arguments": [
@@ -10077,6 +10140,75 @@
       {
         "name": "title",
         "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "followsuggestions",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "limit",
+        "kind": "int",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "anchorTitle",
+        "kind": "scalar"
+      },
+      {
+        "name": "items",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "object",
+          "children": [
+            {
+              "name": "artworkURL",
+              "kind": "scalar"
+            },
+            {
+              "name": "source",
+              "kind": "scalar"
+            },
+            {
+              "name": "subscriptionID",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        "children": [
+          {
+            "name": "artworkURL",
+            "kind": "scalar"
+          },
+          {
+            "name": "source",
+            "kind": "scalar"
+          },
+          {
+            "name": "subscriptionID",
+            "kind": "scalar"
+          },
+          {
+            "name": "title",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
+        "name": "via",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
       }
     ]
   },

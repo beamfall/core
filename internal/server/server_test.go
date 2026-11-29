@@ -123,6 +123,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodDelete, Pattern: "/api/profiles/picture/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/profiles/picture/{id}", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/entity/artwork/", RevealClass: reveal.ContentBytes},
+		{Method: http.MethodGet, Pattern: "/api/remote-artwork/{key}", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/hls/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/assets/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/subtitle/", RevealClass: reveal.ContentBytes},
@@ -900,6 +901,7 @@ func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
 		want := route.Pattern != "/api/pack/key/" &&
 			route.Pattern != "/api/media/artwork/" &&
 			route.Pattern != "/api/entity/artwork/" &&
+			route.Pattern != remoteArtworkPattern &&
 			route.Pattern != "/api/profiles/picture/{id}" &&
 			route.Pattern != subscriptionExportPath
 		if got := tokenByteGETPath(req); got != want {
