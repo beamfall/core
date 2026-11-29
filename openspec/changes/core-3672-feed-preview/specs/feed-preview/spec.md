@@ -18,6 +18,8 @@ without following the feed.
 
 ### Requirement: Progress survives a later follow
 
+Progress made on a previewed item SHALL carry to the catalogue Media when the feed is followed.
+
 #### Scenario: Follow after preview
 
 - **WHEN** a listener has progress on a previewed item and then follows the feed
