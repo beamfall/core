@@ -154,8 +154,15 @@ type Scope struct {
 	EnrolledDeviceRole store.DeviceRole
 	DistributionClass  store.DeviceDistributionClass
 	ProfileID          store.ProfileID
-	Profile            store.ProfileKind
-	Revealed           bool
+	// OwnerID is the resolved Profile's immutable owner ID (CORE-3618, C1):
+	// unlike a Profile ID it names one Profile for all time, so work admitted
+	// for this scope can be tied to that Profile across a deletion.
+	OwnerID store.ProfileOwnerID
+	// SessionFixed marks a session issued by the device session route whose
+	// Profile never changes (CORE-3618, C3); switchProfile refuses it.
+	SessionFixed bool
+	Profile      store.ProfileKind
+	Revealed     bool
 	// Admin is true when the session currently holds an Admin Session:
 	// an adult Profile whose session was re-authenticated with
 	// the server admin password within the short-lived window. It gates the
@@ -516,6 +523,7 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 	}
 	scope.DeviceRole = ""
 	scope.ProfileID = profile.ID
+	scope.OwnerID = profile.OwnerID
 	scope.Profile = profile.Kind
 	scope.LibraryIDs = profile.Library
 	scope.Certification = s.CertificationConstraints(profile.CertificationCeilings)
@@ -713,6 +721,8 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 		WalkUpEnabled:           profile.WalkUpEnabled,
 		ClientCapabilities:      clientCaps,
 		ProfileID:               profile.ID,
+		OwnerID:                 profile.OwnerID,
+		SessionFixed:            session.ProfileFixed,
 		Profile:                 profile.Kind,
 		Revealed:                revealed,
 		Admin:                   !adminUntil.IsZero(),
@@ -949,6 +959,7 @@ func (s *Service) IntegrationScope(ctx context.Context, token string, required s
 	}
 	bearer.SessionKind = store.SessionKindIntegration
 	bearer.ProfileID, bearer.Profile, bearer.LibraryIDs = profile.ID, profile.Kind, profile.Library
+	bearer.OwnerID = profile.OwnerID
 	bearer.Certification = s.CertificationConstraints(profile.CertificationCeilings)
 	return bearer, nil
 }

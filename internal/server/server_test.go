@@ -144,6 +144,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/web/logout", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/promote", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/session/renew", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/device/session", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/admin-signin", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/signin-security", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/setup", RevealClass: reveal.ContentJSON},

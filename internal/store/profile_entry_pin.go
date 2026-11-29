@@ -245,16 +245,20 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	defer tx.Rollback()
 
 	var boundProfileID string
+	var profileFixed int
 	err = tx.QueryRowContext(ctx, `
-		SELECT COALESCE(d.player_profile_id, '')
+		SELECT COALESCE(d.player_profile_id, ''), s.profile_fixed
 		FROM auth_session s
 		LEFT JOIN device d ON d.id = s.device_id
-		WHERE s.id = ?`, sessionID).Scan(&boundProfileID)
+		WHERE s.id = ?`, sessionID).Scan(&boundProfileID, &profileFixed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("session not found")
 	}
 	if err != nil {
 		return err
+	}
+	if profileFixed != 0 {
+		return ErrSessionProfileFixed
 	}
 	if boundProfileID != "" {
 		return ValidationError("bound player device cannot switch profiles")

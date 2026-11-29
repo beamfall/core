@@ -152,4 +152,7 @@ package store
 // CORE-0706 adds 0142_artwork_action, the pending post-commit artwork actions
 // written by identification commits and drained by the artwork worker and its
 // restart replay, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 138
+// CORE-3618 adds 0143_profile_owner_and_fixed_session: immutable per-Profile
+// owner_id, retired_profile_id table, and auth_session.profile_fixed with
+// immutability triggers, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 139

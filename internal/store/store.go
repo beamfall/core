@@ -36,7 +36,32 @@ var (
 	ErrProfileDisabled = errors.New("profile is disabled")
 	// ErrBeamHandoffInvalid means a Beam handoff token is missing, expired, consumed, or otherwise unusable.
 	ErrBeamHandoffInvalid = errors.New("beam handoff token invalid")
+	// ErrSessionProfileFixed means the session is fixed to one Profile and may
+	// never be rebound in place (CORE-3618, C3).
+	ErrSessionProfileFixed = errors.New("fixed session cannot switch profiles")
+	// ErrSessionReplaced means the caller's replaces session ID is not the
+	// Device's current session (CORE-3618, C2).
+	ErrSessionReplaced = errors.New("session has been replaced")
 )
+
+// ProfileEntryAttemptAction is the auth_attempt action shared by in-place
+// switchProfile and POST /api/device/session entry-PIN checks (CORE-3618, C2).
+const ProfileEntryAttemptAction = "profile-entry"
+
+// ProfileEntryBackoff is the exponential-backoff policy shared by switchProfile
+// and POST /api/device/session entry-PIN checks.
+var ProfileEntryBackoff = AuthBackoff{
+	Window:       5 * time.Minute,
+	FreeAttempts: 5,
+	BaseDelay:    2 * time.Second,
+	MaxDelay:     5 * time.Minute,
+}
+
+// ProfileEntryAttemptKey names the per-(Profile, Device) throttle lane for
+// entry-PIN attempts, independent of session ID.
+func ProfileEntryAttemptKey(profile ProfileID, device DeviceID) string {
+	return string(profile) + ":" + string(device)
+}
 
 // ValidationError rejects a caller-supplied value or reference: a bad
 // argument, a missing required field, or an unknown row the caller named.
@@ -51,6 +76,10 @@ type LibraryID string
 
 // ProfileID is a stable Profile identifier.
 type ProfileID string
+
+// ProfileOwnerID is the random, immutable offline-ownership identity assigned
+// to a Profile at creation and never given to another Profile (CORE-3618, C1).
+type ProfileOwnerID string
 
 // SessionID is a stable Session identifier.
 type SessionID string
@@ -109,7 +138,10 @@ type Library struct {
 
 // Profile is the user-facing Profile selected by a client session.
 type Profile struct {
-	ID      ProfileID
+	ID ProfileID
+	// OwnerID is the immutable random ownership identifier set when the Profile
+	// is created and never reused across Profiles (CORE-3618, C1).
+	OwnerID ProfileOwnerID
 	Name    string
 	Kind    ProfileKind
 	Library []LibraryID
@@ -313,6 +345,9 @@ type Session struct {
 	// future timestamp means the session may invoke Console operations until
 	// then. Orthogonal to the device's Role and the session's Reveal state.
 	AdminUntil time.Time
+	// ProfileFixed marks a session issued by POST /api/device/session whose
+	// Profile binding is immutable for the life of the session (CORE-3618, C3).
+	ProfileFixed bool
 }
 
 func validIntegrationScope(scope IntegrationScope) bool {
@@ -2219,13 +2254,20 @@ func (s *Store) SetSessionProfile(ctx context.Context, id SessionID, profileID P
 		return err
 	}
 	var boundProfileID string
+	var profileFixed int
 	err := s.catalogR.QueryRowContext(ctx, `
-		SELECT COALESCE(d.player_profile_id, '')
+		SELECT COALESCE(d.player_profile_id, ''), s.profile_fixed
 		FROM auth_session s
-		JOIN device d ON d.id = s.device_id
-		WHERE s.id = ?`, id).Scan(&boundProfileID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		LEFT JOIN device d ON d.id = s.device_id
+		WHERE s.id = ?`, id).Scan(&boundProfileID, &profileFixed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("session not found")
+	}
+	if err != nil {
 		return err
+	}
+	if profileFixed != 0 {
+		return ErrSessionProfileFixed
 	}
 	if boundProfileID != "" {
 		return ValidationError("bound player device cannot switch profiles")
@@ -2256,9 +2298,12 @@ func (s *Store) SetSessionProfile(ctx context.Context, id SessionID, profileID P
 	return nil
 }
 
+// setSessionProfileSQL is the only statement that changes a session's Profile.
+// It never matches a fixed session (CORE-3618, C3); migration 0143's trigger
+// refuses any other statement that tries.
 const setSessionProfileSQL = `UPDATE auth_session
 	SET profile_id = ?, revealed = 0, admin_until_ms = NULL, reveal_generation = randomblob(32)
-	WHERE id = ?`
+	WHERE id = ? AND profile_fixed = 0`
 
 // Libraries returns Libraries visible under the provided filter.
 func (s *Store) Libraries(ctx context.Context, filter LibraryFilter) ([]Library, error) {
@@ -4842,27 +4887,43 @@ func (s *Store) CreateProfile(ctx context.Context, name string, kind ProfileKind
 	return profile, nil
 }
 
+func newProfileOwnerID() (ProfileOwnerID, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return ProfileOwnerID("owner-" + hex.EncodeToString(raw[:])), nil
+}
+
 // insertProfileTx inserts a Profile with the given Library grants under a
-// unique id derived from name, and echoes the schema defaults so callers see
-// the stored truth without a re-read.
+// unique id derived from name, skipping both live and retired Profile IDs
+// (CORE-3618, C1), assigns a random immutable owner ID, and echoes the schema
+// defaults so callers see the stored truth without a re-read.
 func insertProfileTx(ctx context.Context, tx *sql.Tx, name string, kind ProfileKind, grants []LibraryID) (Profile, error) {
 	base := profileIDForName(name)
 	id := base
 	for suffix := 2; ; suffix++ {
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM profile WHERE id = ?`, id).Scan(&count); err != nil {
+		var taken int
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS(SELECT 1 FROM profile WHERE id = ?)
+			    OR EXISTS(SELECT 1 FROM retired_profile_id WHERE profile_id = ?)
+		`, id, id).Scan(&taken); err != nil {
 			return Profile{}, err
 		}
-		if count == 0 {
+		if taken == 0 {
 			break
 		}
 		id = ProfileID(string(base) + "-" + strconv.Itoa(suffix))
 	}
+	ownerID, err := newProfileOwnerID()
+	if err != nil {
+		return Profile{}, err
+	}
 	createdAt := time.Now().UTC().UnixMilli()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO profile(id, name, kind, created_at_ms, sort_order)
-		VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM profile))
-	`, id, name, kind, createdAt); err != nil {
+		INSERT INTO profile(id, owner_id, name, kind, created_at_ms, sort_order)
+		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM profile))
+	`, id, ownerID, name, kind, createdAt); err != nil {
 		return Profile{}, err
 	}
 	for position, libraryID := range grants {
@@ -4872,7 +4933,7 @@ func insertProfileTx(ctx context.Context, tx *sql.Tx, name string, kind ProfileK
 			return Profile{}, err
 		}
 	}
-	return Profile{ID: id, Name: name, Kind: kind, Library: grants, TranscodeAllowed: true, SubtitleMode: SubtitleModeOff, CreatedAtMs: createdAt}, nil
+	return Profile{ID: id, OwnerID: ownerID, Name: name, Kind: kind, Library: grants, TranscodeAllowed: true, SubtitleMode: SubtitleModeOff, CreatedAtMs: createdAt}, nil
 }
 
 // SetProfileOwner designates id as the single owner Profile: it

@@ -71250,6 +71250,11 @@
       },
       {
         "method": "POST",
+        "pattern": "/api/device/session",
+        "note": "Issue a fixed device session from the device credential"
+      },
+      {
+        "method": "POST",
         "pattern": "/api/web/admin-signin",
         "note": "Sign in a web device with the admin password"
       },
@@ -73435,6 +73440,190 @@
         }
       ]
     }
+  },
+  "deviceSession": {
+    "method": "POST",
+    "pattern": "/api/device/session",
+    "credential": [
+      "X-Beamfall-Device",
+      "X-Beamfall-Device-Secret"
+    ],
+    "request": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "replaces",
+          "shape": {
+            "type": "string",
+            "optional": true
+          }
+        },
+        {
+          "name": "enter",
+          "shape": {
+            "type": "object",
+            "fields": [
+              {
+                "name": "profileID",
+                "shape": {
+                  "type": "string"
+                }
+              },
+              {
+                "name": "pin",
+                "shape": {
+                  "type": "string",
+                  "optional": true
+                }
+              }
+            ],
+            "optional": true
+          }
+        }
+      ]
+    },
+    "response": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "sessionID",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "sessionExpiresAt",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "deviceID",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "deviceRole",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "profileID",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "ownerID",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "protocol",
+          "shape": {
+            "type": "integer"
+          }
+        }
+      ]
+    },
+    "refusal": {
+      "type": "object",
+      "fields": [
+        {
+          "name": "error",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "code",
+          "shape": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "reason",
+          "shape": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "reasons": [
+      {
+        "reason": "INVALID_REQUEST",
+        "status": 400,
+        "code": "INVALID"
+      },
+      {
+        "reason": "THROTTLED",
+        "status": 429,
+        "code": "THROTTLED"
+      },
+      {
+        "reason": "DEVICE_SECRET_INVALID",
+        "status": 401,
+        "code": "UNAUTHENTICATED"
+      },
+      {
+        "reason": "DEVICE_REVOKED",
+        "status": 401,
+        "code": "UNAUTHENTICATED"
+      },
+      {
+        "reason": "NO_DEVICE_SESSION",
+        "status": 401,
+        "code": "UNAUTHENTICATED"
+      },
+      {
+        "reason": "SESSION_REPLACED",
+        "status": 409,
+        "code": "CONFLICT"
+      },
+      {
+        "reason": "DEVICE_PLAYER_BOUND",
+        "status": 403,
+        "code": "FORBIDDEN"
+      },
+      {
+        "reason": "PROFILE_NOT_FOUND",
+        "status": 404,
+        "code": "NOT_FOUND"
+      },
+      {
+        "reason": "PROFILE_DISABLED",
+        "status": 403,
+        "code": "FORBIDDEN"
+      },
+      {
+        "reason": "PROFILE_PIN_REQUIRED",
+        "status": 403,
+        "code": "FORBIDDEN"
+      },
+      {
+        "reason": "PROFILE_PIN_INCORRECT",
+        "status": 403,
+        "code": "FORBIDDEN"
+      },
+      {
+        "reason": "PROFILE_PIN_THROTTLED",
+        "status": 429,
+        "code": "THROTTLED"
+      }
+    ],
+    "protocol": 1,
+    "notes": [
+      "The route is authenticated by the Device ID and Device secret headers alone, the same check web session renewal uses; it needs no session. The body is optional: an empty body issues a new session for the Profile of the Device's current session.",
+      "Each successful call deletes every session the Device holds and inserts one new session with a new ID, fixed to its Profile, with Reveal locked and no admin window. It never hands back an earlier session. The replaced sessions' transcodes end.",
+      "replaces, when present, must be the Device's current session ID, or the call is refused with SESSION_REPLACED before any PIN check, so a refused call counts no PIN attempt. enter requires replaces; enter.profileID names the target Profile and enter.pin is its entry PIN, checked by the switchProfile rule and attempt throttle (PROFILE_PIN_REQUIRED when the PIN is empty, PROFILE_PIN_INCORRECT when wrong, PROFILE_PIN_THROTTLED when the per-Profile, per-Device lane is backing off).",
+      "A fixed session never changes Profile: switchProfile refuses it with FORBIDDEN \"fixed session cannot switch profiles\". A Device whose session is fixed enters another Profile through this route instead. Sessions made by enrolment are not fixed and keep switching in place.",
+      "ownerID names the Profile on this server. It is random, set when the Profile is created, never changes and is never used again; a deleted Profile's ID is never given to another Profile, so a target that does not exist, including a deleted one, is PROFILE_NOT_FOUND.",
+      "protocol is the offline-ownership level of the binary that made the session: 1 is this route and fixed sessions. Levels are cumulative. A server without the route answers 404.",
+      "A refusal answers the status and code listed for its reason, with the body {error, code, reason}. reason is the closed vocabulary listed here; growing it is a wire-contract change, and a client treats an unknown reason as a refusal with no finer meaning."
+    ]
   },
   "graphqlErrors": {
     "error": {

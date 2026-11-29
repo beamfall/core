@@ -1181,9 +1181,13 @@ func insertSeedCatalog(ctx context.Context, tx *sql.Tx, seed seedData) error {
 		}
 	}
 	for _, profile := range seed.profiles {
+		ownerID, err := newProfileOwnerID()
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO profile(id, name, kind, reveal_pin_hash) VALUES (?, ?, ?, ?)",
-			profile.ID, profile.Name, profile.Kind, seedRevealPINHash(profile.Kind),
+			"INSERT INTO profile(id, owner_id, name, kind, reveal_pin_hash) VALUES (?, ?, ?, ?, ?)",
+			profile.ID, ownerID, profile.Name, profile.Kind, seedRevealPINHash(profile.Kind),
 		); err != nil {
 			return err
 		}
@@ -1557,14 +1561,14 @@ func (s *Store) sessionSQL(ctx context.Context, id SessionID) (Session, error) {
 
 func readSession(ctx context.Context, q queryRower, id SessionID) (Session, error) {
 	var session Session
-	var revealed int
+	var revealed, profileFixed int
 	var deviceID, kind sql.NullString
 	var expires sql.NullInt64
 	var adminUntil sql.NullInt64
 	var integrationScopes string
 	err := q.QueryRowContext(ctx,
-		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes FROM auth_session WHERE id = ?", id,
-	).Scan(&session.ID, &deviceID, &session.ProfileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes)
+		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed FROM auth_session WHERE id = ?", id,
+	).Scan(&session.ID, &deviceID, &session.ProfileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}
@@ -1598,6 +1602,7 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 		return Session{}, errors.New("unknown session kind")
 	}
 	session.Revealed = revealed != 0
+	session.ProfileFixed = profileFixed != 0
 	if expires.Valid {
 		session.ExpiresAt = millisToTime(expires.Int64)
 	}
@@ -1617,11 +1622,11 @@ func readProfile(ctx context.Context, q sqlReader, id ProfileID) (Profile, error
 	var transcodeAllowed, disabled, preferSDH, isOwner, integrationSignIn, walkUpEnabled int
 	var audioLanguages, subtitleLanguages string
 	err := q.QueryRowContext(ctx, `
-		SELECT id, name, kind, max_concurrent_streams, transcode_allowed,
+		SELECT id, owner_id, name, kind, max_concurrent_streams, transcode_allowed,
 		       disabled, audio_languages, subtitle_languages, subtitle_mode, prefer_sdh,
 		       created_at_ms, is_owner, integration_sign_in, remote_max_bitrate, walk_up_enabled
 		FROM profile WHERE id = ?`, id,
-	).Scan(&profile.ID, &profile.Name, &profile.Kind, &maxStreams, &transcodeAllowed,
+	).Scan(&profile.ID, &profile.OwnerID, &profile.Name, &profile.Kind, &maxStreams, &transcodeAllowed,
 		&disabled, &audioLanguages, &subtitleLanguages, &profile.SubtitleMode, &preferSDH,
 		&profile.CreatedAtMs, &isOwner, &integrationSignIn, &profile.RemoteMaxBitrate, &walkUpEnabled)
 	if errors.Is(err, sql.ErrNoRows) {

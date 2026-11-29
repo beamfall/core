@@ -2751,6 +2751,11 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 	if scope.IsPlayerBound() {
 		return SessionInfo{}, clientError("bound player device cannot switch profiles")
 	}
+	if scope.SessionFixed {
+		// A fixed session never changes Profile (CORE-3618, C3); the Device
+		// enters another Profile through the session issue route instead.
+		return SessionInfo{}, clientError("fixed session cannot switch profiles")
+	}
 	profileID := trimmedVariable(req, "profileID")
 	if profileID == "" {
 		return SessionInfo{}, clientError("profileID is required")
@@ -2801,6 +2806,9 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
 			return SessionInfo{}, clientError(switchErr.Error())
+		}
+		if errors.Is(switchErr, store.ErrSessionProfileFixed) {
+			return SessionInfo{}, clientError("fixed session cannot switch profiles")
 		}
 		return SessionInfo{}, switchErr
 	}
@@ -4230,7 +4238,7 @@ type RevealState struct {
 const (
 	revealAttemptAction       = "reveal"
 	revealAttemptWindow       = 5 * time.Minute
-	profileEntryAttemptAction = "profile-entry"
+	profileEntryAttemptAction = store.ProfileEntryAttemptAction
 )
 
 // pinAttemptKey is the throttle lane for PIN guesses against one Profile from
@@ -4239,7 +4247,7 @@ const (
 // (CORE-2108). Keeping the Device in the key stops one Device from locking a
 // Profile's PIN for the rest of the household.
 func pinAttemptKey(profile store.ProfileID, device store.DeviceID) string {
-	return string(profile) + ":" + string(device)
+	return store.ProfileEntryAttemptKey(profile, device)
 }
 
 // revealBackoff is the Reveal-PIN lane's exponential-backoff curve (ADR-0012
@@ -4253,12 +4261,9 @@ var revealBackoff = store.AuthBackoff{
 	MaxDelay:     revealAttemptWindow,
 }
 
-var profileEntryBackoff = store.AuthBackoff{
-	Window:       revealAttemptWindow,
-	FreeAttempts: 5,
-	BaseDelay:    2 * time.Second,
-	MaxDelay:     revealAttemptWindow,
-}
+// profileEntryBackoff is shared with the session issue route, so both entry
+// paths throttle one lane alike (CORE-3618).
+var profileEntryBackoff = store.ProfileEntryBackoff
 
 // APITokenInfo is the wire shape for one admin API token —
 // list metadata only; no secret material in any form.

@@ -288,6 +288,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"update required":                                                ErrorCodeForbidden,
 	"walk-up browsing is disabled":                                   ErrorCodeForbidden,
 	"bound player device cannot switch profiles":                     ErrorCodeForbidden,
+	"fixed session cannot switch profiles":                           ErrorCodeForbidden,
 	"player display cannot list profiles":                            ErrorCodeForbidden,
 	"player display cannot modify profile settings":                  ErrorCodeForbidden,
 	"player display cannot register a stage screen":                  ErrorCodeForbidden,

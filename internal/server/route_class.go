@@ -160,6 +160,7 @@ var exactRouteClasses = map[string]AccessClass{
 	"POST /api/web/logout":              AccessPrivateUI,
 	"POST /api/web/promote":             AccessPrivateUI,
 	"POST /api/web/session/renew":       AccessPrivateUI,
+	"POST /api/device/session":          AccessPrivateUI,
 	"POST /api/web/admin-signin":        AccessPrivateUI,
 	"POST /api/web/signin-security":     AccessPrivateUI,
 	"POST /api/setup":                   AccessPrivateUI,

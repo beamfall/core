@@ -16,6 +16,7 @@ type Snapshot struct {
 	Management      ManagementManifest        `json:"managementManifest"`
 	Manifest        ManifestContract          `json:"manifest"`
 	PlaybackInfo    PlaybackInfoContract      `json:"playbackInfo"`
+	DeviceSession   DeviceSessionContract     `json:"deviceSession"`
 	GraphQLErrors   GraphQLErrorsContract     `json:"graphqlErrors"`
 	GraphQLResponse GraphQLResponseContract   `json:"graphqlResponse"`
 	Compatibility   CompatibilityDecisions    `json:"compatibility"`
@@ -37,6 +38,7 @@ func BuildWithKnownDrift(version string, drift []KnownDrift) Snapshot {
 		Management:      buildManagementManifest(),
 		Manifest:        buildManifestContract(),
 		PlaybackInfo:    buildPlaybackInfoContract(),
+		DeviceSession:   buildDeviceSessionContract(),
 		GraphQLErrors:   buildGraphQLErrorsContract(),
 		GraphQLResponse: buildGraphQLResponseContract(),
 		Compatibility:   compatibilityDecisions(),

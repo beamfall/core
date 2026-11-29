@@ -24,6 +24,9 @@ func (s *Server) mountWebPrivateHandlers() {
 	// Sign-in recovery (CORE-1106): renew a lapsed session from the device
 	// credential cookies, or enroll a new Manager Device with the admin password.
 	s.handle(http.MethodPost, "/api/web/session/renew", reveal.ContentJSON, s.renewWebSession)
+	// Session issue (CORE-3618): a fixed session from the device credential
+	// headers, optionally for another Profile.
+	s.handle(http.MethodPost, DeviceSessionPath, reveal.ContentJSON, s.issueDeviceSession)
 	s.handle(http.MethodPost, "/api/web/admin-signin", reveal.ContentJSON, s.adminSignInWebDevice)
 	// Home/Strict sign-in security switch (CORE-1110): a Manager session plus
 	// the admin password re-entered in the same request.
