@@ -182,9 +182,9 @@ func TestPublishMediaDocumentPreservesRenamedLegacyChapterAcrossReorder(t *testi
 	}
 }
 
-func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t *testing.T) {
+func seedLegacyChapterOverride(t *testing.T, dataDir string, mediaID MediaID, body string, fetchedAtMS int64) MarkerID {
+	t.Helper()
 	ctx := t.Context()
-	dataDir := t.TempDir()
 	dbDir := filepath.Join(dataDir, "db")
 	if err := os.Mkdir(dbDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -199,26 +199,32 @@ func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t
 	if err := migrate(ctx, slog.Default(), db, dbPath, "catalog", before, "migrate/catalog", filepath.Join(dataDir, "backups")); err != nil {
 		t.Fatal(err)
 	}
-	const mediaID MediaID = "media-old"
-	const oldBody = `{"chapters":[{"startTime":30,"title":"Opening"}]}`
 	legacyID := deterministicDetectedMarkerID(mediaID, ChapterDocumentMarkerMethod, 0)
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO library(id, title) VALUES ('library-local', 'Local');
 		INSERT INTO media(id, library_id, title, duration_seconds, container, codec)
 			VALUES (:media, 'library-local', 'Old', 60, 'm4a', 'aac');
 		INSERT INTO media_document(media_id, kind, source_url, body, fetched_at_ms, published)
-			VALUES (:media, 'chapters', 'https://example.test/old.json', :body, 1000, 1);
+			VALUES (:media, 'chapters', 'https://example.test/old.json', :body, :fetched, 1);
 		INSERT INTO marker(id, media_id, title, start_seconds, provenance, method, confidence, created_at_ms, updated_at_ms)
 			VALUES (:marker, :media, 'Opening', 30, 'detected', 'chapter-document', 1, 1000, 1000);
 		UPDATE marker SET title = 'My opening', start_seconds = 40, provenance = 'manual',
 			method = '', confidence = 0, updated_at_ms = 2000 WHERE id = :marker;
-	`, sql.Named("media", mediaID), sql.Named("body", []byte(oldBody)), sql.Named("marker", legacyID)); err != nil {
+	`, sql.Named("media", mediaID), sql.Named("body", []byte(body)), sql.Named("fetched", fetchedAtMS), sql.Named("marker", legacyID)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return legacyID
+}
 
+func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	const mediaID MediaID = "media-old"
+	const oldBody = `{"chapters":[{"startTime":30,"title":"Opening"}]}`
+	legacyID := seedLegacyChapterOverride(t, dataDir, mediaID, oldBody, 1000)
 	st, err := Open(ctx, dataDir, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +283,44 @@ func TestPublishMediaDocumentRecoversChapterRenamedBeforeMarkerSourceMigration(t
 	}
 	if source := sourceID(); !source.Valid || source.String != string(stable.ID) {
 		t.Fatalf("source identity after another refresh = %+v, want %q", source, stable.ID)
+	}
+}
+
+func TestPublishMediaDocumentLeavesRemovedLegacyChapterUnboundAcrossRefreshes(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	const mediaID MediaID = "media-old"
+	// The feed removed Opening before 0148, leaving its manual override behind.
+	legacyID := seedLegacyChapterOverride(t, dataDir, mediaID, `{"chapters":[]}`, 2500)
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	doc := MediaDocument{MediaID: mediaID, Kind: MediaDocumentChapters, SourceURL: "https://example.test/refresh.json",
+		Body: []byte(`{"chapters":[{"startTime":10,"title":"Prologue"}]}`)}
+	prologue := Marker{Title: "Prologue", StartSeconds: 10}
+	for _, refresh := range []int64{3, 4} {
+		st, err := Open(ctx, dataDir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		doc.FetchedAt = time.Unix(refresh, 0)
+		if err := st.PublishMediaDocument(ctx, doc, []Marker{prologue}, nil); err != nil {
+			t.Fatal(err)
+		}
+		markers, err := st.MarkersForMedia(ctx, mediaID, filter)
+		if err != nil || len(markers) != 2 || markers[0].Title != prologue.Title || markers[0].Provenance != ProvenanceDetected ||
+			markers[1].ID != legacyID || markers[1].Title != "My opening" || markers[1].StartSeconds != 40 || markers[1].Provenance != ProvenanceManual {
+			t.Fatalf("chapters after refresh at %v = %+v, %v", doc.FetchedAt, markers, err)
+		}
+		var source sql.NullString
+		if err := st.catalogR.QueryRowContext(ctx, `SELECT source_marker_id FROM marker WHERE id = ?`, legacyID).Scan(&source); err != nil {
+			t.Fatal(err)
+		}
+		if source.Valid {
+			t.Fatalf("source identity after refresh at %v = %q, want NULL", doc.FetchedAt, source.String)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

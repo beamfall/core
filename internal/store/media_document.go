@@ -145,22 +145,25 @@ func (s *Store) publishMediaDocument(ctx context.Context, doc MediaDocument, cha
 
 func backfillLegacyChapterSourcesTx(ctx context.Context, tx *sql.Tx, mediaID MediaID) error {
 	var body []byte
+	var fetchedAtMS int64
 	err := tx.QueryRowContext(ctx, `
-		SELECT body FROM media_document
+		SELECT body, fetched_at_ms FROM media_document
 		WHERE media_id = ? AND kind = ? AND EXISTS (
 			SELECT 1 FROM marker m
 			WHERE m.media_id = media_document.media_id AND m.provenance = ?
 				AND m.id GLOB 'marker-detected-*' AND m.source_marker_id IS NULL
+				AND m.created_at_ms = media_document.fetched_at_ms
 		)
-	`, mediaID, MediaDocumentChapters, string(ProvenanceManual)).Scan(&body)
+	`, mediaID, MediaDocumentChapters, string(ProvenanceManual)).Scan(&body, &fetchedAtMS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	// The old ID records the position in the previous normalized chapter list.
-	// Recover the original title and start there, since both may have been edited.
+	// The old ID records the chapter's position in the document that created
+	// the marker. Publication used the same timestamp for both rows, and a
+	// manual edit preserved the marker's creation time.
 	for ordinal, chapter := range chapters.ParseDocument(body) {
 		legacyID := deterministicDetectedMarkerID(mediaID, ChapterDocumentMarkerMethod, ordinal)
 		sourceID := detectedChapterMarkerID(Marker{
@@ -169,7 +172,8 @@ func backfillLegacyChapterSourcesTx(ctx context.Context, tx *sql.Tx, mediaID Med
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE marker SET source_marker_id = ?
 			WHERE id = ? AND media_id = ? AND provenance = ? AND source_marker_id IS NULL
-		`, sourceID, legacyID, mediaID, string(ProvenanceManual)); err != nil {
+				AND created_at_ms = ?
+		`, sourceID, legacyID, mediaID, string(ProvenanceManual), fetchedAtMS); err != nil {
 			return err
 		}
 	}
