@@ -183,7 +183,11 @@ func TestCircleRevocationTerminatesActiveFederatedStreamWithPeerUnreachable(t *t
 	}
 
 	const mediaSize = 32 << 20
-	mediaPath := filepath.Join(t.TempDir(), "federated-media.bin")
+	root := t.TempDir()
+	if err := ownerState.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	mediaPath := filepath.Join(root, "federated-media.bin")
 	mediaFile, err := os.OpenFile(mediaPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the test creates this file under its own t.TempDir()
 	if err != nil {
 		t.Fatal(err)

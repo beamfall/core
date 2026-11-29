@@ -103,7 +103,9 @@ type EncryptedFileReadSeeker interface {
 	OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
 }
 
-type encryptedFileDecryptor interface {
+// EncryptedFileDecryptor decrypts a whole object in memory from the verified
+// ciphertext descriptor.
+type EncryptedFileDecryptor interface {
 	DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error)
 }
 
@@ -1928,7 +1930,7 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 		http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
 		return
 	}
-	buffered, ok := h.encryptedBytes.(encryptedFileDecryptor)
+	buffered, ok := h.encryptedBytes.(EncryptedFileDecryptor)
 	if !ok {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return

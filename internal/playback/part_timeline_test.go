@@ -131,7 +131,9 @@ func partTimelineService(t *testing.T, prober *partProbingTranscoder) *Service {
 func TestProbePartTimingsCachesRuntimesAndAnUnknownPartWithholdsAll(t *testing.T) {
 	paths := partFiles(t, "1.mp3", "2.mp3", "3.mp3")
 	prober := &partProbingTranscoder{
-		durations: map[string]float64{paths[0]: 10.0004, paths[2]: 20.25},
+		// Keep the unknown Part last so it cannot cancel either known probe
+		// before its runtime is cached.
+		durations: map[string]float64{paths[0]: 10.0004, paths[1]: 20.25},
 		probes:    map[string]int{},
 	}
 	service := partTimelineService(t, prober)
@@ -139,9 +141,9 @@ func TestProbePartTimingsCachesRuntimesAndAnUnknownPartWithholdsAll(t *testing.T
 	service.now = func() time.Time { return now }
 
 	if timings, ok := service.probePartTimings(t.Context(), partsFor(paths)); ok {
-		t.Fatalf("timings = %v, want unknown while Part 1 has no runtime", timings)
+		t.Fatalf("timings = %v, want unknown while the last Part has no runtime", timings)
 	}
-	known := partsFor([]string{paths[0], paths[2]})
+	known := partsFor(paths[:2])
 	timings, ok := service.probePartTimings(t.Context(), known)
 	if !ok || timings[0].seconds != 10.0004 || timings[1].seconds != 20.25 || timings[0].size != int64(len("1.mp3")) {
 		t.Fatalf("timings = %v/%v, want the probed runtimes and live sizes", timings, ok)
@@ -152,7 +154,7 @@ func TestProbePartTimingsCachesRuntimesAndAnUnknownPartWithholdsAll(t *testing.T
 	}
 	now = now.Add(durationProbeMissTTL)
 	service.probePartTimings(t.Context(), partsFor(paths))
-	if prober.probeCount(paths[0]) != 1 || prober.probeCount(paths[1]) != 2 {
+	if prober.probeCount(paths[0]) != 1 || prober.probeCount(paths[1]) != 1 || prober.probeCount(paths[2]) != 2 {
 		t.Fatalf("probes = %v, want only the missed Part reprobed after the miss TTL", prober.probes)
 	}
 }

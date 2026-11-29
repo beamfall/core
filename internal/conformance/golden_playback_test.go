@@ -100,16 +100,27 @@ func newPlaybackContractServer(t *testing.T) *server.Server {
 func newPlaybackContractServerWithQuirks(t *testing.T, entries []playback.QuirkEntry) (*server.Server, *playback.Service) {
 	t.Helper()
 	st := storetest.Open(t)
-	for i, mediaID := range []store.MediaID{"media-alpha", "media-archive"} {
-		path := filepath.Join(t.TempDir(), "media.bin")
+	ctx := context.Background()
+	for i, fixture := range []struct {
+		mediaID   store.MediaID
+		libraryID store.LibraryID
+	}{
+		{"media-alpha", "library-local"},
+		{tokenScopeMediaID, "library-archive"},
+	} {
+		root := t.TempDir()
+		if err := st.SetLibraryRoots(ctx, fixture.libraryID, []string{root}); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, "media.bin")
 		payload := []byte{byte(i)}
-		if mediaID == tokenScopeMediaID {
+		if fixture.mediaID == tokenScopeMediaID {
 			payload = []byte(tokenScopeBytes)
 		}
 		if err := os.WriteFile(path, payload, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.SetPrimaryMediaFile(context.Background(), mediaID, path); err != nil {
+		if err := st.SetPrimaryMediaFile(ctx, fixture.mediaID, path); err != nil {
 			t.Fatal(err)
 		}
 	}

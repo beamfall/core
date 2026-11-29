@@ -4474,6 +4474,7 @@ type appLibEncryptDBCipher struct {
 var (
 	_ mediahttp.EncryptedByteDecryptor  = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedByteReadSeeker = appLibEncryptDBCipher{}
+	_ mediahttp.EncryptedFileDecryptor  = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedFileReadSeeker = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedObjectWriter   = appLibEncryptDBCipher{}
 )
