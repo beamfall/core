@@ -69,8 +69,10 @@ export interface PlaybackTimeline {
   positionSeconds?: number;
   /** The owning plugin opts this audio into resume. */
   resumableAudio?: boolean;
-  /** Unix milliseconds of the pause associated with the saved resume position. */
+  /** The pausing client's Unix milliseconds, retained for compatibility. */
   pausedAtMS?: number;
+  /** Elapsed milliseconds since the server received the saved pause. */
+  pausedForMS?: number;
   /**
    * The Media's probed length in seconds (0 or absent when unknown). A
    * transcoded stream's `video.duration` grows while the encode runs, so the

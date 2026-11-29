@@ -41,37 +41,64 @@ func TestSmartRewindPosition(t *testing.T) {
 
 func TestInfoPublishesSavedPauseForResumableAudio(t *testing.T) {
 	service, scope := newTestServiceWithMediaFile(t, "session-default", "media-alpha")
-	audio := importAudioOnlyMedia(t, service.store, "resumable-audio", flacStream(44100, 16))
 	ctx := t.Context()
-	if err := service.store.UpsertPlaybackProgress(ctx, store.PlaybackProgress{
-		ProfileID: scope.ProfileID, MediaID: audio, PositionSeconds: 90, DurationSeconds: 500,
-		EventTimeMS: 25000, Paused: new(true),
-	}, false, store.ResumePolicy{Class: store.MediaClassAudio, Override: new(true)}); err != nil {
-		t.Fatal(err)
-	}
 	profile := CapabilityProfile{Containers: []string{"flac", "mp4"}, DirectCodecs: []string{"flac", "h264"}}
 	for _, tc := range []struct {
-		name      string
-		mediaID   string
-		resumable bool
-		wantPause int64
+		name         string
+		resumable    bool
+		mediaClass   store.MediaClass
+		deviceSkew   time.Duration
+		serverAge    time.Duration
+		wantRewindTo float64
 	}{
-		{"resumable audio", string(audio), true, 25000},
-		{"ordinary audio", string(audio), false, 0},
-		{"video", "media-alpha", true, 0},
+		{"pausing device ahead", true, store.MediaClassAudio, 6 * time.Minute, time.Second, 88},
+		{"pausing device behind", true, store.MediaClassAudio, -6 * time.Minute, time.Second, 88},
+		{"older pause", true, store.MediaClassAudio, -6 * time.Minute, 10 * time.Minute, 75},
+		{"server clock moved backwards", true, store.MediaClassAudio, 0, -time.Second, 90},
+		{"ordinary audio", false, store.MediaClassAudio, 0, time.Second, 90},
+		{"video", true, store.MediaClassVideo, 0, time.Second, 90},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			mediaID := store.MediaID("media-alpha")
+			if tc.mediaClass == store.MediaClassAudio {
+				mediaID = importAudioOnlyMedia(t, service.store, tc.name, flacStream(44100, 16))
+			}
+			eventTime := time.Now().Add(tc.deviceSkew).UnixMilli()
+			if err := service.store.UpsertPlaybackProgress(ctx, store.PlaybackProgress{
+				ProfileID: scope.ProfileID, MediaID: mediaID, PositionSeconds: 90, DurationSeconds: 500,
+				EventTimeMS: eventTime, Paused: new(true),
+			}, false, store.ResumePolicy{Class: tc.mediaClass, Override: new(true)}); err != nil {
+				t.Fatal(err)
+			}
+			progress, ok, err := service.store.PlaybackProgressFor(ctx, scope.ProfileID, mediaID)
+			if err != nil || !ok {
+				t.Fatalf("read playback progress: found %t, error %v", ok, err)
+			}
+			service.now = func() time.Time { return progress.UpdatedAt.Add(tc.serverAge) }
 			service.SetResumableAudio(func(context.Context, store.LibraryID) bool { return tc.resumable })
-			info, err := service.Info(ctx, scope, InfoRequest{MediaID: tc.mediaID, CapabilityProfile: profile})
+			info, err := service.Info(ctx, scope, InfoRequest{MediaID: string(mediaID), CapabilityProfile: profile})
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantAudio := tc.wantPause != 0
-			if info.Decision != "direct-play" || info.Timeline.ResumableAudio != wantAudio || info.Timeline.PausedAtMS != tc.wantPause {
-				t.Fatalf("playback decision %q, timeline %+v, want direct play, resumable %t, pause %d", info.Decision, info.Timeline, wantAudio, tc.wantPause)
+			timeline := info.Timeline
+			wantAudio := tc.resumable && tc.mediaClass == store.MediaClassAudio
+			if info.Decision != "direct-play" || timeline.ResumableAudio != wantAudio || timeline.PositionSeconds != 90 {
+				t.Fatalf("playback decision %q, timeline %+v, want direct play, resumable %t, position 90", info.Decision, timeline, wantAudio)
 			}
-			if wantAudio && info.Timeline.PositionSeconds != 90 {
-				t.Fatalf("position = %d, want the canonical 90-second position", info.Timeline.PositionSeconds)
+			if !wantAudio {
+				if timeline.PausedAtMS != 0 || timeline.PausedForMS != nil {
+					t.Fatalf("unexpected pause information: %+v", timeline)
+				}
+				return
+			}
+			if timeline.PausedAtMS != eventTime || timeline.PausedForMS == nil {
+				t.Fatalf("missing pause information: %+v, want timestamp %d and pause age", timeline, eventTime)
+			}
+			if got, want := *timeline.PausedForMS, max(0, tc.serverAge.Milliseconds()); got != want {
+				t.Fatalf("pause age = %dms, want %dms", got, want)
+			}
+			if got := SmartRewindPosition(float64(timeline.PositionSeconds), time.Duration(*timeline.PausedForMS)*time.Millisecond); got != tc.wantRewindTo {
+				t.Fatalf("rewound position = %v, want %v", got, tc.wantRewindTo)
 			}
 		})
 	}

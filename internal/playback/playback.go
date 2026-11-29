@@ -637,9 +637,11 @@ type Timeline struct {
 	PositionSeconds int `json:"positionSeconds,omitempty"`
 	// ResumableAudio reports the owning plugin's resume posture for audio.
 	ResumableAudio bool `json:"resumableAudio,omitempty"`
-	// PausedAtMS is the Unix millisecond timestamp associated with a saved
-	// paused position. Clients compute the rewind relative to their resume time.
+	// PausedAtMS is the pausing client's Unix millisecond timestamp, retained
+	// for compatibility. Use PausedForMS to compute the rewind.
 	PausedAtMS int64 `json:"pausedAtMS,omitempty"`
+	// PausedForMS is the server-measured age of the saved pause, when known.
+	PausedForMS *int64 `json:"pausedForMS,omitempty"`
 }
 
 // Service owns playbackInfo decisions.
@@ -1201,6 +1203,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 		if dec.verdict == "unavailable" {
 			dec.timeline.ResumableAudio = false
 			dec.timeline.PausedAtMS = 0
+			dec.timeline.PausedForMS = nil
 		}
 		dec.loudnessInfo = s.loudnessInfo(dec, profile)
 		if suffix == mainSuffix && dec.media.ID != "" {
@@ -1341,7 +1344,11 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		if progress, ok, err := s.store.PlaybackProgressFor(ctx, resumeProfileID, media.ID); err == nil && ok && !progress.Watched {
 			timeline.PositionSeconds = progress.PositionSeconds
 			if timeline.ResumableAudio {
-				timeline.PausedAtMS, _ = s.store.PlaybackPauseTimeMS(ctx, progress)
+				pausedAt, receivedAt, err := s.store.PlaybackPauseTimesMS(ctx, progress)
+				if err == nil && receivedAt > 0 {
+					timeline.PausedAtMS = pausedAt
+					timeline.PausedForMS = new(max(0, s.now().UnixMilli()-receivedAt))
+				}
 			}
 		}
 	}

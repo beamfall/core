@@ -749,12 +749,13 @@ describe("usePlayer", () => {
   });
 
   it.each([
-    { resumableAudio: true, smartRewind: true, position: 90, want: 75 },
-    { resumableAudio: true, smartRewind: false, position: 90, want: 90 },
-    { resumableAudio: false, smartRewind: true, position: 90, want: 90 },
-    { resumableAudio: true, smartRewind: true, position: 5, want: 0 },
+    { resumableAudio: true, smartRewind: true, position: 90, age: 600_000, want: 75 },
+    { resumableAudio: true, smartRewind: true, position: 90, age: 1000, want: 88 },
+    { resumableAudio: true, smartRewind: false, position: 90, age: 600_000, want: 90 },
+    { resumableAudio: false, smartRewind: true, position: 90, age: 600_000, want: 90 },
+    { resumableAudio: true, smartRewind: true, position: 5, age: 600_000, want: 0 },
   ])("resumes an open item at $want with $position before pause", async (test) => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(1783432800123 - 600_000);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1783432800123 - test.age);
     vi.mocked(fetchPlaybackInfo).mockResolvedValue({
       decision: "direct-play",
       mediaClass: "audio",
@@ -824,25 +825,37 @@ describe("usePlayer", () => {
   });
 
   it.each([
-    { value: "", startAtSeconds: undefined, want: 75 },
-    { value: "off", startAtSeconds: undefined, want: 90 },
-    { value: "", startAtSeconds: 22, want: 22 },
-  ])("opens a saved pause at $want", async ({ value, startAtSeconds, want }) => {
-    const now = 1783432800123;
-    vi.spyOn(Date, "now").mockReturnValue(now);
-    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "playback.smart-rewind", value }]);
-    vi.mocked(fetchPlaybackInfo).mockResolvedValue({
-      decision: "direct-play",
-      mediaClass: "audio",
-      streams: [{ kind: "direct-play", url: "/api/media/direct/token" }],
-      timeline: { positionSeconds: 90, pausedAtMS: now - 600_000, resumableAudio: true },
-    });
-    render(<Harness smartRewind startAtSeconds={startAtSeconds} />);
-    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
-    const video = screen.getByTestId("player") as HTMLVideoElement;
-    fireEvent.loadedMetadata(video);
-    expect(video.currentTime).toBe(want);
-  });
+    { label: "resuming clock ahead", skew: 360_000, age: 1000, want: 88 },
+    { label: "resuming clock behind", skew: -360_000, age: 1000, want: 88 },
+    { label: "older pause", age: 600_000, want: 75 },
+    { label: "rewind disabled", age: 600_000, value: "off", want: 90 },
+    { label: "explicit start", age: 600_000, startAtSeconds: 22, want: 22 },
+    { label: "zero pause age", skew: 360_000, age: 0, want: 90 },
+    { label: "legacy timeline", age: undefined, skew: 360_000, want: 90 },
+  ])(
+    "opens a saved pause at $want with $label",
+    async ({ age, skew = 0, value = "", startAtSeconds, want }) => {
+      const now = 1783432800123;
+      vi.spyOn(Date, "now").mockReturnValue(now + skew);
+      vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "playback.smart-rewind", value }]);
+      vi.mocked(fetchPlaybackInfo).mockResolvedValue({
+        decision: "direct-play",
+        mediaClass: "audio",
+        streams: [{ kind: "direct-play", url: "/api/media/direct/token" }],
+        timeline: {
+          positionSeconds: 90,
+          pausedAtMS: now - (age ?? 1000),
+          pausedForMS: age,
+          resumableAudio: true,
+        },
+      });
+      render(<Harness smartRewind startAtSeconds={startAtSeconds} />);
+      await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+      const video = screen.getByTestId("player") as HTMLVideoElement;
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(want);
+    },
+  );
 
   it("ends the playback session on unmount and on pagehide (CORE-2305)", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}"));

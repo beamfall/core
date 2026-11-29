@@ -72976,6 +72976,13 @@
                   "type": "integer",
                   "optional": true
                 }
+              },
+              {
+                "name": "pausedForMS",
+                "shape": {
+                  "type": "integer",
+                  "optional": true
+                }
               }
             ]
           }
@@ -73266,6 +73273,13 @@
                     },
                     {
                       "name": "pausedAtMS",
+                      "shape": {
+                        "type": "integer",
+                        "optional": true
+                      }
+                    },
+                    {
+                      "name": "pausedForMS",
                       "shape": {
                         "type": "integer",
                         "optional": true

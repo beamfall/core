@@ -216,7 +216,7 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	if err := s.ensureNotPlayerProfileLocked(ctx, progress.ProfileID); err != nil {
 		return err
 	}
-	event, err := s.newPlaybackProgressEventLocked(ctx, progress, finished, policy, prov, timeToMillis(time.Now().UTC()))
+	event, err := s.newPlaybackProgressEventLocked(ctx, progress, finished, policy, prov, timeToMillis(s.serverNow()))
 	if err != nil {
 		return err
 	}
@@ -512,22 +512,22 @@ func (s *Store) PlaybackProgressFor(ctx context.Context, profileID ProfileID, me
 	return playbackProgressForSQL(ctx, s.eventsR, profileID, mediaID)
 }
 
-// PlaybackPauseTimeMS reads the pause that produced this resume position.
-// The projected report anchors the read. Earlier paused seeks from the same
-// play preserve the pause start, and stale reports cannot replace the anchor.
-func (s *Store) PlaybackPauseTimeMS(ctx context.Context, progress PlaybackProgress) (int64, error) {
+// PlaybackPauseTimesMS returns the client event time and server receipt time
+// for the pause associated with the saved position. The projected report
+// anchors the read so stale reports cannot replace it. Paused seeks in the
+// same play keep the first server receipt in the uninterrupted pause.
+func (s *Store) PlaybackPauseTimesMS(ctx context.Context, progress PlaybackProgress) (eventTime, receivedAt int64, err error) {
 	if progress.EventTimeMS <= 0 || progress.PositionSeconds <= 0 || progress.Watched {
-		return 0, nil
+		return 0, 0, nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	var pausedAt int64
-	err := s.eventsR.QueryRowContext(ctx, `
+	err = s.eventsR.QueryRowContext(ctx, `
 		WITH latest AS (
-			SELECT rowid AS sequence, profile_id, media_id, kind, occurred_at_ms,
+			SELECT rowid AS sequence, profile_id, media_id, kind, created_at_ms,
 			       json_extract(payload, '$.playbackId') AS playback_id,
 			       json_extract(payload, '$.eventTimeMs') AS event_time,
 			       json_extract(payload, '$.paused') AS paused
@@ -538,31 +538,32 @@ func (s *Store) PlaybackPauseTimeMS(ctx context.Context, progress PlaybackProgre
 			  AND json_extract(payload, '$.eventTimeMs') = ?
 			  AND json_extract(payload, '$.positionSeconds') = ?
 			ORDER BY rowid DESC LIMIT 1
+		), pause_run AS (
+			SELECT e.rowid AS sequence, e.created_at_ms,
+			       json_extract(e.payload, '$.eventTimeMs') AS event_time,
+			       SUM(CASE WHEN json_extract(e.payload, '$.paused') IS 1 THEN 0 ELSE 1 END)
+			       OVER (ORDER BY json_extract(e.payload, '$.eventTimeMs') DESC, e.rowid DESC) AS resumed
+			FROM latest JOIN engagement_event e
+			  ON e.profile_id = latest.profile_id AND e.media_id = latest.media_id AND e.kind = latest.kind
+			WHERE latest.paused IS 1 AND latest.playback_id <> ''
+			  AND e.rowid <= latest.sequence
+			  AND json_extract(e.payload, '$.playbackId') = latest.playback_id
+			  AND json_extract(e.payload, '$.eventTimeMs') BETWEEN 1 AND latest.event_time
+		), pause_start AS (
+			SELECT MIN(event_time) OVER () AS event_time, created_at_ms
+			FROM pause_run WHERE resumed = 0
+			ORDER BY sequence LIMIT 1
 		)
-		SELECT CASE
-			WHEN latest.paused IS NOT 1 THEN 0
-			WHEN COALESCE(latest.playback_id, '') = '' THEN latest.event_time
-			ELSE COALESCE((
-				SELECT MIN(event_time) FROM (
-					SELECT json_extract(e.payload, '$.eventTimeMs') AS event_time,
-					       SUM(CASE WHEN json_extract(e.payload, '$.paused') IS 1 THEN 0 ELSE 1 END)
-					       OVER (ORDER BY json_extract(e.payload, '$.eventTimeMs') DESC, e.rowid DESC) AS resumed
-					FROM engagement_event e
-					WHERE e.profile_id = latest.profile_id AND e.media_id = latest.media_id
-					  AND e.kind = latest.kind AND e.occurred_at_ms <= latest.occurred_at_ms
-					  AND e.rowid <= latest.sequence
-					  AND json_extract(e.payload, '$.playbackId') = latest.playback_id
-					  AND json_extract(e.payload, '$.eventTimeMs') BETWEEN 1 AND latest.event_time
-				) WHERE resumed = 0
-			), latest.event_time)
-		END FROM latest
+		SELECT COALESCE(pause_start.event_time, latest.event_time),
+		       COALESCE(pause_start.created_at_ms, latest.created_at_ms)
+		FROM latest LEFT JOIN pause_start ON TRUE WHERE latest.paused IS 1
 	`, progress.ProfileID, progress.MediaID, playbackProjectionEventKind,
 		timeToMillis(progress.UpdatedAt), playbackProjectionOperationProgress,
-		progress.EventTimeMS, progress.PositionSeconds).Scan(&pausedAt)
+		progress.EventTimeMS, progress.PositionSeconds).Scan(&eventTime, &receivedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return 0, 0, nil
 	}
-	return pausedAt, err
+	return eventTime, receivedAt, err
 }
 
 func playbackProgressForSQL(ctx context.Context, q queryRower, profileID ProfileID, mediaID MediaID) (PlaybackProgress, bool, error) {

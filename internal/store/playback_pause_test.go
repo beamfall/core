@@ -1,15 +1,26 @@
 package store
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
-func TestPlaybackPauseTimeMSFollowsSavedPosition(t *testing.T) {
+func TestPlaybackPauseTimesMSFollowSavedPosition(t *testing.T) {
 	ctx := t.Context()
 	dir := migratedDataDir(t)
 	st, err := Open(ctx, dir, Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() {
+		if st != nil {
+			_ = st.Close()
+		}
+	})
+	firstReceipt := time.Unix(100, 0)
+	now := firstReceipt
+	clock := func() time.Time { return now }
+	st.now = clock
 
 	report := func(position int, eventTime int64, paused bool) {
 		t.Helper()
@@ -21,22 +32,24 @@ func TestPlaybackPauseTimeMSFollowsSavedPosition(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check := func(position int, pausedAtMS int64) {
+	check := func(position int, pausedAtMS, receivedAtMS int64) {
 		t.Helper()
 		progress, ok, err := st.PlaybackProgressFor(ctx, "profile-default", "media-alpha")
 		if err != nil || !ok || progress.PositionSeconds != position {
 			t.Fatalf("PlaybackProgressFor = %+v, %v, %v, want position %d", progress, ok, err, position)
 		}
-		got, err := st.PlaybackPauseTimeMS(ctx, progress)
-		if err != nil || got != pausedAtMS {
-			t.Fatalf("PlaybackPauseTimeMS = %d, %v, want %d", got, err, pausedAtMS)
+		pausedAt, receivedAt, err := st.PlaybackPauseTimesMS(ctx, progress)
+		if err != nil || pausedAt != pausedAtMS || receivedAt != receivedAtMS {
+			t.Fatalf("PlaybackPauseTimesMS = %d, %d, %v, want %d, %d", pausedAt, receivedAt, err, pausedAtMS, receivedAtMS)
 		}
 	}
 
 	report(90, 2000, true)
+	now = now.Add(time.Second)
 	report(55, 1000, false)
+	now = firstReceipt.Add(-time.Second) // Server clock correction during a paused seek.
 	report(85, 2500, true)
-	check(85, 2000)
+	check(85, 2000, firstReceipt.UnixMilli())
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +57,19 @@ func TestPlaybackPauseTimeMSFollowsSavedPosition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(85, 2000)
+	st.now = clock
+	check(85, 2000, firstReceipt.UnixMilli())
 	if err := st.rebuildEngagementProjections(ctx); err != nil {
 		t.Fatal(err)
 	}
-	check(85, 2000)
+	check(85, 2000, firstReceipt.UnixMilli())
 
+	now = firstReceipt.Add(3 * time.Second)
 	report(75, 3000, false)
+	now = now.Add(time.Second)
 	report(90, 2000, true)
-	check(75, 0)
+	check(75, 0, 0)
+	now = now.Add(time.Second)
 	report(79, 4000, true)
-	check(79, 4000)
+	check(79, 4000, now.UnixMilli())
 }

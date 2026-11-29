@@ -1067,13 +1067,13 @@ export function usePlayer(
       }
 
       let savedPosition = resumePositionFromInfo(info);
-      const pausedAt = info.timeline?.pausedAtMS;
+      const pausedFor = info.timeline?.pausedForMS;
       if (
         !reloading &&
         startAt === undefined &&
         savedPosition > 0 &&
         info.timeline?.resumableAudio &&
-        pausedAt &&
+        pausedFor !== undefined &&
         smartRewindRef.current !== undefined &&
         getWatchParty().status !== "active"
       ) {
@@ -1082,7 +1082,7 @@ export function usePlayer(
         const prefs = await fetchClientPrefs().catch(() => null);
         if (!alive || identity?.aborted) return;
         if (prefs && resolvePreferences(prefs).smartRewind && getWatchParty().status !== "active") {
-          savedPosition = smartRewindPosition(savedPosition, Date.now() - pausedAt);
+          savedPosition = smartRewindPosition(savedPosition, pausedFor);
         }
       }
 
