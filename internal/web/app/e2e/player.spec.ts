@@ -115,19 +115,19 @@ async function openPlayer(page: Page): Promise<{ stage: Locator; video: Locator 
   ).toBeVisible();
   await expect(scrubber).toBeVisible();
   await expect.poll(() => video.evaluate((element) => element.duration)).toBe(2);
-  // The player starts playback on its one-shot canplay listener, which fires
-  // after the duration is known; pausing before then gets overridden.
+  // Wait for the one-shot canplay listener to start playback. Media readiness
+  // can advance before the queued listener runs and overrides a pause.
+  await expect.poll(() => video.evaluate((element) => !element.paused || element.ended)).toBe(true);
+  await video.evaluate((element) => {
+    element.pause();
+    element.currentTime = 1;
+  });
   await expect
-    .poll(() => video.evaluate((element) => element.readyState))
-    .toBeGreaterThanOrEqual(3);
-  await video.evaluate(
-    (element) =>
-      new Promise<void>((resolve) => {
-        element.pause();
-        element.addEventListener("seeked", () => resolve(), { once: true });
-        element.currentTime = 1;
-      }),
-  );
+    .poll(() =>
+      video.evaluate((element) => element.paused && !element.seeking && element.currentTime === 1),
+    )
+    .toBe(true);
+  await expect(scrubber).toHaveAttribute("aria-valuenow", "1");
   return { stage: video.locator(".."), video };
 }
 
@@ -203,6 +203,7 @@ async function openSharedSelectState(
       .poll(() => option.evaluate((element) => (element as HTMLOptionElement).selected))
       .toBe(true);
     await expect(trigger).toBeFocused();
+    await settleFrames(page);
     return;
   }
 
@@ -229,11 +230,16 @@ async function setSettingsOpen(page: Page, open: boolean): Promise<void> {
   }
   await expect(button).toHaveAttribute("aria-expanded", String(open));
   if (open) {
-    // Let the panel's scale-in finish naturally: a screenshot that fast-forwards
-    // it can keep text rasterized at the mid-animation scale.
+    // Let the sheet and the controls behind its backdrop finish naturally.
+    // The gear keeps rotating after the sheet has finished opening.
+    await expect(page.locator(".bf-settings")).toBeVisible();
     await page
-      .locator(".bf-settings")
-      .evaluate((panel) => Promise.all(panel.getAnimations().map((a) => a.finished)));
+      .locator(".bf-transport")
+      .evaluate((transport) =>
+        Promise.all(
+          transport.getAnimations({ subtree: true }).map((animation) => animation.finished),
+        ),
+      );
     await settleFrames(page);
   }
 }
@@ -270,6 +276,9 @@ test("visual parity covers every migrated player widget state", async ({
 }, testInfo) => {
   await openPlayer(page);
 
+  // The entire routed clip fits in one response, but transport progress is
+  // mirrored from asynchronous media events even while the player is paused.
+  await expect(page.locator(".bf-slider-buffered")).toHaveAttribute("style", "width: 100%;");
   await setSettingsOpen(page, true);
   const skipInterval = page.getByRole("combobox", { name: "Skip buttons for Demo Show" });
   await openSharedSelectState(page, skipInterval, "30s");
