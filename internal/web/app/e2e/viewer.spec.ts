@@ -88,7 +88,7 @@ test.describe("viewer", () => {
     );
     await page.route("**/api/graphql", async (route) => {
       const { query, variables } = route.request().postDataJSON();
-      if (query.startsWith("query HomeLibraries ")) {
+      if (/^query HomeLibraries\b/.test(query)) {
         // Exercise a session that can read the library visibility fields.
         return route.fulfill({
           json: {
