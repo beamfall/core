@@ -1,6 +1,8 @@
 package graph
 
 import (
+	"maps"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ import (
 func TestLayoutResolverPassesSDKSortKeys(t *testing.T) {
 	h := &Handler{}
 	for _, sortKey := range sdk.GridSortKeys() {
-		options := h.layoutSourceOptions(request{Variables: map[string]any{"sortKey": sortKey}}, "")
+		options := h.layoutSourceOptions(gridSourceSettings{sort: manifest.SortKeySpec{SortKey: sortKey}})
 		if options.SortKey != sortKey {
 			t.Errorf("sort key %q reached the store as %q", sortKey, options.SortKey)
 		}
@@ -26,9 +28,12 @@ func TestLayoutResolverPassesSDKSortKeys(t *testing.T) {
 func TestLayoutSectionSourceOptions(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := t.Context()
+	progressChoices := []string{"any", "not-started", "in-progress", "finished"}
+	byAuthor := sdk.SortKeySpec{SortKey: "person-relation", SortCreditRole: "author"}
+	byNarrator := sdk.SortKeySpec{SortKey: "person-relation", SortCreditRole: "narrator"}
 	bundle := plugin.Bundle{
 		ID: "layout-fixture", Version: "0.1.0", DisplayName: plugin.L("Entries"), MediaLabel: plugin.L("Entry"),
-		CreditRoles: []plugin.CreditRoleSpec{{ID: "lead", Label: plugin.L("Lead")}, {ID: "guest", Label: plugin.L("Guest")}},
+		CreditRoles: []plugin.CreditRoleSpec{{ID: "author", Label: plugin.L("Author")}, {ID: "narrator", Label: plugin.L("Narrator")}},
 		EntityKinds: []plugin.EntityKind{
 			{Name: "contributor", Archetype: "person", Relations: []plugin.RelationSpec{{
 				Name: "credit", ToKind: plugin.MediaKindName, Attributes: []string{"role"},
@@ -40,13 +45,16 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 		},
 		Layouts: []plugin.LayoutSpec{{ID: "home", Role: "browse", Sections: []plugin.SectionSpec{
 			{ID: "credits", Kind: "shelf", Title: plugin.L("Credits"), Source: plugin.SourceSpec{
-				Kind: "entity-items", EntityKind: "contributor", CreditRole: "lead",
+				Kind: "entity-items", EntityKind: "contributor", CreditRole: "author",
 			}},
 			{ID: "working", Kind: "grid", Title: plugin.L("Working"), ProgressFilter: "in-progress",
-				SortKey: "person-relation", SortCreditRole: "lead", Source: plugin.SourceSpec{Kind: "all-items"}},
+				SortKey: "person-relation", SortCreditRole: "author", Source: plugin.SourceSpec{Kind: "all-items"}},
 			{ID: "ordered", Kind: "grid", Title: plugin.L("Ordered"),
 				SortKey: "ordered-container-position", Source: plugin.SourceSpec{Kind: "all-items"}},
 			{ID: "all", Kind: "grid", Title: plugin.L("All"), Source: plugin.SourceSpec{Kind: "all-items"}},
+			{ID: "selectable", Kind: "grid", Title: plugin.L("Selectable"), Source: plugin.SourceSpec{Kind: "all-items"},
+				ProgressFilterOptions: progressChoices, DefaultProgressFilter: "in-progress",
+				SortKeyOptions: []sdk.SortKeySpec{byAuthor, byNarrator}, DefaultSortKey: &byAuthor},
 		}}},
 	}
 	registry, err := newTestPluginRegistry([]plugin.Bundle{bundle})
@@ -97,14 +105,14 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	}
 	one, two, zero := 1, 2, 0
 	for _, relation := range []store.EntityRelation{
-		{FromEntityID: "credit-a", Name: "credit", ToMediaID: mainItems["c"], Attributes: map[string]string{"role": "guest, lead"}},
-		{FromEntityID: "credit-a", Name: "credit", ToMediaID: mainItems["e"], Attributes: map[string]string{"role": "lead"}},
-		{FromEntityID: "credit-z", Name: "credit", ToMediaID: mainItems["a"], Attributes: map[string]string{"role": "lead"}},
-		{FromEntityID: "credit-z", Name: "credit", ToMediaID: mainItems["c"], Attributes: map[string]string{"role": "lead"}},
-		{FromEntityID: "credit-guest", Name: "credit", ToMediaID: mainItems["b"], Attributes: map[string]string{"role": "guest"}},
-		{FromEntityID: "credit-empty", Name: "credit", ToMediaID: mainItems["d"], Attributes: map[string]string{"role": "co-lead"}},
-		{FromEntityID: "credit-trash", Name: "credit", ToMediaID: mainItems["trashed"], Attributes: map[string]string{"role": "lead"}},
-		{FromEntityID: "credit-other", Name: "credit", ToMediaID: mainItems["other"], Attributes: map[string]string{"role": "lead"}},
+		{FromEntityID: "credit-a", Name: "credit", ToMediaID: mainItems["c"], Attributes: map[string]string{"role": "narrator, author"}},
+		{FromEntityID: "credit-a", Name: "credit", ToMediaID: mainItems["e"], Attributes: map[string]string{"role": "author"}},
+		{FromEntityID: "credit-z", Name: "credit", ToMediaID: mainItems["a"], Attributes: map[string]string{"role": "author"}},
+		{FromEntityID: "credit-z", Name: "credit", ToMediaID: mainItems["c"], Attributes: map[string]string{"role": "author"}},
+		{FromEntityID: "credit-guest", Name: "credit", ToMediaID: mainItems["b"], Attributes: map[string]string{"role": "narrator"}},
+		{FromEntityID: "credit-empty", Name: "credit", ToMediaID: mainItems["d"], Attributes: map[string]string{"role": "co-author"}},
+		{FromEntityID: "credit-trash", Name: "credit", ToMediaID: mainItems["trashed"], Attributes: map[string]string{"role": "author"}},
+		{FromEntityID: "credit-other", Name: "credit", ToMediaID: mainItems["other"], Attributes: map[string]string{"role": "author"}},
 		{FromEntityID: "order-parent", Name: "holds", ToMediaID: mainItems["a"], SortOrder: &two},
 		{FromEntityID: "order-parent", Name: "holds", ToMediaID: mainItems["b"], SortOrder: &one},
 		{FromEntityID: "order-parent", Name: "holds", ToMediaID: mainItems["c"]},
@@ -143,15 +151,48 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 			sections = layout.Sections
 		}
 	}
-	if len(sections) != 4 || sections[0].Source.CreditRole != "lead" || sections[1].ProgressFilter != "in-progress" ||
-		sections[1].SortKey != "person-relation" || sections[1].SortCreditRole != "lead" || sections[2].SortKey != "ordered-container-position" ||
+	if len(sections) != 5 || sections[0].Source.CreditRole != "author" || sections[1].ProgressFilter != "in-progress" ||
+		sections[1].SortKey != "person-relation" || sections[1].SortCreditRole != "author" || sections[2].SortKey != "ordered-container-position" ||
 		sections[3].SortKey != "" || sections[3].ProgressFilter != "" || sections[3].Source.CreditRole != "" {
 		t.Fatalf("section declarations = %+v", sections)
 	}
+	t.Run("grid choice declaration on the wire", func(t *testing.T) {
+		reply := postHomeStudioJSON(t, h, `query { navigationManifest { layouts { id sections {
+			id progressFilterOptions defaultProgressFilter sortKeyOptions { sortKey sortCreditRole } defaultSortKey { sortKey sortCreditRole }
+		} } } }`, nil)
+		if errs, _ := reply["errors"].([]any); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		layouts := reply["data"].(map[string]any)["navigationManifest"].(map[string]any)["layouts"].([]any)
+		for _, raw := range layouts {
+			layout := raw.(map[string]any)
+			if layout["id"] != "layout-layout-fixture" {
+				continue
+			}
+			grids := layout["sections"].([]any)
+			wantAuthor := map[string]any{"sortKey": "person-relation", "sortCreditRole": "author"}
+			wantNarrator := map[string]any{"sortKey": "person-relation", "sortCreditRole": "narrator"}
+			grid := grids[4].(map[string]any)
+			if grid["id"] != "selectable" || grid["defaultProgressFilter"] != "in-progress" ||
+				!reflect.DeepEqual(grid["progressFilterOptions"], []any{"any", "not-started", "in-progress", "finished"}) ||
+				!reflect.DeepEqual(grid["defaultSortKey"], wantAuthor) ||
+				!reflect.DeepEqual(grid["sortKeyOptions"], []any{wantAuthor, wantNarrator}) {
+				t.Fatalf("selectable grid = %v", grid)
+			}
+			fixed := grids[1].(map[string]any)
+			for _, field := range []string{"progressFilterOptions", "defaultProgressFilter", "sortKeyOptions", "defaultSortKey"} {
+				if fixed[field] != nil {
+					t.Errorf("fixed grid contains %s = %v", field, fixed[field])
+				}
+			}
+			return
+		}
+		t.Fatal("fixture layout missing from Navigation Manifest")
+	})
 
 	// Read each page through the HTTP GraphQL binding, using its manifest echo.
-	const sourceQuery = `query($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $entityID: String, $offset: Int) {
-		sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, entityID: $entityID, offset: $offset, limit: 1) { id }
+	const sourceQuery = `query($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $entityID: String, $layoutID: String, $sectionID: String, $query: String, $offset: Int) {
+		sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, entityID: $entityID, layoutID: $layoutID, sectionID: $sectionID, query: $query, offset: $offset, limit: 1) { id }
 	}`
 	checkPages := func(t *testing.T, vars map[string]any, want []store.MediaID) {
 		t.Helper()
@@ -173,6 +214,91 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	}
 	gammas := []store.MediaID{mainItems["c"], mainItems["e"]}
 	slices.Sort(gammas)
+	inProgress := append(slices.Clone(gammas), mainItems["a"])
+	allByAuthor := append(slices.Clone(inProgress), mainItems["b"], mainItems["d"])
+	gridVars := func(sectionID string, choices map[string]any) map[string]any {
+		vars := map[string]any{"libraryID": library.ID, "layoutID": "layout-layout-fixture", "sectionID": sectionID}
+		maps.Copy(vars, choices)
+		return vars
+	}
+	t.Run("selectable defaults and progress choices", func(t *testing.T) {
+		for _, tc := range []struct {
+			choice string
+			want   []store.MediaID
+		}{
+			{"", inProgress},
+			{"any", allByAuthor},
+			{"not-started", []store.MediaID{mainItems["d"]}},
+			{"in-progress", inProgress},
+			{"finished", []store.MediaID{mainItems["b"]}},
+		} {
+			vars := gridVars("selectable", nil)
+			if tc.choice != "" {
+				vars["progressFilter"] = tc.choice
+			}
+			checkPages(t, vars, tc.want)
+		}
+	})
+	t.Run("selectable person sort keys", func(t *testing.T) {
+		checkPages(t, gridVars("selectable", map[string]any{
+			"progressFilter": "any", "sortKey": "person-relation", "sortCreditRole": "author",
+		}), allByAuthor)
+		checkPages(t, gridVars("selectable", map[string]any{
+			"progressFilter": "any", "sortKey": "person-relation", "sortCreditRole": "narrator",
+		}), []store.MediaID{mainItems["b"], mainItems["c"], mainItems["a"], mainItems["d"], mainItems["e"]})
+	})
+	t.Run("section search pages the selected results", func(t *testing.T) {
+		checkPages(t, gridVars("selectable", map[string]any{"query": "Gamma", "progressFilter": "any"}), gammas)
+	})
+	t.Run("batched grid choices stay on their field", func(t *testing.T) {
+		const query = `query($libraryID: String, $progressFilter: String) {
+			initial: sourceItems(libraryID: $libraryID, layoutID: "layout-layout-fixture", sectionID: "selectable", limit: 1) { id }
+			chosen: sourceItems(libraryID: $libraryID, layoutID: "layout-layout-fixture", sectionID: "selectable", progressFilter: $progressFilter, limit: 1) { id }
+		}`
+		reply := postHomeStudioJSON(t, h, query, map[string]any{"libraryID": library.ID, "progressFilter": "finished"})
+		if errs, _ := reply["errors"].([]any); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+		data := reply["data"].(map[string]any)
+		for alias, want := range map[string]store.MediaID{"initial": inProgress[0], "chosen": mainItems["b"]} {
+			rows := data[alias].([]any)
+			if len(rows) != 1 || rows[0].(map[string]any)["id"] != string(want) {
+				t.Errorf("%s = %v, want %s", alias, rows, want)
+			}
+		}
+	})
+	t.Run("fixed grid uses fixed settings", func(t *testing.T) {
+		checkPages(t, gridVars("working", nil), inProgress)
+		checkPages(t, gridVars("working", map[string]any{
+			"progressFilter": "in-progress", "sortKey": "person-relation", "sortCreditRole": "author",
+		}), inProgress)
+	})
+	t.Run("invalid section requests return typed errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			section string
+			args    map[string]any
+			code    ErrorCode
+		}{
+			{"selectable", map[string]any{"progressFilter": "started"}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"progressFilter": ""}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"sortKey": "title"}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"sortKey": "person-relation"}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"sortCreditRole": "narrator"}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"sortKey": "person-relation", "sortCreditRole": "other"}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"kind": "favorites"}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"layoutID": nil}, ErrorCodeInvalid},
+			{"selectable", map[string]any{"libraryID": other.ID}, ErrorCodeNotFound},
+			{"working", map[string]any{"progressFilter": "any"}, ErrorCodeInvalid},
+			{"working", map[string]any{"sortKey": "person-relation", "sortCreditRole": "narrator"}, ErrorCodeInvalid},
+			{"all", map[string]any{"progressFilter": "finished"}, ErrorCodeInvalid},
+		} {
+			reply := postHomeStudioJSON(t, h, sourceQuery, gridVars(tc.section, tc.args))
+			errs, _ := reply["errors"].([]any)
+			if len(errs) != 1 || wireErrorCode(t, errs[0].(map[string]any)) != string(tc.code) {
+				t.Errorf("section %q with %v = %v, want %s", tc.section, tc.args, reply, tc.code)
+			}
+		}
+	})
 	t.Run("credit role", func(t *testing.T) {
 		checkPages(t, map[string]any{"kind": "entity-items", "entityKind": "contributor", "creditRole": sections[0].Source.CreditRole},
 			[]store.MediaID{"credit-a", "credit-z"})
@@ -180,9 +306,9 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	t.Run("person relation and progress", func(t *testing.T) {
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "progressFilter": sections[1].ProgressFilter,
 			"sortKey": sections[1].SortKey, "sortCreditRole": sections[1].SortCreditRole},
-			append(slices.Clone(gammas), mainItems["a"]))
+			inProgress)
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "sortKey": sections[1].SortKey, "sortCreditRole": sections[1].SortCreditRole},
-			append(slices.Clone(gammas), mainItems["a"], mainItems["b"], mainItems["d"]))
+			allByAuthor)
 	})
 	t.Run("progress states", func(t *testing.T) {
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "progressFilter": "finished"}, []store.MediaID{mainItems["b"]})
@@ -225,6 +351,9 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "progressFilter": "finished"}, []store.MediaID{mainItems["b"]})
+		checkPages(t, gridVars("selectable", map[string]any{"progressFilter": "any"}), allByAuthor)
+		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "progressFilter": "any"},
+			append([]store.MediaID{mainItems["a"], mainItems["b"], mainItems["d"]}, gammas...))
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID},
 			append([]store.MediaID{mainItems["a"], mainItems["d"]}, gammas...))
 	})

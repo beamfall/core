@@ -27,6 +27,14 @@ type LayoutSourceOptions struct {
 	Containers     map[EngagementContainerKey]EngagementContainerRelations
 }
 
+func (o LayoutSourceOptions) progressPredicate() string {
+	if o.ProgressFilter == "any" {
+		// An explicit "any" still takes precedence over Hide Watched.
+		return ""
+	}
+	return o.ProgressFilter
+}
+
 type LayoutSourcePlugin struct {
 	CreditRelations []string
 	SortRelations   []LayoutSortRelation
@@ -47,7 +55,7 @@ type sourceBatchFilter func([]SourceItem) ([]SourceItem, error)
 // then filters and orders its results before taking the requested page. Only
 // explicit sorts need to exhaust the Source. Callers hold s.mu.
 func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
-	progressFilter := query.Layout.ProgressFilter
+	progressFilter := query.Layout.progressPredicate()
 	switch progressFilter {
 	case "", "not-started", "in-progress", "finished":
 	default:

@@ -2064,28 +2064,6 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	if h.store == nil {
 		return []SourceItem{}, nil
 	}
-	entityKind := trimmedVariable(req, "entityKind")
-	libraryID := trimmedVariable(req, "libraryID")
-	entityID := trimmedVariable(req, "entityID")
-	kind := stringVar(req, "kind")
-	queryText := trimmedVariable(req, "query")
-	if kind == "entity-media" && entityID == "" {
-		return nil, clientError("entityID is required")
-	}
-	// entityFilter echoes a manifest SourceSpec's entityFilter object back,
-	// like fieldFilters. A partial object is a malformed echo and answers
-	// with a stable message — silently dropping it would quietly widen a
-	// filtered shelf to the whole catalog. A well-formed filter naming an
-	// entity that doesn't exist (or is hidden) yields an empty list.
-	var entityFilter *store.EntityFilter
-	if raw := stringMapVar(req, "entityFilter"); raw != nil {
-		filterKind := strings.TrimSpace(raw["kind"])
-		filterName := strings.TrimSpace(raw["name"])
-		if filterKind == "" || filterName == "" {
-			return nil, clientError("entityFilter requires kind and name")
-		}
-		entityFilter = &store.EntityFilter{Kind: filterKind, Name: filterName}
-	}
 	reqLibraryIDs, hasLibraryIDs, err := requestedLibraryIDs(req)
 	if err != nil {
 		return nil, err
@@ -2098,8 +2076,61 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 			return []SourceItem{}, nil
 		}
 	}
-	layout := h.layoutSourceOptions(req, entityKind)
-	if kind == "all-items" && queryText != "" && layout.ProgressFilter == "" && layout.SortKey == "" {
+	grid, err := h.sectionSourceSettings(ctx, filter, req)
+	if err != nil {
+		return nil, err
+	}
+	var settings gridSourceSettings
+	if grid != nil {
+		settings = *grid
+	} else {
+		settings = gridSourceSettings{
+			source: manifest.SourceSpec{
+				Kind:         stringVar(req, "kind"),
+				EntityKind:   trimmedVariable(req, "entityKind"),
+				CreditRole:   stringVar(req, "creditRole"),
+				FieldFilters: anyMapVar(req, "fieldFilters"),
+				// An opaque seed is echoed without trimming.
+				Seed:  stringVar(req, "seed"),
+				Value: sourceValueVar(req),
+			},
+			progressFilter: stringVar(req, "progressFilter"),
+			sort: manifest.SortKeySpec{
+				SortKey:        stringVar(req, "sortKey"),
+				SortCreditRole: stringVar(req, "sortCreditRole"),
+			},
+		}
+		if raw := stringMapVar(req, "entityFilter"); raw != nil {
+			settings.source.EntityFilter = &manifest.EntityFilter{Kind: raw["kind"], Name: raw["name"]}
+		}
+	}
+	source := settings.source
+	libraryID := trimmedVariable(req, "libraryID")
+	entityID := trimmedVariable(req, "entityID")
+	kind := source.Kind
+	queryText := trimmedVariable(req, "query")
+	if kind == "entity-media" && entityID == "" {
+		return nil, clientError("entityID is required")
+	}
+	// entityFilter echoes a manifest SourceSpec's entityFilter object back,
+	// like fieldFilters. A partial object is a malformed echo and answers
+	// with a stable message — silently dropping it would quietly widen a
+	// filtered shelf to the whole catalog. A well-formed filter naming an
+	// entity that doesn't exist (or is hidden) yields an empty list.
+	var entityFilter *store.EntityFilter
+	if declared := source.EntityFilter; declared != nil {
+		filterKind := strings.TrimSpace(declared.Kind)
+		filterName := strings.TrimSpace(declared.Name)
+		if filterKind == "" || filterName == "" {
+			return nil, clientError("entityFilter requires kind and name")
+		}
+		entityFilter = &store.EntityFilter{Kind: filterKind, Name: filterName}
+	}
+	layout := h.layoutSourceOptions(settings)
+	// Addressed grids stay on the Source path so the declared predicates and
+	// pagination apply to searches as well as to non-search reads.
+	if grid == nil && kind == "all-items" && queryText != "" &&
+		(layout.ProgressFilter == "" || layout.ProgressFilter == "any") && layout.SortKey == "" {
 		mode, err := parseSearchMode(req)
 		if err != nil {
 			return nil, err
@@ -2172,23 +2203,23 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		ProfileID:             scope.ProfileID,
 		Layout:                layout,
 		Query:                 queryText,
-		EntityKind:            entityKind,
+		EntityKind:            source.EntityKind,
 		EntityID:              store.EntityID(entityID),
 		ExcludeEditionGroupOf: store.MediaID(trimmedVariable(req, "excludeEditionGroupOf")),
 		LibraryID:             store.LibraryID(libraryID),
 		// home marks an aggregate request as a Home shelf, which leaves out
 		// Libraries a manager hid from Home (CORE-2360).
 		Home:         boolVar(req, "home"),
-		FieldFilters: anyMapVar(req, "fieldFilters"),
+		FieldFilters: source.FieldFilters,
 		EntityFilter: entityFilter,
 		RollUp:       h.genreRollUp(kind, entityFilter),
 		// seed parameterizes the "random" Source kind; an opaque token, not
 		// trimmed (distinct seeds must stay distinct). Empty is a valid seed.
-		Seed: stringVar(req, "seed"),
+		Seed: source.Seed,
 		// value selects a valued predicate Source's band (resume-progress /
 		// availability, ADR-0052 §2.6); echoed back from the manifest like the
 		// other Source parameters. An unrecognized value yields an empty feed.
-		Value: sourceValueVar(req),
+		Value: source.Value,
 		// The History page searches and narrows the played kinds (CORE-3333).
 		Played: played,
 	})

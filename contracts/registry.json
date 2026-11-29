@@ -27,9 +27,9 @@
     {
       "boundary": "client-core-wire",
       "producer": "beamfall",
-      "artifact": "internal/conformance/wire-contract-v3.8.0.json",
-      "version": "3.8.0",
-      "activeArtifactVersion": "3.8.0",
+      "artifact": "internal/conformance/wire-contract-v3.9.0.json",
+      "version": "3.9.0",
+      "activeArtifactVersion": "3.9.0",
       "license": "AGPL",
       "consumers": ["beamfall-web", "beamfall-apple", "beamfall-android", "beamfall-windows"],
       "conformanceTest": "internal/conformance/wire_contract_test.go",
@@ -89,8 +89,8 @@
     {
       "boundary": "plugin-sdk-conformance",
       "producer": "beamfall-plugin-sdk",
-      "artifact": "https://github.com/beamfall/plugin-sdk/tree/v0.4.17/sdktest",
-      "version": "0.4.17",
+      "artifact": "https://github.com/beamfall/plugin-sdk/tree/v0.4.19/sdktest",
+      "version": "0.4.19",
       "consumers": ["filmtv", "music", "podcasts", "audiobook", "photos", "familyarchive", "beamfall"],
       "conformanceTest": "sdktest.RunConformance",
       "knownDrift": []

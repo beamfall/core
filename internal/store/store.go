@@ -4142,7 +4142,7 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 	if err != nil {
 		return nil, err
 	}
-	if query.ProfileID != "" && query.Layout.ProgressFilter == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
+	if query.ProfileID != "" && query.Layout.progressPredicate() == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
 		if err := s.loadCardMembersLocked(ctx, filter, query.ProfileID, query.Layout.Containers, items); err != nil {
 			return nil, err
 		}
