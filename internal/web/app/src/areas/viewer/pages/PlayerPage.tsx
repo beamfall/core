@@ -63,6 +63,7 @@ import {
   encodeBool,
   PREF_KEYS,
   resolvePreferences,
+  resolveSkipIntervals,
   type SkipInterval,
   skipIntervalOverrideKey,
   skipIntervalOverrideValue,
@@ -455,6 +456,7 @@ function FeaturePlayer({
   // and asks for the invite panel open.
   const [partyOpen, setPartyOpen] = useState(() => readWatchPartyIntent(location.state));
   const [clientPrefs, setClientPrefs] = useState<ClientPref[]>([]);
+  const resolvedPrefs = resolvePreferences(clientPrefs);
   // The media(id) read, by the Media it answered for: null info when it found
   // nothing or failed. Only the read for this Media counts, so a new item
   // never shows the previous item's title, artwork or credits.
@@ -661,6 +663,8 @@ function FeaturePlayer({
     activeTracks,
     effectiveStartID,
     entry.titleSelectionEpoch === undefined,
+    undefined,
+    resolvedPrefs.smartRewind,
   );
   const multipart = state.mediaID === mediaId ? state.multipart : undefined;
   const videoRef = useMemo(
@@ -815,8 +819,12 @@ function FeaturePlayer({
   // (the show, the album …), named by its title; an item with none has no row.
   const collection = credits.find((credit) => credit.archetype === "container");
   const collectionID = collection?.entityID || "";
-  const resolvedPrefs = resolvePreferences(clientPrefs, collectionID);
   const showSkipInterval = collectionID ? skipIntervalOverrideValue(clientPrefs, collectionID) : "";
+  const { skipBack, skipForward } = resolveSkipIntervals(
+    resolvedPrefs,
+    infoIsCurrent && state.info?.timeline?.resumableAudio === true,
+    showSkipInterval,
+  );
   const subtitleAppearance = useMemo(() => resolveSubtitleAppearance(clientPrefs), [clientPrefs]);
   const collectionTitle = collection
     ? collection.title || displayString(collection.kindDisplayName, displayLocale)
@@ -1751,7 +1759,8 @@ function FeaturePlayer({
     onNextTrack: playNext,
     onPreviousTrack: playPrevious,
     songScale,
-    skipSeconds: Number(resolvedPrefs.skipInterval),
+    skipBack,
+    skipForward,
   });
 
   // A relock during playback drops restricted content from every view at once
@@ -2266,7 +2275,8 @@ function FeaturePlayer({
                 profileID={session?.profileID ?? ""}
                 metadataAttribution={media?.metadataAttribution}
                 stageRef={stageRef}
-                skipInterval={Number(resolvedPrefs.skipInterval)}
+                skipBack={skipBack}
+                skipForward={skipForward}
                 showSkipInterval={showSkipInterval}
                 showSkipIntervalLabel={showSkipIntervalLabel}
                 showSkipIntervalCollection={collectionTitle}

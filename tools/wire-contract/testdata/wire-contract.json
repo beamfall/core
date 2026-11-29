@@ -72962,6 +72962,27 @@
                   "type": "integer",
                   "optional": true
                 }
+              },
+              {
+                "name": "resumableAudio",
+                "shape": {
+                  "type": "boolean",
+                  "optional": true
+                }
+              },
+              {
+                "name": "pausedAtMS",
+                "shape": {
+                  "type": "integer",
+                  "optional": true
+                }
+              },
+              {
+                "name": "pausedForMS",
+                "shape": {
+                  "type": "integer",
+                  "optional": true
+                }
               }
             ]
           }
@@ -73238,6 +73259,27 @@
                     },
                     {
                       "name": "positionSeconds",
+                      "shape": {
+                        "type": "integer",
+                        "optional": true
+                      }
+                    },
+                    {
+                      "name": "resumableAudio",
+                      "shape": {
+                        "type": "boolean",
+                        "optional": true
+                      }
+                    },
+                    {
+                      "name": "pausedAtMS",
+                      "shape": {
+                        "type": "integer",
+                        "optional": true
+                      }
+                    },
+                    {
+                      "name": "pausedForMS",
                       "shape": {
                         "type": "integer",
                         "optional": true

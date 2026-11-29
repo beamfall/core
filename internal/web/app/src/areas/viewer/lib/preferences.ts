@@ -34,7 +34,10 @@ export const PREF_KEYS = {
   recommendOptIn: "recommend.opt-in",
   playbackSpeedDefault: "playback.speed-default",
   trimSilence: "playback.trim-silence",
-  skipInterval: "playback.skip-interval",
+  skipInterval: "playback.skip-interval", // Legacy symmetric choice and collection overrides.
+  skipBack: "playback.skip-back",
+  skipForward: "playback.skip-forward",
+  smartRewind: "playback.smart-rewind",
   downstreamAudio: "playback.downstream-audio",
   reduceMotion: "a11y.reduce-motion",
   // Pre-play queue opt-in and suggested-item count (CORE-1701, graph_preplay.go).
@@ -99,7 +102,8 @@ export function containerSpeedKey(entityID: string): string {
 }
 export const SKIP_INTERVALS = ["10", "15", "30", "45", "60"] as const;
 export type SkipInterval = (typeof SKIP_INTERVALS)[number];
-export const SKIP_INTERVAL_DEFAULT: SkipInterval = "10";
+export const SKIP_INTERVAL_DEFAULT = "default";
+export type SkipChoice = SkipInterval | typeof SKIP_INTERVAL_DEFAULT;
 export const DOWNSTREAM_AUDIO_MODES = ["stereo", "surround"] as const;
 export type DownstreamAudioMode = (typeof DOWNSTREAM_AUDIO_MODES)[number];
 export const DOWNSTREAM_AUDIO_DEFAULT: DownstreamAudioMode = "stereo";
@@ -132,7 +136,9 @@ export interface ViewerPreferences {
   showUnplayedDetails: boolean;
   playbackSpeed: PlaybackSpeed;
   trimSilence: boolean;
-  skipInterval: SkipInterval;
+  skipBack: SkipChoice;
+  skipForward: SkipChoice;
+  smartRewind: boolean;
   downstreamAudio: DownstreamAudioMode;
   /** Autoplayed items in a row before the prompt; 0 means never ask. */
   stillWatchingAfter: number;
@@ -170,15 +176,13 @@ function speed(map: Map<string, string>): PlaybackSpeed {
   return parsePlaybackSpeed(map.get(PREF_KEYS.playbackSpeedDefault)) || PLAYBACK_SPEED_DEFAULT;
 }
 
-function interval(
-  map: Map<string, string>,
-  key: string,
-  fallback = SKIP_INTERVAL_DEFAULT,
-): SkipInterval {
-  const raw = map.get(key);
-  return (SKIP_INTERVALS as readonly string[]).includes(raw ?? "")
-    ? (raw as SkipInterval)
-    : fallback;
+function parseSkipInterval(value: string | undefined): SkipInterval | "" {
+  return (SKIP_INTERVALS as readonly string[]).includes(value ?? "") ? (value as SkipInterval) : "";
+}
+
+function skipChoice(value: string | undefined, legacy: SkipInterval | ""): SkipChoice {
+  if (value === SKIP_INTERVAL_DEFAULT) return value;
+  return parseSkipInterval(value) || legacy || SKIP_INTERVAL_DEFAULT;
 }
 
 export function skipIntervalOverrideKey(showID: string): string {
@@ -186,19 +190,18 @@ export function skipIntervalOverrideKey(showID: string): string {
 }
 
 export function skipIntervalOverrideValue(prefs: ClientPref[], showID: string): SkipInterval | "" {
-  const value = prefs.find((pref) => pref.key === skipIntervalOverrideKey(showID))?.value ?? "";
-  return (SKIP_INTERVALS as readonly string[]).includes(value) ? (value as SkipInterval) : "";
+  return parseSkipInterval(
+    prefs.find((pref) => pref.key === skipIntervalOverrideKey(showID))?.value,
+  );
 }
 
 /**
  * resolvePreferences folds a raw clientPrefs list into the typed preference
- * set, defaulting every field to its opt-out posture. An unknown or malformed
- * value resolves to the default (fail-closed for the booleans, matching the
- * server's autoSkipPrefs).
+ * set. Missing and unrecognized values use the default for each preference.
  */
-export function resolvePreferences(prefs: ClientPref[], showID = ""): ViewerPreferences {
+export function resolvePreferences(prefs: ClientPref[]): ViewerPreferences {
   const map = new Map(prefs.map((p) => [p.key, p.value]));
-  const globalSkipInterval = interval(map, PREF_KEYS.skipInterval);
+  const legacySkip = parseSkipInterval(map.get(PREF_KEYS.skipInterval));
   return {
     autoSkipIntro: bool(map, PREF_KEYS.autoSkipIntro),
     autoSkipRecap: bool(map, PREF_KEYS.autoSkipRecap),
@@ -210,13 +213,35 @@ export function resolvePreferences(prefs: ClientPref[], showID = ""): ViewerPref
     showUnplayedDetails: bool(map, PREF_KEYS.showUnplayedDetails),
     playbackSpeed: speed(map),
     trimSilence: bool(map, PREF_KEYS.trimSilence),
-    skipInterval: showID
-      ? interval(map, skipIntervalOverrideKey(showID), globalSkipInterval)
-      : globalSkipInterval,
+    skipBack: skipChoice(map.get(PREF_KEYS.skipBack), legacySkip),
+    skipForward: skipChoice(map.get(PREF_KEYS.skipForward), legacySkip),
+    smartRewind: map.get(PREF_KEYS.smartRewind) !== "off",
     downstreamAudio: downstreamAudio(map),
     stillWatchingAfter: parseStillWatchingAfter(map.get(PREF_KEYS.stillWatchingAfter)),
     prePlayEnabled: bool(map, PREF_KEYS.prePlayEnabled),
     prePlayExtras: prePlayExtras(map),
+  };
+}
+
+/** Resolve both directions for the current item, honoring the existing collection override. */
+export function resolveSkipIntervals(
+  prefs: Pick<ViewerPreferences, "skipBack" | "skipForward">,
+  resumableAudio: boolean,
+  collectionOverride: SkipInterval | "",
+): { skipBack: number; skipForward: number } {
+  return {
+    skipBack: Number(
+      collectionOverride ||
+        (prefs.skipBack === SKIP_INTERVAL_DEFAULT ? (resumableAudio ? 15 : 10) : prefs.skipBack),
+    ),
+    skipForward: Number(
+      collectionOverride ||
+        (prefs.skipForward === SKIP_INTERVAL_DEFAULT
+          ? resumableAudio
+            ? 30
+            : 10
+          : prefs.skipForward),
+    ),
   };
 }
 

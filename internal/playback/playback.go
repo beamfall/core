@@ -635,23 +635,31 @@ type Timeline struct {
 	// PositionSeconds is the Profile's resume point; zero when unwatched,
 	// watched, or unknown.
 	PositionSeconds int `json:"positionSeconds,omitempty"`
+	// ResumableAudio reports the owning plugin's resume posture for audio.
+	ResumableAudio bool `json:"resumableAudio,omitempty"`
+	// PausedAtMS is the pausing client's Unix millisecond timestamp, retained
+	// for compatibility. Use PausedForMS to compute the rewind.
+	PausedAtMS int64 `json:"pausedAtMS,omitempty"`
+	// PausedForMS is the server-measured age of the saved pause, when known.
+	PausedForMS *int64 `json:"pausedForMS,omitempty"`
 }
 
 // Service owns playbackInfo decisions.
 type Service struct {
-	store         *store.Store
-	auth          *auth.Service
-	tokens        *streamtoken.Service
-	now           func() time.Time
-	sessions      *Sessions
-	assets        AssetsLocator
-	roster        PartyRoster
-	selector      *SelectorService
-	sealed        SealedPredicate
-	quirks        QuirkDB
-	composer      PictureComposer
-	composedCache string
-	observed      observations
+	store          *store.Store
+	auth           *auth.Service
+	tokens         *streamtoken.Service
+	now            func() time.Time
+	sessions       *Sessions
+	assets         AssetsLocator
+	roster         PartyRoster
+	selector       *SelectorService
+	sealed         SealedPredicate
+	resumableAudio func(context.Context, store.LibraryID) bool
+	quirks         QuirkDB
+	composer       PictureComposer
+	composedCache  string
+	observed       observations
 
 	decisionLookup decisionLookup
 	feedStreams    FeedStreamRegistrar
@@ -723,6 +731,11 @@ func (s *Service) SetSelector(selector *SelectorService) {
 // (the default) treats no Library as sealed.
 func (s *Service) SetSealed(sealed SealedPredicate) {
 	s.sealed = sealed
+}
+
+// SetResumableAudio supplies the owning plugin's resume posture at composition.
+func (s *Service) SetResumableAudio(resumable func(context.Context, store.LibraryID) bool) {
+	s.resumableAudio = resumable
 }
 
 // SetAssets wires the Generated Assets locator so playbackInfo can advertise
@@ -1187,6 +1200,11 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	ctx = context.WithValue(ctx, decisionGrantsKey{}, batch)
 	dec, err = s.decideMedia(ctx, op, batch, scope, resumeProfileID, media, suffix, profile, policy, priority, selectedSubtitleIndex, selectedAudioIndex, selectedVersion, ov, adjust)
 	if err == nil {
+		if dec.verdict == "unavailable" {
+			dec.timeline.ResumableAudio = false
+			dec.timeline.PausedAtMS = 0
+			dec.timeline.PausedForMS = nil
+		}
 		dec.loudnessInfo = s.loudnessInfo(dec, profile)
 		if suffix == mainSuffix && dec.media.ID != "" {
 			dec.restrictedOrigin, err = s.decisionRestricted(ctx, dec.media.LibraryID)
@@ -1320,9 +1338,18 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		ov.styledSubtitleBurnIn = !encrypted
 	}
 	timeline := Timeline{DurationSeconds: media.DurationSeconds}
+	timeline.ResumableAudio = media.Class == store.MediaClassAudio && s.resumableAudio != nil &&
+		s.resumableAudio(ctx, media.LibraryID)
 	if resumeProfileID != "" {
 		if progress, ok, err := s.store.PlaybackProgressFor(ctx, resumeProfileID, media.ID); err == nil && ok && !progress.Watched {
 			timeline.PositionSeconds = progress.PositionSeconds
+			if timeline.ResumableAudio {
+				pausedAt, receivedAt, err := s.store.PlaybackPauseTimesMS(ctx, progress)
+				if err == nil && receivedAt > 0 {
+					timeline.PausedAtMS = pausedAt
+					timeline.PausedForMS = new(max(0, s.now().UnixMilli()-receivedAt))
+				}
+			}
 		}
 	}
 	// 1:N files: fetch every available file, group into Versions

@@ -17,7 +17,8 @@ function Probe(props: Overrides) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   usePlayerShortcuts({
     videoRef,
-    skipInterval: 15,
+    skipBack: 15,
+    skipForward: 30,
     speeds: SPEEDS,
     markers: [],
     togglePlay: vi.fn(),

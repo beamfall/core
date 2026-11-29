@@ -20,7 +20,8 @@ import type { MenuOption } from "./useLiveTracks";
 // native. The latest handlers ride a ref so the listener subscribes once.
 export interface PlayerShortcutHandlers {
   videoRef: React.RefObject<HTMLVideoElement | null>;
-  skipInterval: number;
+  skipBack: number;
+  skipForward: number;
   speeds: readonly number[];
   /** Where a speed step goes when the player keeps a persisted speed (CORE-2960). */
   setSpeed?: (speed: number) => void;
@@ -138,9 +139,9 @@ function apply(
     case "jumpForward":
       return h.seekBy(JUMP_SECONDS);
     case "skipBack":
-      return h.seekBy(-h.skipInterval);
+      return h.seekBy(-h.skipBack);
     case "skipForward":
-      return h.seekBy(h.skipInterval);
+      return h.seekBy(h.skipForward);
     case "volumeUp":
       return h.setVolume((video ? fadeBaseVolume(video) : 0) + 0.05);
     case "volumeDown":
