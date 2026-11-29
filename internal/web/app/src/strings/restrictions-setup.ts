@@ -25,11 +25,12 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNeedsUnlock:
       "Unlock with the Restrictions PIN first (Manage › Restrictions) to change this.",
     libraryRestrictedNotSaved: "The change was not saved. Try again.",
-    pinSetupDigits: "Digits",
-    pinSetupDigitsOnly: "Use only digits 0–9 for the PIN.",
+    pinSetupKeypad: "Keypad",
+    pinSetupPolicyHelp:
+      "Use at least 4 letters or digits. A PIN can’t be one repeated character or a run of consecutive digits.",
     pinSetupDirections: "Directions",
     pinSetupDirectionsHelp:
-      "Use at least 6 steps. Use the arrow buttons or the keyboard arrow keys.",
+      "Use at least 6 steps with the arrow buttons or keyboard arrow keys. Include more than one direction.",
     pinSetupTVWarning:
       "This PIN cannot be entered with a TV remote. Use only 2, 4, 6 and 8 for TV entry.",
     pinSetupSwipePrivacy: "Swipes are easier for someone nearby to see than keypad taps.",
@@ -67,11 +68,12 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNeedsUnlock:
       "Déverrouillez d’abord avec le PIN de restriction (Gérer › Restrictions) pour modifier ce réglage.",
     libraryRestrictedNotSaved: "La modification n’a pas été enregistrée. Réessayez.",
-    pinSetupDigits: "Chiffres",
-    pinSetupDigitsOnly: "Utilisez uniquement les chiffres de 0 à 9 pour le PIN.",
+    pinSetupKeypad: "Clavier",
+    pinSetupPolicyHelp:
+      "Utilisez au moins 4 lettres ou chiffres. Le PIN ne peut pas être composé d’un seul caractère répété ou d’une suite de chiffres consécutifs.",
     pinSetupDirections: "Directions",
     pinSetupDirectionsHelp:
-      "Saisissez au moins 6 directions avec les boutons fléchés ou les flèches du clavier.",
+      "Saisissez au moins 6 directions avec les boutons fléchés ou les flèches du clavier. Utilisez plusieurs directions différentes.",
     pinSetupTVWarning:
       "Ce PIN ne peut pas être saisi avec une télécommande TV. Pour la TV, utilisez uniquement 2, 4, 6 et 8.",
     pinSetupSwipePrivacy:
@@ -110,11 +112,12 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNeedsUnlock:
       "Entsperren Sie zuerst mit der Einschränkungs-PIN (Verwalten › Einschränkungen), um dies zu ändern.",
     libraryRestrictedNotSaved: "Die Änderung wurde nicht gespeichert. Versuchen Sie es erneut.",
-    pinSetupDigits: "Ziffern",
-    pinSetupDigitsOnly: "Verwenden Sie für die PIN nur die Ziffern 0 bis 9.",
+    pinSetupKeypad: "Tastatur",
+    pinSetupPolicyHelp:
+      "Verwenden Sie mindestens 4 Buchstaben oder Ziffern. Die PIN darf nicht nur aus einem wiederholten Zeichen oder einer Folge aufeinanderfolgender Ziffern bestehen.",
     pinSetupDirections: "Richtungen",
     pinSetupDirectionsHelp:
-      "Geben Sie mindestens 6 Richtungen über die Pfeilschaltflächen oder die Pfeiltasten ein.",
+      "Geben Sie mindestens 6 Schritte über die Pfeilschaltflächen oder Pfeiltasten ein. Verwenden Sie mehrere verschiedene Richtungen.",
     pinSetupTVWarning:
       "Diese PIN lässt sich nicht mit einer TV-Fernbedienung eingeben. Verwenden Sie dafür nur 2, 4, 6 und 8.",
     pinSetupSwipePrivacy:
@@ -153,11 +156,12 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNeedsUnlock:
       "Desbloquea primero con el PIN de restricción (Gestionar › Restricciones) para cambiar esto.",
     libraryRestrictedNotSaved: "No se guardó el cambio. Inténtalo de nuevo.",
-    pinSetupDigits: "Dígitos",
-    pinSetupDigitsOnly: "Usa solo los dígitos del 0 al 9 para el PIN.",
+    pinSetupKeypad: "Teclado",
+    pinSetupPolicyHelp:
+      "Usa al menos 4 letras o dígitos. El PIN no puede ser un solo carácter repetido ni una secuencia de dígitos consecutivos.",
     pinSetupDirections: "Direcciones",
     pinSetupDirectionsHelp:
-      "Introduce al menos 6 direcciones con los botones de flecha o las flechas del teclado.",
+      "Introduce al menos 6 pasos con los botones de flecha o las flechas del teclado. Usa más de una dirección.",
     pinSetupTVWarning:
       "Este PIN no se puede introducir con el mando del televisor. Para usar el mando, elige solo 2, 4, 6 y 8.",
     pinSetupSwipePrivacy:
@@ -196,11 +200,12 @@ export const restrictionsSetupStrings = {
     libraryRestrictedNeedsUnlock:
       "Desbloqueie primeiro com o PIN de restrição (Gerir › Restrições) para alterar isto.",
     libraryRestrictedNotSaved: "A alteração não foi guardada. Tente novamente.",
-    pinSetupDigits: "Dígitos",
-    pinSetupDigitsOnly: "Utilize apenas os algarismos de 0 a 9 para o PIN.",
+    pinSetupKeypad: "Teclado",
+    pinSetupPolicyHelp:
+      "Utilize pelo menos 4 letras ou algarismos. O PIN não pode ser um único carácter repetido nem uma sequência de algarismos consecutivos.",
     pinSetupDirections: "Direções",
     pinSetupDirectionsHelp:
-      "Introduza pelo menos 6 direções com os botões de seta ou as teclas de seta.",
+      "Introduza pelo menos 6 passos com os botões ou as teclas de seta. Use mais do que uma direção.",
     pinSetupTVWarning:
       "Não é possível introduzir este PIN com o comando da TV. Para usar o comando, utilize apenas 2, 4, 6 e 8.",
     pinSetupSwipePrivacy:

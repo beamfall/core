@@ -24,7 +24,7 @@ type revealPinResp struct {
 		Reveal       *RevealState `json:"reveal"`
 		Relock       *RevealState `json:"relock"`
 	} `json:"data"`
-	Errors []struct{ Message string } `json:"errors"`
+	Errors []graphError `json:"errors"`
 }
 
 // TestSetRevealPinPersistsAndGatesByRole drives setRevealPin end-to-end: a
@@ -66,7 +66,7 @@ func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
 		return `{"query":"mutation Reveal($pin: String!) { reveal(pin: $pin) { revealed } }","variables":{"pin":"` + pin + `"}}`
 	}
 
-	const newPin = "7788"
+	const newPin = "Ab42x7"
 
 	// (2) NEGATIVE AUTH: a VIEWER role cannot set the PIN. session-default and
 	// session-managed both ride device-tv (VIEWER), so both hit the role gate.
@@ -81,6 +81,10 @@ func TestSetRevealPinPersistsAndGatesByRole(t *testing.T) {
 		if resp.Data.SetRevealPin != nil {
 			t.Fatalf("%s setRevealPin returned data %#v despite role rejection", name, resp.Data.SetRevealPin)
 		}
+	}
+
+	if r := decode(post(setPin("7"), authorizeManager)); len(r.Errors) != 1 || r.Errors[0].Extensions.Code != ErrorCodeInvalid || r.Data.SetRevealPin != nil {
+		t.Fatalf("short Reveal PIN: data=%#v, errors=%#v, want INVALID", r.Data.SetRevealPin, r.Errors)
 	}
 
 	// Guard: the rejected sets must NOT have rotated the PIN. The seeded dev PIN

@@ -139,8 +139,8 @@ func (s *Store) SetProfileEntryPIN(ctx context.Context, profileID ProfileID, pin
 	if profileID == "" {
 		return ValidationError("profile ID is required")
 	}
-	if pin == "" {
-		return ValidationError("profile entry PIN is required")
+	if err := validateEnrollmentPIN(pin); err != nil {
+		return err
 	}
 	verifier, err := newProfileEntryPINVerifier(pin)
 	if err != nil {

@@ -52,10 +52,10 @@ func TestPlayerProfileKindFixityAndPolicies(t *testing.T) {
 	}
 
 	// Reveal and PIN paths must refuse player profiles.
-	if err := st.SetProfileRevealPIN(ctx, player.ID, "1234"); !errors.Is(err, ErrNoRevealPath) {
+	if err := st.SetProfileRevealPIN(ctx, player.ID, "2468"); !errors.Is(err, ErrNoRevealPath) {
 		t.Fatalf("SetProfileRevealPIN(player) = %v, want ErrNoRevealPath", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, player.ID, "1234"); !errors.Is(err, ErrNoRevealPath) {
+	if err := st.VerifyRevealPIN(ctx, player.ID, "2468"); !errors.Is(err, ErrNoRevealPath) {
 		t.Fatalf("VerifyRevealPIN(player) = %v, want ErrNoRevealPath", err)
 	}
 	if set, err := st.ProfileRevealPINSet(ctx, player.ID); err != nil || set {
