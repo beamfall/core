@@ -53,3 +53,40 @@ without an entitlement.
 
 - **WHEN** `trendingFeeds` returns an empty list
 - **THEN** no Trending heading or shelf is rendered
+
+### Requirement: Directory artwork is served through the server
+
+`searchFeeds`, `trendingFeeds` and `categoryFeeds` SHALL NOT return a third-party artwork address.
+The server SHALL register each remote artwork address with an in-process proxy and return a
+server-relative path under `/api/remote-artwork/`, so a client never contacts a directory's image
+host. A server-relative path SHALL pass through unchanged. An address the egress guard refuses SHALL
+yield no artwork.
+
+#### Scenario: Public artwork is proxied
+
+- **WHEN** a directory result names `https://img.example.com/a.jpg`
+- **THEN** the field returns `/api/remote-artwork/<key>` and the response contains no part of the
+  remote host
+
+#### Scenario: Private-address artwork is refused
+
+- **WHEN** a directory result names `https://10.0.0.5/b.jpg` or a plain-http address
+- **THEN** the field returns no artwork
+
+### Requirement: The remote artwork proxy fetches only registered images under limits
+
+The proxy SHALL fetch only registered addresses, through the egress-guarded fetcher the directory
+adapters use, SHALL cap one image at 4 MiB, SHALL serve only content sniffed as JPEG, PNG, GIF or
+WebP with `nosniff` and a sandboxing Content-Security-Policy, SHALL spend a per-minute fetch budget,
+and SHALL answer an unknown key or a refused fetch with the same 404. The route SHALL require a
+device session.
+
+#### Scenario: Hostname resolving to loopback
+
+- **WHEN** a registered address names a hostname that resolves to a loopback address
+- **THEN** the proxy answers 404 and no request reaches the loopback listener
+
+#### Scenario: Not an image
+
+- **WHEN** the fetched body sniffs as HTML or SVG, or exceeds 4 MiB
+- **THEN** the proxy answers 404

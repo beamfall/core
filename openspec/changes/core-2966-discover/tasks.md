@@ -8,4 +8,6 @@
       search otherwise), cached like trending, with loopback tests
 - [x] 5. Wire goldens regenerated (no new published version: the lead reconciles versions)
 - [x] 6. Web Discover layout, strings, tests
-- [ ] 7. Follow-up: plugin-declared Discover Layout and a non-Media `directory` Source
+- [x] 7. Directory artwork through the server: `internal/remoteart` proxy, `/api/remote-artwork/{key}`
+      route, graph rewrite on `searchFeeds`/`trendingFeeds`/`categoryFeeds`, tests
+- [ ] 8. Follow-up: plugin-declared Discover Layout and a non-Media `directory` Source
