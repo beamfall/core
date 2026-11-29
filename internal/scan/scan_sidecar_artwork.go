@@ -14,6 +14,8 @@ import (
 
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // LocalArtworkImporter imports curated sidecar image files into Media artwork
@@ -25,6 +27,10 @@ import (
 type LocalArtworkImporter interface {
 	ImportLocalArtwork(ctx context.Context, id store.MediaID, slot, root, path string) (bool, error)
 	ReleaseLocalArtwork(ctx context.Context, id store.MediaID, slot string, observedAt time.Time) error
+}
+
+type embeddedPosterRefresher interface {
+	RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, observedAt time.Time) error
 }
 
 // ContainerArtworkImporter is the Entity counterpart of LocalArtworkImporter,
@@ -409,6 +415,59 @@ func (d *sidecarDiscovery) folderPosterIn(dir string) string {
 	return ""
 }
 
+func (d *sidecarDiscovery) folderCoverIn(dir string) string {
+	if cover := d.artworkDir(dir).find(dir, "cover"); cover != "" {
+		return cover
+	}
+	var first string
+	var order *collate.Collator
+	// Entries already have a deterministic lexical order for natural-sort ties.
+	for _, entry := range d.entries(dir) {
+		name := entry.Name()
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+		if !entry.Type().IsRegular() || !slices.Contains(localArtworkExts, ext) || titleFromPath(name) == "" {
+			continue
+		}
+		if first == "" {
+			first = name
+			continue
+		}
+		if order == nil {
+			order = collate.New(language.Und, collate.IgnoreCase, collate.Numeric)
+		}
+		if order.CompareString(name, first) < 0 {
+			first = name
+		}
+	}
+	if first != "" {
+		return filepath.Join(dir, first)
+	}
+	return ""
+}
+
+func (s *scanWalkState) applyFolderPoster(mediaPath, partGroup string, mediaID store.MediaID) {
+	if s.localArtwork == nil {
+		return
+	}
+	const slot = "poster"
+	key := localArtSlot{media: mediaID, slot: slot}
+	if s.localMatched[key] {
+		return
+	}
+	dir := filepath.Dir(mediaPath)
+	if partGroup != "" && s.insideRoot(partGroup) {
+		if rel, err := filepath.Rel(partGroup, mediaPath); err == nil && filepath.IsLocal(rel) {
+			dir = partGroup
+		}
+	}
+	// Independent files at a shared library root have no common folder cover.
+	var sidecar string
+	if partGroup != "" || filepath.Clean(dir) != filepath.Clean(s.extrasRoot) || s.sidecars.artworkDir(dir).mediaFiles == 1 {
+		sidecar = s.sidecars.folderCoverIn(dir)
+	}
+	s.applyMediaArtworkSlot(key, sidecar)
+}
+
 // localArtSlot names one Media artwork slot for the walk's deferred releases.
 type localArtSlot struct {
 	media store.MediaID
@@ -468,29 +527,35 @@ func (s *scanWalkState) applyMediaLocalArtwork(mediaPath string, mediaID store.M
 		return
 	}
 	found := s.sidecars.localArtworkFor(mediaPath)
-	if found["poster"] == "" && s.hasSoleDirectContainer(s.containersFor(mediaID)) {
+	if s.folderPosters {
+		s.applyFolderPoster(mediaPath, "", mediaID)
+	} else if found["poster"] == "" && s.hasSoleDirectContainer(s.containersFor(mediaID)) {
 		if sidecar := s.directContainerFolderPoster(mediaPath); sidecar != "" {
 			found["poster"] = sidecar
 		}
 	}
 	for _, slot := range localArtworkMediaSlots() {
-		key := localArtSlot{media: mediaID, slot: slot}
-		sidecar := found[slot]
-		if sidecar == "" {
-			s.localReleases[key] = true
-			continue
+		if slot != "poster" || !s.folderPosters {
+			s.applyMediaArtworkSlot(localArtSlot{media: mediaID, slot: slot}, found[slot])
 		}
-		s.localMatched[key] = true
-		if !stableSidecar(sidecar) {
-			continue
-		}
-		root, abs, err := s.importPaths(sidecar)
-		if err == nil {
-			_, err = s.localArtwork.ImportLocalArtwork(s.ctx, mediaID, slot, root, abs)
-		}
-		if err != nil {
-			slog.Warn("importing local artwork failed", "media", mediaID, "slot", slot, "error", err.Error())
-		}
+	}
+}
+
+func (s *scanWalkState) applyMediaArtworkSlot(key localArtSlot, sidecar string) {
+	if sidecar == "" {
+		s.localReleases[key] = true
+		return
+	}
+	s.localMatched[key] = true
+	if !stableSidecar(sidecar) {
+		return
+	}
+	root, abs, err := s.importPaths(sidecar)
+	if err == nil {
+		_, err = s.localArtwork.ImportLocalArtwork(s.ctx, key.media, key.slot, root, abs)
+	}
+	if err != nil {
+		slog.Warn("importing local artwork failed", "media", key.media, "slot", key.slot, "error", err.Error())
 	}
 }
 
@@ -626,6 +691,15 @@ func (s *scanWalkState) topLevelFolder(mediaPath string) string {
 func (s *scanWalkState) applyDeferredArtwork() {
 	for key := range s.localReleases {
 		if s.localMatched[key] {
+			continue
+		}
+		if embedded, ok := s.localArtwork.(embeddedPosterRefresher); ok && s.folderPosters && key.slot == "poster" {
+			ctx, cancel := context.WithTimeout(s.ctx, probeTimeout)
+			err := embedded.RefreshEmbeddedPoster(ctx, key.media, s.startedAt)
+			cancel()
+			if err != nil {
+				slog.Warn("refreshing embedded poster failed", "media", key.media, "error", err)
+			}
 			continue
 		}
 		if err := s.localArtwork.ReleaseLocalArtwork(s.ctx, key.media, key.slot, s.startedAt); err != nil {

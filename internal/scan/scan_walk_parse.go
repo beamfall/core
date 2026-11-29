@@ -388,6 +388,9 @@ func (s *scanWalkState) flushPendingParts() error {
 	} else if err := s.hydrateUnchanged(media, first.imported.Path, first.imported.ContentFingerprint); err != nil {
 		return err
 	}
+	if s.folderPosters {
+		s.applyFolderPoster(first.imported.Path, first.parsed.PartGroup, media.ID)
+	}
 	// The group's Unmatched count rides on its last part in walk order, which
 	// part numbers need not follow. A scan stopped before reporting that part
 	// walks it again on resume and re-imports it with the rest as a group,

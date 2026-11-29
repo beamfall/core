@@ -408,19 +408,26 @@ func (s *Service) releaseLocal(ctx context.Context, dst string, observedAt time.
 	}
 	defer unlock()
 	current, ok := readSlotLock(dst)
-	if !ok || current.Source != SourceLocal {
+	if !ok || current.Source != SourceLocal || !localLockPredates(dst, observedAt) {
 		return nil
 	}
+	return removeLocalLock(dst)
+}
+
+func localLockPredates(dst string, observedAt time.Time) bool {
 	// A lock written after the caller looked for sidecars belongs to a newer
 	// import the caller never saw.
-	marker := slotLockMarker(dst)
-	if info, err := os.Stat(marker); err == nil && !info.ModTime().Before(observedAt) {
+	info, err := os.Stat(slotLockMarker(dst))
+	return err == nil && info.ModTime().Before(observedAt)
+}
+
+func removeLocalLock(dst string) error {
+	if err := os.Remove(slotLockMarker(dst)); errors.Is(err, os.ErrNotExist) {
 		return nil
-	}
-	if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+	} else if err != nil {
 		return err
 	}
-	return nil
+	return syncDir(filepath.Dir(dst))
 }
 
 // readLocalImage reads a sidecar through the library root, so no path

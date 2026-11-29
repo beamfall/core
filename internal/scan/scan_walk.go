@@ -101,6 +101,7 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		}
 		if pluginID != "" {
 			state.parser = parsers[pluginID]
+			_, state.folderPosters = state.parser.(folderPosterParser)
 			state.metadataHydrator = metadataHydrators[pluginID]
 			if state.metadataHydrator != nil {
 				state.metadataCapability = state.metadataHydrator.Capability()

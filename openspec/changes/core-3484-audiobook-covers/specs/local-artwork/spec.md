@@ -2,7 +2,7 @@
 
 ### Requirement: Opted-in audio folder posters follow cover precedence
 
-For a parser that opts in to audio folder posters, the scan SHALL fill the Media poster from a regular file named `cover.jpg`, `cover.jpeg`, `cover.png` or `cover.webp` (case-insensitive), then the first supported image in natural filename order, then the embedded picture of the default Version's first Part. For grouped Parts the folder is the parser's group folder inside the scan root. The scan SHALL respect manual artwork and protected Library artwork rules. Images SHALL be excluded from the catalogue by the audio-only Library's image admission rule.
+For a parser that opts in, the scan SHALL fill the Media poster from a regular file named `cover.jpg`, `cover.jpeg`, `cover.png` or `cover.webp` (case-insensitive), then the first supported image in natural filename order, then the embedded picture of the default Version's first Part. Manual artwork and protected Library artwork rules SHALL apply.
 
 #### Scenario: A named cover takes precedence for grouped Parts
 

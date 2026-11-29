@@ -50,7 +50,7 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 		hooks.PrePlayPolicy = filmtvPrePlayHook()
 	}
 	if active[tagFolderPlugin.PluginID] {
-		hooks.Parsers[tagFolderPlugin.PluginID] = tagFolderPlugin.New()
+		hooks.Parsers[tagFolderPlugin.PluginID] = audiobookScanParser{tagFolderPlugin.New()}
 		hooks.HydrationMappers[tagFolderPlugin.PluginID] = relationHydrationMapper{}
 		hooks.EntityBrowseRules = append(hooks.EntityBrowseRules, bookAuthorBrowseRule())
 		hooks.MigrationSourceFactories[app.MigrationSourceKey{PluginID: tagFolderPlugin.PluginID, ImporterID: tagFolderPlugin.ImporterID}] = func(_ []string, path string) migrate.Source {
