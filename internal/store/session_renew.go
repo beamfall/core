@@ -29,8 +29,10 @@ var ErrDeviceRevoked = errors.New("device is revoked")
 // A device with no row (after TerminateSession, say) gets
 // ErrNoDeviceSession and must enroll again. It refuses a revoked or unknown
 // device and a disabled Profile. The new session starts without Reveal or an
-// admin window. No device secret is checked here; the caller verifies it
-// first.
+// admin window. A fixed session (CORE-3618, C3) renews into a fixed session
+// on the same Profile, so renewal never turns a phone's fixed credential into
+// one switchProfile can move. No device secret is checked here; the caller
+// verifies it first.
 func (s *Store) RenewDeviceSession(ctx context.Context, deviceID DeviceID, newID SessionID, expiresAt time.Time) (Session, error) {
 	if deviceID == "" || newID == "" {
 		return Session{}, ValidationError("session identity is required")
@@ -102,7 +104,8 @@ func (s *Store) RenewDeviceSession(ctx context.Context, deviceID DeviceID, newID
 		}
 		targetProfileID = latest.ProfileID
 	}
-	session := Session{ID: newID, DeviceID: deviceID, ProfileID: targetProfileID, ExpiresAt: expiresAt, Kind: SessionKindEnrolled}
+	fixed := latest.ID != "" && latest.Fixed && latest.ProfileID == targetProfileID
+	session := Session{ID: newID, DeviceID: deviceID, ProfileID: targetProfileID, ExpiresAt: expiresAt, Kind: SessionKindEnrolled, ProfileFixed: fixed}
 	keep := SessionID("")
 	if latest.ID != "" && latest.ProfileID == targetProfileID && latest.Locked && latest.ExpiresAtMs.Valid && !millisToTime(latest.ExpiresAtMs.Int64).Before(expiresAt.Add(-renewConvergeWindow)) {
 		// An overlapping renewal from this device (another tab) committed a
@@ -124,8 +127,8 @@ func (s *Store) RenewDeviceSession(ctx context.Context, deviceID DeviceID, newID
 	}
 	if keep == "" {
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, kind) VALUES (?, ?, ?, 0, ?, ?)",
-			session.ID, session.DeviceID, session.ProfileID, nullableMillis(session.ExpiresAt), SessionKindEnrolled,
+			"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, kind, profile_fixed) VALUES (?, ?, ?, 0, ?, ?, ?)",
+			session.ID, session.DeviceID, session.ProfileID, nullableMillis(session.ExpiresAt), SessionKindEnrolled, boolInt(fixed),
 		); err != nil {
 			return Session{}, err
 		}
@@ -155,6 +158,8 @@ type deviceSessionRow struct {
 	// Locked: the row carries no elevation (no Reveal, no admin window, no
 	// integration scopes), so renewal may hand it back.
 	Locked bool
+	// Fixed: the session's Profile never changes (CORE-3618, C3).
+	Fixed bool
 }
 
 // deviceEnrolledSessions lists the device's enrolled sessions, latest expiry
@@ -163,7 +168,8 @@ type deviceSessionRow struct {
 func deviceEnrolledSessions(ctx context.Context, tx *sql.Tx, deviceID DeviceID) ([]deviceSessionRow, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, profile_id, expires_at_ms,
-			revealed = 0 AND admin_until_ms IS NULL AND COALESCE(integration_scopes, '') = ''
+			revealed = 0 AND admin_until_ms IS NULL AND COALESCE(integration_scopes, '') = '',
+			profile_fixed
 		FROM auth_session
 		WHERE device_id = ? AND (kind = ? OR kind IS NULL OR kind = '')
 		ORDER BY expires_at_ms DESC`,
@@ -176,7 +182,7 @@ func deviceEnrolledSessions(ctx context.Context, tx *sql.Tx, deviceID DeviceID) 
 	var out []deviceSessionRow
 	for rows.Next() {
 		var row deviceSessionRow
-		if err := rows.Scan(&row.ID, &row.ProfileID, &row.ExpiresAtMs, &row.Locked); err != nil {
+		if err := rows.Scan(&row.ID, &row.ProfileID, &row.ExpiresAtMs, &row.Locked, &row.Fixed); err != nil {
 			return nil, err
 		}
 		out = append(out, row)

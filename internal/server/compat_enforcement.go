@@ -48,6 +48,7 @@ var compatExemptRoutes = map[string]string{
 	"POST /api/web/enroll":          "pre-subject web enrollment",
 	"POST /api/web/logout":          "credential recovery",
 	"POST /api/web/session/renew":   "credential recovery",
+	"POST /api/device/session":      "credential recovery",
 	"POST /api/web/admin-signin":    "pre-subject web sign-in",
 	"GET /api/moderation/contact":   "public moderation contact",
 	"POST /api/compat/handshake":    "compatibility handshake",

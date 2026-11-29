@@ -159,7 +159,12 @@ func TestRecreatedProfileKeepsOwnChannelsAcrossDeleteAndFootprintErase(t *testin
 	}
 
 	// Same Profile ID is recreated at t=3000 and executes a footprint erase at
-	// t=4000 while the Library is still sealed.
+	// t=4000 while the Library is still sealed. Since migration 0143 a deleted
+	// Profile ID is retired and never reissued (CORE-3618), so drop the
+	// retirement to simulate a deletion recorded before that migration.
+	if _, err := st.catalogW.ExecContext(ctx, `DELETE FROM retired_profile_id WHERE profile_id = ?`, string(reusedID)); err != nil {
+		t.Fatalf("drop retirement: %v", err)
+	}
 	clock = time.Unix(3000, 0).UTC()
 	if _, err := st.catalogW.ExecContext(ctx, `
 		INSERT INTO profile(id, name, kind) VALUES (?, 'Reuse Two', 'adult')`,

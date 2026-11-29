@@ -726,6 +726,11 @@
     },
     {
       "method": "POST",
+      "pattern": "/api/device/session",
+      "note": "Issue a fixed device session from the device credential"
+    },
+    {
+      "method": "POST",
       "pattern": "/api/web/admin-signin",
       "note": "Sign in a web device with the admin password"
     },

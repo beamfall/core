@@ -212,7 +212,8 @@ func (s *Store) DeleteProfile(ctx context.Context, id ProfileID) error {
 	defer tx.Rollback()
 
 	var isOwner int
-	err = tx.QueryRowContext(ctx, `SELECT is_owner FROM profile WHERE id = ?`, id).Scan(&isOwner)
+	var ownerID ProfileOwnerID
+	err = tx.QueryRowContext(ctx, `SELECT is_owner, owner_id FROM profile WHERE id = ?`, id).Scan(&isOwner, &ownerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ValidationError("profile not found")
 	}
@@ -268,7 +269,14 @@ func (s *Store) DeleteProfile(ctx context.Context, id ProfileID) error {
 	// Channels and ordinal attributions with no foreign key to the shared
 	// profile row: owe each plane the erase, applied below to unsealed planes
 	// and at the next unseal to sealed ones.
-	if err := recordPlaneErasuresTx(ctx, tx, id, timeToMillis(s.serverNow().UTC()), true); err != nil {
+	nowMS := timeToMillis(s.serverNow().UTC())
+	if err := recordPlaneErasuresTx(ctx, tx, id, nowMS, true); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO retired_profile_id(profile_id, owner_id, retired_at_ms)
+		VALUES (?, ?, ?)
+	`, id, ownerID, nowMS); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM profile WHERE id = ?`, id); err != nil {

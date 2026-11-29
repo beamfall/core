@@ -101,6 +101,12 @@ func (s *Store) ReserveAuthAttempt(ctx context.Context, action string, keys []st
 	if err := s.guardLocked(); err != nil {
 		return AuthAttemptReservation{}, time.Time{}, err
 	}
+	return s.reserveAuthAttemptLocked(ctx, action, keys, now, policy)
+}
+
+// reserveAuthAttemptLocked is ReserveAuthAttempt for a caller that already
+// holds s.mu and validated the scope.
+func (s *Store) reserveAuthAttemptLocked(ctx context.Context, action string, keys []string, now time.Time, policy AuthBackoff) (AuthAttemptReservation, time.Time, error) {
 	_, writer := s.authAttemptDBs(action)
 	tx, err := writer.BeginTx(ctx, nil)
 	if err != nil {

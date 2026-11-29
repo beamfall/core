@@ -1,0 +1,6 @@
+- [ ] 1.1 Migration `0143_profile_owner_and_fixed_session.sql`: `profile.owner_id` set at creation and immutable; `retired_profile_id` populated on Profile deletion and skipped by Profile creation; `auth.Scope` carries `OwnerID` beside `ProfileID` (C1)
+- [ ] 1.2 Session issue route `POST /api/device/session`: Device secret check, `replaces`, `enter`, single catalog transaction, new fixed session with Reveal locked and replaced transcodes ended, answer fields, and typed refusal reasons (C2, C10)
+- [ ] 1.3 Fixed sessions: `switchProfile`, `SetSessionProfile`, `SetSessionProfileWithEntryPIN` and SQLite triggers refuse changing a fixed session's Profile; every writer listed and tested; non-fixed `switchProfile` preserved (C3)
+- [ ] 1.4 `protocol: 1` in issue answer; additive `client-core-wire` `3.6.0` artifact, goldens, checksums and `contracts/registry.json` updated (consumers repinned before core's registry pin lands) (C4)
+- [ ] Focused Go tests for every CORE-3618 acceptance item and conformance/wire checks green
+- [ ] Run `make gate` on the landing head and archive with `openspec archive core-3618-offline-ownership-c1`

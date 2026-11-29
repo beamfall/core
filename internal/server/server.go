@@ -74,6 +74,7 @@ type Server struct {
 	auth              *auth.Service
 	jobStats          JobStatsProvider
 	jobQueue          JobQueueAgeProvider
+	sessionTranscodes SessionTranscodeTerminator
 	events            EventStore
 	groupSyncHub      GroupSyncSubscriber
 	streamObserver    EventStreamObserver
