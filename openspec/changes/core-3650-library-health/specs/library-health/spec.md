@@ -23,3 +23,14 @@ The server SHALL expose one admin-session-only query returning a bounded page of
 - **THEN** the Console can flag each as a suspected split
 - **AND** the heuristic excludes items with multiple recorded files across Parts or Versions, items without an available file or the explicit title suffix, gaps, repeated ordinals and singleton groups
 - **AND** the view does not regroup items automatically
+
+### Requirement: File suppression provenance stays within its Library
+
+New file suppressions SHALL name a visible Unmatched Record and store their provenance on that record's Library plane. Individual resets SHALL require the same record identity.
+
+#### Scenario: Older suppressions have no owning record
+
+- **WHEN** a matching check encounters a legacy catalog file suppression with no record ID
+- **THEN** it still suppresses the matching fingerprint
+- **AND** the row stays unowned even when a record has the same source path or a new suppression uses the same fingerprint
+- **AND** no Library list, count, or resolver exposes its provenance or targets it for an individual reset
