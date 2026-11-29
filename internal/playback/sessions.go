@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -684,6 +685,10 @@ type sessionTeardown struct {
 
 func (s *Sessions) runTeardowns(teardowns []*sessionTeardown) {
 	s.signalTeardowns(teardowns)
+	s.joinTeardowns(teardowns)
+}
+
+func (s *Sessions) joinTeardowns(teardowns []*sessionTeardown) {
 	// A detached session must finish independently of other libraries in
 	// the batch, even when this caller waits for the whole batch.
 	var pending sync.WaitGroup
@@ -984,12 +989,23 @@ func (s *Sessions) TerminateDevice(deviceID store.DeviceID) int {
 	if deviceID == "" {
 		return 0
 	}
-	stopped, wait := s.detachBy(
-		func(a *scratchAllocation) bool { return a.device == deviceID },
-		func(h *hlsSession) bool { return h.device == deviceID },
-	)
+	stopped, wait := s.RevokeDeviceTranscodes(deviceID, nil)
 	wait()
 	return stopped
+}
+
+// RevokeDeviceTranscodes cuts off every transcode matching the device or a
+// resolved auth session, and returns the count and a wait for teardown.
+func (s *Sessions) RevokeDeviceTranscodes(deviceID store.DeviceID, sessionIDs []store.SessionID) (int, func()) {
+	matches := func(device store.DeviceID, session store.SessionID) bool {
+		return (deviceID != "" && device == deviceID) || slices.Contains(sessionIDs, session)
+	}
+	stopped, signal, wait := s.detachBy(
+		func(a *scratchAllocation) bool { return matches(a.device, a.key.SessionID) },
+		func(h *hlsSession) bool { return matches(h.device, h.key.SessionID) },
+	)
+	signal()
+	return stopped, wait
 }
 
 // TerminatePlayback aborts the in-flight transcodes one auth Session holds for
@@ -1021,13 +1037,17 @@ func (s *Sessions) terminate(matches func(SessionKey) bool) int {
 }
 
 func (s *Sessions) detach(matches func(SessionKey) bool) (int, func()) {
-	return s.detachBy(
+	stopped, signal, wait := s.detachBy(
 		func(a *scratchAllocation) bool { return matches(a.key) },
 		func(h *hlsSession) bool { return matches(h.key) },
 	)
+	return stopped, func() {
+		signal()
+		wait()
+	}
 }
 
-func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSession func(*hlsSession) bool) (int, func()) {
+func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSession func(*hlsSession) bool) (int, func(), func()) {
 	s.mu.Lock()
 	revoked := 0
 	for allocation := range s.allocations {
@@ -1069,8 +1089,8 @@ func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSessi
 		}
 	}
 	s.mu.Unlock()
-	return revoked, func() {
-		s.runTeardowns(teardowns)
+	return revoked, func() { s.signalTeardowns(teardowns) }, func() {
+		s.joinTeardowns(teardowns)
 		for _, done := range joins {
 			<-done
 		}

@@ -36,6 +36,14 @@ func (f *fakeTerminator) TerminateSession(sessionID store.SessionID) int {
 	return n
 }
 
+func (f *fakeTerminator) RevokeDeviceTranscodes(_ store.DeviceID, sessionIDs []store.SessionID) (int, func()) {
+	aborted := 0
+	for _, id := range sessionIDs {
+		aborted += f.TerminateSession(id)
+	}
+	return aborted, func() {}
+}
+
 // DetachPlayback records the call. It does not change live, which lets a
 // test model a transcode still running after endPlayback (a late segment
 // request restarted it, or a pre-CORE-2345 server never stopped it).

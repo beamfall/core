@@ -1,10 +1,13 @@
 package graph
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -194,6 +197,81 @@ func TestRevokeAllDevicesRevokesOthersNotSelf(t *testing.T) {
 		if auditTargets[i] != wantAuditTargets[i] {
 			t.Fatalf("revoke audit targets = %v, want %v", auditTargets, wantAuditTargets)
 		}
+	}
+}
+
+func TestRevokeAllDevicesResolvesSessionsAfterEachRevoke(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	term := &fakeTerminator{live: make(map[store.SessionID]int)}
+	h.SetTranscodeTerminator(term)
+	enrollRevokeAllDevice(t, st, "device-first", "A", "session-first")
+	admin, err := h.auth.Scope(ctx, "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	atAudit := make(chan struct{})
+	auditRelease := make(chan struct{})
+	releaseAudit := sync.OnceFunc(func() { close(auditRelease) })
+	h.mutationAuditAppend = func(ctx context.Context, entry store.ActivityEntry) error {
+		if entry.Action == store.ActivityDeviceRevoke && entry.TargetID == "device-first" {
+			close(atAudit)
+			<-auditRelease
+		}
+		return st.AppendActivity(ctx, entry)
+	}
+	done := make(chan struct{})
+	var result RevokeAllDevicesResult
+	var revokeErr error
+	go func() {
+		defer close(done)
+		result, revokeErr = h.revokeAllDevices(ctx, admin)
+	}()
+	defer func() {
+		releaseAudit()
+		<-done
+	}()
+	select {
+	case <-atAudit:
+	case <-done:
+		t.Fatalf("revokeAllDevices returned before the first audit: %+v, %v", result, revokeErr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first revoke did not reach its audit")
+	}
+	first, err := st.Device(ctx, "device-first")
+	if err != nil || !first.Revoked {
+		t.Fatalf("first device was not durably revoked at its audit: %+v, %v", first.Revoked, err)
+	}
+	const renewedID store.SessionID = "session-renewed"
+	renewed, err := st.RenewDeviceSession(ctx, "device-tv", renewedID, time.Now().Add(time.Hour))
+	if err != nil || renewed.ID != renewedID {
+		t.Fatalf("renewal while first audit was blocked = %q, %v", renewed.ID, err)
+	}
+	// Simulate playback under the new session with no live ledger entry. The
+	// fake has no device fallback, so playback sees only explicitly supplied IDs.
+	term.live[renewedID] = 1
+	releaseAudit()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("revokeAllDevices did not finish after releasing the audit")
+	}
+	if want := (RevokeAllDevicesResult{RevokedCount: 2, TranscodesAborted: 1}); revokeErr != nil || result != want {
+		t.Fatalf("revokeAllDevices = %+v, %v, want %+v", result, revokeErr, want)
+	}
+	if !slices.Equal(term.aborted, []store.SessionID{renewedID}) {
+		t.Fatalf("aborted session IDs = %v, want [%s]", term.aborted, renewedID)
+	}
+}
+
+func enrollRevokeAllDevice(t *testing.T, st *store.Store, id store.DeviceID, name string, sessionID store.SessionID) {
+	t.Helper()
+	d := store.Device{ID: id, Name: name, Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret(string(id))}
+	s := store.Session{ID: sessionID, DeviceID: id, ProfileID: "profile-default"}
+	if err := st.EnrollDevice(t.Context(), d, s); err != nil {
+		t.Fatal(err)
 	}
 }
 
