@@ -3186,6 +3186,13 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
 		}
 	}
+	pathConflict, err := importPathOwnedByOtherLibraryTx(ctx, tx, imported)
+	if err != nil {
+		return Media{}, MediaFile{}, false, err
+	}
+	if pathConflict {
+		return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
+	}
 
 	var mediaID MediaID
 	var versionLabel string
@@ -3401,6 +3408,18 @@ func importFingerprintOwnerTx(ctx context.Context, tx *sql.Tx, imported ImportMe
 	return mediaID, foreign, nil
 }
 
+// importPathOwnedByOtherLibraryTx checks the available row a replacement
+// would mark missing. The caller's write transaction keeps that owner stable.
+func importPathOwnedByOtherLibraryTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (bool, error) {
+	var foreign bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+			WHERE f.path = ? AND f.missing_at_ms IS NULL AND m.library_id <> ?
+		)`, imported.Path, imported.LibraryID).Scan(&foreign)
+	return foreign, err
+}
+
 // checkManagedAdmissionFingerprintTx rejects a managed admission whose content is
 // already cataloged at a different path or in a different library, whether that
 // row is live or retained as missing (a trashed file keeps its row so restore
@@ -3548,6 +3567,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 
 	var mediaID MediaID
 	var foreignPaths []string
+	var pathConflict bool
 	for _, part := range ordered {
 		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
@@ -3555,12 +3575,21 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		if foreign {
 			foreignPaths = append(foreignPaths, part.File.Path)
+			continue
+		}
+		occupied, err := importPathOwnedByOtherLibraryTx(ctx, tx, part.File)
+		if err != nil {
+			return Media{}, nil, false, err
+		}
+		if occupied {
+			pathConflict = true
+			foreignPaths = append(foreignPaths, part.File.Path)
 		} else if mediaID == "" {
 			mediaID = owner
 		}
 	}
 	if len(foreignPaths) > 0 {
-		return Media{}, nil, false, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths}
+		return Media{}, nil, false, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
 	}
 	if mediaID == "" {
 		if plane.encrypted {

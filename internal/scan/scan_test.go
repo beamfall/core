@@ -142,6 +142,68 @@ func TestScanSkipsFingerprintsOwnedByAnotherLibrary(t *testing.T) {
 	}
 }
 
+func TestScanSkipsOccupiedPathsOwnedByAnotherLibrary(t *testing.T) {
+	for _, tc := range []struct {
+		name, eligible, occupied string
+		parser                   FilenameParser
+	}{
+		{"single", "A Unique.mp3", "B Changed.mp3", nil},
+		{"Parts", "Group/1 - Unique.mp3", "Group/2 - Changed.mp3", ordinalParser{}},
+		{"Version", "Title (2004) - 1080p.mkv", "Title (2004) - 4K.mkv", labelledTitleParser{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.Open(t)
+			root := t.TempDir()
+			occupied := writeScanFile(t, root, tc.occupied, []byte("original file contents"))
+			req := Request{LibraryID: "library-local", Root: root}
+			source, err := Scan(ctx, st, nil, nil, nil, nil, nil, req)
+			if err != nil || len(source.Files) != 1 {
+				t.Fatalf("source Scan = %+v, %v; want one file", source, err)
+			}
+			writeScanFile(t, root, tc.occupied, []byte("changed contents at the same path"))
+			eligible := writeScanFile(t, root, tc.eligible, []byte("a new file in the destination"))
+
+			const pluginID = "test-parser"
+			dest, err := st.CreateLibrary(ctx, "Destination", false, pluginID, "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.LibraryID = dest.ID
+			parsers := map[string]FilenameParser{pluginID: tc.parser}
+			logs := captureJSONLogs(t)
+			result, err := Scan(ctx, st, nil, nil, parsers, nil, nil, req)
+			if err != nil || result.FilesSeen != 1 || len(result.Files) != 1 || result.Files[0].Path != eligible {
+				t.Errorf("destination Scan = %+v, %v; want only %q imported", result, err, eligible)
+			}
+			warnings := 0
+			for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var entry struct {
+					Message string `json:"msg"`
+					Path    string `json:"path"`
+					Error   string `json:"error"`
+				}
+				if err := json.Unmarshal([]byte(line), &entry); err != nil {
+					t.Fatalf("parse scan warning: %v", err)
+				}
+				if entry.Message == "scan: skipping unreadable or invalid file" && entry.Path == occupied && entry.Error == "import target already exists" {
+					warnings++
+				}
+			}
+			if warnings != 1 {
+				t.Errorf("path conflict warnings = %d, want 1; logs: %s", warnings, logs.String())
+			}
+			files, err := st.MediaFilesForMedia(ctx, source.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
+			if err != nil || len(files) != 1 || files[0].Path != occupied || files[0].ContentFingerprint != source.Files[0].ContentFingerprint {
+				t.Errorf("source files = %+v, %v; want original file still available at %q", files, err, occupied)
+			}
+		})
+	}
+}
+
 func TestScanSkipsDotfilesAndDoesNotAbort(t *testing.T) {
 	// feature:scan-pipeline
 	// Regression: a real directory carries junk the scan must survive. A

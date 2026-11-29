@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -113,6 +114,58 @@ func TestImportMediaFileVersionReplacedInPlace(t *testing.T) {
 		if f.Path == uhdPath && f.ContentFingerprint != req.File.ContentFingerprint {
 			t.Fatalf("4K slot still serves the old bytes %q", f.ContentFingerprint)
 		}
+	}
+}
+
+func TestImportsRefusePathOwnedByAnotherLibrary(t *testing.T) {
+	for _, method := range []string{"single", "Parts", "Version"} {
+		t.Run(method, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := t.Context()
+			root := t.TempDir()
+			source := versionImport("library-local", filepath.Join(root, "occupied.mkv"), "Source")
+			sourceMedia, sourceFile, err := st.ImportMediaFile(ctx, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			anchor := versionImport("library-archive", filepath.Join(root, "anchor.mkv"), "Destination")
+			anchorMedia, _, err := st.ImportMediaFile(ctx, anchor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement := versionImport(anchor.LibraryID, source.Path, "Replacement")
+			replacement.ContentFingerprint = HashMediaFilePath(source.Path + "#new-bytes")
+
+			switch method {
+			case "single":
+				_, _, err = st.ImportMediaFile(ctx, replacement)
+			case "Parts":
+				_, _, err = st.ImportMediaFilePartsResettingMarkers(ctx, []ImportMediaFilePart{
+					{File: anchor, SourceOrdinal: 1},
+					{File: replacement, SourceOrdinal: 2},
+				}, []string{"part-boundary"})
+			case "Version":
+				_, err = st.ImportMediaFileVersion(ctx, MediaVersionImport{
+					MediaID: anchorMedia.ID, File: replacement, Label: "Alternate",
+					AnchorFingerprint: anchor.ContentFingerprint, AnchorLabel: "Original",
+				})
+			}
+			var conflict *FingerprintOwnedByOtherLibraryError
+			if !errors.As(err, &conflict) || !slices.Equal(conflict.Paths, []string{source.Path}) {
+				t.Errorf("import error = %v, want ownership refusal for %q", err, source.Path)
+			}
+			sourceFiles, err := st.MediaFilesForMedia(ctx, sourceMedia.ID, LibraryFilter{AllowedIDs: []LibraryID{source.LibraryID}})
+			if err != nil || len(sourceFiles) != 1 || sourceFiles[0].Path != sourceFile.Path || sourceFiles[0].ContentFingerprint != sourceFile.ContentFingerprint {
+				t.Errorf("source files = %+v, %v; want %q at %q still available", sourceFiles, err, sourceFile.ContentFingerprint, sourceFile.Path)
+			}
+			anchorFiles, err := st.MediaFilesForMedia(ctx, anchorMedia.ID, LibraryFilter{AllowedIDs: []LibraryID{anchor.LibraryID}, Revealed: true})
+			if err != nil || len(anchorFiles) != 1 || anchorFiles[0].VersionLabel != "" || anchorFiles[0].ContentFingerprint != anchor.ContentFingerprint {
+				t.Errorf("destination files = %+v, %v; want only the unchanged anchor", anchorFiles, err)
+			}
+			if _, found, err := st.MediaFileExistsByFingerprint(ctx, replacement.ContentFingerprint); err != nil || found {
+				t.Errorf("replacement fingerprint exists = %t, %v; want false, nil", found, err)
+			}
+		})
 	}
 }
 
