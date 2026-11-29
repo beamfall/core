@@ -1055,6 +1055,24 @@ func TestImportPosterWithoutScalerStoresRawBytes(t *testing.T) {
 	}
 }
 
+func TestImportArtworkCannotPublishAfterLibraryMove(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	scaler := &transitionScaler{onScale: func(int) {
+		storetest.MoveMediaToLibrary(t, dataDir, "media-alpha", "library-archive")
+	}}
+	svc := NewService(st, scaler, dataDir)
+	if err := svc.ImportPoster(t.Context(), "media-alpha", []byte("old Library artwork")); err == nil {
+		t.Error("import succeeded after the Media moved during normalization")
+	}
+	if scaler.calls != 1 {
+		t.Fatalf("normalization calls = %d, want 1", scaler.calls)
+	}
+	if _, err := os.Stat(svc.PosterPath("media-alpha")); !os.IsNotExist(err) {
+		t.Fatalf("poster stat = %v, want no published artwork", err)
+	}
+}
+
 func TestImportPosterRejectsEmptyData(t *testing.T) {
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
 	if err := svc.ImportPoster(context.Background(), "media-alpha", nil); err == nil {
@@ -1205,34 +1223,20 @@ func TestEncryptedUnsealedLibrarySkipsPosterGenerationAndImport(t *testing.T) {
 	}
 }
 
-// TestImportCandidateArtworkBypassesSealedGate: a fetched artwork *candidate*
-// preview caches under its synthetic candidate-cache ID even with a Sealed
-// predicate wired (ENCPRIV-10b-LIVE regression). The synthetic ID resolves to
-// no Media/Library, so the fail-closed isSealed verdict must NOT apply here —
-// candidate previews are remote art, not encrypted-Media derivatives, and the
-// owning Media's Sealed state is enforced at the mediahttp serving boundary.
-func TestImportCandidateArtworkBypassesSealedGate(t *testing.T) {
+func TestImportCandidateArtworkChecksOwningMedia(t *testing.T) {
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
-	// Seal *everything*: even under a maximally paranoid predicate the synthetic
-	// candidate cache must still import, since it is not a Media derivative.
-	svc.SetSealed(func(store.LibraryID) bool { return true })
-
-	cacheID := CandidateCacheID("cand-123")
-	if err := svc.ImportCandidateArtwork(context.Background(), cacheID, []byte("remote-jpeg")); err != nil {
+	svc.SetSealed(func(id store.LibraryID) bool { return id == "library-archive" })
+	if err := svc.ImportCandidateArtwork(t.Context(), "media-alpha", "library-local", "cand-123", []byte("remote-jpeg")); err != nil {
 		t.Fatalf("ImportCandidateArtwork returned error: %v", err)
 	}
-	if !svc.HasPoster(cacheID) {
+	if !svc.HasPoster(CandidateCacheID("cand-123")) {
 		t.Fatal("candidate preview did not cache under its synthetic ID")
 	}
-	// Regression proof: routing the same synthetic ID through the Media-gated
-	// ImportArtwork *is* fail-closed (the bug's old code path), so the two paths
-	// are genuinely different — only the candidate path is exempt.
-	other := CandidateCacheID("cand-456")
-	if err := svc.ImportArtwork(context.Background(), other, SlotPoster, []byte("remote-jpeg")); err != nil {
-		t.Fatalf("ImportArtwork returned error: %v", err)
+	if err := svc.ImportCandidateArtwork(t.Context(), "media-archive", "library-archive", "cand-456", []byte("remote-jpeg")); !errors.Is(err, store.ErrArtworkProtected) {
+		t.Fatalf("ImportCandidateArtwork for sealed owner = %v", err)
 	}
-	if svc.HasPoster(other) {
-		t.Fatal("Media-gated ImportArtwork wrote a poster for an unresolvable synthetic ID; sealed gate not fail-closed")
+	if svc.HasPoster(CandidateCacheID("cand-456")) {
+		t.Fatal("candidate preview cached for a sealed owner")
 	}
 }
 

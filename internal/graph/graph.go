@@ -6559,29 +6559,25 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 	if h.candidateImport == nil {
 		return ArtworkCandidateInfo{}, clientError("artwork candidate pin unavailable")
 	}
-	candidate, err := h.store.ArtworkCandidate(ctx, candidateID, scope.LibraryFilter())
+	candidate, libraryID, err := h.store.ArtworkCandidateWithOwner(ctx, candidateID, scope.LibraryFilter())
 	if err != nil || candidate.MediaID != mediaID || candidate.Slot != slot {
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
-	media, err := h.store.Media(ctx, candidate.MediaID, scope.LibraryFilter())
+	data, err := h.artworkCandidateBytes(ctx, candidate, libraryID)
 	if err != nil {
+		return ArtworkCandidateInfo{}, err
+	}
+	current, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
+	if err != nil || current.LibraryID != libraryID {
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
-	data, err := h.artworkCandidateBytes(ctx, candidate)
-	if err != nil {
+	if err := importPickedArtwork(store.WithArtworkOwner(ctx, libraryID), h.candidateImport, mediaID, candidate.Slot, data); err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
-	if err := importPickedArtwork(ctx, h.candidateImport, candidate.MediaID, candidate.Slot, data); err != nil {
+	if err := h.store.PinArtworkCandidate(ctx, candidate.ID, libraryID); err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidate.ID); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	// A pin is a manual edit: lock the slot so a refresh or rescan keeps it.
-	if _, err := h.store.SetMediaFieldLock(ctx, candidate.MediaID, store.ArtworkLockField(candidate.Slot), true, scope.LibraryFilter()); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), media.LibraryID); err != nil {
+	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(mediaID), libraryID); err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
 	candidate.Applied = true

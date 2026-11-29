@@ -1571,6 +1571,15 @@ func (s *Service) ReplayArtworkActions(ctx context.Context) (int, error) {
 // applyArtworkSlot fetches and imports one slot's provider artwork and
 // reports the outcome recorded on its artwork action.
 func (s *Service) applyArtworkSlot(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, slot, rawURL string) string {
+	if owners, ok := s.store.(interface {
+		MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
+	}); ok {
+		libraryID, err := owners.MediaLibrary(ctx, mediaID)
+		if err != nil {
+			return "import-failed"
+		}
+		ctx = store.WithArtworkOwner(ctx, libraryID)
+	}
 	if s.candidates != nil {
 		if err := s.candidates.UpsertArtworkCandidate(ctx, mediaID, slot, rawURL, pluginID, scraperID); err != nil {
 			slog.Debug("identify: artwork candidate upsert failed", "slot", slot, "error", err.Error())

@@ -142,7 +142,7 @@ func (p *subscriptionContainers) PublishContainer(ctx context.Context, subscript
 			return fmt.Errorf("link item: %w", err)
 		}
 	}
-	if !p.applyArtwork(ctx, id, document, entries) {
+	if !p.applyArtwork(store.WithArtworkOwner(ctx, subscription.LibraryID), id, document, entries) {
 		return errArtworkIncomplete
 	}
 	return nil

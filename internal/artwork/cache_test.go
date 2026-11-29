@@ -176,7 +176,7 @@ func TestVersionCacheIsBounded(t *testing.T) {
 
 func TestArtworkVersionConcurrentUse(t *testing.T) {
 	svc := NewService(storetest.Open(t), nil, t.TempDir())
-	ids := []string{"media-a", "media-b", "media-c"}
+	ids := []string{"media-alpha", "media-archive"}
 	valid := map[string]bool{}
 	for _, id := range ids {
 		for _, body := range []string{"one " + id, "two " + id} {

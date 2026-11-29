@@ -1567,48 +1567,68 @@ func (h *Handler) ArtworkCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, scope.PlaybackFilter())
+	if err != nil || library.Encrypted {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	candidate, owner, err := h.store.ArtworkCandidateWithOwner(r.Context(), candidateID, scope.LibraryFilter())
+	if err != nil || candidate.MediaID != grant.MediaID || owner != library.ID {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	ctx := r.Context()
+	serve := func(data []byte) error {
+		return h.store.WithArtworkCandidatePreview(ctx, media.ID, owner, func() error {
+			path, err := h.artworkCandidatePreviewPath(ctx, candidate, owner, bucket, data)
+			if err != nil {
+				return err
+			}
+			if err := h.store.WithPlaintextMediaArtwork(ctx, media.ID, owner, nil); err != nil {
+				return err
+			}
+			h.serveArtworkFile(w, r, library, path, "artwork-candidate/"+candidate.ID+"/"+bucket)
+			return nil
+		})
+	}
+	err = serve(nil)
+	if errors.Is(err, errArtworkPreviewCacheMiss) && h.artworkCandidateFetch != nil {
+		// Fetch outside the lease. The second attempt checks ownership and
+		// encryption again before it writes or serves any plaintext.
+		data, fetchErr := h.artworkCandidateFetch.FetchResource(ctx, candidate.SourceURL)
+		if fetchErr != nil {
+			err = fetchErr
+		} else {
+			err = serve(data)
+		}
+	}
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
 	}
-	candidate, err := h.store.ArtworkCandidate(r.Context(), candidateID, scope.LibraryFilter())
-	if err != nil || candidate.MediaID != grant.MediaID {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
-	path, err := h.artworkCandidatePreviewPath(r.Context(), candidate, bucket)
-	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
-	h.serveArtworkFile(w, r, library, path, "artwork-candidate/"+candidate.ID+"/"+bucket)
 }
 
-func (h *Handler) artworkCandidatePreviewPath(ctx context.Context, candidate store.ArtworkCandidate, bucket string) (string, error) {
+var errArtworkPreviewCacheMiss = errors.New("artwork candidate preview cache miss")
+
+func (h *Handler) artworkCandidatePreviewPath(ctx context.Context, candidate store.ArtworkCandidate, owner store.LibraryID, bucket string, data []byte) (string, error) {
 	cacheID := artwork.CandidateCacheID(candidate.ID)
 	source := h.artwork.ArtworkPath(cacheID, artwork.SlotPoster)
 	if !regularFileExists(source) {
-		data, err := h.artworkCandidateSource(ctx, candidate)
-		if err != nil {
-			return "", err
+		if artwork.IsUploadedSource(candidate.SourceURL) {
+			err := h.store.WithPlaintextMediaArtwork(ctx, candidate.MediaID, owner, func() error {
+				var err error
+				data, err = h.artwork.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+				return err
+			})
+			if err != nil {
+				return "", err
+			}
+		} else if len(data) == 0 {
+			return "", errArtworkPreviewCacheMiss
 		}
-		if err := h.artwork.ImportCandidateArtwork(ctx, cacheID, data); err != nil {
+		if err := h.artwork.ImportCandidateArtwork(ctx, candidate.MediaID, owner, candidate.ID, data); err != nil {
 			return "", err
 		}
 	}
 	return h.artwork.ArtworkDerivative(ctx, cacheID, artwork.SlotPoster, bucket)
-}
-
-// artworkCandidateSource returns a candidate's image: an upload's kept bytes
-// (CORE-2937), or the fetched SourceURL for a scraped candidate.
-func (h *Handler) artworkCandidateSource(ctx context.Context, candidate store.ArtworkCandidate) ([]byte, error) {
-	if artwork.IsUploadedSource(candidate.SourceURL) {
-		return h.artwork.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
-	}
-	if h.artworkCandidateFetch == nil {
-		return nil, errors.New("artwork candidate fetcher unavailable")
-	}
-	return h.artworkCandidateFetch.FetchResource(ctx, candidate.SourceURL)
 }
 
 // artworkNotModified applies the content-addressed cache contract for an

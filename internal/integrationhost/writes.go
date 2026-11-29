@@ -398,7 +398,7 @@ func (h *Host) SetArtwork(ctx context.Context, mediaID, slot string, image []byt
 	if err := h.auditThenWrite(ctx, store.ActivityPluginArtworkWrite, sc, library, release); err != nil {
 		return err
 	}
-	return h.deps.Artwork.ImportArtwork(ctx, store.MediaID(mediaID), slot, image)
+	return h.deps.Artwork.ImportArtwork(store.WithArtworkOwner(ctx, library), store.MediaID(mediaID), slot, image)
 }
 
 // SetWatched marks one visible media item watched or unwatched for the grant's

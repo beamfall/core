@@ -14,6 +14,116 @@ import (
 
 var artworkCandidateMutationMu sync.Mutex
 
+type artworkOwnerKey struct{}
+
+// WithArtworkOwner binds artwork work to the Library its caller authorized.
+func WithArtworkOwner(ctx context.Context, libraryID LibraryID) context.Context {
+	return context.WithValue(ctx, artworkOwnerKey{}, libraryID)
+}
+
+func ExpectedArtworkOwner(ctx context.Context) LibraryID {
+	libraryID, _ := ctx.Value(artworkOwnerKey{}).(LibraryID)
+	return libraryID
+}
+
+// ErrArtworkProtected is returned when plaintext artwork is disabled for the
+// current owner, including a Library that is flagged before it is provisioned.
+var ErrArtworkProtected = errors.New("library is protected")
+
+// WithPlaintextMediaArtwork verifies ownership and protection on the shared
+// catalog writer. The immediate transaction keeps either from changing while
+// use reads or publishes files. use must not call back into the Store.
+func (s *Store) WithPlaintextMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, use func() error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Request cancellation must not release the writer while a filesystem
+	// callback is still running.
+	tx, err := s.catalogW.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := checkPlaintextArtworkOwner(ctx, tx, mediaID, libraryID); err != nil {
+		return err
+	}
+	if use != nil {
+		return use()
+	}
+	return nil
+}
+
+func checkPlaintextArtworkOwner(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID) error {
+	var encrypted int
+	err := tx.QueryRowContext(ctx, `
+		SELECT l.encrypted
+		FROM media m JOIN library l ON l.id = m.library_id
+		WHERE m.id = ? AND m.library_id = ?
+		  AND m.trashed_at_ms IS NULL AND l.trashed_at_ms IS NULL
+	`, mediaID, libraryID).Scan(&encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errPlaneMediaNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if encrypted != 0 {
+		return ErrArtworkProtected
+	}
+	return nil
+}
+
+// WithArtworkCandidatePreview keeps a Library backing change from running
+// while an authorized plaintext preview is read, rendered or served. Remote
+// fetches run outside the lease and the caller re-enters it to publish.
+func (s *Store) WithArtworkCandidatePreview(ctx context.Context, mediaID MediaID, libraryID LibraryID, use func() error) error {
+	s.artworkPreviewMu.RLock()
+	defer s.artworkPreviewMu.RUnlock()
+	if err := s.WithPlaintextMediaArtwork(ctx, mediaID, libraryID, nil); err != nil {
+		return err
+	}
+	return use()
+}
+
+// ReconcileArtworkCandidatePreviews clears old plaintext previews, including
+// caches from before the encryption gate and from interrupted backing changes.
+func (s *Store) ReconcileArtworkCandidatePreviews(ctx context.Context) error {
+	s.artworkPreviewMu.Lock()
+	defer s.artworkPreviewMu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	return s.reconcileArtworkCandidatePreviewsLocked(ctx)
+}
+
+func (s *Store) reconcileArtworkCandidatePreviewsLocked(ctx context.Context) error {
+	reconciler, ok := s.encDerivativeReconciler.(interface {
+		ReconcileArtworkCandidatePreviews([]string) error
+	})
+	if !ok {
+		return nil
+	}
+	// Only a candidate on a shared, unencrypted Library can own a plaintext
+	// preview. Candidates in sealed catalogs need never be enumerated.
+	ids, err := queryIDs[string](ctx, s.catalogR, `
+		SELECT c.id
+		FROM artwork_candidate c JOIN media m ON m.id = c.media_id
+		JOIN library l ON l.id = m.library_id
+		WHERE l.encrypted = 0
+	`)
+	if err != nil {
+		return err
+	}
+	return reconciler.ReconcileArtworkCandidatePreviews(ids)
+}
+
 // ArtworkCandidateID derives the stable candidate identity:
 // sha256(media_id|slot|source_url), with NUL separators to avoid ambiguous
 // concatenations while preserving the ADR's logical tuple.
@@ -50,17 +160,44 @@ func (s *Store) UpsertArtworkCandidate(ctx context.Context, mediaID MediaID, slo
 	if err != nil {
 		return err
 	}
-	_, err = plane.writer.ExecContext(ctx, `
+	var exec sqlExecer = plane.writer
+	owner := ExpectedArtworkOwner(ctx)
+	var tx *sql.Tx
+	if owner != "" {
+		tx, err = plane.writer.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := checkArtworkMediaOwner(ctx, tx, mediaID, owner); err != nil {
+			return err
+		}
+		exec = tx
+	}
+	_, err = exec.ExecContext(ctx, `
 		INSERT OR IGNORE INTO artwork_candidate(id, media_id, slot, source_url, plugin_id, scraper_id, created_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		ArtworkCandidateID(mediaID, slot, sourceURL), mediaID, slot, sourceURL,
 		strings.TrimSpace(pluginID), strings.TrimSpace(scraperID), timeToMillis(time.Now().UTC()))
+	if err == nil && tx != nil {
+		return tx.Commit()
+	}
 	return err
 }
 
 // MarkArtworkCandidateApplied marks one candidate as the materialized image
 // for its Media/slot pair and clears every sibling in the same transaction.
 func (s *Store) MarkArtworkCandidateApplied(ctx context.Context, candidateID string) error {
+	return s.markArtworkCandidateApplied(ctx, candidateID, ExpectedArtworkOwner(ctx), false)
+}
+
+// PinArtworkCandidate checks the expected Library in the same transaction that
+// records the pin and manual slot lock.
+func (s *Store) PinArtworkCandidate(ctx context.Context, candidateID string, libraryID LibraryID) error {
+	return s.markArtworkCandidateApplied(ctx, candidateID, libraryID, true)
+}
+
+func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID string, libraryID LibraryID, pin bool) error {
 	if strings.TrimSpace(candidateID) == "" {
 		return ValidationError("artwork candidate ID is required")
 	}
@@ -71,7 +208,7 @@ func (s *Store) MarkArtworkCandidateApplied(ctx context.Context, candidateID str
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	_, plane, err := s.findArtworkCandidateLocked(ctx, candidateID)
+	candidate, plane, err := s.findArtworkCandidateLocked(ctx, candidateID)
 	if err != nil {
 		return err
 	}
@@ -80,10 +217,31 @@ func (s *Store) MarkArtworkCandidateApplied(ctx context.Context, candidateID str
 		return err
 	}
 	defer tx.Rollback()
+	if libraryID != "" {
+		if err := checkArtworkMediaOwner(ctx, tx, candidate.MediaID, libraryID); err != nil {
+			return err
+		}
+	}
+	if pin {
+		if err := recordFieldProvenanceTx(ctx, tx, candidate.MediaID, ArtworkLockField(candidate.Slot), MutationSourceManual); err != nil {
+			return err
+		}
+	}
 	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func checkArtworkMediaOwner(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID) error {
+	var exists int
+	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM media WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL
+	`, mediaID, libraryID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errPlaneMediaNotFound
+	}
+	return err
 }
 
 // findArtworkCandidateLocked locates a candidate on whichever readable plane
@@ -160,14 +318,15 @@ func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 
 	artworkCandidateMutationMu.Lock()
 	defer artworkCandidateMutationMu.Unlock()
-	applied, err := s.artworkCandidateApplied(ctx, mediaID, candidateID)
+	applied, owner, err := s.artworkCandidateApplied(ctx, mediaID, candidateID, activity.LibraryID)
 	if err != nil {
 		return err
 	}
+	activity.LibraryID = owner
 	if applied {
 		// A retry, or a re-upload after "revert to provider" unlocked the
 		// slot: the upload is still a manual pick, so keep the slot locked.
-		return s.lockArtworkSlot(ctx, mediaID, slot)
+		return s.lockArtworkSlot(ctx, mediaID, slot, activity.LibraryID)
 	}
 	operationID, err := newArtworkCandidateApplyOperationID()
 	if err != nil {
@@ -182,17 +341,24 @@ func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		return ValidationError("artwork rollback is required")
 	}
 
-	// ImportArtwork may consult the store, so it runs without s.mu held. From
-	// this point through all database writes and compensation, keep a read
-	// lease so Close cannot close or nil a handle mid-apply.
+	// File rollback can recheck ownership through the Store. Release the
+	// catalog lease first, including on a failed publish or closed Store.
+	published, err := s.publishArtworkCandidate(ctx, mediaID, slot, sourceURL, candidateID, activity)
+	if !published {
+		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
+	}
+	return err
+}
+
+func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID string, activity ActivityEntry) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
 	if err != nil {
-		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	if plane.encrypted {
 		// The shared activity index keeps only the opaque operation and
@@ -201,44 +367,47 @@ func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	}
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	defer tx.Rollback()
+	if err := checkArtworkMediaOwner(ctx, tx, mediaID, activity.LibraryID); err != nil {
+		return false, err
+	}
 	prior, err := loadArtworkCandidateApplyState(ctx, tx, mediaID, slot, candidateID)
 	if err != nil {
-		return errors.Join(err, tx.Rollback(), rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	if prior.candidateApplied {
-		return errors.Join(tx.Rollback(), rollbackArtworkCandidate(rollbackArtwork))
+		return false, nil
 	}
 	// An upload is a manual pick: lock the slot in the same transaction so an
 	// identification, refresh or rescan does not replace it.
 	if err := recordFieldProvenanceTx(ctx, tx, mediaID, ArtworkLockField(slot), MutationSourceManual); err != nil {
-		return errors.Join(err, tx.Rollback(), rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO artwork_candidate(id, media_id, slot, source_url, plugin_id, scraper_id, created_at_ms)
 		VALUES (?, ?, ?, ?, '', '', ?)`,
 		candidateID, mediaID, slot, sourceURL, timeToMillis(s.now().UTC())); err != nil {
-		return errors.Join(err, tx.Rollback(), rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID); err != nil {
-		return errors.Join(err, tx.Rollback(), rollbackArtworkCandidate(rollbackArtwork))
+		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		rollbackErr := rollbackArtworkCandidateTransaction(tx)
 		restoreErr := restoreArtworkCandidateApplyState(
-			context.WithoutCancel(ctx), plane.writer, mediaID, slot, candidateID, prior,
+			context.WithoutCancel(ctx), plane.writer, mediaID, activity.LibraryID, slot, candidateID, prior,
 		)
-		return errors.Join(err, rollbackErr, restoreErr, rollbackArtworkCandidate(rollbackArtwork))
+		return false, errors.Join(err, rollbackErr, restoreErr)
 	}
 	if err := appendActivitySQL(ctx, s.eventsW, activity); err != nil {
 		restoreErr := restoreArtworkCandidateApplyState(
-			context.WithoutCancel(ctx), plane.writer, mediaID, slot, candidateID, prior,
+			context.WithoutCancel(ctx), plane.writer, mediaID, activity.LibraryID, slot, candidateID, prior,
 		)
-		return errors.Join(err, restoreErr, rollbackArtworkCandidate(rollbackArtwork))
+		return false, errors.Join(err, restoreErr)
 	}
-	return nil
+	return true, nil
 }
 
 func newArtworkCandidateApplyOperationID() (string, error) {
@@ -249,22 +418,25 @@ func newArtworkCandidateApplyOperationID() (string, error) {
 	return "artwork-apply-" + hex.EncodeToString(raw[:]), nil
 }
 
-func (s *Store) artworkCandidateApplied(ctx context.Context, mediaID MediaID, candidateID string) (bool, error) {
+func (s *Store) artworkCandidateApplied(ctx context.Context, mediaID MediaID, candidateID string, libraryID LibraryID) (bool, LibraryID, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return false, err
+		return false, "", err
 	}
 	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
 	if err != nil {
-		return false, err
+		return false, "", err
+	}
+	if libraryID != "" && plane.libraryID != libraryID {
+		return false, "", errPlaneMediaNotFound
 	}
 	var applied int
 	err = plane.reader.QueryRowContext(ctx, `SELECT applied FROM artwork_candidate WHERE id = ?`, candidateID).Scan(&applied)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, plane.libraryID, nil
 	}
-	return applied != 0, err
+	return applied != 0, plane.libraryID, err
 }
 
 func rollbackArtworkCandidate(rollback func() error) error {
@@ -355,6 +527,7 @@ func restoreArtworkCandidateApplyState(
 	ctx context.Context,
 	writer *sql.DB,
 	mediaID MediaID,
+	libraryID LibraryID,
 	slot, candidateID string,
 	state artworkCandidateApplyState,
 ) error {
@@ -363,6 +536,9 @@ func restoreArtworkCandidateApplyState(
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkArtworkMediaOwner(ctx, tx, mediaID, libraryID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?`, mediaID, slot,
 	); err != nil {
@@ -396,7 +572,7 @@ func restoreArtworkCandidateApplyState(
 }
 
 // lockArtworkSlot records a manual source for one Media artwork slot.
-func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot string) error {
+func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot string, libraryID LibraryID) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -411,6 +587,9 @@ func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot strin
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkArtworkMediaOwner(ctx, tx, mediaID, libraryID); err != nil {
+		return err
+	}
 	if err := recordFieldProvenanceTx(ctx, tx, mediaID, ArtworkLockField(slot), MutationSourceManual); err != nil {
 		return err
 	}
@@ -459,22 +638,30 @@ func (s *Store) ArtworkCandidates(ctx context.Context, mediaID MediaID, slot str
 // ArtworkCandidate returns one candidate only when its owning Media is visible
 // to the caller. Hidden and absent candidates fail with the same stable error.
 func (s *Store) ArtworkCandidate(ctx context.Context, candidateID string, filter LibraryFilter) (ArtworkCandidate, error) {
+	candidate, _, err := s.ArtworkCandidateWithOwner(ctx, candidateID, filter)
+	return candidate, err
+}
+
+// ArtworkCandidateWithOwner returns the Library used to authorize reading the
+// candidate so a later file operation can require the same owner.
+func (s *Store) ArtworkCandidateWithOwner(ctx context.Context, candidateID string, filter LibraryFilter) (ArtworkCandidate, LibraryID, error) {
 	if strings.TrimSpace(candidateID) == "" {
-		return ArtworkCandidate{}, ValidationError("artwork candidate not found")
+		return ArtworkCandidate{}, "", ValidationError("artwork candidate not found")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		return ArtworkCandidate{}, err
+		return ArtworkCandidate{}, "", err
 	}
 	candidate, plane, err := s.findArtworkCandidateLocked(ctx, strings.TrimSpace(candidateID))
 	if err != nil {
-		return ArtworkCandidate{}, err
+		return ArtworkCandidate{}, "", err
 	}
-	if _, err := s.visibleMediaSQLFrom(ctx, plane.reader, candidate.MediaID, filter); err != nil {
-		return ArtworkCandidate{}, ValidationError("artwork candidate not found")
+	media, err := s.visibleMediaSQLFrom(ctx, plane.reader, candidate.MediaID, filter)
+	if err != nil {
+		return ArtworkCandidate{}, "", ValidationError("artwork candidate not found")
 	}
-	return candidate, nil
+	return candidate, media.LibraryID, nil
 }
 
 // AllArtworkCandidateIDs returns every live candidate ID, unfiltered. The

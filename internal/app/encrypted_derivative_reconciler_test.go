@@ -19,6 +19,7 @@ import (
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/sessiontest"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // writeFile creates a file (and its parents) with placeholder plaintext so the
@@ -38,6 +39,60 @@ func mustBeGone(t *testing.T, label, path string) {
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("%s survived reconcile (%s): stat err=%v, want removed", label, path, err)
 	}
+}
+
+func TestEncryptLibraryPurgesArtworkCandidatePreviews(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	art := artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	addPreview := func(mediaID store.MediaID, owner store.LibraryID, url string) string {
+		t.Helper()
+		if err := st.UpsertArtworkCandidate(ctx, mediaID, artwork.SlotPoster, url, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		id := store.ArtworkCandidateID(mediaID, artwork.SlotPoster, url)
+		if err := art.ImportCandidateArtwork(ctx, mediaID, owner, id, []byte("preview")); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Dir(art.PosterPath(artwork.CandidateCacheID(id)))
+	}
+	first := addPreview("media-alpha", "library-local", "https://img.example.test/first.jpg")
+	second := addPreview("media-alpha", "library-local", "https://img.example.test/second.jpg")
+	other := addPreview("media-archive", "library-archive", "https://img.example.test/other.jpg")
+	storetest.BackdateTrashedMedia(t, dataDir, "media-alpha", time.Now().UTC())
+
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	mustBeGone(t, "first candidate cache", first)
+	mustBeGone(t, "second candidate cache", second)
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("candidate cache from another Library: %v", err)
+	}
+
+	// Model a crash after the durable backing change and before its purge.
+	writeFile(t, filepath.Join(first, "poster.jpg"))
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	art = artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustBeGone(t, "candidate cache from interrupted encryption", first)
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("candidate cache from another Library after restart: %v", err)
+	}
+
+	writeFile(t, filepath.Join(first, "poster.jpg"))
+	if err := st.SetLibraryBacking(ctx, "library-local", false, false); err != nil {
+		t.Fatal(err)
+	}
+	mustBeGone(t, "candidate cache after backing rollback", first)
 }
 
 // TestEncryptedDerivativeReconcilerPurgesEveryClass is the ENCPRIV-10d acceptance

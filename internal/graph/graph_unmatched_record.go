@@ -143,7 +143,7 @@ func (h *Handler) createMediaFromUnmatchedInput(
 	var beforeFinalize []func(store.MediaID) error
 	if len(artworkData) > 0 {
 		beforeFinalize = append(beforeFinalize, func(mediaID store.MediaID) error {
-			return h.pinUploadedArtwork(ctx, scope, mediaID, artworkData)
+			return h.pinUploadedArtwork(ctx, scope, mediaID, store.LibraryID(libraryID), artworkData)
 		})
 	}
 	mediaID, err := h.store.CreateManualMediaFromUnmatched(
@@ -166,43 +166,16 @@ func (h *Handler) createMediaFromUnmatchedInput(
 	return h.mediaInfo(ctx, scope, media)
 }
 
-func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, mediaID store.MediaID, data []byte) error {
-	if h.candidateImport == nil {
-		return clientError("artwork upload unavailable")
-	}
-	const slot = artwork.SlotPoster
-	sourceURL := artwork.UploadedSourceURL(data)
-	candidateID := store.ArtworkCandidateID(mediaID, slot, sourceURL)
-	candidates, err := h.store.ArtworkCandidates(ctx, mediaID, slot, scope.LibraryFilter())
-	if err != nil {
-		return err
-	}
-	for _, candidate := range candidates {
-		if candidate.ID == candidateID && candidate.Applied {
-			// The same bytes again: keep them in case an earlier upload kept none.
-			h.keepUploadedCandidate(ctx, mediaID, data)
-			return nil
-		}
-	}
-	if err := importPickedArtwork(ctx, h.candidateImport, mediaID, slot, data); err != nil {
-		return err
-	}
-	if err := h.store.UpsertArtworkCandidate(ctx, mediaID, slot, sourceURL, "", ""); err != nil {
-		return err
-	}
-	// Kept only once a candidate row names these bytes.
-	h.keepUploadedCandidate(ctx, mediaID, data)
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidateID); err != nil {
-		return err
-	}
-	if _, err := h.store.SetMediaFieldLock(ctx, mediaID, store.ArtworkLockField(slot), true, scope.LibraryFilter()); err != nil {
-		return err
-	}
+func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, mediaID store.MediaID, libraryID store.LibraryID, data []byte) error {
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
+	if err != nil || media.LibraryID != libraryID {
+		return clientError("unknown media")
+	}
+	apply, err := h.prepareUploadedArtwork(ctx, scope, media, artwork.SlotPoster, data, true)
 	if err != nil {
 		return err
 	}
-	return h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(mediaID), media.LibraryID)
+	return h.store.ApplyArtworkCandidate(ctx, apply)
 }
 
 // visibleUnmatchedRecord resolves one pending record the caller may see. It
@@ -251,7 +224,7 @@ func (h *Handler) PrepareUploadedArtwork(
 	if err != nil {
 		return store.ArtworkCandidateApply{}, store.ValidationError("unknown media")
 	}
-	return h.prepareUploadedArtwork(ctx, scope, media, slot, data)
+	return h.prepareUploadedArtwork(ctx, scope, media, slot, data, false)
 }
 
 // uploadedCandidateKeeper is the optional ArtworkCandidateImporter extension
@@ -279,7 +252,7 @@ func (h *Handler) keepUploadedCandidate(ctx context.Context, mediaID store.Media
 
 // artworkCandidateBytes returns a candidate's image: an upload's kept bytes,
 // or the fetched SourceURL for a scraped candidate.
-func (h *Handler) artworkCandidateBytes(ctx context.Context, candidate store.ArtworkCandidate) ([]byte, error) {
+func (h *Handler) artworkCandidateBytes(ctx context.Context, candidate store.ArtworkCandidate, libraryID store.LibraryID) ([]byte, error) {
 	if !artwork.IsUploadedSource(candidate.SourceURL) {
 		if h.candidateFetch == nil {
 			return nil, clientError("artwork candidate pin unavailable")
@@ -290,8 +263,13 @@ func (h *Handler) artworkCandidateBytes(ctx context.Context, candidate store.Art
 	if !ok {
 		return nil, clientError("artwork candidate pin unavailable")
 	}
-	data, err := keeper.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
-	if errors.Is(err, artwork.ErrUploadedCandidateMissing) {
+	var data []byte
+	err := h.store.WithPlaintextMediaArtwork(ctx, candidate.MediaID, libraryID, func() error {
+		var err error
+		data, err = keeper.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+		return err
+	})
+	if errors.Is(err, artwork.ErrUploadedCandidateMissing) || errors.Is(err, store.ErrArtworkProtected) {
 		return nil, clientError("uploaded artwork is no longer available; upload it again")
 	}
 	return data, err
@@ -308,6 +286,7 @@ func (h *Handler) prepareUploadedArtwork(
 	media store.Media,
 	slot string,
 	data []byte,
+	manual bool,
 ) (store.ArtworkCandidateApply, error) {
 	importer, ok := h.candidateImport.(uploadedArtworkImporter)
 	if !ok {
@@ -315,6 +294,7 @@ func (h *Handler) prepareUploadedArtwork(
 	}
 	sourceURL := artwork.UploadedSourceURL(data)
 	artworkPath := importer.ArtworkPath(media.ID, slot)
+	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
 	h.keepAppliedUploadedCandidate(ctx, scope.LibraryFilter(), media.ID, slot, sourceURL, data)
 	return store.ArtworkCandidateApply{
 		MediaID:   media.ID,
@@ -330,18 +310,38 @@ func (h *Handler) prepareUploadedArtwork(
 			APIKeyID:   scope.APIKeyID,
 		},
 		ApplyArtwork: func() (func() error, error) {
-			snapshot, err := captureUploadedArtwork(artworkPath)
+			encrypted, err := h.store.LibraryEncrypted(ctx, media.LibraryID)
 			if err != nil {
 				return nil, err
 			}
-			if err := importer.ImportArtwork(ctx, media.ID, slot, data); err != nil {
-				return snapshot.restore, err
+			if encrypted {
+				return func() error { return nil }, nil
+			}
+			var snapshot uploadedArtworkSnapshot
+			err = h.store.WithPlaintextMediaArtwork(ctx, media.ID, media.LibraryID, func() error {
+				var err error
+				snapshot, err = captureUploadedArtwork(artworkPath)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			rollback := func() error {
+				return h.store.WithPlaintextMediaArtwork(context.WithoutCancel(ctx), media.ID, media.LibraryID, snapshot.restore)
+			}
+			if manual {
+				err = importPickedArtwork(ctx, importer, media.ID, slot, data)
+			} else {
+				err = importer.ImportArtwork(ctx, media.ID, slot, data)
+			}
+			if err != nil {
+				return rollback, err
 			}
 			// Kept only once the import succeeded. A candidate write that
 			// rolls back leaves the content-addressed original behind; no
 			// candidate names it, and it goes with the Media's artwork.
 			h.keepUploadedCandidate(ctx, media.ID, data)
-			return snapshot.restore, nil
+			return rollback, nil
 		},
 	}, nil
 }
@@ -370,7 +370,7 @@ type uploadedArtworkFileSnapshot struct {
 }
 
 func captureUploadedArtwork(path string) (uploadedArtworkSnapshot, error) {
-	paths := []string{path, path + ".generated", path + ".embedded", path + ".imported"}
+	paths := []string{path, path + ".generated", path + ".embedded", path + ".imported", path + ".manual", path + ".color"}
 	derivatives, err := uploadedArtworkDerivativePaths(path)
 	if err != nil {
 		return uploadedArtworkSnapshot{}, err

@@ -208,6 +208,23 @@ func BackdateTrashedMedia(t testing.TB, dataDir string, id store.MediaID, when t
 	}
 }
 
+// MoveMediaToLibrary changes ownership in a fixture at a caller-chosen point.
+func MoveMediaToLibrary(t testing.TB, dataDir string, id store.MediaID, to store.LibraryID) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	result, err := db.ExecContext(t.Context(), "UPDATE media SET library_id = ? WHERE id = ?", to, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		t.Fatalf("moved %d rows: %v", count, err)
+	}
+}
+
 // RemoveMediaPart removes a Part from the local fixture catalog to model a
 // Version changing while a playback probe is running.
 func RemoveMediaPart(t testing.TB, dataDir string, file store.MediaFile) {

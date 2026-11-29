@@ -1216,6 +1216,7 @@ type Store struct {
 	// (ADR-0045 §reconcile). The store stays a storage leaf: it owns the
 	// lifecycle timing, not the derivative filesystem layout. Guarded by mu.
 	encDerivativeReconciler EncryptedDerivativeReconciler
+	artworkPreviewMu        sync.RWMutex
 	// encKeyEraser is the app-injected seam (nil by default) that destroys a
 	// purged encrypted Library's key material. Without it an encrypted Library
 	// cannot be purged. Guarded by mu; called only with mu released.
@@ -2590,10 +2591,29 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if id == "" {
 		return errors.New("library ID is required")
 	}
+	s.artworkPreviewMu.Lock()
+	defer s.artworkPreviewMu.Unlock()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
+	}
+	if !encrypted {
+		var wasEncrypted int
+		err := s.catalogR.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", id).Scan(&wasEncrypted)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ValidationError("library not found")
+		}
+		if err != nil {
+			return err
+		}
+		// A failed or interrupted purge must not become visible when an
+		// operator backs out of an encryption change.
+		if wasEncrypted != 0 {
+			if err := s.reconcileArtworkCandidatePreviewsLocked(ctx); err != nil {
+				return err
+			}
+		}
 	}
 	result, err := s.catalogW.ExecContext(ctx,
 		"UPDATE library SET custodial = ?, encrypted = ? WHERE id = ?",
@@ -2607,6 +2627,11 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	}
 	if affected == 0 {
 		return ValidationError("library not found")
+	}
+	if encrypted {
+		// Backing is durable before disposable caches are removed. A retry or
+		// startup reconciles again if this process is interrupted here.
+		return s.reconcileArtworkCandidatePreviewsLocked(context.WithoutCancel(ctx))
 	}
 	return nil
 }
