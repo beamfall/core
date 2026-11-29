@@ -4786,7 +4786,7 @@ func (h *Handler) trashMedia(ctx context.Context, scope auth.Scope, req request)
 	if err != nil {
 		return nil, clientError("unknown media")
 	}
-	if err := h.store.TrashMedia(ctx, store.MediaID(mediaID), scope.LibraryFilter()); err != nil {
+	if err := h.store.TrashMedia(ctx, store.MediaID(mediaID), scope.LibraryWriteFilter()); err != nil {
 		return nil, clientError("unknown media")
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", mediaID, media.LibraryID); err != nil {
@@ -6578,7 +6578,7 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 		return ArtworkCandidateInfo{}, err
 	}
 	// A pin is a manual edit: lock the slot so a refresh or rescan keeps it.
-	if _, err := h.store.SetMediaFieldLock(ctx, candidate.MediaID, store.ArtworkLockField(candidate.Slot), true, scope.LibraryFilter()); err != nil {
+	if _, err := h.store.SetMediaFieldLock(ctx, candidate.MediaID, store.ArtworkLockField(candidate.Slot), true, scope.LibraryWriteFilter()); err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), media.LibraryID); err != nil {

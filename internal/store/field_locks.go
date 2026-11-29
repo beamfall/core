@@ -128,14 +128,31 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.visibleMediaSQLFrom(ctx, plane.reader, id, filter); err != nil {
-		return nil, err
-	}
-	tx, err := plane.writer.BeginTx(ctx, nil)
+	catalog, tx, closeWrite, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer closeWrite()
+	filter, err = liveLibraryWriteFilter(ctx, catalog, filter)
+	if err != nil {
+		return nil, err
+	}
+	readers := mediaReaders{
+		catalog: catalog,
+		encrypted: func(id LibraryID) rowsQueryer {
+			if plane.encrypted && plane.libraryID == id {
+				return tx
+			}
+			return nil
+		},
+	}
+	visible, err := visibleMediaBatch(ctx, readers, []MediaID{id}, filter)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := visible[id]; !ok {
+		return nil, errPlaneMediaNotFound
+	}
 	if err := setMediaFieldLockTx(ctx, tx, id, field, locked, false); err != nil {
 		return nil, err
 	}

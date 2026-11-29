@@ -1257,7 +1257,7 @@ func (s *Store) visibleEntitySQL(ctx context.Context, id EntityID, filter Librar
 	return s.visibleEntitySQLFrom(ctx, plane.reader, id, filter)
 }
 
-func (s *Store) visibleEntitySQLFrom(ctx context.Context, db *sql.DB, id EntityID, filter LibraryFilter) (Entity, error) {
+func (s *Store) visibleEntitySQLFrom(ctx context.Context, db queryRower, id EntityID, filter LibraryFilter) (Entity, error) {
 	var entity Entity
 	err := db.QueryRowContext(ctx, `
 		SELECT e.id, e.library_id, e.kind, e.title

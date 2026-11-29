@@ -151,9 +151,6 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
-		return BulkOpBatch{}, err
-	}
 	editedNames := make([]string, 0, len(fields))
 	for _, f := range fields {
 		editedNames = append(editedNames, f.Name)
@@ -180,6 +177,22 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 		return BulkOpBatch{}, err
 	}
 	defer tx.Rollback()
+
+	filter, err = liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	readers := mediaReaders{catalog: tx, encrypted: s.encryptedMediaReaderLocked}
+	visible, err = visibleMediaBatch(ctx, readers, editIDs, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if len(visible) != len(editIDs) {
+		return BulkOpBatch{}, errPlaneMediaNotFound
+	}
+	if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
+		return BulkOpBatch{}, err
+	}
 
 	batchID, err := newBatchID()
 	if err != nil {
@@ -299,7 +312,28 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	defer tx.Rollback()
 
-	reverted := 0
+	liveFilter, err := liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	eligible := items[:0]
+	for _, item := range items {
+		_, err := visibleMediaTx(ctx, tx, item.MediaID, liveFilter)
+		if errors.Is(err, errMediaNotVisible) {
+			// A newly hidden item must not consume the undo journal.
+			if _, snapshotErr := visibleMediaTx(ctx, tx, item.MediaID, filter); snapshotErr == nil {
+				return BulkOpBatch{}, ValidationError("batch not found")
+			} else if !errors.Is(snapshotErr, errMediaNotVisible) {
+				return BulkOpBatch{}, snapshotErr
+			}
+			continue
+		}
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		eligible = append(eligible, item)
+	}
+
 	// Realtime events to emit per reverted item, AFTER the catalog tx commits
 	// (see the emit loop below). A field/path-state undo (bulk edit, organize,
 	// move) restores prior values on a still-present Media → media.updated. A
@@ -314,14 +348,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	fail := func(err error) (BulkOpBatch, error) {
 		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
 	}
-	for _, item := range items {
-		// Re-confirm visibility under the caller's scope at undo time.
-		if _, err := visibleMediaTx(ctx, tx, item.MediaID, filter); err != nil {
-			if errors.Is(err, errMediaNotVisible) {
-				continue
-			}
-			return fail(err)
-		}
+	for _, item := range eligible {
 		switch kind {
 		case opKindBulkEdit:
 			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
@@ -355,7 +382,6 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		default:
 			return fail(ValidationError("unknown batch kind"))
 		}
-		reverted++
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE op_batch SET undone_at_ms = ? WHERE id = ?`, timeToMillis(now), batchID); err != nil {
@@ -373,7 +399,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			slog.Warn("media outbox event append failed", "kind", ev.kind, "media", ev.id, "error", eventErr)
 		}
 	}
-	return BulkOpBatch{ID: batchID, Kind: kind, Affected: reverted}, nil
+	return BulkOpBatch{ID: batchID, Kind: kind, Affected: len(eligible)}, nil
 }
 
 // undoBulkEditItemTx restores one bulk-edit item's prior field values. Every
@@ -494,7 +520,7 @@ func visibleMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryF
 	err := tx.QueryRowContext(ctx, `
 		SELECT m.library_id, l.is_restricted
 		FROM media m JOIN library l ON l.id = m.library_id
-		WHERE m.id = ?
+		WHERE m.id = ? AND l.trashed_at_ms IS NULL
 	`, id).Scan(&libraryID, &restricted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errMediaNotVisible

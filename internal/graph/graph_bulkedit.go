@@ -106,7 +106,7 @@ func (h *Handler) bulkEditApply(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
-	batch, err := h.store.BulkEditApply(ctx, ids, fields, scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.BulkEditApply(ctx, ids, fields, scope.LibraryWriteFilter(), time.Now().UTC())
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
@@ -125,7 +125,7 @@ func (h *Handler) undoBatch(ctx context.Context, scope auth.Scope, req request) 
 	if batchID == "" {
 		return BatchResultInfo{}, clientError("batchID is required")
 	}
-	batch, err := h.store.UndoBatch(ctx, batchID, scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.UndoBatch(ctx, batchID, scope.LibraryWriteFilter(), time.Now().UTC())
 	if errors.Is(err, store.ErrOperatorRelationUndoConflict) {
 		return BatchResultInfo{}, &l10n.Error{Key: l10n.OperatorRelationUndoConflict, Err: err}
 	}

@@ -70,7 +70,7 @@ func (h *Handler) setMediaRelation(ctx context.Context, scope auth.Scope, req re
 	relation := store.EntityRelation{FromEntityID: entity.ID, Name: name, ToMediaID: media.ID,
 		Cardinality: spec.Cardinality, Attributes: attributes, SortOrder: order}
 	entry := mutationAuditEntry(scope, operationID, "", "media", string(media.ID))
-	id, err := h.store.SetOperatorMediaRelation(ctx, relation, entity, scope.LibraryFilter(), entry)
+	id, err := h.store.SetOperatorMediaRelation(ctx, relation, entity, scope.LibraryWriteFilter(), entry)
 	if err != nil {
 		return RelationWriteResult{}, operatorRelationStoreError(err)
 	}
@@ -95,7 +95,7 @@ func (h *Handler) removeMediaRelation(ctx context.Context, scope auth.Scope, req
 	// A relation dropped by an upgraded bundle remains removable.
 	if err := h.store.RemoveOperatorMediaRelation(ctx, store.EntityRelation{
 		FromEntityID: id, Name: name, ToMediaID: media.ID,
-	}, scope.LibraryFilter(), entry); err != nil {
+	}, scope.LibraryWriteFilter(), entry); err != nil {
 		return RelationWriteResult{}, operatorRelationStoreError(err)
 	}
 	return RelationWriteResult{Relation: name, SourceID: string(id), TargetID: string(media.ID)}, nil

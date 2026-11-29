@@ -1354,6 +1354,12 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 	}
 }
 
+// LibraryWriteFilter carries the caller's identity so the store can recheck
+// Library access in the write transaction.
+func (s Scope) LibraryWriteFilter() store.LibraryFilter {
+	return s.LibraryFilter().WithWriteScope(s.ProfileID, s.SessionID)
+}
+
 // PlaybackFilter returns a LibraryFilter with PlaybackGate set, which causes
 // certificationFilterSQL to enforce ALL certification constraints as hard
 // exclusions regardless of the Locked/visibility mode (ACCESS-1, ADR-0113

@@ -1080,6 +1080,9 @@ type AuthAttempt struct {
 // confidentiality boundary: IsRestricted Libraries stay hidden unless Revealed,
 // regardless of AllowedIDs/AllLibraries.
 type LibraryFilter struct {
+	writeProfile ProfileID
+	writeSession SessionID
+
 	// AllowedIDs restricts visibility to the listed Libraries. Empty/nil means
 	// "no Libraries" (fails closed); use AllLibraries for the all-Libraries
 	// grant. A default-constructed filter is therefore the empty set.

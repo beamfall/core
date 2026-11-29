@@ -87,23 +87,14 @@ func (s *Store) writeOperatorMediaRelation(ctx context.Context, relation EntityR
 	if hook := s.operatorRelationWriteHook; hook != nil {
 		hook()
 	}
-	// Library restriction lives only on the shared catalog, and only its
-	// single writer changes it. Holding that writer's transaction until the
-	// commit means a restriction change cannot hide either endpoint between
-	// the visibility check below and the write. On the shared plane it is the
-	// write transaction itself; an encrypted write takes it first.
-	gate, err := s.catalogW.BeginTx(ctx, nil)
+	gate, tx, closeWrite, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return "", err
 	}
-	defer gate.Rollback()
-	tx := gate
-	if plane.encrypted {
-		tx, err = plane.writer.BeginTx(ctx, nil)
-		if err != nil {
-			return "", err
-		}
-		defer tx.Rollback()
+	defer closeWrite()
+	filter, err = liveLibraryWriteFilter(ctx, gate, filter)
+	if err != nil {
+		return "", err
 	}
 	libraries, err := visibleLibraryIDsFrom(ctx, gate, filter)
 	if err != nil {
@@ -179,9 +170,7 @@ func (s *Store) writeOperatorMediaRelation(ctx context.Context, relation EntityR
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	if plane.encrypted {
-		_ = gate.Rollback()
-	}
+	closeWrite()
 	// Activity publication can be retried after a restart. Its recovery data
 	// was committed atomically with the change and stays on the owning plane.
 	if err := s.publishMediaRelationActivityLocked(ctx, plane.writer, activity); err != nil {

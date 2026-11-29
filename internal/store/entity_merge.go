@@ -141,23 +141,28 @@ func (s *Store) mergeEntities(ctx context.Context, winnerID, loserID EntityID, f
 		return BulkOpBatch{}, err
 	}
 
-	winner, err := s.visibleEntitySQL(ctx, winnerID, filter)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	loser, err := s.visibleEntitySQL(ctx, loserID, filter)
+	defer tx.Rollback()
+	filter, err = liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+
+	// Merge journals and both entities must be on the shared catalog.
+	winner, err := s.visibleEntitySQLFrom(ctx, tx, winnerID, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	loser, err := s.visibleEntitySQLFrom(ctx, tx, loserID, filter)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
 	if winner.Kind != loser.Kind {
 		return BulkOpBatch{}, ValidationError("cannot merge entities of different kinds")
 	}
-
-	tx, err := s.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-	defer tx.Rollback()
 
 	loserRows, err := entityRelationRowsTx(ctx, tx, loserID)
 	if err != nil {
@@ -268,8 +273,7 @@ func (s *Store) mergeEntities(ctx context.Context, winnerID, loserID EntityID, f
 // loser's prior relation rows and un-trashing it, then marks the batch undone so
 // it can never be undone twice. The loser's visibility is re-derived from its
 // Library (a trashed entity is invisible to the read path by design, so the
-// Reveal check rides the Library, like RestoreEntity); an item whose Library has
-// left the caller's scope is skipped, never restored past the contract.
+// Reveal check rides the Library, like RestoreEntity).
 func (s *Store) undoEntityMergeBatch(ctx context.Context, batchID string, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
 	items, err := batchEntityItems(ctx, s.catalogR, batchID)
 	if err != nil {
@@ -281,16 +285,27 @@ func (s *Store) undoEntityMergeBatch(ctx context.Context, batchID string, filter
 	}
 	defer tx.Rollback()
 
+	liveFilter, err := liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	reverted := 0
 	for _, item := range items {
-		visible, err := entityLibraryVisibleTx(ctx, tx, item.EntityID, filter)
+		visible, err := entityLibraryVisibleTx(ctx, tx, item.EntityID, liveFilter)
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
 		if !visible {
+			wasVisible, err := entityLibraryVisibleTx(ctx, tx, item.EntityID, filter)
+			if err != nil {
+				return BulkOpBatch{}, err
+			}
+			if wasVisible {
+				return BulkOpBatch{}, ValidationError("batch not found")
+			}
 			continue
 		}
-		if err := undoMergeEntityItemTx(ctx, tx, s, item); err != nil {
+		if err := undoMergeEntityItemTx(ctx, tx, s, item, liveFilter); err != nil {
 			return BulkOpBatch{}, err
 		}
 		reverted++
@@ -315,7 +330,7 @@ func entityLibraryVisibleTx(ctx context.Context, tx *sql.Tx, id EntityID, filter
 	err := tx.QueryRowContext(ctx, `
 		SELECT e.library_id, l.is_restricted
 		FROM entity e JOIN library l ON l.id = e.library_id
-		WHERE e.id = ?
+		WHERE e.id = ? AND l.trashed_at_ms IS NULL
 	`, id).Scan(&libraryID, &restricted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -412,7 +427,7 @@ func batchEntityItems(ctx context.Context, db *sql.DB, batchID string) ([]opBatc
 // inside the undo transaction: delete every relation row now touching the winner
 // or loser, re-insert both entities' journaled prior rows verbatim, un-trash the
 // loser, and resync its FTS document. Visibility was re-confirmed by UndoBatch.
-func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBatchEntityItem) error {
+func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBatchEntityItem, filter LibraryFilter) error {
 	var state entityMergeItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return err
@@ -424,6 +439,11 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBat
 	// refuse and let the caller's transaction roll back untouched.
 	if winnerID == "" || winnerID == loserID {
 		return ValidationError("entity merge journal does not record its winner; undo refused")
+	}
+	if visible, err := entityLibraryVisibleTx(ctx, tx, winnerID, filter); err != nil {
+		return err
+	} else if !visible {
+		return ValidationError("batch not found")
 	}
 
 	// A later operator write wins over this historical snapshot, including

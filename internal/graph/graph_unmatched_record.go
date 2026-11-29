@@ -195,7 +195,7 @@ func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, medi
 	if err := h.store.MarkArtworkCandidateApplied(ctx, candidateID); err != nil {
 		return err
 	}
-	if _, err := h.store.SetMediaFieldLock(ctx, mediaID, store.ArtworkLockField(slot), true, scope.LibraryFilter()); err != nil {
+	if _, err := h.store.SetMediaFieldLock(ctx, mediaID, store.ArtworkLockField(slot), true, scope.LibraryWriteFilter()); err != nil {
 		return err
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())

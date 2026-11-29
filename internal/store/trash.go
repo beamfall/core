@@ -75,13 +75,32 @@ func (s *Store) trashMediaReporting(ctx context.Context, id MediaID, filter Libr
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	media, err := s.visibleMediaSQL(ctx, id, filter)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback()
+	filter, err = liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return false, err
+	}
+	// Check visibility for both planes. The recoverable Media trash and
+	// restore paths update only the shared catalog, so private rows are skipped.
+	readers := mediaReaders{catalog: tx, encrypted: s.encryptedMediaReaderLocked}
+	visible, err := visibleMediaBatch(ctx, readers, []MediaID{id}, filter)
+	if err != nil {
+		return false, err
+	}
+	media, ok := visible[id]
+	if !ok {
+		return false, errPlaneMediaNotFound
+	}
 	now = now.UTC()
-	moved, err := setMediaTrashedAt(ctx, s.catalogW, id, now)
+	moved, err := setMediaTrashedAt(ctx, tx, id, now)
 	if err != nil || !moved {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	// Emit AFTER the catalog write committed (cross-DB ordering: see

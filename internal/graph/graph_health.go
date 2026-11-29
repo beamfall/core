@@ -347,7 +347,7 @@ func (h *Handler) bulkTrash(ctx context.Context, scope auth.Scope, libraryID sto
 		if keep[item.MediaID] {
 			continue
 		}
-		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryFilter()); err != nil {
+		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryWriteFilter()); err != nil {
 			return BulkOpResult{Affected: trashed}, err
 		}
 		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
@@ -594,7 +594,7 @@ func (h *Handler) bulkTrashSelected(ctx context.Context, scope auth.Scope, libra
 		if !include[item.MediaID] {
 			continue
 		}
-		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryFilter()); err != nil {
+		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryWriteFilter()); err != nil {
 			return BulkOpResult{Affected: trashed}, err
 		}
 		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {

@@ -655,11 +655,17 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	// Keep the catalog writer reserved through the events commit even if
+	// the request is canceled while the two commits are in progress.
+	tx, closeCatalog, err := beginCatalogPolicyTx(ctx, s.catalogW)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
-	defer tx.Rollback()
+	defer closeCatalog()
+	filter, err = liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 
 	// Check every item before replaying any, so a hidden item reads as not
 	// found rather than surfacing another item's file error first.
@@ -683,6 +689,11 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 				return BulkOpBatch{}, ValidationError("batch not found")
 			}
 			continue
+		} else if err != nil {
+			return BulkOpBatch{}, err
+		}
+		if _, err := visibleMediaTx(ctx, tx, state.Survivor, filter); errors.Is(err, errMediaNotVisible) {
+			return BulkOpBatch{}, ValidationError("batch not found")
 		} else if err != nil {
 			return BulkOpBatch{}, err
 		}
