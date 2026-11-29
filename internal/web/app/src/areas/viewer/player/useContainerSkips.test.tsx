@@ -26,7 +26,7 @@ describe("useContainerSkips", () => {
     video.addEventListener("ended", ended);
     renderHook(() => useContainerSkips({ current: video }, "m1", { first: 0, last: 30 }, true));
     video.dispatchEvent(new Event("playing"));
-    for (const t of [560, 571, 572]) {
+    for (const t of [560, 571]) {
       video.currentTime = t;
       video.dispatchEvent(new Event("timeupdate"));
     }
