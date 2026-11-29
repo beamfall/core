@@ -7,8 +7,8 @@
 - [x] `internal/app`: subscription document publisher (fetch caps, budget, Markers, transcript field)
 - [x] `internal/graph`: `mediaLyrics` source `document`; `markers` chapter precedence
 - [x] Focused tests for each package
-- [ ] plugin-sdk release carrying `ScraperSpec.DocumentMap`; core repin reads it in `ScraperExtensionsOf` (lander)
-- [ ] plugin-podcasts release mapping chapters and transcripts, transcript field searchable (lander)
+- [x] plugin-sdk v0.4.20 carries `ScraperSpec.DocumentMap`; core repin reads it in `ScraperExtensionsOf`, kinds limited to `DocumentKinds`
+- [x] plugin-podcasts v0.1.18 maps chapters and transcripts, transcript field searchable
 - [ ] Wire contract version for the `document` source value (lander)
 - [ ] `make gate`
 - [ ] `openspec archive core-2965-feed-item-documents` after landing

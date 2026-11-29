@@ -1,5 +1,3 @@
-github.com/beamfall/plugin-audiobook v0.1.21 h1:LVYwCnXdrrzkRsuwKPSXn6A+LGvHqBrxiVaJ9n8ccRE=
-github.com/beamfall/plugin-audiobook v0.1.21/go.mod h1:OkgD9ecPjalnrdQy4cJ08KaSs81WG+bok2Z0h8xbhl0=
 github.com/beamfall/plugin-audiobook v0.1.22 h1:qZSQbUp3xGPe6gZ9NkyUBDlnKJigk9o28XdY5RrpvL0=
 github.com/beamfall/plugin-audiobook v0.1.22/go.mod h1:AJyExsY2MpQ1yJ649VbB+FOUoVJO4gAZp2yoc+5Nppg=
 github.com/beamfall/plugin-enrichment v0.1.0 h1:3OTQGqQFauFhjTJefpPCX7C4UNZheCLiw2+2kJoKDIw=
@@ -14,12 +12,10 @@ github.com/beamfall/plugin-music v0.1.22 h1:CSk1bkXZhQE9wQg8zPyXuQZQ8DmtmT3sl/Xi
 github.com/beamfall/plugin-music v0.1.22/go.mod h1:VBQDIjje5VcVR5MtS5tYb7Zsbp0IirDxm5hrj7uvbkk=
 github.com/beamfall/plugin-photos v0.1.16 h1:5aZATupSzWTMUVn1rWpDaUtsV2uybT2hwPs9NUovcok=
 github.com/beamfall/plugin-photos v0.1.16/go.mod h1:hbfOyuH/5W6DE2wAiW010MACKSm+necWdx7IuCPV8pU=
-github.com/beamfall/plugin-podcasts v0.1.17 h1:nSu/dOKY1EhIOIX3ImZ6HaIavFEQtOKRpwAqwkf796c=
-github.com/beamfall/plugin-podcasts v0.1.17/go.mod h1:dQtplBQROEPZZooxhPtNoIFU5FAmjl1iXsJ2+OM+GWo=
-github.com/beamfall/plugin-sdk v0.4.17 h1:EBH5cV9Rw/PFTi8r41Kc25HAPenCleK8x+QduYLGeZM=
-github.com/beamfall/plugin-sdk v0.4.17/go.mod h1:CFm3zZHYmW1KlV82+yNAJnnMLopqh1P9S0B61OalQXQ=
-github.com/beamfall/plugin-sdk v0.4.19 h1:63MUmViiqZOgwijYiGESfrhXmvqRBvIFyDGlhVzyufc=
-github.com/beamfall/plugin-sdk v0.4.19/go.mod h1:CFm3zZHYmW1KlV82+yNAJnnMLopqh1P9S0B61OalQXQ=
+github.com/beamfall/plugin-podcasts v0.1.18 h1:01PoZvCZAK8jYrg9KRo7uyBk5d3sFW8+ARt5c5NdSis=
+github.com/beamfall/plugin-podcasts v0.1.18/go.mod h1:xGDc4zSDsRSQ4SCK9M+RBvhJtEO9x8sTan8dUYeTLtw=
+github.com/beamfall/plugin-sdk v0.4.20 h1:i8St7rsmdPfyV5JTZ6L2w8n6E0ZrxVloph3GEF3o68w=
+github.com/beamfall/plugin-sdk v0.4.20/go.mod h1:CFm3zZHYmW1KlV82+yNAJnnMLopqh1P9S0B61OalQXQ=
 github.com/beorn7/perks v1.0.1 h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=
 github.com/beorn7/perks v1.0.1/go.mod h1:G2ZrVWU2WbWT9wwq4/hrbKbnv/1ERSJQ0ibhJ6rlkpw=
 github.com/brutella/dnssd v1.2.14 h1:qLpTnRTm5peo2jA30hqMIbCuWn8x3sFg3e9o9ODOobw=

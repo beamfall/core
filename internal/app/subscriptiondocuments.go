@@ -64,8 +64,8 @@ type subscriptionDocuments struct {
 	fetcher documentFetcher
 	logger  *slog.Logger
 	now     func() time.Time
-	// extensions reads the scraper declarations the pinned plugin-sdk does
-	// not carry yet; tests override it.
+	// extensions reads a scraper's declarations (plugin.ScraperExtensionsOf);
+	// tests may override it.
 	extensions func(plugin.ScraperSpec) plugin.ScraperExtensions
 }
 
