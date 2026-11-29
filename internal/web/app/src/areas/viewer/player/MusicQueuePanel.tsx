@@ -91,9 +91,7 @@ export function MusicQueuePanel({
   // The fallback list is display-only and replaces an empty server queue only:
   // a server queue with rows (even videos or locked tracks) keeps its own order.
   const usingFallback =
-    rows !== undefined &&
-    rows.length === 0 &&
-    Boolean(fallbackRows?.some(playableMusic));
+    rows !== undefined && rows.length === 0 && Boolean(fallbackRows?.some(playableMusic));
   const displayRows = usingFallback ? fallbackRows : rows;
   const upcomingIDs = usingFallback ? [] : upcomingPlayableIDs(rows, currentID);
 
@@ -131,13 +129,9 @@ export function MusicQueuePanel({
   function captureEditScope() {
     const capturedController = scopeControllerRef.current;
     const readEpoch = () =>
-      Object.hasOwn(api, "getIdentityEpochSignal")
-        ? api.getIdentityEpochSignal()
-        : undefined;
+      Object.hasOwn(api, "getIdentityEpochSignal") ? api.getIdentityEpochSignal() : undefined;
     const readExpected = () =>
-      Object.hasOwn(api, "getExpectedIdentity")
-        ? api.getExpectedIdentity()
-        : undefined;
+      Object.hasOwn(api, "getExpectedIdentity") ? api.getExpectedIdentity() : undefined;
     const capturedEpoch = readEpoch();
     const capturedExpected = readExpected();
     const capturedProfileID = profileID;
@@ -152,11 +146,7 @@ export function MusicQueuePanel({
           ? signals[0]
           : AbortSignal.any(signals);
     const isAlive = () => {
-      if (
-        !mountedRef.current ||
-        !capturedController ||
-        capturedController.signal.aborted
-      ) {
+      if (!mountedRef.current || !capturedController || capturedController.signal.aborted) {
         return false;
       }
       if (scopeControllerRef.current !== capturedController) return false;
@@ -196,13 +186,9 @@ export function MusicQueuePanel({
       return { valid: false, curIndex: -1 };
     }
     const sourceIndex = liveRows.findIndex((row) => row.id === mediaID);
-    const curIndex = liveCurrent
-      ? liveRows.findIndex((row) => row.id === liveCurrent)
-      : -1;
+    const curIndex = liveCurrent ? liveRows.findIndex((row) => row.id === liveCurrent) : -1;
     return {
-      valid:
-        sourceIndex >= 0 &&
-        isUpcomingPlayableIndex(liveRows, sourceIndex, liveCurrent),
+      valid: sourceIndex >= 0 && isUpcomingPlayableIndex(liveRows, sourceIndex, liveCurrent),
       curIndex,
     };
   }
@@ -219,11 +205,7 @@ export function MusicQueuePanel({
         if (!scope.isAlive()) return;
         const liveCurrent = getActivePlayingMediaID() ?? currentIDRef.current;
         const liveRows = rowsRef.current;
-        const { valid, curIndex } = stillUpcomingEditable(
-          liveRows,
-          mediaID,
-          liveCurrent,
-        );
+        const { valid, curIndex } = stillUpcomingEditable(liveRows, mediaID, liveCurrent);
         if (
           !valid ||
           !liveRows ||
@@ -236,12 +218,7 @@ export function MusicQueuePanel({
         }
         try {
           if (!scope.isAlive()) return;
-          await moveMusicQueueTrack(
-            mediaID,
-            position,
-            scope.profileID,
-            scope.signal,
-          );
+          await moveMusicQueueTrack(mediaID, position, scope.profileID, scope.signal);
         } catch (err) {
           if (!scope.isAlive()) return;
           if (isProfileMismatchError(err)) {
@@ -271,9 +248,7 @@ export function MusicQueuePanel({
       await enqueueQueueEdit(async () => {
         if (!scope.isAlive()) return;
         const liveCurrent = getActivePlayingMediaID() ?? currentIDRef.current;
-        if (
-          !stillUpcomingEditable(rowsRef.current, mediaID, liveCurrent).valid
-        ) {
+        if (!stillUpcomingEditable(rowsRef.current, mediaID, liveCurrent).valid) {
           if (scope.isAlive()) await rereadQueue();
           return;
         }
@@ -394,9 +369,7 @@ export function MusicQueuePanel({
     }
 
     const libraries = new Set(
-      tracks
-        .map((track) => track.libraryID)
-        .filter((id): id is string => Boolean(id)),
+      tracks.map((track) => track.libraryID).filter((id): id is string => Boolean(id)),
     );
     if (libraries.size > 1) {
       setNotice({ kind: "alert", text: t("musicQueueSaveMixedLibraries") });
@@ -440,22 +413,14 @@ export function MusicQueuePanel({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <div ref={anchorRef} className="relative">
-        <Dialog.Trigger
-          aria-label={t("musicQueueTitle")}
-          className="bf-control is-icon"
-        >
+        <Dialog.Trigger aria-label={t("musicQueueTitle")} className="bf-control is-icon">
           <ListMusic aria-hidden />
         </Dialog.Trigger>
         <Dialog.Portal container={anchorRef}>
           <Dialog.Popup className="bf-player-dialog bf-music-queue-dialog">
             <div className="bf-player-dialog-head bf-music-queue-head">
-              <Dialog.Title render={<h3 />}>
-                {t("musicQueueTitle")}
-              </Dialog.Title>
-              <Dialog.Close
-                className="bf-player-dialog-back"
-                aria-label={t("dialogClose")}
-              >
+              <Dialog.Title render={<h3 />}>{t("musicQueueTitle")}</Dialog.Title>
+              <Dialog.Close className="bf-player-dialog-back" aria-label={t("dialogClose")}>
                 <X aria-hidden />
               </Dialog.Close>
             </div>
@@ -482,150 +447,114 @@ export function MusicQueuePanel({
                   <>
                     {displayRows.length > 0 && (
                       <ol className="bf-music-queue-list">
-                        {displayRows.map(
-                          (row: MusicQueueRow, index: number) => {
-                            const editable =
-                              !usingFallback &&
-                              isUpcomingPlayableIndex(
-                                displayRows,
-                                index,
-                                currentID,
-                              );
-                            const { upPosition, downPosition } = editable
-                              ? movableNeighbours(displayRows, index, currentID)
-                              : {};
-                            const keyCount = displayRows.filter(
-                              (entry) => entry.id === row.id,
-                            ).length;
-                            const label = row.locked
-                              ? t("musicQueueLockedItem")
-                              : row.title;
-                            return (
-                              <li
-                                key={
-                                  keyCount > 1 ? `${row.id}-${index}` : row.id
+                        {displayRows.map((row: MusicQueueRow, index: number) => {
+                          const editable =
+                            !usingFallback &&
+                            isUpcomingPlayableIndex(displayRows, index, currentID);
+                          const { upPosition, downPosition } = editable
+                            ? movableNeighbours(displayRows, index, currentID)
+                            : {};
+                          const keyCount = displayRows.filter(
+                            (entry) => entry.id === row.id,
+                          ).length;
+                          const label = row.locked ? t("musicQueueLockedItem") : row.title;
+                          return (
+                            <li
+                              key={keyCount > 1 ? `${row.id}-${index}` : row.id}
+                              className="bf-music-queue-row"
+                              data-current={row.id === currentID ? "true" : undefined}
+                              data-queue-id={row.id}
+                              data-queue-position={index}
+                              draggable={editable && !busy ? true : undefined}
+                              onDragStart={(event) => {
+                                if (!editable || busy) return;
+                                dragIndexRef.current = index;
+                                event.dataTransfer?.setData("text/plain", String(index));
+                              }}
+                              onDragOver={(event) => {
+                                if (editable && !busy) event.preventDefault();
+                              }}
+                              onDrop={(event) => {
+                                if (!editable || busy) return;
+                                event.preventDefault();
+                                const raw = event.dataTransfer?.getData("text/plain");
+                                const fromIndex =
+                                  dragIndexRef.current ?? (raw ? Number(raw) : Number.NaN);
+                                dragIndexRef.current = null;
+                                if (!Number.isInteger(fromIndex) || fromIndex === index) return;
+                                if (!isUpcomingPlayableIndex(displayRows, fromIndex, currentID)) {
+                                  return;
                                 }
-                                className="bf-music-queue-row"
-                                data-current={
-                                  row.id === currentID ? "true" : undefined
-                                }
-                                data-queue-id={row.id}
-                                data-queue-position={index}
-                                draggable={editable && !busy ? true : undefined}
-                                onDragStart={(event) => {
-                                  if (!editable || busy) return;
-                                  dragIndexRef.current = index;
-                                  event.dataTransfer?.setData(
-                                    "text/plain",
-                                    String(index),
-                                  );
-                                }}
-                                onDragOver={(event) => {
-                                  if (editable && !busy) event.preventDefault();
-                                }}
-                                onDrop={(event) => {
-                                  if (!editable || busy) return;
+                                const source = displayRows[fromIndex]!;
+                                void handleMove(source.id, index);
+                              }}
+                              onKeyDown={(event) => {
+                                if (!editable || busy) return;
+                                if (event.key === "ArrowUp" && upPosition !== undefined) {
                                   event.preventDefault();
-                                  const raw =
-                                    event.dataTransfer?.getData("text/plain");
-                                  const fromIndex =
-                                    dragIndexRef.current ??
-                                    (raw ? Number(raw) : Number.NaN);
-                                  dragIndexRef.current = null;
-                                  if (
-                                    !Number.isInteger(fromIndex) ||
-                                    fromIndex === index
-                                  )
-                                    return;
-                                  if (
-                                    !isUpcomingPlayableIndex(
-                                      displayRows,
-                                      fromIndex,
-                                      currentID,
-                                    )
-                                  ) {
-                                    return;
-                                  }
-                                  const source = displayRows[fromIndex]!;
-                                  void handleMove(source.id, index);
-                                }}
-                                onKeyDown={(event) => {
-                                  if (!editable || busy) return;
-                                  if (
-                                    event.key === "ArrowUp" &&
-                                    upPosition !== undefined
-                                  ) {
-                                    event.preventDefault();
-                                    void handleMove(row.id, upPosition);
-                                  } else if (
-                                    event.key === "ArrowDown" &&
-                                    downPosition !== undefined
-                                  ) {
-                                    event.preventDefault();
-                                    void handleMove(row.id, downPosition);
-                                  }
-                                }}
+                                  void handleMove(row.id, upPosition);
+                                } else if (
+                                  event.key === "ArrowDown" &&
+                                  downPosition !== undefined
+                                ) {
+                                  event.preventDefault();
+                                  void handleMove(row.id, downPosition);
+                                }
+                              }}
+                            >
+                              <span
+                                className="bf-music-queue-row-title"
+                                aria-current={row.id === currentID ? "true" : undefined}
+                                title={label}
                               >
-                                <span
-                                  className="bf-music-queue-row-title"
-                                  aria-current={
-                                    row.id === currentID ? "true" : undefined
-                                  }
-                                  title={label}
-                                >
-                                  {label}
+                                {label}
+                              </span>
+                              {editable && (
+                                <span className="bf-music-queue-actions">
+                                  <button
+                                    type="button"
+                                    className="bf-music-queue-action"
+                                    aria-label={t("musicQueueMoveUp", {
+                                      title: row.title,
+                                    })}
+                                    disabled={busy || upPosition === undefined}
+                                    onClick={() =>
+                                      upPosition !== undefined &&
+                                      void handleMove(row.id, upPosition)
+                                    }
+                                  >
+                                    <ArrowUp aria-hidden />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="bf-music-queue-action"
+                                    aria-label={t("musicQueueMoveDown", {
+                                      title: row.title,
+                                    })}
+                                    disabled={busy || downPosition === undefined}
+                                    onClick={() =>
+                                      downPosition !== undefined &&
+                                      void handleMove(row.id, downPosition)
+                                    }
+                                  >
+                                    <ArrowDown aria-hidden />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="bf-music-queue-action is-danger"
+                                    aria-label={t("musicQueueRemove", {
+                                      title: row.title,
+                                    })}
+                                    disabled={busy}
+                                    onClick={() => void handleRemove(row.id)}
+                                  >
+                                    <Trash2 aria-hidden />
+                                  </button>
                                 </span>
-                                {editable && (
-                                  <span className="bf-music-queue-actions">
-                                    <button
-                                      type="button"
-                                      className="bf-music-queue-action"
-                                      aria-label={t("musicQueueMoveUp", {
-                                        title: row.title,
-                                      })}
-                                      disabled={
-                                        busy || upPosition === undefined
-                                      }
-                                      onClick={() =>
-                                        upPosition !== undefined &&
-                                        void handleMove(row.id, upPosition)
-                                      }
-                                    >
-                                      <ArrowUp aria-hidden />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="bf-music-queue-action"
-                                      aria-label={t("musicQueueMoveDown", {
-                                        title: row.title,
-                                      })}
-                                      disabled={
-                                        busy || downPosition === undefined
-                                      }
-                                      onClick={() =>
-                                        downPosition !== undefined &&
-                                        void handleMove(row.id, downPosition)
-                                      }
-                                    >
-                                      <ArrowDown aria-hidden />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="bf-music-queue-action is-danger"
-                                      aria-label={t("musicQueueRemove", {
-                                        title: row.title,
-                                      })}
-                                      disabled={busy}
-                                      onClick={() => void handleRemove(row.id)}
-                                    >
-                                      <Trash2 aria-hidden />
-                                    </button>
-                                  </span>
-                                )}
-                              </li>
-                            );
-                          },
-                        )}
+                              )}
+                            </li>
+                          );
+                        })}
                       </ol>
                     )}
                     {serverFirst ? (
@@ -674,12 +603,11 @@ export function MusicQueuePanel({
                     </Button>
                   </div>
                 )}
-                {notice &&
-                  !(failed && notice.text === t("musicQueueReadFailed")) && (
-                    <p className="bf-music-queue-notice" role={notice.kind}>
-                      {notice.text}
-                    </p>
-                  )}
+                {notice && !(failed && notice.text === t("musicQueueReadFailed")) && (
+                  <p className="bf-music-queue-notice" role={notice.kind}>
+                    {notice.text}
+                  </p>
+                )}
               </>
             )}
           </Dialog.Popup>
