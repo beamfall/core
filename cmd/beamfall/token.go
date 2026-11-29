@@ -62,14 +62,11 @@ func tokenCreate(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := refuseServerLock(cfg.DataDir); err != nil {
-		return err
-	}
-	st, err := store.Open(ctx, cfg.DataDir, store.Options{})
+	st, closeStore, err := openOfflineStore(ctx, cfg.DataDir, store.Options{})
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeStore()
 	_, fullToken, err := st.CreateAPITokenWithAccess(ctx, name, access, time.Now().UTC())
 	if err != nil {
 		return err

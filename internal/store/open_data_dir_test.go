@@ -291,8 +291,8 @@ func TestRequireExistingAcceptsCatalogOfRunningServer(t *testing.T) {
 	if !strings.Contains(before, "catalog.db-wal") {
 		t.Fatalf("running server holds no catalog -wal:\n%s", before)
 	}
-	if err := requireExistingDataDir(context.Background(), dataDir); err != nil {
-		t.Fatalf("requireExistingDataDir on a running server's data dir: %v", err)
+	if err := RequireExistingDataDir(context.Background(), dataDir); err != nil {
+		t.Fatalf("RequireExistingDataDir on a running server's data dir: %v", err)
 	}
 	if after := snapshotTree(t, dbDir); after != before {
 		t.Fatalf("probe changed the running server's database files:\nbefore:\n%s\nafter:\n%s", before, after)
@@ -325,12 +325,12 @@ func TestRequireExistingProbeNeverWritesBesideCatalog(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(dbDir, 0o700) }) // #nosec G302 -- restores the test directory for removal
 				before := snapshotTree(t, dbDir)
 				wantBeamfall := kind == "store" && slices.Contains(sidecars, "-wal")
-				err := requireExistingDataDir(context.Background(), dataDir)
+				err := RequireExistingDataDir(context.Background(), dataDir)
 				if wantBeamfall && err != nil {
-					t.Fatalf("requireExistingDataDir refused a Beamfall catalog: %v", err)
+					t.Fatalf("RequireExistingDataDir refused a Beamfall catalog: %v", err)
 				}
 				if !wantBeamfall && !errors.Is(err, ErrNoDataDir) {
-					t.Fatalf("requireExistingDataDir error = %v, want ErrNoDataDir", err)
+					t.Fatalf("RequireExistingDataDir error = %v, want ErrNoDataDir", err)
 				}
 				if after := snapshotTree(t, dbDir); after != before {
 					t.Fatalf("probe changed the db directory:\nbefore:\n%s\nafter:\n%s", before, after)

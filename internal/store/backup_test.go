@@ -1312,7 +1312,7 @@ func TestInterruptedRestorePublishBeforeJournalRecoversOldState(t *testing.T) {
 	}
 }
 
-func TestOpenRecoversInterruptedRestorePublishBeforeSQLiteOpen(t *testing.T) {
+func TestOwnerRecoversInterruptedRestorePublishBeforeSQLiteOpen(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	live, err := Open(ctx, dataDir, Options{})
@@ -1351,9 +1351,15 @@ func TestOpenRecoversInterruptedRestorePublishBeforeSQLiteOpen(t *testing.T) {
 		t.Fatalf("publish interruption returned %v", err)
 	}
 
-	reopened, err := Open(ctx, dataDir, Options{})
+	if st, err := Open(ctx, dataDir, Options{}); !errors.Is(err, errRestorePublishInterrupted) {
+		if st != nil {
+			_ = st.Close()
+		}
+		t.Fatalf("ordinary open during interrupted restore = %v", err)
+	}
+	reopened, err := OpenOwner(ctx, dataDir, Options{})
 	if err != nil {
-		t.Fatalf("Open did not recover interrupted restore: %v", err)
+		t.Fatalf("owner did not recover interrupted restore: %v", err)
 	}
 	if err := reopened.Close(); err != nil {
 		t.Fatal(err)

@@ -236,10 +236,10 @@ func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T)
 	}
 }
 
-func TestFailedMigrationBootDoesNotAdvanceSnapshotSoak(t *testing.T) {
+func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerBoot(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	st, err := Open(ctx, dataDir, Options{})
+	st, err := OpenOwner(ctx, dataDir, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +249,13 @@ func TestFailedMigrationBootDoesNotAdvanceSnapshotSoak(t *testing.T) {
 	statePath := filepath.Join(dataDir, "backups", "pre-migration", migrationSoakStateFile)
 	before, err := os.ReadFile(statePath) //nolint:gosec // G304: statePath is test-local beneath dataDir from t.TempDir.
 	if err != nil {
+		t.Fatal(err)
+	}
+	st, err = Open(ctx, dataDir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
 	db, err := openSQLiteWriter(filepath.Join(dataDir, "db", "catalog.db"))
@@ -261,7 +268,7 @@ func TestFailedMigrationBootDoesNotAdvanceSnapshotSoak(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Open(ctx, dataDir, Options{}); err == nil {
+	if _, err := OpenOwner(ctx, dataDir, Options{}); err == nil {
 		t.Fatal("newer-schema migration boot unexpectedly succeeded")
 	}
 	after, err := os.ReadFile(statePath) //nolint:gosec // G304: statePath is test-local beneath dataDir from t.TempDir.
@@ -269,7 +276,7 @@ func TestFailedMigrationBootDoesNotAdvanceSnapshotSoak(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(after, before) {
-		t.Fatalf("failed boot advanced soak state: before=%s after=%s", before, after)
+		t.Fatalf("ordinary open or failed owner boot advanced soak state: before=%s after=%s", before, after)
 	}
 }
 

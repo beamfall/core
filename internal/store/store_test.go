@@ -12,7 +12,7 @@ import (
 
 func openSeeded(t *testing.T) *Store {
 	t.Helper()
-	st, err := Open(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
+	st, err := OpenOwner(context.Background(), migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatal(err)
 	}

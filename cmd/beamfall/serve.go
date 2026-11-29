@@ -47,9 +47,9 @@ func serve(ctx context.Context, args []string) error {
 	return beamfall.Run(ctx)
 }
 
-// startServer takes the data directory's server lock, which offline commands
-// probe before writing, applies a staged restore under it, and builds the
-// server. The caller runs the server and then calls release.
+// startServer takes the data directory's server lock, applies a staged restore,
+// and builds the server, including startup recovery, under that lock. The
+// caller runs the server and then calls release.
 func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), error) {
 	release, err := lockServeDataDir(cfg.DataDir)
 	if err != nil {

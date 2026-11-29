@@ -22,7 +22,7 @@ import (
 // Open returns a development-seeded store on a fresh temp dir, closed at test end.
 func Open(t testing.TB) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
+	st, err := store.OpenOwner(context.Background(), MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("storetest.Open: %v", err)
 	}
@@ -38,7 +38,7 @@ func Open(t testing.TB) *store.Store {
 // holding it.
 func OpenAt(t testing.TB, dataDir string) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), dataDir, store.Options{SeedDevelopmentData: true})
+	st, err := store.OpenOwner(context.Background(), dataDir, store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("storetest.OpenAt: %v", err)
 	}
@@ -59,7 +59,7 @@ func OpenAt(t testing.TB, dataDir string) *store.Store {
 // separately where the byte-identical HTTP goldens are needed.
 func OpenConformance(t testing.TB) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileConformance})
+	st, err := store.OpenOwner(context.Background(), MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileConformance})
 	if err != nil {
 		t.Fatalf("storetest.OpenConformance: %v", err)
 	}

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/beamfall/core/internal/restorestage"
+	"github.com/beamfall/core/internal/store"
 )
 
 // serverLockName is the file a running `serve` holds an exclusive advisory
@@ -28,15 +30,17 @@ var errServerLockHeld = errors.New("server lock held by another process")
 // rename would guard the rollback copy instead. After locking it checks that
 // the path still names the locked file and tries again when it does not.
 func acquireServerLock(dataDir string) (release func(), err error) {
-	release, _, err = takeServerLock(dataDir)
+	release, _, err = takeServerLock(dataDir, true)
 	return release, err
 }
 
 // takeServerLock is acquireServerLock that also returns current, which
 // reports whether the data directory's lock file is still the one held.
-func takeServerLock(dataDir string) (release func(), current func() bool, err error) {
-	if err := os.MkdirAll(dataDir, 0o700); err != nil { // #nosec G703 -- operator-chosen data directory (flag or env)
-		return nil, nil, err
+func takeServerLock(dataDir string, createDir bool) (release func(), current func() bool, err error) {
+	if createDir {
+		if err := os.MkdirAll(dataDir, 0o700); err != nil { // #nosec G703 -- operator-chosen data directory (flag or env)
+			return nil, nil, err
+		}
 	}
 	path := filepath.Join(dataDir, serverLockName)
 	for attempt := 0; attempt < 3; attempt++ {
@@ -78,14 +82,26 @@ func lockStillAt(f *os.File, path string) bool {
 // directory after the first check moved its lock with it, so only the journal
 // shows it is running).
 func lockServeDataDir(dataDir string) (release func(), err error) {
+	release, err = lockDataDir(dataDir, true)
+	if errors.Is(err, errServerLockHeld) {
+		return nil, fmt.Errorf("another Beamfall server is already running against data directory %s", dataDir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A start that stopped after claiming a staged set but before renaming
+	// the data directory leaves the decrypted set beside it; the data is
+	// intact, so remove the copy.
+	restorestage.RemoveOrphanClaims(dataDir)
+	return release, nil
+}
+
+func lockDataDir(dataDir string, createDir bool) (func(), error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := refuseInterruptedRestore(dataDir); err != nil {
 			return nil, err
 		}
-		release, current, err := takeServerLock(dataDir)
-		if errors.Is(err, errServerLockHeld) {
-			return nil, fmt.Errorf("another Beamfall server is already running against data directory %s", dataDir)
-		}
+		release, current, err := takeServerLock(dataDir, createDir)
 		if err != nil {
 			return nil, err
 		}
@@ -100,13 +116,43 @@ func lockServeDataDir(dataDir string) (release func(), err error) {
 			release()
 			continue
 		}
-		// A start that stopped after claiming a staged set but before renaming
-		// the data directory leaves the decrypted set beside it; the data is
-		// intact, so remove the copy.
-		restorestage.RemoveOrphanClaims(dataDir)
 		return release, nil
 	}
 	return nil, fmt.Errorf("data directory %s kept moving while its server lock was taken", dataDir)
+}
+
+var errOfflineServerRunning = errors.New("server appears to be running; stop the server, then run this command again")
+
+// openOfflineStore holds server.lock from recovery through the requested write.
+func openOfflineStore(ctx context.Context, dataDir string, opts store.Options) (*store.Store, func(), error) {
+	if opts.RequireExisting {
+		// Keep a wrong directory untouched, including when it has no lock
+		// file yet. OpenOwner validates the catalog again under the lock.
+		if err := refuseServerLock(dataDir); err != nil {
+			return nil, nil, err
+		}
+		if err := store.RequireExistingDataDir(ctx, dataDir); err != nil {
+			return nil, nil, err
+		}
+	}
+	release, err := lockDataDir(dataDir, !opts.RequireExisting)
+	switch {
+	case errors.Is(err, errServerLockHeld):
+		return nil, nil, errOfflineServerRunning
+	case opts.RequireExisting && errors.Is(err, os.ErrNotExist):
+		return nil, nil, fmt.Errorf("%w in %s", store.ErrNoDataDir, dataDir)
+	case err != nil:
+		return nil, nil, err
+	}
+	st, err := store.OpenOwner(ctx, dataDir, opts)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return st, func() {
+		_ = st.Close()
+		release()
+	}, nil
 }
 
 // refuseServerLock fails when a running server holds the data directory's
@@ -123,7 +169,7 @@ func refuseServerLock(dataDir string) error {
 	defer f.Close()
 	if err := lockFileExclusive(f); err != nil {
 		if errors.Is(err, errServerLockHeld) {
-			return errors.New("server appears to be running; stop the server, then run this command again")
+			return errOfflineServerRunning
 		}
 		return err
 	}

@@ -352,7 +352,7 @@ func TestBackupIngestDurabilityPrecedesCatalogCommit(t *testing.T) {
 	}
 }
 
-func TestBackupIngestOpenSweepsOrphanedPlainScratch(t *testing.T) {
+func TestBackupIngestOwnerSweepsOrphanedPlainScratch(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	cipher := wrappingEncryptedLibraryDBCipher{}
@@ -402,6 +402,17 @@ func TestBackupIngestOpenSweepsOrphanedPlainScratch(t *testing.T) {
 	reopened, err := Open(ctx, dataDir, Options{EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
+	}
+	if _, err := os.Stat(orphan); err != nil {
+		_ = reopened.Close()
+		t.Fatalf("ordinary open removed scratch: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err = OpenOwner(ctx, dataDir, Options{EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatalf("open as owner: %v", err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
