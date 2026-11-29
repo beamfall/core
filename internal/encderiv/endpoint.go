@@ -53,9 +53,9 @@ type uploadSink interface {
 	// uploadLimit reports whether name is on the closed upload list and the
 	// most bytes its body may carry.
 	uploadLimit(name string) (limit int64, ok bool)
-	// upload consumes body and stores it under name. errUploadExists means the
-	// name is already published and nothing was read.
-	upload(name string, body io.Reader) error
+	// upload consumes body and uses publish for the final rename. errUploadExists
+	// means the name is already published or reserved and nothing was read.
+	upload(name string, body io.Reader, publish func(func() error) error) error
 }
 
 var (
@@ -316,6 +316,20 @@ func (e *endpoint) cutOffLocked() bool {
 func (e *endpoint) live() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.liveLocked()
+}
+
+// publish serializes the final token check and rename with run revocation.
+func (e *endpoint) publish(rename func() error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.liveLocked(); err != nil {
+		return err
+	}
+	return rename()
+}
+
+func (e *endpoint) liveLocked() error {
 	if e.cutOffLocked() {
 		return ErrRevoked
 	}
@@ -433,7 +447,7 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 	rc := http.NewResponseController(w)
 	defer func() { _ = rc.SetReadDeadline(time.Time{}) }()
 	body := &uploadBody{e: e, src: r.Body, rc: rc, remaining: limit}
-	err := e.sink.upload(name, body)
+	err := e.sink.upload(name, body, e.publish)
 	switch {
 	case err == nil && body.err == nil:
 		w.WriteHeader(http.StatusCreated)
@@ -448,6 +462,8 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 		http.Error(w, "exists", http.StatusConflict)
 	case errors.Is(err, errUploadBudget):
 		e.failUpload(w, errUploadBudget)
+	case errors.Is(err, ErrRevoked), errors.Is(err, ErrExpired):
+		e.failUpload(w, err)
 	default:
 		e.failUpload(w, body.err)
 	}
@@ -526,8 +542,8 @@ func (b *uploadBody) Read(p []byte) (int, error) {
 		b.err = err
 		return n, err
 	}
-	// Checked again after the read, which can block, so a body that finishes
-	// after revocation is never published.
+	// The read can block across revocation. Publication checks again under
+	// the endpoint lock.
 	if liveErr := b.e.live(); liveErr != nil {
 		b.err = liveErr
 		return 0, liveErr

@@ -63,8 +63,8 @@ type LiveSession struct {
 	closed bool
 	cutoff atomic.Bool
 
-	// publish serialises the exists check and .part creation, so two uploads
-	// of one name cannot both proceed.
+	// publish serialises upload reservation (the exists check and .part
+	// creation) with the final rename, so two uploads cannot claim one name.
 	publish sync.Mutex
 
 	// uploadMu guards the session and all its runs' uploadedBytes counters.
@@ -228,7 +228,7 @@ func (s *LiveSession) WriteFile(rel string, data []byte) error {
 // put stores one upload at rel: encrypted into rel.part, then renamed into
 // place. A name already published, or one another upload is writing, is
 // refused with errUploadExists before body is read (first writer wins).
-func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64) error {
+func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, publish func(func() error) error) error {
 	if _, err := s.resolve(rel); err != nil {
 		return err
 	}
@@ -259,11 +259,10 @@ func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && s.cutoff.Load() {
-		err = ErrLiveSessionClosed
-	}
 	if err == nil {
-		err = root.Rename(part, path)
+		s.publish.Lock()
+		err = publish(func() error { return root.Rename(part, path) })
+		s.publish.Unlock()
 	}
 	if err == nil {
 		s.notify()
@@ -450,13 +449,13 @@ func (k *liveSink) uploadLimit(name string) (int64, bool) {
 	return 0, false
 }
 
-func (k *liveSink) upload(name string, body io.Reader) error {
+func (k *liveSink) upload(name string, body io.Reader, publish func(func() error) error) error {
 	if name == livePlaylistName {
 		// Core writes the playlists it serves; the muxer's own is discarded.
 		_, err := io.Copy(io.Discard, body)
 		return err
 	}
-	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes)
+	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, publish)
 }
 
 // liveUploadWriter charges ciphertext before it reaches the scratch file.
