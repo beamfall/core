@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DECLARED_LOCALE_TAGS } from "@/l10n/locales";
 import {
   fetchHomeFocus,
   saveHomeFocus,
@@ -11,6 +12,7 @@ import {
 import type { HomeFocusSettings } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { requestManifestRefresh } from "@/lib/manifestRefresh";
+import type { Locale } from "@/strings";
 import { homeFocusStrings } from "@/strings/home-focus";
 import { viewerExperienceStrings } from "@/strings/viewer-experience";
 import { HomeFocusEditor } from "./HomeFocusEditor";
@@ -43,7 +45,7 @@ afterEach(() => {
 });
 
 describe("Home Focus controls", () => {
-  it.each(["en", "fr", "de", "es", "pt"] as const)(
+  it.each(DECLARED_LOCALE_TAGS as readonly Locale[])(
     "localizes a failed media-view write in %s",
     async (locale) => {
       vi.mocked(setHomeMediaView).mockRejectedValue(new Error("offline"));
