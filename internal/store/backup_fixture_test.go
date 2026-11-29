@@ -492,13 +492,27 @@ func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql
 // narrowAdditiveFixtureMigration lets an additive migration pass the drill. A
 // table that gained columns is hashed over the columns it had before, once every
 // added column is shown to hold its declared default; a table the migration
-// created must be empty. Any other schema change still fails the checksum diff.
+// created must be empty or match its declared backfill query. Any other schema
+// change still fails the checksum diff.
 func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) error {
 	for key, got := range actual {
 		if _, existed := before[key]; existed {
 			continue
 		}
-		if got.Rows != 0 {
+		if query, derived := fixtureTableBackfills[key]; derived {
+			dbLabel := key[:strings.LastIndex(key, ".")]
+			rows, err := databases[dbLabel].QueryContext(ctx, query)
+			if err != nil {
+				return fmt.Errorf("%s backfill query: %w", key, err)
+			}
+			want, err := fixtureRowsChecksum(rows)
+			if err != nil {
+				return fmt.Errorf("%s backfill checksum: %w", key, err)
+			}
+			if got != want {
+				return fmt.Errorf("%s backfill mismatch: got %+v, want %+v", key, got, want)
+			}
+		} else if got.Rows != 0 {
 			return fmt.Errorf("%s created by migration holds %d rows", key, got.Rows)
 		}
 		delete(actual, key)
@@ -571,6 +585,18 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 		actual[key] = narrowed
 	}
 	return nil
+}
+
+// Each query runs in the target table's migrated database. Return every column
+// in table order and order the rows as fixtureTableChecksum does.
+var fixtureTableBackfills = map[string]string{
+	// The migration's INSERT OR IGNORE coalesces duplicate Subscription roots.
+	"catalog.library_download_root": `
+		SELECT DISTINCT subscription.library_id, subscription.root
+		FROM subscription JOIN library ON library.id = subscription.library_id
+		WHERE library.encrypted = 0 AND subscription.root <> ''
+		ORDER BY subscription.library_id, subscription.root
+	`, // 0145_library_download_root (CORE-3652)
 }
 
 // fixtureIdentityBackfills names added columns that their migration fills with
@@ -1372,6 +1398,66 @@ func TestNarrowAdditiveFixtureMigrationKeepsChecksumDiff(t *testing.T) {
 			err = narrowAdditiveFixtureMigration(ctx, databases, map[string][]fixtureSelectedColumn{"catalog.item": columns}, after.Tables, unchanged)
 			if err == nil {
 				err = compareFixtureTables(after.Tables, unchanged)
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, backfill, want string
+	}{
+		{name: "matching rows", backfill: "INSERT INTO library_download_root VALUES ('live', '/media/b'), ('live', '/media/a');"},
+		{name: "wrong rows at the same count", backfill: "INSERT INTO library_download_root VALUES ('live', '/media/a'), ('locked', '/private');", want: "catalog.library_download_root backfill mismatch"},
+		{name: "missing rows", want: "catalog.library_download_root backfill mismatch"},
+		{name: "undeclared rows", backfill: "CREATE TABLE activity (id INTEGER PRIMARY KEY); INSERT INTO activity VALUES (1); INSERT INTO library_download_root VALUES ('live', '/media/a'), ('live', '/media/b');", want: "catalog.activity created by migration holds 1 rows"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "catalog.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(ctx, `
+				CREATE TABLE library (id TEXT PRIMARY KEY, encrypted INTEGER NOT NULL);
+				CREATE TABLE subscription (library_id TEXT NOT NULL, root TEXT NOT NULL);
+				INSERT INTO library VALUES ('live', 0), ('locked', 1);
+				INSERT INTO subscription VALUES ('live', '/media/a'), ('live', '/media/a'),
+					('live', '/media/b'), ('live', ''), ('locked', '/private');
+			`); err != nil {
+				t.Fatal(err)
+			}
+			databases := map[string]*sql.DB{"catalog": db}
+			before, err := collectFixtureDatabaseExpectations(ctx, databases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string][]fixtureSelectedColumn{}
+			for _, table := range []string{"library", "subscription"} {
+				names, err := fixtureSelectedColumns(ctx, db, table)
+				if err != nil {
+					t.Fatal(err)
+				}
+				columns["catalog."+table] = names
+			}
+			if _, err := db.ExecContext(ctx, `
+				CREATE TABLE library_download_root (
+					library_id TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY (library_id, root)
+				) WITHOUT ROWID;
+			`+tc.backfill); err != nil {
+				t.Fatal(err)
+			}
+			after, err := collectFixtureDatabaseExpectations(ctx, databases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = narrowAdditiveFixtureMigration(ctx, databases, columns, after.Tables, before.Tables)
+			if err == nil {
+				err = compareFixtureTables(after.Tables, before.Tables)
 			}
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want %q", err, tc.want)

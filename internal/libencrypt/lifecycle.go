@@ -334,10 +334,28 @@ func (m *Manager) DecryptFile(libraryID, ciphertextPath, plaintextPath string, o
 // returned reader. Concurrent readers of the same library therefore never wait
 // on each other, and neither do status queries; an exclusive operation (seal,
 // unseal, rewrap) still cannot invalidate the key generation underneath an open
-// stream, because it waits for the shared side to drain.
+// stream, because it waits for the shared side to drain. Closing the returned
+// reader also closes the ciphertext file.
 func (m *Manager) OpenDecryptReader(libraryID, ciphertextPath string, obj ObjectContext) (io.ReadSeekCloser, error) {
+	return m.openDecryptReader(libraryID, obj, func() (*os.File, io.Closer, error) {
+		src, err := os.Open(ciphertextPath) //nolint:gosec // path selected by the internal caller
+		return src, src, err
+	})
+}
+
+// OpenDecryptFile streams plaintext from a caller-verified ciphertext file
+// without resolving its name. Close the reader to release the same shared
+// ownership lease as OpenDecryptReader. The caller owns the ciphertext file
+// and must keep it open until the reader is closed.
+func (m *Manager) OpenDecryptFile(libraryID string, ciphertext *os.File, obj ObjectContext) (io.ReadSeekCloser, error) {
+	return m.openDecryptReader(libraryID, obj, func() (*os.File, io.Closer, error) {
+		return ciphertext, nil, nil
+	})
+}
+
+func (m *Manager) openDecryptReader(libraryID string, obj ObjectContext, open func() (*os.File, io.Closer, error)) (io.ReadSeekCloser, error) {
 	release := m.acquireLibraryShared(libraryID)
-	reader, err := m.openDecryptReaderLocked(libraryID, ciphertextPath, obj)
+	reader, err := m.openDecryptReaderLocked(libraryID, obj, open)
 	if err != nil {
 		release()
 		return nil, err

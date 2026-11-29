@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,14 +29,19 @@ import (
 // faked, so a regression in the adapter's interface set is visible here as a
 // wrong HTTP status rather than as a silently skipped probe.
 type encryptedDirectPlayFixture struct {
-	handler   *mediahttp.Handler
-	token     string
-	plaintext []byte
+	handler     *mediahttp.Handler
+	token       string
+	plaintext   []byte
+	adapter     appLibEncryptDBCipher
+	mediaPath   string
+	fingerprint string
 }
 
-func newEncryptedDirectPlayFixture(t *testing.T) encryptedDirectPlayFixture {
+const encryptedDirectPlayLibraryID = store.LibraryID("library-local")
+
+func newEncryptedDirectPlayFixture(t *testing.T, legacy bool) encryptedDirectPlayFixture {
 	t.Helper()
-	const libraryID = store.LibraryID("library-local")
+	const libraryID = encryptedDirectPlayLibraryID
 	const mediaID = store.MediaID("media-alpha")
 	const sessionID = store.SessionID("session-default")
 	ctx := context.Background()
@@ -45,9 +53,13 @@ func newEncryptedDirectPlayFixture(t *testing.T) encryptedDirectPlayFixture {
 		t.Fatalf("SetLibraryBacking: %v", err)
 	}
 
-	manager := libencrypt.NewManagerWithParams(memSecretStore{}, libencrypt.TestArgon2Params)
+	secrets := memSecretStore{}
+	manager := libencrypt.NewManagerWithParams(secrets, libencrypt.TestArgon2Params)
 	if _, err := manager.Provision(string(libraryID), libencrypt.UnsealModeAuto, ""); err != nil {
 		t.Fatalf("Provision: %v", err)
+	}
+	if legacy {
+		useLegacyDirectPlayKeyBundle(t, secrets)
 	}
 	adapter := appLibEncryptDBCipher{manager: manager}
 
@@ -55,7 +67,11 @@ func newEncryptedDirectPlayFixture(t *testing.T) encryptedDirectPlayFixture {
 	// the persisted content fingerprint is the PLAINTEXT identity — and the
 	// object is then encrypted in place under that identity as its AAD.
 	plaintext := []byte("0123456789")
-	mediaPath := filepath.Join(t.TempDir(), "media.bin")
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, libraryID, []string{root}); err != nil {
+		t.Fatalf("SetLibraryRoots: %v", err)
+	}
+	mediaPath := filepath.Join(root, "media.bin")
 	if err := os.WriteFile(mediaPath, plaintext, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -98,9 +114,12 @@ func newEncryptedDirectPlayFixture(t *testing.T) encryptedDirectPlayFixture {
 	handler.SetSealed(func(id store.LibraryID) bool {
 		return manager.Provisioned(string(id)) && manager.Sealed(string(id))
 	})
-	handler.SetEncryptedBytes(appLibEncryptDBCipher{manager: manager})
+	handler.SetEncryptedBytes(adapter)
 
-	return encryptedDirectPlayFixture{handler: handler, token: token, plaintext: plaintext}
+	return encryptedDirectPlayFixture{
+		handler: handler, token: token, plaintext: plaintext,
+		adapter: adapter, mediaPath: mediaPath, fingerprint: fingerprint,
+	}
 }
 
 // TestEncryptedLibraryDirectPlayServesRangeThroughProductionAdapter is the
@@ -111,8 +130,11 @@ func newEncryptedDirectPlayFixture(t *testing.T) encryptedDirectPlayFixture {
 // could seek. A 206 with the exact requested plaintext slice can only be
 // produced through the streaming branch.
 func TestEncryptedLibraryDirectPlayServesRangeThroughProductionAdapter(t *testing.T) {
-	fixture := newEncryptedDirectPlayFixture(t)
+	checkEncryptedDirectPlayRange(t, newEncryptedDirectPlayFixture(t, false))
+}
 
+func checkEncryptedDirectPlayRange(t *testing.T, fixture encryptedDirectPlayFixture) {
+	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/media/direct/"+fixture.token, nil)
 	req.Header.Set("Range", "bytes=2-5")
 	rec := httptest.NewRecorder()
@@ -130,12 +152,102 @@ func TestEncryptedLibraryDirectPlayServesRangeThroughProductionAdapter(t *testin
 	}
 }
 
+func TestEncryptedLibraryDirectPlayKeepsOpenedCiphertextAfterPathReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy bool
+		magic  string
+	}{
+		{name: "v1", legacy: true, magic: "BFE1"},
+		{name: "v2", magic: "BFE2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newEncryptedDirectPlayFixture(t, tc.legacy)
+			checkEncryptedDirectPlayRange(t, fixture)
+
+			// A reopen should succeed under the same identity but return different bytes.
+			replacement := filepath.Join(filepath.Dir(fixture.mediaPath), "replacement.enc")
+			if err := fixture.adapter.EncryptObject(encryptedDirectPlayLibraryID, strings.NewReader("abcdefghij"), replacement,
+				string(libencrypt.ObjectClassMediaBytes), fixture.fingerprint); err != nil {
+				t.Fatalf("encrypt replacement: %v", err)
+			}
+
+			swapped := false
+			fixture.handler.SetEncryptedBytes(swapDirectPlayCiphertext{
+				appLibEncryptDBCipher: fixture.adapter,
+				beforeDecrypt: func(ciphertext *os.File) {
+					var magic [4]byte
+					if _, err := ciphertext.ReadAt(magic[:], 0); err != nil || string(magic[:]) != tc.magic {
+						t.Fatalf("opened ciphertext magic = %q, err = %v, want %q", magic, err, tc.magic)
+					}
+					if err := os.Rename(replacement, fixture.mediaPath); err != nil {
+						t.Fatalf("replace ciphertext after root-open: %v", err)
+					}
+					swapped = true
+				},
+			})
+			checkEncryptedDirectPlayRange(t, fixture)
+			if !swapped {
+				t.Fatal("direct play never handed the root-opened ciphertext to the adapter")
+			}
+		})
+	}
+}
+
+type swapDirectPlayCiphertext struct {
+	appLibEncryptDBCipher
+	beforeDecrypt func(*os.File)
+}
+
+func (c swapDirectPlayCiphertext) OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	c.beforeDecrypt(ciphertext)
+	return c.appLibEncryptDBCipher.OpenDecryptFile(libraryID, ciphertext, objectClass, immutableObjectID)
+}
+
+// A bundle without an atRestFormat field represents a legacy v1 generation.
+func useLegacyDirectPlayKeyBundle(t *testing.T, secrets memSecretStore) {
+	t.Helper()
+	for ref, raw := range secrets {
+		if !strings.HasSuffix(ref, "-bundle") {
+			continue
+		}
+		var envelope map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+			t.Fatalf("decode key bundle envelope: %v", err)
+		}
+		var payload string
+		if err := json.Unmarshal(envelope["payload"], &payload); err != nil {
+			t.Fatalf("decode key bundle payload: %v", err)
+		}
+		var bundle map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(payload), &bundle); err != nil {
+			t.Fatalf("decode key bundle: %v", err)
+		}
+		delete(bundle, "atRestFormat")
+		legacy, err := json.Marshal(bundle)
+		if err != nil {
+			t.Fatalf("encode legacy key bundle: %v", err)
+		}
+		envelope["payload"], err = json.Marshal(string(legacy))
+		if err != nil {
+			t.Fatalf("encode legacy key bundle payload: %v", err)
+		}
+		encoded, err := json.Marshal(envelope)
+		if err != nil {
+			t.Fatalf("encode legacy key bundle envelope: %v", err)
+		}
+		secrets[ref] = string(encoded)
+		return
+	}
+	t.Fatal("provisioning did not write a key bundle")
+}
+
 // TestEncryptedLibraryDirectPlayServesWholeObjectThroughProductionAdapter
 // pins the no-Range arm of the same wiring: it is served by the streaming
 // reader too, so the whole-object buffering fallback is unreachable from the
 // direct-play path for media bytes.
 func TestEncryptedLibraryDirectPlayServesWholeObjectThroughProductionAdapter(t *testing.T) {
-	fixture := newEncryptedDirectPlayFixture(t)
+	fixture := newEncryptedDirectPlayFixture(t, false)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/media/direct/"+fixture.token, nil)
 	rec := httptest.NewRecorder()

@@ -990,6 +990,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, err
 	}
 	proxyTeeOwned := true
+	mediaHTTP.SetProxyArchiveRoot(proxyTee.ArchiveDir())
 	defer func() {
 		if proxyTeeOwned {
 			_ = proxyTee.Close()
@@ -4462,20 +4463,19 @@ type appLibEncryptDBCipher struct {
 		EncryptFile(libraryID, plaintextPath, ciphertextPath string, obj libencrypt.ObjectContext) error
 		EncryptObjectFrom(libraryID string, src io.Reader, ciphertextPath string, obj libencrypt.ObjectContext) error
 		OpenDecryptReader(libraryID, ciphertextPath string, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
+		OpenDecryptFile(libraryID string, ciphertext *os.File, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
 		UnsealDBFile(libraryID, ciphertextPath, workingPath string, obj libencrypt.ObjectContext) error
 		SealDBFile(libraryID, workingPath, ciphertextPath string, obj libencrypt.ObjectContext) error
 	}
 }
 
-// The encrypted-byte adapter wired into mediahttp must satisfy BOTH the base
-// decryptor and the streaming extension the direct-play route probes for at
-// run time. A probe that misses is silent: the route falls back to whole-object
-// buffering and answers 416 to every Range request, so the compile-time
-// assertion is the only thing that keeps encrypted-library direct play working
-// in production.
+// Keep the production adapter wired for both live encoding and descriptor-based
+// direct play. Direct ranges require the streaming extension.
 var (
 	_ mediahttp.EncryptedByteDecryptor  = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedByteReadSeeker = appLibEncryptDBCipher{}
+	_ mediahttp.EncryptedFileDecryptor  = appLibEncryptDBCipher{}
+	_ mediahttp.EncryptedFileReadSeeker = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedObjectWriter   = appLibEncryptDBCipher{}
 )
 
@@ -4498,13 +4498,8 @@ func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.Libr
 	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
-// OpenDecryptReader adapts the byte routes' plain-string object identity onto
-// libencrypt's ObjectContext and hands back the seekable decrypting reader
-// direct play needs, so a Range request decrypts only the chunks it asked for
-// instead of buffering the whole object. An unknown class or empty id fails
-// closed inside libencrypt's context validation before any plaintext is
-// produced. libencrypt holds the shared ownership lease for the life of the
-// reader; mediahttp owns closing it.
+// OpenDecryptReader adapts internal path-based reads to libencrypt's
+// context-bound, seekable reader.
 func (c appLibEncryptDBCipher) OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
 	return c.manager.OpenDecryptReader(string(libraryID), ciphertextPath, libencrypt.ObjectContext{
 		LibraryID:         string(libraryID),
@@ -4513,11 +4508,28 @@ func (c appLibEncryptDBCipher) OpenDecryptReader(libraryID store.LibraryID, ciph
 	})
 }
 
+// OpenDecryptFile streams from the ciphertext descriptor verified by the byte
+// route. The plaintext reader holds the Library lease and decrypts on demand.
+func (c appLibEncryptDBCipher) OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return c.manager.OpenDecryptFile(string(libraryID), ciphertext, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+func (c appLibEncryptDBCipher) DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error) {
+	return readDecryptedBytes(c.OpenDecryptFile(libraryID, ciphertext, objectClass, immutableObjectID))
+}
+
 // DecryptBytes is the whole-object form used by the small server-derived
 // members (artwork, generated assets). It carries the same fail-closed object
 // identity as OpenDecryptReader because it is built on it.
 func (c appLibEncryptDBCipher) DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error) {
-	reader, err := c.OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID)
+	return readDecryptedBytes(c.OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID))
+}
+
+func readDecryptedBytes(reader io.ReadSeekCloser, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}

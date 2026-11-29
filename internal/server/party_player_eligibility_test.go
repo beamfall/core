@@ -189,7 +189,11 @@ func TestPlayerDisplayWalkUpOffPlaysPartyCurrentAndGuestsBlocked(t *testing.T) {
 	screen := join()
 
 	// The joined display must get a usable stream for the current party item.
-	mediaPath := filepath.Join(t.TempDir(), "alpha.mp4")
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	mediaPath := filepath.Join(root, "alpha.mp4")
 	if err := os.WriteFile(mediaPath, []byte("beamfall-media-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}

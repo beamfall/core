@@ -1620,11 +1620,20 @@ func newTestServer(t *testing.T) *Server {
 func newTestServerWithMediaFile(t *testing.T, mediaID store.MediaID, body []byte) *Server {
 	t.Helper()
 	st := storetest.Open(t)
-	path := filepath.Join(t.TempDir(), "media.bin")
+	ctx := context.Background()
+	libraryID, err := st.MediaLibrary(ctx, mediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, libraryID, []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "media.bin")
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetPrimaryMediaFile(context.Background(), mediaID, path); err != nil {
+	if err := st.SetPrimaryMediaFile(ctx, mediaID, path); err != nil {
 		t.Fatal(err)
 	}
 	authService := auth.NewServiceWithClock(st, func() time.Time { return time.Unix(0, 0).UTC() })

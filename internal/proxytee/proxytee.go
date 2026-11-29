@@ -181,6 +181,10 @@ func (s *Service) checkArchiveRoot() error {
 	return nil
 }
 
+// ArchiveDir is the absolute archive root that promoted copies live under.
+// The direct byte route opens them rooted on it (CORE-3652).
+func (s *Service) ArchiveDir() string { return s.archiveDir }
+
 // Close releases the archive root descriptor. It is safe to call repeatedly.
 func (s *Service) Close() error {
 	s.closeOnce.Do(func() { s.closeErr = s.archiveRoot.Close() })

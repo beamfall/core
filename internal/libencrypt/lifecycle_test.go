@@ -27,7 +27,12 @@ func TestSealWaitsForOpenDecryptReaderClose(t *testing.T) {
 	if err := m.EncryptFile(testLib, plain, ciphertext, testObj); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := m.OpenDecryptReader(testLib, ciphertext, testObj)
+	file, err := os.Open(ciphertext) //nolint:gosec // test-owned temp path
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	reader, err := m.OpenDecryptFile(testLib, file, testObj)
 	if err != nil {
 		t.Fatal(err)
 	}

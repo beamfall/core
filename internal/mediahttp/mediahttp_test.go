@@ -802,7 +802,34 @@ func newTestHandlerWithBytes(t *testing.T, sessionID store.SessionID, mediaID st
 	if err := handler.store.SetPrimaryMediaFile(context.Background(), mediaID, path); err != nil {
 		t.Fatal(err)
 	}
+	addMediaLibraryRoot(t, handler.store, mediaID, filepath.Dir(path))
 	return handler, token
+}
+
+// addMediaLibraryRoot makes dir a root of mediaID's Library, as a scan of that
+// folder would have it, so the direct route can open the Media's files rooted
+// on it (CORE-3652).
+func addMediaLibraryRoot(t *testing.T, st *store.Store, mediaID store.MediaID, dir string) {
+	t.Helper()
+	ctx := context.Background()
+	media, err := st.Media(ctx, mediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addLibraryRoot(t, st, media.LibraryID, dir)
+}
+
+// addLibraryRoot appends dir to libraryID's persisted roots.
+func addLibraryRoot(t *testing.T, st *store.Store, libraryID store.LibraryID, dir string) {
+	t.Helper()
+	ctx := context.Background()
+	roots, err := st.LibraryRoots(ctx, libraryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, libraryID, append(roots, dir)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type fakeEncryptedByteDecryptor struct {
@@ -819,6 +846,10 @@ type fakeEncryptedStreamingDecryptor struct {
 	openCalls int
 }
 
+func (f *fakeEncryptedStreamingDecryptor) OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return f.OpenDecryptReader(libraryID, ciphertext.Name(), objectClass, immutableObjectID)
+}
+
 func (f *fakeEncryptedStreamingDecryptor) OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
 	f.openCalls++
 	f.libraryID = libraryID
@@ -833,6 +864,10 @@ type testReadSeekCloser struct {
 }
 
 func (*testReadSeekCloser) Close() error { return nil }
+
+func (f *fakeEncryptedByteDecryptor) DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error) {
+	return f.DecryptBytes(libraryID, ciphertext.Name(), objectClass, immutableObjectID)
+}
 
 func (f *fakeEncryptedByteDecryptor) DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error) {
 	f.calls++
