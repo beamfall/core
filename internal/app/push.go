@@ -23,6 +23,7 @@ import (
 func configuredPush(secrets secretFiles, logger *slog.Logger) (*push.Dispatcher, *push.ProtectedWebPush, string) {
 	backends := map[push.PushPlatform]push.Backend{}
 	transport := &http.Transport{ForceAttemptHTTP2: true}
+	//io:ignore — handed to the internal/push backends; egress covered by egress-push-apns and egress-push-fcm.
 	client := &http.Client{
 		Transport: transport, Timeout: 30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
