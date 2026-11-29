@@ -122,14 +122,19 @@ func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key, recor
 	if strings.TrimSpace(key) == "" {
 		return false, ValidationError("suppression key is required")
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
 	plane, err := s.unmatchedSuppressionPlaneLocked(ctx, recordID)
 	if err != nil {
 		return false, err
+	}
+	if scope == SuppressionScopeFile && recordID != "" {
+		if err := s.adoptLegacyFileSuppressionsLocked(ctx, key); err != nil {
+			return false, err
+		}
 	}
 	result, err := plane.writer.ExecContext(ctx,
 		"DELETE FROM unmatched_suppression WHERE scope = ? AND scope_key = ? AND record_id IS ?", scope, key, nullString(recordID))
@@ -166,12 +171,14 @@ func (s *Store) UnmatchedSuppressed(ctx context.Context, scope, key string) (boo
 }
 
 // UnmatchedSuppressions lists visible active suppressions, newest first.
-// A recordID narrows the list to that record, including after resolution. A
-// suppression with no Library is visible only to an all-Libraries scope.
+// A recordID narrows the list to that record, including after resolution.
 func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string, filter LibraryFilter) ([]UnmatchedSuppression, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	if err := s.adoptLegacyFileSuppressionsLocked(ctx, ""); err != nil {
 		return nil, err
 	}
 	libraries, err := loadLibraries(ctx, s.catalogR)
@@ -206,16 +213,14 @@ func (s *Store) UnmatchedSuppressions(ctx context.Context, recordID string, filt
 }
 
 func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordID string, visible map[LibraryID]bool, allLibraries bool) ([]UnmatchedSuppression, error) {
-	// Join on the same plane. A dangling reference, including a legacy record
-	// on the shared plane for an Encrypted Library, is not a global suppression.
+	// Require an owning record on the same visible plane. A legacy recordless
+	// row still participates in matching through UnmatchedSuppressed.
 	// #nosec G202 -- unmatchedPlaneFilterSQL returns one of two closed literals.
 	query := `
 		SELECT s.scope, s.scope_key, s.record_id, s.source_handle, s.actor_profile_id, s.created_at_ms, r.library_id
 		FROM unmatched_suppression AS s
-		LEFT JOIN (SELECT id, library_id FROM unmatched_record WHERE ` + unmatchedPlaneFilterSQL(plane) + `) AS r
-		ON r.id = s.record_id
-		WHERE (s.record_id IS NULL OR r.id IS NOT NULL)
-	`
+		JOIN unmatched_record AS r ON r.id = s.record_id
+		WHERE ` + unmatchedPlaneFilterSQL(plane)
 	args := []any{}
 	if recordID != "" {
 		query += " AND s.record_id = ?"
@@ -231,12 +236,11 @@ func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordI
 	for rows.Next() {
 		var (
 			suppression UnmatchedSuppression
-			record      sql.NullString
 			actor       sql.NullString
 			createdMS   int64
 			libraryID   sql.NullString
 		)
-		if err := rows.Scan(&suppression.Scope, &suppression.Key, &record,
+		if err := rows.Scan(&suppression.Scope, &suppression.Key, &suppression.RecordID,
 			&suppression.SourceHandle, &actor, &createdMS, &libraryID); err != nil {
 			return nil, err
 		}
@@ -247,7 +251,6 @@ func planeUnmatchedSuppressions(ctx context.Context, plane catalogPlane, recordI
 		} else if !allLibraries {
 			continue
 		}
-		suppression.RecordID = record.String
 		suppression.ActorProfileID = ProfileID(actor.String)
 		suppression.CreatedAt = millisToTime(createdMS)
 		out = append(out, suppression)

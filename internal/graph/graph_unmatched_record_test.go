@@ -281,6 +281,29 @@ func TestEncryptedFileSuppressionOverGraphQL(t *testing.T) {
 		t.Fatal("file suppression was not reset")
 	}
 	assertList(recordID, false)
+
+	// A pre-upgrade suppression can still carry this record's provenance in
+	// the catalog while the record itself is sealed.
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SuppressUnmatched(ctx, store.UnmatchedSuppression{
+		Scope: store.SuppressionScopeFile, Key: fingerprint, SourceHandle: handle, ActorProfileID: "profile-default",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all := auth.Scope{AllLibraries: true, Revealed: true}
+	if listed, err := handler.unmatchedSuppressions(ctx, all, request{}); err != nil || len(listed) != 0 {
+		t.Fatalf("all-Libraries sealed suppressions = %#v, %v; want zero", listed, err)
+	}
+	assertList("", false)
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	grant("library-local")
+	assertList("", false)
+	grant(libraryID)
+	assertList("", true)
 }
 
 func TestUnmatchedSuppressionVisibilityOverGraphQL(t *testing.T) {
