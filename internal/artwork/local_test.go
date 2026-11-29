@@ -161,6 +161,29 @@ func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
 	}
 }
 
+func TestReleaseRemovedPosterInsideMediaArtworkMutation(t *testing.T) {
+	ctx := t.Context()
+	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+	const id = store.MediaID("media-alpha")
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+		t.Fatalf("import sidecar = %v, %v", changed, err)
+	}
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := svc.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		return svc.ReleaseLocalArtwork(ctx, id, SlotPoster, time.Now().Add(time.Second))
+	}); err != nil {
+		t.Fatalf("release removed sidecar under directory lock: %v", err)
+	}
+	if svc.IsArtworkLocked(id, SlotPoster) || readSlot(t, svc.PosterPath(id)) != string(testJPEG) {
+		t.Fatal("release should remove the lock and leave the poster")
+	}
+}
+
 func TestImportLocalArtworkRejectsUnsafeSidecars(t *testing.T) {
 	ctx := context.Background()
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())

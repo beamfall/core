@@ -1271,18 +1271,26 @@ func SweepHandler(service *Service) jobs.Handler {
 			if ctx.Err() != nil {
 				break
 			}
-			generated := false
+			hadPoster := service.HasPoster(id)
 			failed := false
-			if !service.HasPoster(id) {
-				if err := service.GeneratePoster(ctx, id); err != nil {
-					failed = true
-				} else if service.HasPoster(id) {
-					generated = true
+			// Settle the selected poster before accepting any existing
+			// file for derivatives or Entity inheritance.
+			err := service.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+				if !service.HasPoster(id) {
+					failed = service.GeneratePoster(ctx, id) != nil
 				}
+				return nil
+			})
+			if ctx.Err() != nil {
+				break
+			}
+			if err != nil && !deferArtworkRecovery(err) {
+				return jobs.Result{}, err
 			}
 			// Steady state matches ADR-0014: the sweep owns derivative
 			// generation; cache hits make this a stat on later passes.
-			if service.HasPoster(id) {
+			hasPoster := err == nil && service.HasPoster(id)
+			if hasPoster {
 				if service.IsEmbeddedArtwork(id, SlotPoster) || service.IsArtworkLocked(id, SlotPoster) {
 					service.ClearImportedAudioThumb(ctx, id)
 				}
@@ -1296,7 +1304,7 @@ func SweepHandler(service *Service) jobs.Handler {
 			}
 			if failed {
 				checkpoint.Failed++
-			} else if generated {
+			} else if !hadPoster && hasPoster {
 				checkpoint.Generated++
 			}
 			checkpoint.LastID = string(id)

@@ -2,7 +2,9 @@ package artwork
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -299,6 +301,112 @@ func TestArtworkSweepRestoresManualSelectionAfterEviction(t *testing.T) {
 	st = storetest.OpenAt(t, dataDir)
 	grabber := &fakeGrabber{}
 	svc = NewService(st, grabber, dataDir)
+	// A fallback left by an earlier sweep must not make the next sweep
+	// skip recovery of the selected poster.
+	if err := writeAtomicFile(svc.PosterPath(id), []byte("fallback")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicFile(generatedMarkerPath(svc.PosterPath(id)), nil); err != nil {
+		t.Fatal(err)
+	}
+	runSelectedArtworkSweep(t, st, svc, id)
+	if svc.IsGeneratedArtwork(id, SlotPoster) || len(grabber.calls) != 0 {
+		t.Fatal("sweep generated a fallback for the selected candidate")
+	}
+	assertSelectedPoster(t, svc, id, owner, "pinned")
+}
+
+func TestArtworkSweepRestoresLegacyUploadedPoster(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	original := []byte("original upload")
+	const normalized = "scaled jpeg"
+	svc := NewService(st, &fakeScaler{}, dataDir)
+	if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	// Use the catalog and file path from before the publication journal.
+	sourceURL := UploadedSourceURL(original)
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: sourceURL,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		ApplyArtwork: func() (func() error, error) {
+			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, SlotPoster, sourceURL), store.LibraryFilter{AllLibraries: true})
+	if err != nil || !candidate.Applied {
+		t.Fatalf("legacy candidate = %+v, %v", candidate, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(svc.PosterPath(id)), selectionDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy fixture journal stat = %v, want no journal", err)
+	}
+	if got := readSlot(t, svc.PosterPath(id)); got != normalized {
+		t.Fatalf("legacy poster before eviction = %q, want %q", got, normalized)
+	}
+	if err := os.Remove(svc.PosterPath(id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	grabber := &fakeScaler{}
+	svc = NewService(st, grabber, dataDir)
+	runSelectedArtworkSweep(t, st, svc, id)
+	if svc.IsGeneratedArtwork(id, SlotPoster) || len(grabber.calls) != 0 {
+		t.Fatal("sweep generated a fallback for the legacy upload")
+	}
+	assertSelectedPoster(t, svc, id, owner, normalized)
+}
+
+func TestArtworkStartupRepairsStaleSelectedPoster(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/pinned.jpg"
+	svc := NewService(st, nil, dataDir)
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pinned"), true, apply)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath(id)
+	stale := []byte("wrong!")
+	if err := writeAtomicFile(dst, stale); err != nil {
+		t.Fatal(err)
+	}
+	// Even a marker that agrees with the active file and candidate ID
+	// cannot vouch for a digest different from the retained publication.
+	marker := fmt.Sprintf("%s:%x", store.ArtworkCandidateID(id, SlotPoster, source), sha256.Sum256(stale))
+	if err := writeAtomicFile(selectionMarkerPath(dst), []byte(marker)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	svc = NewService(st, nil, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedPoster(t, svc, id, owner, "pinned")
+}
+
+func runSelectedArtworkSweep(t *testing.T, st *store.Store, svc *Service, id store.MediaID) {
+	t.Helper()
+	ctx := t.Context()
 	now := time.Now().UTC()
 	job, err := NewSelectedSweepJob([]store.MediaID{id}, now)
 	if err != nil {
@@ -309,30 +417,30 @@ func TestArtworkSweepRestoresManualSelectionAfterEviction(t *testing.T) {
 	}
 	registry := jobs.NewRegistry(st, "worker")
 	registry.Register(SweepJobKind, SweepHandler(svc))
-	if _, err := registry.RunOne(ctx, nil, now); err != nil {
+	executed, err := registry.RunOne(ctx, nil, now)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !svc.HasPoster(id) || svc.IsGeneratedArtwork(id, SlotPoster) || len(grabber.calls) != 0 {
-		t.Fatal("sweep did not restore the selected poster without generating a frame")
+	finished, err := st.Job(ctx, executed.ID)
+	if err != nil || finished.Status != store.JobStatusCompleted {
+		t.Fatalf("sweep status = %+v, %v", finished, err)
 	}
-	if err := svc.WithArtworkDerivative(ctx, id, id, owner, false, SlotPoster, BucketOriginal, func(_ string, path string) error {
-		if got := readSlot(t, path); got != "pinned" {
-			t.Fatalf("served poster after sweep = %q, want pinned", got)
+}
+
+func assertSelectedPoster(t *testing.T, svc *Service, id store.MediaID, owner store.LibraryID, want string) {
+	t.Helper()
+	// Inheritance reads the active file directly. Check before invoking
+	// the serving path, which also has its own recovery step.
+	if got := readSlot(t, svc.PosterPath(id)); got != want {
+		t.Fatalf("active poster = %q, want %q", got, want)
+	}
+	if err := svc.WithArtworkDerivative(t.Context(), id, id, owner, false, SlotPoster, BucketOriginal, func(_ string, path string) error {
+		if got := readSlot(t, path); got != want {
+			t.Fatalf("served poster = %q, want %q", got, want)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-	// A marker left behind by a different replacement cannot prove what
-	// bytes are active, even when the replacement has no generated marker.
-	if err := writeAtomicFile(svc.PosterPath(id), []byte("wrong!")); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "pinned" {
-		t.Fatalf("poster with stale selection marker = %q, %v", got, err)
 	}
 }
 

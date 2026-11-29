@@ -1153,6 +1153,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
 		return nil, fmt.Errorf("reconciling artwork candidate previews: %w", err)
 	}
+	// Entity inheritance reads poster files directly, so settle committed
+	// replacements before workers can copy an older poster.
 	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {
 		return nil, fmt.Errorf("recovering artwork publications: %w", err)
 	}

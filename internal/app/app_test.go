@@ -3417,7 +3417,7 @@ func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
 	}
 	app, err := New(ctx, cfg, discardLogger(), nil)
 	if app != nil {
-		_ = app.store.Close()
+		_ = app.Close()
 		t.Fatal("startup exposed the application with a failed publication")
 	}
 	var invalidJournal *json.SyntaxError
@@ -3426,6 +3426,17 @@ func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
 	}
 	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "previous" {
 		t.Fatalf("poster after failed startup = %q, %v", got, err)
+	}
+	if err := os.WriteFile(journal, raw, 0o600); err != nil { // #nosec G703 -- journal is inside the test data directory.
+		t.Fatal(err)
+	}
+	app, err = New(ctx, cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatalf("startup with a repaired journal: %v", err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "replacement" {
+		t.Fatalf("poster before workers start = %q, %v", got, err)
 	}
 }
 

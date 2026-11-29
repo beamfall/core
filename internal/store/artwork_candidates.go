@@ -129,19 +129,21 @@ func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner 
 }
 
 // WithArtworkSelection reads the durable slot decision under the owner guard.
-// The applied candidate ID can be empty independently of the manual lock.
-func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID string, manual bool) error) error {
-	var candidateID string
+// The applied candidate can be absent independently of the manual lock.
+func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID, sourceURL string, manual bool) error) error {
+	var candidateID, sourceURL string
 	var manual bool
 	return s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
 			SELECT COALESCE((
 				SELECT id FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
+			), ''), COALESCE((
+				SELECT source_url FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
 			), ''), EXISTS (
 				SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ? AND source = ?
 			)
-		`, id, slot, id, ArtworkLockField(slot), MutationSourceManual).Scan(&candidateID, &manual)
-	}, func() error { return use(candidateID, manual) })
+		`, id, slot, id, slot, id, ArtworkLockField(slot), MutationSourceManual).Scan(&candidateID, &sourceURL, &manual)
+	}, func() error { return use(candidateID, sourceURL, manual) })
 }
 
 // HoldArtworkPublication keeps a journaled mutation ahead of any backing
