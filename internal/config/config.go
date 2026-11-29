@@ -774,22 +774,19 @@ func validate(cfg Config) (Config, error) {
 		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
 			return Config{}, err
 		}
-		// Resolve symlinks before making the path absolute: filepath.Abs is
-		// lexical, so "alias/.." would collapse to the working directory
-		// instead of the validated parent of alias's target, and playback
-		// sweeps session-* entries in this directory at startup.
-		// Absolute paths are kept verbatim for playback's own resolver.
-		scratch := cfg.TranscodeScratchDir
-		if !filepath.IsAbs(scratch) {
-			if resolved, evalErr := filepath.EvalSymlinks(scratch); evalErr == nil {
-				scratch = resolved
+		// Anchor a relative path at the working directory without cleaning it.
+		// filepath.Abs and Clean are lexical: "alias/.." or ".." under a
+		// symlinked directory would collapse to a different directory than the
+		// one ValidateTranscodeScratchDir checked, and playback sweeps
+		// session-* entries here at startup. Absolute paths stay verbatim, and
+		// the OS resolves any ".." physically when the path is used.
+		if !filepath.IsAbs(cfg.TranscodeScratchDir) {
+			wd, err := os.Getwd()
+			if err != nil {
+				return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
 			}
+			cfg.TranscodeScratchDir = wd + string(filepath.Separator) + cfg.TranscodeScratchDir
 		}
-		absScratch, err := filepath.Abs(scratch)
-		if err != nil {
-			return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
-		}
-		cfg.TranscodeScratchDir = absScratch
 	} else {
 		cfg.TranscodeScratchDir = filepath.Join(cfg.DataDir, "transcode")
 	}

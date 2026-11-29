@@ -367,6 +367,13 @@ func sandboxResolvePaths(paths []string) []string {
 		if p == "" {
 			continue
 		}
+		// Resolve the path as given first: Abs cleans ".." lexically, which
+		// differs from the physical path when ".." follows a symlink.
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			if abs, err := filepath.Abs(resolved); err == nil {
+				add(abs)
+			}
+		}
 		if abs, err := filepath.Abs(p); err == nil {
 			p = abs
 		}

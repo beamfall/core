@@ -777,13 +777,13 @@ func TestLoadResolvesRelativeAndDefaultDataDirToAbsolute(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		wantScratch := filepath.Join(wd, "scratch")
-		if !filepath.IsAbs(cfg.TranscodeScratchDir) || cfg.TranscodeScratchDir != wantScratch {
-			t.Fatalf("TranscodeScratchDir = %q, want %q", cfg.TranscodeScratchDir, wantScratch)
+		if !filepath.IsAbs(cfg.TranscodeScratchDir) {
+			t.Fatalf("TranscodeScratchDir = %q, want absolute", cfg.TranscodeScratchDir)
 		}
+		assertSameDir(t, cfg.TranscodeScratchDir, filepath.Join(wd, "scratch"))
 	})
 
-	t.Run("symlinked transcode-tmp parent is not collapsed to cwd", func(t *testing.T) {
+	t.Run("symlinked transcode-tmp parent is not collapsed", func(t *testing.T) {
 		volume := t.TempDir()
 		child := filepath.Join(volume, "child")
 		if err := os.MkdirAll(child, 0o700); err != nil {
@@ -792,16 +792,31 @@ func TestLoadResolvesRelativeAndDefaultDataDirToAbsolute(t *testing.T) {
 		if err := os.Symlink(child, "alias"); err != nil {
 			t.Fatal(err)
 		}
-		cfg, err := Load([]string{"--data-dir", "./data-alias", "--transcode-tmp", "alias/.."}, noEnv)
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		wantScratch, err := filepath.EvalSymlinks(volume)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.TranscodeScratchDir != wantScratch {
-			t.Fatalf("TranscodeScratchDir = %q, want %q (not cwd %q)", cfg.TranscodeScratchDir, wantScratch, wd)
+		for _, spelling := range []string{"alias/..", filepath.Join(wd, "alias") + string(filepath.Separator) + ".."} {
+			cfg, err := Load([]string{"--data-dir", "./data-alias", "--transcode-tmp", spelling}, noEnv)
+			if err != nil {
+				t.Fatalf("Load(%q): %v", spelling, err)
+			}
+			if !filepath.IsAbs(cfg.TranscodeScratchDir) {
+				t.Fatalf("TranscodeScratchDir = %q, want absolute", cfg.TranscodeScratchDir)
+			}
+			assertSameDir(t, cfg.TranscodeScratchDir, volume)
 		}
 	})
+}
+
+// assertSameDir fails unless got and want name the same physical directory.
+func assertSameDir(t *testing.T, got, want string) {
+	t.Helper()
+	gotInfo, err := os.Stat(got)
+	if err != nil {
+		t.Fatalf("stat %q: %v", got, err)
+	}
+	wantInfo, err := os.Stat(want)
+	if err != nil {
+		t.Fatalf("stat %q: %v", want, err)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("directory %q is not %q", got, want)
+	}
 }
