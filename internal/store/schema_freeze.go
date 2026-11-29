@@ -164,7 +164,8 @@ package store
 // reads them on a request path.
 // Encrypted-library 0021 (CORE-3647) stores the precise grouped Media runtime
 // in the owning Library plane.
+// Encrypted-library 0022 (CORE-2794) records the Library of pending artwork actions.
 const (
 	schemaFreezeEventsMigrations           = 34
-	schemaFreezeEncryptedLibraryMigrations = 21
+	schemaFreezeEncryptedLibraryMigrations = 22
 )

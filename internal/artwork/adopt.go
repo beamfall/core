@@ -166,7 +166,7 @@ func (s *Service) copyAdoptedSlot(src, dst, slot string) error {
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst)))
 	}
-	if err := writeAtomicFile(dst, data, nil); err != nil {
+	if err := writeAtomicFile(dst, data); err != nil {
 		return err
 	}
 	s.recordDominantColor(dst, slot)
@@ -185,7 +185,7 @@ func copyAdoptedMark(src, dst string, remove bool) (bool, error) {
 	body, err := os.ReadFile(src)
 	switch {
 	case err == nil:
-		return true, writeAtomicFile(dst, body, nil)
+		return true, writeAtomicFile(dst, body)
 	case !errors.Is(err, os.ErrNotExist):
 		return false, err
 	case remove:

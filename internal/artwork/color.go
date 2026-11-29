@@ -69,7 +69,7 @@ func (s *Service) dominantColor(poster string) (string, bool) {
 		colour = noDominantColor
 	}
 	// A failed write costs only a repeated decode on the next read.
-	_ = writeAtomicFile(dominantColorPath(poster), []byte(version+" "+colour+"\n"), nil)
+	_ = writeAtomicFile(dominantColorPath(poster), []byte(version+" "+colour+"\n"))
 	return colour, ok
 }
 

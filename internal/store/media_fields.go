@@ -327,6 +327,14 @@ func (s *Store) upsertMediaFieldsWithSource(ctx context.Context, id MediaID, fie
 		return err
 	}
 	defer tx.Rollback()
+	if owner := ExpectedArtworkOwner(ctx); owner != "" {
+		if err := checkPlaintextArtworkLibrary(ctx, tx, plane, owner); err != nil {
+			return err
+		}
+		if err := checkArtworkMediaOwner(ctx, tx, id, owner); err != nil {
+			return err
+		}
+	}
 	wrote, err := upsertMediaFieldsTx(ctx, tx, id, fields, source, standaloneTag)
 	if err != nil || !wrote {
 		return err

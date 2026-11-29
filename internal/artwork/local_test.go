@@ -431,14 +431,16 @@ func TestImportLocalPosterClearsProviderImportedThumbForAudioOnly(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetMediaFieldLock(ctx, manualAudio.ID, store.ArtworkLockField(SlotThumb), true, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
-		t.Fatal(err)
-	}
 	cover := writeSidecar(t, libraryDir, "cover.jpg", testJPEG)
 	svc := NewService(st, &fakeGrabber{}, t.TempDir())
 	for _, id := range []store.MediaID{audio.ID, manualAudio.ID, video.ID} {
 		if err := svc.ImportArtwork(ctx, id, SlotThumb, []byte("caa-thumb")); err != nil {
 			t.Fatal(err)
+		}
+		if id == manualAudio.ID {
+			if _, err := st.SetMediaFieldLock(ctx, manualAudio.ID, store.ArtworkLockField(SlotThumb), true, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, libraryDir, cover); err != nil {
 			t.Fatal(err)

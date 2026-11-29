@@ -6,9 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/artwork"
@@ -275,27 +272,7 @@ func (h *Handler) artworkCandidateBytes(ctx context.Context, candidate store.Art
 	return data, err
 }
 
-type uploadedArtworkImporter interface {
-	ArtworkCandidateImporter
-	ArtworkPath(store.MediaID, string) string
-}
-
-func (h *Handler) prepareUploadedArtwork(
-	ctx context.Context,
-	scope auth.Scope,
-	media store.Media,
-	slot string,
-	data []byte,
-	manual bool,
-) (store.ArtworkCandidateApply, error) {
-	importer, ok := h.candidateImport.(uploadedArtworkImporter)
-	if !ok {
-		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
-	}
-	sourceURL := artwork.UploadedSourceURL(data)
-	artworkPath := importer.ArtworkPath(media.ID, slot)
-	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
-	h.keepAppliedUploadedCandidate(ctx, scope.LibraryFilter(), media.ID, slot, sourceURL, data)
+func (h *Handler) artworkCandidateApply(scope auth.Scope, media store.Media, slot, sourceURL string, data []byte, manual bool) store.ArtworkCandidateApply {
 	return store.ArtworkCandidateApply{
 		MediaID:   media.ID,
 		Slot:      slot,
@@ -309,41 +286,42 @@ func (h *Handler) prepareUploadedArtwork(
 			TokenID:    scope.APITokenID,
 			APIKeyID:   scope.APIKeyID,
 		},
-		ApplyArtwork: func() (func() error, error) {
-			encrypted, err := h.store.LibraryEncrypted(ctx, media.LibraryID)
-			if err != nil {
-				return nil, err
-			}
-			if encrypted {
-				return func() error { return nil }, nil
-			}
-			var snapshot uploadedArtworkSnapshot
-			err = h.store.WithPlaintextMediaArtwork(ctx, media.ID, media.LibraryID, func() error {
-				var err error
-				snapshot, err = captureUploadedArtwork(artworkPath)
-				return err
+		WithPublication: func(ctx context.Context, commit func(store.ArtworkFilePublication) error) error {
+			return h.candidateImport.WithArtworkPublication(ctx, media.ID, media.LibraryID, slot, sourceURL, data, manual, func(publication store.ArtworkFilePublication) error {
+				if artwork.IsUploadedSource(sourceURL) {
+					stage := publication.Stage
+					publication.Stage = func() (func() error, error) {
+						abort, err := stage()
+						if err == nil {
+							h.keepUploadedCandidate(store.WithArtworkOwner(ctx, media.LibraryID), media.ID, data)
+						}
+						return abort, err
+					}
+				}
+				return commit(publication)
 			})
-			if err != nil {
-				return nil, err
-			}
-			rollback := func() error {
-				return h.store.WithPlaintextMediaArtwork(context.WithoutCancel(ctx), media.ID, media.LibraryID, snapshot.restore)
-			}
-			if manual {
-				err = importPickedArtwork(ctx, importer, media.ID, slot, data)
-			} else {
-				err = importer.ImportArtwork(ctx, media.ID, slot, data)
-			}
-			if err != nil {
-				return rollback, err
-			}
-			// Kept only once the import succeeded. A candidate write that
-			// rolls back leaves the content-addressed original behind; no
-			// candidate names it, and it goes with the Media's artwork.
-			h.keepUploadedCandidate(ctx, media.ID, data)
-			return rollback, nil
 		},
-	}, nil
+	}
+}
+
+func (h *Handler) prepareUploadedArtwork(
+	ctx context.Context,
+	scope auth.Scope,
+	media store.Media,
+	slot string,
+	data []byte,
+	manual bool,
+) (store.ArtworkCandidateApply, error) {
+	if h.candidateImport == nil {
+		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
+	}
+	if err := h.store.WithPlaintextMediaArtwork(ctx, media.ID, media.LibraryID, nil); err != nil {
+		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
+	}
+	sourceURL := artwork.UploadedSourceURL(data)
+	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
+	h.keepAppliedUploadedCandidate(ctx, scope.LibraryFilter(), media.ID, slot, sourceURL, data)
+	return h.artworkCandidateApply(scope, media, slot, sourceURL, data, manual), nil
 }
 
 // keepAppliedUploadedCandidate keeps the bytes of an upload that matches the
@@ -356,109 +334,6 @@ func (h *Handler) keepAppliedUploadedCandidate(ctx context.Context, filter store
 		return
 	}
 	h.keepUploadedCandidate(ctx, mediaID, data)
-}
-
-type uploadedArtworkSnapshot struct {
-	path  string
-	files []uploadedArtworkFileSnapshot
-}
-
-type uploadedArtworkFileSnapshot struct {
-	path    string
-	data    []byte
-	existed bool
-}
-
-func captureUploadedArtwork(path string) (uploadedArtworkSnapshot, error) {
-	paths := []string{path, path + ".generated", path + ".embedded", path + ".imported", path + ".manual", path + ".color"}
-	derivatives, err := uploadedArtworkDerivativePaths(path)
-	if err != nil {
-		return uploadedArtworkSnapshot{}, err
-	}
-	paths = append(paths, derivatives...)
-	snapshot := uploadedArtworkSnapshot{path: path, files: make([]uploadedArtworkFileSnapshot, 0, len(paths))}
-	for _, filePath := range paths {
-		data, existed, err := readUploadedArtworkFile(filePath)
-		if err != nil {
-			return uploadedArtworkSnapshot{}, err
-		}
-		snapshot.files = append(snapshot.files, uploadedArtworkFileSnapshot{
-			path: filePath, data: data, existed: existed,
-		})
-	}
-	return snapshot, nil
-}
-
-func readUploadedArtworkFile(path string) ([]byte, bool, error) {
-	// path comes from the server-owned ArtworkPath implementation after Media
-	// and slot validation; it is not accepted from the upload request.
-	//nolint:gosec // G304: server-derived artwork path, not a caller-supplied filesystem path.
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	return data, err == nil, err
-}
-
-func (snapshot uploadedArtworkSnapshot) restore() error {
-	prior := make(map[string]struct{}, len(snapshot.files))
-	for _, file := range snapshot.files {
-		if file.existed {
-			prior[file.path] = struct{}{}
-		}
-	}
-	var restoreErrors []error
-	currentDerivatives, err := uploadedArtworkDerivativePaths(snapshot.path)
-	if err != nil {
-		restoreErrors = append(restoreErrors, err)
-	}
-	for _, derivative := range currentDerivatives {
-		if _, existed := prior[derivative]; existed {
-			continue
-		}
-		if err := os.Remove(derivative); err != nil && !errors.Is(err, os.ErrNotExist) {
-			restoreErrors = append(restoreErrors, err)
-		}
-	}
-	for _, file := range snapshot.files {
-		restoreErrors = append(restoreErrors, restoreUploadedArtworkFile(file.path, file.data, file.existed))
-	}
-	return errors.Join(restoreErrors...)
-}
-
-func uploadedArtworkDerivativePaths(path string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Dir(path))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	original := filepath.Base(path)
-	derivatives := make([]string, 0)
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || name == original || !strings.HasPrefix(name, base+".") || !strings.HasSuffix(name, ".jpg") {
-			continue
-		}
-		derivatives = append(derivatives, filepath.Join(filepath.Dir(path), name))
-	}
-	return derivatives, nil
-}
-
-func restoreUploadedArtworkFile(path string, data []byte, existed bool) error {
-	if existed {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		return os.WriteFile(path, data, 0o600)
-	}
-	err := os.Remove(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
 }
 
 // UnmatchedSuppressionInfo is one active scoped suppression on the wire, with

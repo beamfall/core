@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -36,7 +37,7 @@ func buildWebhookManager(cfg config.Config, st *store.Store, art *artwork.Servic
 		Derive: webhook.DeriveOptions{
 			Catalog: st,
 			Sealed:  sealed,
-			Artwork: webhookArtwork{store: st, artwork: art},
+			Artwork: webhookArtwork{artwork: art},
 		},
 		Logger: logger,
 	})
@@ -59,30 +60,25 @@ const webhookArtworkLimit = 8 << 20
 // ciphertext on disk, and a notification leaving the server is no place to
 // decrypt them. The emitter has already refused sealed Libraries.
 type webhookArtwork struct {
-	store   *store.Store
 	artwork *artwork.Service
 }
 
 func (w webhookArtwork) Artwork(ctx context.Context, id store.MediaID) (*webhook.Artwork, error) {
-	media, err := w.store.Media(ctx, id, store.LibraryFilter{AllLibraries: true})
-	if err != nil {
-		return nil, err
-	}
-	encrypted, err := w.store.LibraryEncrypted(ctx, media.LibraryID)
-	if err != nil || encrypted {
-		return nil, err
-	}
-	served, ok := w.artwork.ResolveSlot(id, artwork.SlotPoster)
-	if !ok {
+	owner := store.ExpectedArtworkOwner(ctx)
+	if owner == "" {
 		return nil, nil
-	}
-	path, err := w.artwork.ArtworkDerivative(ctx, id, served, webhookArtworkBucket)
-	if err != nil {
-		return nil, err
 	}
 	// Read through an os.Root so a link swapped into the artwork tree cannot
 	// point the read outside its directory.
-	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	var file *os.File
+	err := w.artwork.WithArtworkDerivative(ctx, id, id, owner, false, artwork.SlotPoster, webhookArtworkBucket, func(_ string, path string) error {
+		var err error
+		file, err = os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+		return err
+	})
+	if errors.Is(err, store.ErrArtworkProtected) || errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

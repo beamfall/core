@@ -817,6 +817,17 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	if strings.TrimSpace(candidateID) == "" {
 		return errors.New("identify: candidate ID is required")
 	}
+	if store.ExpectedArtworkOwner(ctx) == "" {
+		if owners, ok := s.store.(interface {
+			MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
+		}); ok {
+			owner, err := owners.MediaLibrary(ctx, mediaID)
+			if err != nil {
+				return err
+			}
+			ctx = store.WithArtworkOwner(ctx, owner)
+		}
+	}
 	bundle, spec, result, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
 	if err != nil {
 		return err
@@ -1525,12 +1536,18 @@ func artworkActionStillPending(ctx context.Context, actions ArtworkActionStore, 
 		return false, err
 	}
 	return slices.ContainsFunc(current, func(action store.ArtworkAction) bool {
-		return action.Revision == target.Revision && action.Slot == target.Slot
+		return action.Revision == target.Revision && action.Slot == target.Slot && action.LibraryID == target.LibraryID
 	}), nil
 }
 
 func (s *Service) completeArtworkAction(ctx context.Context, actions ArtworkActionStore, action store.ArtworkAction) bool {
-	outcome := s.applyArtworkSlot(ctx, action.MediaID, action.PluginID, action.ScraperID, action.Slot, action.SourceURL)
+	if owner := store.ExpectedArtworkOwner(ctx); owner != "" && owner != action.LibraryID {
+		return false
+	}
+	outcome := "import-failed"
+	if action.LibraryID != "" {
+		outcome = s.applyArtworkSlot(store.WithArtworkOwner(ctx, action.LibraryID), action.MediaID, action.PluginID, action.ScraperID, action.Slot, action.SourceURL)
+	}
 	done, err := actions.CompleteArtworkAction(ctx, action, outcome)
 	if err != nil {
 		slog.Debug("identify: artwork action completion failed", "slot", action.Slot, "error", err.Error())
@@ -1575,7 +1592,7 @@ func (s *Service) applyArtworkSlot(ctx context.Context, mediaID store.MediaID, p
 		MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
 	}); ok {
 		libraryID, err := owners.MediaLibrary(ctx, mediaID)
-		if err != nil {
+		if expected := store.ExpectedArtworkOwner(ctx); err != nil || (expected != "" && libraryID != expected) {
 			return "import-failed"
 		}
 		ctx = store.WithArtworkOwner(ctx, libraryID)

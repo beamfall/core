@@ -97,7 +97,10 @@ type revertRecordingImporter struct {
 	reverted []string
 }
 
-func (r *revertRecordingImporter) RevertManualArtwork(_ context.Context, _ store.MediaID, slot string) error {
+func (r *revertRecordingImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, slot string, clear func(context.Context) error) error {
+	if err := clear(ctx); err != nil {
+		return err
+	}
 	r.reverted = append(r.reverted, slot)
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -440,5 +441,48 @@ func TestUploadArtworkRejectsUnknownSlot(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 for an unknown slot: %s", rec.Code, rec.Body.String())
+	}
+}
+
+type inspectingArtworkUpload struct {
+	ArtworkImporter
+	inspect func()
+}
+
+func (i inspectingArtworkUpload) PrepareUploadedArtwork(ctx context.Context, scope auth.Scope, id store.MediaID, slot string, data []byte) (store.ArtworkCandidateApply, error) {
+	i.inspect()
+	return i.ArtworkImporter.PrepareUploadedArtwork(ctx, scope, id, slot, data)
+}
+
+func TestUploadArtworkRejectsEncryptedLibraryWithoutTempStorage(t *testing.T) {
+	srv, st := newArtworkUploadTestServer(t)
+	id := createArtworkUploadMedia(t, st, "Protected Artwork")
+	if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	inspected := false
+	srv.artworkImport = inspectingArtworkUpload{srv.artworkImport, func() {
+		inspected = true
+		entries, err := os.ReadDir(tmp)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("temporary directory during upload = %v, %v", entries, err)
+		}
+	}}
+	// PNG decoders permit trailing bytes. Multipart still sees the full file,
+	// including the bytes that would cross the old spill threshold.
+	data := append(pngArtwork(t, 32, 24), make([]byte, maxArtworkMultipartMemory+1)...)
+	req := uploadArtworkRequest(t, string(id), artwork.SlotPoster, "poster.png", data, "image/png")
+	authorizeManager(req)
+	req.Header.Set(auth.CSRFHeader, "1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if !inspected || rec.Code != http.StatusBadRequest {
+		t.Fatalf("encrypted upload inspected=%t status=%d body=%s", inspected, rec.Code, rec.Body)
+	}
+	candidates, err := st.ArtworkCandidates(t.Context(), id, artwork.SlotPoster, store.LibraryFilter{AllLibraries: true})
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("encrypted upload candidates = %+v, %v", candidates, err)
 	}
 }

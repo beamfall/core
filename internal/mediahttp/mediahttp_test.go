@@ -2265,15 +2265,19 @@ type fakeArtworkScaler struct {
 	scaleErr error
 }
 
-func (fakeArtworkScaler) FrameGrab(_ context.Context, _ string, _ float64, _ int, _ string) error {
-	return nil
+func (fakeArtworkScaler) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, nil
 }
 
-func (f fakeArtworkScaler) ScaleImage(_ context.Context, _ string, _ int, dst string) error {
-	if f.scaleErr != nil {
-		return f.scaleErr
+func (s fakeArtworkScaler) ScaleArtwork(ctx context.Context, _ string, width int, png bool) ([]byte, error) {
+	return s.NormalizeArtwork(ctx, nil, width, png)
+}
+
+func (s fakeArtworkScaler) NormalizeArtwork(_ context.Context, _ []byte, _ int, _ bool) ([]byte, error) {
+	if s.scaleErr != nil {
+		return nil, s.scaleErr
 	}
-	return os.WriteFile(dst, []byte("scaled jpeg bytes"), 0o600)
+	return []byte("scaled jpeg bytes"), nil
 }
 
 func newArtworkScalerTestHandler(t *testing.T, scaleErr error) (*Handler, *artwork.Service) {

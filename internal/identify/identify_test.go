@@ -1860,12 +1860,12 @@ func TestApplyPosterPrecedenceByMediaClass(t *testing.T) {
 
 type staticAudioGrabber struct{ data []byte }
 
-func (staticAudioGrabber) FrameGrab(context.Context, string, float64, int, string) error {
-	return errors.New("unexpected frame grab on audio")
+func (staticAudioGrabber) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, errors.New("unexpected frame grab on audio")
 }
 
-func (g staticAudioGrabber) ExtractEmbeddedArtwork(_ context.Context, _ string, _ int, dst string) (bool, error) {
-	return true, os.WriteFile(dst, g.data, 0o600)
+func (g staticAudioGrabber) EmbeddedArtwork(context.Context, string, int) ([]byte, error) {
+	return g.data, nil
 }
 
 func TestApplyAudioPosterPrecedenceSkipsProviderThumb(t *testing.T) {

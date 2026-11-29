@@ -86,6 +86,13 @@ func (r *encryptedDerivativeReconciler) ReconcileArtworkCandidatePreviews(plaint
 	return err
 }
 
+func (r *encryptedDerivativeReconciler) DiscardArtworkPublications(ids []store.MediaID) error {
+	if r.artwork == nil {
+		return nil
+	}
+	return r.artwork.DiscardArtworkPublications(ids)
+}
+
 // ReconcileEncryptedTranscodeScratch runs before Store registers the plane.
 func (r *encryptedDerivativeReconciler) ReconcileEncryptedTranscodeScratch(_ context.Context, libraryID store.LibraryID) error {
 	if r.sessions != nil {

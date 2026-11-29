@@ -107,6 +107,8 @@ type Notification struct {
 	DeviceName  string
 	// artwork is the optional image attached by formats that can carry a file.
 	artwork *Artwork
+	// The Library from which the notification was authorized.
+	artworkLibraryID string
 }
 
 // Artwork is one image an endpoint format may attach to a message.

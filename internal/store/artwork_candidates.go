@@ -34,6 +34,36 @@ var ErrArtworkProtected = errors.New("library is protected")
 // catalog writer. The immediate transaction keeps either from changing while
 // use reads or publishes files. use must not call back into the Store.
 func (s *Store) WithPlaintextMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, use func() error) error {
+	return s.WithMediaArtwork(ctx, mediaID, libraryID, false, use)
+}
+
+// WithMediaArtwork keeps the authorized Library and backing fixed until use
+// has finished publishing or acquired the file it needs. use must not call
+// back into the Store or write to the network.
+func (s *Store) WithMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, encrypted bool, use func() error) error {
+	return s.withMediaArtwork(ctx, mediaID, libraryID, encrypted, nil, use)
+}
+
+// WithMediaArtworkSource also checks that the selected source still belongs
+// to the Media. Any live Part of any Version can supply a derivative.
+func (s *Store) WithMediaArtworkSource(ctx context.Context, mediaID MediaID, libraryID LibraryID, path, fingerprint string, use func() error) error {
+	return s.withMediaArtwork(ctx, mediaID, libraryID, false, func(tx *sql.Tx) error {
+		var exists int
+		err := tx.QueryRowContext(ctx, `
+			SELECT 1 FROM media_file
+			WHERE media_id = ? AND path = ? AND content_fingerprint = ? AND missing_at_ms IS NULL
+		`, mediaID, path, fingerprint).Scan(&exists)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errPlaneMediaNotFound
+		}
+		return err
+	}, use)
+}
+
+func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, encrypted bool, check func(*sql.Tx) error, use func() error) error {
+	if owner := ExpectedArtworkOwner(ctx); owner != "" && owner != libraryID {
+		return errPlaneMediaNotFound
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -49,8 +79,37 @@ func (s *Store) WithPlaintextMediaArtwork(ctx context.Context, mediaID MediaID, 
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkPlaintextArtworkOwner(ctx, tx, mediaID, libraryID); err != nil {
+	var protected int
+	err = tx.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&protected)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errPlaneMediaNotFound
+	}
+	if err != nil {
 		return err
+	}
+	if (protected != 0) != encrypted {
+		return ErrArtworkProtected
+	}
+	err = checkArtworkMediaOwner(ctx, tx, mediaID, libraryID)
+	if encrypted && errors.Is(err, errPlaneMediaNotFound) {
+		db := s.encryptedDBs[libraryID]
+		if db == nil || db.state != "unsealed-registered" || db.writer == nil {
+			return err
+		}
+		privateTx, beginErr := db.writer.BeginTx(context.WithoutCancel(ctx), nil)
+		if beginErr != nil {
+			return beginErr
+		}
+		defer privateTx.Rollback()
+		err = checkArtworkMediaRow(ctx, privateTx, mediaID, libraryID)
+	}
+	if err != nil {
+		return err
+	}
+	if check != nil {
+		if err := check(tx); err != nil {
+			return err
+		}
 	}
 	if use != nil {
 		return use()
@@ -58,36 +117,46 @@ func (s *Store) WithPlaintextMediaArtwork(ctx context.Context, mediaID MediaID, 
 	return nil
 }
 
-func checkPlaintextArtworkOwner(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID) error {
-	var encrypted int
-	err := tx.QueryRowContext(ctx, `
-		SELECT l.encrypted
-		FROM media m JOIN library l ON l.id = m.library_id
-		WHERE m.id = ? AND m.library_id = ?
-		  AND m.trashed_at_ms IS NULL AND l.trashed_at_ms IS NULL
-	`, mediaID, libraryID).Scan(&encrypted)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errPlaneMediaNotFound
-	}
-	if err != nil {
+// WithPlaintextArtworkSlot reads the catalog lock and uses the slot under
+// the same owner guard used for publication.
+func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(manual bool) error) error {
+	var manual bool
+	return s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
+		source, err := fieldProvenanceTx(ctx, tx, id, ArtworkLockField(slot))
+		manual = source == MutationSourceManual
 		return err
-	}
-	if encrypted != 0 {
-		return ErrArtworkProtected
-	}
-	return nil
+	}, func() error { return use(manual) })
 }
 
-// WithArtworkCandidatePreview keeps a Library backing change from running
-// while an authorized plaintext preview is read, rendered or served. Remote
-// fetches run outside the lease and the caller re-enters it to publish.
-func (s *Store) WithArtworkCandidatePreview(ctx context.Context, mediaID MediaID, libraryID LibraryID, use func() error) error {
-	s.artworkPreviewMu.RLock()
-	defer s.artworkPreviewMu.RUnlock()
-	if err := s.WithPlaintextMediaArtwork(ctx, mediaID, libraryID, nil); err != nil {
-		return err
-	}
-	return use()
+// WithArtworkSelection checks whether this durable publication won the slot
+// before exposing its bytes. The callback runs under the owner guard.
+func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot, candidateID string, use func(selected bool) error) error {
+	var selected bool
+	return s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM artwork_candidate c
+				JOIN media_field_provenance p ON p.media_id = c.media_id AND p.field = ?
+				WHERE c.id = ? AND c.media_id = ? AND c.slot = ? AND c.applied = 1 AND p.source = ?
+			)
+		`, ArtworkLockField(slot), candidateID, id, slot, MutationSourceManual).Scan(&selected)
+	}, func() error { return use(selected) })
+}
+
+// ArtworkRevertCommitted reports whether the durable catalog decision has
+// cleared both the manual field lock and the applied candidate.
+func (s *Store) ArtworkRevertCommitted(ctx context.Context, id MediaID, owner LibraryID, slot string) (bool, error) {
+	var cleared bool
+	err := s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `
+			SELECT NOT EXISTS (
+				SELECT 1 FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
+			) AND NOT EXISTS (
+				SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ? AND source = ?
+			)
+		`, id, slot, id, ArtworkLockField(slot), MutationSourceManual).Scan(&cleared)
+	}, nil)
+	return cleared, err
 }
 
 // ReconcileArtworkCandidatePreviews clears old plaintext previews, including
@@ -104,6 +173,26 @@ func (s *Store) ReconcileArtworkCandidatePreviews(ctx context.Context) error {
 }
 
 func (s *Store) reconcileArtworkCandidatePreviewsLocked(ctx context.Context) error {
+	if reconciler, ok := s.encDerivativeReconciler.(interface {
+		DiscardArtworkPublications([]MediaID) error
+	}); ok {
+		ids, err := queryIDs[MediaID](ctx, s.catalogR, `
+			SELECT m.id FROM media m JOIN library l ON l.id = m.library_id WHERE l.encrypted != 0
+		`)
+		if err != nil {
+			return err
+		}
+		for _, plane := range s.registeredEncryptedPlanesLocked() {
+			private, err := queryIDs[MediaID](ctx, plane.reader, "SELECT id FROM media")
+			if err != nil {
+				return err
+			}
+			ids = append(ids, private...)
+		}
+		if err := reconciler.DiscardArtworkPublications(ids); err != nil {
+			return err
+		}
+	}
 	reconciler, ok := s.encDerivativeReconciler.(interface {
 		ReconcileArtworkCandidatePreviews([]string) error
 	})
@@ -164,12 +253,17 @@ func (s *Store) UpsertArtworkCandidate(ctx context.Context, mediaID MediaID, slo
 	owner := ExpectedArtworkOwner(ctx)
 	var tx *sql.Tx
 	if owner != "" {
+		release, err := s.holdArtworkLibraryLive(ctx, plane, owner)
+		if err != nil {
+			return err
+		}
+		defer release()
 		tx, err = plane.writer.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if err := checkArtworkMediaOwner(ctx, tx, mediaID, owner); err != nil {
+		if err := checkArtworkOwnerOnPlane(ctx, tx, plane, mediaID, owner); err != nil {
 			return err
 		}
 		exec = tx
@@ -212,13 +306,18 @@ func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID str
 	if err != nil {
 		return err
 	}
+	release, err := s.holdArtworkLibraryLive(ctx, plane, libraryID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if libraryID != "" {
-		if err := checkArtworkMediaOwner(ctx, tx, candidate.MediaID, libraryID); err != nil {
+		if err := checkArtworkOwnerOnPlane(ctx, tx, plane, candidate.MediaID, libraryID); err != nil {
 			return err
 		}
 	}
@@ -236,12 +335,69 @@ func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID str
 func checkArtworkMediaOwner(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID) error {
 	var exists int
 	err := tx.QueryRowContext(ctx, `
+		SELECT 1 FROM media m JOIN library l ON l.id = m.library_id
+		WHERE m.id = ? AND m.library_id = ?
+		  AND m.trashed_at_ms IS NULL AND l.trashed_at_ms IS NULL
+	`, mediaID, libraryID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errPlaneMediaNotFound
+	}
+	return err
+}
+
+func checkArtworkMediaRow(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID) error {
+	var exists int
+	err := tx.QueryRowContext(ctx, `
 		SELECT 1 FROM media WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL
 	`, mediaID, libraryID).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errPlaneMediaNotFound
 	}
 	return err
+}
+
+func checkPlaintextArtworkLibrary(ctx context.Context, tx *sql.Tx, plane catalogPlane, owner LibraryID) error {
+	if plane.encrypted {
+		return ErrArtworkProtected
+	}
+	var encrypted bool
+	if err := tx.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", owner).Scan(&encrypted); err != nil {
+		return err
+	}
+	if encrypted {
+		return ErrArtworkProtected
+	}
+	return nil
+}
+
+// holdArtworkLibraryLive keeps the authoritative shared Library row live
+// throughout a private catalog mutation. Shared catalog writes check it in
+// their own transaction. Call with s.mu held, before opening a private writer.
+func (s *Store) holdArtworkLibraryLive(ctx context.Context, plane catalogPlane, owner LibraryID) (func(), error) {
+	if !plane.encrypted || owner == "" {
+		return func() {}, nil
+	}
+	tx, err := s.catalogW.BeginTx(context.WithoutCancel(ctx), nil)
+	if err != nil {
+		return nil, err
+	}
+	var live int
+	err = tx.QueryRowContext(ctx, "SELECT 1 FROM library WHERE id = ? AND trashed_at_ms IS NULL", owner).Scan(&live)
+	if err != nil {
+		_ = tx.Rollback()
+		if errors.Is(err, sql.ErrNoRows) {
+			err = errPlaneMediaNotFound
+		}
+		return nil, err
+	}
+	return func() { _ = tx.Rollback() }, nil
+}
+
+func checkArtworkOwnerOnPlane(ctx context.Context, tx *sql.Tx, plane catalogPlane, mediaID MediaID, owner LibraryID) error {
+	if plane.encrypted {
+		return checkArtworkMediaRow(ctx, tx, mediaID, owner)
+	}
+	return checkArtworkMediaOwner(ctx, tx, mediaID, owner)
 }
 
 // findArtworkCandidateLocked locates a candidate on whichever readable plane
@@ -266,6 +422,14 @@ func (s *Store) findArtworkCandidateLocked(ctx context.Context, candidateID stri
 	return ArtworkCandidate{}, catalogPlane{}, ValidationError("artwork candidate not found")
 }
 
+// ArtworkFilePublication stages a replacement before the catalog commits and
+// materializes it after the commit. Abort discards only this publication.
+type ArtworkFilePublication struct {
+	Stage      func() (abort func() error, err error)
+	Finish     func() error
+	NeedsWrite bool
+}
+
 // ArtworkCandidateApply carries the prepared file mutation and audit context
 // for one uploaded candidate. The store owns execution so its catalog changes,
 // the file callbacks, and the append-only activity row share one failure
@@ -279,7 +443,10 @@ type ArtworkCandidateApply struct {
 	// serialized mutation boundary, publishes the replacement, and returns a
 	// callback that restores the captured state. The rollback must be usable
 	// even when publication returns an error after changing files.
-	ApplyArtwork func() (rollback func() error, err error)
+	// WithPublication serializes durable file staging, catalog commit, and
+	// final publication with the slot's other writers and readers.
+	WithPublication func(context.Context, func(ArtworkFilePublication) error) error
+	ApplyArtwork    func() (rollback func() error, err error)
 }
 
 // ApplyArtworkCandidate is the failure-atomic boundary for an uploaded image.
@@ -289,6 +456,16 @@ type ArtworkCandidateApply struct {
 // retry after a lost response converge without re-importing; each real
 // applied-state transition receives its own activity operation ID.
 func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply) error {
+	if apply.WithPublication == nil {
+		return s.applyArtworkCandidate(ctx, apply, nil, false)
+	}
+	return apply.WithPublication(ctx, func(publication ArtworkFilePublication) error {
+		apply.ApplyArtwork = publication.Stage
+		return s.applyArtworkCandidate(ctx, apply, publication.Finish, publication.NeedsWrite)
+	})
+}
+
+func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply, finish func() error, repairFile bool) error {
 	mediaID := apply.MediaID
 	if mediaID == "" {
 		return ValidationError("media ID is required")
@@ -323,10 +500,17 @@ func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		return err
 	}
 	activity.LibraryID = owner
+	if applied && finish != nil {
+		manual, err := s.ArtworkSlotManual(ctx, mediaID, slot)
+		if err != nil {
+			return err
+		}
+		applied = manual && !repairFile
+	}
 	if applied {
 		// A retry, or a re-upload after "revert to provider" unlocked the
 		// slot: the upload is still a manual pick, so keep the slot locked.
-		return s.lockArtworkSlot(ctx, mediaID, slot, activity.LibraryID)
+		return s.lockArtworkSlot(ctx, mediaID, slot, activity.LibraryID, finish != nil)
 	}
 	operationID, err := newArtworkCandidateApplyOperationID()
 	if err != nil {
@@ -343,14 +527,17 @@ func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 
 	// File rollback can recheck ownership through the Store. Release the
 	// catalog lease first, including on a failed publish or closed Store.
-	published, err := s.publishArtworkCandidate(ctx, mediaID, slot, sourceURL, candidateID, activity)
+	published, err := s.publishArtworkCandidate(ctx, mediaID, slot, sourceURL, candidateID, activity, finish != nil, repairFile)
 	if !published {
 		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
+	}
+	if err == nil && finish != nil {
+		return finish()
 	}
 	return err
 }
 
-func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID string, activity ActivityEntry) (bool, error) {
+func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID string, activity ActivityEntry, plaintext, repairFile bool) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -365,19 +552,29 @@ func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, sl
 		// Library identifiers; the Media ID stays on the private plane.
 		activity.TargetID = ""
 	}
+	release, err := s.holdArtworkLibraryLive(ctx, plane, activity.LibraryID)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	if err := checkArtworkMediaOwner(ctx, tx, mediaID, activity.LibraryID); err != nil {
+	if plaintext {
+		if err := checkPlaintextArtworkLibrary(ctx, tx, plane, activity.LibraryID); err != nil {
+			return false, err
+		}
+	}
+	if err := checkArtworkOwnerOnPlane(ctx, tx, plane, mediaID, activity.LibraryID); err != nil {
 		return false, err
 	}
 	prior, err := loadArtworkCandidateApplyState(ctx, tx, mediaID, slot, candidateID)
 	if err != nil {
 		return false, err
 	}
-	if prior.candidateApplied {
+	if prior.candidateApplied && (!plaintext || (prior.lockSource == string(MutationSourceManual) && !repairFile)) {
 		return false, nil
 	}
 	// An upload is a manual pick: lock the slot in the same transaction so an
@@ -397,13 +594,13 @@ func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, sl
 	if err := tx.Commit(); err != nil {
 		rollbackErr := rollbackArtworkCandidateTransaction(tx)
 		restoreErr := restoreArtworkCandidateApplyState(
-			context.WithoutCancel(ctx), plane.writer, mediaID, activity.LibraryID, slot, candidateID, prior,
+			context.WithoutCancel(ctx), plane, mediaID, activity.LibraryID, slot, candidateID, prior,
 		)
 		return false, errors.Join(err, rollbackErr, restoreErr)
 	}
 	if err := appendActivitySQL(ctx, s.eventsW, activity); err != nil {
 		restoreErr := restoreArtworkCandidateApplyState(
-			context.WithoutCancel(ctx), plane.writer, mediaID, activity.LibraryID, slot, candidateID, prior,
+			context.WithoutCancel(ctx), plane, mediaID, activity.LibraryID, slot, candidateID, prior,
 		)
 		return false, errors.Join(err, restoreErr)
 	}
@@ -525,18 +722,18 @@ func markArtworkCandidateAppliedSQL(ctx context.Context, tx *sql.Tx, candidateID
 
 func restoreArtworkCandidateApplyState(
 	ctx context.Context,
-	writer *sql.DB,
+	plane catalogPlane,
 	mediaID MediaID,
 	libraryID LibraryID,
 	slot, candidateID string,
 	state artworkCandidateApplyState,
 ) error {
-	tx, err := writer.BeginTx(ctx, nil)
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkArtworkMediaOwner(ctx, tx, mediaID, libraryID); err != nil {
+	if err := checkArtworkOwnerOnPlane(ctx, tx, plane, mediaID, libraryID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -572,7 +769,7 @@ func restoreArtworkCandidateApplyState(
 }
 
 // lockArtworkSlot records a manual source for one Media artwork slot.
-func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot string, libraryID LibraryID) error {
+func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot string, libraryID LibraryID, plaintext bool) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -582,12 +779,22 @@ func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot strin
 	if err != nil {
 		return err
 	}
+	release, err := s.holdArtworkLibraryLive(ctx, plane, libraryID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkArtworkMediaOwner(ctx, tx, mediaID, libraryID); err != nil {
+	if plaintext {
+		if err := checkPlaintextArtworkLibrary(ctx, tx, plane, libraryID); err != nil {
+			return err
+		}
+	}
+	if err := checkArtworkOwnerOnPlane(ctx, tx, plane, mediaID, libraryID); err != nil {
 		return err
 	}
 	if err := recordFieldProvenanceTx(ctx, tx, mediaID, ArtworkLockField(slot), MutationSourceManual); err != nil {
@@ -745,27 +952,4 @@ func (s *Store) ArtworkSlotManual(ctx context.Context, mediaID MediaID, slot str
 		return false, nil
 	}
 	return err == nil && MutationSource(source) == MutationSourceManual, err
-}
-
-// ClearArtworkSlotApplied clears the applied mark of every candidate in one
-// Media slot, so a reverted operator upload stops owning it. The candidates
-// stay and can be chosen again.
-func (s *Store) ClearArtworkSlotApplied(ctx context.Context, mediaID MediaID, slot string) error {
-	artworkCandidateMutationMu.Lock()
-	defer artworkCandidateMutationMu.Unlock()
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return err
-	}
-	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
-	if errors.Is(err, errPlaneMediaNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	_, err = plane.writer.ExecContext(ctx,
-		`UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?`, mediaID, slot)
-	return err
 }

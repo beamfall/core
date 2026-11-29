@@ -1,0 +1,302 @@
+package artwork
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
+)
+
+type artworkOwnerTransition struct {
+	fakeGrabber
+	move func()
+}
+
+func (s *artworkOwnerTransition) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	s.move()
+	return []byte("frame"), nil
+}
+
+func (s *artworkOwnerTransition) EmbeddedArtwork(context.Context, string, int) ([]byte, error) {
+	if s.embedded {
+		s.move()
+		return []byte("embedded"), nil
+	}
+	return nil, nil
+}
+
+func (s *artworkOwnerTransition) ScaleArtwork(context.Context, string, int, bool) ([]byte, error) {
+	s.move()
+	return []byte("scaled"), nil
+}
+
+func (s *artworkOwnerTransition) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	s.move()
+	return data, nil
+}
+
+func TestArtworkSourcePublicationKeepsItsAuthorizedOwner(t *testing.T) {
+	for _, path := range []string{"sidecar", "embedded", "frame", "image", "image-buckets"} {
+		t.Run(path, func(t *testing.T) {
+			dataDir := storetest.MigratedDataDir(t)
+			st := storetest.OpenAt(t, dataDir)
+			id := store.MediaID("media-alpha")
+			src := ""
+			if path == "image" || path == "image-buckets" {
+				id, src = importImageFile(t, st, "still", "jpg")
+			} else {
+				src = setPrimaryFile(t, st, id)
+			}
+			calls := 0
+			tools := &artworkOwnerTransition{move: func() {
+				calls++
+				if calls == 1 {
+					storetest.MoveMediaToLibrary(t, dataDir, id, "library-archive")
+				}
+			}}
+			tools.embedded = path == "embedded"
+			svc := NewService(st, tools, dataDir)
+			ctx := store.WithArtworkOwner(t.Context(), "library-local")
+
+			var err error
+			switch path {
+			case "sidecar":
+				sidecar := filepath.Join(filepath.Dir(src), "poster.jpg")
+				if err := os.WriteFile(sidecar, []byte{0xff, 0xd8, 0xff, 0xe0, 1}, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				_, err = svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(src), sidecar)
+			case "embedded":
+				_, err = svc.ImportEmbeddedPoster(ctx, id)
+			case "image-buckets":
+				err = svc.DeriveImage(ctx, id, src, store.HashMediaFilePath(src))
+			default:
+				err = svc.GeneratePoster(ctx, id)
+			}
+			if calls == 0 || !errors.Is(err, store.ValidationError("media not found")) {
+				t.Fatalf("staged calls=%d, err=%v; want owner check to reject publication", calls, err)
+			}
+			if _, err := os.Stat(filepath.Dir(svc.PosterPath(id))); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("artwork directory stat = %v, want no file or marker", err)
+			}
+			if _, err := os.Stat(filepath.Join(svc.dir, ".imports")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("legacy staging directory stat = %v, want absent", err)
+			}
+		})
+	}
+}
+
+func TestArtworkRevertRejectsTheOldOwner(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	const id = store.MediaID("media-alpha")
+	if err := svc.ImportManualArtwork(t.Context(), id, SlotPoster, []byte("picked")); err != nil {
+		t.Fatal(err)
+	}
+	storetest.MoveMediaToLibrary(t, dataDir, id, "library-archive")
+	ctx := store.WithArtworkOwner(t.Context(), "library-local")
+	if err := svc.RevertManualArtwork(ctx, id, SlotPoster); !errors.Is(err, store.ValidationError("media not found")) {
+		t.Fatalf("revert = %v, want owner mismatch", err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "picked" {
+		t.Fatalf("poster = %q, %v", got, err)
+	}
+}
+
+func TestArtworkSelectionRecoversOnlyCommittedPublication(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/picked.jpg"
+	if err := svc.ImportArtwork(ctx, id, SlotPoster, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop after catalog commit")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return stop }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, stop) {
+		t.Fatalf("interrupted publication = %v, want the commit boundary", err)
+	}
+	candidateID := store.ArtworkCandidateID(id, SlotPoster, source)
+	if candidate, err := st.ArtworkCandidate(ctx, candidateID, store.LibraryFilter{AllLibraries: true}); err != nil || !candidate.Applied {
+		t.Fatalf("candidate before reopen = %+v, %v", candidate, err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("active poster before reopen = %q, %v", got, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := storetest.OpenAt(t, dataDir)
+	recovered := NewService(reopened, nil, dataDir)
+	if err := recovered.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(recovered.PosterPath(id)); err != nil || string(got) != "selected" {
+		t.Fatalf("active poster after reopen = %q, %v", got, err)
+	}
+	if !regularFileExists(manualMarkerPath(recovered.PosterPath(id))) {
+		t.Fatal("manual marker was not recovered")
+	}
+
+	// A staged replacement without a committed candidate must leave the
+	// current file untouched on the next recovery pass.
+	err = recovered.WithArtworkPublication(ctx, id, owner, SlotPoster, source+"?aborted", []byte("uncommitted"), true, func(pub store.ArtworkFilePublication) error {
+		_, err := pub.Stage()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recovered.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(recovered.PosterPath(id)); err != nil || string(got) != "selected" {
+		t.Fatalf("active poster after abort recovery = %q, %v", got, err)
+	}
+}
+
+func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/restore.jpg"
+	ctx := store.WithArtworkOwner(t.Context(), owner)
+	apply := store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("manual"), true, apply)
+		},
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	path := artworkSelectionPath(filepath.Dir(svc.PosterPath(id)), SlotPoster, owner)
+	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
+		return writeArtworkSelection(path, artworkSelection{Revert: true})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RevertArtworkFieldLock(ctx, id, SlotPoster, store.LibraryFilter{AllLibraries: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.HasPoster(id) {
+		t.Fatal("fixture did not stop between the metadata and file operations")
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	svc = NewService(st, nil, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if svc.HasPoster(id) {
+		t.Fatal("recovery did not remove the reverted poster")
+	}
+}
+
+func TestArtworkUploadAbortCannotRestoreOverProviderWrite(t *testing.T) {
+	st := storetest.Open(t)
+	svc := NewService(st, nil, t.TempDir())
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	upload := []byte("upload")
+	source := UploadedSourceURL(upload)
+	if err := svc.ImportArtwork(ctx, id, SlotPoster, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	injected := errors.New("reject staged upload")
+	staged := make(chan struct{})
+	allowAbort := make(chan struct{})
+	uploadDone := make(chan error, 1)
+	go func() {
+		uploadDone <- st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+			MediaID: id, Slot: SlotPoster, SourceURL: source,
+			Activity: store.ActivityEntry{LibraryID: owner},
+			WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+				return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, upload, false, func(pub store.ArtworkFilePublication) error {
+					stage := pub.Stage
+					pub.Stage = func() (func() error, error) {
+						abort, err := stage()
+						close(staged)
+						<-allowAbort
+						return abort, errors.Join(err, injected)
+					}
+					return apply(pub)
+				})
+			},
+		})
+	}()
+	<-staged
+	providerDone := make(chan error, 1)
+	go func() { providerDone <- svc.ImportArtwork(ctx, id, SlotPoster, []byte("provider")) }()
+	close(allowAbort)
+	if err := <-uploadDone; !errors.Is(err, injected) {
+		t.Fatalf("upload result = %v, want staging failure", err)
+	}
+	if err := <-providerDone; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "provider" {
+		t.Fatalf("poster after abort and import = %q, %v", got, err)
+	}
+}
+
+func TestArtworkPinRejectsMoveBetweenStagingAndCandidateCommit(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/pin.jpg"
+	if err := svc.ImportArtwork(ctx, id, SlotPoster, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	staged := false
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pin"), true, func(pub store.ArtworkFilePublication) error {
+				stage := pub.Stage
+				pub.Stage = func() (func() error, error) {
+					abort, err := stage()
+					if err == nil {
+						staged = true
+						storetest.MoveMediaToLibrary(t, dataDir, id, "library-archive")
+					}
+					return abort, err
+				}
+				return apply(pub)
+			})
+		},
+	})
+	if !staged || !errors.Is(err, store.ValidationError("media not found")) {
+		t.Fatalf("pin staged=%t err=%v, want rejection after moving", staged, err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("poster after rejected pin = %q, %v", got, err)
+	}
+}

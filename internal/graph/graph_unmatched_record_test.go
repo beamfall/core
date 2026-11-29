@@ -356,8 +356,9 @@ func TestPreparedUploadedArtworkAppliesAndAudits(t *testing.T) {
 
 type uploadedArtworkTestImporter struct {
 	*fakeArtworkImporter
-	dir string
-	err error
+	dir    string
+	err    error
+	stages int
 }
 
 func applyUploadedArtworkForTest(
@@ -380,6 +381,16 @@ func (i *uploadedArtworkTestImporter) ArtworkPath(mediaID store.MediaID, slot st
 	return filepath.Join(i.dir, string(mediaID), slot+".jpg")
 }
 
+func (i *uploadedArtworkTestImporter) WithArtworkPublication(ctx context.Context, id store.MediaID, _ store.LibraryID, slot, _ string, data []byte, _ bool, apply func(store.ArtworkFilePublication) error) error {
+	return apply(store.ArtworkFilePublication{
+		Stage: func() (func() error, error) {
+			i.stages++
+			return func() error { return nil }, i.err
+		},
+		Finish: func() error { return i.ImportArtwork(ctx, id, slot, data) },
+	})
+}
+
 func (i *uploadedArtworkTestImporter) ImportArtwork(
 	ctx context.Context,
 	mediaID store.MediaID,
@@ -399,7 +410,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 	if err := os.Remove(path + ".generated"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	derivatives, err := uploadedArtworkDerivativePaths(path)
+	derivatives, err := filepath.Glob(filepath.Join(filepath.Dir(path), slot+".*.jpg"))
 	if err != nil {
 		return err
 	}
@@ -408,7 +419,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 			return err
 		}
 	}
-	return i.err
+	return nil
 }
 
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
@@ -478,8 +489,8 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 	if err != nil || replayedID != mediaID {
 		t.Fatalf("lost-response retry media=%q err=%v, want %q", replayedID, err, mediaID)
 	}
-	if len(importer.imports) != 2 {
-		t.Fatalf("artwork imports = %d, want failed attempt plus successful retry only", len(importer.imports))
+	if importer.stages != 2 || len(importer.imports) != 1 {
+		t.Fatalf("artwork stages=%d publications=%d, want failed stage and one successful publication", importer.stages, len(importer.imports))
 	}
 	candidates, err := st.ArtworkCandidates(
 		ctx, store.MediaID(mediaID), artwork.SlotPoster, store.LibraryFilter{AllLibraries: true},

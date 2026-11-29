@@ -20,25 +20,26 @@ import (
 // ending in .png is a PNG that keeps alpha, anything else is a JPEG.
 type formatScaler struct{ fakeGrabber }
 
-func (*formatScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	data, err := os.ReadFile(src) // #nosec G304 -- test-owned source under t.TempDir().
+func (s *formatScaler) ScaleArtwork(ctx context.Context, src string, width int, overlay bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return s.NormalizeArtwork(ctx, data, width, overlay)
+}
+
+func (*formatScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, overlay bool) ([]byte, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var out bytes.Buffer
-	if filepath.Ext(dst) == ".png" {
+	if overlay {
 		err = png.Encode(&out, img)
 	} else {
 		err = jpeg.Encode(&out, img, nil)
 	}
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, out.Bytes(), 0o600)
+	return out.Bytes(), err
 }
 
 // transparentPNG is a PNG whose left half is fully transparent and whose right

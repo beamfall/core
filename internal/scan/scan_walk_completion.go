@@ -320,7 +320,7 @@ func (s *scanWalkState) queueCompletion(path string, mediaID store.MediaID, fing
 				return
 			}
 			defer s.releaseBudget()
-			completed.err = s.imageDeriver.DeriveImage(s.deriveCtx, mediaID, path, fingerprint)
+			completed.err = s.imageDeriver.DeriveImage(store.WithArtworkOwner(s.deriveCtx, s.req.LibraryID), mediaID, path, fingerprint)
 		}()
 	} else {
 		close(completed.done)

@@ -87,7 +87,9 @@ func (s *Server) uploadArtwork(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "artwork upload unavailable")
 		return
 	}
-	if err := r.ParseMultipartForm(maxArtworkMultipartMemory); err != nil {
+	// The body reader caps the whole request at the in-memory threshold,
+	// so multipart never spills the image to a temporary file.
+	if err := r.ParseMultipartForm(maxArtworkSlotUploadBody); err != nil {
 		writeDecodeError(w, r, err)
 		return
 	}
