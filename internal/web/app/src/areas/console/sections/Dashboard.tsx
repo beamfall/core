@@ -56,7 +56,10 @@ const EVENT_SETTLE_MS = 500;
 /** Refreshes on server events, at most one read at a time. A new subscription
  * replays retained events and an import emits them in bursts, so events are
  * gathered for a moment and a read in flight finishes before the next one. */
-export function useEventRefresh(refresh: () => Promise<void>) {
+export function useEventRefresh(
+  refresh: () => Promise<void>,
+  matches?: (event: MessageEvent) => boolean,
+) {
   useEffect(() => {
     let timer: number | undefined;
     let reading = false;
@@ -79,7 +82,8 @@ export function useEventRefresh(refresh: () => Promise<void>) {
         }
       }
     };
-    const unsubscribe = subscribeEvents(() => {
+    const unsubscribe = subscribeEvents((event) => {
+      if (matches && !matches(event)) return;
       if (timer === undefined) timer = window.setTimeout(read, EVENT_SETTLE_MS);
     });
     return () => {
@@ -87,7 +91,7 @@ export function useEventRefresh(refresh: () => Promise<void>) {
       window.clearTimeout(timer);
       unsubscribe();
     };
-  }, [refresh]);
+  }, [refresh, matches]);
 }
 
 export function clock(seconds: number): string {

@@ -214,6 +214,10 @@
       "effect": "read"
     },
     {
+      "field": "libraryhealthissues",
+      "effect": "read"
+    },
+    {
       "field": "libraryhealthitems",
       "effect": "read"
     },

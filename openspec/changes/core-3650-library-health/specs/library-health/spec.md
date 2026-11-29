@@ -2,7 +2,13 @@
 
 ### Requirement: Operators can review actionable library health issues
 
-The server SHALL expose one admin-session-only query returning a bounded page of issues of the selected kind and counts for all four kinds for the requested plugin. The query SHALL honor Library visibility and exclude encrypted Libraries, trashed Media and Extras. The query SHALL use indexed catalog reads and keep memory bounded by its page size. Scan refusals SHALL reuse pending scan-origin Unmatched records created before a Media was attached.
+The server SHALL expose one admin-session-only query returning a bounded page of issues of the selected kind and counts for all four kinds for the requested plugin. The query SHALL honor Library visibility, use indexed catalog reads, and retain only the requested page of issue rows in application memory.
+
+#### Scenario: Catalog exclusions and refusal state
+
+- **WHEN** the query computes counts and pages
+- **THEN** it excludes encrypted Libraries, trashed Media and Extras
+- **AND** refusals come from pending scan-origin Unmatched records with no attached Media or active source-record suppression
 
 #### Scenario: Review audiobook issues
 
@@ -13,7 +19,7 @@ The server SHALL expose one admin-session-only query returning a bounded page of
 
 #### Scenario: A possible split is corroborated by neighboring Parts
 
-- **WHEN** distinct single-file Media in one Library and folder have the same nonempty title stem followed by an explicit `Part N` suffix that forms a unique consecutive sequence starting at 1
+- **WHEN** distinct single-file Media in one Library and folder have the same nonempty title stem, compared without ASCII case and trailing spaces or hyphens, followed by an explicit `Part N` suffix that forms a unique consecutive sequence starting at 1
 - **THEN** the Console can flag each as a suspected split
-- **AND** the heuristic excludes items with multiple recorded files across Parts or Versions, available files without such a suffix, gaps, repeated ordinals and singleton groups
+- **AND** the heuristic excludes items with multiple recorded files across Parts or Versions, items without an available file or the explicit title suffix, gaps, repeated ordinals and singleton groups
 - **AND** the view does not regroup items automatically

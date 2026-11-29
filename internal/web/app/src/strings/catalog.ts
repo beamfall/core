@@ -6,6 +6,7 @@ import { activityPluginStrings } from "./activity-plugins";
 import { activitySecurityStrings } from "./activity-security";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
+import { audiobookHealthStrings } from "./audiobook-health";
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
@@ -107,6 +108,7 @@ export const en = {
   ...consoleAccessStrings.en,
   ...consoleAccessLockStrings.en,
   ...libraryHealthStrings.en,
+  ...audiobookHealthStrings.en,
   ...consoleOperationsStrings.en,
   ...consoleOperationsCacheStrings.en,
   ...consoleOperationsOpsStrings.en,
@@ -202,6 +204,7 @@ export const fr = {
   ...consoleAccessStrings.fr,
   ...consoleAccessLockStrings.fr,
   ...libraryHealthStrings.fr,
+  ...audiobookHealthStrings.fr,
   ...consoleOperationsStrings.fr,
   ...consoleOperationsCacheStrings.fr,
   ...consoleOperationsOpsStrings.fr,
@@ -297,6 +300,7 @@ export const de = {
   ...consoleAccessStrings.de,
   ...consoleAccessLockStrings.de,
   ...libraryHealthStrings.de,
+  ...audiobookHealthStrings.de,
   ...consoleOperationsStrings.de,
   ...consoleOperationsCacheStrings.de,
   ...consoleOperationsOpsStrings.de,
@@ -392,6 +396,7 @@ export const es = {
   ...consoleAccessStrings.es,
   ...consoleAccessLockStrings.es,
   ...libraryHealthStrings.es,
+  ...audiobookHealthStrings.es,
   ...consoleOperationsStrings.es,
   ...consoleOperationsCacheStrings.es,
   ...consoleOperationsOpsStrings.es,
@@ -487,6 +492,7 @@ export const pt = {
   ...consoleAccessStrings.pt,
   ...consoleAccessLockStrings.pt,
   ...libraryHealthStrings.pt,
+  ...audiobookHealthStrings.pt,
   ...consoleOperationsStrings.pt,
   ...consoleOperationsCacheStrings.pt,
   ...consoleOperationsOpsStrings.pt,

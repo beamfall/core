@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { AssignDialog } from "@/components/assign/AssignDialog";
 import { formatOrdinal, ordinalLabels } from "@/components/assign/assignOrdinals";
 import { EntityPicker } from "@/components/beamfall/EntityPicker";
@@ -20,6 +20,7 @@ import { clearViewerCache } from "@/lib/viewerCache";
 export function ItemMetadataPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const { session, isManager } = useSession();
   const params = useParams<{ mediaID?: string }>();
   const mediaID = params.mediaID ?? "";
@@ -114,6 +115,7 @@ export function ItemMetadataPage() {
             <MediaMetadataEditor
               key={`${mediaID}:${assignmentRevision}`}
               mediaID={mediaID}
+              focusArtwork={hash === "#item-metadata-artwork"}
               lockArtworkOnPin
               onInfoLoaded={onInfoLoaded}
               detailsActions={
