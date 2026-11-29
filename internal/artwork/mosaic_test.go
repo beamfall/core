@@ -2,10 +2,12 @@ package artwork
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/beamfall/core/internal/store"
@@ -131,6 +133,54 @@ func TestSweepComposesMosaicForGroupingEntity(t *testing.T) {
 	}
 	if !near(img.At(mosaicCellWidth, mosaicCellHeight/2), mosaicGutterColor) {
 		t.Errorf("no gutter between tiles: %v", img.At(mosaicCellWidth, mosaicCellHeight/2))
+	}
+}
+
+func TestEntitySweepExcludesPendingMemberPoster(t *testing.T) {
+	s := newMosaicShelf(t)
+	ctx := t.Context()
+	const (
+		box = "entity-box"
+		tag = "entity-tag"
+	)
+	s.entity(box, "box")
+	s.entity(tag, "tag")
+	blocked := s.item("blocked", solidCover(t, red, 40))
+	s.holds(box, blocked, 1)
+	s.tags(tag, blocked)
+	healthy := map[string]bool{}
+	for i, color := range []color.RGBA{green, blue, yellow} {
+		cover := solidCover(t, color, 42+i*2)
+		healthy[cover] = true
+		name := []string{"green", "blue", "yellow"}[i]
+		s.tags(tag, s.item(name, cover))
+	}
+
+	obstruction := manualMarkerPath(s.svc.PosterPath(blocked))
+	if err := os.Mkdir(obstruction, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obstruction, "child"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true}
+	err := s.st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: blocked, Slot: SlotPoster, SourceURL: "https://images.example.test/picked.jpg", Filter: &filter,
+		WithArtworkLock: func(run func() error) error { return s.svc.WithManualArtworkLock(ctx, blocked, SlotPoster, run) },
+		StageArtwork:    func() ([]byte, error) { return []byte(solidCover(t, magenta, 48)), nil },
+		PublishArtwork:  s.svc.PublishAuthorizedManualArtwork,
+	})
+	var obstructionErr *os.PathError
+	if !errors.As(err, &obstructionErr) || obstructionErr.Path != obstruction {
+		t.Fatalf("pin did not encounter the obstructed marker: %v", err)
+	}
+	if s.svc.RecoverManualArtwork(ctx) != nil || !s.st.ArtworkPublicationPending(ctx, blocked, SlotPoster) {
+		t.Fatal("expected a persistently pending poster after recovery")
+	}
+	s.runSweep()
+	s.wantPoster(box, "", false)
+	if got := s.poster(tag); !healthy[got] || !s.svc.EntityPosterInherited(tag) {
+		t.Fatal("grouping did not fall back to a healthy member instead of using the obstructed fourth tile")
 	}
 }
 

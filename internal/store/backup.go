@@ -325,6 +325,29 @@ func (s *Store) backupPlaintextWithOptions(ctx context.Context, destDir string, 
 	if err != nil {
 		return BackupResult{}, err
 	}
+	stagedArtwork, err := s.referencedArtworkStagesLocked(ctx)
+	if err != nil {
+		return BackupResult{}, err
+	}
+	for _, source := range stagedArtwork {
+		rel, err := filepath.Rel(s.dataDir, source)
+		if err != nil {
+			return BackupResult{}, err
+		}
+		if err := ensureOperationalDestinationSafe(s.dataDir, rel); err != nil {
+			return BackupResult{}, err
+		}
+		info, err := os.Lstat(source)
+		if err != nil {
+			return BackupResult{}, err
+		}
+		if !info.Mode().IsRegular() {
+			return BackupResult{}, errors.New("invalid staged artwork publication payload")
+		}
+		if err := snapshotOperationalFile(source, rel, partialDir, finalDir, operationalFiles); err != nil {
+			return BackupResult{}, err
+		}
+	}
 	libraryRoots := opts.LibraryRoots
 	if libraryRoots == nil {
 		libraryRoots, err = s.backupLibraryRootsLocked(ctx)
@@ -1763,6 +1786,8 @@ func operationalFileKind(rel string) string {
 		return "configuration"
 	case "stream-token.key":
 		return "stream-token"
+	case artworkPublicationRoot:
+		return "artwork-publication"
 	default:
 		return "integration-state"
 	}
@@ -1779,6 +1804,16 @@ func cleanOperationalRelativePath(path string) (string, error) {
 	}
 	top := strings.Split(cleaned, string(filepath.Separator))[0]
 	switch top {
+	case artworkPublicationRoot:
+		parts := strings.Split(filepath.ToSlash(cleaned), "/")
+		if len(parts) != 3 {
+			return "", errors.New("invalid staged artwork publication path")
+		}
+		for _, part := range parts[1:] {
+			if decoded, err := hex.DecodeString(part); err != nil || len(decoded) != sha256.Size {
+				return "", errors.New("invalid staged artwork publication path")
+			}
+		}
 	case "secrets", "tls", "config", "integrations", "integration-state", "stream-token.key", "integration-state.json":
 	default:
 		return "", fmt.Errorf("unsupported operational backup path %q", filepath.ToSlash(cleaned))

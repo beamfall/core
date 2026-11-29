@@ -1,5 +1,5 @@
 {
-  "schemaFingerprint": "717674a05dcba6790d4b3b53d5a0e1bccad37c1246c420873f220d91a1545189",
+  "schemaFingerprint": "b7f4ff1e136484a3e855ca7ac99fe310c29d4fc4f542d6f7201f8e5a80d6c044",
   "tables": {
     "catalog.access_grant": {
       "rows": 1,
@@ -291,7 +291,7 @@
     },
     "catalog.notification": {
       "rows": 1,
-      "checksum": "f5a68f73204b808d45e21febf8a036ac98eb14f14e1077ca249dabb40d451036"
+      "checksum": "c9d3f9e13b7257c40ed98329a48cab662067f7530d9b87053d4b1e91116b4183"
     },
     "catalog.offline_pack": {
       "rows": 1,
@@ -351,7 +351,7 @@
     },
     "catalog.profile": {
       "rows": 2,
-      "checksum": "d3ac474a0a07c7c69dbd49ff143ced71f4461ad25ba807ec8d357f21c5856da7"
+      "checksum": "439b12fdbb2e64a6ceed0cfa375060af9966338c8ae76019e2a5d555341157dc"
     },
     "catalog.profile_access_schedules": {
       "rows": 1,
@@ -390,8 +390,8 @@
       "checksum": "78db107c4d13509a4581394e44b0bacc109b78bcfb28331592e09f2030821dbd"
     },
     "catalog.schema_migrations": {
-      "rows": 141,
-      "checksum": "9c691a3f2dfd84b85bfa8ced3ceaffef2bd3fa40e3f1daf3df443be8bb4c3372"
+      "rows": 142,
+      "checksum": "5ed72b99e378337f41fb1eff5a38409e8d1d12c9dd488be05edcbf0ef80dfbe0"
     },
     "catalog.scoped_api_key": {
       "rows": 1,
@@ -411,7 +411,7 @@
     },
     "catalog.server_config": {
       "rows": 2,
-      "checksum": "ef2dae59c0425e898b7adc9da0544e4d8ff69c326d4635d556ca51058391d469"
+      "checksum": "f255dc8cac45d64c6ed9e6ba586384088200534bc9cba2ce372861369081d249"
     },
     "catalog.smart_collection": {
       "rows": 1,
@@ -432,6 +432,14 @@
     "catalog.subscription_entry_collision": {
       "rows": 1,
       "checksum": "00f29ecbf491d520fbc0fc77b97460631197dc45d06d38d624f8363f7fffe887"
+    },
+    "catalog.subscription_notification_seen": {
+      "rows": 1,
+      "checksum": "70e1974c2925717f919d31b032f1c7e50531bc6621713f71791e09b4e3513adc"
+    },
+    "catalog.subscription_notification_settings": {
+      "rows": 1,
+      "checksum": "a58ab19f485ddec6c5316dbf23bacc159eaa58941a28b006c8bb31799953eb1c"
     },
     "catalog.subscription_retention_activity": {
       "rows": 1,
@@ -551,7 +559,7 @@
     },
     "encrypted:library-acc-archive.media_file": {
       "rows": 1,
-      "checksum": "9e4c39e9de9d1d9ec1d76f6a85a01b76ca6b8c74439b5e1a013ba9db88eb7df7"
+      "checksum": "59890cd5ab1dd6cdfa5059486d365699dae1320e761189fc7f866ad4a685a238"
     },
     "encrypted:library-acc-archive.media_file_font_attachment": {
       "rows": 1,
@@ -603,7 +611,7 @@
     },
     "encrypted:library-acc-archive.schema_migrations": {
       "rows": 21,
-      "checksum": "9520c790299cbcc40bfe62232e77682481a110d62cc3b5cbec55c4c27ddcbe8a"
+      "checksum": "b7e279a73c40d590a70c0e04ed00a2e42e73ed27076d1c46a8b8b022f053aa79"
     },
     "encrypted:library-acc-archive.smart_collection": {
       "rows": 1,
@@ -655,7 +663,7 @@
     },
     "events.engagement_event": {
       "rows": 3,
-      "checksum": "07c283b6bd4a0d759493f1c00687f28338b2721f6bfa1f7e3b338baad00ec728"
+      "checksum": "8ae5a5d00435eb7a3e6dda56af4104c1a6cad24f62c89e90e32f5a9330e32846"
     },
     "events.event_outbox": {
       "rows": 1,
@@ -663,7 +671,7 @@
     },
     "events.follow": {
       "rows": 1,
-      "checksum": "744aa5535e41d40f1759bef1de3b89cf679f1a3d3d2ce749fc1c0107e108b960"
+      "checksum": "394f432f39fc354c541c8ad6fbb5b7c918eece48b088989c019ecac38fb6fbdb"
     },
     "events.item_rating": {
       "rows": 1,
@@ -754,8 +762,8 @@
       "checksum": "b3971daa8e69b56b2c08558552f433672730d6834eee7832ab3e765c0341a840"
     },
     "events.schema_migrations": {
-      "rows": 35,
-      "checksum": "00eba48781608d7647786d6717325d8eac7e510a4583845bde83b3eb1ff080f4"
+      "rows": 36,
+      "checksum": "31e4ee4ffaa68269bfc10fea4ee8dd6097cc754e2bebb5ae1efb77ba08088345"
     },
     "events.stream_token_ledger": {
       "rows": 1,
@@ -775,9 +783,9 @@
     }
   },
   "schemaVersions": {
-    "catalog": 141,
+    "catalog": 142,
     "encrypted:library-acc-archive": 21,
-    "events": 35
+    "events": 36
   },
   "fixturePolicy": {
     "minimumRecentReleases": 3,

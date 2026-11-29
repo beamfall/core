@@ -474,7 +474,7 @@ func TestInheritedPosterChangeWaitsForDerivativeInFlight(t *testing.T) {
 		change func(*Service, string, posterCandidate) error
 	}{
 		{"replace", func(s *Service, dst string, c posterCandidate) error {
-			info, ok := c.usable()
+			info, ok := c.usable(context.Background(), s)
 			if !ok {
 				return errors.New("fixture: candidate not usable")
 			}

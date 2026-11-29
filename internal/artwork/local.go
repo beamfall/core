@@ -178,10 +178,10 @@ func (s *Service) manualArtworkStagingPath() string {
 
 // RecoverManualArtwork finishes committed picks before artwork writers start.
 func (s *Service) RecoverManualArtwork(ctx context.Context) error {
-	return errors.Join(
-		os.RemoveAll(s.manualArtworkStagingPath()),
-		s.store.RecoverArtworkPublications(ctx, s.WithManualArtworkLock, s.PublishAuthorizedManualArtwork),
-	)
+	if err := os.RemoveAll(s.manualArtworkStagingPath()); err != nil {
+		return fmt.Errorf("remove manual artwork normalization scratch: %w", err)
+	}
+	return s.store.RecoverArtworkPublications(ctx, s.WithManualArtworkLock, s.PublishAuthorizedManualArtwork)
 }
 
 // PublishAuthorizedManualArtwork installs already normalized bytes. The caller

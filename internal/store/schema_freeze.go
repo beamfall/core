@@ -168,6 +168,6 @@ package store
 // in the owning Library plane.
 // Events 0035 (CORE-3667) persists per-follow notification opt-in, used by polls only.
 const (
-	schemaFreezeEventsMigrations           = 35
+	schemaFreezeEventsMigrations           = 36
 	schemaFreezeEncryptedLibraryMigrations = 21
 )

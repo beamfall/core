@@ -1424,8 +1424,8 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	for _, key := range call.liveKeys {
 		got[key.MediaID] = key.Fingerprints
 	}
-	if _, okA := got[mediaA.ID]; len(got) != 2 || !okA {
-		t.Fatalf("reconcile inventory = %v, want {%q, %q}", call.liveKeys, mediaA.ID, mediaB.ID)
+	if _, shared := got["media-alpha"]; len(got) != 3 || !shared {
+		t.Fatalf("reconcile inventory = %v, want shared Media plus %q and %q", call.liveKeys, mediaA.ID, mediaB.ID)
 	}
 	// The snapshot must carry each Media's content fingerprint so the reconciler
 	// can address the fingerprint-keyed derivative classes (generated assets,

@@ -1503,48 +1503,50 @@ func (s *Store) SetSnapshotSealer(sealer SnapshotSealer) {
 	s.snapshotSealer = sealer
 }
 
-// snapshotEncryptedLibraryMediaLocked enumerates the non-trashed Media of a
-// freshly-unsealed Encrypted Library — each Media's ID plus every content
-// fingerprint of its files — directly from its own (not-yet-published) reader:
-// the snapshot-before-flip taken at the instant the inventory becomes enumerable.
-// Because the caller holds s.mu and the reader is not yet reachable through
-// catalogPlaneForLibraryLocked, the returned set is a stable inventory the
-// derivative reconciler can trust. Media come back in stable rowid order; a Media
-// with no files (or empty fingerprints) still appears so its per-Media derivative
-// classes are reconciled. The (Media ↔ fingerprint) join is materialized here,
-// under the store lock, and never crosses a store callback — the reconciler needs
-// both keys but must not query the store.
+// snapshotEncryptedLibraryMediaLocked inventories plaintext derivatives for
+// every Media in the Library, including trash and rows still in the shared
+// catalog. Hold s.mu across the snapshot and reconciliation, before callers
+// can reach the unsealed plane. Media without files still need artwork cleanup.
 func (s *Store) snapshotEncryptedLibraryMediaLocked(ctx context.Context, db *encryptedLibraryDB) ([]MediaDerivativeKey, error) {
-	rows, err := db.reader.QueryContext(ctx, `
+	const inventory = `
 		SELECT m.id, f.content_fingerprint
 		FROM media m
 		LEFT JOIN media_file f ON f.media_id = m.id
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
+		WHERE m.library_id = ?
 		ORDER BY m.rowid, f.rowid
-	`, db.libraryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	`
 	keys := []MediaDerivativeKey{}
 	index := map[MediaID]int{}
-	for rows.Next() {
-		var id MediaID
-		var fingerprint sql.NullString
-		if err := rows.Scan(&id, &fingerprint); err != nil {
+	for _, reader := range []*sql.DB{s.catalogR, db.reader} {
+		err := func() error {
+			rows, err := reader.QueryContext(ctx, inventory, db.libraryID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id MediaID
+				var fingerprint sql.NullString
+				if err := rows.Scan(&id, &fingerprint); err != nil {
+					return err
+				}
+				pos, seen := index[id]
+				if !seen {
+					pos = len(keys)
+					index[id] = pos
+					keys = append(keys, MediaDerivativeKey{MediaID: id})
+				}
+				if fingerprint.Valid && fingerprint.String != "" && !slices.Contains(keys[pos].Fingerprints, fingerprint.String) {
+					keys[pos].Fingerprints = append(keys[pos].Fingerprints, fingerprint.String)
+				}
+			}
+			return rows.Err()
+		}()
+		if err != nil {
 			return nil, err
 		}
-		pos, seen := index[id]
-		if !seen {
-			pos = len(keys)
-			index[id] = pos
-			keys = append(keys, MediaDerivativeKey{MediaID: id})
-		}
-		if fingerprint.Valid && fingerprint.String != "" {
-			keys[pos].Fingerprints = append(keys[pos].Fingerprints, fingerprint.String)
-		}
 	}
-	return keys, rows.Err()
+	return keys, nil
 }
 
 func (s *Store) catalogPlaneForMediaLocked(ctx context.Context, id MediaID) (catalogPlane, error) {
