@@ -913,6 +913,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"revokedevice": {
 		{Name: "deviceID", Kind: "string"},
 	},
+	"issueofflinepackdownloadgrant": {
+		{Name: "id", Kind: "string"},
+	},
 	"revokeofflinepack": {
 		{Name: "id", Kind: "string"},
 	},

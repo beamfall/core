@@ -229,6 +229,7 @@ var originalScopedFields = []string{
 	"myplayhistory", // CORE-1703: the caller's own plays
 	"myplaystats",   // CORE-1703: the caller's own play stats
 	"mysessions",
+	"issueofflinepackdownloadgrant",
 	"offlinepacks",            // MUSIC-6 (ADR-0098 area 6): own Offline Packs + fetch tokens
 	"createofflinepack",       // MUSIC-6 (ADR-0098 area 6): build a pack from an opaque target
 	"revokeofflinepack",       // MUSIC-6 (ADR-0098 area 6): revoke an owned pack

@@ -1597,6 +1597,14 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 			return err
 		}
 	}
+	// A snapshot can predate redemption or revocation. Clear these short-lived
+	// credentials in the verified staging copy before a restore or rollback
+	// can publish it.
+	if manifest.Databases["catalog"].SchemaVersion >= offlinePackDownloadGrantSchemaVersion {
+		if err := clearRestoredOfflinePackDownloadGrants(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
+			return fmt.Errorf("clear restored offline pack download grants: %w", err)
+		}
+	}
 	for key, snapshot := range manifest.Databases {
 		if snapshot.Database != encryptedLibraryDBLabel {
 			continue
@@ -1624,6 +1632,15 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	default:
 		return nil
 	}
+}
+
+func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) error {
+	db, err := openSQLiteWriter(path)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`)
+	return errors.Join(err, db.Close())
 }
 
 // copyVerified0600 copies a backup snapshot to dest and verifies the restored

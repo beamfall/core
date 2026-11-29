@@ -433,6 +433,27 @@ func (h *Handler) latestOfflinePack(ctx context.Context, profileID store.Profile
 	return store.OfflinePack{}, clientError("offline pack job did not produce a pack")
 }
 
+// OfflinePackDownloadGrant is the one-use credential for a single content GET.
+type OfflinePackDownloadGrant struct {
+	Grant     string `json:"grant"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+func (h *Handler) issueOfflinePackDownloadGrant(ctx context.Context, scope auth.Scope, req request) (OfflinePackDownloadGrant, error) {
+	if h.offlinePacks == nil {
+		return OfflinePackDownloadGrant{}, clientError("offline packs unavailable")
+	}
+	id := store.OfflinePackID(trimmedVariable(req, "id"))
+	if id == "" {
+		return OfflinePackDownloadGrant{}, clientError("id is required")
+	}
+	grant, expires, err := h.offlinePacks.IssueDownloadGrant(ctx, scope, id)
+	if err != nil {
+		return OfflinePackDownloadGrant{}, err
+	}
+	return OfflinePackDownloadGrant{Grant: grant, ExpiresAt: expires.Format(time.RFC3339Nano)}, nil
+}
+
 // revokeOfflinePack revokes a caller-owned pack. The serving layer then denies
 // further bytes/key material for it.
 func (h *Handler) revokeOfflinePack(ctx context.Context, scope auth.Scope, req request) (OfflinePackInfo, error) {

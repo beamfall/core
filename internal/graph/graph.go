@@ -771,6 +771,7 @@ type OfflinePackService interface {
 	Packs(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
 	SyncProgress(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, bytesReady, bytesTotal int64) (store.OfflinePack, error)
 	IssuePackGrant(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (string, error)
+	IssueDownloadGrant(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (string, time.Time, error)
 	// Background builds that have not sealed yet (CORE-1743).
 	TrackBuild(ctx context.Context, payload []byte) (store.OfflinePackBuild, error)
 	Builds(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)
@@ -1450,6 +1451,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := plan.fields()
+	if fields["issueofflinepackdownloadgrant"] {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	privilegedNames := requestedPrivilegedOperationFields(plan)
 	var scope auth.Scope
 	if requiresScope(fields) || requestCarriesScopedKey(r) {
@@ -7725,6 +7729,9 @@ var mutationFields = map[string]bool{
 	"createchannel":          true, // ADR-0158 CHAN-1: Library Channels edited via the collection-editor surface
 	"updatechannel":          true,
 	"deletechannel":          true,
+
+	"issueofflinepackdownloadgrant": true,
+
 	// Retention rules: Console-authored leaving-soon policy.
 	"createretentionrule":       true, // admin-gated (see adminFields)
 	"updateretentionrule":       true, // admin-gated

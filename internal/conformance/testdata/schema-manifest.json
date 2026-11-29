@@ -635,6 +635,11 @@
     "tier": "session"
   },
   {
+    "field": "issueofflinepackdownloadgrant",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "itemstate",
     "effect": "read",
     "tier": "session"

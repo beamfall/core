@@ -2,6 +2,7 @@ package offlinepack
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -24,6 +25,7 @@ var ErrPackNotServable = errors.New("offline pack not servable")
 // *auth.Service). The seam keeps the handler's auth coupling explicit.
 type Scoper interface {
 	ScopeFromRequest(ctx context.Context, request *http.Request) (auth.Scope, error)
+	Scope(ctx context.Context, sessionID store.SessionID) (auth.Scope, error)
 }
 
 // HTTPHandlers wires an *auth.Service and the Service into http.HandlerFunc
@@ -144,39 +146,44 @@ func (h *HTTPHandlers) authorizeToken(r *http.Request, token string) (store.Offl
 		// Not-yet-ready or lazily-expired: deny without a terminal verdict.
 		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusForbidden, "offline pack not servable"
 	}
+	items, status, message := h.svc.livePackItems(r.Context(), pack, scope)
+	return pack, items, scope, grant, status, message
+}
+
+func (s *Service) livePackItems(ctx context.Context, pack store.OfflinePack, scope auth.Scope) ([]store.OfflinePackItem, int, string) {
 	// Live Reveal re-check: a restricted pack requires the session to currently
 	// hold reveal. Re-derive from live membership so a member hidden after issue
 	// also denies.
-	restricted, err := h.svc.packRestricted(r.Context(), pack, scope.LibraryFilter())
+	restricted, err := s.packRestricted(ctx, pack, scope.LibraryFilter())
 	if err != nil {
-		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusInternalServerError, "offline pack unavailable"
+		return nil, http.StatusInternalServerError, "offline pack unavailable"
 	}
 	if restricted && !scope.Revealed {
-		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusForbidden, "offline pack requires reveal"
+		return nil, http.StatusForbidden, "offline pack requires reveal"
 	}
 	// Live Sealed re-check (ADR-0098 area 2): a Sealed Library serves NOTHING.
 	// Re-derive Sealed state from the encryption seam so a member sealed AFTER
 	// the grant was minted is denied, fail-closed and unconditionally (Reveal
 	// does NOT lift Sealed, unlike restricted).
-	sealed, err := h.svc.PackHasSealedMember(r.Context(), pack)
+	sealed, err := s.PackHasSealedMember(ctx, pack)
 	if err != nil {
-		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusInternalServerError, "offline pack unavailable"
+		return nil, http.StatusInternalServerError, "offline pack unavailable"
 	}
 	if sealed {
-		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusForbidden, "offline pack sealed"
+		return nil, http.StatusForbidden, "offline pack sealed"
 	}
 	// Live membership visibility re-check (CORE-3116): every frozen Media
 	// member must remain visible under the caller's live playback filter,
 	// matching Content and Manifest when the caller loses Library access, a
 	// certification ceiling tightens, or a member is trashed.
-	items, visible, err := h.svc.packMembersVisible(r.Context(), pack, scope.PlaybackFilter())
+	items, visible, err := s.packMembersVisible(ctx, pack, scope.PlaybackFilter())
 	if err != nil {
-		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusInternalServerError, "media unavailable"
+		return nil, http.StatusInternalServerError, "media unavailable"
 	}
 	if !visible {
-		return store.OfflinePack{}, nil, scope, GrantClaims{}, http.StatusNotFound, "media unavailable"
+		return nil, http.StatusNotFound, "media unavailable"
 	}
-	return pack, items, scope, grant, http.StatusOK, ""
+	return items, http.StatusOK, ""
 }
 
 // Manifest serves the encrypted-at-rest-eligible manifest blob for a pack after
@@ -192,18 +199,38 @@ func (h *HTTPHandlers) Manifest(w http.ResponseWriter, r *http.Request) {
 }
 
 // Content serves one frozen Media Part's encrypted BFOP bytes at
-// /api/pack/content/<token>/<media_id>[/<part>]; without a part it serves
-// Part 0 (CORE-3016).
+// /api/pack/content/<token>/<media_id>[/<part>]. For a single-use download
+// grant, the header carries the credential and the path carries the pack ID.
+// Without a part it serves Part 0 (CORE-3016).
 func (h *HTTPHandlers) Content(w http.ResponseWriter, r *http.Request) {
+	header := r.Header.Values(DownloadGrantHeader)
+	if len(header) > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+	}
 	rest := strings.TrimPrefix(r.URL.Path, "/api/pack/content/")
-	token, mediaIDRaw, ok := strings.Cut(rest, "/")
-	if !ok || token == "" || mediaIDRaw == "" {
+	credentialOrID, mediaIDRaw, ok := strings.Cut(rest, "/")
+	if !ok || credentialOrID == "" || mediaIDRaw == "" {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
 		return
 	}
-	pack, items, _, _, status, msg := h.authorizeToken(r, token)
+	var pack store.OfflinePack
+	var items []store.OfflinePackItem
+	var scope auth.Scope
+	var hash [sha256.Size]byte
+	var status int
+	var message string
+	if len(header) > 0 {
+		pack, items, scope, hash, status, message = h.authorizeDownload(r, header, store.OfflinePackID(credentialOrID))
+	} else {
+		pack, items, _, _, status, message = h.authorizeToken(r, credentialOrID)
+	}
 	if status != http.StatusOK {
-		http.Error(w, msg, status)
+		http.Error(w, message, status)
 		return
 	}
 	mediaIDText, partRaw, hasPart := strings.Cut(strings.Trim(mediaIDRaw, "/"), "/")
@@ -238,6 +265,9 @@ func (h *HTTPHandlers) Content(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if len(header) > 0 && !h.consumeDownload(w, r, hash, pack.ID, scope) {
+		return
+	}
 	w.Header().Set("Content-Type", "application/vnd.beamfall.offline-pack")
 	http.ServeContent(w, r, filepath.Base(found.CiphertextPath), info.ModTime(), f)
 }

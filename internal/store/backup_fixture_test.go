@@ -789,6 +789,8 @@ func duplicateFixtureMediaRow(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
+// Download grants are intentionally cleared on restore, so they have no row
+// parity expectation in the durable backup corpus.
 func durableFixtureTables(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT name
@@ -796,6 +798,7 @@ func durableFixtureTables(ctx context.Context, db *sql.DB) ([]string, error) {
 		WHERE schema = 'main'
 		  AND type = 'table'
 		  AND name NOT LIKE 'sqlite_%'
+		  AND name <> 'offline_pack_download_grant'
 		ORDER BY name`)
 	if err != nil {
 		return nil, err

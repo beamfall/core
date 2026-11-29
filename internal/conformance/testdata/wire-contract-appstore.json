@@ -623,6 +623,11 @@
       "tier": "session"
     },
     {
+      "field": "issueofflinepackdownloadgrant",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "itemstate",
       "effect": "read",
       "tier": "session"
@@ -14246,6 +14251,20 @@
         },
         {
           "name": "relaxed",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "issueofflinepackdownloadgrant",
+      "kind": "object",
+      "children": [
+        {
+          "name": "expiresAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "grant",
           "kind": "scalar"
         }
       ]

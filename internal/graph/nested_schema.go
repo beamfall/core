@@ -473,6 +473,8 @@ var resultTypes = map[string]any{
 	"retryofflinepack":          OfflinePackInfo{},
 	"syncofflinepackprogress":   OfflinePackInfo{},
 	"deletemypacktokens":        deleteMyPackTokensResult{},
+
+	"issueofflinepackdownloadgrant": OfflinePackDownloadGrant{},
 }
 
 var fieldArguments = map[string][]NestedArgument{

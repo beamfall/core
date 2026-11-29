@@ -12161,6 +12161,20 @@
     ]
   },
   {
+    "field": "issueofflinepackdownloadgrant",
+    "kind": "object",
+    "children": [
+      {
+        "name": "expiresAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "grant",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "itemstate",
     "kind": "object",
     "arguments": [

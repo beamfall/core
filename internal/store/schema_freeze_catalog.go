@@ -161,4 +161,5 @@ package store
 // hot path.
 // CORE-3667 adds 0146 subscription notification preferences, inbox batch size
 // and a receipt ledger scoped to the catalogue write path.
-const schemaFreezeCatalogMigrations = 142
+// CORE-3736 adds 0147 for single-use Offline Pack ciphertext download grants.
+const schemaFreezeCatalogMigrations = 143

@@ -1695,6 +1695,15 @@
       ]
     },
     {
+      "field": "issueofflinepackdownloadgrant",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "expiresAt",
+        "grant"
+      ]
+    },
+    {
       "field": "itemstate",
       "effect": "read",
       "tier": "session",
