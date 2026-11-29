@@ -12,6 +12,7 @@ import {
   setProfileSubtitleLanguages,
 } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import { isValidEnrollmentPin } from "@/lib/pinPolicy";
 import { useSession } from "@/lib/session";
 
 interface SettingsSaveState {
@@ -188,13 +189,19 @@ function EntryPinForm({
   const [pin, setPin] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const scope = useFormScope();
+  const value = pin.trim();
+  const confirmedValue = confirmation.trim();
+  const validPin = isValidEnrollmentPin(value);
+  const validConfirmation = isValidEnrollmentPin(confirmedValue);
+  const invalidPin = value !== "" && !validPin;
+  const invalidConfirmation = confirmedValue !== "" && !validConfirmation;
+  const helpID = `${id}-policy-help`;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const signal = scope.current?.signal;
-    if (busy || !signal || signal.aborted) return;
-    const value = pin.trim();
-    if (!value || value !== confirmation.trim()) {
+    if (busy || !validPin || !validConfirmation || !signal || signal.aborted) return;
+    if (value !== confirmedValue) {
       setResult("mismatch");
       return;
     }
@@ -222,10 +229,11 @@ function EntryPinForm({
           <Input
             id={`${id}-pin`}
             type="password"
-            inputMode="numeric"
             autoComplete="new-password"
             value={pin}
             onChange={(event) => setPin(event.target.value)}
+            aria-describedby={helpID}
+            aria-invalid={invalidPin || undefined}
             required
             className="w-40"
           />
@@ -235,18 +243,25 @@ function EntryPinForm({
           <Input
             id={`${id}-confirm`}
             type="password"
-            inputMode="numeric"
             autoComplete="new-password"
             value={confirmation}
             onChange={(event) => setConfirmation(event.target.value)}
+            aria-describedby={helpID}
+            aria-invalid={invalidConfirmation || undefined}
             required
             className="w-40"
           />
         </div>
-        <Button type="submit" size="sm" disabled={!pin.trim() || !confirmation.trim()}>
+        <Button type="submit" size="sm" disabled={!validPin || !validConfirmation}>
           {t(pinSet ? "restrictionsChangePin" : "restrictionsSetPin")}
         </Button>
       </fieldset>
+      <p
+        id={helpID}
+        className={`m-0 text-sm ${invalidPin || invalidConfirmation ? "text-destructive" : "text-muted-foreground"}`}
+      >
+        {t("pinSetupPolicyHelp")}
+      </p>
     </form>
   );
 }

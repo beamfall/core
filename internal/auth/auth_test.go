@@ -437,6 +437,43 @@ func TestScopeAcceptsUnexpiredSession(t *testing.T) {
 	}
 }
 
+func TestScopeRejectsBindingCycleDuringResolution(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	now := time.Unix(100, 0).UTC()
+	device := store.Device{
+		ID: "device-binding-cycle", Name: "Display", Role: store.DeviceRoleViewer,
+		SecretHash: store.HashDeviceSecret("binding-cycle-secret"),
+	}
+	session := store.Session{ID: "session-binding-cycle", DeviceID: device.ID, ProfileID: "profile-default", ExpiresAt: now.Add(time.Hour)}
+	if err := st.EnrollDevice(ctx, device, session); err != nil {
+		t.Fatal(err)
+	}
+	player, err := st.CreateProfile(ctx, "Display", store.ProfilePlayer, store.LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewServiceWithClock(st, func() time.Time { return now })
+	if _, err := service.Scope(ctx, session.ID); err != nil {
+		t.Fatalf("fixture failed to resolve scope: %v", err)
+	}
+	service.now = func() time.Time {
+		service.now = func() time.Time { return now }
+		// The expiry check runs after reading the session and before reading
+		// the Device. Advance the binding generation during that window.
+		if _, err := st.SetDevicePlayerBinding(ctx, device.ID, player.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.ClearDevicePlayerBinding(ctx, device.ID); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+	if _, err := service.Scope(ctx, session.ID); err == nil {
+		t.Fatal("Scope paired an ended session with the new binding generation")
+	}
+}
+
 func TestScopeRejectsSessionAtExpiryBoundary(t *testing.T) {
 	st := storetest.Open(t)
 	err := st.EnrollDevice(

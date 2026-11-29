@@ -83,7 +83,7 @@ func (a *LiveArtifact) validate(delivered bool) error {
 func (a *LiveArtifact) validateVersion(version uint64, delivered bool) error {
 	a.manager.mu.Lock()
 	defer a.manager.mu.Unlock()
-	if a.session.state != sessionRunning {
+	if a.session.state != sessionRunning || a.session.secure.sealed() {
 		return ErrSessionEvicted
 	}
 	if a.trackRun && a.session.artifactVersion != version {

@@ -44,6 +44,7 @@ type Handler struct {
 	encryptedObjects      EncryptedObjectWriter
 	hotSegments           *hotSegmentCache
 	sealed                SealedPredicate
+	liveRevocation        func(store.LibraryID) <-chan struct{}
 	encryptedBytes        EncryptedByteDecryptor
 	mediaResolver         func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
 	subtitleSearch        SubtitleSearcher
@@ -63,6 +64,11 @@ type SealedPredicate func(libraryID store.LibraryID) bool
 // SetSealed wires the Sealed Library predicate (ADR-0098 area 2). Nil disables it.
 func (h *Handler) SetSealed(sealed SealedPredicate) {
 	h.sealed = sealed
+}
+
+// SetEncryptedLiveRevocation wires the per-unseal token for live playback.
+func (h *Handler) SetEncryptedLiveRevocation(token func(store.LibraryID) <-chan struct{}) {
+	h.liveRevocation = token
 }
 
 // SetSelectors wires the Part selector service playbackInfo mints with, so the
@@ -2016,7 +2022,7 @@ func directMediaContentType(container, path string) string {
 
 // encryptedLiveSource is the plaintext source of a live session on an
 // Encrypted Library: a decrypting reader opened afresh for each encoder run,
-// the plaintext size, and the Sealed predicate that ends the session. It
+// the plaintext size, and the revocation token that ends the session. It
 // reports false when the file cannot be streamed decrypted.
 func (h *Handler) encryptedLiveSource(library store.Library, file store.MediaFile, check func() error) (*playback.EncryptedSource, bool) {
 	streaming, ok := h.encryptedBytes.(EncryptedByteReadSeeker)
@@ -2025,6 +2031,16 @@ func (h *Handler) encryptedLiveSource(library store.Library, file store.MediaFil
 		return nil, false
 	}
 	libraryID, path, fingerprint := library.ID, file.Path, file.ContentFingerprint
+	var revocation <-chan struct{}
+	var revoked func() bool
+	if h.liveRevocation != nil {
+		revocation = h.liveRevocation(libraryID)
+		if revocation == nil {
+			return nil, false
+		}
+	} else if sealed := h.sealed; sealed != nil {
+		revoked = func() bool { return sealed(libraryID) }
+	}
 	open := func() (io.ReadSeekCloser, error) {
 		return streaming.OpenDecryptReader(libraryID, path, encryptedClassMediaBytes, fingerprint)
 	}
@@ -2043,11 +2059,7 @@ func (h *Handler) encryptedLiveSource(library store.Library, file store.MediaFil
 	if err != nil {
 		return nil, false
 	}
-	var revoked func() bool
-	if sealed := h.sealed; sealed != nil {
-		revoked = func() bool { return sealed(libraryID) }
-	}
-	return &playback.EncryptedSource{LibraryID: string(libraryID), Fingerprint: fingerprint, Open: open, Size: size, Revoked: revoked}, true
+	return &playback.EncryptedSource{LibraryID: string(libraryID), Fingerprint: fingerprint, Open: open, Size: size, Revocation: revocation, Revoked: revoked}, true
 }
 
 // liveArtifactFile is the decrypted view of one encrypted live-session file.

@@ -1124,6 +1124,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	playbackInfo.SetSealed(sealedPredicate)
 	mediaHTTP.SetSealed(sealedPredicate)
+	mediaHTTP.SetEncryptedLiveRevocation(func(libraryID store.LibraryID) <-chan struct{} {
+		return libEncryptManager.LiveRevocation(string(libraryID))
+	})
 	mediaHTTP.SetEncryptedBytes(appLibEncryptDBCipher{manager: libEncryptManager})
 	mediaHTTP.SetEncryptedSubtitles(encryptedSubtitleExtractor{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}, appLibEncryptDBCipher{manager: libEncryptManager})
 	assetService.SetSealed(sealedPredicate)
@@ -1521,11 +1524,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// frozen into a pack manifest and a member sealed AFTER issue is denied at
 	// serve time.
 	offlinePacks.SetSealed(sealedPredicate)
+	offlinePacks.SetSealPending(func(id store.LibraryID) bool { return libEncryptManager.SealPending(string(id)) })
+	offlinePackContent := appEncryptedContentSource{manager: libEncryptManager}
+	offlinePacks.SetCommitWhileUnsealed(offlinePackContent.CommitWhileUnsealed)
 	// The pack byte route resolves each encrypted member's immutable identity
 	// from its persisted media-file row (content fingerprint keyed by the
 	// library's file inventory) — the path is only the lookup key, never the
 	// identity.
-	offlinePacks.SetEncryptedContent(appEncryptedContentSource{manager: libEncryptManager}, encryptedPredicate, func(libraryID store.LibraryID, path string) (string, string, error) {
+	offlinePacks.SetEncryptedContent(offlinePackContent, encryptedPredicate, func(libraryID store.LibraryID, path string) (string, string, error) {
 		files, err := st.MediaFilesForLibrary(context.Background(), libraryID)
 		if err != nil {
 			return "", "", err
@@ -4470,8 +4476,16 @@ type appEncryptedContentSource struct {
 	manager *libencrypt.Manager
 }
 
-func (s appEncryptedContentSource) OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
-	return s.manager.OpenDecryptReader(libraryID, ciphertextPath, libencrypt.ObjectContext{
+func (s appEncryptedContentSource) CommitWhileUnsealed(libraryIDs []string, commit func() error) error {
+	err := s.manager.CommitWhileUnsealed(libraryIDs, commit)
+	if errors.Is(err, libencrypt.ErrSealed) {
+		return store.ErrOfflinePackAuthorizationChanged
+	}
+	return err
+}
+
+func (s appEncryptedContentSource) OpenDecryptReader(ctx context.Context, libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return s.manager.OpenDecryptReaderContext(ctx, libraryID, ciphertextPath, libencrypt.ObjectContext{
 		LibraryID:         libraryID,
 		ObjectClass:       libencrypt.ObjectClass(objectClass),
 		ImmutableObjectID: immutableObjectID,

@@ -1672,8 +1672,6 @@ func (s *Sessions) transcodeLatencyBudget(session *hlsSession, path string) time
 func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sourceCapture, durationSeconds int, timeline *keyframeTimeline, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, burnText bool, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, picture *ComposedPicture, adjust ffmpeg.AudioAdjust, audioOnly bool, audioSourceStream store.MediaFileStream, audioOnlyPeak int, secure *EncryptedSource, library store.LibraryID, priority Priority) (*hlsSession, *scratchPath, error) {
 	key, src := binding.session.key, source.path
 	sourceInfo, sourceGeneration := source.info, source.generation
-	var watchSession *hlsSession
-	var watchDone <-chan struct{}
 	var discard, predecessor *sessionTeardown
 	s.mu.Lock()
 	defer func() {
@@ -1684,9 +1682,6 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		if predecessor != nil {
 			s.signalTeardowns([]*sessionTeardown{predecessor})
 			go s.joinTeardown(predecessor)
-		}
-		if watchDone != nil {
-			go s.watchLiveRevocation(watchSession, watchDone, secure.Revoked, s.liveRevocationInterval())
 		}
 	}()
 	if !binding.validLocked() {
@@ -1745,6 +1740,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	if secure != nil {
 		library = store.LibraryID(secure.LibraryID)
+		if secure.sealed() {
+			return nil, nil, ErrSessionEvicted
+		}
 	}
 	if existing != nil && existing.scratch.library == library &&
 		existing.sourceGeneration == sourceGeneration && (existing.sourceInfo == nil || sameSourceFile(existing.sourceInfo, sourceInfo)) &&
@@ -1752,7 +1750,8 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		existing.timeline == timeline && existing.degraded == degraded && rungsEqual(existing.rungs, requestedRungs) &&
 		existing.sourceVideo == sourceVideo && existing.burnSubtitleIndex == burnSubtitleIndex && (existing.burnSubtitleFile != "") == (burnText && burnSubtitleIndex >= 0) &&
 		audioProfilesEqual(existing.audioProfile, audioProfile) && equalOptionalInt(existing.audioStreamIndex, audioStreamIndex) &&
-		(existing.composed == nil) == (picture == nil) && existing.adjust == adjust && (existing.secure == nil) == (secure == nil) {
+		(existing.composed == nil) == (picture == nil) && existing.adjust == adjust && (existing.secure == nil) == (secure == nil) &&
+		(secure == nil || existing.secure.Revocation == secure.Revocation) {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -1767,7 +1766,19 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		s.allocations = make(map[*scratchAllocation]struct{})
 	}
 	s.allocations[allocation] = struct{}{}
-	defer func() { delete(s.allocations, allocation) }()
+	var revokeDone chan struct{}
+	if secure != nil && (secure.Revocation != nil || secure.Revoked != nil) {
+		revokeDone = make(chan struct{})
+		go s.watchLiveRevocation(binding.session.cutoffCtx, allocation, revokeDone, func() bool {
+			return secure.sealed() || secure.Revoked != nil && secure.Revoked()
+		}, s.liveRevocationInterval())
+	}
+	defer func() {
+		delete(s.allocations, allocation)
+		if revokeDone != nil && allocation.published == nil {
+			close(revokeDone)
+		}
+	}()
 	scratch, err := s.allocateScratchLocked(allocation, library)
 	if err != nil {
 		return nil, nil, err
@@ -1799,7 +1810,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		encodePolicy:          policy,
 	}
 	if secure != nil {
-		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID)
+		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID, secure.Revocation)
 	}
 	if err == nil {
 		write := session.writePlaylist
@@ -1820,10 +1831,12 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	current := captureSource(src, secure, s.statSource)
 	now = s.now()
+	// The fallback predicate may take a Library lease. The token is checked under mu.
+	sealed := secure != nil && secure.Revoked != nil && secure.Revoked()
 	s.mu.Lock()
 	// The setup claim excludes other publishers for this instance. Termination can still revoke this claim
 	// while its directory is being prepared.
-	if !binding.validLocked() || allocation.revoked {
+	if !binding.validLocked() || allocation.revoked || sealed || secure.sealed() {
 		err = ErrSessionEvicted
 	} else if canceled := ctx.Err(); canceled != nil {
 		err = canceled
@@ -1883,11 +1896,11 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 			session.resumeSeconds = hint.seconds
 		}
 	}
+	if revokeDone != nil {
+		allocation.published, session.revokeDone = session, revokeDone
+	}
 	s.transitionLocked(session, publishSession{composed: picture, picture: preparedPicture})
 	scratch.allocating = false
-	if session.revokeDone != nil {
-		watchSession, watchDone = session, session.revokeDone
-	}
 	return session, scratch, nil
 }
 

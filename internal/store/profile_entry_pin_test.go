@@ -40,6 +40,53 @@ func waitForProfileEntryPINVerifier(t *testing.T, st *Store, id ProfileID) strin
 	}
 }
 
+func TestSetProfileEntryPINEnrollmentPolicy(t *testing.T) {
+	st := openSeeded(t)
+	testPINEnrollmentPolicy(t, st.SetProfileEntryPIN, st.VerifyProfileEntryPIN)
+}
+
+func testPINEnrollmentPolicy(t *testing.T, set, verify func(context.Context, ProfileID, string) error) {
+	t.Helper()
+	ctx := t.Context()
+	const profileID = "profile-default"
+	if err := set(ctx, profileID, "2468"); err != nil {
+		t.Fatalf("enroll four-digit PIN: %v", err)
+	}
+	for _, pin := range []string{"", "7", "é9a", "1111", "aaaa", "1234", "4321", "98765", "١٢٣٤", "ab-4"} {
+		if err := set(ctx, profileID, pin); !errors.Is(err, invalidEnrollmentPIN) {
+			t.Errorf("rotate to %q: got %v, want enrollment ValidationError", pin, err)
+		}
+	}
+	if err := verify(ctx, profileID, "2468"); err != nil {
+		t.Fatalf("verify prior PIN after rejected rotations: %v", err)
+	}
+	for _, pin := range []string{"Ab42x7", "7890", "12٣5", "é9aβ"} {
+		if err := set(ctx, profileID, pin); err != nil {
+			t.Fatalf("rotate to %q: %v", pin, err)
+		}
+		if err := verify(ctx, profileID, pin); err != nil {
+			t.Fatalf("verify rotated PIN %q: %v", pin, err)
+		}
+	}
+}
+
+func TestVerifyProfileEntryPINAcceptsPrePolicyPIN(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const pin, profileID = "7", "profile-default"
+	verifier, err := newProfileEntryPINVerifier(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE server_config SET value = ? WHERE key = ?`,
+		verifier, profileEntryPINConfigKey(profileID)); err != nil {
+		t.Fatalf("seed pre-policy verifier: %v", err)
+	}
+	if err := st.VerifyProfileEntryPIN(ctx, profileID, pin); err != nil {
+		t.Fatalf("verify pre-policy PIN: %v", err)
+	}
+}
+
 func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -53,11 +100,12 @@ func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProfile Bravo: %v", err)
 	}
-	if err := st.SetProfileRevealPIN(ctx, a.ID, "1111"); err != nil {
+	const revealPIN, entryPIN = "4231", "5180"
+	if err := st.SetProfileRevealPIN(ctx, a.ID, revealPIN); err != nil {
 		t.Fatalf("SetProfileRevealPIN: %v", err)
 	}
 	for _, id := range []ProfileID{a.ID, b.ID} {
-		if err := st.SetProfileEntryPIN(ctx, id, "2222"); err != nil {
+		if err := st.SetProfileEntryPIN(ctx, id, entryPIN); err != nil {
 			t.Fatalf("SetProfileEntryPIN(%s): %v", id, err)
 		}
 	}
@@ -70,14 +118,14 @@ func TestProfileEntryPINIsSaltedAndIndependentFromReveal(t *testing.T) {
 	if va == vb {
 		t.Fatalf("same entry PIN produced identical verifiers %q; want per-Profile salts", va)
 	}
-	assertProfileEntryPINVerifierHashes(t, va, "2222")
-	if err := st.VerifyProfileEntryPIN(ctx, a.ID, "2222"); err != nil {
+	assertProfileEntryPINVerifierHashes(t, va, entryPIN)
+	if err := st.VerifyProfileEntryPIN(ctx, a.ID, entryPIN); err != nil {
 		t.Fatalf("VerifyProfileEntryPIN correct PIN: %v", err)
 	}
-	if err := st.VerifyProfileEntryPIN(ctx, a.ID, "1111"); !errors.Is(err, ErrProfileEntryPINMismatch) {
+	if err := st.VerifyProfileEntryPIN(ctx, a.ID, revealPIN); !errors.Is(err, ErrProfileEntryPINMismatch) {
 		t.Fatalf("Reveal PIN verified as entry PIN: %v", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, a.ID, "2222"); !errors.Is(err, ErrRevealPINMismatch) {
+	if err := st.VerifyRevealPIN(ctx, a.ID, entryPIN); !errors.Is(err, ErrRevealPINMismatch) {
 		t.Fatalf("entry PIN verified as Reveal PIN: %v", err)
 	}
 }
@@ -132,8 +180,8 @@ func TestProfileEntryPINVerifyFailsClosedWithoutVerifier(t *testing.T) {
 	if err := st.VerifyProfileEntryPIN(ctx, "profile-managed", "anything"); !errors.Is(err, ErrNoProfileEntryPIN) {
 		t.Fatalf("managed entry verification = %v, want ErrNoProfileEntryPIN", err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, "profile-managed", "2222"); !errors.Is(err, ErrNoProfileEntryPIN) {
-		t.Fatalf("managed entry PIN set = %v, want ErrNoProfileEntryPIN", err)
+	if err := st.SetProfileEntryPIN(ctx, "profile-managed", "1234"); !errors.Is(err, ErrNoProfileEntryPIN) {
+		t.Fatalf("managed entry PIN setup with a weak PIN = %v, want ErrNoProfileEntryPIN", err)
 	}
 }
 

@@ -1419,6 +1419,8 @@ func TestHLSLiveEncryptedLibraryServesTheSessionDecrypted(t *testing.T) {
 		fakeEncryptedByteDecryptor: fakeEncryptedByteDecryptor{body: []byte("plaintext-source")},
 	}
 	handler.SetEncryptedBytes(decryptor)
+	revocation := make(chan struct{})
+	handler.SetEncryptedLiveRevocation(func(store.LibraryID) <-chan struct{} { return revocation })
 
 	master := httptest.NewRecorder()
 	handler.HLS(master, httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/master.m3u8", nil))
@@ -1442,6 +1444,17 @@ func TestHLSLiveEncryptedLibraryServesTheSessionDecrypted(t *testing.T) {
 	// The source is bound by its fingerprint, never its path.
 	if decryptor.objectClass != "media-bytes" || decryptor.objectID == "" {
 		t.Fatalf("object identity = %q/%q, want media-bytes + fingerprint", decryptor.objectClass, decryptor.objectID)
+	}
+
+	// The seal arrives just after this request captures its token.
+	handler.SetEncryptedLiveRevocation(func(store.LibraryID) <-chan struct{} {
+		close(revocation)
+		return revocation
+	})
+	sealed := httptest.NewRecorder()
+	handler.HLS(sealed, httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/master.m3u8", nil))
+	if sealed.Code != http.StatusGone {
+		t.Fatalf("revoked master status = %d, want 410: %s", sealed.Code, sealed.Body.String())
 	}
 }
 

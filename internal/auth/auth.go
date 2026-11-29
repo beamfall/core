@@ -192,8 +192,8 @@ type Scope struct {
 	GrantedMediaIDs []store.MediaID
 	// DeviceSurface is the persisted client surface of the enrolled Device.
 	DeviceSurface store.DeviceSurface
-	// PlayerProfileID, PlayerDisplayName, and PlayerBindingGeneration carry the
-	// Device's durable player binding when bound to a Player Profile (ADR-0240 D2).
+	// These fields carry the Device's durable player binding. The generation
+	// stays with the Device after unbinding (ADR-0240 D2).
 	PlayerProfileID         store.ProfileID
 	PlayerDisplayName       string
 	PlayerBindingGeneration int
@@ -533,20 +533,36 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 	return scope, nil
 }
 
+var errDevicePlayerBinding = errors.New("session profile does not match device player binding")
+
 // ReauthorizeProfileScope rebuilds a Profile-bound scope's authorization from
 // profile, that Profile's current record, so a policy change after the scope
 // was resolved applies to what a long-running holder (an Offline Pack build)
 // still reads. A disabled Profile, or a managed one outside its access
 // schedule, is refused; the Library grants, certification ceilings and access
 // grants are re-derived as a session of the Profile would resolve them, and
-// Reveal and admin authority can only narrow. The session and device are not
-// re-checked.
+// Reveal and admin authority can only narrow. The Device must remain enrolled.
+// A captured Reveal requires a live, revealed session still bound to the
+// same Profile and Device.
 func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, profile store.Profile) (Scope, error) {
 	if scope.ProfileID == "" || profile.ID != scope.ProfileID {
 		return Scope{}, errors.New("profile does not match the scope")
 	}
 	if profile.Disabled {
 		return Scope{}, store.ErrProfileDisabled
+	}
+	device, err := s.store.Device(ctx, scope.DeviceID)
+	if err != nil {
+		return Scope{}, err
+	}
+	if device.Revoked {
+		return Scope{}, store.ErrDeviceRevoked
+	}
+	// ADR-0240 ends the Device's sessions when its binding changes. A
+	// long-running scope can outlive those sessions, including on unbind.
+	if device.PlayerBindingGeneration != scope.PlayerBindingGeneration ||
+		(device.PlayerProfileID != "" && profile.ID != device.PlayerProfileID) {
+		return Scope{}, errDevicePlayerBinding
 	}
 	if err := s.enforceProfileAccessSchedule(ctx, profile, scope.SessionID); err != nil {
 		return Scope{}, err
@@ -559,6 +575,12 @@ func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, prof
 		scope.Revealed = false
 		scope.Admin = false
 		scope.AdminUntil = time.Time{}
+	} else if scope.Revealed {
+		live, err := s.Scope(ctx, scope.SessionID)
+		scope.Revealed = err == nil && live.ProfileID == profile.ID && live.DeviceID == scope.DeviceID && live.Revealed
+		if scope.Revealed {
+			scope.ExpiresAt = live.ExpiresAt
+		}
 	}
 	if !scope.AllLibraries {
 		scope.LibraryIDs = append([]store.LibraryID(nil), profile.Library...)
@@ -652,7 +674,16 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	if device.PlayerProfileID != "" && session.ProfileID != device.PlayerProfileID {
 		noteCredentialRefusal(ctx, RefusalSessionInvalid)
-		return Scope{}, errors.New("session profile does not match device player binding")
+		return Scope{}, errDevicePlayerBinding
+	}
+	if device.PlayerBindingGeneration != 0 {
+		// A binding change between the session and Device reads can pair an
+		// ended session with a newer generation. Binding changes delete the
+		// sessions in the same transaction as incrementing the generation.
+		if _, err := s.store.Session(ctx, session.ID); err != nil {
+			noteCredentialRefusal(ctx, RefusalSessionInvalid)
+			return Scope{}, err
+		}
 	}
 	profile, err := s.store.Profile(ctx, session.ProfileID)
 	if err != nil {
