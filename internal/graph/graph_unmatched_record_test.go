@@ -16,6 +16,7 @@ import (
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
@@ -125,7 +126,7 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 
 	targets := []map[string]any{
 		{"scope": store.SuppressionScopeSourceRecord, "recordID": recordID},
-		{"scope": store.SuppressionScopeFile, "fingerprint": "sha256:one", "sourceHandle": "/media/one.mkv"},
+		{"scope": store.SuppressionScopeFile, "fingerprint": "sha256:one", "recordID": recordID},
 		{"scope": store.SuppressionScopeCandidate, "recordID": recordID, "candidateID": "cand-9"},
 	}
 	for _, vars := range targets {
@@ -149,7 +150,7 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 		if info.Scope == store.SuppressionScopeCandidate && info.CandidateID != "cand-9" {
 			t.Fatalf("candidate suppression = %#v, want the candidate named", info)
 		}
-		if info.Scope != store.SuppressionScopeFile && info.ActorProfileID != "profile-default" {
+		if info.ActorProfileID != "profile-default" {
 			t.Fatalf("suppression %#v carries no actor", info)
 		}
 	}
@@ -171,6 +172,115 @@ func TestSuppressUnmatchedScopesAreIndependentOverTheWire(t *testing.T) {
 			t.Fatal("resetting the candidate scope left a candidate suppression behind")
 		}
 	}
+}
+
+func TestEncryptedFileSuppressionOverGraphQL(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	handler := newTestHandlerWithStore(st)
+	mgr := libencrypt.NewManagerWithParams(newMemSecretStore(), libencrypt.TestArgon2Params)
+	handler.SetLibEncrypt(mgr)
+	libraryID := store.LibraryID(newEncryptedLibrary(t, st))
+	if _, err := mgr.Provision(string(libraryID), libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	cipher := handler.libEncryptDBCipher()
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSessionRevealed(ctx, "session-manager", true); err != nil {
+		t.Fatal(err)
+	}
+	grant := func(id store.LibraryID) {
+		t.Helper()
+		if _, err := st.SetProfileLibraries(ctx, "profile-default", []store.LibraryID{id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(libraryID)
+	const handle = "/encrypted/refusal/source"
+	const fingerprint = "sha256:encrypted-source"
+	recordID, err := st.QueueUnmatchedRecord(ctx, store.UnmatchedRecord{
+		LibraryID: libraryID, Origin: store.UnmatchedOriginScan, SourceHandle: handle,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const suppress = `mutation($recordID: String, $fingerprint: String, $sourceHandle: String) {
+		suppressUnmatched(scope: "file", recordID: $recordID, fingerprint: $fingerprint, sourceHandle: $sourceHandle)
+	}`
+	const reset = `mutation($recordID: String, $fingerprint: String) {
+		resetUnmatchedSuppression(scope: "file", recordID: $recordID, fingerprint: $fingerprint)
+	}`
+	vars := map[string]any{"recordID": recordID, "fingerprint": fingerprint, "sourceHandle": "/client-supplied/handle"}
+	if resp := postGraphJSON(t, handler, authorizeManager, suppress, vars); len(resp.Errors) != 1 || resp.Errors[0].Message != "unknown unmatched record" {
+		t.Fatalf("suppress with mismatched handle = %+v, want unknown unmatched record", resp)
+	}
+	delete(vars, "sourceHandle")
+	resetVars := map[string]any{"recordID": recordID, "fingerprint": fingerprint}
+	var suppressed bool
+	execGraph(t, handler, authorizeManager, suppress, vars, "suppressUnmatched", &suppressed)
+	if !suppressed {
+		t.Fatal("file suppression did not succeed")
+	}
+	assertList := func(id string, visible bool) {
+		t.Helper()
+		const query = `query($recordID: String) {
+			unmatchedSuppressions(recordID: $recordID) { scope key recordID sourceHandle actorProfileID createdAt }
+		}`
+		var listed []UnmatchedSuppressionInfo
+		execGraph(t, handler, authorizeManager, query, map[string]any{"recordID": id}, "unmatchedSuppressions", &listed)
+		if !visible {
+			if len(listed) != 0 {
+				t.Fatalf("suppressions = %#v, want empty", listed)
+			}
+			return
+		}
+		if len(listed) != 1 {
+			t.Fatalf("suppressions = %#v, want one file suppression", listed)
+		}
+		got := listed[0]
+		if got.Scope != "file" || got.Key != fingerprint || got.RecordID != recordID ||
+			got.SourceHandle != handle || got.ActorProfileID != "profile-default" || got.CreatedAt == "" {
+			t.Fatalf("suppression = %#v, want file suppression with record provenance", got)
+		}
+	}
+	assertList(recordID, true)
+	assertList("", true)
+
+	grant("library-local")
+	assertList(recordID, false)
+	assertList("", false)
+	if resp := postGraphJSON(t, handler, authorizeManager, suppress, vars); len(resp.Errors) != 1 || resp.Errors[0].Message != "unknown unmatched record" {
+		t.Fatalf("suppress without grant = %+v, want unknown unmatched record", resp)
+	}
+	if resp := postGraphJSON(t, handler, authorizeManager, reset, map[string]any{"fingerprint": fingerprint}); len(resp.Errors) != 1 || resp.Errors[0].Message != "unknown unmatched record" {
+		t.Fatalf("reset without record ID or grant = %+v, want unknown unmatched record", resp)
+	}
+
+	grant(libraryID)
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	assertList(recordID, false)
+	assertList("", false)
+	if active, err := st.UnmatchedSuppressed(ctx, store.SuppressionScopeFile, fingerprint); err != nil || active {
+		t.Fatalf("suppression on an open plane after sealing = %t, %v", active, err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	assertList(recordID, true)
+	var removed bool
+	execGraph(t, handler, authorizeManager, reset, resetVars, "resetUnmatchedSuppression", &removed)
+	if !removed {
+		t.Fatal("file suppression was not reset")
+	}
+	assertList(recordID, false)
 }
 
 func TestUnmatchedSuppressionVisibilityOverGraphQL(t *testing.T) {
@@ -276,6 +386,7 @@ func TestSuppressUnmatchedRequiresAnExplicitScope(t *testing.T) {
 		{},
 		{"scope": "everything", "recordID": recordID},
 		{"scope": store.SuppressionScopeFile},
+		{"scope": store.SuppressionScopeFile, "fingerprint": "sha256:one", "sourceHandle": "/media/one.mkv"},
 		{"scope": store.SuppressionScopeCandidate, "recordID": recordID},
 	} {
 		if _, err := handler.suppressUnmatched(ctx, managerScope(), request{Variables: vars}); err == nil {

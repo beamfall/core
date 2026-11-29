@@ -32,9 +32,7 @@ const SCOPES: { scope: SuppressionScope; label: StringKey; hint: StringKey }[] =
 ];
 
 /**
- * suppressionTarget builds the identity one scope addresses. Suppress and reset
- * MUST address an identity identically or a reset could silently miss its own
- * suppression, so both callers route through this single builder.
+ * suppressionTarget builds the identity and record provenance for a new suppression.
  */
 function suppressionTarget(
   scope: SuppressionScope,
@@ -43,8 +41,8 @@ function suppressionTarget(
   if (scope === "file") {
     return {
       scope,
+      recordID: record.id,
       fingerprint: record.mediaID || record.id,
-      sourceHandle: record.sourceHandle,
     };
   }
   if (scope === "candidate") {
@@ -65,8 +63,8 @@ function suppressionResetTarget(
   if (scope === "file") {
     return {
       scope,
+      recordID: active.recordID,
       fingerprint: active.key || record.mediaID || record.id,
-      sourceHandle: active.sourceHandle || record.sourceHandle,
     };
   }
   if (scope === "candidate") {

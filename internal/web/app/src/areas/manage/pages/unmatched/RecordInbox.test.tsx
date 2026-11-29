@@ -413,6 +413,14 @@ describe("RecordInbox", () => {
       recordID: "urec-1",
       candidateID: "cand-9",
     });
+
+    await user.click(screen.getByRole("radio", { name: /This file/ }));
+    await user.click(screen.getByRole("button", { name: "Suppress" }));
+    expect(suppressUnmatched).toHaveBeenLastCalledWith({
+      scope: "file",
+      recordID: "urec-1",
+      fingerprint: "urec-1",
+    });
   });
 
   // Each active suppression carries its OWN reset, and that reset addresses only

@@ -130,7 +130,7 @@ export function RecordInbox({
                       const scope = item.scope as SuppressionScope;
                       const target =
                         scope === "file"
-                          ? { scope, fingerprint: item.key, sourceHandle: item.sourceHandle }
+                          ? { scope, fingerprint: item.key, recordID: item.recordID }
                           : scope === "candidate"
                             ? {
                                 scope,

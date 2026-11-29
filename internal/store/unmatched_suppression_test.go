@@ -44,7 +44,7 @@ func TestSuppressionScopesAreIndependent(t *testing.T) {
 	}
 
 	for _, reset := range all {
-		removed, err := st.ResetUnmatchedSuppression(ctx, reset.scope, reset.key)
+		removed, err := st.ResetUnmatchedSuppression(ctx, reset.scope, reset.key, "urec-1")
 		if err != nil || !removed {
 			t.Fatalf("ResetUnmatchedSuppression(%s) = %v, %v; want a removal", reset.scope, removed, err)
 		}
@@ -117,11 +117,11 @@ func TestSuppressUnmatchedIsIdempotent(t *testing.T) {
 	if got.SourceHandle != "/media/one.mkv" || got.ActorProfileID != "profile-adult" || got.CreatedAt.IsZero() {
 		t.Fatalf("provenance = %#v, want actor, handle, and time", got)
 	}
-	removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1")
+	removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1", "urec-1")
 	if err != nil || !removed {
 		t.Fatalf("reset = %v, %v; want a single removal", removed, err)
 	}
-	if removed, err = st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1"); err != nil || removed {
+	if removed, err = st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1", "urec-1"); err != nil || removed {
 		t.Fatalf("second reset = %v, %v; want no-op", removed, err)
 	}
 }

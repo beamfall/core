@@ -33,8 +33,8 @@ type UnmatchedSuppression struct {
 	// stable content fingerprint, or the record+candidate pair. Core compares it
 	// and never parses it for meaning.
 	Key string
-	// RecordID names the Unmatched Record a candidate- or record-scoped
-	// suppression belongs to; empty for a pure file-scoped one.
+	// RecordID names the Unmatched Record that supplies the suppression's provenance.
+	// It is empty for a recordless file suppression.
 	RecordID string
 	// SourceHandle is the display handle captured at suppression time (a path or
 	// an external-id summary). Context only — never the durable identity.
@@ -69,7 +69,7 @@ func validSuppressionScope(scope string) bool {
 // write; the calling surface resolves visibility and authorization. A
 // suppression naming a record is stored on that record's plane, so the
 // provenance of an Encrypted Library's record never reaches catalog.db; one
-// naming no record, or a record no unsealed plane holds, stays in catalog.db.
+// naming no record stays in catalog.db.
 func (s *Store) SuppressUnmatched(ctx context.Context, suppression UnmatchedSuppression) error {
 	if !validSuppressionScope(suppression.Scope) {
 		return ValidationError("scope must be source-record, file, or candidate")
@@ -86,19 +86,11 @@ func (s *Store) SuppressUnmatched(ctx context.Context, suppression UnmatchedSupp
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	// A record-bearing suppression lives beside its record. A record no
-	// readable plane holds is refused rather than written to the shared
-	// catalog: it may sit on a sealed Encrypted Library plane, and its key and
-	// source handle would otherwise reach the global catalog in plaintext.
-	plane := catalogPlane{writer: s.catalogW, reader: s.catalogR}
-	if suppression.RecordID != "" {
-		recordPlane, err := s.unmatchedRecordPlaneLocked(ctx, suppression.RecordID)
-		if err != nil {
-			return err
-		}
-		plane = recordPlane
+	plane, err := s.unmatchedSuppressionPlaneLocked(ctx, suppression.RecordID)
+	if err != nil {
+		return err
 	}
-	_, err := plane.writer.ExecContext(ctx, `
+	_, err = plane.writer.ExecContext(ctx, `
 		INSERT INTO unmatched_suppression(scope, scope_key, record_id, source_handle, actor_profile_id, created_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT(scope, scope_key) DO UPDATE SET
@@ -112,12 +104,18 @@ func (s *Store) SuppressUnmatched(ctx context.Context, suppression UnmatchedSupp
 	return err
 }
 
-// ResetUnmatchedSuppression lifts exactly ONE scoped suppression and reports
-// whether a row was actually removed. Resetting one scope cannot touch a sibling
-// scope: the DELETE is keyed by (scope, key), and the three scopes never share a
-// key. Historical provenance survives in Activity — this only restores
-// eligibility.
-func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key string) (bool, error) {
+// unmatchedSuppressionPlaneLocked refuses a record on a sealed plane so its
+// suppression can never fall back to the shared catalog.
+func (s *Store) unmatchedSuppressionPlaneLocked(ctx context.Context, recordID string) (catalogPlane, error) {
+	if recordID == "" {
+		return catalogPlane{writer: s.catalogW, reader: s.catalogR}, nil
+	}
+	return s.unmatchedRecordPlaneLocked(ctx, recordID)
+}
+
+// ResetUnmatchedSuppression lifts one scoped suppression with the specified
+// record provenance. An empty recordID addresses a recordless suppression.
+func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key, recordID string) (bool, error) {
 	if !validSuppressionScope(scope) {
 		return false, ValidationError("scope must be source-record, file, or candidate")
 	}
@@ -129,20 +127,17 @@ func (s *Store) ResetUnmatchedSuppression(ctx context.Context, scope, key string
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	removed := false
-	for _, plane := range s.expressionReadPlanesLocked() {
-		result, err := plane.writer.ExecContext(ctx,
-			"DELETE FROM unmatched_suppression WHERE scope = ? AND scope_key = ?", scope, key)
-		if err != nil {
-			return false, err
-		}
-		affected, err := result.RowsAffected()
-		if err != nil {
-			return false, err
-		}
-		removed = removed || affected > 0
+	plane, err := s.unmatchedSuppressionPlaneLocked(ctx, recordID)
+	if err != nil {
+		return false, err
 	}
-	return removed, nil
+	result, err := plane.writer.ExecContext(ctx,
+		"DELETE FROM unmatched_suppression WHERE scope = ? AND scope_key = ? AND record_id IS ?", scope, key, nullString(recordID))
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
 
 // UnmatchedSuppressed is the eligibility predicate the re-import and re-scan
