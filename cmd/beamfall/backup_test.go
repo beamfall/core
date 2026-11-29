@@ -13,6 +13,7 @@ import (
 
 	backupcore "github.com/beamfall/core/internal/backup"
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/restorestage"
 	storecore "github.com/beamfall/core/internal/store"
 )
 
@@ -212,6 +213,104 @@ func TestRestoreFailureRestoresOriginalAndReportsRecoveryPaths(t *testing.T) {
 	}
 }
 
+type checkedOutput func()
+
+func (check checkedOutput) Write(p []byte) (int, error) {
+	check()
+	return len(p), nil
+}
+
+func TestRestoreKeepsOwnershipAcrossReplacement(t *testing.T) {
+	for _, rollback := range []bool{false, true} {
+		name := "publish"
+		if rollback {
+			name = "rollback"
+		}
+		t.Run(name, func(t *testing.T) {
+			manifest, dataDir, key := restoreFailureFixture(t)
+			ctx := t.Context()
+			oldRestore, oldRename := restoreBackupFn, renameRestoreDataDir
+			t.Cleanup(func() { restoreBackupFn, renameRestoreDataDir = oldRestore, oldRename })
+			failure := errors.New("injected restore failure")
+			var replacing, publishing, rolledBack, printed bool
+			renameRestoreDataDir = func(from, to string) error {
+				if from == dataDir && strings.HasPrefix(to, dataDir+".pre-restore-") {
+					replacing = true
+					if err := refuseServerLock(dataDir); !errors.Is(err, errOfflineServerRunning) {
+						t.Errorf("original lock before rename: %v", err)
+					}
+				}
+				if err := oldRename(from, to); err != nil {
+					return err
+				}
+				if to == dataDir && strings.HasPrefix(from, dataDir+".pre-restore-") {
+					rolledBack = true
+					if err := refuseServerLock(dataDir); !errors.Is(err, errOfflineServerRunning) {
+						t.Errorf("original lock after rollback: %v", err)
+					}
+				}
+				return nil
+			}
+			restoreBackupFn = func(ctx context.Context, manifest, dir string) error {
+				publishing = true
+				journal, present, err := restorestage.ReadJournal(dir)
+				if err != nil || !present {
+					t.Errorf("restore gap has no journal: present=%t err=%v", present, err)
+				} else if err := refuseServerLock(journal.Snapshot); !errors.Is(err, errOfflineServerRunning) {
+					t.Errorf("moved original lock: %v", err)
+				}
+				if release, err := lockServeDataDir(dir); err == nil {
+					release()
+					t.Error("serve acquired ownership in the restore gap")
+				}
+				if err := tokenCreate(ctx, []string{"--data-dir", dir, "--name", "competing"}, io.Discard); err == nil || !strings.Contains(err.Error(), "a restore is running or was interrupted") {
+					t.Errorf("token create in the restore gap: %v", err)
+				}
+				if rollback {
+					return partialThenFailingRestore(failure)(ctx, manifest, dir)
+				}
+				return oldRestore(ctx, manifest, dir)
+			}
+			out := checkedOutput(func() {
+				printed = true
+				if err := refuseServerLock(dataDir); !errors.Is(err, errOfflineServerRunning) {
+					t.Errorf("restored lock after handoff: %v", err)
+				}
+			})
+			err := restore(ctx, []string{"--manifest", manifest, "--data-dir", dataDir, "--key", key}, out)
+			if (rollback && !errors.Is(err, failure)) || (!rollback && err != nil) {
+				t.Fatalf("restore returned %v", err)
+			}
+			if !replacing || !publishing || rolledBack != rollback || printed == rollback {
+				t.Fatalf("restore boundaries reached: rename=%t publish=%t rollback=%t output=%t", replacing, publishing, rolledBack, printed)
+			}
+			release, err := lockServeDataDir(dataDir)
+			if err != nil {
+				t.Fatalf("settled directory remained blocked: %v", err)
+			}
+			release()
+		})
+	}
+}
+
+func TestRestoreCommandCreatesMissingTarget(t *testing.T) {
+	manifest, _, key := restoreFailureFixture(t)
+	dataDir := filepath.Join(t.TempDir(), "missing", "data")
+	var out bytes.Buffer
+	if err := restore(t.Context(), []string{"--manifest", manifest, "--data-dir", dataDir, "--key", key}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "db", "catalog.db")); err != nil {
+		t.Fatalf("restored catalog missing: %v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "restored "+dataDir {
+		t.Fatalf("restore output = %q, want the new target without a rollback copy", got)
+	}
+	if snapshots := restoreRecoveryPaths(t, dataDir, ".pre-restore-"); len(snapshots) != 0 {
+		t.Fatalf("restore kept a lock-only snapshot: %v", snapshots)
+	}
+}
+
 func TestRestoreFailureRestoresExistingEmptyDataDirectory(t *testing.T) {
 	manifest, dataDir, key := restoreFailureFixture(t)
 	if err := os.Remove(filepath.Join(dataDir, "original")); err != nil {
@@ -227,7 +326,7 @@ func TestRestoreFailureRestoresExistingEmptyDataDirectory(t *testing.T) {
 		t.Fatalf("restore err = %v, want injected failure", err)
 	}
 	entries, readErr := os.ReadDir(dataDir)
-	if readErr != nil || len(entries) != 0 {
+	if readErr != nil || len(entries) != 1 || entries[0].Name() != serverLockName {
 		t.Fatalf("restored empty data directory entries=%v err=%v", entries, readErr)
 	}
 	failed := restoreRecoveryPaths(t, dataDir, ".failed-restore-")
@@ -332,6 +431,9 @@ func TestRestoreRollbackSyncFailureReportsPreservedPaths(t *testing.T) {
 	err := restore(context.Background(), []string{"--manifest", manifest, "--data-dir", dataDir, "--key", key}, io.Discard)
 	if !errors.Is(err, restoreFailure) || !strings.Contains(err.Error(), rollbackSyncFailure.Error()) {
 		t.Fatalf("restore err = %v, want restore and rollback sync failures", err)
+	}
+	if _, present, err := restorestage.ReadJournal(dataDir); err != nil || !present {
+		t.Fatalf("restore journal after undurable rollback: present=%t err=%v", present, err)
 	}
 	failed := restoreRecoveryPaths(t, dataDir, ".failed-restore-")
 	if len(failed) != 1 {

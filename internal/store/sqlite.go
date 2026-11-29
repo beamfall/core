@@ -77,7 +77,7 @@ type Options struct {
 	// RequireExisting refuses to open a data directory that holds no Beamfall
 	// database, and creates nothing there (CORE-1599). Offline commands that
 	// only make sense against an existing server (pairing-code,
-	// reset-admin-password, the capabilities overrides) set it so a mistyped --data-dir is
+	// reset-admin-password) set it so a mistyped --data-dir is
 	// reported instead of silently becoming a new, empty server.
 	RequireExisting bool
 }
@@ -127,6 +127,46 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 	return open(ctx, dataDir, opts, false)
 }
 
+// OpenCatalogForInspection opens the existing catalog for read queries only.
+// It reads the live WAL and leaves migrations and recovery to the owner.
+func OpenCatalogForInspection(ctx context.Context, dataDir string) (*Store, error) {
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve data-dir: %w", err)
+	}
+	if err := refuseInterruptedRestorePublish(dataDir); err != nil {
+		return nil, err
+	}
+	if err := RequireExistingDataDir(ctx, dataDir); err != nil {
+		return nil, err
+	}
+	if err := guardDataDirPlacement(dataDir, false); err != nil {
+		return nil, err
+	}
+	catalogPath := filepath.Join(dataDir, "db", "catalog.db")
+	dsn := sqliteDSN(catalogPath, []string{"query_only(1)", "busy_timeout(10000)"}, "") + "&mode=ro"
+	catalog, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := catalog.PingContext(ctx); err != nil {
+		_ = catalog.Close()
+		return nil, err
+	}
+	return &Store{catalogR: catalog}, nil
+}
+
+func refuseInterruptedRestorePublish(dataDir string) error {
+	_, err := os.Lstat(filepath.Join(dataDir, restorePublishTransactionName))
+	if err == nil {
+		return errRestorePublishInterrupted
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // OpenOwner opens the store and completes startup recovery. The caller must
 // hold server.lock for the lifetime of the store, or own a private data directory.
 func OpenOwner(ctx context.Context, dataDir string, opts Options) (*Store, error) {
@@ -164,11 +204,8 @@ func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store
 		if err := recoverRestorePublish(dataDir); err != nil {
 			return nil, fmt.Errorf("recover interrupted restore publish: %w", err)
 		}
-	} else if _, err := os.Lstat(filepath.Join(dataDir, restorePublishTransactionName)); !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			return nil, err
-		}
-		return nil, errRestorePublishInterrupted
+	} else if err := refuseInterruptedRestorePublish(dataDir); err != nil {
+		return nil, err
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -276,9 +313,6 @@ func (s *Store) RecoverStartup(ctx context.Context) error {
 	}
 	if err := s.resumeProfileFootprintDeletes(ctx); err != nil {
 		return fmt.Errorf("resume profile-footprint deletion: %w", err)
-	}
-	if err := recordSuccessfulMigrationBoot(s.dataDir); err != nil {
-		return fmt.Errorf("record successful migration boot: %w", err)
 	}
 	return nil
 }

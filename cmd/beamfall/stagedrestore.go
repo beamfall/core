@@ -6,17 +6,16 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/beamfall/core/internal/restorestage"
 	"github.com/beamfall/core/internal/store"
 )
 
-// errStagedRestoreUnsafe marks a staged restore failure that left the data
-// directory missing or the original only in the rollback copy. Starting then
-// would boot an empty server beside the preserved original, so the start
-// stops and the restore journal stays for the next start to refuse on.
-var errStagedRestoreUnsafe = errors.New("staged restore failed and the original data was not put back")
+// errStagedRestoreUnsafe stops startup when a restore did not establish a
+// durable, usable data directory or could not finish the lock handoff.
+var errStagedRestoreUnsafe = errors.New("restore could not be settled safely")
 
 // applyStagedRestore runs a restore an admin staged from the console
 // (CORE-1720). The caller holds the data directory's server lock (release),
@@ -50,19 +49,10 @@ func applyStagedRestore(ctx context.Context, dataDir string, logger *slog.Logger
 		result.Error = restoreErr.Error()
 		logger.Error("staged restore failed; starting on the original data", "error", restoreErr)
 	default:
-		// The held lock file moved with the original into the rollback
-		// copy; take the restored directory's lock before the journal goes,
-		// so a server racing this start still finds the journal and stops.
-		restored, lockErr := acquireServerLock(dataDir)
+		restored, lockErr := handoffRestoreLock(dataDir)
 		release()
-		// The restore is complete and the rollback copy whole, so the
-		// journal goes even when another start took the restored directory
-		// first; keeping it would refuse every later start.
-		if err := restorestage.ClearJournal(dataDir); err != nil {
-			if restored != nil {
-				restored()
-			}
-			return nil, fmt.Errorf("staged restore applied but its journal could not be cleared: %w", err)
+		if errors.Is(lockErr, errStagedRestoreUnsafe) {
+			return nil, lockErr
 		}
 		result.OK = true
 		result.RollbackCopy = snapshot
@@ -71,7 +61,7 @@ func applyStagedRestore(ctx context.Context, dataDir string, logger *slog.Logger
 			if err := restorestage.WriteResult(dataDir, result); err != nil {
 				logger.Error("staged restore result could not be recorded", "error", err)
 			}
-			return nil, fmt.Errorf("staged restore applied, but the restored data directory could not be locked: %w", lockErr)
+			return nil, lockErr
 		}
 		release = restored
 	}
@@ -81,11 +71,7 @@ func applyStagedRestore(ctx context.Context, dataDir string, logger *slog.Logger
 	return release, nil
 }
 
-// runStagedRestore claims the staged set and restores it, journaling the
-// rollback copy's path before the live data directory is renamed to it. It
-// clears the journal on a failure that left the original in place and wraps
-// errStagedRestoreUnsafe, keeping the journal, on one that did not. On
-// success the journal stays for the caller to clear once it holds the lock.
+// runStagedRestore claims and verifies the staged set before replacing data.
 func runStagedRestore(ctx context.Context, dataDir string, replaceIdentity bool) (string, error) {
 	claimed, manifest, err := restorestage.Claim(dataDir, time.Now())
 	if err != nil {
@@ -100,28 +86,60 @@ func runStagedRestore(ctx context.Context, dataDir string, replaceIdentity bool)
 	if err := store.PreflightRestoreIdentity(ctx, manifest, dataDir, replaceIdentity); err != nil {
 		return "", err
 	}
+	return replaceRestoreDataDir(ctx, manifest, dataDir)
+}
+
+// replaceRestoreDataDir requires the original server lock. The durable journal
+// excludes other owners while the lock file is at the rollback path. On success
+// the caller must hand off the lock before releasing the original one.
+func replaceRestoreDataDir(ctx context.Context, manifest, dataDir string) (string, error) {
+	dataDir = filepath.Clean(dataDir)
 	snapshot := newRestoreSnapshotPath(dataDir)
 	journal := restorestage.Journal{StartedAt: time.Now().UTC().Format(time.RFC3339), Snapshot: snapshot}
 	if err := restorestage.WriteJournal(dataDir, journal); err != nil {
 		return "", err
 	}
 	if _, err := snapshotRestoreDataDirTo(dataDir, snapshot); err != nil {
-		return "", settleFailedStagedRestore(dataDir, snapshot, err)
+		return "", settleFailedRestore(dataDir, snapshot, err)
 	}
 	if err := restoreBackupFn(ctx, manifest, dataDir); err != nil {
-		return snapshot, settleFailedStagedRestore(dataDir, snapshot, rollbackFailedRestoreDataDir(dataDir, snapshot, err))
+		return snapshot, settleFailedRestore(dataDir, snapshot, rollbackFailedRestoreDataDir(dataDir, snapshot, err))
 	}
 	return snapshot, nil
 }
 
-// settleFailedStagedRestore clears the journal when the original data is
+// handoffRestoreLock protects the restored directory before clearing its journal.
+func handoffRestoreLock(dataDir string) (func(), error) {
+	restored, _, lockErr := takeServerLock(dataDir, false)
+	if lockErr != nil && !errors.Is(lockErr, errServerLockHeld) {
+		return nil, fmt.Errorf("%w: the restored data directory could not be locked: %w", errStagedRestoreUnsafe, lockErr)
+	}
+	// A contender can briefly hold the new lock while checking the journal.
+	// The replacement is already durable, so that contender can proceed safely
+	// once the journal clears, and this caller must stop if it missed the lock.
+	if err := restorestage.ClearJournal(dataDir); err != nil {
+		if restored != nil {
+			restored()
+		}
+		return nil, fmt.Errorf("%w: restore applied but its journal could not be cleared: %w", errStagedRestoreUnsafe, err)
+	}
+	if lockErr != nil {
+		return nil, fmt.Errorf("restore applied, but the restored data directory could not be locked: %w", lockErr)
+	}
+	return restored, nil
+}
+
+// settleFailedRestore clears the journal when the original data is
 // back in the data directory and otherwise keeps it and marks the failure
 // unsafe to start on.
-func settleFailedStagedRestore(dataDir, snapshot string, failure error) error {
-	_, snapErr := os.Lstat(snapshot)
-	_, dataErr := os.Lstat(dataDir)
-	if snapErr == nil || dataErr != nil {
-		return fmt.Errorf("%w: %w", errStagedRestoreUnsafe, failure)
+func settleFailedRestore(dataDir, snapshot string, failure error) error {
+	if errors.Is(failure, errStagedRestoreUnsafe) {
+		return failure
+	}
+	_, snapErr := os.Lstat(snapshot) // #nosec G703 -- generated sibling of the operator's data directory; metadata only
+	_, dataErr := os.Lstat(dataDir)  // #nosec G703 -- operator-chosen data directory; metadata only
+	if !errors.Is(snapErr, os.ErrNotExist) || dataErr != nil {
+		return fmt.Errorf("%w: the original data was not put back: %w", errStagedRestoreUnsafe, failure)
 	}
 	if err := restorestage.ClearJournal(dataDir); err != nil {
 		return fmt.Errorf("%w: %w; the original data is back but the restore journal could not be cleared: %w", errStagedRestoreUnsafe, failure, err)
@@ -129,7 +147,7 @@ func settleFailedStagedRestore(dataDir, snapshot string, failure error) error {
 	return failure
 }
 
-// refuseInterruptedRestore stops a start while a staged restore's journal
+// refuseInterruptedRestore stops a start while a restore journal
 // exists: another start is replacing the data directory, or one stopped
 // partway and the original data may be only in the rollback copy.
 func refuseInterruptedRestore(dataDir string) error {
@@ -138,7 +156,7 @@ func refuseInterruptedRestore(dataDir string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("a staged restore journal exists at %s and could not be read (%w); a restore is running or was interrupted. Inspect the data directory and remove the journal to start", restorestage.JournalPath(dataDir), err)
+		return fmt.Errorf("a restore journal exists at %s and could not be read (%w); a restore is running or was interrupted. Inspect the data directory and remove the journal to start", restorestage.JournalPath(dataDir), err)
 	}
-	return fmt.Errorf("a staged restore is running or was interrupted: the original data is at %s. Stop any other server, keep the data directory %s or move the original back to it, then remove %s to start", journal.Snapshot, dataDir, restorestage.JournalPath(dataDir))
+	return fmt.Errorf("a restore is running or was interrupted: the original data may be at %s. Stop any other server, inspect the data directory %s and the rollback copy, then remove %s once the correct data is in place", journal.Snapshot, dataDir, restorestage.JournalPath(dataDir))
 }

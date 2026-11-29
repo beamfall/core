@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 
 	"github.com/beamfall/core/internal/capabilities"
@@ -26,9 +25,7 @@ func capabilitiesCommand(args []string, stdout io.Writer) error {
 	}
 	// Reflect the *runtime* capability state: apply the operator's
 	// persisted Workflow toggle overrides so a flipped capability is immediately
-	// visible. The normal store is opened best-effort — on a box with no data dir
-	// yet (or a running server holding the lock) the command still reports the
-	// default state rather than failing.
+	// visible. When no readable catalog exists, report defaults.
 	report := capabilities.CurrentWithOverrides(workflowOverrides())
 	report.Version = ""
 	report.Commit = ""
@@ -44,19 +41,17 @@ Print runtime capabilities. With --version, print build metadata instead.
 `
 
 // workflowOverrides reads the operator's persisted Workflow capability toggles
-// from the store. It is best-effort: any error (no data dir, store locked by a
-// running server, capability set unsupported) yields nil overrides so the
-// command falls back to the default runtime state.
+// from the live catalog. A missing or unreadable catalog yields nil overrides.
 func workflowOverrides() map[string]bool {
 	cfg := config.Default()
 	if value := os.Getenv("BEAMFALL_DATA_DIR"); value != "" {
 		cfg.DataDir = value
 	}
-	if _, err := os.Stat(cfg.DataDir); err != nil {
+	if err := refuseInterruptedRestore(cfg.DataDir); err != nil {
 		return nil
 	}
 	ctx := context.Background()
-	st, err := store.Open(ctx, cfg.DataDir, store.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), RequireExisting: true})
+	st, err := store.OpenCatalogForInspection(ctx, cfg.DataDir)
 	if err != nil {
 		return nil
 	}

@@ -2266,6 +2266,11 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		a.logger.Error("http server failed", "error", err)
 		return err
 	}
+	if ctx.Err() == nil {
+		if err := a.store.RecordSuccessfulServerBoot(); err != nil {
+			a.logger.Error("record successful migration boot", "error", err)
+		}
+	}
 	a.addrMu.Lock()
 	a.addr = listener.Addr().String()
 	a.addrMu.Unlock()

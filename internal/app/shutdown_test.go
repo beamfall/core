@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -312,6 +313,57 @@ func TestRunRefusesASecondStart(t *testing.T) {
 	waitForShutdownRun(t, runDone)
 	if err := beamfall.Run(context.Background()); !errors.Is(err, errAlreadyRun) {
 		t.Fatalf("Run after shutdown = %v, want %v", err, errAlreadyRun)
+	}
+}
+
+func TestRunRecordsMigrationBootOnlyAfterListenerBinds(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Addr = "127.0.0.1:0"
+	cfg.Discovery.Enabled = false
+	ctx := t.Context()
+	soakPath := filepath.Join(cfg.DataDir, "backups", "pre-migration", ".soak.json")
+	failed, err := New(ctx, cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenFailure := errors.New("injected listener bind failure")
+	originalListen := listenTCP
+	listenTCP = func(_, _ string) (net.Listener, error) { return nil, listenFailure }
+	t.Cleanup(func() { listenTCP = originalListen })
+	runErr := failed.Run(ctx)
+	listenTCP = originalListen
+	if !errors.Is(runErr, listenFailure) {
+		t.Fatalf("failed startup returned %v", runErr)
+	}
+	if _, err := os.Stat(soakPath); !os.IsNotExist(err) {
+		t.Fatalf("failed listener bind created soak state: %v", err)
+	}
+
+	ready, err := New(ctx, cfg, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- ready.Run(runCtx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("server run returned %v", err)
+		}
+	})
+	addrCtx, stopWaiting := context.WithTimeout(ctx, 5*time.Second)
+	defer stopWaiting()
+	if ready.Addr(addrCtx) == "" {
+		t.Fatal("server did not bind")
+	}
+	raw, err := os.ReadFile(soakPath) // #nosec G304 -- fixed path in the test's private data directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct{ SuccessfulBoots int }
+	if err := json.Unmarshal(raw, &state); err != nil || state.SuccessfulBoots != 1 {
+		t.Fatalf("successful boot retention state = %s, err=%v", raw, err)
 	}
 }
 

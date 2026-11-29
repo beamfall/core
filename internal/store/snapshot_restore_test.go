@@ -190,7 +190,7 @@ func TestMigrationSessionSnapshotCapturesAllDatabasesBeforeMigrations(t *testing
 }
 
 func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := migratedDataDir(t)
 	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
 	if err := os.MkdirAll(backupDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -216,6 +216,21 @@ func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T)
 		}
 		paths = append(paths, path)
 	}
+	for range migrationSnapshotSoakBoots {
+		offline, err := OpenOwner(t.Context(), dataDir, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := offline.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, migrationSoakStateFile)); !os.IsNotExist(err) {
+		t.Fatalf("offline opens created retention state: %v", err)
+	}
+	if _, err := os.Stat(paths[0]); err != nil {
+		t.Fatalf("offline opens pruned the oldest snapshot: %v", err)
+	}
 	for boot := 1; boot <= migrationSnapshotSoakBoots; boot++ {
 		if err := recordSuccessfulMigrationBoot(dataDir); err != nil {
 			t.Fatal(err)
@@ -236,7 +251,7 @@ func TestMigrationSnapshotSoakPrunesOldestOnlyAfterSuccessfulBoots(t *testing.T)
 	}
 }
 
-func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerBoot(t *testing.T) {
+func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerOpen(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	st, err := OpenOwner(ctx, dataDir, Options{})
@@ -247,10 +262,6 @@ func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerBoot(t *testing.T)
 		t.Fatal(err)
 	}
 	statePath := filepath.Join(dataDir, "backups", "pre-migration", migrationSoakStateFile)
-	before, err := os.ReadFile(statePath) //nolint:gosec // G304: statePath is test-local beneath dataDir from t.TempDir.
-	if err != nil {
-		t.Fatal(err)
-	}
 	st, err = Open(ctx, dataDir, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -271,12 +282,8 @@ func TestSnapshotSoakDoesNotAdvanceOnOrdinaryOpenOrFailedOwnerBoot(t *testing.T)
 	if _, err := OpenOwner(ctx, dataDir, Options{}); err == nil {
 		t.Fatal("newer-schema migration boot unexpectedly succeeded")
 	}
-	after, err := os.ReadFile(statePath) //nolint:gosec // G304: statePath is test-local beneath dataDir from t.TempDir.
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(after, before) {
-		t.Fatalf("ordinary open or failed owner boot advanced soak state: before=%s after=%s", before, after)
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("ordinary open or failed owner open created soak state: %v", err)
 	}
 }
 

@@ -159,7 +159,10 @@ func configModeFlags(fs *flag.FlagSet, write bool) func(ctx context.Context) (co
 		if err := refuseServerLock(dataDir); err != nil {
 			return nil, nil, err
 		}
-		st, err := store.Open(ctx, dataDir, store.Options{})
+		if err := refuseInterruptedRestore(dataDir); err != nil {
+			return nil, nil, err
+		}
+		st, err := store.OpenCatalogForInspection(ctx, dataDir)
 		if err != nil {
 			return nil, nil, err
 		}

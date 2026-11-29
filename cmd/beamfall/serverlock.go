@@ -123,6 +123,14 @@ func lockDataDir(dataDir string, createDir bool) (func(), error) {
 
 var errOfflineServerRunning = errors.New("server appears to be running; stop the server, then run this command again")
 
+func lockOfflineDataDir(dataDir string, createDir bool) (func(), error) {
+	release, err := lockDataDir(dataDir, createDir)
+	if errors.Is(err, errServerLockHeld) {
+		return nil, errOfflineServerRunning
+	}
+	return release, err
+}
+
 // openOfflineStore holds server.lock from recovery through the requested write.
 func openOfflineStore(ctx context.Context, dataDir string, opts store.Options) (*store.Store, func(), error) {
 	if opts.RequireExisting {
@@ -135,10 +143,8 @@ func openOfflineStore(ctx context.Context, dataDir string, opts store.Options) (
 			return nil, nil, err
 		}
 	}
-	release, err := lockDataDir(dataDir, !opts.RequireExisting)
+	release, err := lockOfflineDataDir(dataDir, !opts.RequireExisting)
 	switch {
-	case errors.Is(err, errServerLockHeld):
-		return nil, nil, errOfflineServerRunning
 	case opts.RequireExisting && errors.Is(err, os.ErrNotExist):
 		return nil, nil, fmt.Errorf("%w in %s", store.ErrNoDataDir, dataDir)
 	case err != nil:
@@ -157,7 +163,7 @@ func openOfflineStore(ctx context.Context, dataDir string, opts store.Options) (
 
 // refuseServerLock fails when a running server holds the data directory's
 // server lock. It only probes: the lock is released again before returning,
-// so offline commands may rename or replace the data directory afterwards.
+// and a writer must still acquire and retain the lock before making changes.
 func refuseServerLock(dataDir string) error {
 	f, err := os.OpenFile(filepath.Join(dataDir, serverLockName), os.O_RDWR, 0) // #nosec G304 G703 -- operator-chosen data directory; fixed file name
 	if errors.Is(err, os.ErrNotExist) {
