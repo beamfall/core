@@ -11,6 +11,7 @@ import {
   sleepFadeSeconds,
   sleepRemaining,
 } from "./listening";
+import type { PartPlayback } from "./partTimeline";
 import { noteSleepStop } from "./sleepStop";
 import {
   cancelFadeAdvance,
@@ -37,8 +38,9 @@ export function usePlaybackSpeed(videoRef: VideoRef, speed: number, enabled: boo
     video.defaultPlaybackRate = speed;
     video.playbackRate = speed;
     return () => {
-      video.defaultPlaybackRate = 1;
-      if (video.playbackRate === speed) video.playbackRate = 1;
+      const current = videoRef.current ?? video;
+      current.defaultPlaybackRate = 1;
+      if (current.playbackRate === speed) current.playbackRate = 1;
     };
   }, [videoRef, speed, enabled]);
 }
@@ -164,6 +166,7 @@ export function useSleepTimer(
   mediaID: string,
   enabled: boolean,
   durationSeconds: number | undefined,
+  multipart?: PartPlayback,
 ): {
   timer: SleepTimer | null;
   remaining: number | null;
@@ -213,9 +216,11 @@ export function useSleepTimer(
     };
     const measure = () =>
       sleepRemaining(timer, Date.now(), {
-        currentTime: video.currentTime,
+        currentTime: multipart?.position() ?? video.currentTime,
         playbackRate: video.playbackRate,
-        duration: playbackDurationSeconds(durationRef.current, video.duration) || Number.NaN,
+        duration:
+          multipart?.durationSeconds ??
+          (playbackDurationSeconds(durationRef.current, video.duration) || Number.NaN),
       });
     const fade = (left: number) => {
       // The listener's own volume, or a skip's fade, ends this fade, keeping their level.
@@ -249,12 +254,17 @@ export function useSleepTimer(
     // A pause gives the level back at once; a play starts what is left of the fade afresh.
     const playState = () => tick();
     const bind = (next: HTMLVideoElement) => {
-      video.removeEventListener("pause", playState);
-      video.removeEventListener("play", playState);
+      unbind();
       letGo();
       video = next;
-      video.addEventListener("pause", playState);
-      video.addEventListener("play", playState);
+      listen();
+    };
+    const events = ["pause", "play", "timeupdate", "partended"];
+    const listen = () => {
+      for (const event of events) video.addEventListener(event, playState);
+    };
+    const unbind = () => {
+      for (const event of events) video.removeEventListener(event, playState);
     };
     function tick() {
       clearTimeout(finish);
@@ -281,16 +291,14 @@ export function useSleepTimer(
     }
     tick();
     const interval = setInterval(tick, SLEEP_POLL_MS);
-    video.addEventListener("pause", playState);
-    video.addEventListener("play", playState);
+    listen();
     return () => {
       clearInterval(interval);
       clearTimeout(finish);
-      video.removeEventListener("pause", playState);
-      video.removeEventListener("play", playState);
+      unbind();
       letGo();
     };
-  }, [videoRef, timer, enabled]);
+  }, [videoRef, timer, enabled, multipart]);
 
   return { timer, remaining: timer ? remaining : null, setTimer };
 }

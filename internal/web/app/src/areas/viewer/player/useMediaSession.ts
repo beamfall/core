@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useT } from "@/lib/i18n";
 import type { PlaybackNext } from "../lib/playback";
 import { resetStillWatching } from "../lib/stillWatching";
+import type { PartPlayback } from "./partTimeline";
 import { markViewerIntent } from "./viewerIntent";
 
 // Browser Media Session API integration (ADR-0084 §43). The Media Session is a
@@ -47,6 +48,7 @@ export interface MediaSessionOptions {
    * and lands at that song position in the stream. 1 when nothing was applied.
    */
   songScale?: number;
+  multipart?: PartPlayback;
   /**
    * The listener's skip interval in seconds (global or per container,
    * CORE-2960): the step for an OS seek that names no offset. 10 by default.
@@ -66,6 +68,7 @@ export function useMediaSession({
   album,
   artworkURL,
   songScale = 1,
+  multipart,
   skipSeconds = SEEK_STEP_SECONDS,
 }: MediaSessionOptions): void {
   const t = useT();
@@ -126,19 +129,23 @@ export function useMediaSession({
       markViewerIntent();
       resetStillWatching();
       const step = details?.seekOffset ?? skip;
-      video.currentTime = Math.max(0, video.currentTime - step / scale);
+      if (multipart) multipart.seek(multipart.position() - step);
+      else video.currentTime = Math.max(0, video.currentTime - step / scale);
     });
     safeSet("seekforward", (details) => {
       markViewerIntent();
       resetStillWatching();
       const step = details?.seekOffset ?? skip;
       const end = Number.isFinite(video.duration) ? video.duration : Infinity;
-      video.currentTime = Math.min(end, video.currentTime + step / scale);
+      if (multipart) multipart.seek(multipart.position() + step);
+      else video.currentTime = Math.min(end, video.currentTime + step / scale);
     });
     safeSet("seekto", (details) => {
       markViewerIntent();
       resetStillWatching();
-      if (details?.seekTime != null) video.currentTime = details.seekTime / scale;
+      if (details?.seekTime == null) return;
+      if (multipart) multipart.seek(details.seekTime);
+      else video.currentTime = details.seekTime / scale;
     });
     // nexttrack only when the server pre-minted a next item; the advance is
     // routed through the player's own handler (Stream-Token'd, queue-aware).
@@ -156,13 +163,14 @@ export function useMediaSession({
     };
     const syncPosition = () => {
       if (typeof ms.setPositionState !== "function") return;
-      if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+      const duration = multipart?.durationSeconds ?? video.duration * scale;
+      if (!Number.isFinite(duration) || duration <= 0) return;
       try {
         // Song time: a stream second covers `scale` song seconds, so the
         // song advances at the element's rate times the applied tempo.
         ms.setPositionState({
-          duration: video.duration * scale,
-          position: Math.min(video.currentTime, video.duration) * scale,
+          duration,
+          position: multipart?.position() ?? Math.min(video.currentTime, video.duration) * scale,
           playbackRate: (video.playbackRate || 1) * scale,
         });
       } catch {
@@ -197,5 +205,15 @@ export function useMediaSession({
       }
       ms.playbackState = "none";
     };
-  }, [videoRef, active, next, onNext, onNextTrack, onPreviousTrack, songScale, skipSeconds]);
+  }, [
+    videoRef,
+    active,
+    next,
+    onNext,
+    onNextTrack,
+    onPreviousTrack,
+    songScale,
+    skipSeconds,
+    multipart,
+  ]);
 }

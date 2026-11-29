@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useState } from "react";
+import type { PartPlayback } from "./partTimeline";
 
 /** The audio Playing next card shows over an item's final seconds (CORE-3216). */
 export const PLAYING_NEXT_SECONDS = 12;
@@ -11,12 +12,14 @@ export function usePlayingNext({
   videoRef,
   itemKey,
   enabled,
+  multipart,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   /** Stable per item: a new item re-arms a dismissed card. */
   itemKey: string;
   /** Whether a next item exists and the card may show. */
   enabled: boolean;
+  multipart?: PartPlayback;
 }): { visible: boolean; remaining: number; dismiss: () => void } {
   const [remaining, setRemaining] = useState<number | null>(null);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
@@ -28,10 +31,11 @@ export function usePlayingNext({
       return;
     }
     const update = () => {
-      const left = video.duration - video.currentTime;
+      const duration = multipart?.durationSeconds ?? video.duration;
+      const left = duration - (multipart?.position() ?? video.currentTime);
       const inWindow =
-        Number.isFinite(video.duration) &&
-        video.duration > PLAYING_NEXT_SECONDS &&
+        Number.isFinite(duration) &&
+        duration > PLAYING_NEXT_SECONDS &&
         !video.ended &&
         left > 0 &&
         left <= PLAYING_NEXT_SECONDS;
@@ -43,7 +47,7 @@ export function usePlayingNext({
     return () => {
       for (const name of events) video.removeEventListener(name, update);
     };
-  }, [videoRef, enabled, itemKey]);
+  }, [videoRef, enabled, itemKey, multipart]);
 
   return {
     visible: remaining !== null && dismissedKey !== itemKey,

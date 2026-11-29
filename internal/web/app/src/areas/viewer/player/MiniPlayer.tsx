@@ -13,6 +13,7 @@ import { useT } from "@/lib/i18n";
 import { formatAriaTime, formatClockTime, playbackDurationSeconds } from "../lib/transport";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
 import { NeighbourTip } from "./NeighbourTip";
+import type { PartPlayback } from "./partTimeline";
 import { useWaveform, type WaveformInput } from "./useWaveform";
 import { markViewerIntent } from "./viewerIntent";
 import { WaveformBars } from "./WaveformBars";
@@ -35,6 +36,7 @@ export function MiniPlayer({
   mediaID,
   songScale,
   durationSeconds,
+  multipart,
   onNext,
   nextTitle,
   onPrevious,
@@ -58,6 +60,7 @@ export function MiniPlayer({
    * `video.duration` only covers what has been encoded so far.
    */
   durationSeconds?: number;
+  multipart?: PartPlayback;
   onNext?: () => void;
   /** The queue's next title, named on Next as the full player does. */
   nextTitle?: string;
@@ -85,8 +88,10 @@ export function MiniPlayer({
     const sync = () => {
       setPaused(video.paused);
       setTime({
-        current: video.currentTime * songScale,
-        duration: playbackDurationSeconds(durationSeconds, video.duration * songScale),
+        current: multipart?.position() ?? video.currentTime * songScale,
+        duration:
+          multipart?.durationSeconds ??
+          playbackDurationSeconds(durationSeconds, video.duration * songScale),
       });
     };
     sync();
@@ -95,7 +100,7 @@ export function MiniPlayer({
     return () => {
       for (const name of events) video.removeEventListener(name, sync);
     };
-  }, [videoRef, songScale, durationSeconds]);
+  }, [videoRef, songScale, durationSeconds, multipart]);
 
   // Commands from the Profile's other devices keep driving the docked player
   // (CORE-1678), as they drive the full player's transport.
@@ -107,6 +112,7 @@ export function MiniPlayer({
     stop: onStop,
     restart: onRestart,
     songScale,
+    seek: multipart?.seek,
   });
 
   function togglePlay() {
@@ -122,7 +128,8 @@ export function MiniPlayer({
     const clamped = Math.max(0, Math.min(time.duration, songSeconds));
     // A Watch Party keeps this seek rather than correcting it back (CORE-1677).
     markViewerIntent();
-    video.currentTime = clamped / songScale;
+    if (multipart) multipart.seek(clamped);
+    else video.currentTime = clamped / songScale;
     setTime((prev) => ({ ...prev, current: clamped }));
   }
 
