@@ -1,0 +1,11 @@
+# Tasks (CORE-2966)
+
+- [x] 1. OpenSpec change
+- [x] 2. Identify helpers for the subscription container; store `FollowedSubscriptions` and
+      `EntitiesSharingNeighbors` with tests
+- [x] 3. Graph fields `feedCategories`, `categoryFeeds`, `followSuggestions`, registrations, tests
+- [x] 4. Directory category adapter (Podcast Index trending by category when keyed, iTunes genre
+      search otherwise), cached like trending, with loopback tests
+- [x] 5. Wire goldens regenerated (no new published version: the lead reconciles versions)
+- [x] 6. Web Discover layout, strings, tests
+- [ ] 7. Follow-up: plugin-declared Discover Layout and a non-Media `directory` Source
