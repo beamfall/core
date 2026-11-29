@@ -182,7 +182,7 @@ func (s *Service) chapterMarkers(ctx context.Context, id store.MediaID, filter s
 		return nil, err
 	}
 	var chapters []ManifestMarker
-	for _, marker := range markers {
+	for _, marker := range store.PreferredChapterMarkers(markers) {
 		if marker.SegmentKind != "" {
 			continue
 		}

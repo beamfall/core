@@ -1,12 +1,12 @@
-- [ ] `internal/plugin`: `DocumentMapping` and `ScraperExtensions.Documents`
-- [ ] `internal/scrape`: per-item document links resolved from the raw feed, keyed by entry GUID
-- [ ] `internal/lyrics`: transcript parsers (SRT, WebVTT, JSON segments, HTML, plain)
-- [ ] `internal/chapters`: chapters JSON and show-notes timestamp parsers
-- [ ] `internal/store`: catalog migration `media_document`, document read and write, chapter source precedence
-- [ ] `internal/ingest`: `DocumentPublisher` hook after container publication
-- [ ] `internal/app`: subscription document publisher (fetch caps, budget, Markers, transcript field)
-- [ ] `internal/graph`: `mediaLyrics` source `document`; `markers` chapter precedence
-- [ ] Focused tests for each package
+- [x] `internal/plugin`: `DocumentMapping` and `ScraperExtensions.Documents`
+- [x] `internal/scrape`: per-item document links resolved from the raw feed, keyed by entry GUID
+- [x] `internal/lyrics`: transcript parsers (SRT, WebVTT, JSON segments, HTML, plain)
+- [x] `internal/chapters`: chapters JSON and show-notes timestamp parsers
+- [x] `internal/store`: catalog migration `media_document`, document read and write, chapter source precedence
+- [x] `internal/ingest`: `DocumentPublisher` hook after container publication
+- [x] `internal/app`: subscription document publisher (fetch caps, budget, Markers, transcript field)
+- [x] `internal/graph`: `mediaLyrics` source `document`; `markers` chapter precedence
+- [x] Focused tests for each package
 - [ ] plugin-sdk release carrying `ScraperSpec.DocumentMap`; core repin reads it in `ScraperExtensionsOf` (lander)
 - [ ] plugin-podcasts release mapping chapters and transcripts, transcript field searchable (lander)
 - [ ] Wire contract version for the `document` source value (lander)

@@ -933,6 +933,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	subscriptionPoller.SetCertificationResolver(authService.CertificationConstraints)
 	subscriptionPoller.SetLogger(logger)
 	subscriptionPoller.SetContainerPublisher(newSubscriptionContainers(st, executablePlugins, artworkService, scrapeEngine, logger))
+	subscriptionPoller.SetDocumentPublisher(newSubscriptionDocuments(st, executablePlugins, scrapeEngine, logger))
 	pollHandler := ingest.Handler(subscriptionPoller)
 	jobRegistry.Register(ingest.PollJobKind, pollHandler)
 	// qBittorrent ingest: a poll job pulls completed downloads,

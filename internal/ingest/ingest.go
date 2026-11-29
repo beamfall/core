@@ -78,6 +78,9 @@ type Poller struct {
 	// containers publishes the feed's container container and artwork after each
 	// catalogue upsert; nil disables it.
 	containers ContainerPublisher
+	// documents fetches the remote documents feed items link (chapters,
+	// transcripts) after each catalogue upsert; nil disables it.
+	documents DocumentPublisher
 }
 
 // ContainerPublisher turns a polled feed into its container container Entity and
@@ -90,6 +93,17 @@ type ContainerPublisher interface {
 
 // SetContainerPublisher wires the container publisher. Call before polling starts.
 func (p *Poller) SetContainerPublisher(containers ContainerPublisher) { p.containers = containers }
+
+// DocumentPublisher stores the remote documents a polled feed's items link
+// for their Media (CORE-2965). data is the fetched feed body. Like
+// ContainerPublisher it is best-effort: an error is logged and the poller
+// drops the feed validators so the next poll refetches and retries.
+type DocumentPublisher interface {
+	PublishDocuments(ctx context.Context, subscription store.Subscription, data []byte, document scrape.FeedDocument) error
+}
+
+// SetDocumentPublisher wires the document publisher. Call before polling starts.
+func (p *Poller) SetDocumentPublisher(documents DocumentPublisher) { p.documents = documents }
 
 // SetCertificationResolver wires the resolver used when new entries are
 // routed to followers' Play Queues (CORE-2958). Call before polling starts.
@@ -305,6 +319,12 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			p.logger.Warn("container publication incomplete", "subscription", subscription.ID, "error", err)
 			// An unconditional refetch next poll: a 304 would skip the
 			// retry and leave the container or its artwork missing.
+			etag, lastModified = "", ""
+		}
+	}
+	if catalogued && p.documents != nil {
+		if err := p.documents.PublishDocuments(ctx, subscription, result.Data, document); err != nil {
+			p.logger.Warn("item documents incomplete", "subscription", subscription.ID, "error", err)
 			etag, lastModified = "", ""
 		}
 	}

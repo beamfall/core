@@ -547,6 +547,39 @@ func TestScanImportsM4BAudiobookChaptersAsMarkers(t *testing.T) {
 	}
 }
 
+// CORE-2965: ffprobe reports ID3v2 CHAP frames in an MP3 as ordinary
+// chapters, so a tagged MP3 imports through the same chapter-import path as
+// an M4B; no separate ID3 reader is needed.
+func TestScanImportsID3ChapterFramesFromMP3(t *testing.T) {
+	root := t.TempDir()
+	writeScanFile(t, root, "Talk/Talk.mp3", []byte("id3 tagged mp3 bytes"))
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(context.Background(), "Spoken", false, audiobook.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := fakeProber{probe: ffmpeg.Probe{
+		Container:  "mp3",
+		AudioCodec: "mp3",
+		Chapters: []ffmpeg.ProbeChapter{
+			{StartSeconds: 0, EndSeconds: 30, Title: "Cold open"},
+			{StartSeconds: 30, EndSeconds: 95.5, Title: "Main segment"},
+		},
+	}}
+	result, err := Scan(context.Background(), st, prober, nil, nil, nil, nil, Request{LibraryID: library.ID, Root: root})
+	if err != nil {
+		t.Fatalf("Scan returned error: %v", err)
+	}
+	markers, err := st.MarkersForMedia(context.Background(), result.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(markers) != 2 || markers[1].Title != "Main segment" || markers[1].StartSeconds != 30 ||
+		markers[0].Method != store.ChapterImportMarkerMethod || markers[1].Method != store.ChapterImportMarkerMethod {
+		t.Fatalf("markers = %+v, want two chapter-import markers", markers)
+	}
+}
+
 func TestScanImportsEmbeddedChaptersForParserGroupedM4B(t *testing.T) {
 	root := t.TempDir()
 	writeScanFile(t, root, "Author/Novel/1 - First.m4b", []byte("first grouped audiobook bytes"))

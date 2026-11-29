@@ -19,6 +19,29 @@ type ScraperExtensions struct {
 	// scraper's own record id at the path, and the result is the
 	// LookupTemplate lookup of that id.
 	LookupByIDRecordIDPaths map[string]string
+	// Documents, keyed by document kind (DocumentKindChapters,
+	// DocumentKindTranscript), names the per-item feed elements that link a
+	// remote document bound to the item's Media (CORE-2965). It stays nil
+	// until the plugin-sdk pin carries ScraperSpec.DocumentMap.
+	Documents map[string]DocumentMapping
+}
+
+// Document kinds a scraper may map from feed items (CORE-2965).
+const (
+	DocumentKindChapters   = "chapters"
+	DocumentKindTranscript = "transcript"
+)
+
+// DocumentMapping names the feed item element that links one remote
+// document: Element is the element name as written in the feed (prefix
+// included), URLAttribute and TypeAttribute default to "url" and "type", and
+// TextField, when set, names the declared Media field that receives the
+// document's plain text.
+type DocumentMapping struct {
+	Element       string
+	URLAttribute  string
+	TypeAttribute string
+	TextField     string
 }
 
 // CredentialHelp names what the owner enters for a scraper's AuthRef and

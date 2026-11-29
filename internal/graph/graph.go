@@ -6675,6 +6675,9 @@ func (h *Handler) markersQuery(ctx context.Context, scope auth.Scope, req reques
 	if err != nil {
 		return nil, clientError("unknown media")
 	}
+	// One chapter list per item: the best chapter source present wins
+	// (CORE-2965).
+	markers = store.PreferredChapterMarkers(markers)
 	infos := make([]MarkerInfo, len(markers))
 	for i, marker := range markers {
 		infos[i] = markerInfo(marker)

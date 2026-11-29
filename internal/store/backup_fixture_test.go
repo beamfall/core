@@ -1066,6 +1066,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"offline_pack_build.state":           "building",
 		"media_identification_revision.kind": "identify",
 		"media_artwork_action.state":         "pending",
+		"media_document.kind":                "transcript",
 	}[table+"."+column]; ok {
 		return value
 	}

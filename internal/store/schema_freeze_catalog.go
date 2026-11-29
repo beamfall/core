@@ -159,4 +159,7 @@ package store
 // CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
 // into, read by Library on the direct byte route's open, off the entity-query
 // hot path.
-const schemaFreezeCatalogMigrations = 141
+// CORE-2965 adds 0146_media_document, the chapters and transcript documents
+// feed items link, written by the subscription poller and read by the lyrics
+// read, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 142

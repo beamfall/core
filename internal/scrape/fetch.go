@@ -169,7 +169,7 @@ func (e *Engine) fetchDocument(ctx context.Context, rawURL string, headers map[s
 		return nil, nil, safeFetchError("reading response", err)
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, nil, fmt.Errorf("scrape: response from %s exceeds the %d-byte cap", parsed.Hostname(), maxBytes)
+		return nil, nil, fmt.Errorf("%w: response from %s exceeds the %d-byte cap", ErrResponseTooLarge, parsed.Hostname(), maxBytes)
 	}
 	finalURL := parsed
 	if resp.Request != nil {
@@ -567,30 +567,11 @@ func rssEntries(items []*xmlNode) ([]FeedEntry, []time.Time, []string) {
 	var unguided []time.Time
 	var undatedKeys []string
 	for _, item := range items {
-		entry := FeedEntry{
-			GUID:            childText(item, "guid"),
-			Title:           childText(item, "title"),
-			Description:     childText(item, "description"),
-			PublishedAt:     parseFeedTime(childText(item, "pubDate")),
-			DurationSeconds: parseFeedDuration(childText(item, "itunes:duration")),
-			ArtworkURL:      directChildAttr(item, "itunes:image", "href"),
-		}
-		if entry.Description == "" {
-			entry.Description = childText(item, "itunes:summary")
-		}
-		if enclosures := findElements([]*xmlNode{item}, "enclosure"); len(enclosures) > 0 {
-			entry.EnclosureURL = enclosures[0].attrs["url"]
-			entry.EnclosureType = enclosures[0].attrs["type"]
-			entry.EnclosureLength = parseEnclosureLength(enclosures[0].attrs["length"])
-		}
-		link := childText(item, "link")
-		if entry.GUID == "" && entry.EnclosureURL != "" {
-			entry.deriveGUID(link, childText(item, "pubDate"))
-		}
+		entry := rssEntryOf(item)
 		if entry.GUID == "" {
 			if !entry.PublishedAt.IsZero() {
 				unguided = append(unguided, entry.PublishedAt)
-			} else if key := deriveUndatedTextKey("rss", link, entry.Title, entry.Description); key != "" {
+			} else if key := deriveUndatedTextKey("rss", childText(item, "link"), entry.Title, entry.Description); key != "" {
 				undatedKeys = append(undatedKeys, key)
 			}
 			continue
@@ -607,33 +588,11 @@ func atomEntries(items []*xmlNode) ([]FeedEntry, []time.Time, []string) {
 	var unguided []time.Time
 	var undatedKeys []string
 	for _, item := range items {
-		entry := FeedEntry{
-			GUID:            childText(item, "id"),
-			Title:           childText(item, "title"),
-			Description:     childText(item, "summary"),
-			PublishedAt:     parseFeedTime(childText(item, "published")),
-			DurationSeconds: parseFeedDuration(childText(item, "itunes:duration")),
-			ArtworkURL:      directChildAttr(item, "itunes:image", "href"),
-		}
-		if entry.PublishedAt.IsZero() {
-			entry.PublishedAt = parseFeedTime(childText(item, "updated"))
-		}
-		for _, link := range findElements([]*xmlNode{item}, "link") {
-			if link.attrs["rel"] == "enclosure" {
-				entry.EnclosureURL = link.attrs["href"]
-				entry.EnclosureType = link.attrs["type"]
-				entry.EnclosureLength = parseEnclosureLength(link.attrs["length"])
-				break
-			}
-		}
-		link := atomEntryLink(item)
-		if entry.GUID == "" && entry.EnclosureURL != "" {
-			entry.deriveGUID(link, childText(item, "published"))
-		}
+		entry := atomEntryOf(item)
 		if entry.GUID == "" {
 			if !entry.PublishedAt.IsZero() {
 				unguided = append(unguided, entry.PublishedAt)
-			} else if key := deriveUndatedTextKey("atom", link, entry.Title, entry.Description); key != "" {
+			} else if key := deriveUndatedTextKey("atom", atomEntryLink(item), entry.Title, entry.Description); key != "" {
 				undatedKeys = append(undatedKeys, key)
 			}
 			continue
@@ -641,6 +600,59 @@ func atomEntries(items []*xmlNode) ([]FeedEntry, []time.Time, []string) {
 		entries = append(entries, entry)
 	}
 	return entries, unguided, undatedKeys
+}
+
+// rssEntryOf maps one RSS <item> onto a FeedEntry; GUID stays "" for an item
+// with neither a guid nor an enclosure.
+func rssEntryOf(item *xmlNode) FeedEntry {
+	entry := FeedEntry{
+		GUID:            childText(item, "guid"),
+		Title:           childText(item, "title"),
+		Description:     childText(item, "description"),
+		PublishedAt:     parseFeedTime(childText(item, "pubDate")),
+		DurationSeconds: parseFeedDuration(childText(item, "itunes:duration")),
+		ArtworkURL:      directChildAttr(item, "itunes:image", "href"),
+	}
+	if entry.Description == "" {
+		entry.Description = childText(item, "itunes:summary")
+	}
+	if enclosures := findElements([]*xmlNode{item}, "enclosure"); len(enclosures) > 0 {
+		entry.EnclosureURL = enclosures[0].attrs["url"]
+		entry.EnclosureType = enclosures[0].attrs["type"]
+		entry.EnclosureLength = parseEnclosureLength(enclosures[0].attrs["length"])
+	}
+	if entry.GUID == "" && entry.EnclosureURL != "" {
+		entry.deriveGUID(childText(item, "link"), childText(item, "pubDate"))
+	}
+	return entry
+}
+
+// atomEntryOf maps one Atom <entry> onto a FeedEntry: <id> is the identity,
+// and the enclosure is the first <link rel="enclosure">.
+func atomEntryOf(item *xmlNode) FeedEntry {
+	entry := FeedEntry{
+		GUID:            childText(item, "id"),
+		Title:           childText(item, "title"),
+		Description:     childText(item, "summary"),
+		PublishedAt:     parseFeedTime(childText(item, "published")),
+		DurationSeconds: parseFeedDuration(childText(item, "itunes:duration")),
+		ArtworkURL:      directChildAttr(item, "itunes:image", "href"),
+	}
+	if entry.PublishedAt.IsZero() {
+		entry.PublishedAt = parseFeedTime(childText(item, "updated"))
+	}
+	for _, link := range findElements([]*xmlNode{item}, "link") {
+		if link.attrs["rel"] == "enclosure" {
+			entry.EnclosureURL = link.attrs["href"]
+			entry.EnclosureType = link.attrs["type"]
+			entry.EnclosureLength = parseEnclosureLength(link.attrs["length"])
+			break
+		}
+	}
+	if entry.GUID == "" && entry.EnclosureURL != "" {
+		entry.deriveGUID(atomEntryLink(item), childText(item, "published"))
+	}
+	return entry
 }
 
 func deriveUndatedTextKey(kind, link, title, description string) string {

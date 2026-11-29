@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
@@ -97,5 +98,39 @@ func TestMediaLyricsUnknownMedia(t *testing.T) {
 	resp := queryMediaLyrics(t, newTestHandlerWithStore(st), "media-missing")
 	if len(resp.Errors) != 1 || resp.Errors[0].Message != "unknown media" || len(resp.Data.MediaLyrics.Lines) != 0 {
 		t.Fatalf("unknown media = %+v", resp)
+	}
+}
+
+// CORE-2965: a stored transcript document answers mediaLyrics for any class
+// with source "document", and markers shows only the best chapter source.
+func TestMediaLyricsServesStoredTranscriptAndPreferredChapters(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	handler := newTestHandlerWithStore(st)
+	media := importLyricsMedia(t, st, filepath.Join(t.TempDir(), "talk.mkv"), store.MediaClassVideo)
+
+	if err := st.PutMediaDocument(ctx, store.MediaDocument{
+		MediaID: media.ID, Kind: store.MediaDocumentTranscript, SourceURL: "https://cdn.example/t.vtt",
+		MediaType: "text/vtt", Body: []byte("WEBVTT\n\n00:01.500 --> 00:03.000\n<v Ana>Hello there\n"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp := queryMediaLyrics(t, handler, string(media.ID))
+	got := resp.Data.MediaLyrics
+	if len(resp.Errors) != 0 || got.Source != "document" || !got.Synced || len(got.Lines) != 1 ||
+		got.Lines[0].Text != "Ana: Hello there" || got.Lines[0].StartMs == nil || *got.Lines[0].StartMs != 1500 {
+		t.Fatalf("mediaLyrics = %+v, errors %v", got, resp.Errors)
+	}
+
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	for method, title := range map[string]string{store.ChapterNotesMarkerMethod: "From notes", store.ChapterDocumentMarkerMethod: "From document"} {
+		if err := st.ReplaceDetectedMarkers(ctx, media.ID, method, []store.Marker{{Title: title, StartSeconds: 10}}, filter, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := graphPost(t, handler, authorizeViewer,
+		`{"query":"query($mediaID:String!){ markers(mediaID:$mediaID){ title } }","variables":{"mediaID":"`+string(media.ID)+`"}}`)
+	if s := string(body); !strings.Contains(s, "From document") || strings.Contains(s, "From notes") {
+		t.Fatalf("markers = %s", s)
 	}
 }
