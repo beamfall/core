@@ -925,8 +925,13 @@ func TestReleaseRatchetFloorAndCeiling(t *testing.T) {
 				"RATCHET ok release 1.0 web: proven=2 minProven=2",
 				"RATCHET ok release 1.0 web: missing-no-ticket=1 maxUnticketedMissing=1",
 				"RATCHET skip release 1.0 androidtv: target root absent",
-				"RATCHET ok release 1.0 androidtv: missing-no-ticket=1 maxUnticketedMissing=1",
 			},
+		},
+		{
+			name:       "an absent root skips the ceiling too",
+			ratchet:    strings.Replace(recorded, `"androidtv":{"minProven":5,"maxUnticketedMissing":1}`, `"androidtv":{"minProven":5,"maxUnticketedMissing":0}`, 1),
+			wantCode:   0,
+			wantStdout: []string{"RATCHET skip release 1.0 androidtv: target root absent"},
 		},
 		{
 			name:       "a dropped floor fails",
@@ -1083,5 +1088,32 @@ func TestFormatRatchetFileKeepsTheCommittedLayout(t *testing.T) {
 	}
 	if _, err := formatRatchetFile(ratchet, []string{"server"}); err == nil {
 		t.Error("formatRatchetFile() accepted a target the registry lacks")
+	}
+}
+
+func TestReleaseJSONEmptyCellsIsAnArray(t *testing.T) {
+	setupReleaseFixture(t, false, "{}")
+	var stdout, stderr bytes.Buffer
+	if code := run(runOptions{release: "0.5", jsonOut: true, now: releaseFixedNow}, &stdout, &stderr); code != 0 {
+		t.Fatalf("run() code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"cells": []`) {
+		t.Errorf("a release with no cells must serialize cells as [], got:\n%s", stdout.String())
+	}
+}
+
+func TestRecordReleaseRatchetRefusesUnknownFields(t *testing.T) {
+	const before = `{"schemaVersion":1,"note":"keep","targets":{"server":{"minProven":0}}}`
+	path := setupReleaseFixture(t, true, before)
+	var stdout, stderr bytes.Buffer
+	if code := run(runOptions{release: "1.0", recordPath: path}, &stdout, &stderr); code != 1 {
+		t.Fatalf("run() code = %d, want 1\nstderr:\n%s", code, stderr.String())
+	}
+	got, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != before {
+		t.Errorf("refused record changed the ratchet:\n%s", got)
 	}
 }

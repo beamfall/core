@@ -212,7 +212,7 @@ Domain language is defined in [`CONTEXT.md`](CONTEXT.md).
 | `make bench` | The 100k-item query budgets plus scan, direct-play, and transcode performance floors. The release gate runs it. |
 | `make orient` | A one-page map of the codebase. |
 | `make coverage` | The feature-coverage ledger: `testing/features.yaml` against markers in the tests. |
-| `make release-progress RELEASE=1.0` | Release feature progress: per-surface totals and the missing cells by surface and area with their tickets, plus the JSON at `.cache/release-progress/release-1.0.json`. Always exits 0. |
+| `make release-progress RELEASE=1.0` | Release feature progress: per-surface totals and the missing cells by surface and area with their tickets, plus the JSON at `.cache/release-progress/release-1.0.json`. Exits 0 whatever is unproven; a bad release or registry still fails. |
 | `make release-feature-gate RELEASE=1.0` | The strict release cut check: fails unless every cell with a `release:` of 1.0 or earlier is proven. Not part of `make gate`. (`make release-gate` is the unrelated release-evidence suite.) |
 | `make release-ratchet-record RELEASE=1.0` | Re-record the release ratchet in `testing/feature-coverage-ratchet.json` from the measured counts; the gate fails on any later drop. |
 

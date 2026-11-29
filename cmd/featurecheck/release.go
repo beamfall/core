@@ -62,7 +62,7 @@ type releaseReport struct {
 // given version. It lists every surface, including those with no such cell,
 // so a tracker shows each device.
 func buildReleaseReport(release string, targets []string, features []feature, assessable map[string]bool, covered map[string]map[string]bool) releaseReport {
-	report := releaseReport{SchemaVersion: releaseReportSchemaVersion, Release: release}
+	report := releaseReport{SchemaVersion: releaseReportSchemaVersion, Release: release, Cells: []releaseCell{}}
 	rows := map[string]*releaseSurface{}
 	for _, surface := range targets {
 		if surface == serverTarget {
@@ -263,12 +263,16 @@ func checkReleaseRatchet(section releaseRatchet, targets []string, progress func
 			continue
 		}
 		label := "release " + section.Version + " " + row.Surface
-		switch {
-		case !row.Assessable:
+		if !row.Assessable {
+			// Without the target's tests every cell reads unproven, so neither
+			// the floor nor the unticketed ceiling can be judged here. The
+			// binding run is a full checkout.
 			fmt.Fprintf(stdout, "RATCHET skip %s: target root absent\n", label)
-		case row.Proven < entry.MinProven:
+			continue
+		}
+		if row.Proven < entry.MinProven {
 			failures = append(failures, fmt.Sprintf("%s proven=%d below ratchet minProven=%d", label, row.Proven, entry.MinProven))
-		default:
+		} else {
 			fmt.Fprintf(stdout, "RATCHET ok %s: proven=%d minProven=%d\n", label, row.Proven, entry.MinProven)
 		}
 		if row.MissingUnticketed > entry.MaxUnticketedMissing {
@@ -303,7 +307,9 @@ func recordReleaseRatchet(path string, targets []string, report releaseReport) e
 		return fmt.Errorf("reading ratchet: %w", err)
 	}
 	var ratchet ratchetFile
-	if err := json.Unmarshal(data, &ratchet); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields() // recording rewrites the file, so it must not drop fields it does not know
+	if err := decoder.Decode(&ratchet); err != nil {
 		return fmt.Errorf("parsing ratchet: %w", err)
 	}
 	if ratchet.SchemaVersion != 1 {

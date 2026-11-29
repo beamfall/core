@@ -170,9 +170,9 @@ RELEASE_PROGRESS_JSON = .cache/release-progress/release-$(RELEASE).json
 release-progress:
 	@test -n "$(RELEASE)" || { echo "usage: make release-progress RELEASE=X.Y" >&2; exit 2; }
 	@mkdir -p $(dir $(RELEASE_PROGRESS_JSON))
-	@go run ./cmd/featurecheck -release $(RELEASE) -json > $(RELEASE_PROGRESS_JSON).tmp \
-		&& mv $(RELEASE_PROGRESS_JSON).tmp $(RELEASE_PROGRESS_JSON) \
-		|| { rm -f $(RELEASE_PROGRESS_JSON).tmp; exit 1; }
+	@tmp=$$(mktemp $(RELEASE_PROGRESS_JSON).XXXXXX) \
+		&& go run ./cmd/featurecheck -release $(RELEASE) -json > "$$tmp" \
+		&& mv "$$tmp" $(RELEASE_PROGRESS_JSON)
 	@echo "wrote $(RELEASE_PROGRESS_JSON)"
 	@go run ./cmd/featurecheck -release $(RELEASE) -report
 
