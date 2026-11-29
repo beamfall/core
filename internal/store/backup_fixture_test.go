@@ -541,6 +541,12 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 			return err
 		}
 		for _, column := range columns[len(old):] {
+			if fixtureIdentityBackfills[key+"."+column.name] {
+				if err := verifyFixtureIdentityBackfill(ctx, db, key, table, column); err != nil {
+					return err
+				}
+				continue
+			}
 			want := "NULL"
 			if column.defaultSQL.Valid {
 				want = column.defaultSQL.String
@@ -563,6 +569,31 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 			return err
 		}
 		actual[key] = narrowed
+	}
+	return nil
+}
+
+// fixtureIdentityBackfills names added columns that their migration fills with
+// a fresh random identity per row, so they can never hold the declared default.
+// The drill requires every such value to differ from the default and from every
+// other row's instead.
+var fixtureIdentityBackfills = map[string]bool{
+	"catalog.profile.owner_id": true, // 0143_profile_owner_and_fixed_session (CORE-3618)
+}
+
+func verifyFixtureIdentityBackfill(ctx context.Context, db *sql.DB, key, table string, column fixtureColumn) error {
+	want := "NULL"
+	if column.defaultSQL.Valid {
+		want = column.defaultSQL.String
+	}
+	name, quoted := quoteFixtureIdentifier(column.name), quoteFixtureIdentifier(table)
+	var rows, distinct, defaulted int
+	query := "SELECT count(*), count(DISTINCT " + name + "), count(*) FILTER (WHERE " + name + " IS NULL OR " + name + " COLLATE BINARY IS (" + want + ")) FROM " + quoted //nolint:gosec // G202: identifiers are quoted names and the default is SQL from the fixture's local SQLite schema.
+	if err := db.QueryRowContext(ctx, query).Scan(&rows, &distinct, &defaulted); err != nil {
+		return err
+	}
+	if defaulted != 0 || distinct != rows {
+		return fmt.Errorf("%s.%s identity backfill holds %d default and %d duplicate values", key, column.name, defaulted, rows-distinct)
 	}
 	return nil
 }
