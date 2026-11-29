@@ -464,6 +464,14 @@ func TestAudioPlayedAtEightyPercentCountsPlay(t *testing.T) {
 	if stored.Watched {
 		t.Fatal("video at 80% marked watched; threshold is 95%")
 	}
+	video.PositionSeconds = 114
+	if err := st.UpsertPlaybackProgress(context.Background(), video, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	stored, _, err = st.PlaybackProgressFor(context.Background(), video.ProfileID, video.MediaID)
+	if err != nil || !stored.Watched || stored.PositionSeconds != 0 {
+		t.Fatalf("video at 95%% = %+v, err=%v; want watched with cleared resume", stored, err)
+	}
 }
 
 func TestPlayedSourceKinds(t *testing.T) {
@@ -2056,19 +2064,28 @@ func TestNextUpHoldsAGroupWithAPausedUnorderedChild(t *testing.T) {
 	}
 }
 
-// TestResumableAudioFinishesOnRemainingTime: a long resume-eligible book at
-// 80% keeps its place; only the last 30 s (or an explicit finish) marks it
-// played (CORE-3008).
 func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
+	library, err := st.CreateLibrary(ctx, "Long form", false, "", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+		LibraryID: library.ID, Path: "/media/recording.m4a", Title: "Recording",
+		Class: MediaClassAudio, Container: "m4a", Codec: "aac",
+		ContentFingerprint: "long-recording", DurationSecondsHint: 20 * 3600,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	resume := true
 	policy := ResumePolicy{Class: MediaClassAudio, Override: &resume}
-	book := PlaybackProgress{ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 16 * 3600, DurationSeconds: 20 * 3600}
+	book := PlaybackProgress{ProfileID: "profile-default", MediaID: media.ID, PositionSeconds: 16 * 3600, DurationSeconds: 20 * 3600}
 	if err := st.UpsertPlaybackProgress(ctx, book, false, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _, err := st.PlaybackProgressFor(ctx, "profile-default", "media-alpha")
+	stored, _, err := st.PlaybackProgressFor(ctx, book.ProfileID, book.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2087,8 +2104,109 @@ func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
 	if err := st.UpsertPlaybackProgress(ctx, book, false, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _, _ = st.PlaybackProgressFor(ctx, "profile-default", "media-alpha")
+	stored, _, err = st.PlaybackProgressFor(ctx, book.ProfileID, book.MediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !stored.Watched || stored.PlayCount != 1 || stored.PositionSeconds != 0 {
 		t.Fatalf("book with 20 s left = watched %v plays %d position %d, want played once at 0", stored.Watched, stored.PlayCount, stored.PositionSeconds)
+	}
+}
+
+func TestResumableAudioCompletionUsesCatalogBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		partDurations  []int
+		markerMethod   string
+		markers        []Marker
+		alternate      bool
+		reportDuration int
+		wantAutoFinish bool
+	}{
+		{
+			name: "final Part", partDurations: []int{590, 10}, markerMethod: "part-boundary",
+			markers: []Marker{
+				{Title: "First", EndSeconds: new(float64(590))},
+				{Title: "Last", StartSeconds: 590, EndSeconds: new(float64(600))},
+			},
+			reportDuration: 600, wantAutoFinish: true,
+		},
+		{
+			name: "final chapter", partDurations: []int{600}, markerMethod: "chapter-import",
+			markers:        []Marker{{Title: "Last", StartSeconds: 590.25, EndSeconds: new(float64(600))}},
+			reportDuration: 600, wantAutoFinish: true,
+		},
+		{
+			name: "chapter belongs to earlier Part", partDurations: []int{590, 10}, markerMethod: "chapter-import",
+			markers:        []Marker{{Title: "Chapter", StartSeconds: 570, EndSeconds: new(float64(590))}},
+			reportDuration: 600,
+		},
+		{name: "missing timing", partDurations: []int{590, 10}, reportDuration: 600},
+		{name: "ambiguous Version", partDurations: []int{600}, alternate: true, reportDuration: 600},
+		{name: "inconsistent duration", partDurations: []int{600}, reportDuration: 596},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			library, err := st.CreateLibrary(ctx, "Long form", false, "", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := make([]ImportMediaFilePart, 0, len(tc.partDurations))
+			for i, duration := range tc.partDurations {
+				parts = append(parts, ImportMediaFilePart{SourceOrdinal: i + 1, File: ImportMediaFile{
+					LibraryID: library.ID, Path: fmt.Sprintf("/media/part-%d.m4a", i),
+					Title: "Recording", Container: "m4a", Codec: "aac", Class: MediaClassAudio,
+					ContentFingerprint: fmt.Sprintf("part-%d", i), DurationSecondsHint: duration,
+				}})
+			}
+			var media Media
+			if len(parts) == 1 {
+				media, _, err = st.ImportMediaFile(ctx, parts[0].File)
+			} else {
+				media, _, err = st.ImportMediaFileParts(ctx, parts)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.alternate {
+				file := parts[0].File
+				file.Path, file.ContentFingerprint = "/media/alternate.m4a", "alternate"
+				if _, err := st.ImportMediaFileVersion(ctx, MediaVersionImport{MediaID: media.ID, File: file, Label: "Alternate"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.markerMethod != "" {
+				filter := LibraryFilter{AllLibraries: true}
+				if err := st.ReplaceDetectedMarkers(ctx, media.ID, tc.markerMethod, tc.markers, filter, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			policy := ResumePolicy{Class: MediaClassAudio, Override: new(true)}
+			report := func(position int, finished, wantPlayed bool) {
+				t.Helper()
+				progress := PlaybackProgress{
+					ProfileID: "profile-default", MediaID: media.ID,
+					PositionSeconds: position, DurationSeconds: tc.reportDuration,
+				}
+				if err := st.UpsertPlaybackProgress(ctx, progress, finished, policy); err != nil {
+					t.Fatal(err)
+				}
+				stored, found, err := st.PlaybackProgressFor(ctx, progress.ProfileID, media.ID)
+				if err != nil || !found {
+					t.Fatalf("progress read: found=%t err=%v", found, err)
+				}
+				wantPosition, wantCount := position, 0
+				if wantPlayed {
+					wantPosition, wantCount = 0, 1
+				}
+				if stored.Watched != wantPlayed || stored.PositionSeconds != wantPosition || stored.PlayCount != wantCount {
+					t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d count=%d", position, finished, stored, wantPlayed, wantPosition, wantCount)
+				}
+			}
+			report(580, false, false)
+			report(595, false, tc.wantAutoFinish)
+			report(tc.reportDuration, true, true)
+		})
 	}
 }

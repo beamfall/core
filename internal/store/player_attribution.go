@@ -707,7 +707,7 @@ func (s *Store) RecordPlayerPlaybackReport(
 	}
 	report.ProfileID = g.OriginatorProfileID
 	report.DeviceID = deviceID
-	event, err := newPlaybackProgressEvent(report, finished, policy, EngagementProvenance{}, nowMS)
+	event, err := s.newPlaybackProgressEventLocked(ctx, report, finished, policy, EngagementProvenance{}, nowMS)
 	if err != nil {
 		return PlayerReportResolution{}, err
 	}
