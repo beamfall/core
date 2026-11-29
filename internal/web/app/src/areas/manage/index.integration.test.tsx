@@ -301,8 +301,8 @@ describe("Manage profile settings in the workspace", () => {
 
       await user.click(await screen.findByRole("button", { name: "Open settings" }));
       await user.selectOptions(await screen.findByLabelText("Profile"), "profile-sam");
-      await user.type(screen.getByLabelText("New PIN"), "2468");
-      await user.type(screen.getByLabelText("Confirm PIN"), "2468");
+      await user.type(screen.getByLabelText("New PIN"), "Ab42x7");
+      await user.type(screen.getByLabelText("Confirm PIN"), "Ab42x7");
       await user.click(screen.getByRole("button", { name: "Set PIN" }));
       expect(await screen.findByText("PIN saved.")).toBeVisible();
       expect(rejectedRosterRefresh).toHaveBeenCalledTimes(Number(rejectRosterRefresh));
@@ -316,7 +316,7 @@ describe("Manage profile settings in the workspace", () => {
       await user.click(screen.getByRole("button", { name: "Cancel" }));
       expect(attempts).toEqual(pinFreeSwitches);
       await user.click(sam);
-      await user.type(screen.getByLabelText("PIN", { exact: true }), "2468");
+      await user.type(screen.getByLabelText("PIN", { exact: true }), "Ab42x7");
       await user.click(screen.getByRole("button", { name: "Continue" }));
 
       await waitFor(() =>
@@ -325,7 +325,7 @@ describe("Manage profile settings in the workspace", () => {
           "true",
         ),
       );
-      expect(attempts).toEqual([...pinFreeSwitches, { profileID: "profile-sam", pin: "2468" }]);
+      expect(attempts).toEqual([...pinFreeSwitches, { profileID: "profile-sam", pin: "Ab42x7" }]);
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     },
   );

@@ -162,15 +162,23 @@ describe("Manage profile settings", () => {
     expect(screen.getByLabelText("New PIN")).toHaveValue("");
     expect(screen.queryByRole("option", { name: "Jo" })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Profile"), "adult-b");
-    await user.type(screen.getByLabelText("New PIN"), "1234");
+    await enterPin(user, "1234");
+    expect(screen.getByRole("button", { name: "Set PIN" })).toBeDisabled();
+    expect(screen.getByLabelText("New PIN")).toHaveAccessibleDescription(
+      STRINGS.en.pinSetupPolicyHelp,
+    );
+    expect(writes).toEqual([]);
+    await user.clear(screen.getByLabelText("New PIN"));
+    await user.type(screen.getByLabelText("New PIN"), "1357");
     const confirmation = screen.getByLabelText("Confirm PIN");
-    await user.type(confirmation, "1235");
+    await user.clear(confirmation);
+    await user.type(confirmation, "7531");
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The two PINs don't match.");
     expect(writes).toEqual([]);
     await user.clear(screen.getByLabelText("New PIN"));
     await user.clear(confirmation);
-    await enterPin(user, "1234");
+    await enterPin(user, "Ab42x7");
     await user.click(screen.getByRole("button", { name: "Set PIN" }));
     await waitFor(() => expect(refreshProfiles).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: /^Jo/ })).toBeDisabled();
@@ -181,13 +189,13 @@ describe("Manage profile settings", () => {
     expect(screen.getByLabelText("Profile")).toBeEnabled();
     expect(screen.getByLabelText("New PIN")).toHaveValue("");
     expect(screen.getByLabelText("Confirm PIN")).toHaveValue("");
-    await enterPin(user, "5678");
+    await enterPin(user, "58k2");
     await user.click(screen.getByRole("button", { name: "Change PIN" }));
     expect(await screen.findByText("PIN saved.")).toBeInTheDocument();
     expect(refreshProfiles).toHaveBeenCalledTimes(2);
     expect(writes).toEqual([
-      { profileID: "adult-b", entryPIN: "1234" },
-      { profileID: "adult-b", entryPIN: "5678" },
+      { profileID: "adult-b", entryPIN: "Ab42x7" },
+      { profileID: "adult-b", entryPIN: "58k2" },
     ]);
   });
 
@@ -198,13 +206,13 @@ describe("Manage profile settings", () => {
     renderPage("fr");
     await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
     await user.selectOptions(await screen.findByLabelText(copy.profile), "adult-b");
-    await enterPin(user, "1234", "fr");
+    await enterPin(user, "1357", "fr");
     await user.click(screen.getByRole("button", { name: copy.restrictionsSetPin }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(copy.consoleProfilesUnavailable);
     expect(screen.getByText(copy.restrictionsPinSaved)).toBeVisible();
     expect(screen.queryByText(copy.restrictionsPinNotSaved)).not.toBeInTheDocument();
-    expect(writes).toEqual([{ profileID: "adult-b", entryPIN: "1234" }]);
+    expect(writes).toEqual([{ profileID: "adult-b", entryPIN: "1357" }]);
   });
 
   it("keeps the PIN form available when the subtitle languages read fails", async () => {
@@ -304,7 +312,7 @@ describe("Manage profile settings", () => {
       renderPage(locale);
       await user.click(screen.getByRole("button", { name: copy.manageProfileSettingsOpen }));
       await screen.findByRole("button", { name: copy.restrictionsChangePin });
-      await enterPin(user, "1234", locale);
+      await enterPin(user, "1357", locale);
       await user.click(screen.getByRole("button", { name: copy.restrictionsChangePin }));
       expect(await screen.findByText(copy.restrictionsPinNotSaved)).toHaveAttribute(
         "role",

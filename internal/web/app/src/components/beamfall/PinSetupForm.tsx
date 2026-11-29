@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/lib/i18n";
+import { isValidEnrollmentPin } from "@/lib/pinPolicy";
 
 const directions = [
   { key: "ArrowUp", label: "pinDirectionUp", digit: "2", symbol: "↑" },
@@ -13,8 +14,7 @@ const directions = [
 ] as const;
 
 const minimumSteps = 6;
-const nonDigit = /[^0-9]/;
-type PinMode = "digits" | "directions";
+type PinMode = "keypad" | "directions";
 
 export function PinSetupForm({
   submitLabel,
@@ -31,25 +31,31 @@ export function PinSetupForm({
 }) {
   const t = useT();
   const id = useId();
-  const [mode, setMode] = useState<PinMode>("digits");
+  const [mode, setMode] = useState<PinMode>("keypad");
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const usingDirections = mode === "directions";
   const firstDirection = useRef<HTMLButtonElement>(null);
-  const invalidPin = !usingDirections && nonDigit.test(pin);
-  const invalidConfirm = !usingDirections && nonDigit.test(confirm);
+  const value = pin.trim();
+  const confirmation = confirm.trim();
+  const validPin = isValidEnrollmentPin(value);
+  const validConfirm = isValidEnrollmentPin(confirmation);
+  const invalidPin = !validPin && value.length >= (usingDirections ? minimumSteps : 1);
+  const invalidConfirm =
+    !validConfirm && confirmation.length >= (usingDirections ? minimumSteps : 1);
   const canSubmit =
     !busy &&
-    (usingDirections
-      ? pin.length >= minimumSteps && confirm.length >= minimumSteps
-      : pin !== "" && !invalidPin && !invalidConfirm);
+    validPin &&
+    validConfirm &&
+    (!usingDirections || (value.length >= minimumSteps && confirmation.length >= minimumSteps));
   const showTVWarning =
     !usingDirections &&
-    !invalidPin &&
-    [...pin].some((digit) => !directions.some((entry) => entry.digit === digit));
-  const digitsErrorID = `${id}-digits-error`;
+    validPin &&
+    [...value].some((character) => !directions.some((entry) => entry.digit === character));
+  const policyHelpID = `${id}-policy-help`;
+  const directionsHelpID = `${id}-directions-help`;
   const tvWarningID = `${id}-tv-warning`;
 
   useEffect(() => {
@@ -68,7 +74,7 @@ export function PinSetupForm({
     event.preventDefault();
     if (!canSubmit) return;
     setError("");
-    if (pin !== confirm) {
+    if (value !== confirmation) {
       setError(t("restrictionsPinMismatch"));
       return;
     }
@@ -76,7 +82,7 @@ export function PinSetupForm({
     setConfirm("");
     setBusy(true);
     try {
-      await onSave(pin);
+      await onSave(value);
     } catch (err) {
       setError(saveError?.(err) ?? t("restrictionsPinNotSaved"));
       setBusy(false);
@@ -95,9 +101,9 @@ export function PinSetupForm({
           variant={usingDirections ? "outline" : "default"}
           aria-pressed={!usingDirections}
           disabled={busy}
-          onClick={() => changeMode("digits")}
+          onClick={() => changeMode("keypad")}
         >
-          {t("pinSetupDigits")}
+          {t("pinSetupKeypad")}
         </Button>
         <Button
           type="button"
@@ -112,7 +118,10 @@ export function PinSetupForm({
       </div>
       <p className="m-0 text-sm text-muted-foreground">{t("pinSetupSwipePrivacy")}</p>
       {usingDirections && (
-        <p id={`${id}-directions-help`} className="m-0 text-sm text-muted-foreground">
+        <p
+          id={directionsHelpID}
+          className={`m-0 text-sm ${invalidPin || invalidConfirm ? "text-destructive" : "text-muted-foreground"}`}
+        >
           {t("pinSetupDirectionsHelp")}
         </p>
       )}
@@ -121,7 +130,7 @@ export function PinSetupForm({
           <>
             <DirectionField
               label={t("restrictionsNewPin")}
-              helpID={`${id}-directions-help`}
+              helpID={directionsHelpID}
               value={pin}
               setValue={setPin}
               disabled={busy}
@@ -129,7 +138,7 @@ export function PinSetupForm({
             />
             <DirectionField
               label={t("restrictionsConfirmPin")}
-              helpID={`${id}-directions-help`}
+              helpID={directionsHelpID}
               value={confirm}
               setValue={setConfirm}
               disabled={busy}
@@ -142,12 +151,9 @@ export function PinSetupForm({
               <Input
                 id={`${id}-pin`}
                 type="password"
-                inputMode="numeric"
                 autoComplete="new-password"
                 aria-invalid={invalidPin || undefined}
-                aria-describedby={
-                  invalidPin ? digitsErrorID : showTVWarning ? tvWarningID : undefined
-                }
+                aria-describedby={showTVWarning ? `${policyHelpID} ${tvWarningID}` : policyHelpID}
                 value={pin}
                 onChange={(event) => setPin(event.target.value)}
                 className="w-40"
@@ -159,10 +165,9 @@ export function PinSetupForm({
               <Input
                 id={`${id}-confirm`}
                 type="password"
-                inputMode="numeric"
                 autoComplete="new-password"
                 aria-invalid={invalidConfirm || undefined}
-                aria-describedby={invalidConfirm ? digitsErrorID : undefined}
+                aria-describedby={policyHelpID}
                 value={confirm}
                 onChange={(event) => setConfirm(event.target.value)}
                 className="w-40"
@@ -172,14 +177,19 @@ export function PinSetupForm({
           </>
         )}
       </div>
-      <div>
-        <p id={digitsErrorID} aria-live="polite" className="m-0 text-sm text-destructive">
-          {(invalidPin || invalidConfirm) && t("pinSetupDigitsOnly")}
-        </p>
-        <p id={tvWarningID} aria-live="polite" className="m-0 text-sm text-muted-foreground">
-          {showTVWarning && t("pinSetupTVWarning")}
-        </p>
-      </div>
+      {!usingDirections && (
+        <div>
+          <p
+            id={policyHelpID}
+            className={`m-0 text-sm ${invalidPin || invalidConfirm ? "text-destructive" : "text-muted-foreground"}`}
+          >
+            {t("pinSetupPolicyHelp")}
+          </p>
+          <p id={tvWarningID} aria-live="polite" className="m-0 text-sm text-muted-foreground">
+            {showTVWarning && t("pinSetupTVWarning")}
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!canSubmit}>
           {submitLabel}

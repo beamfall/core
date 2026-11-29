@@ -53,16 +53,16 @@ func TestPlayerProfileKindFixityAndPolicies(t *testing.T) {
 
 	// Reveal and PIN paths must refuse player profiles.
 	if err := st.SetProfileRevealPIN(ctx, player.ID, "1234"); !errors.Is(err, ErrNoRevealPath) {
-		t.Fatalf("SetProfileRevealPIN(player) = %v, want ErrNoRevealPath", err)
+		t.Fatalf("SetProfileRevealPIN(player) with a weak PIN = %v, want ErrNoRevealPath", err)
 	}
-	if err := st.VerifyRevealPIN(ctx, player.ID, "1234"); !errors.Is(err, ErrNoRevealPath) {
+	if err := st.VerifyRevealPIN(ctx, player.ID, "2468"); !errors.Is(err, ErrNoRevealPath) {
 		t.Fatalf("VerifyRevealPIN(player) = %v, want ErrNoRevealPath", err)
 	}
 	if set, err := st.ProfileRevealPINSet(ctx, player.ID); err != nil || set {
 		t.Fatalf("ProfileRevealPINSet(player) = %v, %v, want false", set, err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, player.ID, "2468"); !errors.Is(err, ErrNoProfileEntryPIN) {
-		t.Fatalf("SetProfileEntryPIN(player) = %v, want ErrNoProfileEntryPIN", err)
+	if err := st.SetProfileEntryPIN(ctx, player.ID, "1234"); !errors.Is(err, ErrNoProfileEntryPIN) {
+		t.Fatalf("SetProfileEntryPIN(player) with a weak PIN = %v, want ErrNoProfileEntryPIN", err)
 	}
 	if err := st.VerifyProfileEntryPIN(ctx, player.ID, "2468"); !errors.Is(err, ErrNoProfileEntryPIN) {
 		t.Fatalf("VerifyProfileEntryPIN(player) = %v, want ErrNoProfileEntryPIN", err)
