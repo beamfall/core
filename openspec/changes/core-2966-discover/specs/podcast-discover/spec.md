@@ -42,6 +42,20 @@ compute suggestions.
 - **WHEN** the Profile follows both A and B
 - **THEN** B is not suggested
 
+### Requirement: Suggestions never expose a feed address
+
+A `followSuggestions` item SHALL name its feed by Subscription id and a viewer-safe title, and a
+viewer SHALL follow it with `setFollow` by that id. No part of the response SHALL carry the stored
+feed address, which can hold a private feed's credentials. A feed with no title, or whose title is
+its address, SHALL be named by the address's host alone, without userinfo, path or query.
+
+#### Scenario: Untitled private feed
+
+- **WHEN** a suggested feed and its anchor have no title and an address carrying userinfo and a
+  token query
+- **THEN** both are named by host, the item carries the Subscription id, and the response contains
+  no part of the userinfo, path or query
+
 ### Requirement: Discover layout shows provenance and hides unavailable shelves
 
 The web Discover layout SHALL render the Trending shelf only when `trendingFeeds` returns results

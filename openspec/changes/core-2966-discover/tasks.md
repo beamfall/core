@@ -10,4 +10,6 @@
 - [x] 6. Web Discover layout, strings, tests
 - [x] 7. Directory artwork through the server: `internal/remoteart` proxy, `/api/remote-artwork/{key}`
       route, graph rewrite on `searchFeeds`/`trendingFeeds`/`categoryFeeds`, tests
-- [ ] 8. Follow-up: plugin-declared Discover Layout and a non-Media `directory` Source
+- [x] 8. Suggestions name feeds by Subscription id and a viewer-safe title, never the feed
+      address (review P1); the web follows them with `setFollow`
+- [ ] 9. Follow-up: plugin-declared Discover Layout and a non-Media `directory` Source
