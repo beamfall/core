@@ -38,6 +38,7 @@ export function MusicQueuePanel({
   onPlay,
   currentID,
   queue,
+  fallbackRows,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -45,6 +46,8 @@ export function MusicQueuePanel({
   onRetry: () => void;
   currentID: string;
   queue: MusicQueueView | undefined;
+  /** Live player list shown when the server Play Queue has no playable audio (CORE-3601). */
+  fallbackRows?: readonly MusicQueueRow[];
 }) {
   const t = useT();
   const sessionState = useSession() as {
@@ -84,8 +87,11 @@ export function MusicQueuePanel({
   currentIDRef.current = currentID;
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const first = rows?.find(playableMusic);
-  const upcomingIDs = upcomingPlayableIDs(rows, currentID);
+  const serverFirst = rows?.find(playableMusic);
+  const usingFallback =
+    rows !== undefined && !serverFirst && Boolean(fallbackRows?.some(playableMusic));
+  const displayRows = usingFallback ? fallbackRows : rows;
+  const upcomingIDs = usingFallback ? [] : upcomingPlayableIDs(rows, currentID);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -342,7 +348,7 @@ export function MusicQueuePanel({
       return;
     }
 
-    const tracks = currentAndUpcomingPlayable(rows, currentID);
+    const tracks = currentAndUpcomingPlayable(displayRows, currentID);
     if (tracks.length === 0) {
       setNotice({ kind: "alert", text: t("musicQueueEmpty") });
       return;
@@ -422,20 +428,24 @@ export function MusicQueuePanel({
                       {t("tryAgain")}
                     </Button>
                   </>
-                ) : !rows ? (
+                ) : !displayRows ? (
                   <p className="bf-music-queue-status" role="status">
                     {t("loading")}
                   </p>
                 ) : (
                   <>
-                    {rows.length > 0 && (
+                    {displayRows.length > 0 && (
                       <ol className="bf-music-queue-list">
-                        {rows.map((row: MusicQueueRow, index: number) => {
-                          const editable = isUpcomingPlayableIndex(rows, index, currentID);
+                        {displayRows.map((row: MusicQueueRow, index: number) => {
+                          const editable =
+                            !usingFallback &&
+                            isUpcomingPlayableIndex(displayRows, index, currentID);
                           const { upPosition, downPosition } = editable
-                            ? movableNeighbours(rows, index, currentID)
+                            ? movableNeighbours(displayRows, index, currentID)
                             : {};
-                          const keyCount = rows.filter((entry) => entry.id === row.id).length;
+                          const keyCount = displayRows.filter(
+                            (entry) => entry.id === row.id,
+                          ).length;
                           const label = row.locked ? t("musicQueueLockedItem") : row.title;
                           return (
                             <li
@@ -461,10 +471,10 @@ export function MusicQueuePanel({
                                   dragIndexRef.current ?? (raw ? Number(raw) : Number.NaN);
                                 dragIndexRef.current = null;
                                 if (!Number.isInteger(fromIndex) || fromIndex === index) return;
-                                if (!isUpcomingPlayableIndex(rows, fromIndex, currentID)) {
+                                if (!isUpcomingPlayableIndex(displayRows, fromIndex, currentID)) {
                                   return;
                                 }
-                                const source = rows[fromIndex]!;
+                                const source = displayRows[fromIndex]!;
                                 void handleMove(source.id, index);
                               }}
                               onKeyDown={(event) => {
@@ -530,7 +540,7 @@ export function MusicQueuePanel({
                         })}
                       </ol>
                     )}
-                    {first ? (
+                    {serverFirst ? (
                       <div className="bf-music-queue-controls">
                         <Button size="sm" onClick={onPlay}>
                           {t("musicQueuePlay")}
@@ -546,11 +556,11 @@ export function MusicQueuePanel({
                           </Button>
                         )}
                       </div>
-                    ) : (
+                    ) : !usingFallback ? (
                       <p className="bf-music-queue-status" role="status">
                         {t("musicQueueEmpty")}
                       </p>
-                    )}
+                    ) : null}
                   </>
                 )}
                 <div className="bf-music-queue-save">

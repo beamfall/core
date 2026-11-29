@@ -32,7 +32,15 @@ vi.mock("@/lib/session", () => ({
   useViewerIdentity: () => `${viewer.profileID}:${viewer.revealed}:${viewer.deviceRole ?? ""}`,
 }));
 
-function QueueButton({ onPlay }: { onPlay: () => void }) {
+function QueueButton({
+  onPlay,
+  currentID = "track-202",
+  fallbackRows,
+}: {
+  onPlay: () => void;
+  currentID?: string;
+  fallbackRows?: React.ComponentProps<typeof MusicQueuePanel>["fallbackRows"];
+}) {
   const [open, setOpen] = useState(false);
   const { view, refresh } = useMusicQueue();
   useEffect(() => {
@@ -42,10 +50,11 @@ function QueueButton({ onPlay }: { onPlay: () => void }) {
     <MusicQueuePanel
       open={open}
       onOpenChange={setOpen}
-      currentID="track-202"
+      currentID={currentID}
       onPlay={onPlay}
       onRetry={() => void refresh()}
       queue={view}
+      fallbackRows={fallbackRows}
     />
   );
 }
@@ -857,5 +866,120 @@ describe("MusicQueuePanel", () => {
       resetPlayNextForTest();
       resetQueueCoordinatorForTest();
     }
+  });
+
+  it("shows read-only fallbackRows when the server queue has no playable audio and prefers server rows when present (CORE-3601)", async () => {
+    const fallbackRows = [
+      { id: "alb-1", title: "Album One", mediaClass: "audio" },
+      { id: "alb-2", title: "Album Two", mediaClass: "audio", libraryID: "lib-music" },
+      { id: "alb-3", title: "Album Three", mediaClass: "audio" },
+    ];
+    let savedMediaIDs: string[] = [];
+    let savedLibraryID = "";
+    const requests = vi.fn(async (_path: string, request: RequestInit) => {
+      const body = JSON.parse(String(request.body));
+      const query = String(body.query);
+      if (query.includes("createCollection(")) {
+        savedLibraryID = String(body.variables.libraryID);
+        return new Response(
+          JSON.stringify({
+            data: {
+              createCollection: {
+                id: "pl-alb",
+                libraryID: savedLibraryID,
+                name: body.variables.name,
+                sortOrder: 1,
+                memberCount: 0,
+                members: [],
+              },
+            },
+          }),
+        );
+      }
+      if (query.includes("addCollectionMedia(")) {
+        savedMediaIDs = body.variables.mediaIDs;
+        return new Response(
+          JSON.stringify({
+            data: {
+              addCollectionMedia: {
+                id: "pl-alb",
+                libraryID: savedLibraryID,
+                name: "Test Album Mix",
+                sortOrder: 1,
+                memberCount: savedMediaIDs.length,
+                members: [],
+              },
+            },
+          }),
+        );
+      }
+      return page([]);
+    });
+    vi.stubGlobal("fetch", requests);
+
+    const view1 = render(
+      <I18nProvider initialLocale="en">
+        <QueueButton onPlay={vi.fn()} currentID="alb-2" fallbackRows={fallbackRows} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const panel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(panel).findByText("Album Two")).toHaveAttribute("aria-current", "true");
+    expect(within(panel).getByText("Album Two").closest("li")).toHaveAttribute(
+      "data-current",
+      "true",
+    );
+    expect(
+      within(panel)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Album One", "Album Two", "Album Three"]);
+    expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
+    expect(within(panel).queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
+    expect(
+      within(panel).queryByRole("button", { name: STRINGS.en.musicQueueClearUpcoming }),
+    ).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Remove Album Three" })).toBeNull();
+
+    // Saving as playlist saves the current + upcoming fallback tracks using the known library ID.
+    fireEvent.change(
+      within(panel).getByRole("textbox", { name: STRINGS.en.musicQueuePlaylistName }),
+      { target: { value: "Test Album Mix" } },
+    );
+    fireEvent.click(
+      within(panel).getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
+    );
+    expect(await within(panel).findByRole("status")).toHaveTextContent(
+      "Saved playlist Test Album Mix.",
+    );
+    expect(savedLibraryID).toBe("lib-music");
+    expect(savedMediaIDs).toEqual(["alb-2", "alb-3"]);
+    view1.unmount();
+
+    // When the server queue has playable audio, server rows and controls take precedence.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        page([
+          { id: "srv-1", title: "Server One", mediaClass: "audio" },
+          { id: "srv-2", title: "Server Two", mediaClass: "audio" },
+        ]),
+      ),
+    );
+    render(
+      <I18nProvider initialLocale="en">
+        <QueueButton onPlay={vi.fn()} currentID="alb-2" fallbackRows={fallbackRows} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const serverPanel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(serverPanel).findByText("Server One")).toBeInTheDocument();
+    expect(within(serverPanel).queryByText("Album One")).toBeNull();
+    expect(
+      within(serverPanel).getByRole("button", { name: STRINGS.en.musicQueuePlay }),
+    ).toBeInTheDocument();
+    expect(
+      within(serverPanel).getByRole("button", { name: "Remove Server Two" }),
+    ).toBeInTheDocument();
   });
 });

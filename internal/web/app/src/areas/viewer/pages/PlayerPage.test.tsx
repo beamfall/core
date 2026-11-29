@@ -1634,7 +1634,13 @@ describe("PlayerPage server Play Queue", () => {
     return null;
   }
 
-  function renderQueue(id = b.id, nextID = c.id, search = "?playQueue=profile-a", hosted = false) {
+  function renderQueue(
+    id = b.id,
+    nextID = c.id,
+    search = "?playQueue=profile-a",
+    hosted = false,
+    navState?: Record<string, unknown>,
+  ) {
     const videoRef: { current: HTMLVideoElement | null } = { current: null };
     vi.mocked(usePlayer).mockImplementation((mediaID) => ({
       videoRef,
@@ -1666,9 +1672,12 @@ describe("PlayerPage server Play Queue", () => {
         <Route path="/search" element={<p>Search results</p>} />
       </Routes>
     );
+    const initialEntry = navState
+      ? { pathname: `/watch/${id}`, search, state: { skipPrePlay: true, ...navState } }
+      : `/watch/${id}${search}`;
     const tree = () => (
       <I18nProvider>
-        <MemoryRouter initialEntries={[`/watch/${id}${search}`]}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <LocationProbe />
           {hosted ? <PlayerHost>{routes()}</PlayerHost> : routes()}
         </MemoryRouter>
@@ -2289,6 +2298,51 @@ describe("PlayerPage server Play Queue", () => {
     expect(location.pathname).toBe(`/watch/${b.id}`);
     expect(location.search).toBe("?t=0");
     expect(await screen.findByText(STRINGS.en.musicQueueEmpty)).toBeInTheDocument();
+  });
+
+  it("falls back to the live album tracks in the Play Queue panel when the server queue is empty (CORE-3601)", async () => {
+    await mockWithRealTransport();
+    rows = [];
+    const albumTracks = [
+      { id: a.id, title: "Album Track 1", mediaClass: "audio" },
+      { id: b.id, title: "Album Track 2", mediaClass: "audio" },
+      { id: c.id, title: "Album Track 3", mediaClass: "audio" },
+    ];
+    renderQueue(a.id, b.id, "", false, {
+      title: "Album Track 1",
+      queue: albumTracks,
+      queueIdentity: viewer.identity,
+    });
+    expect(readQueue).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const panel = await screen.findByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(panel).findByText("Album Track 1")).toHaveAttribute("aria-current", "true");
+    expect(within(panel).getByText("Album Track 1").closest("li")).toHaveAttribute(
+      "data-current",
+      "true",
+    );
+    expect(
+      within(panel)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Album Track 1", "Album Track 2", "Album Track 3"]);
+    expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
+    expect(within(panel).queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
+    expect(
+      within(panel).queryByRole("button", { name: STRINGS.en.musicQueueClearUpcoming }),
+    ).toBeNull();
+
+    // Auto-advancing to track 2 keeps all three album tracks listed and moves the current highlight.
+    fireEvent.ended(stageVideo());
+    await waitFor(() => expect(playingID()).toBe(b.id));
+    expect(within(panel).getByText("Album Track 2")).toHaveAttribute("aria-current", "true");
+    expect(within(panel).getByText("Album Track 2").closest("li")).toHaveAttribute(
+      "data-current",
+      "true",
+    );
+    expect(within(panel).getByText("Album Track 1")).not.toHaveAttribute("aria-current");
+    expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
   });
 
   it("keeps the docked track and retries when the ended read fails", async () => {

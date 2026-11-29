@@ -31,6 +31,7 @@ import {
   editServerQueue,
   hasPendingQueueEdits,
   MUSIC_QUEUE_PARAM,
+  type MusicQueueRow,
   musicQueueNeighbours,
   playableMusic,
   type QueueIdentity,
@@ -1554,6 +1555,17 @@ function FeaturePlayer({
   );
   // The Up next drawer lists a card queue; a server queue keeps its own panel.
   const drawerQueue = !serverQueueRun && queue && queue.length > 1 ? queue : undefined;
+  // When playing a client-side catalog list (e.g. an album page) and the server
+  // Play Queue has no playable audio, the Play Queue panel falls back to this list (CORE-3601).
+  const musicQueueFallback = useMemo<MusicQueueRow[] | undefined>(() => {
+    if (serverQueueRun || !isAudio || !catalogQueue?.length) return undefined;
+    return catalogQueue.map((item) => ({
+      id: item.id,
+      title: item.title,
+      mediaClass: item.mediaClass ?? "audio",
+      ...(media && item.id === media.id && media.libraryID ? { libraryID: media.libraryID } : {}),
+    }));
+  }, [serverQueueRun, isAudio, catalogQueue, media]);
   const [upNextOpen, setUpNextOpen] = useState(false);
   const [ambientChoice, setAmbientChoice] = useAmbientChoice();
   const ambient = ambientChoice && showAudioStage;
@@ -2199,6 +2211,7 @@ function FeaturePlayer({
                 onRetryMusicQueue={retryMusicQueue}
                 musicQueueOpen={musicQueueOpen}
                 musicQueue={musicQueue}
+                musicQueueFallback={musicQueueFallback}
                 onMusicQueueOpenChange={setMusicQueueOpen}
                 serverQueueNextID={serverQueueRun ? (issuedNext?.mediaID ?? "") : undefined}
                 audioStage={showAudioStage}
