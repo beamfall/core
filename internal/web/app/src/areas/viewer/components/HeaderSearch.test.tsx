@@ -9,7 +9,10 @@ import { I18nProvider } from "@/lib/i18n";
 import { HeaderSearch } from "./HeaderSearch";
 
 vi.mock("@/lib/graphql", () => ({ searchResult: vi.fn() }));
-vi.mock("@/lib/session", () => ({ useViewerIdentity: () => "viewer" }));
+vi.mock("@/lib/session", () => ({
+  useViewerIdentity: () => "viewer",
+  useHomeMediaView: () => "all",
+}));
 vi.mock("../player/preload", () => ({ preloadPlayer: vi.fn() }));
 
 const ITEMS: SearchResultItem[] = [

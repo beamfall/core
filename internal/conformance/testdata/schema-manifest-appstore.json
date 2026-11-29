@@ -550,6 +550,11 @@
     "tier": "session"
   },
   {
+    "field": "homefocus",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "homelayout",
     "effect": "read",
     "tier": "session"
@@ -1425,6 +1430,11 @@
     "tier": "session"
   },
   {
+    "field": "savehomefocus",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "savewebhook",
     "effect": "write",
     "tier": "admin"
@@ -1566,6 +1576,11 @@
   },
   {
     "field": "sethomelayout",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "sethomemediaview",
     "effect": "write",
     "tier": "session"
   },
@@ -1811,6 +1826,11 @@
   },
   {
     "field": "suppressunmatched",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "switchhomefocus",
     "effect": "write",
     "tier": "session"
   },

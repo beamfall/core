@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 )
@@ -334,6 +335,10 @@ func (h *Handler) searchResultRows(ctx context.Context, scope auth.Scope, req re
 	filter := scope.LibraryFilter()
 
 	restricted, err := h.store.HasHiddenRestrictedLibraries(ctx, filter)
+	if err != nil {
+		return SearchResultResponse{}, err
+	}
+	filter, err = h.homeMediaFilter(ctx, scope, req, filter, manifest.SourceSpec{})
 	if err != nil {
 		return SearchResultResponse{}, err
 	}

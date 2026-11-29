@@ -60,7 +60,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"adminsession": {},
 	"agentcatalog": {},
-	"ambientqueue": sourceItemsRegistryArguments(),
+	"ambientqueue": fieldArguments["ambientqueue"],
 	"apikeys":      {},
 	"apitokens":    {},
 	"approvepluginpermission": {
@@ -181,7 +181,8 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "targetID", Kind: "string"},
 	},
 	"clientprefs": {},
-	"homelayout":  {},
+	"homefocus":   {},
+	"homelayout":  fieldArguments["homelayout"],
 	"homeconfig": {
 		{Name: "template", Kind: "boolean", Optional: true},
 	},
@@ -488,7 +489,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "end", Kind: "boolean", Optional: true},
 		{Name: "partyID", Kind: "string"},
 	},
-	"libraries": {},
+	"libraries": fieldArguments["libraries"],
 	"libraryfolder": {
 		{Name: "libraryID", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},
@@ -519,7 +520,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"livesessions":        {},
 	"managedlivesessions": {},
-	"manifest":            {},
+	"manifest":            fieldArguments["manifest"],
 	"markers": {
 		{Name: "mediaID", Kind: "string"},
 	},
@@ -589,7 +590,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "windowDays", Kind: "int", Optional: true},
 	},
 	"mysessions":         {},
-	"navigationmanifest": {},
+	"navigationmanifest": fieldArguments["navigationmanifest"],
 	"navoverride":        {},
 	"navoverridehistory": {
 		{Name: "limit", Kind: "int", Optional: true},
@@ -1065,7 +1066,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "kind", Kind: "string"},
 		{Name: "targetID", Kind: "string"},
 	},
-	"resethomelayout": {},
+	"resethomelayout":  {},
+	"savehomefocus":    fieldArguments["savehomefocus"],
+	"switchhomefocus":  fieldArguments["switchhomefocus"],
+	"sethomemediaview": fieldArguments["sethomemediaview"],
 	"sethomelayout": {
 		{Name: "hiddenSectionIDs", Kind: "list", Optional: true},
 		{Name: "sectionOrder", Kind: "list", Optional: true},
@@ -1222,7 +1226,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"smartcollections": {
 		{Name: "libraryID", Kind: "string"},
 	},
-	"sourceitems":     sourceItemsRegistryArguments(),
+	"sourceitems":     fieldArguments["sourceitems"],
 	"stagedrestore":   {},
 	"revealbackupkey": {},
 	"backupkeystatus": {},
@@ -1448,14 +1452,4 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"webhookdeliveries": {},
 	"webhooks":          {},
 	"webhooksettings":   {},
-}
-
-// sourceItemsRegistryArguments is the sourceItems resolver's argument list:
-// the wire nested-schema arguments plus home (CORE-2360), which the wire
-// nested schema leaves out because its arguments carry no boolean kind.
-// ambientQueue runs the same resolver, so it lists the same arguments.
-func sourceItemsRegistryArguments() []NestedArgument {
-	return slices.Concat(fieldArguments["sourceitems"], []NestedArgument{
-		{Name: "home", Kind: "boolean", Optional: true},
-	})
 }

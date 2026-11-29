@@ -34,8 +34,13 @@ type NavigationManifestResponse struct {
 func (h *Handler) navigationManifest(
 	ctx context.Context,
 	scope auth.Scope,
+	req request,
 ) (NavigationManifestResponse, error) {
-	document, err := h.manifest.Document(ctx, scope)
+	zone, err := homeTimeZone(req)
+	if err != nil {
+		return NavigationManifestResponse{}, err
+	}
+	document, err := h.manifest.DocumentInZone(ctx, scope, zone)
 	if err != nil {
 		return NavigationManifestResponse{}, err
 	}

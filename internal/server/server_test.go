@@ -446,6 +446,58 @@ func TestManifestRoute(t *testing.T) {
 	}
 }
 
+func TestManifestRouteHomeFocusTimeZone(t *testing.T) {
+	srv, _ := newTestServerWithStore(t)
+	ctx := context.Background()
+	scope, err := srv.auth.Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.manifest.SaveHomeFocus(ctx, scope,
+		[]store.HomeFocusMode{{ID: "night", Name: "Night"}},
+		[]store.HomeFocusWindow{{ModeID: "night", Days: []int{3}, Start: 19 * 60, End: 20 * 60}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query  string
+		status int
+		zone   *time.Location
+	}{
+		{"", http.StatusOK, time.Local},
+		{"?timeZone=America%2FToronto", http.StatusOK, time.FixedZone("EST", -5*3600)},
+		{"?timeZone=UTC", http.StatusOK, time.UTC},
+		{"?timeZone=Local", http.StatusBadRequest, nil},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/manifest"+tc.query, nil)
+		authorizeViewer(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Fatalf("manifest %q status = %d, want %d: %s", tc.query, rec.Code, tc.status, rec.Body)
+		}
+		if tc.zone == nil {
+			continue
+		}
+		var doc manifest.Document
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(0, 0).In(tc.zone)
+		wantActive := at.Weekday() == time.Wednesday && at.Hour() == 19
+		var focus *manifest.HomeFocusState
+		for _, layout := range doc.Layouts {
+			if layout.ID == manifest.HomeLayoutID {
+				focus = layout.Focus
+			}
+		}
+		if focus == nil || focus.NextChangeAt == nil || (focus.ActiveMode != nil) != wantActive {
+			t.Fatalf("manifest %q focus = %+v, want active = %v", tc.query, focus, wantActive)
+		}
+	}
+}
+
 func TestManifestRouteRequiresSession(t *testing.T) {
 	srv := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/manifest", nil)

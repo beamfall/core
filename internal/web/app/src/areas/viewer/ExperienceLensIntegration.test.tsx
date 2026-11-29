@@ -138,6 +138,7 @@ const sessionState = {
 vi.mock("@/lib/session", () => ({
   useSession: () => sessionState,
   useViewerIdentity: () => "viewer-p1",
+  useHomeMediaView: () => "all",
 }));
 
 vi.mock("@/components/chrome/AppShell", () => ({

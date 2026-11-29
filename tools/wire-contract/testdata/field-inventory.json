@@ -1502,11 +1502,24 @@
       ]
     },
     {
+      "field": "homefocus",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "listeningOrder",
+        "modes",
+        "sections",
+        "watchingOrder",
+        "windows"
+      ]
+    },
+    {
       "field": "homelayout",
       "effect": "read",
       "tier": "session",
       "children": [
         "customized",
+        "focus",
         "sections"
       ]
     },
@@ -3864,6 +3877,7 @@
       "tier": "session",
       "children": [
         "customized",
+        "focus",
         "sections"
       ]
     },
@@ -4273,6 +4287,18 @@
         "hasOwnerTemplate",
         "hero",
         "shelves"
+      ]
+    },
+    {
+      "field": "savehomefocus",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "listeningOrder",
+        "modes",
+        "sections",
+        "watchingOrder",
+        "windows"
       ]
     },
     {
@@ -4722,7 +4748,20 @@
       "tier": "session",
       "children": [
         "customized",
+        "focus",
         "sections"
+      ]
+    },
+    {
+      "field": "sethomemediaview",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "activeMode",
+        "manual",
+        "mediaView",
+        "modes",
+        "nextChangeAt"
       ]
     },
     {
@@ -5561,6 +5600,18 @@
       "field": "suppressunmatched",
       "effect": "write",
       "tier": "session"
+    },
+    {
+      "field": "switchhomefocus",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "activeMode",
+        "manual",
+        "mediaView",
+        "modes",
+        "nextChangeAt"
+      ]
     },
     {
       "field": "switchprofile",

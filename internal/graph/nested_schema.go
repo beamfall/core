@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/graphshape"
+	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 )
@@ -143,6 +144,7 @@ var resultTypes = map[string]any{
 	"similarmedia":                  SourceItem{},
 	"sonicanalysisenabled":          SonicAnalysisInfo{},
 	"medialyrics":                   MediaLyricsInfo{},
+	"homefocus":                     manifest.HomeFocusSettings{},
 	"homelayout":                    HomeLayoutInfo{},       // CORE-1972
 	"homeconfig":                    HomeConfigInfo{},       // Home customization
 	"homefilterschema":              HomeFilterSchemaInfo{}, // Home customization
@@ -268,6 +270,9 @@ var resultTypes = map[string]any{
 	"scrobbleeligibility":                ScrobbleEligibilityInfo{}, // MUSIC-7: list of per-Library eligibility
 	"scrobblestatus":                     ScrobbleStatusInfo{},      // MUSIC-7: admin diagnostic object
 	"setclientpref":                      ClientPrefInfo{},
+	"savehomefocus":                      manifest.HomeFocusSettings{},
+	"switchhomefocus":                    manifest.HomeFocusState{},
+	"sethomemediaview":                   manifest.HomeFocusState{},
 	"sethomelayout":                      HomeLayoutInfo{}, // CORE-1972
 	"resethomelayout":                    HomeLayoutInfo{}, // CORE-1972
 	"savehomeconfig":                     HomeConfigInfo{}, // Home customization
@@ -462,9 +467,15 @@ var resultTypes = map[string]any{
 }
 
 var fieldArguments = map[string][]NestedArgument{
-	"clearmediaordinal": {{Name: "mediaID", Kind: "string"}},
-	"ambientqueue":      sourceArguments(),
-	"entitiesformedia":  {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
+	"homelayout":         {{Name: "timeZone", Kind: "string", Optional: true}},
+	"manifest":           {{Name: "timeZone", Kind: "string", Optional: true}},
+	"navigationmanifest": {{Name: "timeZone", Kind: "string", Optional: true}},
+	"savehomefocus":      homeFocusSaveArguments(),
+	"switchhomefocus":    {{Name: "modeID", Kind: "string"}, {Name: "timeZone", Kind: "string", Optional: true}},
+	"sethomemediaview":   {{Name: "timeZone", Kind: "string", Optional: true}, {Name: "view", Kind: "string", Enum: []string{manifest.HomeMediaAll, manifest.HomeMediaListen, manifest.HomeMediaWatch}}},
+	"clearmediaordinal":  {{Name: "mediaID", Kind: "string"}},
+	"ambientqueue":       sourceArguments(),
+	"entitiesformedia":   {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
 	"entitysearch": {
 		{Name: "kind", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},
@@ -529,13 +540,14 @@ var fieldArguments = map[string][]NestedArgument{
 	"similarmedia":      {{Name: "limit", Kind: "int", Optional: true}, {Name: "mediaID", Kind: "string"}},
 	"mediaforentity":    {{Name: "entityID", Kind: "string"}, {Name: "rollUp", Kind: "boolean", Optional: true}},
 	"mediarelations":    {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string"}},
-	"search":            {{Name: "query", Kind: "string", Optional: true}},
+	"search":            {{Name: "query", Kind: "string", Optional: true}, {Name: "timeZone", Kind: "string", Optional: true}},
 	"serverlogs":        serverLogsArguments(),
 	"searchentities":    {{Name: "query", Kind: "string", Optional: true}},
 	"searchfeeds":       {{Name: "query", Kind: "string"}},
 	"trendingfeeds":     {{Name: "language", Kind: "string", Optional: true}, {Name: "region", Kind: "string", Optional: true}},
 	"preplayqueue":      {{Name: "mediaID", Kind: "string"}},
-	"searchresult":      {{Name: "libraryIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}}, {Name: "limit", Kind: "int", Optional: true}, searchModeArgument(), {Name: "offset", Kind: "int", Optional: true}, {Name: "query", Kind: "string", Optional: true}},
+	"searchresult":      {{Name: "libraryIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}}, {Name: "limit", Kind: "int", Optional: true}, searchModeArgument(), {Name: "offset", Kind: "int", Optional: true}, {Name: "query", Kind: "string", Optional: true}, {Name: "timeZone", Kind: "string", Optional: true}},
+	"libraries":         {{Name: "homeFocus", Kind: "boolean", Optional: true}, {Name: "timeZone", Kind: "string", Optional: true}},
 	"partystage": {
 		// Required since wire 3.0.0: a stage read names the caller's screen
 		// registration (ADR-0240 D10, CORE-3399).
@@ -784,6 +796,8 @@ func sourceArguments() []NestedArgument {
 			},
 		}},
 		entityFiltersArgument(),
+		{Name: "home", Kind: "boolean", Optional: true},
+		{Name: "homeFocus", Kind: "boolean", Optional: true},
 		{Name: "kind", Kind: "string", Optional: true},
 		{Name: "layoutID", Kind: "string", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},
@@ -802,6 +816,7 @@ func sourceArguments() []NestedArgument {
 		{Name: "seed", Kind: "string", Optional: true},
 		{Name: "sortCreditRole", Kind: "string", Optional: true},
 		{Name: "sortKey", Kind: "string", Optional: true},
+		{Name: "timeZone", Kind: "string", Optional: true},
 		{Name: "value", Kind: "string", Optional: true},
 	}
 }

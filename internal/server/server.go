@@ -1375,7 +1375,12 @@ func (s *Server) manifestDocument(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
 		return
 	}
-	document, err := s.manifest.Document(r.Context(), scope)
+	zone, err := manifest.LoadHomeTimeZone(r.URL.Query().Get("timeZone"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	document, err := s.manifest.DocumentInZone(r.Context(), scope, zone)
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "manifest unavailable", err)
 		return

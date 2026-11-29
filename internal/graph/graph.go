@@ -2108,6 +2108,29 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	libraryID := trimmedVariable(req, "libraryID")
 	entityID := trimmedVariable(req, "entityID")
 	kind := source.Kind
+	focusLibrary := kind == manifest.FocusLibrarySource
+	if focusLibrary || kind == "home-shelf" || boolVar(req, "home") || boolVar(req, "homeFocus") {
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, source)
+		if err != nil {
+			return nil, err
+		}
+		if len(filter.AllowedIDs) == 0 && !filter.AllLibraries {
+			return []SourceItem{}, nil
+		}
+	}
+	if focusLibrary {
+		var ok bool
+		if source.Value == "" {
+			return []SourceItem{}, nil
+		}
+		filter, ok = sourceItemsLibraryFilter(filter, store.LibraryID(source.Value))
+		if !ok {
+			return []SourceItem{}, nil
+		}
+		// Keep the query aggregate so Home visibility is enforced on the
+		// already narrowed Library filter, even for a stale manifest.
+		kind, libraryID = "recently-added", ""
+	}
 	queryText := trimmedVariable(req, "query")
 	if kind == "entity-media" && entityID == "" {
 		return nil, clientError("entityID is required")
@@ -2210,7 +2233,7 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		LibraryID:             store.LibraryID(libraryID),
 		// home marks an aggregate request as a Home shelf, which leaves out
 		// Libraries a manager hid from Home (CORE-2360).
-		Home:         boolVar(req, "home"),
+		Home:         focusLibrary || boolVar(req, "home"),
 		FieldFilters: source.FieldFilters,
 		EntityFilter: entityFilter,
 		RollUp:       h.genreRollUp(kind, entityFilter),
@@ -3312,8 +3335,16 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 	}, nil
 }
 
-func (h *Handler) libraries(ctx context.Context, scope auth.Scope) ([]LibraryInfo, error) {
-	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+func (h *Handler) libraries(ctx context.Context, scope auth.Scope, req request) ([]LibraryInfo, error) {
+	filter := scope.LibraryFilter()
+	if boolVar(req, "homeFocus") {
+		var err error
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, manifest.SourceSpec{})
+		if err != nil {
+			return nil, err
+		}
+	}
+	libraries, err := h.store.Libraries(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -4185,7 +4216,11 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 // search returns reveal-filtered Media title matches for the session scope.
 func (h *Handler) search(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
 	text := stringVar(req, "query")
-	items, err := h.store.SearchMedia(ctx, scope.LibraryFilter(), text, 50)
+	filter, err := h.homeMediaFilter(ctx, scope, req, scope.LibraryFilter(), manifest.SourceSpec{})
+	if err != nil {
+		return nil, err
+	}
+	items, err := h.store.SearchMedia(ctx, filter, text, 50)
 	if err != nil {
 		return nil, err
 	}
@@ -7291,6 +7326,7 @@ var queryFields = map[string]bool{
 	"encryptedlibrarystatus": true, // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
 	"accessschedule":         true,
 	"clientprefs":            true,
+	"homefocus":              true, // CORE-3664: read the session Profile's Focus settings
 	"homelayout":             true, // CORE-1972: the session Profile's Home layout
 	"homeconfig":             true, // Home customization: read effective Home config or owner template
 	"homefilterschema":       true, // Home customization: dynamic filter vocabulary and pinnables
@@ -7467,6 +7503,9 @@ var mutationFields = map[string]bool{
 	"linkscrobble":                       true, // SCROBBLE-1 (ADR-0049 §2.2): link own Profile to a scrobble service
 	"unlinkscrobble":                     true, // SCROBBLE-1 (ADR-0049 §2.9): unlink own Profile from a scrobble service
 	"setclientpref":                      true,
+	"savehomefocus":                      true, // CORE-3664: save modes and the schedule
+	"switchhomefocus":                    true, // CORE-3664: switch the active mode
+	"sethomemediaview":                   true, // CORE-3664: select the device's Home media view
 	"sethomelayout":                      true, // CORE-1972: save the session Profile's Home layout
 	"resethomelayout":                    true, // CORE-1972: clear the session Profile's Home layout
 	"savehomeconfig":                     true, // Home customization: save session Profile's Home config

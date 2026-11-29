@@ -41,6 +41,7 @@ import { SCHEME_PREFERENCES, type SchemePreference } from "@/lib/theme/runtime";
 import { THEME_PRESETS } from "@/lib/theme/theme.generated";
 import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
+import { HomeFocusEditor } from "../components/HomeFocusEditor";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   DOWNSTREAM_AUDIO_MODES,
@@ -230,6 +231,8 @@ export function ProfileSettingsPage() {
             </CollapsibleCard>
           </section>
         )}
+
+        {profileID && <HomeFocusEditor key={viewerIdentity ?? profileID} />}
 
         {/* Appearance (CORE-1179): the scheme is this device's choice; the theme preset roams
             with the Profile through theme.preset and re-skins the app as soon as it is picked. */}

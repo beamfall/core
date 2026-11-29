@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   ApiError,
+  clientTimeZone,
   isAuthRejection,
   setExpectedIdentity,
   setExpectedProfile,
@@ -37,8 +38,17 @@ import {
   reveal as revealMutation,
   switchProfile as switchProfileMutation,
 } from "@/lib/graphql";
-import type { NavigationManifest, ProfileSummary, SessionInfo } from "@/lib/graphql/types";
-import { setManifestRefresher, setSessionRefresher } from "@/lib/manifestRefresh";
+import type {
+  HomeMediaView,
+  NavigationManifest,
+  ProfileSummary,
+  SessionInfo,
+} from "@/lib/graphql/types";
+import {
+  requestManifestRefresh,
+  setManifestRefresher,
+  setSessionRefresher,
+} from "@/lib/manifestRefresh";
 
 // A lapsed session renews once from the device-secret cookies before the
 // browser is shown the enroll screen (CORE-1106). Any other failure, or a
@@ -337,6 +347,41 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [load]);
 
+  useEffect(() => {
+    const focus = manifest?.layouts?.find((layout) => layout.focus)?.focus;
+    if (!manifest || !focus) return;
+    const zone = clientTimeZone();
+    // Anchor the countdown to server time. A fast device clock must not
+    // trigger repeated reads while the server still considers the mode active.
+    const delay = Date.parse(focus.nextChangeAt ?? "") - Date.parse(manifest.generatedAt);
+    const boundary = Date.now() + Math.max(0, delay);
+    let timer: number | undefined;
+    function refreshAtBoundary() {
+      const remaining = boundary - Date.now();
+      if (remaining <= 0) requestManifestRefresh();
+      if (Number.isFinite(remaining)) {
+        // Retry a missed boundary if a refresh fails while the device is offline.
+        timer = window.setTimeout(refreshAtBoundary, remaining > 0 ? remaining : 30_000);
+      }
+    }
+    function onResume() {
+      if (
+        document.visibilityState !== "hidden" &&
+        (Date.now() >= boundary || clientTimeZone() !== zone)
+      ) {
+        requestManifestRefresh();
+      }
+    }
+    refreshAtBoundary();
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
+    };
+  }, [manifest]);
+
   const reveal = useCallback(
     async (pin: string) => {
       const signal = beginEpoch();
@@ -477,6 +522,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
  */
 export function useViewerIdentity(): string | null {
   return viewerIdentityKey(useContext(SessionContext)?.session ?? null);
+}
+
+export function useHomeMediaView(): HomeMediaView {
+  const manifest = useContext(SessionContext)?.manifest;
+  return manifest?.layouts?.find((layout) => layout.focus)?.focus?.mediaView ?? "all";
 }
 
 export function useSession(): SessionState {

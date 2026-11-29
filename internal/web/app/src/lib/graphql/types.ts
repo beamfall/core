@@ -59,6 +59,7 @@ export interface NavigationNode {
 /** An ordered set of Section primitives (manifest.Layout). */
 export interface Layout {
   id: string;
+  focus?: HomeFocusState;
   sections: Section[];
   /** "detail" distinguishes detail Layouts from the browse Layout; omitted on browse. */
   role?: string;
@@ -2408,7 +2409,45 @@ export interface HomeLayoutSection {
 /** The calling Profile's Home order and visibility (CORE-1972). */
 export interface HomeLayoutInfo {
   customized: boolean;
+  focus?: HomeFocusState;
   sections: HomeLayoutSection[];
+}
+
+export type HomeFocusDestination = "listen" | "watch";
+export type HomeMediaView = HomeFocusDestination | "all";
+
+export interface HomeFocusModeSummary {
+  id: string;
+  name: string;
+  destination?: HomeFocusDestination;
+}
+
+export interface HomeFocusMode extends HomeFocusModeSummary {
+  sectionOrder?: string[];
+  hiddenSectionIDs?: string[];
+}
+
+export interface HomeFocusState {
+  activeMode?: HomeFocusModeSummary;
+  nextChangeAt?: string;
+  manual: boolean;
+  modes: HomeFocusModeSummary[];
+  mediaView?: HomeMediaView;
+}
+
+export interface HomeFocusWindow {
+  modeID: string;
+  days: number[];
+  start: number;
+  end: number;
+}
+
+export interface HomeFocusSettings {
+  modes: HomeFocusMode[];
+  windows: HomeFocusWindow[];
+  sections: Pick<Section, "id" | "title">[];
+  listeningOrder: string[];
+  watchingOrder: string[];
 }
 
 // --- Home Studio (composable Home customization) ---
