@@ -1668,6 +1668,12 @@ export function usePlayer(
             video.currentTime = target.offset;
             return;
           }
+          if (target.index !== partIndex) {
+            // The new element can start at offset zero without a seeked event.
+            reportProgress("progress", {
+              endPosition: mediaPosition(parts, target.index, target.offset),
+            });
+          }
           openPart(target.index, target.offset, !video.paused || pendingPartPlay);
         },
       });

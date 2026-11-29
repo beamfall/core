@@ -2813,13 +2813,18 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     },
   );
 
-  it.each(["play", "seek", "Version switch"] as const)(
+  it.each(["play", "seek", "cross-Part chapter seek and stop", "Version switch"] as const)(
     "reports ordinary progress after a near-end pause followed by %s",
     async (action) => {
       vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
         ...info,
         timeline: { positionSeconds: 169, durationSeconds: 181 },
       });
+      if (action === "cross-Part chapter seek and stop") {
+        vi.mocked(fetchPlaybackMarkers).mockResolvedValueOnce([
+          { segmentKind: "", title: "The arrival", startSeconds: 60.25, endSeconds: 180.25 },
+        ]);
+      }
       await open();
       const last = getPart("three");
       loadPart(last);
@@ -2843,6 +2848,21 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
             finished: false,
           }),
         );
+      } else if (action === "cross-Part chapter seek and stop") {
+        fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+        fireEvent.click(screen.getByRole("button", { name: /The arrival/ }));
+        const second = getPart("two");
+        expect(second.currentTime).toBe(0);
+        expect(second.paused).toBe(true);
+        await act(async () => cleanup());
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 60,
+            paused: true,
+            finished: false,
+          }),
+        );
+        return;
       } else if (action === "Version switch") {
         vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
           ...info,
