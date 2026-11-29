@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -231,6 +233,9 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	if err != nil || selectedID == "" {
 		return err
 	}
+	if hasArtworkSelection(dst, selectedID, "") || intactLegacyUploadedPoster(dst) {
+		return nil
+	}
 	original, err := s.UploadedCandidate(id, selectedSource)
 	if errors.Is(err, ErrUploadedCandidateMissing) {
 		return nil
@@ -238,20 +243,52 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	if err != nil {
 		return err
 	}
-	return s.stageArtwork(ctx, dst, string(id), original, func(staged []byte) error {
-		record := artworkSelection{CandidateID: selectedID, Manual: true, Data: staged}
-		digest := artworkDigest(staged)
-		current := hasArtworkSelection(dst, selectedID, digest)
+	ifStillSelected := func(use func() error) error {
 		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
 			if !manual || candidateID != selectedID || sourceURL != selectedSource {
 				return nil
 			}
-			if err := writeArtworkSelection(path, record); err != nil || current {
+			return use()
+		})
+	}
+	err = s.stageArtwork(ctx, dst, string(id), original, func(staged []byte) error {
+		record := artworkSelection{CandidateID: selectedID, Manual: true, Data: staged}
+		digest := artworkDigest(staged)
+		return ifStillSelected(func() error {
+			if err := writeArtworkSelection(path, record); err != nil {
 				return err
 			}
 			return s.publishArtworkSelection(dst, SlotPoster, record, digest)
 		})
 	})
+	if !errors.Is(err, exec.ErrNotFound) {
+		return err
+	}
+	slog.WarnContext(ctx, "deferring legacy uploaded poster repair", "media", id, "error", err)
+	return ifStillSelected(func() error {
+		// The durable catalog pin and its verified upload are the retry
+		// record. Drop the unverified active file so inheritance cannot copy it.
+		return discardArtworkSelection(dst)
+	})
+}
+
+// Legacy imports wrote both provenance markers after publishing the poster.
+// A newer poster may be an interrupted replacement with old markers left behind.
+func intactLegacyUploadedPoster(dst string) bool {
+	if _, err := os.Lstat(selectionMarkerPath(dst)); !errors.Is(err, os.ErrNotExist) || regularFileExists(generatedMarkerPath(dst)) {
+		return false
+	}
+	poster, err := os.Stat(dst)
+	if err != nil || !poster.Mode().IsRegular() || poster.Size() == 0 {
+		return false
+	}
+	for _, path := range []string{manualMarkerPath(dst), importedMarkerPath(dst)} {
+		marker, err := os.Stat(path)
+		if err != nil || !marker.Mode().IsRegular() || marker.ModTime().Before(poster.ModTime()) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string, applied bool) error {
