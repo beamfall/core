@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -70,7 +69,7 @@ var (
 
 // endpoint serves one source over loopback HTTP for the life of one job.
 type endpoint struct {
-	cutoff   *atomic.Bool
+	cutoff   func() bool
 	token    string
 	host     string
 	server   netip.AddrPort
@@ -106,7 +105,7 @@ type endpoint struct {
 }
 
 type endpointConfig struct {
-	cutoff   *atomic.Bool
+	cutoff   func() bool
 	disabled bool
 	open     Opener
 	size     int64
@@ -285,7 +284,7 @@ func (e *endpoint) exit() {
 }
 
 func (e *endpoint) cutOffLocked() bool {
-	return e.revoked || e.cutoff != nil && e.cutoff.Load()
+	return e.revoked || e.cutoff != nil && e.cutoff()
 }
 
 // live reports whether an admitted response may write its next chunk.

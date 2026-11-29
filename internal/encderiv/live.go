@@ -503,7 +503,7 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	}
 	ep, err := startEndpoint(endpointConfig{
 		disabled: cfg.Disabled,
-		cutoff:   &cfg.Session.cutoff,
+		cutoff:   cfg.Session.isCutoff,
 		open:     cfg.Open,
 		size:     cfg.Size,
 		deadline: cfg.now().Add(cfg.TTL),

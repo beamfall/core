@@ -284,6 +284,47 @@ func TestLiveRunStoresUploadsEncrypted(t *testing.T) {
 	}
 }
 
+func TestLiveRunLibrarySealStopsSourceDuringRead(t *testing.T) {
+	revocation := make(chan struct{})
+	session, err := NewLiveSession(t.TempDir(), "lib-test", revocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(session.Close)
+	data := testPayload(2 * copyChunkBytes)
+	source := &countingOpener{data: data, wrap: func(r *bytes.Reader) io.ReadSeekCloser {
+		return &hookSource{Reader: r, at: copyChunkBytes, onRead: func() { close(revocation) }}
+	}}
+	run, err := StartLiveRun(LiveRunConfig{
+		Session: session,
+		Rung:    testLiveRung,
+		Open:    source.open,
+		Size:    int64(len(data)),
+		peer:    acceptPeer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(run.Revoke)
+	f := endpointFixture{ep: run.ep}
+
+	got := f.do(t, http.MethodGet, f.sourcePath(), nil)
+	select {
+	case <-revocation:
+	default:
+		t.Fatal("source did not reach the seal during the second chunk's read")
+	}
+	if got.status != http.StatusOK || got.err == nil || !bytes.Equal(got.body, data[:copyChunkBytes]) {
+		t.Errorf("source response at seal: status %d, %d of %d bytes, err %v", got.status, len(got.body), len(data), got.err)
+	}
+	if err := run.Err(); !errors.Is(err, ErrRevoked) {
+		t.Errorf("run error = %v, want ErrRevoked", err)
+	}
+	if got := f.do(t, http.MethodHead, f.sourcePath(), nil); got.status != http.StatusGone || source.opens.Load() != 1 {
+		t.Errorf("source request after seal: status %d, total opens %d", got.status, source.opens.Load())
+	}
+}
+
 func TestLiveRunRefusesUploadsOffItsList(t *testing.T) {
 	cases := map[string]string{
 		"other name":    "out/" + testLiveRung + "/other.mp4",
