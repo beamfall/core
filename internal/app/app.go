@@ -1114,6 +1114,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	playbackInfo.SetSealed(sealedPredicate)
 	mediaHTTP.SetSealed(sealedPredicate)
+	mediaHTTP.SetEncryptedLiveRevocation(func(libraryID store.LibraryID) <-chan struct{} {
+		return libEncryptManager.LiveRevocation(string(libraryID))
+	})
 	mediaHTTP.SetEncryptedBytes(appLibEncryptDBCipher{manager: libEncryptManager})
 	mediaHTTP.SetEncryptedSubtitles(encryptedSubtitleExtractor{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}, appLibEncryptDBCipher{manager: libEncryptManager})
 	assetService.SetSealed(sealedPredicate)

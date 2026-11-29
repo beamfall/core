@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/store"
 )
 
 // fakeEncryptedTranscoder stands in for ffmpeg on an Encrypted Library: each
@@ -277,17 +279,24 @@ func TestEncryptedLiveSetupRefusesRevocationDuringPlaylistWrite(t *testing.T) {
 			s := newTestSessions(t, transcoder, t.TempDir(), nil)
 			s.revocationPoll = tc.poll
 			var sealed atomic.Bool
-			observed := make(chan struct{}, 1)
 			source := testEncryptedSource(nil)
-			source.Revoked = func() bool {
-				if !sealed.Load() {
-					return false
+			source.Revoked = sealed.Load
+			pollFinished := make(chan (<-chan struct{}), 1)
+			if tc.artifact == masterPlaylistName {
+				source.Revoked = func() bool {
+					if !sealed.Swap(false) {
+						return false
+					}
+					// While the writer is held, releasing the watcher's library
+					// operation signals that it finished processing this poll.
+					s.mu.Lock()
+					if s.libraryChanged == nil {
+						s.libraryChanged = make(chan struct{})
+					}
+					pollFinished <- s.libraryChanged
+					s.mu.Unlock()
+					return true
 				}
-				select {
-				case observed <- struct{}{}:
-				default:
-				}
-				return true
 			}
 			entered, release := scratchLatch(t)
 			defer release.open()
@@ -311,9 +320,10 @@ func TestEncryptedLiveSetupRefusesRevocationDuringPlaylistWrite(t *testing.T) {
 			sealed.Store(true)
 			if tc.artifact == masterPlaylistName {
 				select {
-				case <-observed:
-				case <-time.After(time.Second):
-					t.Error("revocation was not checked while the playlist write was blocked")
+				case done := <-pollFinished:
+					waitScratchSignal(t, done)
+				case <-time.After(5 * time.Second):
+					t.Fatal("revocation was not checked while the playlist write was blocked")
 				}
 			}
 			release.open()
@@ -325,6 +335,109 @@ func TestEncryptedLiveSetupRefusesRevocationDuringPlaylistWrite(t *testing.T) {
 			}
 		})
 	}
+}
+
+// prepareEncryptedSession isolates publication and reuse from artifact validation.
+func prepareEncryptedSession(s *Sessions, key SessionKey, source *EncryptedSource) (*hlsSession, error) {
+	binding, err := s.BindLive(key)
+	if err != nil {
+		return nil, err
+	}
+	defer binding.Release()
+	if err := binding.Attach(store.LibraryID(source.LibraryID), "", nil); err != nil {
+		return nil, err
+	}
+	session, scratch, err := binding.prepare(context.Background(), "", 120, 1280, 720, false, false,
+		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, nil,
+		StreamShape{Encrypted: source}, PriorityNormal)
+	if scratch != nil {
+		s.releaseScratch(scratch)
+	}
+	return session, err
+}
+
+func TestEncryptedLiveSetupRejectsSealAfterRevocationCheck(t *testing.T) {
+	s := newTestSessions(t, &fakeEncryptedTranscoder{}, t.TempDir(), nil)
+	s.revocationPoll = time.Hour
+	key := SessionKey{SessionID: "seal-before-publication", MediaID: "media"}
+	token := make(chan struct{})
+	source := testEncryptedSource(nil)
+	source.Revocation = token
+	var writeErr error
+	s.writeSetupPlaylist = func(session *hlsSession, rel string, data []byte) error {
+		writeErr = session.writePlaylist(rel, data)
+		return writeErr
+	}
+	source.Revoked = func() bool {
+		close(token)
+		return false
+	}
+	if _, err := prepareEncryptedSession(s, key, source); !errors.Is(err, ErrSessionEvicted) {
+		t.Errorf("publication = %v, want ErrSessionEvicted", err)
+	}
+	if writeErr != nil {
+		t.Fatalf("playlist write fixture: %v", writeErr)
+	}
+	select {
+	case <-token:
+	default:
+		t.Fatal("setup did not reach the revocation check")
+	}
+}
+
+func TestEncryptedLiveSealBeforeNextPoll(t *testing.T) {
+	s := newTestSessions(t, &fakeEncryptedTranscoder{}, t.TempDir(), nil)
+	s.revocationPoll = time.Hour
+	key := SessionKey{SessionID: "seal-after-publication", MediaID: "media"}
+	token := make(chan struct{})
+	source := testEncryptedSource(nil)
+	source.Revocation = token
+	path, err := encryptedFilePath(s, key, source, 120, -1, false, masterPlaylistName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact, err := testArtifactForPath(s, key, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer artifact.Release()
+	file, err := artifact.OpenEncrypted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	close(token)
+
+	t.Run("reuse", func(t *testing.T) {
+		if _, err := prepareEncryptedSession(s, key, source); !errors.Is(err, ErrSessionEvicted) {
+			t.Errorf("reuse = %v, want ErrSessionEvicted", err)
+		}
+	})
+	t.Run("open", func(t *testing.T) {
+		if err := artifact.validate(false); !errors.Is(err, ErrSessionEvicted) {
+			t.Errorf("artifact validation = %v, want ErrSessionEvicted", err)
+		}
+		reopened, err := artifact.OpenEncrypted()
+		if reopened != nil {
+			_ = reopened.Close()
+		}
+		if !errors.Is(err, ErrSessionEvicted) {
+			t.Errorf("open = %v, want ErrSessionEvicted", err)
+		}
+	})
+	t.Run("read", func(t *testing.T) {
+		if n, err := file.Read(make([]byte, 8)); n != 0 || !errors.Is(err, encderiv.ErrLiveSessionClosed) {
+			t.Errorf("read = %d bytes, %v, want ErrLiveSessionClosed", n, err)
+		}
+	})
+	t.Run("unseal", func(t *testing.T) {
+		fresh := testEncryptedSource(nil)
+		fresh.Revocation = make(chan struct{})
+		session, err := prepareEncryptedSession(s, key, fresh)
+		if err != nil || session == artifact.session {
+			t.Fatalf("unsealed source did not get a new session: %v", err)
+		}
+	})
 }
 
 // TestEncryptedLiveSessionRefusesUnsupportedShapes covers ADR-0236 D4.

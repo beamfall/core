@@ -174,6 +174,7 @@ type Manager struct {
 	mu               sync.RWMutex
 	unsealed         map[string][]byte // library id -> plaintext DEK (in memory only)
 	knownProvisioned map[string]bool   // libraries provisioned/observed in this process
+	liveRevocations  map[string]chan struct{}
 }
 
 // RewrapCipher rewrites ciphertext from the current DEK to the freshly generated
@@ -383,17 +384,15 @@ func (m *Manager) rewrapLocked(libraryID string, mode UnsealMode, passphrase str
 	// Committed. Leave journal/backups to the idempotent recovery path: after the
 	// commit record no fallible filesystem/secure-store tail may delay or turn
 	// the one-shot Recovery-Key response into a false failure.
-	m.mu.Lock()
-	if oldDEK, ok := m.unsealed[libraryID]; ok {
-		zero(oldDEK)
-	}
 	if sealAfterCommit {
 		zero(newDEK)
-		delete(m.unsealed, libraryID)
+		m.sealLocked(libraryID)
 	} else {
+		m.mu.Lock()
+		zero(m.unsealed[libraryID])
 		m.unsealed[libraryID] = newDEK
+		m.mu.Unlock()
 	}
-	m.mu.Unlock()
 	return recovery, nil
 }
 
@@ -492,6 +491,7 @@ func (m *Manager) recoveryUnsealLocked(libraryID, recoveryKey string) error {
 func (m *Manager) sealLocked(libraryID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.revokeLiveLocked(libraryID)
 	if dek, ok := m.unsealed[libraryID]; ok {
 		zero(dek)
 		delete(m.unsealed, libraryID)

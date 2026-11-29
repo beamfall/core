@@ -24,9 +24,22 @@ type EncryptedSource struct {
 	// Open returns a fresh plaintext reader of the source; Size is its length.
 	Open encderiv.Opener
 	Size int64
+	// Revocation closes when the Library starts sealing and stays closed after unseal.
+	Revocation <-chan struct{}
 	// Revoked reports that the session must end now, for example because the
 	// Library was sealed. The engine polls it while the session lives.
 	Revoked func() bool
+}
+
+func (s *EncryptedSource) sealed() bool {
+	if s != nil {
+		select {
+		case <-s.Revocation:
+			return true
+		default:
+		}
+	}
+	return false
 }
 
 // ErrEncryptedLiveUnavailable refuses a live session an Encrypted Library

@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 )
 
-// libraryLease is a library's ownership lease. sealPending counts the Seal and
-// Erase calls waiting for, or holding, its exclusive side; SealedEncrypted reads
+// libraryLease is a library's ownership lease. sealPending counts the seal and
+// erase operations waiting for, or holding, its exclusive side; SealedEncrypted reads
 // it without touching mu.
 type libraryLease struct {
 	mu          sync.RWMutex
@@ -25,8 +25,38 @@ type libraryLease struct {
 // that finds the lease's writer side queued by this seal already sees the mark.
 func (m *Manager) announceSeal(libraryID string) func() {
 	lease := m.lease(libraryID)
+	m.mu.Lock()
 	lease.sealPending.Add(1)
+	m.revokeLiveLocked(libraryID)
+	m.mu.Unlock()
 	return func() { lease.sealPending.Add(-1) }
+}
+
+// LiveRevocation returns a token for the current unsealed interval, or nil
+// while sealed or waiting for Seal or Erase. Unsealing never reopens a token.
+func (m *Manager) LiveRevocation(libraryID string) <-chan struct{} {
+	lease := m.lease(libraryID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if lease.sealPending.Load() > 0 || m.unsealed[libraryID] == nil {
+		return nil
+	}
+	token := m.liveRevocations[libraryID]
+	if token == nil {
+		if m.liveRevocations == nil {
+			m.liveRevocations = make(map[string]chan struct{})
+		}
+		token = make(chan struct{})
+		m.liveRevocations[libraryID] = token
+	}
+	return token
+}
+
+func (m *Manager) revokeLiveLocked(libraryID string) {
+	if token := m.liveRevocations[libraryID]; token != nil {
+		close(token)
+		delete(m.liveRevocations, libraryID)
+	}
 }
 
 func (m *Manager) lease(libraryID string) *libraryLease {
@@ -176,6 +206,7 @@ func (m *Manager) runUnsealPrepareLocked(libraryID string, prepare func(Operatio
 }
 
 func (m *Manager) SealPrepared(libraryID string, prepare func(OperationCipher) error) error {
+	defer m.announceSeal(libraryID)()
 	release := m.acquireLibrary(libraryID)
 	defer release()
 	if m.sealedLocked(libraryID) {

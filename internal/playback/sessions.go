@@ -1699,6 +1699,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	if secure != nil {
 		library = store.LibraryID(secure.LibraryID)
+		if secure.sealed() {
+			return nil, nil, ErrSessionEvicted
+		}
 	}
 	if existing != nil && existing.scratch.library == library &&
 		existing.sourceGeneration == sourceGeneration && (existing.sourceInfo == nil || sameSourceFile(existing.sourceInfo, sourceInfo)) &&
@@ -1706,7 +1709,8 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		existing.timeline == timeline && existing.degraded == degraded && rungsEqual(existing.rungs, requestedRungs) &&
 		existing.sourceVideo == sourceVideo && existing.burnSubtitleIndex == burnSubtitleIndex && (existing.burnSubtitleFile != "") == (burnText && burnSubtitleIndex >= 0) &&
 		audioProfilesEqual(existing.audioProfile, audioProfile) && equalOptionalInt(existing.audioStreamIndex, audioStreamIndex) &&
-		(existing.composed == nil) == (picture == nil) && existing.adjust == adjust && (existing.secure == nil) == (secure == nil) {
+		(existing.composed == nil) == (picture == nil) && existing.adjust == adjust && (existing.secure == nil) == (secure == nil) &&
+		(secure == nil || existing.secure.Revocation == secure.Revocation) {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -1722,9 +1726,11 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	s.allocations[allocation] = struct{}{}
 	var revokeDone chan struct{}
-	if secure != nil && secure.Revoked != nil {
+	if secure != nil && (secure.Revocation != nil || secure.Revoked != nil) {
 		revokeDone = make(chan struct{})
-		go s.watchLiveRevocation(binding.session.cutoffCtx, allocation, revokeDone, secure.Revoked, s.liveRevocationInterval())
+		go s.watchLiveRevocation(binding.session.cutoffCtx, allocation, revokeDone, func() bool {
+			return secure.sealed() || secure.Revoked != nil && secure.Revoked()
+		}, s.liveRevocationInterval())
 	}
 	defer func() {
 		delete(s.allocations, allocation)
@@ -1763,7 +1769,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		encodePolicy:          policy,
 	}
 	if secure != nil {
-		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID)
+		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID, secure.Revocation)
 	}
 	if err == nil {
 		write := session.writePlaylist
@@ -1784,12 +1790,12 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	current := captureSource(src, secure, s.statSource)
 	now = s.now()
-	// CORE-2728: a seal during playlist I/O may precede the watcher's next poll.
-	sealed := revokeDone != nil && secure.Revoked()
+	// The fallback predicate may take a Library lease. The token is checked under mu.
+	sealed := secure != nil && secure.Revoked != nil && secure.Revoked()
 	s.mu.Lock()
 	// The setup claim excludes other publishers for this instance. Termination can still revoke this claim
 	// while its directory is being prepared.
-	if !binding.validLocked() || allocation.revoked || sealed {
+	if !binding.validLocked() || allocation.revoked || sealed || secure.sealed() {
 		err = ErrSessionEvicted
 	} else if canceled := ctx.Err(); canceled != nil {
 		err = canceled

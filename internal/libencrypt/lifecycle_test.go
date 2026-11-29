@@ -707,6 +707,11 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	token := m.LiveRevocation(testLib)
+	if token == nil {
+		_ = reader.Close()
+		t.Fatal("unsealed library did not issue a live token")
+	}
 	sealDone := make(chan struct{})
 	go func() {
 		m.Seal(testLib)
@@ -732,6 +737,14 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
+	select {
+	case <-token:
+	default:
+		t.Error("queued Seal left the live token open")
+	}
+	if m.LiveRevocation(testLib) != nil {
+		t.Error("queued Seal allowed a new live token")
+	}
 	answered := make(chan bool, 1)
 	go func() { answered <- m.SealedEncrypted(testLib) }()
 	select {
@@ -755,5 +768,49 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 	}
 	if lease.sealPending.Load() != 0 {
 		t.Fatalf("sealPending = %d after the Seal completed, want 0", lease.sealPending.Load())
+	}
+}
+
+func TestLiveRevocationSurvivesPreparedSealRollback(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	old := m.LiveRevocation(testLib)
+	if old == nil {
+		t.Fatal("unsealed library did not issue a live token")
+	}
+	abort := errors.New("test prepare failure")
+	err := m.SealPrepared(testLib, func(OperationCipher) error {
+		select {
+		case <-old:
+		default:
+			t.Error("prepared seal left the live token open")
+		}
+		return abort
+	})
+	if !errors.Is(err, abort) {
+		t.Fatal(err)
+	}
+	fresh := m.LiveRevocation(testLib)
+	if fresh == nil || fresh == old || m.LiveRevocation(testLib) != fresh {
+		t.Fatal("rolled-back seal did not issue a fresh, stable live token")
+	}
+	if _, err := m.RewrapPrepared(testLib, UnsealModeAuto, "", nil, nil, func(RewrapCipher) error { return nil }, nil, true); err != nil {
+		t.Fatalf("rewrap and seal: %v", err)
+	}
+	select {
+	case <-fresh:
+	default:
+		t.Error("committed rewrap and seal left the live token open")
+	}
+	if m.LiveRevocation(testLib) != nil {
+		t.Fatal("sealed library issued a live token")
+	}
+	if err := m.AutoUnseal(testLib); err != nil {
+		t.Fatal(err)
+	}
+	if token := m.LiveRevocation(testLib); token == nil || token == old || token == fresh {
+		t.Fatal("unseal did not issue a fresh live token")
 	}
 }

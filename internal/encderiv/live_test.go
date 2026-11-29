@@ -34,7 +34,7 @@ func newTestLiveSession(t *testing.T) *LiveSession {
 	if err := os.Mkdir(filepath.Join(dir, testLiveRung), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	session, err := NewLiveSession(dir, "lib-test")
+	session, err := NewLiveSession(dir, "lib-test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,10 +170,10 @@ func TestLiveSessionRefusesUnsafeNames(t *testing.T) {
 	if rel, ok := session.Rel(filepath.Join(session.Dir(), testLiveRung, "seg00001.m4s")); !ok || rel != testLiveRung+"/seg00001.m4s" {
 		t.Fatalf("Rel = %q, %v", rel, ok)
 	}
-	if _, err := NewLiveSession("relative", "lib"); err == nil {
+	if _, err := NewLiveSession("relative", "lib", nil); err == nil {
 		t.Fatal("a relative session directory was accepted")
 	}
-	if _, err := NewLiveSession(t.TempDir(), ""); err == nil {
+	if _, err := NewLiveSession(t.TempDir(), "", nil); err == nil {
 		t.Fatal("a session without a Library was accepted")
 	}
 }
