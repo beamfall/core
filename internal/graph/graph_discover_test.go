@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/remoteart"
+	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -58,6 +61,77 @@ func TestFeedCategoriesAndCategoryFeeds(t *testing.T) {
 	}
 	_, resp := rawGraph(t, handler, authorizeViewer, `query { categoryFeeds(category: "nope") { title } }`, nil)
 	wantGraphError(t, resp, ErrorCodeNotFound, "unknown category")
+}
+
+type discoverArtworkSearcher struct{ categorySearcher }
+
+func (s *discoverArtworkSearcher) TrendingFeeds(context.Context, string, string) ([]FeedTrendingResult, error) {
+	return s.fn("", "", "")
+}
+
+// TestDiscoverResultsCarryServerRelativeArtwork proves no directory artwork
+// address reaches a client: public addresses become the server's remote
+// artwork path, a private or plain-http address is dropped, and a path the
+// server already serves passes through (CORE-2966).
+func TestDiscoverResultsCarryServerRelativeArtwork(t *testing.T) {
+	art := []string{"https://img.example.com/a.jpg", "https://10.0.0.5/b.jpg", "http://img.example.com/c.jpg", "/api/entity/artwork/e1/poster", "//img.example.com/d.jpg"}
+	results := func() []FeedTrendingResult {
+		out := make([]FeedTrendingResult, len(art))
+		for i, address := range art {
+			out[i] = FeedTrendingResult{Title: address, FeedURL: "https://feeds.example.com/" + string(rune('a'+i)) + ".xml", ArtworkURL: address, Source: TrendingSourceIndex}
+		}
+		return out
+	}
+	searcher := &discoverArtworkSearcher{categorySearcher{
+		feedSearchFunc: func(context.Context, string) ([]FeedSearchResult, error) {
+			var out []FeedSearchResult
+			for _, r := range results() {
+				out = append(out, FeedSearchResult{Title: r.Title, FeedURL: r.FeedURL, ArtworkURL: r.ArtworkURL})
+			}
+			return out, nil
+		},
+		categories: []FeedCategory{{ID: "science", Label: "Science"}},
+		fn:         func(string, string, string) ([]FeedTrendingResult, error) { return results(), nil },
+	}}
+	check := func(t *testing.T, handler *Handler, wantPublic func(string) bool) {
+		t.Helper()
+		var trending, category []FeedTrendingResult
+		var search []FeedSearchResult
+		execGraph(t, handler, authorizeViewer, `query { trendingFeeds { artworkURL } }`, nil, "trendingFeeds", &trending)
+		execGraph(t, handler, authorizeViewer, `query { categoryFeeds(category: "science") { artworkURL } }`, nil, "categoryFeeds", &category)
+		execGraph(t, handler, authorizeViewer, `query { searchFeeds(query: "x") { artworkURL } }`, nil, "searchFeeds", &search)
+		got := map[string][]string{}
+		for _, r := range trending {
+			got["trendingFeeds"] = append(got["trendingFeeds"], r.ArtworkURL)
+		}
+		for _, r := range category {
+			got["categoryFeeds"] = append(got["categoryFeeds"], r.ArtworkURL)
+		}
+		for _, r := range search {
+			got["searchFeeds"] = append(got["searchFeeds"], r.ArtworkURL)
+		}
+		for field, urls := range got {
+			if len(urls) != len(art) {
+				t.Fatalf("%s artwork = %q", field, urls)
+			}
+			if !wantPublic(urls[0]) || urls[1] != "" || urls[2] != "" || urls[3] != art[3] || urls[4] != "" {
+				t.Fatalf("%s artwork = %q", field, urls)
+			}
+		}
+	}
+	t.Run("proxied", func(t *testing.T) {
+		handler := newTestHandler(t)
+		handler.SetFeedSearcher(searcher)
+		handler.remoteArtwork = remoteart.New(scrape.New(), nil)
+		check(t, handler, func(got string) bool {
+			return strings.HasPrefix(got, remoteart.RoutePrefix) && !strings.Contains(got, "example")
+		})
+	})
+	t.Run("no proxy drops remote artwork", func(t *testing.T) {
+		handler := newTestHandler(t)
+		handler.SetFeedSearcher(searcher)
+		check(t, handler, func(got string) bool { return got == "" })
+	})
 }
 
 func TestFeedCategoriesEmptyWithoutCategorizer(t *testing.T) {

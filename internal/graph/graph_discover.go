@@ -94,7 +94,33 @@ func (h *Handler) categoryFeeds(ctx context.Context, scope auth.Scope, req reque
 	if err != nil {
 		return nil, err
 	}
-	return dedupeFeedResults(results), nil
+	deduped := dedupeFeedResults(results)
+	for i := range deduped {
+		deduped[i].ArtworkURL = h.serverArtworkURL(deduped[i].ArtworkURL)
+	}
+	return deduped, nil
+}
+
+// RemoteArtworkRegistrar hands out a server-relative path serving a remote
+// image address, or "" when the egress guard refuses it (CORE-2966).
+type RemoteArtworkRegistrar interface {
+	Register(rawURL string) string
+}
+
+// serverArtworkURL rewrites a directory's artwork address to the server's
+// artwork proxy so a client never loads a third-party image directly, which
+// would hand the directory the client's address. A server-relative path passes
+// through; with no proxy wired, or an address the proxy refuses, the result
+// has no artwork rather than a remote one.
+func (h *Handler) serverArtworkURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
+		return raw
+	}
+	if h.remoteArtwork == nil || raw == "" {
+		return ""
+	}
+	return h.remoteArtwork.Register(raw)
 }
 
 func dedupeFeedResults(results []FeedTrendingResult) []FeedTrendingResult {

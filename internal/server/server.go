@@ -102,6 +102,7 @@ type Server struct {
 	sourceOfferURL      string
 	ffmpegSourceDir     string
 	proxyTee            http.HandlerFunc
+	remoteArtwork       RemoteArtworkServer
 	packAuthority       http.HandlerFunc
 	packManifest        http.HandlerFunc
 	packContent         http.HandlerFunc
@@ -408,6 +409,10 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodDelete, profilePicturePattern, reveal.ContentJSON, s.deleteProfilePicture)
 	s.handle(http.MethodGet, profilePicturePattern, reveal.ContentBytes, s.profilePicture)
 	s.handle(http.MethodGet, "/api/entity/artwork/", reveal.ContentBytes, s.media.EntityArtwork)
+	// Directory artwork served through the server (CORE-2966) so clients never
+	// load a third-party image host. Session-authenticated like entity artwork;
+	// always mounted and 503 until wired (remoteArtworkRoute).
+	s.handle(http.MethodGet, remoteArtworkPattern, reveal.ContentBytes, s.remoteArtworkRoute)
 	s.handle(http.MethodGet, "/api/media/hls/", reveal.ContentBytes, s.media.HLS)
 	s.handle(http.MethodGet, "/api/media/assets/", reveal.ContentBytes, s.media.Assets)
 	s.handle(http.MethodGet, "/api/media/subtitle/", reveal.ContentBytes, s.media.Subtitles)

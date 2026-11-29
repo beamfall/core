@@ -59,6 +59,7 @@ import (
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/qbittorrent"
 	"github.com/beamfall/core/internal/remoteaccess"
+	"github.com/beamfall/core/internal/remoteart"
 	"github.com/beamfall/core/internal/restorestage"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
@@ -1255,6 +1256,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	graphUpdateChecker := updateCheckAdapter{service: updatecheck.New(updateOpts...)}
 	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine,
 		secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
+	// Directory artwork reaches clients only through the server (CORE-2966):
+	// the graph registers each remote image address and hands out a
+	// server-relative path, fetched through the same egress-guarded engine.
+	remoteArtwork := remoteart.New(scrapeEngine, time.Now)
 	// Remote access (ADR-0012 §1 direct HTTPS + ACME; ADR-0018/0025 self-hosted
 	// relay carrier). Both paths are off by default (LAN-only). The relay token
 	// lives in <DataDir>/secrets/relay-token (0600, invariant 5).
@@ -1347,6 +1352,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		PlaybackCache:                graphPlaybackCache,
 		Governor:                     resourceGovernor,
 		FeedSearcher:                 graphFeedSearcher,
+		RemoteArtwork:                remoteArtwork,
 		PrePlayPolicy:                activePrePlayPolicy(executablePlugins, hooks.PrePlayPolicy, st),
 		AssetSweep:                   func(ctx context.Context) { enqueueAssetSweep(ctx, st, logger, jobWake) },
 		SonicAnalysisAvailable:       assetService.SonicAnalysisActive,
@@ -1659,6 +1665,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	graphHandler.SetJellyfinCompatController(compatSettings)
 	srv.SetProxyTee(proxyTee.ServeProxy)
+	srv.SetRemoteArtwork(remoteArtwork)
 	playbackInfo.SetFeedStreams(feedStreamRegistrar{
 		tee:     proxyTee,
 		secrets: secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
