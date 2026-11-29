@@ -13,6 +13,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 type fakeDocumentStore struct {
@@ -37,6 +38,9 @@ func (f *fakeDocumentStore) LibraryPluginID(context.Context, store.LibraryID) (s
 }
 func (f *fakeDocumentStore) SubscriptionDocumentEntries(context.Context, store.SubscriptionID) ([]store.SubscriptionEntry, error) {
 	return append([]store.SubscriptionEntry(nil), f.entries...), nil
+}
+func (f *fakeDocumentStore) RepairSubscriptionDocuments(context.Context, store.SubscriptionID, func(store.MediaDocument) ([]store.Marker, []store.MediaField)) error {
+	return nil
 }
 func (f *fakeDocumentStore) MediaDocumentSources(_ context.Context, id store.MediaID) (map[string]string, error) {
 	out := map[string]string{}
@@ -115,7 +119,7 @@ const documentFeed = `<rss xmlns:p="urn:test"><channel><title>Feed</title>
 </item>
 </channel></rss>`
 
-func documentPublisher(st *fakeDocumentStore, fetcher *fakeDocumentFetcher) *subscriptionDocuments {
+func documentPublisher(st documentStore, fetcher *fakeDocumentFetcher) *subscriptionDocuments {
 	bundle := plugin.Bundle{
 		Scrapers:    []plugin.ScraperSpec{{}},
 		MediaFields: []plugin.FieldSpec{{Name: "transcript", Type: "text", Searchable: true}},
@@ -128,6 +132,56 @@ func documentPublisher(st *fakeDocumentStore, fetcher *fakeDocumentFetcher) *sub
 		}}
 	}
 	return p
+}
+
+func TestPublishDocumentsRepairsLegacyBodyAfterItemLeavesFeed(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	library, err := st.CreateLibrary(ctx, "Feed library", false, "test.feeds", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	sub, err := st.AddSubscription(ctx, store.Subscription{LibraryID: library.ID, FeedURL: "https://feed.example/feed", Root: t.TempDir()}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, []store.FeedCatalogEntry{{GUID: "expired", Title: "Expired", EnclosureURL: "https://feed.example/item.mp3"}}, now)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("seed catalogue: %v, %v", entries, err)
+	}
+	mediaID := entries[0].MediaID
+	doc := store.MediaDocument{MediaID: mediaID, Kind: store.MediaDocumentChapters, SourceURL: "https://feed.example/chapters.json",
+		Body: []byte(`{"chapters":[{"startTime":0,"title":"Opening"}]}`), FetchedAt: now}
+	transcript := store.MediaDocument{MediaID: mediaID, Kind: store.MediaDocumentTranscript, SourceURL: "https://feed.example/transcript.txt",
+		Body: []byte("Stored transcript"), MediaType: "text/plain", FetchedAt: now}
+	storetest.SeedUnpublishedMediaDocument(t, dataDir, doc)
+	storetest.SeedUnpublishedMediaDocument(t, dataDir, transcript)
+	if sources, err := st.MediaDocumentSources(ctx, mediaID); err != nil || len(sources) != 0 {
+		t.Fatalf("legacy document already published: %v, %v", sources, err)
+	}
+	data := []byte(`<rss><channel><title>Feed</title></channel></rss>`)
+	feed, err := scrape.ParseFeed(data)
+	if err != nil || len(feed.Entries) != 0 {
+		t.Fatalf("expected a valid feed without the old item: %v, %v", feed.Entries, err)
+	}
+	fetcher := &fakeDocumentFetcher{}
+	if err := documentPublisher(st, fetcher).PublishDocuments(ctx, sub, data, feed); err != nil {
+		t.Fatal(err)
+	}
+	if sources, err := st.MediaDocumentSources(ctx, mediaID); err != nil || sources[doc.Kind] != doc.SourceURL ||
+		sources[transcript.Kind] != transcript.SourceURL || len(fetcher.calls) != 0 {
+		t.Fatalf("repair sources = %v, error = %v, network calls = %v", sources, err, fetcher.calls)
+	}
+	markers, err := st.MarkersForMedia(ctx, mediaID, documentFilter)
+	if err != nil || len(markers) != 1 || markers[0].Title != "Opening" || !markers[0].CreatedAt.Equal(now) {
+		t.Fatalf("repaired chapters = %+v, %v", markers, err)
+	}
+	fields, err := st.MediaFields(ctx, mediaID, documentFilter)
+	if err != nil || len(fields) != 1 || fields[0].Name != "transcript" || fields[0].Text != string(transcript.Body) {
+		t.Fatalf("repaired transcript fields = %+v, %v", fields, err)
+	}
 }
 
 func publishDocumentFeed(t *testing.T, p *subscriptionDocuments, feed string) error {

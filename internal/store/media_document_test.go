@@ -84,7 +84,11 @@ func TestPublishMediaDocumentPreservesTrashedChapter(t *testing.T) {
 	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
 		t.Fatal(err)
 	}
-	id := deterministicDetectedMarkerID(doc.MediaID, ChapterDocumentMarkerMethod, 0)
+	markers, err := st.MarkersForMedia(ctx, doc.MediaID, filter)
+	if err != nil || len(markers) != 1 {
+		t.Fatalf("initial chapters = %+v, %v", markers, err)
+	}
+	id := markers[0].ID
 	if _, err := st.DeleteMarker(ctx, id, filter); err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +98,40 @@ func TestPublishMediaDocumentPreservesTrashedChapter(t *testing.T) {
 	trashed, err := st.TrashedMarkersForMedia(ctx, doc.MediaID, filter)
 	if err != nil || len(trashed) != 1 || trashed[0].ID != id {
 		t.Fatalf("trashed markers = %+v, %v", trashed, err)
+	}
+}
+
+func TestPublishMediaDocumentMatchesTrashedChapterAcrossReorder(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	doc := MediaDocument{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: "https://example.test/chapters", FetchedAt: time.Now()}
+	deleted := Marker{Title: "Deleted chapter", StartSeconds: 20}
+	if err := st.PublishMediaDocument(ctx, doc, []Marker{deleted}, nil); err != nil {
+		t.Fatal(err)
+	}
+	markers, err := st.MarkersForMedia(ctx, doc.MediaID, filter)
+	if err != nil || len(markers) != 1 || markers[0].Title != deleted.Title {
+		t.Fatalf("initial chapters = %+v, %v", markers, err)
+	}
+	// Use the ID a legacy publication wrote, even when testing the new writer.
+	id := deterministicDetectedMarkerID(doc.MediaID, ChapterDocumentMarkerMethod, 0)
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE marker SET id = ? WHERE id = ?`, id, markers[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteMarker(ctx, id, filter); err != nil {
+		t.Fatal(err)
+	}
+	inserted := Marker{Title: "Inserted chapter", StartSeconds: 10}
+	if err := st.PublishMediaDocument(ctx, doc, []Marker{inserted, deleted}, nil); err != nil {
+		t.Fatal(err)
+	}
+	markers, err = st.MarkersForMedia(ctx, doc.MediaID, filter)
+	if err != nil || len(markers) != 1 || markers[0].Title != inserted.Title {
+		t.Fatalf("live chapters after insert = %+v, %v", markers, err)
+	}
+	if restored, err := st.RestoreMarker(ctx, id, filter, time.Now()); err != nil || restored.Title != deleted.Title {
+		t.Fatalf("original chapter tombstone is not restorable: %+v, %v", restored, err)
 	}
 }
 
@@ -125,6 +163,44 @@ func TestUnpublishedMediaDocumentIsReadableAndCanBeRetried(t *testing.T) {
 	var text string
 	if err := st.catalogR.QueryRowContext(ctx, `SELECT value FROM media_field_text WHERE media_id = ? AND field = ?`, mediaID, field.Name).Scan(&text); err != nil || text != field.Text {
 		t.Fatalf("repaired field = %q, %v", text, err)
+	}
+}
+
+func TestRepairSubscriptionDocumentsKeepsNewerPublication(t *testing.T) {
+	st, sub, now := catalogueFixture(t)
+	ctx := t.Context()
+	entries, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(1), now)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("seed catalogue: %v, %v", entries, err)
+	}
+	mediaID := entries[0].MediaID
+	const legacyURL = "https://example.test/legacy"
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO media_document(media_id, kind, source_url, body, fetched_at_ms)
+		VALUES (?, ?, ?, ?, ?)`, mediaID, MediaDocumentChapters, legacyURL, []byte("legacy"), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	newDoc := MediaDocument{MediaID: mediaID, Kind: MediaDocumentChapters, SourceURL: "https://example.test/new", Body: []byte("new"), FetchedAt: now.Add(time.Minute)}
+	if err := st.RepairSubscriptionDocuments(ctx, sub.ID, func(legacy MediaDocument) ([]Marker, []MediaField) {
+		if legacy.SourceURL != legacyURL || string(legacy.Body) != "legacy" {
+			t.Fatalf("wrong repair input: %+v", legacy)
+		}
+		// Another poll publishes while this pass is deriving data from the old body.
+		if err := st.PublishMediaDocument(ctx, newDoc, []Marker{{Title: "New chapter"}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return []Marker{{Title: "Legacy chapter"}}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	doc, found, err := st.MediaDocumentFor(ctx, mediaID, newDoc.Kind, filter)
+	if err != nil || !found || doc.SourceURL != newDoc.SourceURL || string(doc.Body) != "new" {
+		t.Fatalf("current document = %+v, found %t, error %v", doc, found, err)
+	}
+	markers, err := st.MarkersForMedia(ctx, mediaID, filter)
+	if err != nil || len(markers) != 1 || markers[0].Title != "New chapter" {
+		t.Fatalf("current chapters = %+v, %v", markers, err)
 	}
 }
 

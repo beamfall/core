@@ -331,11 +331,16 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			etag, lastModified = "", ""
 		}
 	}
-	if catalogued && p.documents != nil {
-		if err := p.documents.PublishDocuments(ctx, subscription, result.Data, document); err != nil {
-			p.logger.Warn("item documents incomplete", "subscription", subscription.ID, "error", err)
+	if p.documents != nil {
+		var publishErr error
+		if catalogued {
+			publishErr = p.documents.PublishDocuments(ctx, subscription, result.Data, document)
+		}
+		if publishErr != nil {
+			p.logger.Warn("item documents incomplete", "subscription", subscription.ID, "error", publishErr)
 			etag, lastModified = "", ""
 		} else if nextState != nil {
+			// Without a catalogue there are no Media to publish documents for.
 			nextState.DocumentsPublished = true
 		}
 	}

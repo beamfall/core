@@ -139,3 +139,68 @@ func TestPollBackfillsDocumentsBeforeReusingValidators(t *testing.T) {
 		t.Fatalf("304 invoked the publisher, got %d total calls", publisher.calls)
 	}
 }
+
+func TestPollRecordsDocumentsInapplicableWhenCatalogueIsEncrypted(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	const etag = `"feed"`
+	const libraryID store.LibraryID = "library-local"
+	requests := make(chan string, 2)
+	flipBacking := make(chan struct{}, 1)
+	flipBacking <- struct{}{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		validator := r.Header.Get("If-None-Match")
+		requests <- validator
+		select {
+		case <-flipBacking:
+			// The first request already passed the initial privacy check.
+			if err := st.SetLibraryBacking(r.Context(), libraryID, true, true); err != nil {
+				t.Errorf("change library backing: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+		default:
+		}
+		w.Header().Set("ETag", etag)
+		if validator == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = w.Write([]byte(healthyFeed))
+	}))
+	t.Cleanup(server.Close)
+	sub, err := st.AddSubscription(ctx, store.Subscription{
+		LibraryID: libraryID, FeedURL: server.URL, Title: "Feed", Root: t.TempDir(),
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	poller := NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	publisher := &fakeDocumentPublisher{}
+	poller.SetDocumentPublisher(publisher)
+	if _, err := poller.pollSubscription(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 1 || <-requests != "" {
+		t.Fatal("initial poll did not make an unconditional request")
+	}
+	state, found, err := st.SubscriptionPollState(ctx, sub.ID)
+	if err != nil || !found || !state.DocumentsPublished || state.ETag != etag || publisher.calls != 0 {
+		t.Fatalf("inapplicable document pass = %+v, found %t, error %v, calls %d", state, found, err, publisher.calls)
+	}
+	if _, err := poller.pollSubscription(ctx, reloadSubscription(t, st, sub.ID)); !errors.Is(err, store.ErrEncryptedLibrarySubscription) {
+		t.Fatalf("poll after encryption = %v", err)
+	}
+	if len(requests) != 0 {
+		t.Fatal("poll made a feed request for an encrypted library")
+	}
+	if err := st.SetLibraryBacking(ctx, sub.LibraryID, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := poller.pollSubscription(ctx, reloadSubscription(t, st, sub.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 1 || <-requests != "" || publisher.calls != 1 {
+		t.Fatalf("plaintext poll did not run a fresh document pass, calls %d", publisher.calls)
+	}
+}

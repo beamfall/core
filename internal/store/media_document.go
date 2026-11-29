@@ -48,6 +48,10 @@ func (s *Store) PutMediaDocument(ctx context.Context, doc MediaDocument) error {
 // PublishMediaDocument commits the document and its derived data together.
 // A nil chapter list leaves markers alone. A non-nil empty list clears them.
 func (s *Store) PublishMediaDocument(ctx context.Context, doc MediaDocument, chapters []Marker, fields []MediaField) error {
+	return s.publishMediaDocument(ctx, doc, chapters, fields, false)
+}
+
+func (s *Store) publishMediaDocument(ctx context.Context, doc MediaDocument, chapters []Marker, fields []MediaField, legacyOnly bool) error {
 	doc.SourceURL = strings.TrimSpace(doc.SourceURL)
 	switch {
 	case doc.MediaID == "":
@@ -89,6 +93,19 @@ func (s *Store) PublishMediaDocument(ctx context.Context, doc MediaDocument, cha
 		return err
 	}
 	defer tx.Rollback()
+	// Recheck eligibility before touching derived data. A concurrent
+	// publication supersedes a repair based on an older body.
+	var eligible bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM media m JOIN library l ON l.id = m.library_id
+		WHERE m.id = ? AND m.trashed_at_ms IS NULL AND l.encrypted = 0
+			AND (NOT ? OR EXISTS (
+				SELECT 1 FROM media_document d WHERE d.media_id = m.id AND d.kind = ? AND d.published = 0
+			))
+	)`, doc.MediaID, legacyOnly, doc.Kind).Scan(&eligible)
+	if err != nil || !eligible {
+		return err
+	}
 	if chapters != nil {
 		if err := replaceDetectedMarkersTx(ctx, tx, doc.MediaID, ChapterDocumentMarkerMethod, chapters, doc.FetchedAt); err != nil {
 			return err
@@ -144,6 +161,78 @@ func (s *Store) MediaDocumentSources(ctx context.Context, mediaID MediaID) (map[
 	return out, rows.Err()
 }
 
+// RepairSubscriptionDocuments publishes derived data from legacy bodies, even
+// for entries that have rolled out of the feed. It processes one body at a time.
+func (s *Store) RepairSubscriptionDocuments(ctx context.Context, id SubscriptionID, derive func(MediaDocument) ([]Marker, []MediaField)) error {
+	keys, err := s.unpublishedSubscriptionDocumentKeys(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		doc, found, err := s.unpublishedMediaDocument(ctx, key)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		markers, fields := derive(doc)
+		if err := s.publishMediaDocument(ctx, doc, markers, fields, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type mediaDocumentKey struct {
+	mediaID MediaID
+	kind    string
+}
+
+func (s *Store) unpublishedSubscriptionDocumentKeys(ctx context.Context, id SubscriptionID) ([]mediaDocumentKey, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT DISTINCT d.media_id, d.kind FROM subscription_entry se
+		JOIN media_document d ON d.media_id = se.media_id
+		JOIN media m ON m.id = d.media_id
+		JOIN library l ON l.id = m.library_id
+		WHERE se.subscription_id = ? AND d.published = 0 AND m.trashed_at_ms IS NULL AND l.encrypted = 0
+		ORDER BY d.media_id, d.kind
+	`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []mediaDocumentKey
+	for rows.Next() {
+		var key mediaDocumentKey
+		if err := rows.Scan(&key.mediaID, &key.kind); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+func (s *Store) unpublishedMediaDocument(ctx context.Context, key mediaDocumentKey) (MediaDocument, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return MediaDocument{}, false, err
+	}
+	row := s.catalogR.QueryRowContext(ctx, `
+		SELECT d.source_url, d.media_type, d.body, d.fetched_at_ms FROM media_document d
+		JOIN media m ON m.id = d.media_id
+		JOIN library l ON l.id = m.library_id
+		WHERE d.media_id = ? AND d.kind = ? AND d.published = 0 AND m.trashed_at_ms IS NULL AND l.encrypted = 0
+	`, key.mediaID, key.kind)
+	return scanMediaDocument(row, key.mediaID, key.kind)
+}
+
 // MediaDocumentFor returns one visible Media item's stored document of kind.
 // ok is false when none is stored. Reveal-filtered like every read.
 func (s *Store) MediaDocumentFor(ctx context.Context, mediaID MediaID, kind string, filter LibraryFilter) (MediaDocument, bool, error) {
@@ -161,12 +250,17 @@ func (s *Store) MediaDocumentFor(ctx context.Context, mediaID MediaID, kind stri
 	if _, err := s.visibleMediaSQL(ctx, mediaID, filter); err != nil {
 		return MediaDocument{}, false, err
 	}
-	doc := MediaDocument{MediaID: mediaID, Kind: kind}
-	var fetchedAt int64
-	err := s.catalogR.QueryRowContext(ctx, `
+	row := s.catalogR.QueryRowContext(ctx, `
 		SELECT source_url, media_type, body, fetched_at_ms FROM media_document
 		WHERE media_id = ? AND kind = ?
-	`, mediaID, kind).Scan(&doc.SourceURL, &doc.MediaType, &doc.Body, &fetchedAt)
+	`, mediaID, kind)
+	return scanMediaDocument(row, mediaID, kind)
+}
+
+func scanMediaDocument(row *sql.Row, mediaID MediaID, kind string) (MediaDocument, bool, error) {
+	doc := MediaDocument{MediaID: mediaID, Kind: kind}
+	var fetchedAt int64
+	err := row.Scan(&doc.SourceURL, &doc.MediaType, &doc.Body, &fetchedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MediaDocument{}, false, nil
 	}

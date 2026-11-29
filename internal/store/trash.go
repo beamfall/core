@@ -226,6 +226,17 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 	if err != nil {
 		return err
 	}
+	if restored != 0 {
+		// A previous pass could have skipped this item while it was in trash.
+		// Advance the refresh stamp so an in-flight poll cannot restore the validators.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE subscription SET etag = '', last_modified = '',
+				refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
+			WHERE id IN (SELECT subscription_id FROM subscription_entry WHERE media_id = ?)
+		`, now.UnixMilli(), id); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}

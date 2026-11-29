@@ -34,6 +34,7 @@ const (
 type documentStore interface {
 	LibraryPluginID(ctx context.Context, id store.LibraryID) (string, error)
 	SubscriptionDocumentEntries(ctx context.Context, id store.SubscriptionID) ([]store.SubscriptionEntry, error)
+	RepairSubscriptionDocuments(ctx context.Context, id store.SubscriptionID, derive func(store.MediaDocument) ([]store.Marker, []store.MediaField)) error
 	MediaDocumentSources(ctx context.Context, mediaID store.MediaID) (map[string]string, error)
 	PublishMediaDocument(ctx context.Context, doc store.MediaDocument, chapters []store.Marker, fields []store.MediaField) error
 	MarkersForMedia(ctx context.Context, id store.MediaID, filter store.LibraryFilter) ([]store.Marker, error)
@@ -90,6 +91,12 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 		return nil
 	}
 	mappings := p.documentMappings(bundle)
+	textFields := declaredTextMediaFields(bundle)
+	if err := p.store.RepairSubscriptionDocuments(ctx, subscription.ID, func(doc store.MediaDocument) ([]store.Marker, []store.MediaField) {
+		return deriveDocumentData(doc, mappings[doc.Kind].TextField, textFields)
+	}); err != nil {
+		return err
+	}
 	var links map[string]map[string][]scrape.FeedDocumentLink
 	if len(mappings) > 0 {
 		if links, err = scrape.FeedItemDocuments(data, mappings); err != nil {
@@ -104,7 +111,6 @@ func (p *subscriptionDocuments) PublishDocuments(ctx context.Context, subscripti
 	for _, entry := range document.Entries {
 		descriptions[entry.GUID] = entry.Description
 	}
-	textFields := declaredTextMediaFields(bundle)
 	// Newest items first: they are the ones listened to next.
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].PublishedAt.After(entries[j].PublishedAt) })
 	pass := documentPass{publisher: p, textFields: textFields, mappings: mappings, complete: true}
@@ -219,23 +225,29 @@ func (p *subscriptionDocuments) fetchDocument(ctx context.Context, mediaID store
 	if mediaType == "" {
 		mediaType = mediaTypeFromURL(link.URL)
 	}
-	var markers []store.Marker
-	var fields []store.MediaField
-	switch kind {
-	case store.MediaDocumentChapters:
-		markers = chapterMarkers(chapters.ParseDocument(body))
-	case store.MediaDocumentTranscript:
-		if textField != "" && textFields[textField] {
-			text := truncateUTF8(lyrics.PlainText(lyrics.ParseTranscript(body, mediaType)), maxTranscriptFieldBytes)
-			fields = []store.MediaField{{Name: textField, Type: store.EntityFieldText, Text: text}}
-		}
-	}
-	if err := p.store.PublishMediaDocument(ctx, store.MediaDocument{
+	doc := store.MediaDocument{
 		MediaID: mediaID, Kind: kind, SourceURL: link.URL, MediaType: mediaType, Body: body, FetchedAt: p.now().UTC(),
-	}, markers, fields); err != nil {
+	}
+	markers, fields := deriveDocumentData(doc, textField, textFields)
+	if err := p.store.PublishMediaDocument(ctx, doc, markers, fields); err != nil {
 		return errors.Join(errDocumentStore, err)
 	}
 	return nil
+}
+
+func deriveDocumentData(doc store.MediaDocument, textField string, textFields map[string]bool) ([]store.Marker, []store.MediaField) {
+	var markers []store.Marker
+	var fields []store.MediaField
+	switch doc.Kind {
+	case store.MediaDocumentChapters:
+		markers = chapterMarkers(chapters.ParseDocument(doc.Body))
+	case store.MediaDocumentTranscript:
+		if textField != "" && textFields[textField] {
+			text := truncateUTF8(lyrics.PlainText(lyrics.ParseTranscript(doc.Body, doc.MediaType)), maxTranscriptFieldBytes)
+			fields = []store.MediaField{{Name: textField, Type: store.EntityFieldText, Text: text}}
+		}
+	}
+	return markers, fields
 }
 
 // applyNoteChapters writes the chapter timestamps found in an item's

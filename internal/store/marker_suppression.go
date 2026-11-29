@@ -133,15 +133,27 @@ func prepareDetectedMarkers(mediaID MediaID, method string, markers []Marker) ([
 }
 
 func prepareDetectedMarker(mediaID MediaID, method string, ordinal int, marker Marker) (Marker, error) {
-	marker.ID = deterministicDetectedMarkerID(mediaID, method, ordinal)
 	marker.MediaID = mediaID
 	marker.SegmentKind = ""
 	marker.Provenance = ProvenanceDetected
 	marker.Method = method
 	marker.Confidence = 1
 	marker.CreatedByProfile = ""
-	err := validateMarker(&marker)
-	return marker, err
+	if err := validateMarker(&marker); err != nil {
+		return Marker{}, err
+	}
+	if isFeedChapterMethod(method) {
+		// Include the title so another chapter at the same start remains distinct.
+		start := strconv.FormatFloat(marker.StartSeconds+0, 'g', -1, 64)
+		marker.ID = detectedMarkerID(mediaID, method, start+"\x00"+marker.Title)
+	} else {
+		marker.ID = deterministicDetectedMarkerID(mediaID, method, ordinal)
+	}
+	return marker, nil
+}
+
+func isFeedChapterMethod(method string) bool {
+	return method == ChapterDocumentMarkerMethod || method == ChapterNotesMarkerMethod
 }
 
 func replaceDetectedMarkersTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, method string, markers []Marker, now time.Time) error {
@@ -157,7 +169,7 @@ func replaceDetectedMarkersTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, 
 	}
 	// The poller replays feed chapters, including documents published before
 	// atomic writes were introduced. Keep user deletions on a replay.
-	keepTrashed := method == ChapterDocumentMarkerMethod || method == ChapterNotesMarkerMethod
+	keepTrashed := isFeedChapterMethod(method)
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM marker
 		WHERE media_id = ? AND provenance = ? AND method = ? AND (trashed_at_ms IS NULL OR NOT ?)
@@ -165,13 +177,20 @@ func replaceDetectedMarkersTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, 
 		return err
 	}
 	for _, marker := range markers {
+		// Legacy tombstones still have ordinal IDs. Match them by the same
+		// title and timestamp identity as new chapters, preserving restore IDs.
 		result, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO marker(id, media_id, title, start_seconds, end_seconds, segment_kind, provenance, method, confidence, flavor, created_by_profile_id, created_at_ms, updated_at_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE NOT ? OR NOT EXISTS (
+				SELECT 1 FROM marker WHERE media_id = ? AND provenance = ? AND method = ?
+				AND trashed_at_ms IS NOT NULL AND title = ? AND start_seconds = ?
+			)
 		`, marker.ID, marker.MediaID, marker.Title, marker.StartSeconds,
 			nullFloat(marker.EndSeconds), nullString(marker.SegmentKind),
 			string(marker.Provenance), marker.Method, marker.Confidence, string(marker.Flavor),
-			nil, now.UnixMilli(), now.UnixMilli())
+			nil, now.UnixMilli(), now.UnixMilli(), keepTrashed,
+			mediaID, string(ProvenanceDetected), method, marker.Title, marker.StartSeconds)
 		if err != nil {
 			return err
 		}
@@ -301,6 +320,10 @@ func randomMarkerID() (MarkerID, error) {
 }
 
 func deterministicDetectedMarkerID(mediaID MediaID, method string, ordinal int) MarkerID {
-	sum := sha256.Sum256([]byte(string(mediaID) + "\x00" + method + "\x00" + strconv.Itoa(ordinal)))
+	return detectedMarkerID(mediaID, method, strconv.Itoa(ordinal))
+}
+
+func detectedMarkerID(mediaID MediaID, method, identity string) MarkerID {
+	sum := sha256.Sum256([]byte(string(mediaID) + "\x00" + method + "\x00" + identity))
 	return MarkerID("marker-detected-" + hex.EncodeToString(sum[:16]))
 }

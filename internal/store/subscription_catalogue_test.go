@@ -73,6 +73,52 @@ func TestSubscriptionCatalogCommitsInitialSelectionWithRows(t *testing.T) {
 	}
 }
 
+func TestRestoreSubscriptionEntryInvalidatesDocumentValidators(t *testing.T) {
+	st, sub, now := catalogueFixture(t)
+	ctx := t.Context()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	entries, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(1), now)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("seed catalogue: %v, %v", entries, err)
+	}
+	mediaID := entries[0].MediaID
+	if err := st.TrashMedia(ctx, mediaID, filter); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := st.SubscriptionDocumentEntries(ctx, sub.ID); err != nil || len(live) != 0 {
+		t.Fatalf("trashed item in the document pass: %v, %v", live, err)
+	}
+	const etag = `"unchanged"`
+	const lastModified = "Mon, 02 Jan 2006 15:04:05 GMT"
+	state := &SubscriptionPollState{DocumentsPublished: true}
+	if err := st.RecordSubscriptionPollSuccessWithState(ctx, sub, etag, lastModified, state, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := st.Subscription(ctx, sub.ID)
+	if err != nil || stale.ETag != etag || stale.LastModified != lastModified {
+		t.Fatalf("seed validators = %q, %q, error %v", stale.ETag, stale.LastModified, err)
+	}
+	if err := st.RestoreMedia(ctx, mediaID, filter); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := st.SubscriptionDocumentEntries(ctx, sub.ID); err != nil || len(live) != 1 || live[0].MediaID != mediaID {
+		t.Fatalf("restored item missing from the document pass: %v, %v", live, err)
+	}
+	assertInvalidated := func() {
+		t.Helper()
+		current, err := st.Subscription(ctx, sub.ID)
+		if err != nil || current.ETag != "" || current.LastModified != "" {
+			t.Fatalf("validators after restore = %q, %q, error %v", current.ETag, current.LastModified, err)
+		}
+	}
+	assertInvalidated()
+	// An older pass that saw the item in trash cannot restore its validators.
+	if err := st.RecordSubscriptionPollSuccessWithState(ctx, stale, etag, lastModified, state, now.Add(time.Minute), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertInvalidated()
+}
+
 func TestUpsertSubscriptionCatalogCreatesFileLessMediaIdempotently(t *testing.T) {
 	st, sub, now := catalogueFixture(t)
 	ctx := context.Background()

@@ -2595,7 +2595,23 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx,
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if !encrypted {
+		// Polls without a catalogue may have treated documents as inapplicable.
+		// When the catalogue becomes available, force a fresh feed and document pass.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE subscription SET etag = '', last_modified = '',
+				refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
+			WHERE library_id = ? AND EXISTS (SELECT 1 FROM library WHERE id = ? AND encrypted = 1)
+		`, s.now().UnixMilli(), id, id); err != nil {
+			return err
+		}
+	}
+	result, err := tx.ExecContext(ctx,
 		"UPDATE library SET custodial = ?, encrypted = ? WHERE id = ?",
 		boolToInt(custodial), boolToInt(encrypted), id)
 	if err != nil {
@@ -2608,7 +2624,7 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if affected == 0 {
 		return ValidationError("library not found")
 	}
-	return nil
+	return tx.Commit()
 }
 
 // UpdateLibraryRestricted toggles a Library's restriction flag. The

@@ -208,6 +208,21 @@ func BackdateTrashedMedia(t testing.TB, dataDir string, id store.MediaID, when t
 	}
 }
 
+// SeedUnpublishedMediaDocument inserts a body saved before atomic publication.
+func SeedUnpublishedMediaDocument(t testing.TB, dataDir string, doc store.MediaDocument) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO media_document(media_id, kind, source_url, media_type, body, fetched_at_ms)
+		VALUES (?, ?, ?, ?, ?, ?)`, doc.MediaID, doc.Kind, doc.SourceURL, doc.MediaType, doc.Body, doc.FetchedAt.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // RemoveMediaPart removes a Part from the local fixture catalog to model a
 // Version changing while a playback probe is running.
 func RemoveMediaPart(t testing.TB, dataDir string, file store.MediaFile) {
