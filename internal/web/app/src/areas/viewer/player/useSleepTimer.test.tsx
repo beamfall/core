@@ -74,18 +74,22 @@ describe("useSleepTimer fade", () => {
     vi.useRealTimers();
   });
 
-  it("fades with equal power over the last 45 seconds, pauses, then gives the level back", () => {
+  it("starts the equal-power fade 10 seconds before expiry, then pauses and restores volume", () => {
     const video = element();
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 46_000);
+    advance(15 * 60_000 - 11_000);
     expect(video.volume).toBe(0.8);
-    advance(23_500); // 22.5 s left, half way through the fade
+    advance(1_000); // 10 s left, the fade starts at full volume
+    expect(video.volume).toBe(0.8);
+    advance(50);
+    expect(video.volume).toBeLessThan(0.8);
+    advance(4_950); // 5 s left, halfway through the fade
     expect(video.volume).toBeCloseTo(0.8 * Math.SQRT1_2, 2);
-    advance(22_000); // 0.5 s left
+    advance(4_750); // 0.25 s left
     expect(video.volume).toBeLessThan(0.05);
     expect(video.paused).toBe(false);
-    advance(1_000);
+    advance(250);
     expect(video.paused).toBe(true);
     expect(video.volume).toBe(0.8);
     expect(hook.result.current.timer).toBeNull();
@@ -107,13 +111,13 @@ describe("useSleepTimer fade", () => {
     const video = element();
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 20_000);
+    advance(15 * 60_000 - 5_000);
     expect(video.volume).toBeLessThan(0.8);
     act(() => hook.result.current.setTimer(null));
     expect(video.volume).toBe(0.8);
 
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 20_000);
+    advance(15 * 60_000 - 5_000);
     expect(video.volume).toBeLessThan(0.8);
     startMinutes(hook, 30);
     expect(video.volume).toBe(0.8);
@@ -125,15 +129,16 @@ describe("useSleepTimer fade", () => {
     const video = element();
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 20_000);
+    advance(15 * 60_000 - 5_000);
+    expect(video.volume).toBeLessThan(0.8);
     act(() => {
       video.volume = 0.5;
     });
     advance(50);
     expect(video.volume).toBeCloseTo(0.5, 2);
-    advance(10_000); // half of the 20 s left when they set it
+    advance(2_450); // half of the 5 s left when they set it
     expect(video.volume).toBeCloseTo(0.5 * Math.SQRT1_2, 2);
-    advance(10_500);
+    advance(2_500);
     expect(video.paused).toBe(true);
     expect(video.volume).toBe(0.5);
   });
@@ -142,35 +147,37 @@ describe("useSleepTimer fade", () => {
     const video = element();
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 20_000);
+    advance(15 * 60_000 - 8_000);
     expect(video.volume).toBeLessThan(0.8);
     act(() => video.pause());
     expect(video.volume).toBe(0.8);
-    advance(4_000);
+    advance(2_000);
     expect(video.volume).toBe(0.8);
     act(() => void video.play());
     expect(video.volume).toBeCloseTo(0.8, 2);
-    advance(8_000); // half of the 16 s left at play
+    advance(3_000); // half of the 6 s left at play
     expect(video.volume).toBeCloseTo(0.8 * Math.SQRT1_2, 2);
   });
 
   it("fades an end-of-item timer over the end of the track", () => {
     const video = element();
-    let time = 0;
-    Object.defineProperty(video, "currentTime", { configurable: true, get: () => time });
+    let positionMs = 0;
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => positionMs / 1000,
+    });
     const hook = render(video, 200.3);
     act(() => hook.result.current.setTimer({ kind: "item" }));
-    // 200 s left when set: the fade takes the last 45.
-    time = 200.3 - 0.3 - 46;
+    positionMs = 189_000; // 11 s before the stop, accounting for the 0.3 s end lead
     advance(250);
     expect(video.volume).toBe(0.8);
-    // Playback runs on in 250 ms ticks to half way through the fade.
-    while (time < 200.3 - 0.3 - 22.5) {
-      time += 0.25;
-      advance(250);
+    // Move playback with the 50 ms fade steps through the midpoint.
+    while (positionMs < 195_000) {
+      positionMs += 50;
+      advance(50);
     }
     expect(video.volume).toBeCloseTo(0.8 * Math.SQRT1_2, 2);
-    time = 200.3;
+    positionMs = 200_300;
     advance(250);
     expect(video.paused).toBe(true);
     expect(video.volume).toBe(0.8);
@@ -180,7 +187,8 @@ describe("useSleepTimer fade", () => {
     const video = element();
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 20_000);
+    advance(15 * 60_000 - 8_000);
+    expect(video.volume).toBeLessThan(0.8);
     const skip = holdVolume(video);
     expect(skip.base).toBe(0.8);
     act(() => skip.write(0.1));
@@ -189,7 +197,7 @@ describe("useSleepTimer fade", () => {
     act(() => skip.release(true));
     advance(50);
     expect(video.volume).toBeCloseTo(0.8, 2);
-    advance(19_500);
+    advance(6_950);
     expect(video.paused).toBe(true);
     expect(video.volume).toBe(0.8);
   });
@@ -197,7 +205,7 @@ describe("useSleepTimer fade", () => {
     const video = audible(element());
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 2_000);
+    advance(15 * 60_000 - 750);
     const faded = video.volume;
     expect(faded).toBeLessThan(0.1);
     const next = vi.fn();
@@ -247,7 +255,7 @@ describe("useSleepTimer fade", () => {
     const video = element();
     const hook = render(video);
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 10_000);
+    advance(15 * 60_000 - 4_000);
     expect(video.volume).toBeLessThan(0.5);
     const next = vi.fn();
     act(() => fadeAdvance(video, next)); // muted: a cut
@@ -255,7 +263,7 @@ describe("useSleepTimer fade", () => {
     expect(video.volume).toBe(0.8);
     advance(50);
     expect(video.volume).toBeCloseTo(0.8, 2);
-    advance(5_000); // half of the 10 s left
+    advance(1_950); // half of the 4 s left
     expect(video.volume).toBeCloseTo(0.8 * Math.SQRT1_2, 2);
   });
 
@@ -296,14 +304,14 @@ describe("useSleepTimer fade", () => {
     const ref: { current: HTMLVideoElement } = { current: first };
     const hook = renderHook(() => useSleepTimer(ref, "m1", true, undefined));
     startMinutes(hook, 15);
-    advance(15 * 60_000 - 30_000);
+    advance(15 * 60_000 - 5_000);
     expect(first.volume).toBeLessThan(0.8);
     const second = element(0.6);
     ref.current = second;
     advance(300);
     expect(first.volume).toBe(0.8);
     expect(second.volume).toBeLessThan(0.6);
-    advance(31_000);
+    advance(4_700);
     expect(second.paused).toBe(true);
     expect(second.volume).toBe(0.6);
     expect(first.paused).toBe(false);

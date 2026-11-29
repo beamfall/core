@@ -157,7 +157,7 @@ export const SLEEP_MINUTES = [15, 30, 45, 60] as const;
  * most this long, and a quarter of the timer when it is set with less than
  * four times that left.
  */
-export const SLEEP_FADE_SECONDS = 45;
+export const SLEEP_FADE_SECONDS = 10;
 /**
  * End of item pauses this many listening seconds before the end, so the queue
  * does not advance at any speed.
