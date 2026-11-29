@@ -3671,14 +3671,18 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	return media, files, created, nil
 }
 
-// partSourceMediaTx lists the Media other than mediaID that currently own one
-// of the ordered Parts' files, each once, in Part order.
+// partSourceMediaTx lists the Media other than mediaID, in mediaID's Library,
+// that currently own one of the ordered Parts' files, each once, in Part order.
+// A scan never resets another Library's timeline.
 func partSourceMediaTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered []ImportMediaFilePart) ([]MediaID, error) {
 	var sources []MediaID
 	for _, part := range ordered {
 		rows, err := tx.QueryContext(ctx,
-			"SELECT DISTINCT media_id FROM media_file WHERE content_fingerprint = ? AND media_id <> ?",
-			part.File.ContentFingerprint, mediaID,
+			`SELECT DISTINCT mf.media_id FROM media_file mf
+			JOIN media src ON src.id = mf.media_id
+			JOIN media dst ON dst.id = ?
+			WHERE mf.content_fingerprint = ? AND mf.media_id <> ? AND src.library_id = dst.library_id`,
+			mediaID, part.File.ContentFingerprint, mediaID,
 		)
 		if err != nil {
 			return nil, err

@@ -191,3 +191,46 @@ func TestImportMediaFilePartsResettingMarkersClearsOnRegroup(t *testing.T) {
 		t.Fatalf("source markers after losing a Part = %v, want [silence-detect]", got)
 	}
 }
+
+// TestImportMediaFilePartsResettingMarkersStaysInLibrary covers CORE-3647: a
+// scan in one Library never resets another Library's timeline, even when a
+// Part it imports matches content owned there. Moving that file between
+// Libraries at all is the separate cross-Library ownership defect.
+func TestImportMediaFilePartsResettingMarkersStaysInLibrary(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	reset := []string{"part-boundary"}
+	one := ImportMediaFilePart{File: versionImport("library-local", "/discs/one.m4b", "Book"), SourceOrdinal: 1}
+	two := ImportMediaFilePart{File: versionImport("library-local", "/discs/two.m4b", "Book"), SourceOrdinal: 2}
+	media, _, err := st.ImportMediaFilePartsResettingMarkers(ctx, []ImportMediaFilePart{one, two}, reset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true}
+	end := 10.0
+	if err := st.ReplaceDetectedMarkers(ctx, media.ID, "part-boundary", []Marker{{Title: "b", StartSeconds: 0, EndSeconds: &end}}, filter, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateLibrary(ctx, "Other Books", false, "plugin-x", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Library B's own book claims its first Part; its second Part's content
+	// matches Library A's book, which therefore becomes a source Media.
+	own := ImportMediaFilePart{File: versionImport(other.ID, "/elsewhere/own.m4b", "Copy"), SourceOrdinal: 1}
+	if _, _, err := st.ImportMediaFilePartsResettingMarkers(ctx, []ImportMediaFilePart{own}, reset); err != nil {
+		t.Fatal(err)
+	}
+	copied := versionImport(other.ID, "/elsewhere/two.m4b", "Copy")
+	copied.ContentFingerprint = two.File.ContentFingerprint
+	if _, _, err := st.ImportMediaFilePartsResettingMarkers(ctx, []ImportMediaFilePart{own, {File: copied, SourceOrdinal: 2}}, reset); err != nil {
+		t.Fatal(err)
+	}
+	markers, err := st.MarkersForMedia(ctx, media.ID, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(markers) != 1 {
+		t.Fatalf("Library A markers after Library B scan = %d, want 1", len(markers))
+	}
+}
