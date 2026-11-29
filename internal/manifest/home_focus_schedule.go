@@ -8,8 +8,11 @@ import (
 )
 
 const (
-	focusStep = 30
-	focusDay  = 24 * 60
+	focusStep     = 30
+	focusDay      = 24 * 60
+	focusScanDays = 15
+	// Allow an extra day's worth of visits for time-zone transitions.
+	focusScanLimit = (focusScanDays + 1) * (focusDay / focusStep)
 )
 
 type focusSlot struct {
@@ -66,13 +69,17 @@ func (week *focusWeek) slot(at time.Time) focusSlot {
 // are visited twice. Two weeks cover a weekly window skipped during a jump.
 func (week *focusWeek) next(now time.Time, anyBoundary bool) *time.Time {
 	previous := week.slot(now).modeID
-	until := now.Add(15 * 24 * time.Hour)
-	for at := now; at.Before(until); {
+	until := now.Add(focusScanDays * 24 * time.Hour)
+	for at, steps := now, 0; steps < focusScanLimit && at.Before(until); steps++ {
 		wallSeconds := at.Minute()*60 + at.Second()
 		next := at.Truncate(time.Second).Add(time.Duration(focusStep*60-wallSeconds%(focusStep*60)) * time.Second)
 		_, zoneEnd := at.ZoneBounds()
-		if !zoneEnd.IsZero() && zoneEnd.Before(next) {
+		// On leap-year December 31, Go can return an extrapolated bound that has already expired.
+		if !zoneEnd.IsZero() && zoneEnd.After(at) && zoneEnd.Before(next) {
 			next = zoneEnd.In(at.Location())
+		}
+		if !next.After(at) {
+			break
 		}
 		slot := week.slot(next)
 		atBoundary := next.Minute()%focusStep == 0 && next.Second() == 0

@@ -1,8 +1,13 @@
 package manifest
 
 import (
+	"archive/zip"
 	"context"
+	"io/fs"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -53,6 +58,42 @@ func TestHomeFocusDaylightSaving(t *testing.T) {
 	assertFocusSlot(t, &fall, focusInstant(t, "2026-11-01T05:30:00Z").In(zone), "a", "2026-11-01T06:00:00Z")
 	assertFocusSlot(t, &fall, focusInstant(t, "2026-11-01T06:00:00Z").In(zone), "", "2026-11-01T06:30:00Z")
 	assertFocusSlot(t, &fall, focusInstant(t, "2026-11-01T06:30:00Z").In(zone), "a", "2026-11-01T07:00:00Z")
+}
+
+func TestHomeFocusDaylightSavingBetweenHalfHours(t *testing.T) {
+	zone, err := LoadHomeTimeZone("Pacific/Chatham")
+	if err != nil {
+		t.Fatal(err)
+	}
+	week := compileFocusWeek([]store.HomeFocusWindow{{ModeID: "a", Days: []int{0}, Start: 210, End: 240}})
+	assertFocusSlot(t, &week, focusInstant(t, "2026-09-26T13:59:59Z").In(zone), "", "2026-09-26T14:00:00Z")
+	assertFocusSlot(t, &week, focusInstant(t, "2026-09-26T14:00:00Z").In(zone), "a", "2026-09-26T14:15:00Z")
+	assertFocusSlot(t, &week, focusInstant(t, "2026-04-04T13:59:59Z").In(zone), "a", "2026-04-04T14:00:00Z")
+	assertFocusSlot(t, &week, focusInstant(t, "2026-04-04T14:00:00Z").In(zone), "", "2026-04-04T14:45:00Z")
+}
+
+func TestHomeFocusLeapYearEnd(t *testing.T) {
+	// Use Go's bundled data so the test does not depend on host zoneinfo.
+	root, err := exec.CommandContext(t.Context(), "go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	zones, err := zip.OpenReader(filepath.Join(strings.TrimSpace(string(root)), "lib", "time", "zoneinfo.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zones.Close()
+	const name = "America/Toronto"
+	data, err := fs.ReadFile(&zones.Reader, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zone, err := time.LoadLocationFromTZData(name, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	week := compileFocusWeek([]store.HomeFocusWindow{{ModeID: "a", Days: []int{0}, Start: 480, End: 540}})
+	assertFocusSlot(t, &week, focusInstant(t, "2028-12-31T12:00:00Z").In(zone), "", "2028-12-31T13:00:00Z")
 }
 
 func assertFocusSlot(t *testing.T, week *focusWeek, at time.Time, mode, next string) {
