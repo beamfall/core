@@ -1,6 +1,9 @@
 package store
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // SignedInDeviceIDs returns the devices that still hold an enrolled session
 // (CORE-1607). Signing a browser out deletes its session row but leaves the
@@ -63,4 +66,31 @@ func (s *Store) SessionIDsByDevice(ctx context.Context) (map[DeviceID][]SessionI
 		out[deviceID] = append(out[deviceID], sessionID)
 	}
 	return out, rows.Err()
+}
+
+const (
+	deviceGrantSessionIDsSQL = `SELECT DISTINCT session_id FROM stream_token_ledger WHERE device_id = ?`
+	deviceAuthSessionIDsSQL  = `SELECT id FROM auth_session WHERE device_id = ?`
+)
+
+// DeviceTranscodeSessionIDs returns the auth and retained grant session IDs
+// for a device. Either source may still identify a running transcode after
+// renewal, grant expiry, or playback ending.
+func (s *Store) DeviceTranscodeSessionIDs(ctx context.Context, deviceID DeviceID) ([]SessionID, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	grants, err := queryIDs[SessionID](ctx, s.eventsR, deviceGrantSessionIDsSQL, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := queryIDs[SessionID](ctx, s.catalogR, deviceAuthSessionIDsSQL, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	ids := append(grants, sessions...)
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
 }

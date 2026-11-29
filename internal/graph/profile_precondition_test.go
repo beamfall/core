@@ -83,6 +83,10 @@ type blockingTerminator struct {
 
 func (b *blockingTerminator) TerminateSession(store.SessionID) int { return 0 }
 
+func (b *blockingTerminator) RevokeDeviceTranscodes(store.DeviceID, []store.SessionID) (int, func()) {
+	return 0, func() {}
+}
+
 func (b *blockingTerminator) DetachPlayback(store.SessionID, store.MediaID) (int, func()) {
 	return 1, func() {
 		close(b.waiting)

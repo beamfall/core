@@ -164,8 +164,9 @@ package store
 // read, off the entity-query hot path.
 // CORE-3667 adds 0146 subscription notification preferences, inbox batch size
 // and a receipt ledger scoped to the catalogue write path.
+// CORE-2654 adds 0147 to cover the per-device auth session lookup.
 // CORE-2965 adds 0147_media_document_publication to retry legacy document
 // rows whose derived data may be missing, off the entity-query hot path.
 // CORE-2965 adds 0148_marker_source_identity for feed chapter overrides,
 // off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 145
+const schemaFreezeCatalogMigrations = 146

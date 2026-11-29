@@ -26,6 +26,10 @@ func (f *fakePartyTerminator) TerminateSession(sessionID store.SessionID) int {
 	return 1
 }
 
+func (f *fakePartyTerminator) RevokeDeviceTranscodes(store.DeviceID, []store.SessionID) (int, func()) {
+	return 0, func() {}
+}
+
 func (f *fakePartyTerminator) DetachPlayback(_ store.SessionID, mediaID store.MediaID) (int, func()) {
 	f.detached = append(f.detached, mediaID)
 	return 1, func() {}
