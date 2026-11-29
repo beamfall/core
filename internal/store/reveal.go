@@ -8,8 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
-
-	"golang.org/x/crypto/argon2"
 )
 
 // ErrNoRevealPath means the Profile cannot reveal: managed kind or no PIN set.
@@ -37,8 +35,8 @@ const (
 
 // hashRevealPINArgon2 derives the scheme-tagged argon2id verifier for pin under
 // salt. The salt is stored alongside in profile.reveal_pin_salt.
-func hashRevealPINArgon2(pin string, salt []byte) string {
-	key := argon2.IDKey([]byte(pin), salt, revealArgon2Time, revealArgon2Memory, revealArgon2Threads, revealArgon2KeyLen)
+func hashRevealPINArgon2(ctx context.Context, pin string, salt []byte) string {
+	key := deriveCredentialKey(ctx, pin, salt, revealArgon2Time, revealArgon2Memory, revealArgon2Threads, revealArgon2KeyLen)
 	return revealArgon2Prefix + hex.EncodeToString(key)
 }
 
@@ -46,12 +44,12 @@ func hashRevealPINArgon2(pin string, salt []byte) string {
 // value tagged argon2: is checked with argon2id (salt required); any other
 // shape is treated as the legacy bare-sha256 verifier (HashDeviceSecret),
 // which carried no per-Profile salt.
-func verifyRevealPINHash(stored string, salt []byte, pin string) bool {
+func verifyRevealPINHash(ctx context.Context, stored string, salt []byte, pin string) bool {
 	if strings.HasPrefix(stored, revealArgon2Prefix) {
 		if len(salt) == 0 {
 			return false
 		}
-		want := hashRevealPINArgon2(pin, salt)
+		want := hashRevealPINArgon2(ctx, pin, salt)
 		return subtle.ConstantTimeCompare([]byte(stored), []byte(want)) == 1
 	}
 	return subtle.ConstantTimeCompare([]byte(stored), []byte(HashDeviceSecret(pin))) == 1
@@ -62,9 +60,6 @@ func verifyRevealPINHash(stored string, salt []byte, pin string) bool {
 // mints a fresh per-Profile salt, so two Profiles with the same PIN never
 // share a stored verifier.
 func (s *Store) SetProfileRevealPIN(ctx context.Context, id ProfileID, pin string) error {
-	if pin == "" {
-		return ValidationError("reveal PIN is required")
-	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -77,13 +72,16 @@ func (s *Store) SetProfileRevealPIN(ctx context.Context, id ProfileID, pin strin
 	if profile.Kind != ProfileAdult {
 		return ErrNoRevealPath
 	}
+	if err := validateEnrollmentPIN(pin); err != nil {
+		return err
+	}
 	salt := make([]byte, revealSaltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return err
 	}
 	_, err = s.catalogW.ExecContext(ctx,
 		`UPDATE profile SET reveal_pin_hash = ?, reveal_pin_salt = ? WHERE id = ?`,
-		hashRevealPINArgon2(pin, salt), salt, id)
+		hashRevealPINArgon2(ctx, pin, salt), salt, id)
 	return err
 }
 
@@ -135,18 +133,19 @@ func (s *Store) VerifyRevealPIN(ctx context.Context, id ProfileID, pin string) e
 	if !hash.Valid || hash.String == "" {
 		return ErrNoRevealPath
 	}
-	if !verifyRevealPINHash(hash.String, salt, pin) {
+	if !verifyRevealPINHash(ctx, hash.String, salt, pin) {
 		return ErrRevealPINMismatch
 	}
 	if !strings.HasPrefix(hash.String, revealArgon2Prefix) {
 		// Legacy bare-sha256 verifier just verified: upgrade it in place to a
 		// salted argon2id verifier. A failed upgrade write does not fail the
-		// verify — the PIN was correct.
+		// verify — the PIN was correct. A concurrent rotation wins over this
+		// opportunistic update of the verifier we read.
 		newSalt := make([]byte, revealSaltLen)
 		if _, err := rand.Read(newSalt); err == nil {
 			_, _ = s.catalogW.ExecContext(ctx,
-				`UPDATE profile SET reveal_pin_hash = ?, reveal_pin_salt = ? WHERE id = ?`,
-				hashRevealPINArgon2(pin, newSalt), newSalt, id)
+				`UPDATE profile SET reveal_pin_hash = ?, reveal_pin_salt = ? WHERE id = ? AND reveal_pin_hash = ?`,
+				hashRevealPINArgon2(ctx, pin, newSalt), newSalt, id, hash.String)
 		}
 	}
 	return nil

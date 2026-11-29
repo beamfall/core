@@ -54,7 +54,7 @@ func TestOfflinePackDownloadGrantPersistsAcrossRestartAndCannotBeRestored(t *tes
 		t.Fatal(err)
 	}
 	catalog := manifest.Databases["catalog"]
-	catalog.SchemaVersion = 142
+	catalog.SchemaVersion = 143 // Last catalog schema before migration 0148 added download grants.
 	manifest.Databases["catalog"] = catalog
 	manifest.SchemaVersions["catalog"] = catalog.SchemaVersion
 	raw, err = json.Marshal(manifest)

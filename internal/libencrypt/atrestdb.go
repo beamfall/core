@@ -53,16 +53,8 @@ func (m *Manager) objectKeyAndFormatLocked(libraryID string, obj ObjectContext) 
 	if _, err := obj.encode(); err != nil {
 		return nil, 0, err
 	}
-	dek, err := m.dekCopyLocked(libraryID)
-	if err != nil {
-		return nil, 0, err
-	}
-	format, err := m.atRestFormatLocked(libraryID)
-	if err != nil {
-		zero(dek)
-		return nil, 0, err
-	}
-	return dek, format, nil
+	key, err := m.copyActiveKeyLocked(libraryID)
+	return key.dek, key.format, err
 }
 
 // EncryptFile encrypts the file at plaintextPath into an at-rest stream written
@@ -104,26 +96,21 @@ func (m *Manager) decryptFileLocked(libraryID, ciphertextPath, plaintextPath str
 // object bound to the caller-supplied ObjectContext. The decoder is selected by
 // the library's committed key generation (v1 seek/range stays readable ONLY in
 // a legacy v1 generation; a v2 generation opens only context-bound v2 objects).
-func (m *Manager) openDecryptReaderLocked(libraryID string, obj ObjectContext, open func() (*os.File, io.Closer, error)) (io.ReadSeekCloser, error) {
+func (m *Manager) openDecryptReaderLocked(libraryID string, obj ObjectContext, open func() (ciphertextInput, error)) (io.ReadSeekCloser, error) {
 	dek, format, err := m.objectKeyAndFormatLocked(libraryID, obj)
 	if err != nil {
 		return nil, err
 	}
 	defer zero(dek)
-	src, closer, err := open()
+	src, err := open()
 	if err != nil {
 		return nil, err
 	}
-	plaintext := &decryptReadSeekCloser{ciphertextCloser: closer}
-	info, err := src.Stat()
-	if err != nil {
-		_ = plaintext.Close()
-		return nil, err
-	}
+	plaintext := &decryptReadSeekCloser{ciphertextCloser: src.closer}
 	if format == atRestFormatV2 {
-		plaintext.ReadSeeker, err = NewDecryptReaderV2(src, info.Size(), dek, obj)
+		plaintext.ReadSeeker, err = NewDecryptReaderV2(src.reader, src.size, dek, obj)
 	} else {
-		plaintext.ReadSeeker, err = NewDecryptReader(src, info.Size(), dek)
+		plaintext.ReadSeeker, err = NewDecryptReader(src.reader, src.size, dek)
 	}
 	if err != nil {
 		_ = plaintext.Close()

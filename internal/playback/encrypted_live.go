@@ -24,9 +24,22 @@ type EncryptedSource struct {
 	// Open returns a fresh plaintext reader of the source; Size is its length.
 	Open encderiv.Opener
 	Size int64
+	// Revocation closes when the Library starts sealing and stays closed after unseal.
+	Revocation <-chan struct{}
 	// Revoked reports that the session must end now, for example because the
 	// Library was sealed. The engine polls it while the session lives.
 	Revoked func() bool
+}
+
+func (s *EncryptedSource) sealed() bool {
+	if s != nil {
+		select {
+		case <-s.Revocation:
+			return true
+		default:
+		}
+	}
+	return false
 }
 
 // ErrEncryptedLiveUnavailable refuses a live session an Encrypted Library
@@ -114,9 +127,9 @@ func (s *Sessions) watchLiveRun(run *encoderRun) {
 	}
 }
 
-// watchLiveRevocation tears the session down once revoked reports true, and
-// returns when the session ends either way.
-func (s *Sessions) watchLiveRevocation(session *hlsSession, done <-chan struct{}, revoked func() bool, interval time.Duration) {
+// watchLiveRevocation revokes the setup claim or its published session, whichever
+// owns the stream when revocation is observed.
+func (s *Sessions) watchLiveRevocation(setupCtx context.Context, allocation *scratchAllocation, done <-chan struct{}, revoked func() bool, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -124,27 +137,39 @@ func (s *Sessions) watchLiveRevocation(session *hlsSession, done <-chan struct{}
 		case <-done:
 			return
 		case <-ticker.C:
-			s.mu.Lock()
-			if session.revokeDone != done {
-				s.mu.Unlock()
-				return
-			}
-			op, err := s.claimLibraryLocked(session.cutoffCtx, session.library, s.admissionClock)
+		}
+		s.mu.Lock()
+		select {
+		case <-done:
 			s.mu.Unlock()
-			if err != nil {
-				return
-			}
-			isRevoked := revoked()
-			s.releaseLibrary(op)
-			if !isRevoked {
-				continue
-			}
+			return
+		default:
+		}
+		ctx := setupCtx
+		if session := allocation.published; session != nil {
+			ctx = session.cutoffCtx
+		}
+		op, err := s.claimLibraryLocked(ctx, allocation.library, s.admissionClock)
+		s.mu.Unlock()
+		if err != nil {
+			return
+		}
+		isRevoked := revoked()
+		var teardown *sessionTeardown
+		if isRevoked {
 			s.mu.Lock()
-			teardown := s.transitionLocked(session, detachSession{}).teardown
-			s.mu.Unlock()
-			if teardown != nil {
-				s.runTeardowns([]*sessionTeardown{teardown})
+			if session := allocation.published; session == nil {
+				allocation.revoked = true
+			} else if session.revokeDone == done {
+				teardown = s.transitionLocked(session, detachSession{}).teardown
 			}
+			s.mu.Unlock()
+		}
+		s.releaseLibrary(op)
+		if teardown != nil {
+			s.runTeardowns([]*sessionTeardown{teardown})
+		}
+		if isRevoked {
 			return
 		}
 	}

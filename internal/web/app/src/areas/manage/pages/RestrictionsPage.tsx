@@ -132,7 +132,6 @@ export function RestrictionsPage() {
             <Input
               id="reveal-pin"
               type="password"
-              inputMode="numeric"
               autoComplete="off"
               value={pin}
               onChange={(e) => setPin(e.target.value)}

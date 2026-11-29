@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/encderiv"
@@ -98,9 +100,20 @@ func (s *Service) SetSealed(sealed SealedPredicate) {
 	s.sealed = sealed
 }
 
+// SetSealPending wires the lease-free check used while opening and streaming
+// an encrypted source.
+func (s *Service) SetSealPending(pending func(store.LibraryID) bool) {
+	s.sealPending = pending
+}
+
+// SetCommitWhileUnsealed wires the Seal guard held through pack publication.
+func (s *Service) SetCommitWhileUnsealed(commit func([]string, func() error) error) {
+	s.commitUnsealed = commit
+}
+
 // SetScopeReauthorizer wires how a build rebuilds its scope from the current
 // Profile policy at each re-check of an Encrypted Library item. Without one,
-// an encrypted transcode is refused.
+// a build containing an Encrypted Library item is refused.
 func (s *Service) SetScopeReauthorizer(reauthorize ScopeReauthorizer) {
 	s.reauthorize = reauthorize
 }
@@ -117,9 +130,17 @@ func (s *Service) SetEncryptedContent(source EncryptedContentSource, encrypted E
 
 const contentReadaheadSize = 256 * 1024
 
-func (s *Service) openContent(libraryID store.LibraryID, path string) (io.ReadSeekCloser, error) {
-	if s.content == nil || s.encrypted == nil || !s.encrypted(libraryID) {
+func (s *Service) openBuildContent(ctx context.Context, libraryID store.LibraryID, path string, encrypted bool) (io.ReadSeekCloser, error) {
+	// Resolve encryption before opening the reader. A queued Seal blocks any
+	// nested shared lease acquisition.
+	if !encrypted && !s.isEncrypted(libraryID) {
 		return os.Open(path) //nolint:gosec // authenticated store-owned media path
+	}
+	if s.content == nil {
+		return nil, errors.New("encrypted content source is not wired")
+	}
+	if s.sealPending != nil && s.sealPending(libraryID) {
+		return nil, encryptedBuildRevoked()
 	}
 	// Fail closed: an encrypted object without a resolvable immutable identity
 	// is never served.
@@ -130,7 +151,55 @@ func (s *Service) openContent(libraryID store.LibraryID, path string) (io.ReadSe
 	if err != nil {
 		return nil, err
 	}
-	reader, err := s.content.OpenDecryptReader(string(libraryID), path, objectClass, immutableObjectID)
+	if s.sealPending == nil {
+		return s.openEncryptedReader(ctx, libraryID, path, objectClass, immutableObjectID)
+	}
+
+	// Watch before opening: the decrypt lease is already held when the
+	// ciphertext header and final frame are first read.
+	ctx, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	poll := s.pipePoll
+	if poll <= 0 {
+		poll = encderiv.DefaultPollInterval
+	}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(poll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if s.sealPending(libraryID) {
+					cancel(encryptedBuildRevoked())
+					return
+				}
+			}
+		}
+	}()
+	src, err := s.openEncryptedReader(ctx, libraryID, path, objectClass, immutableObjectID)
+	if cause := context.Cause(ctx); cause != nil {
+		if src != nil {
+			_ = src.Close()
+		}
+		err = cause
+	}
+	if err != nil {
+		cancel(nil)
+		<-done
+		return nil, err
+	}
+	return &packContentReader{ReadSeekCloser: src, ctx: ctx, cancel: cancel, done: done}, nil
+}
+
+func encryptedBuildRevoked() error {
+	return fmt.Errorf("offline pack seal stopped: %w", encderiv.ErrRevoked)
+}
+
+func (s *Service) openEncryptedReader(ctx context.Context, libraryID store.LibraryID, path, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	reader, err := s.content.OpenDecryptReader(ctx, string(libraryID), path, objectClass, immutableObjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +229,31 @@ func (r *readaheadReadSeekCloser) Seek(offset int64, whence int) (int64, error) 
 }
 
 func (r *readaheadReadSeekCloser) Close() error { return r.src.Close() }
+
+type packContentReader struct {
+	io.ReadSeekCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	done   <-chan struct{}
+}
+
+func (r *packContentReader) Read(p []byte) (int, error) {
+	if err := context.Cause(r.ctx); err != nil {
+		return 0, err
+	}
+	n, err := r.ReadSeekCloser.Read(p)
+	if cause := context.Cause(r.ctx); cause != nil {
+		return 0, cause
+	}
+	return n, err
+}
+
+func (r *packContentReader) Close() error {
+	cause := context.Cause(r.ctx)
+	r.cancel(nil)
+	<-r.done
+	return errors.Join(cause, r.ReadSeekCloser.Close())
+}
 
 // filter converts a caller scope into the store read policy with the caller's
 // currently-Sealed Library IDs stamped on (LibraryFilter.SealedIDs). It

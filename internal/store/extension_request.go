@@ -326,16 +326,20 @@ func (s *Store) ActiveExtensionGrant(ctx context.Context, profileID ProfileID, s
 }
 
 func activeExtensionGrant(ctx context.Context, q queryRower, profileID ProfileID, sessionID SessionID, now time.Time) (bool, error) {
-	var count int
+	expires, err := extensionGrantExpiresAt(ctx, q, profileID, sessionID)
+	return !expires.IsZero() && now.Before(expires), err
+}
+
+func extensionGrantExpiresAt(ctx context.Context, q queryRower, profileID ProfileID, sessionID SessionID) (time.Time, error) {
+	var expires sql.NullInt64
 	err := q.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM extension_request
+		SELECT MAX(grant_expires_at_ms) FROM extension_request
 		WHERE profile_id = ? AND requesting_session_id = ? AND status = ?
-		  AND grant_expires_at_ms > ?
-	`, string(profileID), string(sessionID), string(ExtensionApproved), timeToMillis(now)).Scan(&count)
-	if err != nil {
-		return false, err
+	`, string(profileID), string(sessionID), string(ExtensionApproved)).Scan(&expires)
+	if err != nil || !expires.Valid {
+		return time.Time{}, err
 	}
-	return count > 0, nil
+	return millisToTime(expires.Int64), nil
 }
 
 // SessionHasApprovedExtension reports whether the Session already has ANY

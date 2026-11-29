@@ -36,6 +36,14 @@ func (f *fakeTerminator) TerminateSession(sessionID store.SessionID) int {
 	return n
 }
 
+func (f *fakeTerminator) RevokeDeviceTranscodes(_ store.DeviceID, sessionIDs []store.SessionID) (int, func()) {
+	aborted := 0
+	for _, id := range sessionIDs {
+		aborted += f.TerminateSession(id)
+	}
+	return aborted, func() {}
+}
+
 // DetachPlayback records the call. It does not change live, which lets a
 // test model a transcode still running after endPlayback (a late segment
 // request restarted it, or a pre-CORE-2345 server never stopped it).
@@ -241,10 +249,9 @@ func TestRevokeDeviceAbortsATranscodeAfterEndPlayback(t *testing.T) {
 	}
 }
 
-// TestRevokeAllDevicesAbortsIdleLedgerSessions covers CORE-2346:
-// transcodeSessionIDsByDevice reads GrantedSessions, so a playback quiet past
-// the activity window whose auth session already rotated still has its
-// transcode aborted.
+// TestRevokeAllDevicesAbortsIdleLedgerSessions covers CORE-2346: a playback
+// quiet past the activity window whose auth session already rotated still has
+// its transcode aborted.
 func TestRevokeAllDevicesAbortsIdleLedgerSessions(t *testing.T) {
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)

@@ -161,9 +161,10 @@ package store
 // hot path.
 // CORE-3667 adds 0146 subscription notification preferences, inbox batch size
 // and a receipt ledger scoped to the catalogue write path.
-// CORE-3736 adds 0147 for single-use Offline Pack ciphertext download grants.
-// CORE-3736 adds 0148 to bind download grants to frozen Parts and member
+// CORE-2654 adds 0147 to cover the per-device auth session lookup.
+// CORE-3736 adds 0148 for single-use Offline Pack ciphertext download grants.
+// CORE-3736 adds 0149 to bind download grants to frozen Parts and member
 // Libraries and scope relock invalidation, off the entity-query hot path.
-// CORE-3736 adds 0149 to revoke outstanding grants on Library restriction,
+// CORE-3736 adds 0150 to revoke outstanding grants on Library restriction,
 // off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 145
+const schemaFreezeCatalogMigrations = 146
