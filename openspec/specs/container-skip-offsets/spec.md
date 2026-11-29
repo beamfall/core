@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a container (a podcast feed, an audiobook series) declare intro and outro offsets that playback skips for every item it holds, so listeners do not hear the same opening and closing on each episode.
+Lets a container declare intro and outro offsets that playback skips for every item it holds, so listeners do not hear the same opening and closing on each item.
 
 ## Requirements
 
