@@ -405,11 +405,17 @@ func TestLegacyV1GenerationSeekAndNoPartialUpgrade(t *testing.T) {
 	if err := os.WriteFile(v1Path, v1.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Seek/range read works in the legacy generation.
-	reader, err := m.OpenDecryptReader(testLib, v1Path, testObj)
+	// Seek/range read from an already-open descriptor works in the legacy generation.
+	ciphertext, err := os.Open(v1Path) //nolint:gosec // test-owned temp path
 	if err != nil {
-		t.Fatalf("legacy OpenDecryptReader: %v", err)
+		t.Fatal(err)
 	}
+	defer ciphertext.Close()
+	reader, err := m.OpenDecryptFile(testLib, ciphertext, testObj)
+	if err != nil {
+		t.Fatalf("legacy OpenDecryptFile: %v", err)
+	}
+	defer reader.Close()
 	if _, err := reader.Seek(int64(len(payload)/2), io.SeekStart); err != nil {
 		t.Fatalf("seek: %v", err)
 	}
@@ -456,7 +462,7 @@ func TestLegacyV1GenerationSeekAndNoPartialUpgrade(t *testing.T) {
 	if err := m.storeBundle(testLib, bundle); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.OpenDecryptReader(testLib, v1Path, testObj); err == nil {
+	if _, err := m.OpenDecryptFile(testLib, ciphertext, testObj); err == nil {
 		t.Fatal("persisted v1 must be unreadable once the generation commits to v2")
 	}
 }

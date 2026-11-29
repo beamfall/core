@@ -86,7 +86,7 @@ type EncryptedByteDecryptor interface {
 	DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error)
 }
 
-// EncryptedByteReadSeeker is the streaming extension used by direct play.
+// EncryptedByteReadSeeker is the streaming extension used by live encoding.
 // Implementations decrypt chunks on demand and must return a fresh reader for
 // each request. mediahttp owns closing the returned reader. Every open carries
 // the caller-derived immutable object identity (persisted content fingerprint
@@ -95,6 +95,16 @@ type EncryptedByteDecryptor interface {
 // composition root adapts them onto libencrypt's ObjectContext.
 type EncryptedByteReadSeeker interface {
 	OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
+}
+
+// EncryptedFileReadSeeker streams direct play from the verified ciphertext
+// descriptor. The route owns both the file and the returned plaintext reader.
+type EncryptedFileReadSeeker interface {
+	OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
+}
+
+type encryptedFileDecryptor interface {
+	DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error)
 }
 
 // Encrypted object classes — the byte routes' view of libencrypt's closed
@@ -1858,40 +1868,6 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	if ct := directMediaContentType(container, file.Path); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	if library.Encrypted {
-		if h.encryptedBytes == nil {
-			http.Error(w, "media unavailable", http.StatusNotFound)
-			return
-		}
-		// The object identity is the file's persisted content fingerprint —
-		// never the path. A file without one has no immutable identity and
-		// fails closed.
-		if file.ContentFingerprint == "" {
-			http.Error(w, "media unavailable", http.StatusNotFound)
-			return
-		}
-		if streaming, ok := h.encryptedBytes.(EncryptedByteReadSeeker); ok {
-			plain, err := streaming.OpenDecryptReader(library.ID, file.Path, encryptedClassMediaBytes, file.ContentFingerprint)
-			if err != nil {
-				http.Error(w, "media unavailable", http.StatusNotFound)
-				return
-			}
-			defer plain.Close()
-			http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: plain})
-			return
-		}
-		if r.Header.Get("Range") != "" {
-			http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
-			return
-		}
-		plain, err := h.encryptedBytes.DecryptBytes(library.ID, file.Path, encryptedClassMediaBytes, file.ContentFingerprint)
-		if err != nil {
-			http.Error(w, "media unavailable", http.StatusNotFound)
-			return
-		}
-		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: bytes.NewReader(plain)})
-		return
-	}
 	// The cataloged file, primary or Part, is opened through a descriptor on the
 	// trusted root that holds it and bound to the regular file it resolved, so
 	// no directory on the catalog path can be swapped for a link that leads out
@@ -1904,7 +1880,7 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	f, info, err := openRooted(rooted)
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errRootScope) {
+		if library.Encrypted || errors.Is(err, os.ErrNotExist) || errors.Is(err, errRootScope) {
 			status = http.StatusNotFound
 		}
 		if status >= http.StatusInternalServerError {
@@ -1916,6 +1892,11 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
+	if library.Encrypted {
+		h.serveEncryptedDirect(w, r, library.ID, file, f)
+		return
+	}
+
 	// The bare *os.File lets net/http send it with sendfile. A client that goes
 	// away fails the next write, which ends ServeContent, so nothing else is
 	// needed to stop the copy. A Circle lease can end while the client is still
@@ -1925,6 +1906,39 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		body = requestContextReadSeeker{ctx: r.Context(), ReadSeeker: f}
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), body)
+}
+
+func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File) {
+	// The persisted content fingerprint is the immutable object identity.
+	if h.encryptedBytes == nil || file.ContentFingerprint == "" {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	if streaming, ok := h.encryptedBytes.(EncryptedFileReadSeeker); ok {
+		plain, err := streaming.OpenDecryptFile(libraryID, ciphertext, encryptedClassMediaBytes, file.ContentFingerprint)
+		if err != nil {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
+		defer plain.Close()
+		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: plain})
+		return
+	}
+	if r.Header.Get("Range") != "" {
+		http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	buffered, ok := h.encryptedBytes.(encryptedFileDecryptor)
+	if !ok {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	plain, err := buffered.DecryptFileBytes(libraryID, ciphertext, encryptedClassMediaBytes, file.ContentFingerprint)
+	if err != nil {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: bytes.NewReader(plain)})
 }
 
 // directMediaContentType resolves a known media MIME type from the cataloged

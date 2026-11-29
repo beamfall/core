@@ -72,6 +72,40 @@ func TestDirectRefusesCatalogParentSwappedForLinkOutOfRoot(t *testing.T) {
 	}
 }
 
+func TestDirectRefusesEncryptedCatalogFileSwappedForLink(t *testing.T) {
+	requireSymlinks(t)
+	handler, token := newTestHandler(t, "session-default", "media-alpha")
+	ctx := context.Background()
+	if err := handler.store.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	root, outside := rootWithMember(t, "media.bin", "ciphertext fixture")
+	cataloged := filepath.Join(root, "media.bin")
+	if err := handler.store.SetPrimaryMediaFile(ctx, "media-alpha", cataloged); err != nil {
+		t.Fatal(err)
+	}
+	addLibraryRoot(t, handler.store, "library-local", root)
+	decryptor := &fakeEncryptedStreamingDecryptor{
+		fakeEncryptedByteDecryptor: fakeEncryptedByteDecryptor{body: []byte("test plaintext")},
+	}
+	handler.SetEncryptedBytes(decryptor)
+	rec := directCatalogFile(t, handler, token)
+	if rec.Code != http.StatusOK || rec.Body.String() != "test plaintext" || decryptor.openCalls != 1 {
+		t.Fatalf("initial response = %d, %q, decryptor opens = %d", rec.Code, rec.Body.String(), decryptor.openCalls)
+	}
+
+	if err := os.Remove(cataloged); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, cataloged); err != nil {
+		t.Fatal(err)
+	}
+	rec = directCatalogFile(t, handler, token)
+	if rec.Code != http.StatusNotFound || decryptor.openCalls != 1 || decryptor.calls != 0 {
+		t.Fatalf("response after swap = %d, %q, decryptor opens = %d, buffered calls = %d", rec.Code, rec.Body.String(), decryptor.openCalls, decryptor.calls)
+	}
+}
+
 func TestDirectServesThroughRecreatedAliasAboveRoot(t *testing.T) {
 	handler, token := newTestHandler(t, "session-default", "media-alpha")
 	ctx := context.Background()
