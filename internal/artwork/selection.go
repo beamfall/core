@@ -20,6 +20,7 @@ import (
 const (
 	selectionDir           = ".artwork-selections"
 	appliedSelectionSuffix = ".applied"
+	unverifiedPosterPrefix = ".unverified-poster-"
 )
 
 var errArtworkRepairDeferred = errors.New("artwork repair deferred")
@@ -170,7 +171,12 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 		return err
 	}
 	if len(entries) == 0 {
-		return s.restoreUploadedPoster(ctx, id, "")
+		err := s.restoreUploadedPoster(ctx, id, "")
+		if errors.Is(err, store.ErrArtworkProtected) {
+			// Catalog-only operations can still run on encrypted Media.
+			return nil
+		}
+		return err
 	}
 	owner, err := s.store.MediaLibrary(ctx, id)
 	if err != nil {
@@ -183,10 +189,15 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 	for _, slot := range KnownSlots {
 		slots[artworkSelectionPath(dir, slot, owner)] = slot
 	}
+	var unverified []string
 	// ReadDir sorts by name, so pending changes settle before any retained
 	// selection for the same slot is considered for restoration.
 	for _, entry := range entries {
 		path := filepath.Join(dir, selectionDir, entry.Name())
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), unverifiedPosterPrefix) {
+			unverified = append(unverified, path)
+			continue
+		}
 		journal, applied := strings.CutSuffix(path, appliedSelectionSuffix)
 		if slot, ok := slots[journal]; ok {
 			if err := s.recoverArtworkSelection(ctx, id, owner, slot, path, applied); err != nil {
@@ -200,7 +211,19 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 			return err
 		}
 	}
-	return s.restoreUploadedPoster(ctx, id, owner)
+	if err := s.restoreUploadedPoster(ctx, id, owner); err != nil {
+		return err
+	}
+	// A completed repair or a new catalog decision supersedes these copies.
+	for _, path := range unverified {
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+	}
+	if len(unverified) > 0 {
+		return syncDir(filepath.Join(dir, selectionDir))
+	}
+	return nil
 }
 
 // restoreUploadedPoster covers uploads pinned before applied journals were
@@ -209,11 +232,6 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, owner store.LibraryID) error {
 	dst := s.PosterPath(id)
 	dir := filepath.Dir(dst)
-	if _, err := os.Stat(filepath.Join(dir, uploadedCandidateDir)); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
 	if owner == "" {
 		var err error
 		owner, err = s.store.MediaLibrary(ctx, id)
@@ -265,14 +283,40 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		return err
 	}
 	return ifStillSelected(func() error {
-		// Retain the catalog pin and any original upload for retry. Withhold
-		// the unverified active file from serving and Entity inheritance.
-		if discardErr := discardArtworkSelection(dst); discardErr != nil {
-			return discardErr
+		// The active file may be the only surviving copy. Keep it out of
+		// serving and inheritance while retaining it for repair.
+		if moveErr := holdUnverifiedPoster(dst); moveErr != nil {
+			return moveErr
 		}
+		s.versions.forget(dst)
 		slog.WarnContext(ctx, "deferring legacy uploaded poster repair", "media", id, "error", err)
 		return fmt.Errorf("%w: %w", errArtworkRepairDeferred, err)
 	})
+}
+
+func holdUnverifiedPoster(dst string) error {
+	if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	dir := filepath.Dir(dst)
+	journalDir := filepath.Join(dir, selectionDir)
+	if err := os.MkdirAll(journalDir, 0o700); err != nil {
+		return err
+	}
+	holding, err := os.MkdirTemp(journalDir, unverifiedPosterPrefix)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(holding) // Only an empty directory can be removed here.
+	if err := errors.Join(syncDir(dir), syncDir(journalDir)); err != nil {
+		return err
+	}
+	if err := os.Rename(dst, filepath.Join(holding, filepath.Base(dst))); err != nil {
+		return err
+	}
+	return errors.Join(syncDir(holding), syncDir(dir))
 }
 
 func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, path string, applied bool) error {

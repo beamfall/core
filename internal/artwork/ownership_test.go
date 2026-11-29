@@ -517,6 +517,111 @@ func TestArtworkStartupRepairsLegacyUploadWithUncommittedReplacement(t *testing.
 	assertSelectedPoster(t, svc, id, owner, string(original))
 }
 
+func TestArtworkRecoveryRejectsLegacyReplacementAfterUploadDirectoryEviction(t *testing.T) {
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	st := storetest.Open(t)
+	svc := NewService(st, nil, t.TempDir())
+	legacyUploadPin(t, st, svc, id, owner, []byte("committed upload"))
+	dst := svc.PosterPath(id)
+	if err := writeAtomicFile(dst, []byte("uncommitted replacement")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(dst), uploadedCandidateDir)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSlot(t, dst); got != "uncommitted replacement" || !regularFileExists(manualMarkerPath(dst)) || !regularFileExists(importedMarkerPath(dst)) {
+		t.Fatalf("legacy fixture active poster and markers = %q, want the uncommitted replacement with markers", got)
+	}
+	err := svc.WithArtworkDerivative(ctx, id, id, owner, false, SlotPoster, BucketOriginal, func(_, _ string) error {
+		t.Fatal("uncommitted replacement reached artwork serving")
+		return nil
+	})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("serving after eviction = %v, want no poster", err)
+	}
+	if svc.HasPoster(id) {
+		t.Fatal("uncommitted replacement is still available for inheritance")
+	}
+	if err := svc.FinishLibraryArtworkPublications(ctx, owner, []store.MediaID{id}); !errors.Is(err, ErrUploadedCandidateMissing) {
+		t.Fatalf("encryption preflight = %v, want deferred repair of committed upload", err)
+	}
+	if err := st.TrashMedia(ctx, id, store.LibraryFilter{AllLibraries: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FinishLibraryArtworkPublications(ctx, owner, []store.MediaID{id}); !errors.Is(err, ErrUploadedCandidateMissing) {
+		t.Fatalf("encryption preflight for trashed Media = %v, want deferred repair", err)
+	}
+}
+
+func TestArtworkRecoveryPreservesLegacyPosterWithCorruptOriginal(t *testing.T) {
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, &fakeScaler{}, dataDir)
+	original := []byte("committed upload")
+	legacyUploadPin(t, st, svc, id, owner, original)
+	dst := svc.PosterPath(id)
+	want := readSlot(t, dst)
+	if err := writeAtomicFile(svc.uploadedCandidatePath(id, UploadedSourceURL(original)), []byte("corrupt upload")); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("active poster after deferred repair = %v, want absent", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	svc = NewService(storetest.OpenAt(t, dataDir), &fakeScaler{}, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	retained, err := filepath.Glob(filepath.Join(filepath.Dir(dst), selectionDir, unverifiedPosterPrefix+"*", filepath.Base(dst)))
+	if err != nil || len(retained) != 1 {
+		t.Fatalf("retained posters after restart = %v, %v, want one", retained, err)
+	}
+	if got := readSlot(t, retained[0]); got != want {
+		t.Fatalf("retained poster = %q, want %q", got, want)
+	}
+	info, err := os.Stat(filepath.Dir(retained[0]))
+	if err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("retained poster directory = %v, %v, want owner-only access", info, err)
+	}
+	if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertSelectedPoster(t, svc, id, owner, want)
+	if _, err := os.Stat(retained[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retained poster after repair = %v, want absent", err)
+	}
+}
+
+func legacyUploadPin(t *testing.T, st *store.Store, svc *Service, id store.MediaID, owner store.LibraryID, original []byte) {
+	t.Helper()
+	ctx := t.Context()
+	if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: SlotPoster, SourceURL: UploadedSourceURL(original),
+		Activity: store.ActivityEntry{LibraryID: owner},
+		ApplyArtwork: func() (func() error, error) {
+			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func runSelectedArtworkSweep(t *testing.T, st *store.Store, svc *Service, id store.MediaID) {
 	t.Helper()
 	ctx := t.Context()

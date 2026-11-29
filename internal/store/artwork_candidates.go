@@ -41,13 +41,13 @@ func (s *Store) WithPlaintextMediaArtwork(ctx context.Context, mediaID MediaID, 
 // has finished publishing or acquired the file it needs. use must not call
 // back into the Store or write to the network.
 func (s *Store) WithMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, encrypted bool, use func() error) error {
-	return s.withMediaArtwork(ctx, mediaID, libraryID, encrypted, nil, use)
+	return s.withMediaArtwork(ctx, mediaID, libraryID, encrypted, false, nil, use)
 }
 
 // WithMediaArtworkSource also checks that the selected source still belongs
 // to the Media. Any live Part of any Version can supply a derivative.
 func (s *Store) WithMediaArtworkSource(ctx context.Context, mediaID MediaID, libraryID LibraryID, path, fingerprint string, use func() error) error {
-	return s.withMediaArtwork(ctx, mediaID, libraryID, false, func(tx *sql.Tx) error {
+	return s.withMediaArtwork(ctx, mediaID, libraryID, false, false, func(tx *sql.Tx) error {
 		var exists int
 		err := tx.QueryRowContext(ctx, `
 			SELECT 1 FROM media_file
@@ -60,7 +60,7 @@ func (s *Store) WithMediaArtworkSource(ctx context.Context, mediaID MediaID, lib
 	}, use)
 }
 
-func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, encrypted bool, check func(*sql.Tx) error, use func() error) error {
+func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID LibraryID, encrypted, includeTrashed bool, check func(*sql.Tx) error, use func() error) error {
 	if owner := ExpectedArtworkOwner(ctx); owner != "" && owner != libraryID {
 		return errPlaneMediaNotFound
 	}
@@ -90,7 +90,7 @@ func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID
 	if (protected != 0) != encrypted {
 		return ErrArtworkProtected
 	}
-	err = checkArtworkMediaOwner(ctx, tx, mediaID, libraryID)
+	err = checkArtworkMediaRow(ctx, tx, mediaID, libraryID, includeTrashed)
 	if encrypted && errors.Is(err, errPlaneMediaNotFound) {
 		db := s.encryptedDBs[libraryID]
 		if db == nil || db.state != "unsealed-registered" || db.writer == nil {
@@ -101,7 +101,7 @@ func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID
 			return beginErr
 		}
 		defer privateTx.Rollback()
-		err = checkArtworkMediaRow(ctx, privateTx, mediaID, libraryID)
+		err = checkArtworkMediaRow(ctx, privateTx, mediaID, libraryID, false)
 	}
 	if err != nil {
 		return err
@@ -121,7 +121,7 @@ func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID
 // the same owner guard used for publication.
 func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(manual bool) error) error {
 	var manual bool
-	return s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
+	return s.withMediaArtwork(ctx, id, owner, false, false, func(tx *sql.Tx) error {
 		source, err := fieldProvenanceTx(ctx, tx, id, ArtworkLockField(slot))
 		manual = source == MutationSourceManual
 		return err
@@ -130,10 +130,11 @@ func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner 
 
 // WithArtworkSelection reads the durable slot decision under the owner guard.
 // The applied candidate can be absent independently of the manual lock.
+// Backing changes drain selections for trashed Media too.
 func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID, sourceURL string, manual bool) error) error {
 	var candidateID, sourceURL string
 	var manual bool
-	return s.withMediaArtwork(ctx, id, owner, false, func(tx *sql.Tx) error {
+	return s.withMediaArtwork(ctx, id, owner, false, true, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx, `
 			SELECT COALESCE((
 				SELECT id FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
@@ -365,11 +366,11 @@ func checkArtworkMediaOwner(ctx context.Context, tx *sql.Tx, mediaID MediaID, li
 	return err
 }
 
-func checkArtworkMediaRow(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID) error {
+func checkArtworkMediaRow(ctx context.Context, tx *sql.Tx, mediaID MediaID, libraryID LibraryID, includeTrashed bool) error {
 	var exists int
 	err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM media WHERE id = ? AND library_id = ? AND trashed_at_ms IS NULL
-	`, mediaID, libraryID).Scan(&exists)
+		SELECT 1 FROM media WHERE id = ? AND library_id = ? AND (? OR trashed_at_ms IS NULL)
+	`, mediaID, libraryID, includeTrashed).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errPlaneMediaNotFound
 	}
@@ -415,7 +416,7 @@ func (s *Store) holdArtworkLibraryLive(ctx context.Context, plane catalogPlane, 
 
 func checkArtworkOwnerOnPlane(ctx context.Context, tx *sql.Tx, plane catalogPlane, mediaID MediaID, owner LibraryID) error {
 	if plane.encrypted {
-		return checkArtworkMediaRow(ctx, tx, mediaID, owner)
+		return checkArtworkMediaRow(ctx, tx, mediaID, owner, false)
 	}
 	return checkArtworkMediaOwner(ctx, tx, mediaID, owner)
 }
