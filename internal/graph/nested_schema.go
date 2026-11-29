@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/graphshape"
+	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 )
@@ -143,6 +144,7 @@ var resultTypes = map[string]any{
 	"similarmedia":                  SourceItem{},
 	"sonicanalysisenabled":          SonicAnalysisInfo{},
 	"medialyrics":                   MediaLyricsInfo{},
+	"homefocus":                     manifest.HomeFocusSettings{},
 	"homelayout":                    HomeLayoutInfo{},       // CORE-1972
 	"homeconfig":                    HomeConfigInfo{},       // Home customization
 	"homefilterschema":              HomeFilterSchemaInfo{}, // Home customization
@@ -268,6 +270,8 @@ var resultTypes = map[string]any{
 	"scrobbleeligibility":                ScrobbleEligibilityInfo{}, // MUSIC-7: list of per-Library eligibility
 	"scrobblestatus":                     ScrobbleStatusInfo{},      // MUSIC-7: admin diagnostic object
 	"setclientpref":                      ClientPrefInfo{},
+	"savehomefocus":                      manifest.HomeFocusSettings{},
+	"switchhomefocus":                    manifest.HomeFocusState{},
 	"sethomelayout":                      HomeLayoutInfo{}, // CORE-1972
 	"resethomelayout":                    HomeLayoutInfo{}, // CORE-1972
 	"savehomeconfig":                     HomeConfigInfo{}, // Home customization
@@ -462,9 +466,14 @@ var resultTypes = map[string]any{
 }
 
 var fieldArguments = map[string][]NestedArgument{
-	"clearmediaordinal": {{Name: "mediaID", Kind: "string"}},
-	"ambientqueue":      sourceArguments(),
-	"entitiesformedia":  {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
+	"homelayout":         {{Name: "timeZone", Kind: "string", Optional: true}},
+	"manifest":           {{Name: "timeZone", Kind: "string", Optional: true}},
+	"navigationmanifest": {{Name: "timeZone", Kind: "string", Optional: true}},
+	"savehomefocus":      homeFocusSaveArguments(),
+	"switchhomefocus":    {{Name: "modeID", Kind: "string"}, {Name: "timeZone", Kind: "string", Optional: true}},
+	"clearmediaordinal":  {{Name: "mediaID", Kind: "string"}},
+	"ambientqueue":       sourceArguments(),
+	"entitiesformedia":   {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
 	"entitysearch": {
 		{Name: "kind", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},

@@ -24,6 +24,7 @@ type NavOverrideData struct {
 	ThemeAccentColor string `json:"themeAccentColor,omitempty"`
 	// LayoutSectionOverrides customises the Section list per Layout ID.
 	LayoutSectionOverrides map[string]SectionOverrideData `json:"layoutSectionOverrides,omitempty"`
+	HomeFocus              *HomeFocusData                 `json:"homeFocus,omitempty"`
 }
 
 // SectionOverrideData controls visibility and order within one Layout.
@@ -85,6 +86,11 @@ func navScopeID(scopeID *string) string {
 // NavOverride returns the current override for the given scope. Returns an
 // empty NavOverrideData (not an error) when no override has been written yet.
 func (s *Store) NavOverride(ctx context.Context, scope string, scopeID *string) (NavOverrideData, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return NavOverrideData{}, err
+	}
 	var raw string
 	err := s.catalogR.QueryRowContext(ctx,
 		`SELECT data FROM nav_override WHERE scope = ? AND scope_id = ?`,
@@ -106,8 +112,31 @@ func (s *Store) NavOverride(ctx context.Context, scope string, scopeID *string) 
 // SetNavOverride writes a new override blob, saving the prior value (if any)
 // to the history table and pruning history beyond 50 entries per scope.
 func (s *Store) SetNavOverride(ctx context.Context, scope string, scopeID *string, data NavOverrideData, now time.Time) error {
-	raw, err := json.Marshal(data)
-	if err != nil {
+	return s.updateNavOverride(ctx, scope, scopeID, now, func(string) (NavOverrideData, error) {
+		return data, nil
+	})
+}
+
+// UpdateProfileNavOverride edits the current Profile blob inside the same
+// write transaction that saves it, so independent preferences cannot clobber
+// each other.
+func (s *Store) UpdateProfileNavOverride(ctx context.Context, profileID string, now time.Time, update func(*NavOverrideData) error) error {
+	return s.updateNavOverride(ctx, "profile", &profileID, now, func(prev string) (NavOverrideData, error) {
+		var data NavOverrideData
+		if prev != "" {
+			if err := json.Unmarshal([]byte(prev), &data); err != nil {
+				return NavOverrideData{}, err
+			}
+		}
+		err := update(&data)
+		return data, err
+	})
+}
+
+func (s *Store) updateNavOverride(ctx context.Context, scope string, scopeID *string, now time.Time, update func(string) (NavOverrideData, error)) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
 		return err
 	}
 	sid := navScopeID(scopeID)
@@ -118,11 +147,21 @@ func (s *Store) SetNavOverride(ctx context.Context, scope string, scopeID *strin
 	}
 	defer tx.Rollback()
 
-	// Save current value to history (ignore not-found).
 	var prev string
-	_ = tx.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT data FROM nav_override WHERE scope = ? AND scope_id = ?`, scope, sid,
 	).Scan(&prev)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	data, err := update(prev)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
 	if prev != "" {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO nav_override_history(scope, scope_id, data, created_at) VALUES(?, ?, ?, ?)`,
@@ -192,7 +231,7 @@ func (s *Store) NavOverrideHistory(ctx context.Context, scope string, scopeID *s
 func (s *Store) RestoreNavOverride(ctx context.Context, scope string, scopeID *string, historyID int64, now time.Time) (NavOverrideData, error) {
 	var rawData string
 	err := s.catalogR.QueryRowContext(ctx,
-		`SELECT data FROM nav_override_history WHERE id = ? AND scope = ?`, historyID, scope,
+		`SELECT data FROM nav_override_history WHERE id = ? AND scope = ? AND scope_id = ?`, historyID, scope, navScopeID(scopeID),
 	).Scan(&rawData)
 	if errors.Is(err, sql.ErrNoRows) {
 		return NavOverrideData{}, ValidationError("history entry not found")
@@ -204,7 +243,16 @@ func (s *Store) RestoreNavOverride(ctx context.Context, scope string, scopeID *s
 	if err := json.Unmarshal([]byte(rawData), &data); err != nil {
 		return NavOverrideData{}, err
 	}
-	if err := s.SetNavOverride(ctx, scope, scopeID, data, now); err != nil {
+	if scope == "profile" {
+		err = s.UpdateProfileNavOverride(ctx, navScopeID(scopeID), now, func(current *NavOverrideData) error {
+			data.HomeFocus = current.HomeFocus
+			*current = data
+			return nil
+		})
+	} else {
+		err = s.SetNavOverride(ctx, scope, scopeID, data, now)
+	}
+	if err != nil {
 		return NavOverrideData{}, err
 	}
 	return data, nil

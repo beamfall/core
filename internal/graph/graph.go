@@ -2108,6 +2108,20 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	libraryID := trimmedVariable(req, "libraryID")
 	entityID := trimmedVariable(req, "entityID")
 	kind := source.Kind
+	focusLibrary := kind == manifest.FocusLibrarySource
+	if focusLibrary {
+		var ok bool
+		if source.Value == "" {
+			return []SourceItem{}, nil
+		}
+		filter, ok = sourceItemsLibraryFilter(filter, store.LibraryID(source.Value))
+		if !ok {
+			return []SourceItem{}, nil
+		}
+		// Keep the query aggregate so Home visibility is enforced on the
+		// already narrowed Library filter, even for a stale manifest.
+		kind, libraryID = "recently-added", ""
+	}
 	queryText := trimmedVariable(req, "query")
 	if kind == "entity-media" && entityID == "" {
 		return nil, clientError("entityID is required")
@@ -2210,7 +2224,7 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		LibraryID:             store.LibraryID(libraryID),
 		// home marks an aggregate request as a Home shelf, which leaves out
 		// Libraries a manager hid from Home (CORE-2360).
-		Home:         boolVar(req, "home"),
+		Home:         focusLibrary || boolVar(req, "home"),
 		FieldFilters: source.FieldFilters,
 		EntityFilter: entityFilter,
 		RollUp:       h.genreRollUp(kind, entityFilter),
@@ -7291,6 +7305,7 @@ var queryFields = map[string]bool{
 	"encryptedlibrarystatus": true, // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
 	"accessschedule":         true,
 	"clientprefs":            true,
+	"homefocus":              true, // CORE-3664: read the session Profile's Focus settings
 	"homelayout":             true, // CORE-1972: the session Profile's Home layout
 	"homeconfig":             true, // Home customization: read effective Home config or owner template
 	"homefilterschema":       true, // Home customization: dynamic filter vocabulary and pinnables
@@ -7467,6 +7482,8 @@ var mutationFields = map[string]bool{
 	"linkscrobble":                       true, // SCROBBLE-1 (ADR-0049 §2.2): link own Profile to a scrobble service
 	"unlinkscrobble":                     true, // SCROBBLE-1 (ADR-0049 §2.9): unlink own Profile from a scrobble service
 	"setclientpref":                      true,
+	"savehomefocus":                      true, // CORE-3664: save modes and the schedule
+	"switchhomefocus":                    true, // CORE-3664: switch the active mode
 	"sethomelayout":                      true, // CORE-1972: save the session Profile's Home layout
 	"resethomelayout":                    true, // CORE-1972: clear the session Profile's Home layout
 	"savehomeconfig":                     true, // Home customization: save session Profile's Home config

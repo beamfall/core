@@ -105,6 +105,8 @@ func buildManifestContract() ManifestContract {
 		Pattern:  "/api/manifest",
 		Response: shapeOf(reflect.TypeOf(server.ManifestResponse{})),
 		Notes: []string{
+			"The optional timeZone query parameter accepts an IANA time-zone identifier for Home Focus scheduling. Omit it to use the server zone. The Home layout publishes its active mode and next change in UTC in focus when the Profile has modes.",
+			"A focus-library source uses its value as the Library ID for a recently-added Home shelf. Echo kind and value to sourceItems.",
 			"systemSurfaceDisclosure.metadataAllowed is server-authoritative for the Navigation Manifest metadata returned by REST /api/manifest and GraphQL navigationManifest. It is true only when that metadata is visible to every Profile with Reveal off. Missing fields, unknown snapshot versions, and false mean clients must publish no content-specific system metadata.",
 		},
 	}

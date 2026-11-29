@@ -12,6 +12,7 @@ import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { findNodeBySlug, HOME_NODE_ID, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useSession } from "@/lib/session";
 import { HomeEditor } from "../components/HomeEditor";
+import { HomeFocusSwitcher } from "../components/HomeFocusSwitcher";
 import { SectionSkeleton } from "../components/HydratedSection";
 import { KaraokeLibraryView } from "../components/KaraokeLibraryView";
 import { LayoutView } from "../components/LayoutView";
@@ -113,7 +114,8 @@ export function BrowsePage() {
             (showModePill ? "justify-between" : "justify-end")
           }
         >
-          {showModePill && <ModeLensPill variant="inline" />}
+          {layout?.focus && <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />}
+          {showModePill && !layout?.focus?.activeMode && <ModeLensPill variant="inline" />}
           <Button variant="ghost" size="sm" onClick={() => setEditingHome(true)}>
             <Pencil aria-hidden />
             {t("homeEdit")}

@@ -34,6 +34,7 @@ type HomeLayoutEntry struct {
 type HomeLayout struct {
 	Customized bool
 	Entries    []HomeLayoutEntry
+	Focus      *HomeFocusState
 }
 
 // errHomeLayoutNoProfile refuses a preference write from a scope with no
@@ -42,24 +43,43 @@ var errHomeLayoutNoProfile = store.ValidationError("home layout needs a Profile 
 
 // HomeLayout returns the session Profile's Home Sections in effective order.
 func (s *Service) HomeLayout(ctx context.Context, scope auth.Scope) (HomeLayout, error) {
+	return s.HomeLayoutInZone(ctx, scope, time.Local)
+}
+
+func (s *Service) HomeLayoutInZone(ctx context.Context, scope auth.Scope, zone *time.Location) (HomeLayout, error) {
 	if scope.ProfileID == "" {
 		return HomeLayout{}, errHomeLayoutNoProfile
 	}
-	base, err := s.profileHomeBase(ctx, scope)
+	data, err := s.profileNavOverride(ctx, scope)
 	if err != nil {
 		return HomeLayout{}, err
 	}
-	preference, err := s.homePreference(ctx, scope)
-	if err != nil {
-		return HomeLayout{}, err
+	preference, focus := resolveHomeFocus(data.HomeFocus, s.clock().In(zone))
+	var base Layout
+	if focus != nil && focus.ActiveMode != nil {
+		layout, libraries, override, _, err := s.profileFocusBase(ctx, scope)
+		if err != nil {
+			return HomeLayout{}, err
+		}
+		base = focusLayout(layout, libraries, override)
+	} else {
+		base, err = s.profileHomeBase(ctx, scope)
+		if err != nil {
+			return HomeLayout{}, err
+		}
+		preference = data.LayoutSectionOverrides[HomeLayoutID]
 	}
+	return homeLayoutResult(base, preference, focus), nil
+}
+
+func homeLayoutResult(base Layout, preference store.SectionOverrideData, focus *HomeFocusState) HomeLayout {
 	hidden := idSet(preference.HiddenSectionIDs)
 	ordered := orderSections(base.Sections, preference)
 	entries := make([]HomeLayoutEntry, len(ordered))
 	for i, section := range ordered {
 		entries[i] = HomeLayoutEntry{Section: section, Hidden: hidden[section.ID]}
 	}
-	return HomeLayout{Customized: customized(preference), Entries: entries}, nil
+	return HomeLayout{Customized: customized(preference), Entries: entries, Focus: focus}
 }
 
 // SetHomeLayout saves the session Profile's Home order and hidden set. Ids the
@@ -81,21 +101,17 @@ func (s *Service) SetHomeLayout(ctx context.Context, scope auth.Scope, order, hi
 	for _, section := range base.Sections {
 		known[section.ID] = true
 	}
-	previous, err := s.homePreference(ctx, scope)
-	if err != nil {
+	var saved store.SectionOverrideData
+	if err := s.updateHomePreference(ctx, scope, func(previous store.SectionOverrideData) store.SectionOverrideData {
+		saved = store.SectionOverrideData{
+			SectionOrder:     withUnseen(knownIDs(order, known), previous.SectionOrder, known),
+			HiddenSectionIDs: withUnseen(knownIDs(hidden, known), previous.HiddenSectionIDs, known),
+		}
+		return saved
+	}); err != nil {
 		return HomeLayout{}, err
 	}
-	// Ids saved earlier that this scope cannot see now (a Smart Collection in
-	// a restricted Library, saved while revealed) keep their saved setting;
-	// they were validated when saved and are filtered again on every read.
-	preference := store.SectionOverrideData{
-		SectionOrder:     withUnseen(knownIDs(order, known), previous.SectionOrder, known),
-		HiddenSectionIDs: withUnseen(knownIDs(hidden, known), previous.HiddenSectionIDs, known),
-	}
-	if err := s.saveHomePreference(ctx, scope, preference); err != nil {
-		return HomeLayout{}, err
-	}
-	return s.HomeLayout(ctx, scope)
+	return homeLayoutResult(base, saved, nil), nil
 }
 
 // ResetHomeLayout clears the session Profile's Home preference.
@@ -106,7 +122,11 @@ func (s *Service) ResetHomeLayout(ctx context.Context, scope auth.Scope) (HomeLa
 	if err := s.saveHomePreference(ctx, scope, store.SectionOverrideData{}); err != nil {
 		return HomeLayout{}, err
 	}
-	return s.HomeLayout(ctx, scope)
+	base, err := s.profileHomeBase(ctx, scope)
+	if err != nil {
+		return HomeLayout{}, err
+	}
+	return homeLayoutResult(base, store.SectionOverrideData{}, nil), nil
 }
 
 // composedHome is the core Home Layout plus one shelf per Smart Collection in
@@ -142,11 +162,7 @@ func (s *Service) profileHomeBase(ctx context.Context, scope auth.Scope) (Layout
 // homePreference reads the session Profile's saved Home order and hidden set;
 // zero when the scope has no Profile or nothing is saved.
 func (s *Service) homePreference(ctx context.Context, scope auth.Scope) (store.SectionOverrideData, error) {
-	if scope.ProfileID == "" {
-		return store.SectionOverrideData{}, nil
-	}
-	profileID := string(scope.ProfileID)
-	data, err := s.store.NavOverride(ctx, navScopeProfile, &profileID)
+	data, err := s.profileNavOverride(ctx, scope)
 	if err != nil {
 		return store.SectionOverrideData{}, err
 	}
@@ -154,20 +170,22 @@ func (s *Service) homePreference(ctx context.Context, scope auth.Scope) (store.S
 }
 
 func (s *Service) saveHomePreference(ctx context.Context, scope auth.Scope, preference store.SectionOverrideData) error {
-	profileID := string(scope.ProfileID)
-	data, err := s.store.NavOverride(ctx, navScopeProfile, &profileID)
-	if err != nil {
-		return err
-	}
-	if customized(preference) {
-		if data.LayoutSectionOverrides == nil {
-			data.LayoutSectionOverrides = map[string]store.SectionOverrideData{}
+	return s.updateHomePreference(ctx, scope, func(store.SectionOverrideData) store.SectionOverrideData { return preference })
+}
+
+func (s *Service) updateHomePreference(ctx context.Context, scope auth.Scope, update func(store.SectionOverrideData) store.SectionOverrideData) error {
+	return s.store.UpdateProfileNavOverride(ctx, string(scope.ProfileID), s.clock(), func(data *store.NavOverrideData) error {
+		preference := update(data.LayoutSectionOverrides[HomeLayoutID])
+		if customized(preference) {
+			if data.LayoutSectionOverrides == nil {
+				data.LayoutSectionOverrides = map[string]store.SectionOverrideData{}
+			}
+			data.LayoutSectionOverrides[HomeLayoutID] = preference
+		} else {
+			delete(data.LayoutSectionOverrides, HomeLayoutID)
 		}
-		data.LayoutSectionOverrides[HomeLayoutID] = preference
-	} else {
-		delete(data.LayoutSectionOverrides, HomeLayoutID)
-	}
-	return s.store.SetNavOverride(ctx, navScopeProfile, &profileID, data, s.clock().UTC().Truncate(time.Second))
+		return nil
+	})
 }
 
 // applyHomePreference orders and filters the Home Layout by the Profile's

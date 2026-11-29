@@ -6,8 +6,9 @@
 // (internal/web/static/app.js) — they are contract-tested server-side, so they
 // must not be "improved" or reformatted.
 
-import { ApiError, getManifest, graphql } from "@/lib/api";
+import { ApiError, clientTimeZone, getManifest, graphql } from "@/lib/api";
 import { rebindCompatibility } from "@/lib/compat";
+import { HOME_FOCUS_STATE_FIELDS } from "./homeFocus";
 import { normalizePlayStats, PLAY_FIELDS, PLAY_STATS_FIELDS, utcOffsetMinutes } from "./plays";
 import type {
   ClientPref,
@@ -781,11 +782,17 @@ export async function setClientPref(key: string, value: string): Promise<{ key: 
 
 const HOME_LAYOUT_FIELDS = "customized sections { id kind title hidden }";
 
-const HOME_LAYOUT_QUERY = `query HomeLayout { homeLayout { ${HOME_LAYOUT_FIELDS} } }`;
+const HOME_LAYOUT_QUERY = `query HomeLayout($timeZone: String) {
+  homeLayout(timeZone: $timeZone) { ${HOME_LAYOUT_FIELDS} focus { ${HOME_FOCUS_STATE_FIELDS} } }
+}`;
 
 /** HomeLayout — every Home shelf this Profile receives, in its order, with visibility. */
 export async function fetchHomeLayout(signal?: AbortSignal): Promise<HomeLayoutInfo> {
-  const data = await graphql<{ homeLayout: HomeLayoutInfo }>(HOME_LAYOUT_QUERY, {}, signal);
+  const data = await graphql<{ homeLayout: HomeLayoutInfo }>(
+    HOME_LAYOUT_QUERY,
+    { timeZone: clientTimeZone() },
+    signal,
+  );
   return data.homeLayout;
 }
 

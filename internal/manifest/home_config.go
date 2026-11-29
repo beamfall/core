@@ -236,8 +236,9 @@ func projectLegacyPrefToHomeConfig(base store.HomeConfig, pref store.SectionOver
 }
 
 // compileHomeConfigLayout projects a resolved HomeConfig into the wire Layout
-// for layout-home, filtering out hidden shelves and inaccessible Library scopes.
-func (s *Service) compileHomeConfigLayout(ctx context.Context, scope auth.Scope, cfg store.HomeConfig) (Layout, error) {
+// for layout-home, filtering out inaccessible Library scopes. Focus modes
+// supply their own visibility for otherwise accessible Profile shelves.
+func (s *Service) compileHomeConfigLayout(ctx context.Context, scope auth.Scope, cfg store.HomeConfig, includeHidden bool) (Layout, error) {
 	filtered, err := s.FilterHomeConfigForScope(ctx, scope, cfg)
 	if err != nil {
 		return Layout{}, err
@@ -256,7 +257,7 @@ func (s *Service) compileHomeConfigLayout(ctx context.Context, scope auth.Scope,
 		})
 	}
 	for _, sh := range filtered.Shelves {
-		if sh.Hidden {
+		if sh.Hidden && !includeHidden {
 			continue
 		}
 		slot := sh.Display.ArtworkSlot

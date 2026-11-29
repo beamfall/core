@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -46,7 +46,7 @@ function productionResponse(path: string, init?: RequestInit): Promise<Response>
       jsonResponse({ decision: "compatible", messageClass: "compat-compatible" }),
     );
   }
-  if (path === "/api/manifest") return Promise.resolve(jsonResponse(manifest));
+  if (path.split("?")[0] === "/api/manifest") return Promise.resolve(jsonResponse(manifest));
   if (path === "/api/playback-info") {
     return Promise.resolve(
       jsonResponse({
@@ -172,9 +172,62 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("SessionProvider production identity wiring", () => {
+  it("sends the device zone and refreshes Home at the server's announced boundary", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-01T02:00:00Z"));
+    const paths: string[] = [];
+    const mode = { id: "night", name: "Night" };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.split("?")[0] !== "/api/manifest") return productionResponse(path, init);
+        paths.push(path);
+        const focus =
+          paths.length === 1
+            ? {
+                activeMode: mode,
+                nextChangeAt: "2026-08-01T00:00:30Z",
+                manual: false,
+                modes: [mode],
+              }
+            : { manual: false, modes: [mode] };
+        return Promise.resolve(
+          jsonResponse({ ...manifest, layouts: [{ id: "layout-home", sections: [], focus }] }),
+        );
+      }),
+    );
+    function FocusProbe() {
+      const { manifest } = useSession();
+      return <output>{manifest?.layouts[0]?.focus?.activeMode?.name ?? "Normal Home"}</output>;
+    }
+    await act(async () => {
+      render(
+        <SessionProvider>
+          <FocusProbe />
+        </SessionProvider>,
+      );
+    });
+    expect(screen.getByText("Night")).toBeInTheDocument();
+    expect(paths).toHaveLength(1);
+    expect(new URL(paths[0], "https://beamfall.test").searchParams.get("timeZone")).toBe(
+      new Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(29_999);
+    });
+    expect(paths).toHaveLength(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(paths).toHaveLength(2);
+    expect(screen.getByText("Normal Home")).toBeInTheDocument();
+  });
+
   it("starts a fresh handshake when a pending identity epoch is refreshed or remounted", async () => {
     const handshakes: Array<{
       request: ReturnType<typeof deferred<Response>>;
@@ -374,7 +427,7 @@ describe("SessionProvider production identity wiring", () => {
             return pendingUntilAbort(markerSignal);
           }
         }
-        if (path === "/api/manifest") {
+        if (path.split("?")[0] === "/api/manifest") {
           return Promise.resolve(jsonResponse({ ...manifest, revealed: serverSession.revealed }));
         }
         return productionResponse(path, init);
@@ -420,7 +473,7 @@ describe("SessionProvider production identity wiring", () => {
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
         const path = String(input);
         if (path === "/api/playback-info") return playback.promise;
-        if (path === "/api/manifest") {
+        if (path.split("?")[0] === "/api/manifest") {
           manifestReads += 1;
           return Promise.resolve(jsonResponse({ ...manifest, revealed: serverSession.revealed }));
         }

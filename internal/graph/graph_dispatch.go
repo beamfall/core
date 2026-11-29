@@ -556,6 +556,9 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"clearmute":                          newFieldHandler("clearMute", "clearMute", fieldMutation, roleSession, 124),
 	"clientprefs":                        newFieldHandler("clientPrefs", "client preferences", fieldRead, roleSession, 43),
 	"homelayout":                         newFieldHandler("homeLayout", "homeLayout", fieldRead, roleSession, 158),
+	"homefocus":                          newFieldHandler("homeFocus", "homeFocus", fieldRead, roleSession, 158),
+	"savehomefocus":                      newFieldHandler("saveHomeFocus", "saveHomeFocus", fieldMutation, roleSession, 158),
+	"switchhomefocus":                    newFieldHandler("switchHomeFocus", "switchHomeFocus", fieldMutation, roleSession, 158),
 	"resethomelayout":                    newFieldHandler("resetHomeLayout", "resetHomeLayout", fieldMutation, roleSession, 158),
 	"sethomelayout":                      newFieldHandler("setHomeLayout", "setHomeLayout", fieldMutation, roleSession, 158),
 	"homeconfig":                         newFieldHandler("homeConfig", "homeConfig", fieldRead, roleSession, 160),
@@ -1018,7 +1021,7 @@ func dispatchFieldBlock004(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	fields := dispatch.fields
 	if fields["navigationmanifest"] || fields["manifest"] {
-		document, err := h.navigationManifest(ctx, scope)
+		document, err := h.navigationManifest(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, requestedField(fields, "navigationmanifest", "manifest"), document, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -4911,8 +4914,26 @@ func dispatchFieldBlock158(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["homelayout"] {
-		result, err := h.homeLayout(ctx, scope)
+		result, err := h.homeLayout(ctx, scope, req)
 		if resp := resolveField(dispatch, "homelayout", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["homefocus"] {
+		result, err := h.manifest.HomeFocusSettings(ctx, scope)
+		if resp := resolveField(dispatch, "homefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["savehomefocus"] {
+		result, err := h.saveHomeFocus(ctx, scope, req)
+		if resp := resolveField(dispatch, "savehomefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["switchhomefocus"] {
+		result, err := h.switchHomeFocus(ctx, scope, req)
+		if resp := resolveField(dispatch, "switchhomefocus", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

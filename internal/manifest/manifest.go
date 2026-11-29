@@ -64,8 +64,9 @@ type NavigationNode struct {
 
 // Layout is an ordered set of Section primitives.
 type Layout struct {
-	ID       string    `json:"id"`
-	Sections []Section `json:"sections"`
+	Focus    *HomeFocusState `json:"focus,omitempty"`
+	ID       string          `json:"id"`
+	Sections []Section       `json:"sections"`
 	// Role distinguishes the navigation-referenced browse Layout from
 	// detail Layouts clients route to when an entity is opened; omitted
 	// for the historical browse form so existing payloads keep their shape.
@@ -81,6 +82,7 @@ type Layout struct {
 // Section is a compiled client rendering primitive parameterized by data.
 // Title carries the same locale-map wire shape as NavigationNode.Title.
 type Section struct {
+	sourceLibraryID       store.LibraryID
 	ID                    string              `json:"id"`
 	Kind                  string              `json:"kind"`
 	Title                 plugin.LocaleString `json:"title"`
@@ -190,6 +192,12 @@ func NewService(st *store.Store, clock func() time.Time, plugins *plugin.Registr
 
 // Document returns the current generic manifest.
 func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, error) {
+	return s.DocumentInZone(ctx, scope, time.Local)
+}
+
+// DocumentInZone evaluates the Profile's Focus windows in the client's zone.
+func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *time.Location) (Document, error) {
+	now := s.clock()
 	libraries, err := s.store.Libraries(ctx, scope.LibraryFilter())
 	if err != nil {
 		return Document{}, err
@@ -293,48 +301,37 @@ func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, err
 	}
 	navigation = applyNavOverride(navigation, resolveLegacyNodeIDs(override, legacyNodeIDs))
 	layouts = applyLayoutOverride(layouts, override)
-	// The Profile's own Home customization config (or server template) applies when
-	// present; otherwise keep the legacy CORE-1972 nav_override / default path.
-	hasProfileConfig := false
-	if scope.ProfileID != "" {
-		if _, ok, err := s.store.HomeConfig(ctx, store.HomeConfigScopeProfile, string(scope.ProfileID)); err != nil {
-			return Document{}, err
-		} else {
-			hasProfileConfig = ok
-		}
-	}
-	_, hasTemplate, err := s.store.HomeConfig(ctx, store.HomeConfigScopeServerTemplate, "")
+	profile, err := s.profileNavOverride(ctx, scope)
 	if err != nil {
 		return Document{}, err
 	}
-	if hasProfileConfig || hasTemplate {
-		effHome, err := s.EffectiveHomeConfig(ctx, scope)
-		if err != nil {
-			return Document{}, err
-		}
+	focusPreference, focus := resolveHomeFocus(profile.HomeFocus, now.In(zone))
+	activeFocus := focus != nil && focus.ActiveMode != nil
+	preference := profile.LayoutSectionOverrides[HomeLayoutID]
+	cfg, err := s.configuredHome(ctx, scope)
+	if err != nil {
+		return Document{}, err
+	}
+	if cfg != nil || customized(preference) || activeFocus {
 		layouts, navigation = splitLibraryHomeLayout(layouts, navigation)
-		compiledHome, err := s.compileHomeConfigLayout(ctx, scope, effHome.Config)
-		if err != nil {
-			return Document{}, err
+	}
+	for i, layout := range layouts {
+		if layout.ID != HomeLayoutID {
+			continue
 		}
-		for i := range layouts {
-			if layouts[i].ID == HomeLayoutID {
-				layouts[i] = compiledHome
+		if cfg != nil {
+			layout, err = s.compileHomeConfigLayout(ctx, scope, *cfg, activeFocus)
+			if err != nil {
+				return Document{}, err
 			}
 		}
-	} else {
-		preference, err := s.homePreference(ctx, scope)
-		if err != nil {
-			return Document{}, err
+		if activeFocus {
+			layout = applyHomePreference(focusLayout(layout, libraries, override), focusPreference)
+		} else if cfg == nil {
+			layout = applyHomePreference(layout, preference)
 		}
-		if customized(preference) {
-			layouts, navigation = splitLibraryHomeLayout(layouts, navigation)
-		}
-		for i := range layouts {
-			if layouts[i].ID == HomeLayoutID {
-				layouts[i] = applyHomePreference(layouts[i], preference)
-			}
-		}
+		layout.Focus = focus
+		layouts[i] = layout
 	}
 
 	accentColor := DefaultAccentColor
@@ -345,7 +342,7 @@ func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, err
 	return Document{
 		ProfileID:   string(scope.ProfileID),
 		Revealed:    scope.Revealed,
-		GeneratedAt: s.clock().UTC(),
+		GeneratedAt: now.UTC(),
 		Libraries:   librarySummaries,
 		Navigation:  navigation,
 		Layouts:     layouts,
@@ -598,11 +595,12 @@ func (s *Service) smartCollectionHomeSections(ctx context.Context, libraries []s
 		}
 		for _, collection := range collections {
 			sections = append(sections, Section{
-				ID:          "smart-" + string(collection.ID),
-				Kind:        "shelf",
-				Title:       plugin.L(collection.Name),
-				ArtworkSlot: "poster",
-				Source:      SourceSpec{Kind: "smart-collection", Value: string(collection.ID)},
+				sourceLibraryID: library.ID,
+				ID:              "smart-" + string(collection.ID),
+				Kind:            "shelf",
+				Title:           plugin.L(collection.Name),
+				ArtworkSlot:     "poster",
+				Source:          SourceSpec{Kind: "smart-collection", Value: string(collection.ID)},
 			})
 		}
 	}

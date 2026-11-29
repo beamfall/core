@@ -1,0 +1,30 @@
+package store
+
+import "time"
+
+// HomeFocusData is stored in the Profile's navigation override.
+type HomeFocusData struct {
+	Modes    []HomeFocusMode    `json:"modes"`
+	Windows  []HomeFocusWindow  `json:"windows"`
+	Override *HomeFocusOverride `json:"override,omitempty"`
+}
+
+type HomeFocusMode struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	SectionOverrideData
+	Destination string `json:"destination,omitempty"`
+}
+
+// HomeFocusWindow uses Sunday = 0 and minutes since local midnight.
+type HomeFocusWindow struct {
+	ModeID string `json:"modeID"`
+	Days   []int  `json:"days"`
+	Start  int    `json:"start"`
+	End    int    `json:"end"`
+}
+
+type HomeFocusOverride struct {
+	ModeID    string     `json:"modeID"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+}
