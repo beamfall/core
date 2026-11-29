@@ -868,6 +868,11 @@ type decision struct {
 	// adjustment is the pitch shift and tempo change the streams encode; zero
 	// when none was requested or it does not apply to this decision.
 	adjustment ffmpeg.AudioAdjust
+	// credentialExpiresAt is when the decision's primary credential expires,
+	// zero where it decides none. A player's persisted grant lives at least
+	// as long, even when the timeline runtime that would otherwise set it is
+	// unknown (CORE-3636).
+	credentialExpiresAt time.Time
 	// grantID is the server-issued playback_grant ID when serving a player
 	// display (ADR-0240 D5).
 	grantID string
@@ -1213,6 +1218,9 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 		grantToSave.LastDurationSeconds = dec.timeline.DurationSeconds
 		grantToSave.CreatedAt = now
 		grantToSave.ExpiresAt = now.Add(tokenLifetime)
+		if dec.credentialExpiresAt.After(grantToSave.ExpiresAt) {
+			grantToSave.ExpiresAt = dec.credentialExpiresAt
+		}
 		published, err := s.store.CreatePlaybackGrant(parent, grantToSave, commandRevision, originatorPolicy)
 		if err != nil {
 			return decision{}, err
@@ -1390,15 +1398,18 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// put the probed book runtime back on the timeline below. A primary Part
 	// whose runtime stays unknown keeps the book runtime as an upper bound on
 	// its credentials' lifetime only, never on its timeline.
+	// A Version is multi-Part by its catalog, missing Parts included: the
+	// live Part list decides only what is delivered.
+	multipart, err := s.store.MediaVersionHasAdditionalParts(ctx, media.ID, file.VersionLabel)
+	if err != nil {
+		return decision{}, err
+	}
 	expirySeconds := 0
-	if !alternate && len(parts) > 1 {
+	if !alternate && multipart {
 		expirySeconds = media.DurationSeconds
 	}
-	if alternate || len(parts) > 1 {
-		media.DurationSeconds = 0
-	}
-	if media.DurationSeconds <= 0 {
-		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate)
+	if alternate || multipart || media.DurationSeconds <= 0 {
+		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate, multipart)
 	}
 	if media.DurationSeconds > 0 {
 		expirySeconds = media.DurationSeconds
@@ -1463,6 +1474,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// Stamp each Part's opaque selector now that the grant expiry is known, so the
 	// selector and Stream Token share one expiry boundary (ADR-0098 area 2).
 	parts = s.mintSelectors(parts, media.ID, scope.ProfileID, expiresAt)
+	defer func() { dec.credentialExpiresAt = expiresAt }()
 	receiverBound := isReceiverCapabilityProfile(profile)
 	grant := streamtoken.Grant{
 		MediaID:                 media.ID,
@@ -1483,7 +1495,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// Version, or to a later Part this decision never judged, once its file
 	// went missing. A single-file Media leaves it empty and keeps the
 	// primary-file path.
-	if len(versions) > 0 || len(parts) > 1 {
+	if len(versions) > 0 || multipart {
 		grant.FileFingerprint = file.ContentFingerprint
 	}
 	if burnSubtitleIndex := selectedBurnSubtitleIndex(streams, profile, selectedSubtitleIndex, ov); burnSubtitleIndex >= 0 {
