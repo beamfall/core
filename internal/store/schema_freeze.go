@@ -141,7 +141,7 @@ package store
 // Events 0034 (CORE-3379) adds party_screen.qr_corner and muted, the host's
 // per-screen join-QR corner and sound setting, read only by party reads, off
 // the entity-query hot path.
-// Events 0035 (CORE-3164) stages Version undo queue moves for restart replay,
+// Events 0036 (CORE-3164) stages Version undo queue moves for restart replay,
 // off the entity-query hot path.
 // Encrypted-library 0014 (CORE-0768) mirrors catalog 0078's collection and
 // collection_media in the owning Library plane, read only by Collection reads
@@ -166,6 +166,7 @@ package store
 // reads them on a request path.
 // Encrypted-library 0021 (CORE-3647) stores the precise grouped Media runtime
 // in the owning Library plane.
+// Events 0035 (CORE-3667) persists per-follow notification opt-in, used by polls only.
 const (
 	schemaFreezeEventsMigrations           = 35
 	schemaFreezeEncryptedLibraryMigrations = 21

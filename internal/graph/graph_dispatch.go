@@ -511,9 +511,15 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	159: dispatchFieldBlock159,
 	160: dispatchFieldBlock160,
 	161: dispatchFieldBlock161,
+	162: dispatchFieldBlock162,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
+	"notification":                        newFieldHandler("notification", "notification", fieldRead, roleSession, 162),
+	"subscriptionnotificationsettings":    newFieldHandler("subscriptionNotificationSettings", "subscriptionNotificationSettings", fieldRead, roleSession, 162),
+	"setfollownotifications":              newFieldHandler("setFollowNotifications", "setFollowNotifications", fieldMutation, roleSession, 162),
+	"setsubscriptionnotificationsettings": newFieldHandler("setSubscriptionNotificationSettings", "setSubscriptionNotificationSettings", fieldMutation, roleSession, 162),
+
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
 	"accessgrantsforprofile":             newFieldHandler("accessGrantsForProfile", "accessGrantsForProfile", fieldRead, roleSession, 101),
@@ -556,6 +562,10 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"clearmute":                          newFieldHandler("clearMute", "clearMute", fieldMutation, roleSession, 124),
 	"clientprefs":                        newFieldHandler("clientPrefs", "client preferences", fieldRead, roleSession, 43),
 	"homelayout":                         newFieldHandler("homeLayout", "homeLayout", fieldRead, roleSession, 158),
+	"homefocus":                          newFieldHandler("homeFocus", "homeFocus", fieldRead, roleSession, 158),
+	"savehomefocus":                      newFieldHandler("saveHomeFocus", "saveHomeFocus", fieldMutation, roleSession, 158),
+	"switchhomefocus":                    newFieldHandler("switchHomeFocus", "switchHomeFocus", fieldMutation, roleSession, 158),
+	"sethomemediaview":                   newFieldHandler("setHomeMediaView", "setHomeMediaView", fieldMutation, roleSession, 158),
 	"resethomelayout":                    newFieldHandler("resetHomeLayout", "resetHomeLayout", fieldMutation, roleSession, 158),
 	"sethomelayout":                      newFieldHandler("setHomeLayout", "setHomeLayout", fieldMutation, roleSession, 158),
 	"homeconfig":                         newFieldHandler("homeConfig", "homeConfig", fieldRead, roleSession, 160),
@@ -804,7 +814,11 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"searchentities":                     newFieldHandler("searchEntities", "searchEntities", fieldRead, roleSession, 22),
 	"searchfeeds":                        newFieldHandler("searchFeeds", "searchFeeds", fieldRead, roleSession, 23),
 	"trendingfeeds":                      newFieldHandler("trendingFeeds", "trendingFeeds", fieldRead, roleSession, 23),
+	"feedcategories":                     newFieldHandler("feedCategories", "feedCategories", fieldRead, roleSession, 23),
+	"categoryfeeds":                      newFieldHandler("categoryFeeds", "categoryFeeds", fieldRead, roleSession, 23),
+	"followsuggestions":                  newFieldHandler("followSuggestions", "followSuggestions", fieldRead, roleSession, 23),
 	"followfeed":                         newFieldHandler("followFeed", "followFeed", fieldMutation, roleSession, 23),
+	"previewfeed":                        newFieldHandler("previewFeed", "previewFeed", fieldMutation, roleSession, 23),
 	"searchresult":                       newFieldHandler("searchResult", "searchResult", fieldRead, roleSession, 20),
 	"semanticcapability":                 newFieldHandler("semanticCapability", "semanticCapability", fieldRead, roleSession, 21),
 	"serverinfo":                         newFieldHandler("serverInfo", "", fieldRead, rolePublic, 0),
@@ -1018,7 +1032,7 @@ func dispatchFieldBlock004(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	fields := dispatch.fields
 	if fields["navigationmanifest"] || fields["manifest"] {
-		document, err := h.navigationManifest(ctx, scope)
+		document, err := h.navigationManifest(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, requestedField(fields, "navigationmanifest", "manifest"), document, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -1381,9 +1395,33 @@ func dispatchFieldBlock023(dispatch *fieldDispatchContext) response {
 			return resp
 		}
 	}
+	if fields["feedcategories"] {
+		items, err := h.feedCategories(ctx, scope, req)
+		if resp := resolveField(dispatch, "feedcategories", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["categoryfeeds"] {
+		items, err := h.categoryFeeds(ctx, scope, req)
+		if resp := resolveField(dispatch, "categoryfeeds", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["followsuggestions"] {
+		items, err := h.followSuggestions(ctx, scope, req)
+		if resp := resolveField(dispatch, "followsuggestions", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	if fields["followfeed"] {
 		subscription, err := h.followFeed(ctx, scope, req)
 		if resp := resolveField(dispatch, "followfeed", subscription, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["previewfeed"] {
+		preview, err := h.previewFeed(ctx, scope, req)
+		if resp := resolveField(dispatch, "previewfeed", preview, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -1898,7 +1936,7 @@ func dispatchFieldBlock045(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	fields := dispatch.fields
 	if fields["libraries"] {
-		libraries, err := h.libraries(ctx, scope)
+		libraries, err := h.libraries(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, "libraries", libraries, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -4911,8 +4949,32 @@ func dispatchFieldBlock158(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["homelayout"] {
-		result, err := h.homeLayout(ctx, scope)
+		result, err := h.homeLayout(ctx, scope, req)
 		if resp := resolveField(dispatch, "homelayout", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["homefocus"] {
+		result, err := h.manifest.HomeFocusSettings(ctx, scope)
+		if resp := resolveField(dispatch, "homefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["savehomefocus"] {
+		result, err := h.saveHomeFocus(ctx, scope, req)
+		if resp := resolveField(dispatch, "savehomefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["switchhomefocus"] {
+		result, err := h.switchHomeFocus(ctx, scope, req)
+		if resp := resolveField(dispatch, "switchhomefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["sethomemediaview"] {
+		result, err := h.setHomeMediaView(ctx, scope, req)
+		if resp := resolveField(dispatch, "sethomemediaview", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -5079,6 +5141,28 @@ func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
 	if fields["managedlivesessions"] {
 		sessions, err := dispatch.handler.managedLiveSessions(dispatch.ctx, dispatch.scope)
 		return resolveField(dispatch, "managedlivesessions", sessions, err)
+	}
+	return response{}
+}
+
+func dispatchFieldBlock162(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["notification"] {
+		item, err := h.notification(ctx, scope, req)
+		return resolveField(dispatch, "notification", item, err)
+	}
+	if fields["subscriptionnotificationsettings"] {
+		settings, err := h.subscriptionNotificationSettings(ctx, scope)
+		return resolveField(dispatch, "subscriptionnotificationsettings", settings, err)
+	}
+	if fields["setsubscriptionnotificationsettings"] {
+		settings, err := h.setSubscriptionNotificationSettings(ctx, scope, req)
+		return resolveField(dispatch, "setsubscriptionnotificationsettings", settings, err)
+	}
+	if fields["setfollownotifications"] {
+		info, err := h.setFollowNotifications(ctx, scope, req)
+		return resolveField(dispatch, "setfollownotifications", info, err)
 	}
 	return response{}
 }

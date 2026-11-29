@@ -1,0 +1,32 @@
+{
+  "profilePreferences": {
+    "transport": "clientPrefs / setClientPref",
+    "skipBackKey": "playback.skip-back",
+    "skipForwardKey": "playback.skip-forward",
+    "smartRewindKey": "playback.smart-rewind",
+    "legacySkipKey": "playback.skip-interval",
+    "collectionOverridePrefix": "playback.skip-interval.show.",
+    "skipChoices": ["10", "15", "30", "45", "60"],
+    "mediaDefaultValue": "default",
+    "smartRewindEnabledValue": "on",
+    "smartRewindDisabledValue": "off",
+    "resumableAudioDefaults": { "skipBack": 15, "skipForward": 30 },
+    "otherDefaults": { "skipBack": 10, "skipForward": 10 }
+  },
+  "rewindCases": [
+    { "name": "clock moved backwards", "pausedMS": -1, "position": 90, "want": 90 },
+    { "name": "zero pause", "pausedMS": 0, "position": 90, "want": 90 },
+    { "name": "brief pause", "pausedMS": 1000, "position": 90, "want": 88 },
+    { "name": "brief pause near the start", "pausedMS": 1000, "position": 1, "want": 0 },
+    { "name": "just under ten seconds", "pausedMS": 9999, "position": 90, "want": 88 },
+    { "name": "ten seconds", "pausedMS": 10000, "position": 90, "want": 85 },
+    { "name": "just under five minutes", "pausedMS": 299999, "position": 90, "want": 85 },
+    { "name": "five minutes", "pausedMS": 300000, "position": 90, "want": 75 },
+    { "name": "ten minutes", "pausedMS": 600000, "position": 90, "want": 75 },
+    { "name": "just under one hour", "pausedMS": 3599999, "position": 90, "want": 75 },
+    { "name": "one hour", "pausedMS": 3600000, "position": 90, "want": 60 },
+    { "name": "more than one hour", "pausedMS": 7200000, "position": 90, "want": 60 },
+    { "name": "near the start", "pausedMS": 600000, "position": 5, "want": 0 },
+    { "name": "fractional playhead", "pausedMS": 10000, "position": 15.5, "want": 10.5 }
+  ]
+}

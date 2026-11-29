@@ -67,7 +67,7 @@ function installProductionTransport(expiresAt: string): HeldTransport[] {
           jsonResponse({ decision: "compatible", messageClass: "compat-compatible" }),
         );
       }
-      if (path === "/api/manifest") return Promise.resolve(jsonResponse(manifest));
+      if (path.split("?")[0] === "/api/manifest") return Promise.resolve(jsonResponse(manifest));
       if (path !== "/api/graphql") throw new Error(`Unexpected production request: ${path}`);
 
       const query = queryFrom(init);

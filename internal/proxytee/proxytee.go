@@ -421,6 +421,38 @@ func (s *Service) RevokeSubscription(id store.SubscriptionID) {
 	}
 }
 
+// Registered reports whether mediaID has a live in-memory stream.
+func (s *Service) Registered(mediaID store.MediaID) bool {
+	_, ok := s.lookup(mediaID)
+	return ok
+}
+
+// Retire drops the in-memory registration of an unplayed stream and removes its
+// partial copy. A stream a promotion or registration still owns is left.
+func (s *Service) Retire(mediaID store.MediaID) {
+	s.mu.Lock()
+	slot := s.slots[mediaID]
+	if slot == nil || slot.owner || slot.registering {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.slots, mediaID)
+	close(slot.changed)
+	current := slot.current
+	s.mu.Unlock()
+	if current == nil || s.checkArchiveRoot() != nil {
+		return
+	}
+	// Only the partial this slot wrote. The final archive path may belong to a
+	// catalog row (a promotion that kept an existing file), so it is never
+	// unlinked here.
+	if current.teePath != "" {
+		if rel, err := s.relativeArchivePath(current.teePath); err == nil {
+			_ = s.archiveRoot.Remove(rel)
+		}
+	}
+}
+
 // archivePathFor names a stream's archive copy: one file per Media ID directly
 // beneath the archive root, with an extension taken from a safe container name.
 func (s *Service) archivePathFor(mediaID store.MediaID, container string) string {

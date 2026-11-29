@@ -87,4 +87,4 @@ if [[ "${has_grep}" == false ]]; then
   )
 fi
 
-exec npm run e2e -- "${extra_args[@]}" --update-snapshots "$@"
+exec npm run e2e -- ${extra_args[@]+"${extra_args[@]}"} --update-snapshots "$@"

@@ -36,6 +36,8 @@ const (
 
 // Notification inbox titles, rendered per request from the notification kind.
 const (
+	NotificationSubscriptionNewTitle  Key = "notification.subscription_new.title"
+	NotificationInvalidQuietHours     Key = "notification.invalid_quiet_hours"
 	NotificationAccessRequestTitle    Key = "notification.access_request.title"
 	NotificationExtensionRequestTitle Key = "notification.extension_request.title"
 	NotificationWatchPartyInviteTitle Key = "notification.watch_party_invite.title"
@@ -62,6 +64,12 @@ const (
 // of the manifest's LocaleString (CORE-2822).
 const ManifestShelfNextUp Key = "manifest.shelf.next_up"
 const ManifestShelfContinueListening Key = "manifest.shelf.continue_listening"
+
+// Home Focus generated shelf titles (CORE-3664).
+const (
+	ManifestShelfFocusSubscriptionNew Key = "manifest.shelf.focus_subscription_new"
+	ManifestShelfFocusFavorites       Key = "manifest.shelf.focus_favorites"
+)
 
 // Station explanations (ADR-0098 area 5, CORE-2772): why an item joined a
 // generated Station, and the Station-level scarcity note.

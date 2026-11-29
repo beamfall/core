@@ -103,14 +103,9 @@ type Config struct {
 	// purges. Changing it requires a restart (v1 — no live toggle).
 	TrashEnabled bool
 
-	// PushRegistrationEnabled gates push-token registration.
-	// Default OFF: APNs/FCM dispatch needs operator-configured credentials (an
-	// Apple push key + a Firebase project) that are explicitly deferred, so the
-	// server refuses to accept device push tokens until the operator opts in.
-	// The in-app notification inbox (ADR-0039 §2.5 fallback) works fully
-	// regardless of this flag — clients poll it on foreground. Flipping this on
-	// today only enables the no-op registration seam (push.NoopRegistrar); no
-	// real network dispatch exists yet.
+	// PushRegistrationEnabled enables device push registration and dispatch
+	// through the transports configured in the server's protected secrets directory.
+	// The in-app inbox works independently of this default-off flag.
 	PushRegistrationEnabled bool
 	// PodcastAppleChart opts the server into the top-shows chart in the
 	// Trending directory (CORE-3554). Default false: no outbound chart request.
@@ -641,7 +636,7 @@ func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output
 	fs.Int64Var(&cfg.PlaybackCacheBudgetBytes, "playback-cache-budget-bytes", cfg.PlaybackCacheBudgetBytes, "disk budget for the precomputed playback rendition cache in bytes (default 20 GiB; 0 disables the cache, ADR-0057)")
 	fs.Int64Var(&cfg.HotSegmentCacheBytes, "hot-segment-cache-bytes", cfg.HotSegmentCacheBytes, "RAM budget for the hot HLS segment fan-out cache in bytes (0 keeps segments disk-served, ADR-0057)")
 	fs.BoolVar(&cfg.TrashEnabled, "trash-enabled", cfg.TrashEnabled, "server-side trash (disabling skips autonomous deletion; restart required)")
-	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens (ADR-0039; APNs/FCM dispatch deferred — inbox polling works regardless)")
+	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens and enable configured push transports (ADR-0039)")
 	fs.BoolVar(&cfg.JellyfinCompat.Enabled, "jellyfin-compat-enabled", cfg.JellyfinCompat.Enabled, "enable the local Jellyfin API compatibility route group")
 	var jellyfinCompatCIDRsFlag string
 	var jellyfinCompatTrustedProxiesFlag string

@@ -59,10 +59,13 @@ import {
   readAllPlayQueueItems,
 } from "../lib/playQueue";
 import {
+  type ContainerSkipEdge,
+  containerSkipKey,
   containerSpeedKey,
   encodeBool,
   PREF_KEYS,
   resolvePreferences,
+  resolveSkipIntervals,
   type SkipInterval,
   skipIntervalOverrideKey,
   skipIntervalOverrideValue,
@@ -105,6 +108,7 @@ import {
   chapterSleep,
   clampSpeed,
   hasChapters,
+  resolveContainerSkips,
   resolveSpeed,
   speedValue,
 } from "../player/listening";
@@ -144,7 +148,12 @@ import {
   skipJoin,
   useGaplessAudio,
 } from "../player/useGaplessAudio";
-import { useLongPauseSkip, usePlaybackSpeed, useSleepTimer } from "../player/useListening";
+import {
+  useContainerSkips,
+  useLongPauseSkip,
+  usePlaybackSpeed,
+  useSleepTimer,
+} from "../player/useListening";
 import { useMediaLoading } from "../player/useMediaLoading";
 import { useMediaSession } from "../player/useMediaSession";
 import { usePlayer } from "../player/usePlayer";
@@ -455,6 +464,7 @@ function FeaturePlayer({
   // and asks for the invite panel open.
   const [partyOpen, setPartyOpen] = useState(() => readWatchPartyIntent(location.state));
   const [clientPrefs, setClientPrefs] = useState<ClientPref[]>([]);
+  const resolvedPrefs = resolvePreferences(clientPrefs);
   // The media(id) read, by the Media it answered for: null info when it found
   // nothing or failed. Only the read for this Media counts, so a new item
   // never shows the previous item's title, artwork or credits.
@@ -661,6 +671,8 @@ function FeaturePlayer({
     activeTracks,
     effectiveStartID,
     entry.titleSelectionEpoch === undefined,
+    undefined,
+    resolvedPrefs.smartRewind,
   );
   const multipart = state.mediaID === mediaId ? state.multipart : undefined;
   const videoRef = useMemo(
@@ -815,8 +827,12 @@ function FeaturePlayer({
   // (the show, the album …), named by its title; an item with none has no row.
   const collection = credits.find((credit) => credit.archetype === "container");
   const collectionID = collection?.entityID || "";
-  const resolvedPrefs = resolvePreferences(clientPrefs, collectionID);
   const showSkipInterval = collectionID ? skipIntervalOverrideValue(clientPrefs, collectionID) : "";
+  const { skipBack, skipForward } = resolveSkipIntervals(
+    resolvedPrefs,
+    infoIsCurrent && state.info?.timeline?.resumableAudio === true,
+    showSkipInterval,
+  );
   const subtitleAppearance = useMemo(() => resolveSubtitleAppearance(clientPrefs), [clientPrefs]);
   const collectionTitle = collection
     ? collection.title || displayString(collection.kindDisplayName, displayLocale)
@@ -963,6 +979,9 @@ function FeaturePlayer({
   const [speedDraft, setSpeedDraft] = useState<number | null>(null);
   const speed = speedDraft ?? savedSpeed.speed;
   usePlaybackSpeed(multipart?.videoRef ?? videoRef, speed, listening);
+  // The container's skip-first / skip-last seconds (CORE-3670).
+  const containerSkips = resolveContainerSkips(clientPrefs, collectionID);
+  useContainerSkips(videoRef, mediaId || "", containerSkips, listening && !multipart);
   const silenceMapURL = infoIsCurrent && !multipart ? state.info?.assets?.silenceMap : undefined;
   const pauses = useLongPauseSkip(videoRef, silenceMapURL, listening && resolvedPrefs.trimSilence);
   const sleep = useSleepTimer(
@@ -1751,7 +1770,8 @@ function FeaturePlayer({
     onNextTrack: playNext,
     onPreviousTrack: playPrevious,
     songScale,
-    skipSeconds: Number(resolvedPrefs.skipInterval),
+    skipBack,
+    skipForward,
   });
 
   // A relock during playback drops restricted content from every view at once
@@ -1936,6 +1956,13 @@ function FeaturePlayer({
       storePrefs([{ key: speedKey, value: on ? speedValue(speed) : "" }]);
     },
     [storePrefs, speedKey, speed],
+  );
+  const setContainerSkip = useCallback(
+    (edge: ContainerSkipEdge, seconds: number) => {
+      const key = containerSkipKey(edge, collectionID);
+      if (key) storePrefs([{ key, value: seconds > 0 ? String(seconds) : "" }]);
+    },
+    [storePrefs, collectionID],
   );
   const setRemovePauses = useCallback(
     (on: boolean) => storePrefs([{ key: PREF_KEYS.trimSilence, value: encodeBool(on) }]),
@@ -2246,6 +2273,8 @@ function FeaturePlayer({
                           containerTitle={speedKey ? collectionTitle : ""}
                           forContainer={forContainer}
                           onForContainer={setSpeedForContainer}
+                          skips={containerSkips}
+                          onSkip={setContainerSkip}
                           removePauses={resolvedPrefs.trimSilence}
                           onRemovePauses={setRemovePauses}
                           pausesMapped={pauses.mapped}
@@ -2266,7 +2295,8 @@ function FeaturePlayer({
                 profileID={session?.profileID ?? ""}
                 metadataAttribution={media?.metadataAttribution}
                 stageRef={stageRef}
-                skipInterval={Number(resolvedPrefs.skipInterval)}
+                skipBack={skipBack}
+                skipForward={skipForward}
                 showSkipInterval={showSkipInterval}
                 showSkipIntervalLabel={showSkipIntervalLabel}
                 showSkipIntervalCollection={collectionTitle}

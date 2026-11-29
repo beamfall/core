@@ -1,4 +1,5 @@
 import { feedCatalogueStrings } from "./feeds-catalogue";
+import { feedDiscoverStrings } from "./feeds-discover";
 import { feedHealthStrings } from "./feeds-health";
 
 // CORE-2957 — following a feed, the feed home and a feed's catalogue. The
@@ -8,6 +9,7 @@ export const feedStrings = {
   en: {
     ...feedHealthStrings.en,
     ...feedCatalogueStrings.en,
+    ...feedDiscoverStrings.en,
     feedsPivot: "Following",
     feedsTrendingHeading: "Trending",
     feedsTrendingSourceIndex: "Directory index",
@@ -22,6 +24,12 @@ export const feedStrings = {
     feedsFollow: "Follow",
     feedsFollowLabel: "Follow {title}",
     feedsFollowingNow: "Following",
+    feedsPreviewShow: "Preview episodes",
+    feedsPreviewHide: "Hide episodes",
+    feedsPreviewLoading: "Loading episodes…",
+    feedsPreviewFailed: "Could not load episodes for this feed.",
+    feedsPreviewPlayFailed: "Could not play this episode.",
+    feedsPreviewPlay: "Play preview of {title}",
     feedsFollowFailed: "Could not follow this feed. Check the address and try again.",
     feedsPolicyLabel: "Downloads",
     feedsPolicyLatest: "{count, plural, one {Latest entry} other {Latest #}}",
@@ -58,6 +66,7 @@ export const feedStrings = {
   fr: {
     ...feedHealthStrings.fr,
     ...feedCatalogueStrings.fr,
+    ...feedDiscoverStrings.fr,
     feedsPivot: "Abonnements",
     feedsTrendingHeading: "Tendances",
     feedsTrendingSourceIndex: "Index du répertoire",
@@ -72,6 +81,12 @@ export const feedStrings = {
     feedsFollow: "Suivre",
     feedsFollowLabel: "Suivre {title}",
     feedsFollowingNow: "Suivi",
+    feedsPreviewShow: "Aperçu des épisodes",
+    feedsPreviewHide: "Masquer les épisodes",
+    feedsPreviewLoading: "Chargement des épisodes…",
+    feedsPreviewFailed: "Impossible de charger les épisodes de ce flux.",
+    feedsPreviewPlayFailed: "Impossible de lire cet épisode.",
+    feedsPreviewPlay: "Lire l’aperçu de {title}",
     feedsFollowFailed: "Impossible de suivre ce flux. Vérifiez l’adresse et réessayez.",
     feedsPolicyLabel: "Téléchargements",
     feedsPolicyLatest: "{count, plural, one {Dernier élément} other {# derniers}}",
@@ -108,6 +123,7 @@ export const feedStrings = {
   de: {
     ...feedHealthStrings.de,
     ...feedCatalogueStrings.de,
+    ...feedDiscoverStrings.de,
     feedsPivot: "Abonniert",
     feedsTrendingHeading: "Im Trend",
     feedsTrendingSourceIndex: "Verzeichnisindex",
@@ -123,6 +139,12 @@ export const feedStrings = {
     feedsFollow: "Abonnieren",
     feedsFollowLabel: "{title} abonnieren",
     feedsFollowingNow: "Abonniert",
+    feedsPreviewShow: "Folgen ansehen",
+    feedsPreviewHide: "Folgen ausblenden",
+    feedsPreviewLoading: "Folgen werden geladen…",
+    feedsPreviewFailed: "Die Folgen dieses Feeds konnten nicht geladen werden.",
+    feedsPreviewPlayFailed: "Diese Folge konnte nicht abgespielt werden.",
+    feedsPreviewPlay: "Vorschau von {title} abspielen",
     feedsFollowFailed:
       "Dieser Feed konnte nicht abonniert werden. Prüfe die Adresse und versuche es erneut.",
     feedsPolicyLabel: "Downloads",
@@ -160,6 +182,7 @@ export const feedStrings = {
   es: {
     ...feedHealthStrings.es,
     ...feedCatalogueStrings.es,
+    ...feedDiscoverStrings.es,
     feedsPivot: "Siguiendo",
     feedsTrendingHeading: "Tendencias",
     feedsTrendingSourceIndex: "Índice del directorio",
@@ -175,6 +198,12 @@ export const feedStrings = {
     feedsFollow: "Seguir",
     feedsFollowLabel: "Seguir {title}",
     feedsFollowingNow: "Siguiendo",
+    feedsPreviewShow: "Vista previa de episodios",
+    feedsPreviewHide: "Ocultar episodios",
+    feedsPreviewLoading: "Cargando episodios…",
+    feedsPreviewFailed: "No se pudieron cargar los episodios de este feed.",
+    feedsPreviewPlayFailed: "No se pudo reproducir este episodio.",
+    feedsPreviewPlay: "Reproducir vista previa de {title}",
     feedsFollowFailed: "No se pudo seguir este feed. Revisa la dirección e inténtalo de nuevo.",
     feedsPolicyLabel: "Descargas",
     feedsPolicyLatest: "{count, plural, one {Último elemento} other {Últimos #}}",
@@ -211,6 +240,7 @@ export const feedStrings = {
   pt: {
     ...feedHealthStrings.pt,
     ...feedCatalogueStrings.pt,
+    ...feedDiscoverStrings.pt,
     feedsPivot: "Seguindo",
     feedsTrendingHeading: "Em alta",
     feedsTrendingSourceIndex: "Índice do diretório",
@@ -226,6 +256,12 @@ export const feedStrings = {
     feedsFollow: "Seguir",
     feedsFollowLabel: "Seguir {title}",
     feedsFollowingNow: "Seguindo",
+    feedsPreviewShow: "Prévia dos episódios",
+    feedsPreviewHide: "Ocultar episódios",
+    feedsPreviewLoading: "Carregando episódios…",
+    feedsPreviewFailed: "Não foi possível carregar os episódios deste feed.",
+    feedsPreviewPlayFailed: "Não foi possível reproduzir este episódio.",
+    feedsPreviewPlay: "Reproduzir prévia de {title}",
     feedsFollowFailed: "Não foi possível seguir este feed. Confira o endereço e tente de novo.",
     feedsPolicyLabel: "Downloads",
     feedsPolicyLatest: "{count, plural, one {Item mais recente} other {# mais recentes}}",

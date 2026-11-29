@@ -112,8 +112,8 @@ func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 	si := topLevel(t, "sourceitems")
 	wantNames := []string{
 		"creditRole", "entityFilter", "entityID", "entityKind", "excludeEditionGroupOf", "fieldFilters", "filters",
-		"kind", "layoutID", "libraryID", "libraryIDs", "limit", "mode", "offset", "playedAfter", "playedBefore", "progressFilter",
-		"query", "sectionID", "seed", "sortCreditRole", "sortKey", "value",
+		"home", "homeFocus", "kind", "layoutID", "libraryID", "libraryIDs", "limit", "mode", "offset", "playedAfter",
+		"playedBefore", "progressFilter", "query", "sectionID", "seed", "sortCreditRole", "sortKey", "timeZone", "value",
 	}
 	if got := argumentNames(si.Arguments); !slices.Equal(got, wantNames) {
 		t.Fatalf("sourceItems arguments = %v, want %v", got, wantNames)
@@ -133,6 +133,7 @@ func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 		{Name: "mode", Kind: "string", Optional: true, Enum: []string{"auto", "keyword", "recommend", "semantic"}},
 		{Name: "offset", Kind: "int", Optional: true},
 		{Name: "query", Kind: "string", Optional: true},
+		{Name: "timeZone", Kind: "string", Optional: true},
 	}
 	if !reflect.DeepEqual(searchResult.Arguments, want) {
 		t.Fatalf("searchResult arguments = %#v, want %#v", searchResult.Arguments, want)
