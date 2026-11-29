@@ -2202,6 +2202,7 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		Offset:                nonNegativeIntVar(req, "offset"),
 		ProfileID:             scope.ProfileID,
 		Layout:                layout,
+		SectionAddressed:      grid != nil,
 		Query:                 queryText,
 		EntityKind:            source.EntityKind,
 		EntityID:              store.EntityID(entityID),

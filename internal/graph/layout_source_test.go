@@ -33,6 +33,7 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	byNarrator := sdk.SortKeySpec{SortKey: "person-relation", SortCreditRole: "narrator"}
 	bundle := plugin.Bundle{
 		ID: "layout-fixture", Version: "0.1.0", DisplayName: plugin.L("Entries"), MediaLabel: plugin.L("Entry"),
+		MediaFields: []plugin.FieldSpec{{Name: "selection", Type: "text", Label: plugin.L("Selection"), Filterable: true}},
 		CreditRoles: []plugin.CreditRoleSpec{{ID: "author", Label: plugin.L("Author")}, {ID: "narrator", Label: plugin.L("Narrator")}},
 		EntityKinds: []plugin.EntityKind{
 			{Name: "contributor", Archetype: "person", Relations: []plugin.RelationSpec{{
@@ -55,6 +56,10 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 			{ID: "selectable", Kind: "grid", Title: plugin.L("Selectable"), Source: plugin.SourceSpec{Kind: "all-items"},
 				ProgressFilterOptions: progressChoices, DefaultProgressFilter: "in-progress",
 				SortKeyOptions: []sdk.SortKeySpec{byAuthor, byNarrator}, DefaultSortKey: &byAuthor},
+			{ID: "filtered", Kind: "grid", Title: plugin.L("Filtered"), Source: plugin.SourceSpec{
+				Kind: "all-items", FieldFilters: map[string]any{"selection": "included"},
+				EntityFilter: &plugin.EntityFilter{Kind: "group", Name: "Selection"},
+			}, ProgressFilterOptions: progressChoices, DefaultProgressFilter: "any"},
 		}}},
 	}
 	registry, err := newTestPluginRegistry([]plugin.Bundle{bundle})
@@ -98,6 +103,7 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 		{ID: "credit-other", LibraryID: other.ID, Kind: "contributor", Title: "Abby"},
 		{ID: "order-parent", LibraryID: library.ID, Kind: "holder", Title: "Holder"},
 		{ID: "unordered-parent", LibraryID: library.ID, Kind: "group", Title: "Unordered"},
+		{ID: "selection", LibraryID: library.ID, Kind: "group", Title: "Selection"},
 	} {
 		if err := st.UpsertEntity(ctx, entity); err != nil {
 			t.Fatal(err)
@@ -117,6 +123,9 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 		{FromEntityID: "order-parent", Name: "holds", ToMediaID: mainItems["b"], SortOrder: &one},
 		{FromEntityID: "order-parent", Name: "holds", ToMediaID: mainItems["c"]},
 		{FromEntityID: "unordered-parent", Name: "holds", ToMediaID: mainItems["d"], SortOrder: &zero},
+		{FromEntityID: "selection", Name: "holds", ToMediaID: mainItems["b"]},
+		{FromEntityID: "selection", Name: "holds", ToMediaID: mainItems["c"]},
+		{FromEntityID: "selection", Name: "holds", ToMediaID: mainItems["e"]},
 	} {
 		if err := st.UpsertEntityRelation(ctx, relation); err != nil {
 			t.Fatal(err)
@@ -124,6 +133,17 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	}
 	if err := st.UpsertMediaFields(ctx, mainItems["c"], []store.MediaField{{Name: "ordinal", Type: store.EntityFieldNumber, Number: 3}}); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		if err := st.UpsertMediaFields(ctx, mainItems[name], []store.MediaField{{Name: "selection", Type: store.EntityFieldText, Text: "included"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a", "b", "c", "e"} {
+		summary := "Shared catalogue keyword"
+		if err := st.UpdateMediaMetadata(ctx, mainItems[name], store.MediaMetadata{Summary: &summary}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := st.TrashMedia(ctx, mainItems["trashed"], store.LibraryFilter{AllLibraries: true}); err != nil {
 		t.Fatal(err)
@@ -151,7 +171,7 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 			sections = layout.Sections
 		}
 	}
-	if len(sections) != 5 || sections[0].Source.CreditRole != "author" || sections[1].ProgressFilter != "in-progress" ||
+	if len(sections) != 6 || sections[0].Source.CreditRole != "author" || sections[1].ProgressFilter != "in-progress" ||
 		sections[1].SortKey != "person-relation" || sections[1].SortCreditRole != "author" || sections[2].SortKey != "ordered-container-position" ||
 		sections[3].SortKey != "" || sections[3].ProgressFilter != "" || sections[3].Source.CreditRole != "" {
 		t.Fatalf("section declarations = %+v", sections)
@@ -249,6 +269,13 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	})
 	t.Run("section search pages the selected results", func(t *testing.T) {
 		checkPages(t, gridVars("selectable", map[string]any{"query": "Gamma", "progressFilter": "any"}), gammas)
+	})
+	t.Run("section search applies declared predicates and progress before paging", func(t *testing.T) {
+		checkPages(t, gridVars("filtered", map[string]any{"query": "Gamma"}), []store.MediaID{mainItems["c"]})
+		checkPages(t, gridVars("filtered", map[string]any{"query": "keyword"}), []store.MediaID{mainItems["b"], mainItems["c"]})
+		checkPages(t, gridVars("filtered", map[string]any{"query": "keyword", "progressFilter": "in-progress"}), []store.MediaID{mainItems["c"]})
+		checkPages(t, gridVars("filtered", map[string]any{"query": "keyword", "progressFilter": "finished"}), []store.MediaID{mainItems["b"]})
+		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "query": "Gamma"}, gammas)
 	})
 	t.Run("batched grid choices stay on their field", func(t *testing.T) {
 		const query = `query($libraryID: String, $progressFilter: String) {
