@@ -13,6 +13,11 @@ The server SHALL persist a hash of the grant secret and audit issuance without l
 - **WHEN** a member issues a download grant for their pack from its enrolled device
 - **THEN** the member receives a credential scoped to that frozen Media Part and the issuing Session, Profile and Device
 
+#### Scenario: A member Library is restricted at issuance
+
+- **WHEN** any member Library is restricted in the issuance transaction
+- **THEN** the server issues the grant only under an active Reveal and binds it to that Reveal
+
 ### Requirement: Bound grant issuance
 
 The server SHALL rate-limit issuance before evaluating pack visibility and atomically limit each
@@ -41,9 +46,9 @@ off-origin. Each further request, including another Part or a range retry, SHALL
 - **WHEN** a credential is reused, expires, targets a different pack, Media or Part, or its Device or Profile is revoked
 - **THEN** the server refuses the request without sending pack bytes
 
-#### Scenario: Seal or relock before redemption
+#### Scenario: Restrict, seal, or relock before redemption
 
-- **WHEN** a member Library is sealed, the Session switches Profile, or Reveal ends for a pack that requires it
+- **WHEN** a member Library becomes restricted or sealed, the Session switches Profile, or Reveal ends for a pack that requires it
 - **THEN** the server durably invalidates the affected outstanding grants, and unsealing or revealing again cannot revive them
 
 #### Scenario: Session authorization refused
