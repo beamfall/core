@@ -1665,6 +1665,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	})
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
+	previewer := newFeedPreviewer(subscriptionPoller, proxyTee)
+	graphHandler.SetFeedPreviewer(previewer)
+	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
 	graphHandler.SetFeedErrorClassifier(ingest.ClassifyFeedError)
 	app := &App{

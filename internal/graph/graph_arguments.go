@@ -422,6 +422,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "latestN", Kind: "number", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},
 	},
+	"previewfeed": {
+		{Name: "entryID", Kind: "string", Optional: true},
+		{Name: "feedURL", Kind: "string"},
+		{Name: "libraryID", Kind: "string", Optional: true},
+	},
 	"formgroup":   {},
 	"hostmetrics": {},
 	"identifyapply": {

@@ -656,6 +656,7 @@ type Service struct {
 	decisionLookup decisionLookup
 	feedStreams    FeedStreamRegistrar
 	feedEntries    feedEntryLookup
+	feedPreviews   FeedPreviewLookup
 	partDurations  partDurationCache
 }
 

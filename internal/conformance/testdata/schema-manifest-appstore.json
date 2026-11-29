@@ -1060,6 +1060,11 @@
     "tier": "session"
   },
   {
+    "field": "previewfeed",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "previewhomeshelf",
     "effect": "read",
     "tier": "session"

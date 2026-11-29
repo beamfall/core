@@ -212,6 +212,25 @@ func (p *Poller) ProbeFeed(ctx context.Context, feedURL string) (title string, e
 	return document.Title, len(entries), catalogBytes, nil
 }
 
+// PreviewFeed fetches a public feed through the same egress-guarded engine
+// ProbeFeed uses and returns its title and up to limit enclosure-bearing
+// entries, newest feed position first. Nothing is stored (CORE-3672).
+func (p *Poller) PreviewFeed(ctx context.Context, feedURL string, limit int) (string, []scrape.FeedEntry, error) {
+	result, err := p.engine.FetchFeed(ctx, feedURL, "", "", "")
+	if err != nil {
+		return "", nil, err
+	}
+	document, err := scrape.ParseFeed(result.Data)
+	if err != nil {
+		return "", nil, &feedParseError{err: err}
+	}
+	entries := catalogueEntries(document)
+	if limit > 0 && len(entries) > limit {
+		entries = entries[:limit]
+	}
+	return document.Title, entries, nil
+}
+
 // PollSubscriptionNow starts a due Subscription poll in the background after
 // a follow or policy change. Scheduled polls share the same in-flight guard.
 func (p *Poller) PollSubscriptionNow(ctx context.Context, id store.SubscriptionID) error {

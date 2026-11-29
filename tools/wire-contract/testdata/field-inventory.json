@@ -3191,6 +3191,16 @@
       ]
     },
     {
+      "field": "previewfeed",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "entries",
+        "mediaID",
+        "title"
+      ]
+    },
+    {
       "field": "previewhomeshelf",
       "effect": "read",
       "tier": "session",

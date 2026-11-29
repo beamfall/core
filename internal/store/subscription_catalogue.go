@@ -168,6 +168,10 @@ func (s *Store) UpsertSubscriptionCatalogWithInitialDownloads(ctx context.Contex
 			slog.Warn("media outbox event append failed", "kind", MediaEventCreated, "media", mediaID, "error", eventErr)
 		}
 	}
+	// A preview play before the follow keeps its progress (CORE-3672).
+	if adoptErr := s.adoptPreviewProgressLocked(ctx, subscription, created); adoptErr != nil {
+		slog.Warn("feed preview progress not carried to the followed entries", "subscription", subscription.ID, "error", adoptErr)
+	}
 	return created, nil
 }
 
