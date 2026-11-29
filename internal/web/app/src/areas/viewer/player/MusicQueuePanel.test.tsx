@@ -1,9 +1,20 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { OFFERED_LOCALE_TAGS } from "@/l10n/locales";
-import { getIdentityEpochSignal, setExpectedIdentity, setIdentityEpochSignal } from "@/lib/api";
+import {
+  getIdentityEpochSignal,
+  setExpectedIdentity,
+  setIdentityEpochSignal,
+} from "@/lib/api";
 import { I18nProvider } from "@/lib/i18n";
 import { STRINGS } from "@/strings";
 import {
@@ -12,7 +23,10 @@ import {
   resetQueueCoordinatorForTest,
   useMusicQueue,
 } from "../lib/musicQueue";
-import { resetPlayNextForTest, setActivePlayingMediaID } from "../lib/watchQueue";
+import {
+  resetPlayNextForTest,
+  setActivePlayingMediaID,
+} from "../lib/watchQueue";
 import { MusicQueuePanel } from "./MusicQueuePanel";
 
 const viewer = vi.hoisted(() => ({
@@ -25,11 +39,14 @@ vi.mock("@/lib/session", () => ({
     session: {
       profileID: viewer.profileID,
       revealed: viewer.revealed,
-      ...(viewer.deviceRole !== undefined ? { deviceRole: viewer.deviceRole } : {}),
+      ...(viewer.deviceRole !== undefined
+        ? { deviceRole: viewer.deviceRole }
+        : {}),
     },
     revealed: viewer.revealed,
   }),
-  useViewerIdentity: () => `${viewer.profileID}:${viewer.revealed}:${viewer.deviceRole ?? ""}`,
+  useViewerIdentity: () =>
+    `${viewer.profileID}:${viewer.revealed}:${viewer.deviceRole ?? ""}`,
 }));
 
 function QueueButton({
@@ -65,7 +82,9 @@ function renderQueuePanel(onPlay = vi.fn()) {
       <QueueButton onPlay={onPlay} />
     </I18nProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+  fireEvent.click(
+    screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+  );
   return onPlay;
 }
 
@@ -73,7 +92,9 @@ function page(
   rows: object[],
   currentSession = { profileID: viewer.profileID, revealed: viewer.revealed },
 ) {
-  return new Response(JSON.stringify({ data: { currentSession, sourceItems: rows } }));
+  return new Response(
+    JSON.stringify({ data: { currentSession, sourceItems: rows } }),
+  );
 }
 
 afterEach(() => {
@@ -99,14 +120,24 @@ describe("MusicQueuePanel", () => {
       .mockImplementationOnce(async () =>
         page([
           { ...firstPage[199], locked: true },
-          { id: "track-201", title: "Private title", mediaClass: "audio", locked: true },
+          {
+            id: "track-201",
+            title: "Private title",
+            mediaClass: "audio",
+            locked: true,
+          },
           { id: "track-202", title: "Track 202", mediaClass: "audio" },
         ]),
       );
     vi.stubGlobal("fetch", requests);
     const onPlay = renderQueuePanel();
-    const panel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
-    expect(await within(panel).findByText("Track 202")).toHaveAttribute("aria-current", "true");
+    const panel = screen.getByRole("dialog", {
+      name: STRINGS.en.musicQueueTitle,
+    });
+    expect(await within(panel).findByText("Track 202")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     const displayed = within(panel).getAllByRole("listitem");
     expect(displayed).toHaveLength(202);
     expect(displayed[0]).toHaveTextContent("Film");
@@ -121,7 +152,11 @@ describe("MusicQueuePanel", () => {
       expect(body.query).toMatch(/^query MusicQueue\b/);
       expect(body.query).toContain('sourceItems(kind: "queue"');
       expect(body.query).toContain("currentSession { profileID revealed");
-      expect(body.variables).toEqual({ query: "queue", limit: 200, offset: index * 199 });
+      expect(body.variables).toEqual({
+        query: "queue",
+        limit: 200,
+        offset: index * 199,
+      });
     }
     expect(onPlay).not.toHaveBeenCalled();
   });
@@ -142,42 +177,60 @@ describe("MusicQueuePanel", () => {
     renderQueuePanel();
     expect(await screen.findByText("Track 201")).toBeInTheDocument();
     expect(screen.queryByText("Track 1")).not.toBeInTheDocument();
-    const titles = screen.getAllByRole("listitem").map((item) => item.textContent);
+    const titles = screen
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
     expect(titles).toEqual(shifted.map((row) => row.title));
     expect(
-      requests.mock.calls.map(([, request]) => JSON.parse(String(request.body)).variables.offset),
+      requests.mock.calls.map(
+        ([, request]) => JSON.parse(String(request.body)).variables.offset,
+      ),
     ).toEqual([0, 199, 0, 199]);
   });
 
   it.each([
     ["profile switch", { profileID: "profile-b", revealed: true }],
     ["relock", { profileID: "profile-a", revealed: false }],
-  ])("discards every page when a remote %s happens between pages", async (_, changedSession) => {
-    const requests = vi
-      .fn()
-      .mockImplementationOnce(async () =>
-        page(
-          Array.from({ length: 200 }, (_, i) => ({
-            id: `track-${i}`,
-            title: `First page ${i}`,
-            mediaClass: "audio",
-          })),
-        ),
-      )
-      .mockImplementationOnce(async () =>
-        page([{ id: "other", title: "Other identity track", mediaClass: "audio" }], changedSession),
+  ])(
+    "discards every page when a remote %s happens between pages",
+    async (_, changedSession) => {
+      const requests = vi
+        .fn()
+        .mockImplementationOnce(async () =>
+          page(
+            Array.from({ length: 200 }, (_, i) => ({
+              id: `track-${i}`,
+              title: `First page ${i}`,
+              mediaClass: "audio",
+            })),
+          ),
+        )
+        .mockImplementationOnce(async () =>
+          page(
+            [
+              {
+                id: "other",
+                title: "Other identity track",
+                mediaClass: "audio",
+              },
+            ],
+            changedSession,
+          ),
+        );
+      vi.stubGlobal("fetch", requests);
+      const onPlay = renderQueuePanel();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        STRINGS.en.playerTerminalUnavailable,
       );
-    vi.stubGlobal("fetch", requests);
-    const onPlay = renderQueuePanel();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      STRINGS.en.playerTerminalUnavailable,
-    );
-    expect(requests).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("First page 0")).toBeNull();
-    expect(screen.queryByText("Other identity track")).toBeNull();
-    expect(screen.queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
-    expect(onPlay).not.toHaveBeenCalled();
-  });
+      expect(requests).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("First page 0")).toBeNull();
+      expect(screen.queryByText("Other identity track")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: STRINGS.en.musicQueuePlay }),
+      ).toBeNull();
+      expect(onPlay).not.toHaveBeenCalled();
+    },
+  );
 
   it("shows the empty state and no Play action", async () => {
     vi.stubGlobal(
@@ -185,36 +238,51 @@ describe("MusicQueuePanel", () => {
       vi.fn(async () => page([])),
     );
     renderQueuePanel();
-    expect(await screen.findByText(STRINGS.en.musicQueueEmpty)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
+    expect(
+      await screen.findByText(STRINGS.en.musicQueueEmpty),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: STRINGS.en.musicQueuePlay }),
+    ).toBeNull();
   });
 
-  it.each(["relock", "profile switch"])("drops the open list immediately on %s", async (change) => {
-    const request = vi
-      .fn()
-      .mockImplementationOnce(async () =>
-        page([{ id: "private", title: "Restricted track", mediaClass: "audio" }]),
-      )
-      .mockImplementationOnce(async () => page([]));
-    vi.stubGlobal("fetch", request);
-    const onPlay = vi.fn();
-    const tree = () => (
-      <I18nProvider initialLocale="en">
-        <QueueButton onPlay={onPlay} />
-      </I18nProvider>
-    );
-    const view = render(tree());
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
-    expect(await screen.findByText("Restricted track")).toBeInTheDocument();
+  it.each(["relock", "profile switch"])(
+    "drops the open list immediately on %s",
+    async (change) => {
+      const request = vi
+        .fn()
+        .mockImplementationOnce(async () =>
+          page([
+            { id: "private", title: "Restricted track", mediaClass: "audio" },
+          ]),
+        )
+        .mockImplementationOnce(async () => page([]));
+      vi.stubGlobal("fetch", request);
+      const onPlay = vi.fn();
+      const tree = () => (
+        <I18nProvider initialLocale="en">
+          <QueueButton onPlay={onPlay} />
+        </I18nProvider>
+      );
+      const view = render(tree());
+      fireEvent.click(
+        screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+      );
+      expect(await screen.findByText("Restricted track")).toBeInTheDocument();
 
-    if (change === "relock") viewer.revealed = false;
-    else viewer.profileID = "profile-b";
-    view.rerender(tree());
-    expect(screen.queryByText("Restricted track")).toBeNull();
-    expect(screen.queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
-    expect(await screen.findByText(STRINGS.en.musicQueueEmpty)).toBeInTheDocument();
-    expect(request).toHaveBeenCalledTimes(2);
-  });
+      if (change === "relock") viewer.revealed = false;
+      else viewer.profileID = "profile-b";
+      view.rerender(tree());
+      expect(screen.queryByText("Restricted track")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: STRINGS.en.musicQueuePlay }),
+      ).toBeNull();
+      expect(
+        await screen.findByText(STRINGS.en.musicQueueEmpty),
+      ).toBeInTheDocument();
+      expect(request).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("localizes read failures and retries the read", async () => {
     const request = vi
@@ -223,10 +291,14 @@ describe("MusicQueuePanel", () => {
       .mockImplementationOnce(async () => page([]));
     vi.stubGlobal("fetch", request);
     renderQueuePanel();
-    expect(await screen.findByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueReadFailed);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueReadFailed,
+    );
     fireEvent.click(screen.getByRole("button", { name: STRINGS.en.tryAgain }));
     await waitFor(() =>
-      expect(screen.getByRole("status")).toHaveTextContent(STRINGS.en.musicQueueEmpty),
+      expect(screen.getByRole("status")).toHaveTextContent(
+        STRINGS.en.musicQueueEmpty,
+      ),
     );
   });
 
@@ -241,7 +313,8 @@ describe("MusicQueuePanel", () => {
         "musicQueueLockedItem",
       ] as const) {
         expect(strings[key], `${locale}: ${key}`).toBeTruthy();
-        if (locale !== "en") expect(strings[key], `${locale}: ${key}`).not.toBe(STRINGS.en[key]);
+        if (locale !== "en")
+          expect(strings[key], `${locale}: ${key}`).not.toBe(STRINGS.en[key]);
       }
     }
   });
@@ -264,14 +337,19 @@ describe("MusicQueuePanel", () => {
       initial[4]!,
     ];
     let serverRows = [...initial];
-    const mutations: Array<{ query: string; variables: Record<string, unknown> }> = [];
+    const mutations: Array<{
+      query: string;
+      variables: Record<string, unknown>;
+    }> = [];
     const requests = vi.fn(async (_path: string, request: RequestInit) => {
       const body = JSON.parse(String(request.body));
       if (String(body.query).includes("queueMove")) {
         mutations.push({ query: body.query, variables: body.variables });
         serverRows = [...reordered];
         return new Response(
-          JSON.stringify({ data: { queueMove: [{ id: body.variables.mediaID }] } }),
+          JSON.stringify({
+            data: { queueMove: [{ id: body.variables.mediaID }] },
+          }),
         );
       }
       return page(serverRows);
@@ -283,7 +361,9 @@ describe("MusicQueuePanel", () => {
         <QueueButton onPlay={vi.fn()} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
     expect(await screen.findByText("Beta")).toBeInTheDocument();
 
     // Dragging an upcoming track (Beta) onto played history (History, before Current) is refused.
@@ -300,7 +380,9 @@ describe("MusicQueuePanel", () => {
       position: 3,
       expectedProfileID: "profile-a",
     });
-    const keyboardOrder = screen.getAllByRole("listitem").map((li) => li.textContent);
+    const keyboardOrder = screen
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
 
     // Reset and perform the same reorder via drag and drop onto Alpha (visible index 3).
     serverRows = [...initial];
@@ -314,7 +396,9 @@ describe("MusicQueuePanel", () => {
     fireEvent.drop(alpha);
     await waitFor(() => expect(mutations).toHaveLength(2));
     expect(mutations[1]?.variables).toEqual(mutations[0]?.variables);
-    const dragOrder = screen.getAllByRole("listitem").map((li) => li.textContent);
+    const dragOrder = screen
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
     expect(dragOrder).toEqual(keyboardOrder);
   });
 
@@ -360,7 +444,10 @@ describe("MusicQueuePanel", () => {
           // Duplicate Beta entries are both removed; on the second Beta removal another device adds Delta.
           removeFirstEntry(id);
           if (removeCount === 3) {
-            serverRows = [...serverRows, { id: "track-d", title: "Delta", mediaClass: "audio" }];
+            serverRows = [
+              ...serverRows,
+              { id: "track-d", title: "Delta", mediaClass: "audio" },
+            ];
             serverEntries = [...serverEntries, "track-d"];
           }
           return new Response(JSON.stringify({ data: { queueRemove: [] } }));
@@ -371,7 +458,10 @@ describe("MusicQueuePanel", () => {
       return new Response(
         JSON.stringify({
           data: {
-            currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+            currentSession: {
+              profileID: viewer.profileID,
+              revealed: viewer.revealed,
+            },
             sourceItems: serverRows,
             playQueue: {
               currentEntryID: "e-track-202",
@@ -392,13 +482,19 @@ describe("MusicQueuePanel", () => {
     // 1. Committed remove of Alpha whose response is lost -> rereads server state without Alpha.
     fireEvent.click(screen.getByRole("button", { name: "Remove Alpha" }));
     await waitFor(() => expect(screen.queryByText("Alpha")).toBeNull());
-    expect(screen.getByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueWriteFailed);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueWriteFailed,
+    );
 
     // 2. Clear upcoming captures [Beta, Beta, Gamma] from playQueue.entries; both Beta entries are removed, Gamma fails, concurrent Delta survives.
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueClearUpcoming }));
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueClearUpcoming }),
+    );
     await waitFor(() => expect(screen.queryByText("Beta")).toBeNull());
     expect(removedIDs).toEqual(["track-a", "track-b", "track-b", "track-c"]);
-    const remaining = screen.getAllByRole("listitem").map((li) => li.textContent);
+    const remaining = screen
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
     expect(remaining).toEqual([
       "Film",
       "Current",
@@ -417,7 +513,12 @@ describe("MusicQueuePanel", () => {
     }));
     const secondPage = [
       firstPage[199]!,
-      { id: "track-201", title: "Track 201", mediaClass: "audio", libraryID: "lib-music" },
+      {
+        id: "track-201",
+        title: "Track 201",
+        mediaClass: "audio",
+        libraryID: "lib-music",
+      },
     ];
     let createCalls = 0;
     let addCalls = 0;
@@ -470,22 +571,35 @@ describe("MusicQueuePanel", () => {
     renderQueuePanel();
     expect(await screen.findByText("Track 201")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("textbox", { name: STRINGS.en.musicQueuePlaylistName }), {
-      target: { value: "Evening Mix" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: STRINGS.en.musicQueuePlaylistName }),
+      {
+        target: { value: "Evening Mix" },
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
+    );
 
     // First attempt: playlist created, member add failed.
-    expect(await screen.findByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueSaveFailed);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueSaveFailed,
+    );
     expect(createCalls).toBe(1);
     expect(addCalls).toBe(1);
 
     // Retry: reuses pl-201 without creating a second playlist.
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved playlist Evening Mix.");
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Saved playlist Evening Mix.",
+    );
     expect(createCalls).toBe(1);
     expect(addCalls).toBe(2);
-    expect(addedMediaIDs).toEqual(Array.from({ length: 201 }, (_, i) => `track-${i + 1}`));
+    expect(addedMediaIDs).toEqual(
+      Array.from({ length: 201 }, (_, i) => `track-${i + 1}`),
+    );
   });
 
   it("refuses saving on pending or failed queue read, mixed libraries, or repeated tracks [A,B,A] without creating a playlist (CORE-2847)", async () => {
@@ -505,9 +619,15 @@ describe("MusicQueuePanel", () => {
         <QueueButton onPlay={vi.fn()} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
-    expect(screen.getByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueSaveReadPending);
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueSaveReadPending,
+    );
     pendingView.unmount();
 
     // 2. Mixed libraries
@@ -527,10 +647,16 @@ describe("MusicQueuePanel", () => {
         <QueueButton onPlay={vi.fn()} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
     expect(await screen.findByText("B")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
-    expect(screen.getByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueSaveMixedLibraries);
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueSaveMixedLibraries,
+    );
     expect(createCalls).toBe(0);
     mixedView.unmount();
 
@@ -543,10 +669,23 @@ describe("MusicQueuePanel", () => {
         return new Response(
           JSON.stringify({
             data: {
-              currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+              currentSession: {
+                profileID: viewer.profileID,
+                revealed: viewer.revealed,
+              },
               sourceItems: [
-                { id: "a", title: "A", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "b", title: "B", mediaClass: "audio", libraryID: "lib-1" },
+                {
+                  id: "a",
+                  title: "A",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "b",
+                  title: "B",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
               ],
               playQueue: {
                 currentEntryID: "entry-1",
@@ -563,8 +702,12 @@ describe("MusicQueuePanel", () => {
     );
     renderQueuePanel();
     expect(await screen.findByText("B")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }));
-    expect(screen.getByRole("alert")).toHaveTextContent(STRINGS.en.musicQueueSaveDuplicateTrack);
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      STRINGS.en.musicQueueSaveDuplicateTrack,
+    );
     expect(createCalls).toBe(0);
   });
 
@@ -575,20 +718,39 @@ describe("MusicQueuePanel", () => {
       "fetch",
       vi.fn(async () =>
         page([
-          { id: "track-202", title: "Current Track", mediaClass: "audio", libraryID: "lib-1" },
-          { id: "b", title: longTitle, mediaClass: "audio", libraryID: "lib-1" },
-          { id: "c", title: "Third Track", mediaClass: "audio", libraryID: "lib-1" },
+          {
+            id: "track-202",
+            title: "Current Track",
+            mediaClass: "audio",
+            libraryID: "lib-1",
+          },
+          {
+            id: "b",
+            title: longTitle,
+            mediaClass: "audio",
+            libraryID: "lib-1",
+          },
+          {
+            id: "c",
+            title: "Third Track",
+            mediaClass: "audio",
+            libraryID: "lib-1",
+          },
         ]),
       ),
     );
     renderQueuePanel();
-    const panel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    const panel = screen.getByRole("dialog", {
+      name: STRINGS.en.musicQueueTitle,
+    });
     const titleEl = await within(panel).findByText(longTitle);
     expect(titleEl).toHaveClass("bf-music-queue-row-title");
     const rowEl = titleEl.closest("li");
     expect(rowEl).toHaveClass("bf-music-queue-row");
     expect(
-      rowEl?.querySelector(".bf-music-queue-actions")?.querySelectorAll("button"),
+      rowEl
+        ?.querySelector(".bf-music-queue-actions")
+        ?.querySelectorAll("button"),
     ).toHaveLength(3);
     const currentEl = within(panel).getByText("Current Track");
     expect(currentEl).toHaveAttribute("aria-current", "true");
@@ -596,8 +758,14 @@ describe("MusicQueuePanel", () => {
     const playlistInput = within(panel).getByRole("textbox", {
       name: STRINGS.en.musicQueuePlaylistName,
     });
-    expect(playlistInput).toHaveAttribute("placeholder", STRINGS.en.musicQueuePlaylistName);
-    expect(playlistInput).not.toHaveAttribute("placeholder", STRINGS.en.musicQueueTitle);
+    expect(playlistInput).toHaveAttribute(
+      "placeholder",
+      STRINGS.en.musicQueuePlaylistName,
+    );
+    expect(playlistInput).not.toHaveAttribute(
+      "placeholder",
+      STRINGS.en.musicQueueTitle,
+    );
   });
 
   it("refuses Remove and excludes newly current track from Clear upcoming when queued behind an advance (CORE-2845)", async () => {
@@ -609,16 +777,36 @@ describe("MusicQueuePanel", () => {
         const q = String(body.query ?? "");
         if (q.includes("queueRemove")) {
           removedIDs.push(String(body.variables?.mediaID ?? ""));
-          return new Response(JSON.stringify({ data: { queueRemove: { id: "ok" } } }));
+          return new Response(
+            JSON.stringify({ data: { queueRemove: { id: "ok" } } }),
+          );
         }
         return new Response(
           JSON.stringify({
             data: {
-              currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+              currentSession: {
+                profileID: viewer.profileID,
+                revealed: viewer.revealed,
+              },
               sourceItems: [
-                { id: "track-202", title: "Track A", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "b", title: "Track B", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "c", title: "Track C", mediaClass: "audio", libraryID: "lib-1" },
+                {
+                  id: "track-202",
+                  title: "Track A",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "b",
+                  title: "Track B",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "c",
+                  title: "Track C",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
               ],
             },
           }),
@@ -642,7 +830,9 @@ describe("MusicQueuePanel", () => {
       endAdvance();
 
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Clear upcoming" })).toBeEnabled(),
+        expect(
+          screen.getByRole("button", { name: "Clear upcoming" }),
+        ).toBeEnabled(),
       );
       expect(removedIDs).toEqual([]);
 
@@ -678,12 +868,35 @@ describe("MusicQueuePanel", () => {
         return new Response(
           JSON.stringify({
             data: {
-              currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+              currentSession: {
+                profileID: viewer.profileID,
+                revealed: viewer.revealed,
+              },
               sourceItems: [
-                { id: "track-202", title: "Track A", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "b", title: "Track B", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "c", title: "Track C", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "d", title: "Track D", mediaClass: "audio", libraryID: "lib-1" },
+                {
+                  id: "track-202",
+                  title: "Track A",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "b",
+                  title: "Track B",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "c",
+                  title: "Track C",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "d",
+                  title: "Track D",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
               ],
             },
           }),
@@ -708,7 +921,9 @@ describe("MusicQueuePanel", () => {
       endAdvance();
 
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Clear upcoming" })).toBeEnabled(),
+        expect(
+          screen.getByRole("button", { name: "Clear upcoming" }),
+        ).toBeEnabled(),
       );
       expect(mutations).toEqual([]);
     } finally {
@@ -731,17 +946,39 @@ describe("MusicQueuePanel", () => {
         const hasSignal = request.signal instanceof AbortSignal;
         if (q.includes("queueMove") || q.includes("queueRemove")) {
           const mediaID = String(body.variables?.mediaID);
-          mutations.push({ op: q.includes("queueMove") ? "move" : "remove", mediaID, hasSignal });
+          mutations.push({
+            op: q.includes("queueMove") ? "move" : "remove",
+            mediaID,
+            hasSignal,
+          });
           return new Response(JSON.stringify({ data: {} }));
         }
         return new Response(
           JSON.stringify({
             data: {
-              currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+              currentSession: {
+                profileID: viewer.profileID,
+                revealed: viewer.revealed,
+              },
               sourceItems: [
-                { id: "track-202", title: "Track A", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "b", title: "Track B", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "c", title: "Track C", mediaClass: "audio", libraryID: "lib-1" },
+                {
+                  id: "track-202",
+                  title: "Track A",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "b",
+                  title: "Track B",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "c",
+                  title: "Track C",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
               ],
             },
           }),
@@ -755,7 +992,9 @@ describe("MusicQueuePanel", () => {
         <QueueButton onPlay={vi.fn()} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
     await screen.findByText("Track B");
 
     const endAdvance1 = beginQueueAdvance();
@@ -789,7 +1028,9 @@ describe("MusicQueuePanel", () => {
         <QueueButton onPlay={vi.fn()} />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
     const rowB = (await screen.findByText("Track B")).closest("li")!;
     const rowC = screen.getByText("Track C").closest("li")!;
     const endAdvance2 = beginQueueAdvance();
@@ -837,11 +1078,29 @@ describe("MusicQueuePanel", () => {
         return new Response(
           JSON.stringify({
             data: {
-              currentSession: { profileID: viewer.profileID, revealed: viewer.revealed },
+              currentSession: {
+                profileID: viewer.profileID,
+                revealed: viewer.revealed,
+              },
               sourceItems: [
-                { id: "track-202", title: "Track A", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "b", title: "Track B", mediaClass: "audio", libraryID: "lib-1" },
-                { id: "c", title: "Track C", mediaClass: "audio", libraryID: "lib-1" },
+                {
+                  id: "track-202",
+                  title: "Track A",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "b",
+                  title: "Track B",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
+                {
+                  id: "c",
+                  title: "Track C",
+                  mediaClass: "audio",
+                  libraryID: "lib-1",
+                },
               ],
             },
           }),
@@ -856,11 +1115,15 @@ describe("MusicQueuePanel", () => {
     );
     try {
       setActivePlayingMediaID("track-202");
-      fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
+      fireEvent.click(
+        screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+      );
       await screen.findByText("Track B");
       fireEvent.click(screen.getByRole("button", { name: "Clear upcoming" }));
       await waitFor(() => expect(hasPendingQueueEdits()).toBe(false));
-      expect(mutations).toEqual([{ op: "remove", mediaID: "b", hasSignal: true }]);
+      expect(mutations).toEqual([
+        { op: "remove", mediaID: "b", hasSignal: true },
+      ]);
     } finally {
       view3.unmount();
       resetPlayNextForTest();
@@ -868,10 +1131,15 @@ describe("MusicQueuePanel", () => {
     }
   });
 
-  it("shows read-only fallbackRows when the server queue has no playable audio and prefers server rows when present (CORE-3601)", async () => {
+  it("shows read-only fallbackRows when the server queue is empty and prefers server rows when present (CORE-3601)", async () => {
     const fallbackRows = [
       { id: "alb-1", title: "Album One", mediaClass: "audio" },
-      { id: "alb-2", title: "Album Two", mediaClass: "audio", libraryID: "lib-music" },
+      {
+        id: "alb-2",
+        title: "Album Two",
+        mediaClass: "audio",
+        libraryID: "lib-music",
+      },
       { id: "alb-3", title: "Album Three", mediaClass: "audio" },
     ];
     let savedMediaIDs: string[] = [];
@@ -919,12 +1187,23 @@ describe("MusicQueuePanel", () => {
 
     const view1 = render(
       <I18nProvider initialLocale="en">
-        <QueueButton onPlay={vi.fn()} currentID="alb-2" fallbackRows={fallbackRows} />
+        <QueueButton
+          onPlay={vi.fn()}
+          currentID="alb-2"
+          fallbackRows={fallbackRows}
+        />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
-    const panel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
-    expect(await within(panel).findByText("Album Two")).toHaveAttribute("aria-current", "true");
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
+    const panel = screen.getByRole("dialog", {
+      name: STRINGS.en.musicQueueTitle,
+    });
+    expect(await within(panel).findByText("Album Two")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     expect(within(panel).getByText("Album Two").closest("li")).toHaveAttribute(
       "data-current",
       "true",
@@ -935,25 +1214,24 @@ describe("MusicQueuePanel", () => {
         .map((li) => li.textContent),
     ).toEqual(["Album One", "Album Two", "Album Three"]);
     expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
-    expect(within(panel).queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
     expect(
-      within(panel).queryByRole("button", { name: STRINGS.en.musicQueueClearUpcoming }),
+      within(panel).queryByRole("button", { name: STRINGS.en.musicQueuePlay }),
     ).toBeNull();
-    expect(within(panel).queryByRole("button", { name: "Remove Album Three" })).toBeNull();
+    expect(
+      within(panel).queryByRole("button", {
+        name: STRINGS.en.musicQueueClearUpcoming,
+      }),
+    ).toBeNull();
+    expect(
+      within(panel).queryByRole("button", { name: "Remove Album Three" }),
+    ).toBeNull();
 
-    // Saving as playlist saves the current + upcoming fallback tracks using the known library ID.
-    fireEvent.change(
-      within(panel).getByRole("textbox", { name: STRINGS.en.musicQueuePlaylistName }),
-      { target: { value: "Test Album Mix" } },
-    );
-    fireEvent.click(
-      within(panel).getByRole("button", { name: STRINGS.en.musicQueueSaveAsPlaylist }),
-    );
-    expect(await within(panel).findByRole("status")).toHaveTextContent(
-      "Saved playlist Test Album Mix.",
-    );
-    expect(savedLibraryID).toBe("lib-music");
-    expect(savedMediaIDs).toEqual(["alb-2", "alb-3"]);
+    // The fallback is display-only: no playlist save from a client-side list.
+    expect(
+      within(panel).queryByRole("button", {
+        name: STRINGS.en.musicQueueSaveAsPlaylist,
+      }),
+    ).toBeNull();
     view1.unmount();
 
     // When the server queue has playable audio, server rows and controls take precedence.
@@ -968,15 +1246,27 @@ describe("MusicQueuePanel", () => {
     );
     render(
       <I18nProvider initialLocale="en">
-        <QueueButton onPlay={vi.fn()} currentID="alb-2" fallbackRows={fallbackRows} />
+        <QueueButton
+          onPlay={vi.fn()}
+          currentID="alb-2"
+          fallbackRows={fallbackRows}
+        />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }));
-    const serverPanel = screen.getByRole("dialog", { name: STRINGS.en.musicQueueTitle });
-    expect(await within(serverPanel).findByText("Server One")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: STRINGS.en.musicQueueTitle }),
+    );
+    const serverPanel = screen.getByRole("dialog", {
+      name: STRINGS.en.musicQueueTitle,
+    });
+    expect(
+      await within(serverPanel).findByText("Server One"),
+    ).toBeInTheDocument();
     expect(within(serverPanel).queryByText("Album One")).toBeNull();
     expect(
-      within(serverPanel).getByRole("button", { name: STRINGS.en.musicQueuePlay }),
+      within(serverPanel).getByRole("button", {
+        name: STRINGS.en.musicQueuePlay,
+      }),
     ).toBeInTheDocument();
     expect(
       within(serverPanel).getByRole("button", { name: "Remove Server Two" }),

@@ -1,5 +1,12 @@
 import { AlertCircle, LoaderCircle, Mic } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLocation, useNavigate, useNavigationType } from "react-router";
 import { MAIN_CONTENT_ID, SkipLink } from "@/components/chrome/SkipLink";
 import { Button } from "@/components/ui/button";
@@ -77,7 +84,10 @@ import {
   type SubtitleAppearanceField,
 } from "../lib/subtitleAppearance";
 import { playbackDurationSeconds } from "../lib/transport";
-import { useCanonicalMediaAddress, useMediaAddress } from "../lib/useCanonicalMediaAddress";
+import {
+  useCanonicalMediaAddress,
+  useMediaAddress,
+} from "../lib/useCanonicalMediaAddress";
 import { readVersionChoice, writeVersionChoice } from "../lib/versionChoice";
 import {
   consumeStagedPlayNext,
@@ -99,7 +109,10 @@ import {
 import { readWatchPartyIntent } from "../lib/watchTogether";
 import { AudioStage } from "../player/AudioStage";
 import { KaraokeControls } from "../player/KaraokeControls";
-import { ListeningControls, type SleepChoice } from "../player/ListeningControls";
+import {
+  ListeningControls,
+  type SleepChoice,
+} from "../player/ListeningControls";
 import { LyricsPanel } from "../player/LyricsPanel";
 import {
   chapterSleep,
@@ -110,7 +123,10 @@ import {
 } from "../player/listening";
 import { MiniPlayer } from "../player/MiniPlayer";
 import { NextInSequenceCard } from "../player/NextInSequenceCard";
-import { NowPlayingDetails, type UpNextItem } from "../player/NowPlayingDetails";
+import {
+  NowPlayingDetails,
+  type UpNextItem,
+} from "../player/NowPlayingDetails";
 import {
   DEFAULT_PLAY_MODES,
   modeNeighbours,
@@ -122,20 +138,31 @@ import {
   upcomingItems,
   writePlayModes,
 } from "../player/nowPlaying";
-import { type HostedPlayerProps, usePlayerHost, type WatchEntry } from "../player/PlayerHost";
+import {
+  type HostedPlayerProps,
+  usePlayerHost,
+  type WatchEntry,
+} from "../player/PlayerHost";
 import { PlayerTransport } from "../player/PlayerTransport";
 import { PlayingNextCard } from "../player/PlayingNextCard";
 import { PrePlayStage } from "../player/PrePlayStage";
 import { applyPlayerVolume } from "../player/playerVolume";
 import { SkippedOverlay } from "../player/SkippedOverlay";
 import { StillWatchingPrompt } from "../player/StillWatchingPrompt";
-import { cancelFadeAdvance, fadeAdvance, finishFadeAdvance } from "../player/trackFade";
+import {
+  cancelFadeAdvance,
+  fadeAdvance,
+  finishFadeAdvance,
+} from "../player/trackFade";
 import { UpNextCard } from "../player/UpNextCard";
 import { UpNextDrawer } from "../player/UpNextDrawer";
 import { useAmbientChoice, useAmbientIdle } from "../player/useAmbient";
 import { type PartySeekAutoSkip, useAutoSkip } from "../player/useAutoSkip";
 import { useCaptionLoad } from "../player/useCaptionLoad";
-import { idleChromeClass, useChromeAutoHide } from "../player/useChromeAutoHide";
+import {
+  idleChromeClass,
+  useChromeAutoHide,
+} from "../player/useChromeAutoHide";
 import { useChromeReserve } from "../player/useChromeReserve";
 import {
   decodableStream,
@@ -144,7 +171,11 @@ import {
   skipJoin,
   useGaplessAudio,
 } from "../player/useGaplessAudio";
-import { useLongPauseSkip, usePlaybackSpeed, useSleepTimer } from "../player/useListening";
+import {
+  useLongPauseSkip,
+  usePlaybackSpeed,
+  useSleepTimer,
+} from "../player/useListening";
 import { useMediaLoading } from "../player/useMediaLoading";
 import { useMediaSession } from "../player/useMediaSession";
 import { usePlayer } from "../player/usePlayer";
@@ -154,7 +185,10 @@ import { useShareLink } from "../player/useShareLink";
 import { useStillWatching } from "../player/useStillWatching";
 import { useUpNext } from "../player/useUpNext";
 import { useWatchParty } from "../player/useWatchParty";
-import { WatchPartyPanel, WatchPartySyncIndicator } from "../player/WatchPartyPanel";
+import {
+  WatchPartyPanel,
+  WatchPartySyncIndicator,
+} from "../player/WatchPartyPanel";
 import {
   getPartyTransportEpoch,
   getWatchParty,
@@ -199,17 +233,23 @@ export function PlayerPage() {
     // the selection explicitly. Back, Forward and reload restore playback.
     const state = location.state as { selectPartyTitle?: boolean } | null;
     const selectsTitle =
-      navigationType !== "POP" && (state?.selectPartyTitle ?? navigationType === "PUSH");
-    const titleSelectionEpoch = selectsTitle ? hostTitleSelectionEpoch() : undefined;
+      navigationType !== "POP" &&
+      (state?.selectPartyTitle ?? navigationType === "PUSH");
+    const titleSelectionEpoch = selectsTitle
+      ? hostTitleSelectionEpoch()
+      : undefined;
     return {
       titleSelectionEpoch,
-      rejoiningPlayback: titleSelectionEpoch === undefined && getWatchParty().status === "active",
+      rejoiningPlayback:
+        titleSelectionEpoch === undefined &&
+        getWatchParty().status === "active",
     };
   }, [location, navigationType]);
   const params = new URLSearchParams(location.search);
   const skip = params.has("t") || params.has(MUSIC_QUEUE_PARAM);
   const carried =
-    !!location.state && (location.state as { skipPrePlay?: unknown }).skipPrePlay === true;
+    !!location.state &&
+    (location.state as { skipPrePlay?: unknown }).skipPrePlay === true;
   const bypass = skip || carried || !mediaId || rejoiningPlayback;
   const [decided, setDecided] = useState<{
     mediaId: string;
@@ -223,7 +263,8 @@ export function PlayerPage() {
       .then(() => fetchPrePlayQueue(mediaId, controller.signal))
       .catch((): PrePlayItem[] => [])
       .then((items) => {
-        if (!controller.signal.aborted) setDecided({ mediaId, items: items ?? [] });
+        if (!controller.signal.aborted)
+          setDecided({ mediaId, items: items ?? [] });
       });
     return () => controller.abort();
   }, [bypass, mediaId]);
@@ -233,7 +274,8 @@ export function PlayerPage() {
   }, [mediaId]);
 
   const current = decided && decided.mediaId === mediaId ? decided : null;
-  const feature = !!mediaId && (bypass || (current && current.items.length === 0));
+  const feature =
+    !!mediaId && (bypass || (current && current.items.length === 0));
   // Once the address resolves, a pre-play queue (or the wait for one) ends
   // whatever the host plays. The address may resolve to the docked player.
   useLayoutEffect(() => {
@@ -245,26 +287,44 @@ export function PlayerPage() {
         <p className="text-on-scrim/75" role="alert">
           {t("playbackMediaNotAvailable")}
         </p>
-        <Button onClick={() => navigate("/", { replace: true })}>{t("backToBrowse")}</Button>
+        <Button onClick={() => navigate("/", { replace: true })}>
+          {t("backToBrowse")}
+        </Button>
       </main>
     );
   }
   if (mediaId && feature) {
-    const entry = { mediaId, state: location.state, search: location.search, titleSelectionEpoch };
-    return host ? <AttachToHost host={host} entry={entry} /> : <FeaturePlayer entry={entry} />;
+    const entry = {
+      mediaId,
+      state: location.state,
+      search: location.search,
+      titleSelectionEpoch,
+    };
+    return host ? (
+      <AttachToHost host={host} entry={entry} />
+    ) : (
+      <FeaturePlayer entry={entry} />
+    );
   }
   if (current) {
     return (
       <main className="flex min-h-screen flex-col bf-media bg-scrim">
         <h1 className="sr-only">{t("prePlayRegion")}</h1>
-        <PrePlayStage key={current.mediaId} items={current.items} onDone={finish} />
+        <PrePlayStage
+          key={current.mediaId}
+          items={current.items}
+          onDone={finish}
+        />
       </main>
     );
   }
   return (
     <main className="flex min-h-screen items-center justify-center bf-media bg-scrim">
       <div role="status">
-        <LoaderCircle aria-hidden className="size-10 animate-spin text-on-scrim/80" />
+        <LoaderCircle
+          aria-hidden
+          className="size-10 animate-spin text-on-scrim/80"
+        />
         <span className="sr-only">{t("playerLoading")}</span>
       </div>
     </main>
@@ -313,7 +373,10 @@ function FeaturePlayer({
   const queueProfile = params.get(MUSIC_QUEUE_PARAM);
   const serverQueueRun = queueProfile !== null;
   const queueMatchesProfile = !!profileID && queueProfile === profileID;
-  const convertedProfileRef = useRef<{ identity: string | null; profileID: string } | null>(null);
+  const convertedProfileRef = useRef<{
+    identity: string | null;
+    profileID: string;
+  } | null>(null);
   const convertedDuringPlayRef = useRef<{
     mediaID: string;
     startID: string | undefined;
@@ -337,11 +400,21 @@ function FeaturePlayer({
         ? {
             profileID,
             revealed: session?.revealed ?? revealed,
-            ...(session?.deviceRole !== undefined ? { deviceRole: session.deviceRole } : {}),
-            ...(session?.profile !== undefined ? { profile: session.profile } : {}),
+            ...(session?.deviceRole !== undefined
+              ? { deviceRole: session.deviceRole }
+              : {}),
+            ...(session?.profile !== undefined
+              ? { profile: session.profile }
+              : {}),
           }
         : undefined,
-    [profileID, session?.revealed, session?.deviceRole, session?.profile, revealed],
+    [
+      profileID,
+      session?.revealed,
+      session?.deviceRole,
+      session?.profile,
+      revealed,
+    ],
   );
   const queueEditPending = useHasPendingQueueEdits();
   useLayoutEffect(() => {
@@ -363,23 +436,31 @@ function FeaturePlayer({
     latestRows: latestQueueRows,
     invalidate: invalidateMusicQueue,
   } = useMusicQueue();
-  const queueAllowed = !serverQueueRun || (queueMatchesProfile && !musicQueue?.invalid);
-  const queueReady = queueAllowed && (!serverQueueRun || musicQueue?.rows !== undefined);
+  const queueAllowed =
+    !serverQueueRun || (queueMatchesProfile && !musicQueue?.invalid);
+  const queueReady =
+    queueAllowed && (!serverQueueRun || musicQueue?.rows !== undefined);
   const queueReadFailed = serverQueueRun && queueAllowed && musicQueue?.failed;
-  const serverItems = useMemo(() => musicQueue?.rows?.filter(playableMusic), [musicQueue?.rows]);
+  const serverItems = useMemo(
+    () => musicQueue?.rows?.filter(playableMusic),
+    [musicQueue?.rows],
+  );
   const serverNeighbours = useMemo(
     () => musicQueueNeighbours(musicQueue?.rows, mediaId),
     [musicQueue?.rows, mediaId],
   );
   // Shuffle and repeat (CORE-1637): a view over the queue below, kept in this browser.
   const [playModes, setPlayModes] = useState<PlayModes>(readPlayModes);
-  const updatePlayModes = useCallback((change: (modes: PlayModes) => PlayModes) => {
-    setPlayModes((modes) => {
-      const next = change(modes);
-      writePlayModes(next);
-      return next;
-    });
-  }, []);
+  const updatePlayModes = useCallback(
+    (change: (modes: PlayModes) => PlayModes) => {
+      setPlayModes((modes) => {
+        const next = change(modes);
+        writePlayModes(next);
+        return next;
+      });
+    },
+    [],
+  );
   const modesReorderQueue = modesReorder(playModes);
   const queueRoute = useMemo(
     () => ({ mediaId, queueProfile, identity, epoch, revealed, profileID }),
@@ -405,7 +486,11 @@ function FeaturePlayer({
   const radioAnchor = playModes.anchor;
   useEffect(() => {
     if (!station || !queueRows || toppingUp.current) return;
-    const order = { shuffle: radioShuffle, seed: radioSeed, anchor: radioAnchor };
+    const order = {
+      shuffle: radioShuffle,
+      seed: radioSeed,
+      anchor: radioAnchor,
+    };
     if (!radioNeedsTopUp(queueRows, mediaId, order, playableMusic)) return;
     toppingUp.current = true;
     topUpRadio(station, new Set(queueRows.map((row) => row.id)))
@@ -428,9 +513,18 @@ function FeaturePlayer({
       .finally(() => {
         toppingUp.current = false;
       });
-  }, [station, queueRows, mediaId, refreshMusicQueue, radioShuffle, radioSeed, radioAnchor]);
+  }, [
+    station,
+    queueRows,
+    mediaId,
+    refreshMusicQueue,
+    radioShuffle,
+    radioSeed,
+    radioAnchor,
+  ]);
 
-  const needsInitialQueueRead = serverQueueRun && queueMatchesProfile && !musicQueue;
+  const needsInitialQueueRead =
+    serverQueueRun && queueMatchesProfile && !musicQueue;
   useEffect(() => {
     if (needsInitialQueueRead) void refreshMusicQueue();
   }, [needsInitialQueueRead, refreshMusicQueue]);
@@ -441,7 +535,9 @@ function FeaturePlayer({
   const [menuOpen, setMenuOpen] = useState(false);
   // Watch together on the detail page (CORE-1764) arrives with the party started
   // and asks for the invite panel open.
-  const [partyOpen, setPartyOpen] = useState(() => readWatchPartyIntent(location.state));
+  const [partyOpen, setPartyOpen] = useState(() =>
+    readWatchPartyIntent(location.state),
+  );
   const [clientPrefs, setClientPrefs] = useState<ClientPref[]>([]);
   // The media(id) read, by the Media it answered for: null info when it found
   // nothing or failed. Only the read for this Media counts, so a new item
@@ -452,12 +548,15 @@ function FeaturePlayer({
   } | null>(null);
   const mediaReadIsCurrent = mediaRead?.route === queueRoute && !epoch?.aborted;
   const queueTitlesAllowed = !serverQueueRun || queueReady;
-  const media = queueTitlesAllowed && mediaReadIsCurrent ? mediaRead.info : null;
+  const media =
+    queueTitlesAllowed && mediaReadIsCurrent ? mediaRead.info : null;
 
   // The catalog card / hero (and Up Next) carry the Media title forward in nav
   // state, with the siblings it was shown with as the play queue. The media(id)
   // read below fills in the title for a deep link, plus artwork and credits.
-  const navState = serverQueueRun ? {} : readPlayerNavState(entry.state, identity);
+  const navState = serverQueueRun
+    ? {}
+    : readPlayerNavState(entry.state, identity);
   const [localQueueOverride, setLocalQueueOverride] = useState<{
     identity: string | null;
     queue: PlayQueueItem[];
@@ -466,16 +565,24 @@ function FeaturePlayer({
     setLocalQueueOverride(null);
   }, [entry.state, identity]);
   const activeRawQueue =
-    !serverQueueRun && localQueueOverride && localQueueOverride.identity === identity
+    !serverQueueRun &&
+    localQueueOverride &&
+    localQueueOverride.identity === identity
       ? localQueueOverride.queue
       : navState.queue;
   useEffect(() => {
-    if (!serverQueueRun && identity && activeRawQueue?.length && navState.catalogKey) {
+    if (
+      !serverQueueRun &&
+      identity &&
+      activeRawQueue?.length &&
+      navState.catalogKey
+    ) {
       pinActiveCatalogQueue(identity, activeRawQueue, navState.catalogKey);
     }
   }, [serverQueueRun, identity, activeRawQueue, navState.catalogKey]);
   const queueIdentity =
-    navState.queueIdentity ?? (activeRawQueue && identity ? identity : undefined);
+    navState.queueIdentity ??
+    (activeRawQueue && identity ? identity : undefined);
   // Undocked, a title an older history entry carries shows only once the read
   // for this route has settled on an available item: while it is pending, or
   // after it settles null or fails, the loading / unavailable copy stands in.
@@ -485,14 +592,18 @@ function FeaturePlayer({
   useEffect(() => {
     if (serverQueueRun || !mediaId || !identity) return;
     const baseQueue = activeRawQueue ?? [{ id: mediaId, title: navTitle }];
-    const consumed = consumeStagedPlayNext(identity, baseQueue, { id: mediaId, title: navTitle });
+    const consumed = consumeStagedPlayNext(identity, baseQueue, {
+      id: mediaId,
+      title: navTitle,
+    });
     if (
       consumed.length !== baseQueue.length ||
       consumed.some((item, i) => item.id !== baseQueue[i]?.id)
     ) {
       setLocalQueueOverride({ identity, queue: consumed });
       if (onAdvanceDocked) {
-        const baseState = entry.state && typeof entry.state === "object" ? entry.state : {};
+        const baseState =
+          entry.state && typeof entry.state === "object" ? entry.state : {};
         onAdvanceDocked({
           ...entry,
           state: {
@@ -517,18 +628,24 @@ function FeaturePlayer({
   // Docked, the browse page under the mini player names the tab (CORE-2322).
   // A Revealed session may be playing a restricted title, which stays out of
   // the browser history (tab titles are kept there).
-  useDocumentTitle(docked ? null : serverQueueRun ? "" : revealed ? null : navTitle, t("brand"));
+  useDocumentTitle(
+    docked ? null : serverQueueRun ? "" : revealed ? null : navTitle,
+    t("brand"),
+  );
   useCanonicalMediaAddress("watch", media, !docked && !serverQueueRun);
   const startAtSeconds = parseTimestampParam(params.get("t"));
   // Media classes playback-info has reported (this item's and its declared
   // next item's), by Media id (CORE-1490).
-  const [learnedClasses, setLearnedClasses] = useState<Record<string, string>>({});
+  const [learnedClasses, setLearnedClasses] = useState<Record<string, string>>(
+    {},
+  );
   // An item that plays on its own neither queues its siblings nor is queued
   // after one (CORE-3147).
   // The media(id) read is authoritative: an entry a page sent without the flag
   // still plays alone once the read says so.
   const playsAloneRead = media?.id === mediaId && media?.playsAlone === true;
-  const playsAloneEntry = activeRawQueue?.find((item) => item.id === mediaId)?.playsAlone === true;
+  const playsAloneEntry =
+    activeRawQueue?.find((item) => item.id === mediaId)?.playsAlone === true;
   const playsAlone = playsAloneRead || playsAloneEntry;
   useEffect(() => {
     if (!serverQueueRun && playsAlone && musicQueueOpen) {
@@ -538,7 +655,9 @@ function FeaturePlayer({
   const navQueue = useMemo(() => {
     if (!activeRawQueue) return undefined;
     const queue = playsAloneRead
-      ? activeRawQueue.map((item) => (item.id === mediaId ? { ...item, playsAlone: true } : item))
+      ? activeRawQueue.map((item) =>
+          item.id === mediaId ? { ...item, playsAlone: true } : item,
+        )
       : activeRawQueue;
     return queueForPlaying(queue, mediaId || "");
   }, [activeRawQueue, mediaId, playsAloneRead]);
@@ -560,7 +679,11 @@ function FeaturePlayer({
       ).next?.id ?? "")
     : classedQueue
       ? (() => {
-          const classQueue = queueOfClass(classedQueue, entryClass, mediaId || "");
+          const classQueue = queueOfClass(
+            classedQueue,
+            entryClass,
+            mediaId || "",
+          );
           return (
             (reorder
               ? modeNeighbours(classQueue, mediaId, playModes)
@@ -591,10 +714,12 @@ function FeaturePlayer({
       ? convertedDuringPlayRef.current.tracks
       : undefined
     : navState.tracks;
-  const navVersion = activeTracks?.mediaID === mediaId ? activeTracks.versionID : undefined;
+  const navVersion =
+    activeTracks?.mediaID === mediaId ? activeTracks.versionID : undefined;
   const ownPick = versionPick?.mediaID === mediaId ? versionPick : null;
   const selectedVersion =
-    ownPick && (navVersion === undefined || ownPick.startID === effectiveStartID)
+    ownPick &&
+    (navVersion === undefined || ownPick.startID === effectiveStartID)
       ? ownPick.id
       : (navVersion ?? readVersionChoice(profileID, mediaId || ""));
   useLayoutEffect(() => {
@@ -609,7 +734,16 @@ function FeaturePlayer({
     }
   }, [serverQueueRun, mediaId, navState.startID, navState.tracks]);
 
-  const { videoRef, hlsRef, state, retry, restart, switchToHls, adjustment, adjust } = usePlayer(
+  const {
+    videoRef,
+    hlsRef,
+    state,
+    retry,
+    restart,
+    switchToHls,
+    adjustment,
+    adjust,
+  } = usePlayer(
     queueReady ? mediaId : "",
     {
       couldNotReachServer: t("couldNotReachServer"),
@@ -642,7 +776,11 @@ function FeaturePlayer({
     (versionID: string) => {
       if (!mediaId || versionID === selectedVersion) return;
       writeVersionChoice(profileID, mediaId, versionID);
-      setVersionPick({ mediaID: mediaId, id: versionID, startID: effectiveStartID });
+      setVersionPick({
+        mediaID: mediaId,
+        id: versionID,
+        startID: effectiveStartID,
+      });
       retry();
     },
     [mediaId, profileID, selectedVersion, retry, effectiveStartID],
@@ -654,7 +792,10 @@ function FeaturePlayer({
   // the next item, so a dropped entry stays dropped.
   const playingClass = state.info?.mediaClass || entryClass;
   const catalogQueue = useMemo(
-    () => (classedQueue ? [...queueOfClass(classedQueue, playingClass, mediaId || "")] : undefined),
+    () =>
+      classedQueue
+        ? [...queueOfClass(classedQueue, playingClass, mediaId || "")]
+        : undefined,
     [classedQueue, playingClass, mediaId],
   );
   const queue = serverQueueRun ? serverItems : catalogQueue;
@@ -679,7 +820,10 @@ function FeaturePlayer({
       entryClass === "image");
   useEffect(() => {
     if (imageEntry && mediaId) {
-      navigate(mediaPath("view", mediaId), { replace: true, state: entry.state });
+      navigate(mediaPath("view", mediaId), {
+        replace: true,
+        state: entry.state,
+      });
     }
   }, [imageEntry, mediaId, navigate, entry.state]);
   const mediaIdRef = useRef(mediaId);
@@ -713,7 +857,8 @@ function FeaturePlayer({
   // picture). A key
   // or tempo change restarts the stream, which clears state.info for a moment,
   // so the song verdict is kept per Media and the controls keep their focus.
-  const [adjustmentRanges, setAdjustmentRanges] = useState<PlaybackAdjustmentRanges | null>(null);
+  const [adjustmentRanges, setAdjustmentRanges] =
+    useState<PlaybackAdjustmentRanges | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     fetchPlaybackAdjustmentRanges(controller.signal).then((ranges) => {
@@ -727,14 +872,20 @@ function FeaturePlayer({
   // "Not applied" notice. Only info loaded for this Media counts: the first
   // render after a route change still carries the previous Media's info.
   const karaokeRef = useRef<{ mediaID: string; karaoke: boolean } | null>(null);
-  const established = karaokeRef.current?.mediaID === (mediaId || "") && karaokeRef.current.karaoke;
+  const established =
+    karaokeRef.current?.mediaID === (mediaId || "") &&
+    karaokeRef.current.karaoke;
   if (state.info && state.mediaID === (mediaId || "") && !established) {
     karaokeRef.current = {
       mediaID: mediaId || "",
-      karaoke: state.info.mediaClass === "audio" && isComposedPictureServed(state.info),
+      karaoke:
+        state.info.mediaClass === "audio" &&
+        isComposedPictureServed(state.info),
     };
   }
-  const karaokeSong = karaokeRef.current?.mediaID === (mediaId || "") && karaokeRef.current.karaoke;
+  const karaokeSong =
+    karaokeRef.current?.mediaID === (mediaId || "") &&
+    karaokeRef.current.karaoke;
   const showKaraokeControls =
     adjustmentRanges !== null && karaokeSong && state.phase !== "terminal";
   // Judged only once the stream that was asked for this adjustment is playing,
@@ -743,7 +894,10 @@ function FeaturePlayer({
     playing && state.info && sameAdjustment(state.adjustment, adjustment)
       ? adjustmentApplied(state.info, adjustment)
       : null;
-  const showSpinner = useMediaLoading(videoRef, state.phase === "loading" || playing);
+  const showSpinner = useMediaLoading(
+    videoRef,
+    state.phase === "loading" || playing,
+  );
   const [videoNode, setVideoNode] = useState<HTMLVideoElement | null>(null);
   const bindVideo = useCallback(
     (node: HTMLVideoElement | null) => {
@@ -767,9 +921,11 @@ function FeaturePlayer({
   // stage, and the transport over it, stay up across that load (CORE-2363):
   // until this item's playback-info says otherwise, an advance from the audio
   // stage is taken to land on it again.
-  const infoPending = !infoIsCurrent && (state.phase === "loading" || state.phase === "playing");
+  const infoPending =
+    !infoIsCurrent && (state.phase === "loading" || state.phase === "playing");
   const [audioStageUp, setAudioStageUp] = useState(false);
-  if (!infoPending && audioStageUp !== itemShowsAudioStage) setAudioStageUp(itemShowsAudioStage);
+  if (!infoPending && audioStageUp !== itemShowsAudioStage)
+    setAudioStageUp(itemShowsAudioStage);
   const advancing = infoPending && audioStageUp;
   const showAudioStage = itemShowsAudioStage || advancing;
   const credits = media?.credits ?? NO_CREDITS;
@@ -778,10 +934,16 @@ function FeaturePlayer({
   const collection = credits.find((credit) => credit.archetype === "container");
   const collectionID = collection?.entityID || "";
   const resolvedPrefs = resolvePreferences(clientPrefs, collectionID);
-  const showSkipInterval = collectionID ? skipIntervalOverrideValue(clientPrefs, collectionID) : "";
-  const subtitleAppearance = useMemo(() => resolveSubtitleAppearance(clientPrefs), [clientPrefs]);
+  const showSkipInterval = collectionID
+    ? skipIntervalOverrideValue(clientPrefs, collectionID)
+    : "";
+  const subtitleAppearance = useMemo(
+    () => resolveSubtitleAppearance(clientPrefs),
+    [clientPrefs],
+  );
   const collectionTitle = collection
-    ? collection.title || displayString(collection.kindDisplayName, displayLocale)
+    ? collection.title ||
+      displayString(collection.kindDisplayName, displayLocale)
     : "";
   const showSkipIntervalLabel = collection
     ? t("collectionSkipIntervalLabel", { title: collectionTitle })
@@ -792,9 +954,13 @@ function FeaturePlayer({
       ? media.artworkSlots?.backdrop || media.artworkSlots?.thumb || ""
       : "";
   const artworkURL = media
-    ? media.artworkSlots?.poster || media.artworkSlots?.thumb || media.artworkSlots?.backdrop || ""
+    ? media.artworkSlots?.poster ||
+      media.artworkSlots?.thumb ||
+      media.artworkSlots?.backdrop ||
+      ""
     : "";
-  const queueIndex = queue && mediaId ? queue.findIndex((item) => item.id === mediaId) : -1;
+  const queueIndex =
+    queue && mediaId ? queue.findIndex((item) => item.id === mediaId) : -1;
   const queuePosition =
     queue && queue.length > 1 && queueIndex >= 0
       ? t("queuePosition", { position: queueIndex + 1, total: queue.length })
@@ -815,12 +981,21 @@ function FeaturePlayer({
   // A server queue names its item only through the scoped media read, so its
   // stage waits for that read (or its failure) rather than for playback.
   const stageReady =
-    !mediaId || mediaReadIsCurrent || (!serverQueueRun && playing && infoIsCurrent);
+    !mediaId ||
+    mediaReadIsCurrent ||
+    (!serverQueueRun && playing && infoIsCurrent);
   // The held item belongs to the viewer it was shown to: a relock or a profile
   // switch never carries one listener's track onto another's stage.
   // The queue kind is part of it too: a catalog stage never carries into a server queue.
-  const stageOwner = JSON.stringify([identity, revealed, profileID ?? "", serverQueueRun]);
-  const [held, setHeld] = useState<{ owner: string; item: StageItem } | null>(null);
+  const stageOwner = JSON.stringify([
+    identity,
+    revealed,
+    profileID ?? "",
+    serverQueueRun,
+  ]);
+  const [held, setHeld] = useState<{ owner: string; item: StageItem } | null>(
+    null,
+  );
   if (stageReady) {
     const keep = showAudioStage && queueAllowed ? liveStage : null;
     const stale = held !== null && held.owner !== stageOwner;
@@ -861,7 +1036,12 @@ function FeaturePlayer({
   // Docked in the mini player, the advance stays on the page the listener is
   // browsing.
   const playItem = useCallback(
-    (id: string, title: string, selectPartyTitle = true, musicProfile?: string) => {
+    (
+      id: string,
+      title: string,
+      selectPartyTitle = true,
+      musicProfile?: string,
+    ) => {
       // A newer choice drops a Play now still fading out (its own advance opening this item does not).
       cancelFadeAdvance();
       playingAnchorRef.current = id;
@@ -882,24 +1062,40 @@ function FeaturePlayer({
               ? {
                   queue: catalogQueue,
                   queueIdentity,
-                  ...(navState.catalogKey ? { catalogKey: navState.catalogKey } : {}),
+                  ...(navState.catalogKey
+                    ? { catalogKey: navState.catalogKey }
+                    : {}),
                 }
               : {}),
           };
       if (docked && onAdvanceDocked) {
-        const titleSelectionEpoch = selectPartyTitle ? hostTitleSelectionEpoch() : undefined;
+        const titleSelectionEpoch = selectPartyTitle
+          ? hostTitleSelectionEpoch()
+          : undefined;
         onAdvanceDocked({ mediaId: id, state, search, titleSelectionEpoch });
         return;
       }
       navigate(`${mediaPath("watch", id)}${search}`, { replace: true, state });
     },
-    [navigate, catalogQueue, queueIdentity, navState.catalogKey, docked, onAdvanceDocked, identity],
+    [
+      navigate,
+      catalogQueue,
+      queueIdentity,
+      navState.catalogKey,
+      docked,
+      onAdvanceDocked,
+      identity,
+    ],
   );
 
   // Watch Party (CORE-1677): the party moves every member's player to the
   // title it is on and keeps the <video> on its shared timeline.
-  const followParty = useCallback((id: string) => playItem(id, "", false), [playItem]);
-  const playerAttached = queueReady && state.phase !== "message" && state.phase !== "terminal";
+  const followParty = useCallback(
+    (id: string) => playItem(id, "", false),
+    [playItem],
+  );
+  const playerAttached =
+    queueReady && state.phase !== "message" && state.phase !== "terminal";
   const partySeekAutoSkip = useRef<PartySeekAutoSkip | null>(null);
   const watchParty = useWatchParty({
     videoRef,
@@ -925,8 +1121,14 @@ function FeaturePlayer({
   const [speedDraft, setSpeedDraft] = useState<number | null>(null);
   const speed = speedDraft ?? savedSpeed.speed;
   usePlaybackSpeed(videoRef, speed, listening);
-  const silenceMapURL = infoIsCurrent ? state.info?.assets?.silenceMap : undefined;
-  const pauses = useLongPauseSkip(videoRef, silenceMapURL, listening && resolvedPrefs.trimSilence);
+  const silenceMapURL = infoIsCurrent
+    ? state.info?.assets?.silenceMap
+    : undefined;
+  const pauses = useLongPauseSkip(
+    videoRef,
+    silenceMapURL,
+    listening && resolvedPrefs.trimSilence,
+  );
   const sleep = useSleepTimer(
     videoRef,
     mediaId || "",
@@ -971,13 +1173,20 @@ function FeaturePlayer({
   // Plays-alone Media continues into nothing (CORE-3147), even when playback-info
   // issued a successor before the media read said so.
   const reportedNext =
-    playsAloneRead && !serverQueueRun ? undefined : (state.info?.next ?? undefined);
+    playsAloneRead && !serverQueueRun
+      ? undefined
+      : (state.info?.next ?? undefined);
   const issuedNext =
     serverQueueRun || (catalogQueue && playingClass === "audio")
       ? state.mediaID === mediaId && reportedNext?.mediaID === nextInQueue?.id
         ? reportedNext
         : undefined
-      : admissibleNext(reportedNext, catalogQueue, playingClass, learnedClasses);
+      : admissibleNext(
+          reportedNext,
+          catalogQueue,
+          playingClass,
+          learnedClasses,
+        );
   // Now Playing's Up Next (CORE-1637): the next items of the queue driving
   // playback in play order, else the server's chain of next issuances.
   const upNextItems = useMemo<UpNextItem[]>(() => {
@@ -991,13 +1200,30 @@ function FeaturePlayer({
       );
     }
     if (queue?.length)
-      return upcomingItems(queue, mediaId, reorder ? playModes : DEFAULT_PLAY_MODES, 3);
+      return upcomingItems(
+        queue,
+        mediaId,
+        reorder ? playModes : DEFAULT_PLAY_MODES,
+        3,
+      );
     const items: UpNextItem[] = [];
-    for (let next = issuedNext; next && items.length < 3; next = next.next ?? undefined) {
+    for (
+      let next = issuedNext;
+      next && items.length < 3;
+      next = next.next ?? undefined
+    ) {
       items.push({ id: next.mediaID, title: next.title ?? "" });
     }
     return items;
-  }, [serverQueueRun, musicQueue?.rows, queue, mediaId, reorder, playModes, issuedNext]);
+  }, [
+    serverQueueRun,
+    musicQueue?.rows,
+    queue,
+    mediaId,
+    reorder,
+    playModes,
+    issuedNext,
+  ]);
   // Decode early, then let the ended read authorize both the sound and the route.
   const confirmGaplessAdvance = useGaplessAudio({
     videoRef,
@@ -1023,7 +1249,10 @@ function FeaturePlayer({
     pick?: string;
     route: typeof queueRoute;
   }>();
-  const retryAction = failedAction?.route === queueRoute && !epoch?.aborted && failedAction.action;
+  const retryAction =
+    failedAction?.route === queueRoute &&
+    !epoch?.aborted &&
+    failedAction.action;
   const pendingQueueAction = useRef<{ action: QueueAction } | null>(null);
   const activeQueueRoute = useRef(queueRoute);
   const playItemRef = useRef(playItem);
@@ -1041,7 +1270,8 @@ function FeaturePlayer({
     // Keep a resumed action alive when only queueProfile commits null -> convertedProfile.
     if (
       !sameSession ||
-      (prev.queueProfile !== null && prev.queueProfile !== queueRoute.queueProfile)
+      (prev.queueProfile !== null &&
+        prev.queueProfile !== queueRoute.queueProfile)
     ) {
       pendingQueueAction.current = null;
     }
@@ -1059,14 +1289,19 @@ function FeaturePlayer({
       callerIdentity: string | null,
       placement: QueuePlacementAction = "next",
     ) => {
-      if (callerIdentity && identity && callerIdentity !== identity) return false;
+      if (callerIdentity && identity && callerIdentity !== identity)
+        return false;
       const converted =
         convertedProfileRef.current?.identity === identity
           ? convertedProfileRef.current.profileID
           : undefined;
       const activeServerProfile = queueProfile ?? converted;
       if (activeServerProfile) {
-        const expected = activeServerProfile || profileID || getExpectedProfile?.() || undefined;
+        const expected =
+          activeServerProfile ||
+          profileID ||
+          getExpectedProfile?.() ||
+          undefined;
         await editServerQueue({
           mediaID: item.id,
           placement,
@@ -1104,21 +1339,34 @@ function FeaturePlayer({
         (!knownPlayingClass &&
           (playQueueHolds(playingMediaID)
             ? item.mediaClass === "audio"
-            : (activeRawQueue?.some((queuedItem) => queuedItem.mediaClass === "audio") ?? false)));
+            : (activeRawQueue?.some(
+                (queuedItem) => queuedItem.mediaClass === "audio",
+              ) ?? false)));
       if (!sessionIsAudio) {
         if (placement !== "next") return false;
         const effectiveIdentity = callerIdentity ?? identity;
-        const nextQueue = insertQueueNext(activeRawQueue, playingMediaID, navTitle, item);
-        setLocalQueueOverride({ identity: effectiveIdentity, queue: nextQueue });
+        const nextQueue = insertQueueNext(
+          activeRawQueue,
+          playingMediaID,
+          navTitle,
+          item,
+        );
+        setLocalQueueOverride({
+          identity: effectiveIdentity,
+          queue: nextQueue,
+        });
         if (onAdvanceDocked) {
-          const baseState = entry.state && typeof entry.state === "object" ? entry.state : {};
+          const baseState =
+            entry.state && typeof entry.state === "object" ? entry.state : {};
           onAdvanceDocked({
             ...entry,
             state: {
               ...baseState,
               ...navState,
               queue: nextQueue,
-              ...(effectiveIdentity ? { queueIdentity: effectiveIdentity } : {}),
+              ...(effectiveIdentity
+                ? { queueIdentity: effectiveIdentity }
+                : {}),
             },
           });
         }
@@ -1133,11 +1381,17 @@ function FeaturePlayer({
             const all = await readAllPlayQueueItems(signal);
             if (all && all.length > 0) {
               return all
-                .filter((q) => q.mediaClass !== "image" && q.mediaClass !== "video")
+                .filter(
+                  (q) => q.mediaClass !== "image" && q.mediaClass !== "video",
+                )
                 .map((q) => q.id);
             }
           }
-          const fullCatalog = fullCatalogQueueFor(identity, activeRawQueue, navState.catalogKey) ??
+          const fullCatalog = fullCatalogQueueFor(
+            identity,
+            activeRawQueue,
+            navState.catalogKey,
+          ) ??
             activeRawQueue ?? [{ id: playingMediaID, title: navTitle }];
           return queueForPlaying(fullCatalog, playingMediaID)
             .filter((q) => q.mediaClass !== "image" && q.mediaClass !== "video")
@@ -1151,11 +1405,15 @@ function FeaturePlayer({
           expectedIdentity && targetProfile === expectedIdentity.profileID
             ? expectedIdentity
             : undefined,
-        isStillCurrent: () => activeQueueRoute.current.mediaId === playingMediaID && !!isCurrent(),
+        isStillCurrent: () =>
+          activeQueueRoute.current.mediaId === playingMediaID && !!isCurrent(),
         applyConfirmed: applyConfirmedSnapshot,
         onIdentityChanged: invalidateMusicQueue,
         onConverted: (_snap, convertedProfile) => {
-          convertedProfileRef.current = { identity, profileID: convertedProfile };
+          convertedProfileRef.current = {
+            identity,
+            profileID: convertedProfile,
+          };
           convertedDuringPlayRef.current = {
             mediaID: playingMediaID,
             startID: navState.startID,
@@ -1175,10 +1433,13 @@ function FeaturePlayer({
               search,
             });
           } else {
-            navigateRef.current(`${mediaPath("watch", playingMediaID)}${search}`, {
-              replace: true,
-              state: { selectPartyTitle: false },
-            });
+            navigateRef.current(
+              `${mediaPath("watch", playingMediaID)}${search}`,
+              {
+                replace: true,
+                state: { selectPartyTitle: false },
+              },
+            );
           }
         },
         signal: isCurrent()?.signal,
@@ -1231,7 +1492,8 @@ function FeaturePlayer({
           await waitForPendingQueueEdits();
           if (pendingQueueAction.current !== request || !isCurrent()) return;
         }
-        endAdvance = action === "ended" || action === "start" ? null : beginQueueAdvance();
+        endAdvance =
+          action === "ended" || action === "start" ? null : beginQueueAdvance();
         const liveRoute = activeQueueRoute.current;
         const converted =
           convertedProfileRef.current?.identity === liveRoute.identity
@@ -1239,7 +1501,8 @@ function FeaturePlayer({
             : null;
         const effectiveProfile = converted ?? liveRoute.profileID;
         const matches =
-          !!effectiveProfile && (queueMatchesProfileRef.current || converted === effectiveProfile);
+          !!effectiveProfile &&
+          (queueMatchesProfileRef.current || converted === effectiveProfile);
         if (
           !effectiveProfile ||
           (action !== "start" && !matches) ||
@@ -1286,7 +1549,9 @@ function FeaturePlayer({
           playItemRef.current(first.id, "", true, effectiveProfile);
         } else if (action === "pick") {
           // A Watch Party that took the lead during the read keeps it.
-          const target = rows.find((row) => row.id === pick && playableMusic(row))?.id;
+          const target = rows.find(
+            (row) => row.id === pick && playableMusic(row),
+          )?.id;
           if (target && !partyLeadsRef.current) {
             playItemRef.current(target, "", true, effectiveProfile);
           }
@@ -1294,13 +1559,16 @@ function FeaturePlayer({
           // Repeat is resolved against the fresh read too: the item plays again
           // only while the queue still holds it as playable.
           const replay = () => {
-            if (rows.some((row) => row.id === mediaId && playableMusic(row))) restart(0);
+            if (rows.some((row) => row.id === mediaId && playableMusic(row)))
+              restart(0);
           };
           if (action === "ended" && playModes.repeat === "one") return replay();
           const neighbours = reorder
             ? modeNeighbours(rows, mediaId, playModes, playableMusic)
             : musicQueueNeighbours(rows, mediaId);
-          const target = (action === "previous" ? neighbours.previous : neighbours.next)?.id;
+          const target = (
+            action === "previous" ? neighbours.previous : neighbours.next
+          )?.id;
           if (!target) {
             if (action === "ended") {
               if (playModes.repeat === "all") return replay();
@@ -1336,7 +1604,11 @@ function FeaturePlayer({
   const runQueueActionRef = useRef(runQueueAction);
   runQueueActionRef.current = runQueueAction;
   const runCatalogAdvance = useCallback(
-    (action: "next" | "previous" | "ended" | "pick", fallback: () => void, pick?: string) => {
+    (
+      action: "next" | "previous" | "ended" | "pick",
+      fallback: () => void,
+      pick?: string,
+    ) => {
       const converted =
         convertedProfileRef.current?.identity === identity
           ? convertedProfileRef.current.profileID
@@ -1366,7 +1638,12 @@ function FeaturePlayer({
             if (request && pendingQueueAction.current !== request) return;
           }
           if (request && pendingQueueAction.current !== request) return;
-          if (startEpoch?.aborted || mediaIdRef.current !== startMediaID || !isCurrent()) return;
+          if (
+            startEpoch?.aborted ||
+            mediaIdRef.current !== startMediaID ||
+            !isCurrent()
+          )
+            return;
           const serverProfile =
             convertedProfileRef.current?.identity === startIdentity
               ? convertedProfileRef.current.profileID
@@ -1396,12 +1673,18 @@ function FeaturePlayer({
     if (endedWithoutNext.current !== mediaId) endedWithoutNext.current = null;
   }, [mediaId]);
   const retryMusicQueue = () =>
-    retryAction ? void runQueueAction(retryAction, failedAction?.pick) : void refreshMusicQueue();
+    retryAction
+      ? void runQueueAction(retryAction, failedAction?.pick)
+      : void refreshMusicQueue();
   const playUpNext = useCallback(
     (item: UpNextItem) =>
       serverQueueRun
         ? void runQueueAction("pick", item.id)
-        : runCatalogAdvance("pick", () => playItem(item.id, item.title), item.id),
+        : runCatalogAdvance(
+            "pick",
+            () => playItem(item.id, item.title),
+            item.id,
+          ),
     [serverQueueRun, runQueueAction, runCatalogAdvance, playItem],
   );
   const playNext = useMemo(() => {
@@ -1409,7 +1692,8 @@ function FeaturePlayer({
     if (serverQueueRun) {
       return nextInQueue ? () => void runQueueAction("next") : undefined;
     }
-    if (nextInQueue) return () => runCatalogAdvance("next", () => goToQueueItem(nextInQueue));
+    if (nextInQueue)
+      return () => runCatalogAdvance("next", () => goToQueueItem(nextInQueue));
     if (issuedNext?.streams) {
       return () => runCatalogAdvance("next", () => advanceToNext(issuedNext));
     }
@@ -1432,19 +1716,25 @@ function FeaturePlayer({
   // A card queue names its own previous item; without one, a Play all queue
   // that holds this item may (stepping back keeps that queue going).
   const playAllPrevious = useMemo(
-    () => (serverQueueRun || queue || !mediaId ? null : previousInPlayQueue(mediaId)),
+    () =>
+      serverQueueRun || queue || !mediaId ? null : previousInPlayQueue(mediaId),
     [serverQueueRun, queue, mediaId],
   );
   const playPrevious = useMemo(() => {
     if (serverQueueRun) {
-      return previousInQueue ? () => void runQueueAction("previous") : undefined;
+      return previousInQueue
+        ? () => void runQueueAction("previous")
+        : undefined;
     }
     if (previousInQueue) {
-      return () => runCatalogAdvance("previous", () => goToQueueItem(previousInQueue));
+      return () =>
+        runCatalogAdvance("previous", () => goToQueueItem(previousInQueue));
     }
     if (playAllPrevious) {
       return () =>
-        runCatalogAdvance("previous", () => playItem(playAllPrevious.id, playAllPrevious.title));
+        runCatalogAdvance("previous", () =>
+          playItem(playAllPrevious.id, playAllPrevious.title),
+        );
     }
     return undefined;
   }, [
@@ -1460,7 +1750,9 @@ function FeaturePlayer({
   const previousTitle = playPrevious
     ? previousInQueue?.title || playAllPrevious?.title || undefined
     : undefined;
-  const nextTitle = playNext ? nextInQueue?.title || issuedNext?.title || undefined : undefined;
+  const nextTitle = playNext
+    ? nextInQueue?.title || issuedNext?.title || undefined
+    : undefined;
   const playingNext = usePlayingNext({
     videoRef,
     itemKey: stage.key,
@@ -1483,12 +1775,21 @@ function FeaturePlayer({
     if (!nextID || !cardShown || !queueTitlesAllowed) return;
     const controller = new AbortController();
     const settle = (info: GenericMediaInfo | null) => {
-      if (!controller.signal.aborted && !epoch?.aborted) setNextRead({ key: nextReadKey, info });
+      if (!controller.signal.aborted && !epoch?.aborted)
+        setNextRead({ key: nextReadKey, info });
     };
     const read = serverQueueRun ? readMedia : fetchMedia;
     void read(nextID, controller.signal).then(settle, () => settle(null));
     return () => controller.abort();
-  }, [nextID, nextReadKey, cardShown, queueTitlesAllowed, epoch, serverQueueRun, readMedia]);
+  }, [
+    nextID,
+    nextReadKey,
+    cardShown,
+    queueTitlesAllowed,
+    epoch,
+    serverQueueRun,
+    readMedia,
+  ]);
   const nextInfo = nextRead?.key === nextReadKey ? nextRead.info : null;
   const nextArtworkURL = nextInfo
     ? nextInfo.artworkSlots?.poster || nextInfo.artworkSlots?.thumb || ""
@@ -1499,7 +1800,9 @@ function FeaturePlayer({
   // does not wait for a fresh queue read first, as Next does: on a slow server
   // that read held the skip until the countdown ran out on its own.
   const playNowTarget =
-    serverQueueRun && queueMatchesProfile && profileID ? nextInQueue?.id : undefined;
+    serverQueueRun && queueMatchesProfile && profileID
+      ? nextInQueue?.id
+      : undefined;
   const playNow = playNext
     ? () => {
         playingNext.dismiss();
@@ -1513,14 +1816,21 @@ function FeaturePlayer({
         // The skip plays the item the card named at the click, opened the
         // current way: a reorder mid-fade does not change it, docking does.
         const queued = serverQueueRun ? undefined : nextInQueue;
-        const issued = serverQueueRun || queued || !issuedNext?.streams ? undefined : issuedNext;
+        const issued =
+          serverQueueRun || queued || !issuedNext?.streams
+            ? undefined
+            : issuedNext;
         const advance = playNowTarget
           ? () => {
               // A queue read mid-fade that drops or locks the named item
               // (CORE-3361) declines the skip: the track fades back in, and
               // its own end reads the queue afresh as usual.
               const rows = latestQueueRows();
-              if (!rows?.some((row) => row.id === playNowTarget && playableMusic(row))) {
+              if (
+                !rows?.some(
+                  (row) => row.id === playNowTarget && playableMusic(row),
+                )
+              ) {
                 return false;
               }
               endedWithoutNext.current = null;
@@ -1554,18 +1864,23 @@ function FeaturePlayer({
     [mediaId, stageOwner, epoch, partyLeads, playsAloneRead],
   );
   // The Up next drawer lists a card queue; a server queue keeps its own panel.
-  const drawerQueue = !serverQueueRun && queue && queue.length > 1 ? queue : undefined;
+  const drawerQueue =
+    !serverQueueRun && queue && queue.length > 1 ? queue : undefined;
   // When playing a client-side catalog list (e.g. an album page) and the server
   // Play Queue has no playable audio, the Play Queue panel falls back to this list (CORE-3601).
   const musicQueueFallback = useMemo<MusicQueueRow[] | undefined>(() => {
     if (serverQueueRun || !isAudio || !catalogQueue?.length) return undefined;
+    // Display-only: an item whose class is not yet known stays unclassed so it
+    // is never shown as playable audio; the playing item is known to be audio.
     return catalogQueue.map((item) => ({
       id: item.id,
       title: item.title,
-      mediaClass: item.mediaClass ?? "audio",
-      ...(media && item.id === media.id && media.libraryID ? { libraryID: media.libraryID } : {}),
+      mediaClass:
+        item.mediaClass ??
+        learnedClasses[item.id] ??
+        (item.id === mediaId ? "audio" : ""),
     }));
-  }, [serverQueueRun, isAudio, catalogQueue, media]);
+  }, [serverQueueRun, isAudio, catalogQueue, learnedClasses, mediaId]);
   const [upNextOpen, setUpNextOpen] = useState(false);
   const [ambientChoice, setAmbientChoice] = useAmbientChoice();
   const ambient = ambientChoice && showAudioStage;
@@ -1587,7 +1902,11 @@ function FeaturePlayer({
   const upNext = useUpNext({
     videoRef,
     next:
-      serverQueueRun || isAudio || partyLeads || stillWatching.armed || stillWatching.prompting
+      serverQueueRun ||
+      isAudio ||
+      partyLeads ||
+      stillWatching.armed ||
+      stillWatching.prompting
         ? null
         : issuedNext,
     onAdvance: advanceToNext,
@@ -1600,7 +1919,9 @@ function FeaturePlayer({
   const loopItem =
     !serverQueueRun &&
     (playModes.repeat === "one" ||
-      (playModes.repeat === "all" && catalogQueue !== undefined && catalogQueue.length <= 1));
+      (playModes.repeat === "all" &&
+        catalogQueue !== undefined &&
+        catalogQueue.length <= 1));
   useLayoutEffect(() => {
     const video = videoRef.current;
     if (!isAudio || !playing || !video || partyLeads) return;
@@ -1622,7 +1943,10 @@ function FeaturePlayer({
       if (serverQueueRun) void runQueueAction("ended");
       else if (hasPendingQueueEdits() || convertedProfileRef.current) {
         if (playModes.repeat === "one") restart(0);
-        else runCatalogAdvance("ended", () => (loopItem ? restart(0) : playNext?.()));
+        else
+          runCatalogAdvance("ended", () =>
+            loopItem ? restart(0) : playNext?.(),
+          );
       } else if (loopItem) {
         restart(0);
       } else {
@@ -1661,7 +1985,8 @@ function FeaturePlayer({
   const showSequenceNext = !!sequenceNext && dismissedFinish !== finishKey;
   // The card's appearance reveals chrome once; the card itself stays visible
   // and clickable regardless of auto-hide (player-deferred.css).
-  const upNextVisible = upNext.visible || stillWatching.prompting || showSequenceNext;
+  const upNextVisible =
+    upNext.visible || stillWatching.prompting || showSequenceNext;
   useEffect(() => {
     if (upNextVisible) reveal();
   }, [upNextVisible, reveal]);
@@ -1741,7 +2066,9 @@ function FeaturePlayer({
   // same entry, which re-attaches to the playing engine.
   const openFullPlayer = useCallback(() => {
     const carried =
-      !serverQueueRun && entry.state && typeof entry.state === "object" ? entry.state : {};
+      !serverQueueRun && entry.state && typeof entry.state === "object"
+        ? entry.state
+        : {};
     navigate(`${mediaPath("watch", mediaId)}${entry.search}`, {
       state: {
         ...carried,
@@ -1749,7 +2076,9 @@ function FeaturePlayer({
           ? {
               queue: activeRawQueue,
               ...(queueIdentity ? { queueIdentity } : {}),
-              ...(navState.catalogKey ? { catalogKey: navState.catalogKey } : {}),
+              ...(navState.catalogKey
+                ? { catalogKey: navState.catalogKey }
+                : {}),
             }
           : {}),
         skipPrePlay: true,
@@ -1779,14 +2108,25 @@ function FeaturePlayer({
     const read = serverQueueRun ? readMedia : fetchMedia;
     void read(mediaId, controller.signal).then(settle, () => settle(null));
     return () => controller.abort();
-  }, [mediaId, queueTitlesAllowed, epoch, queueRoute, serverQueueRun, readMedia]);
+  }, [
+    mediaId,
+    queueTitlesAllowed,
+    epoch,
+    queueRoute,
+    serverQueueRun,
+    readMedia,
+  ]);
 
   // Keys edited in this identity epoch keep their local value over a Profile
   // read, which may predate the write. A Profile switch starts a new epoch.
-  const editedPrefKeys = useRef({ epoch: getIdentityEpochSignal(), keys: new Set<string>() });
+  const editedPrefKeys = useRef({
+    epoch: getIdentityEpochSignal(),
+    keys: new Set<string>(),
+  });
   const editedKeys = useCallback(() => {
     const epoch = getIdentityEpochSignal();
-    if (editedPrefKeys.current.epoch !== epoch) editedPrefKeys.current = { epoch, keys: new Set() };
+    if (editedPrefKeys.current.epoch !== epoch)
+      editedPrefKeys.current = { epoch, keys: new Set() };
     return editedPrefKeys.current.keys;
   }, []);
   useEffect(() => {
@@ -1838,17 +2178,28 @@ function FeaturePlayer({
   const setSubtitleAppearance = useCallback(
     (field: SubtitleAppearanceField, value: string) =>
       storePrefs([
-        { key: SUBTITLE_APPEARANCE_KEYS[field], value: encodeSubtitleAppearance(field, value) },
+        {
+          key: SUBTITLE_APPEARANCE_KEYS[field],
+          value: encodeSubtitleAppearance(field, value),
+        },
       ]),
     [storePrefs],
   );
   // Reset clears every key, including any the Profile read has not returned yet.
   const resetSubtitleAppearance = useCallback(
-    () => storePrefs(Object.values(SUBTITLE_APPEARANCE_KEYS).map((key) => ({ key, value: "" }))),
+    () =>
+      storePrefs(
+        Object.values(SUBTITLE_APPEARANCE_KEYS).map((key) => ({
+          key,
+          value: "",
+        })),
+      ),
     [storePrefs],
   );
 
-  const { share: shareLink, node: shareLinkNode } = useShareLink(navTitle || t("brand"));
+  const { share: shareLink, node: shareLinkNode } = useShareLink(
+    navTitle || t("brand"),
+  );
   // A chosen speed goes to the container's own key while its override is on,
   // else to the Profile's default (CORE-2960).
   const speedKey = containerSpeedKey(collectionID);
@@ -1865,7 +2216,10 @@ function FeaturePlayer({
     },
     [storePrefs, forContainer, speedKey],
   );
-  const previewSpeed = useCallback((next: number) => setSpeedDraft(clampSpeed(next)), []);
+  const previewSpeed = useCallback(
+    (next: number) => setSpeedDraft(clampSpeed(next)),
+    [],
+  );
   const setSpeedForContainer = useCallback(
     (on: boolean) => {
       if (!speedKey) return;
@@ -1874,7 +2228,8 @@ function FeaturePlayer({
     [storePrefs, speedKey, speed],
   );
   const setRemovePauses = useCallback(
-    (on: boolean) => storePrefs([{ key: PREF_KEYS.trimSilence, value: encodeBool(on) }]),
+    (on: boolean) =>
+      storePrefs([{ key: PREF_KEYS.trimSilence, value: encodeBool(on) }]),
     [storePrefs],
   );
   const chooseSleep = useCallback(
@@ -1887,12 +2242,23 @@ function FeaturePlayer({
           infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined,
           video.duration,
         );
-        return setSleepTimer(chapterSleep(state.markers, video.currentTime, duration));
+        return setSleepTimer(
+          chapterSleep(state.markers, video.currentTime, duration),
+        );
       }
       const minutes = Number(choice);
-      setSleepTimer({ kind: "minutes", minutes, until: Date.now() + minutes * 60_000 });
+      setSleepTimer({
+        kind: "minutes",
+        minutes,
+        until: Date.now() + minutes * 60_000,
+      });
     },
-    [setSleepTimer, state.markers, infoIsCurrent, state.info?.timeline?.durationSeconds],
+    [
+      setSleepTimer,
+      state.markers,
+      infoIsCurrent,
+      state.info?.timeline?.durationSeconds,
+    ],
   );
 
   const shareAt = useCallback(
@@ -1916,28 +2282,33 @@ function FeaturePlayer({
     navigate(mediaId ? mediaPath("media", mediaId) : "/", { replace: true });
   }
 
-  const queueFailureNotice = queueReady && !musicQueueOpen && (retryAction || queueReadFailed) && (
-    <div
-      className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
-      role="alert"
-    >
-      <span>{t("musicQueueReadFailed")}</span>
-      <button
-        type="button"
-        className="rounded-sm underline underline-offset-2"
-        onClick={retryMusicQueue}
+  const queueFailureNotice = queueReady &&
+    !musicQueueOpen &&
+    (retryAction || queueReadFailed) && (
+      <div
+        className={`${docked ? "fixed" : "absolute"} bottom-24 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-md bg-scrim/80 px-3 py-2 text-sm text-on-scrim`}
+        role="alert"
       >
-        {t("tryAgain")}
-      </button>
-    </div>
-  );
+        <span>{t("musicQueueReadFailed")}</span>
+        <button
+          type="button"
+          className="rounded-sm underline underline-offset-2"
+          onClick={retryMusicQueue}
+        >
+          {t("tryAgain")}
+        </button>
+      </div>
+    );
 
   // Docked, the full player stays mounted but hidden, so its media element
   // (and with it playback) outlives the watch route; only the mini player
   // shows. The fragment keeps the element in the same place in both modes.
   return (
     <>
-      <main hidden={docked} className="flex min-h-screen flex-col bf-media bg-scrim">
+      <main
+        hidden={docked}
+        className="flex min-h-screen flex-col bf-media bg-scrim"
+      >
         <SkipLink />
         <h1 className="sr-only">{navTitle || t("brand")}</h1>
         <div className="bf-player-bar">
@@ -1974,11 +2345,19 @@ function FeaturePlayer({
             className="flex flex-1 items-center justify-center p-6"
           >
             <div className="flex max-w-md flex-col items-center gap-3 text-center">
-              <AlertCircle aria-hidden className="size-7 text-[var(--state-danger)]" />
+              <AlertCircle
+                aria-hidden
+                className="size-7 text-[var(--state-danger)]"
+              />
               {navTitle ? (
-                <h2 className="m-0 text-xl font-semibold text-on-scrim">{navTitle}</h2>
+                <h2 className="m-0 text-xl font-semibold text-on-scrim">
+                  {navTitle}
+                </h2>
               ) : null}
-              <p className="m-0 text-[15px] leading-relaxed text-on-scrim/75" role="alert">
+              <p
+                className="m-0 text-[15px] leading-relaxed text-on-scrim/75"
+                role="alert"
+              >
                 {!queueAllowed
                   ? t("playerTerminalUnavailable")
                   : queueReadFailed
@@ -1987,7 +2366,9 @@ function FeaturePlayer({
               </p>
               {queueReady && state.detail ? (
                 <details className="text-sm text-on-scrim/55">
-                  <summary className="cursor-pointer">{t("playbackErrorDetails")}</summary>
+                  <summary className="cursor-pointer">
+                    {t("playbackErrorDetails")}
+                  </summary>
                   <p className="m-0 mt-1 break-words">
                     {t("playbackServerReason", { reason: state.detail })}
                   </p>
@@ -1995,8 +2376,12 @@ function FeaturePlayer({
               ) : null}
               <div className="mt-3">
                 {queueReadFailed ? (
-                  <Button onClick={() => void refreshMusicQueue()}>{t("tryAgain")}</Button>
-                ) : !queueAllowed || state.terminal || state.action === "back" ? (
+                  <Button onClick={() => void refreshMusicQueue()}>
+                    {t("tryAgain")}
+                  </Button>
+                ) : !queueAllowed ||
+                  state.terminal ||
+                  state.action === "back" ? (
                   <Button onClick={back}>{t("backToBrowse")}</Button>
                 ) : (
                   <Button onClick={() => retry()}>{t("tryAgain")}</Button>
@@ -2031,7 +2416,12 @@ function FeaturePlayer({
             }
           >
             {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-            <video ref={bindVideo} playsInline controls={false} poster={videoPoster || undefined} />
+            <video
+              ref={bindVideo}
+              playsInline
+              controls={false}
+              poster={videoPoster || undefined}
+            />
             {showAudioStage && (
               <AudioStage
                 key={serverQueueRun ? stageOwner : undefined}
@@ -2045,7 +2435,10 @@ function FeaturePlayer({
                 reason={radioReason}
                 next={
                   issuedNext
-                    ? { key: issuedNext.mediaID, stream: decodableStream(issuedNext) }
+                    ? {
+                        key: issuedNext.mediaID,
+                        stream: decodableStream(issuedNext),
+                      }
                     : null
                 }
                 ambient={ambient}
@@ -2062,7 +2455,11 @@ function FeaturePlayer({
                 mediaID={stage.mediaID}
               >
                 <NowPlayingDetails
-                  quality={infoIsCurrent ? activeQuality(state.info, state.stream) : null}
+                  quality={
+                    infoIsCurrent
+                      ? activeQuality(state.info, state.stream)
+                      : null
+                  }
                   upNext={upNextItems}
                   onPlay={partyLeads ? undefined : playUpNext}
                 />
@@ -2199,12 +2596,17 @@ function FeaturePlayer({
                 nextTitle={nextTitle}
                 upNextOpen={upNextOpen}
                 onUpNextToggle={
-                  showAudioStage && drawerQueue ? () => setUpNextOpen((open) => !open) : undefined
+                  showAudioStage && drawerQueue
+                    ? () => setUpNextOpen((open) => !open)
+                    : undefined
                 }
                 ambient={ambient}
                 onAmbientChange={showAudioStage ? setAmbientChoice : undefined}
                 onPlayMusicQueue={
-                  isAudio && profileID && !partyLeads && (serverQueueRun || !playsAlone)
+                  isAudio &&
+                  profileID &&
+                  !partyLeads &&
+                  (serverQueueRun || !playsAlone)
                     ? () => void runQueueAction("start")
                     : undefined
                 }
@@ -2213,7 +2615,9 @@ function FeaturePlayer({
                 musicQueue={musicQueue}
                 musicQueueFallback={musicQueueFallback}
                 onMusicQueueOpenChange={setMusicQueueOpen}
-                serverQueueNextID={serverQueueRun ? (issuedNext?.mediaID ?? "") : undefined}
+                serverQueueNextID={
+                  serverQueueRun ? (issuedNext?.mediaID ?? "") : undefined
+                }
                 audioStage={showAudioStage}
                 lyricsOpen={lyricsOpen}
                 onLyricsOpenChange={setLyricsOpen}
@@ -2272,7 +2676,9 @@ function FeaturePlayer({
               // Persistent for a sequenced item, so the offer's arrival is announced without moving focus.
               <p className="sr-only" role="status" aria-live="polite">
                 {sequenceNext && showSequenceNext
-                  ? t("mediaDetailNextInSeriesLabel", { title: sequenceNext.item.title })
+                  ? t("mediaDetailNextInSeriesLabel", {
+                      title: sequenceNext.item.title,
+                    })
                   : ""}
               </p>
             )}
@@ -2304,7 +2710,9 @@ function FeaturePlayer({
           fallbackIcon={karaokeSong ? Mic : undefined}
           mediaID={mediaId}
           songScale={songScale}
-          durationSeconds={infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined}
+          durationSeconds={
+            infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined
+          }
           onNext={playNext}
           nextTitle={nextTitle}
           onPrevious={playPrevious}
@@ -2315,7 +2723,8 @@ function FeaturePlayer({
             infoMediaID: state.mediaID,
             url: state.info?.assets?.waveform,
             nextMediaID: (serverQueueRun ? issuedNext : reportedNext)?.mediaID,
-            nextURL: (serverQueueRun ? issuedNext : reportedNext)?.assets?.waveform,
+            nextURL: (serverQueueRun ? issuedNext : reportedNext)?.assets
+              ?.waveform,
           }}
         />
       )}
@@ -2389,7 +2798,9 @@ function admissibleNext(
 function parseTimestampParam(raw: string | null): number | undefined {
   if (raw === null || raw.trim() === "") return undefined;
   const seconds = Number(raw);
-  return Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : undefined;
+  return Number.isFinite(seconds) && seconds >= 0
+    ? Math.floor(seconds)
+    : undefined;
 }
 
 export function buildTimestampedLink(mediaId: string, seconds: number): string {
