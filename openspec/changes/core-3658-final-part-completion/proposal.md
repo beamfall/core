@@ -4,8 +4,8 @@ CORE-3658: A progress report near the end of resume-eligible audio can mark the 
 
 ## What Changes
 
-- Require playback to reach the final Part or chapter before an ordinary report can trigger the existing near-end completion rule for resume-eligible audio.
-- Keep progress resumable when the final boundary cannot be determined from the report and catalog. Continue to honor explicit completion.
+- Require explicit completion for multipart resume-eligible audio (CORE-3011). Catalog Part boundaries and playback positions use different timing precision.
+- Keep the existing near-end completion rule for single-Part resume-eligible audio when the report has reached the final chapter, if present. Keep progress resumable when the catalog cannot establish an unambiguous single-Part timeline.
 - Keep the existing thresholds for video and audio without resume.
 
 ## Impact
