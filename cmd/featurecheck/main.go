@@ -25,8 +25,18 @@
 // planned cell (`tickets:`) and the release a surface ships it from
 // (`release:`). The ratchet caps undecided and unticketed cells per surface.
 //
-//	go run ./cmd/featurecheck -release 1.0                 # release feature gate
+//	go run ./cmd/featurecheck -release 1.0                 # release feature gate (strict)
+//	go run ./cmd/featurecheck -release 1.0 -report         # progress per surface, exit 0
+//	go run ./cmd/featurecheck -release 1.0 -json           # the same data as JSON
 //	go run ./cmd/featurecheck -gaps                        # unticketed planned cells
+//
+// Release progress: `-report` and `-json` describe how far each surface is
+// from the release without failing on unproven cells. The ratchet file's
+// optional `release` section holds a per-surface floor of proven release cells
+// and a ceiling on unticketed missing ones, checked by `-ratchet`;
+// `-record-release-ratchet FILE` rewrites that section from the measured counts
+// and only ever runs when asked. `make release-progress`, `make
+// release-feature-gate` and `make release-ratchet-record` wrap these.
 package main
 
 import (
@@ -40,6 +50,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const registryPath = "testing/features.yaml"
@@ -102,6 +113,7 @@ type targetTally struct {
 type ratchetFile struct {
 	SchemaVersion int                      `json:"schemaVersion"`
 	Targets       map[string]ratchetTarget `json:"targets"`
+	Release       *releaseRatchet          `json:"release,omitempty"`
 }
 
 type ratchetTarget struct {
@@ -153,6 +165,9 @@ func main() {
 	ratchetPath := flag.String("ratchet", "", "JSON file of per-target minimum proven and maximum undecided/unticketed counts")
 	release := flag.String("release", "", "exit non-zero unless every cell with release <= this version (X.Y) is proven")
 	gaps := flag.Bool("gaps", false, "list planned, unproven cells with no ticket, by surface and area")
+	report := flag.Bool("report", false, "with -release: print per-surface release progress and exit 0 even when cells are unproven")
+	jsonOut := flag.Bool("json", false, "with -release: write the release progress as JSON to stdout and exit 0 even when cells are unproven")
+	record := flag.String("record-release-ratchet", "", "with -release: rewrite the release section of this ratchet file from the measured counts")
 	flag.Parse()
 
 	os.Exit(run(runOptions{
@@ -161,6 +176,9 @@ func main() {
 		ratchetPath: *ratchetPath,
 		release:     *release,
 		gaps:        *gaps,
+		report:      *report,
+		jsonOut:     *jsonOut,
+		recordPath:  *record,
 	}, os.Stdout, os.Stderr))
 }
 
@@ -170,6 +188,13 @@ type runOptions struct {
 	ratchetPath string
 	release     string
 	gaps        bool
+	// report, jsonOut and recordPath need release. The first two replace the
+	// ledger output and make unproven release cells exit 0; recordPath rewrites
+	// that ratchet file's release section. now stamps the JSON; nil is time.Now.
+	report     bool
+	jsonOut    bool
+	recordPath string
+	now        func() time.Time
 }
 
 func run(options runOptions, stdout, stderr io.Writer) int {
@@ -187,9 +212,18 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "featurecheck: -release %q is not a version (want X.Y or X.Y.Z)\n", options.release)
 		return 2
 	}
+	if options.release == "" && (options.report || options.jsonOut || options.recordPath != "") {
+		fmt.Fprintln(stderr, "featurecheck: -report, -json and -record-release-ratchet need -release X.Y")
+		return 2
+	}
 
+	// info carries everything but the JSON document, which owns stdout.
+	info := stdout
+	if options.jsonOut {
+		info = stderr
+	}
 	// covered[target] = set of feature ids proven for that target.
-	covered, assessable := scanRoots(scanJobs, stdout)
+	covered, assessable := scanRoots(scanJobs, info)
 
 	// Tally.
 	var applicable, ok, miss, unassessable int
@@ -223,58 +257,83 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	}
 
 	decisions, gaps := tallyDecisions(targets, features, assessable, covered)
-	var releaseFailures []string
-	if options.release != "" {
-		releaseFailures = checkRelease(options.release, features, assessable, covered)
+	progress := func(version string) releaseReport {
+		return buildReleaseReport(version, targets, features, assessable, covered)
 	}
+	var releaseFailures []string
+	var releaseRpt releaseReport
+	if options.release != "" {
+		releaseRpt = progress(options.release)
+		releaseFailures = releaseRpt.failures()
+	}
+	progressOnly := options.report || options.jsonOut || options.recordPath != ""
 
 	sort.Strings(proven)
 	sort.Strings(missing)
 	sort.Strings(strictAreaMissing)
 
-	fmt.Fprintf(stdout, "feature-coverage ledger — %d features x %d targets\n", len(features), len(targets))
-	fmt.Fprintf(stdout, "targets present: %s\n", presentList(targets, assessable))
-	fmt.Fprintf(stdout, "applicable cells: %d | proven: %d | missing: %d | unassessable (target root absent): %d\n\n",
-		applicable, ok, miss, unassessable)
-	fmt.Fprintln(stdout, "PER-TARGET:")
-	for _, tgt := range targets {
-		tally := byTarget[tgt]
-		state := ""
-		if !assessable[tgt] {
-			state = " (unassessable)"
-		}
-		fmt.Fprintf(stdout, "  %s%s: applicable=%d proven=%d missing=%d unassessable=%d\n",
-			tgt, state, tally.Applicable, tally.Proven, tally.Missing, tally.Unassessable)
-	}
-	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "PER-SURFACE DECISIONS:")
-	for _, tgt := range targets {
-		if tgt == serverTarget {
-			continue
-		}
-		d := decisions[tgt]
-		state := ""
-		if !assessable[tgt] {
-			state = " (unassessable)"
-		}
-		fmt.Fprintf(stdout, "  %s%s: supported=%d planned=%d unsupported=%d undecided=%d unticketed=%d\n",
-			tgt, state, d.Supported, d.Planned, d.Unsupported, d.Undecided, d.Unticketed)
-	}
-	fmt.Fprintln(stdout)
-
-	if len(proven) > 0 {
-		fmt.Fprintf(stdout, "PROVEN (%d):\n", len(proven))
-		for _, p := range proven {
-			fmt.Fprintf(stdout, "  ok  %s\n", p)
+	if !progressOnly {
+		fmt.Fprintf(stdout, "feature-coverage ledger — %d features x %d targets\n", len(features), len(targets))
+		fmt.Fprintf(stdout, "targets present: %s\n", presentList(targets, assessable))
+		fmt.Fprintf(stdout, "applicable cells: %d | proven: %d | missing: %d | unassessable (target root absent): %d\n\n",
+			applicable, ok, miss, unassessable)
+		fmt.Fprintln(stdout, "PER-TARGET:")
+		for _, tgt := range targets {
+			tally := byTarget[tgt]
+			state := ""
+			if !assessable[tgt] {
+				state = " (unassessable)"
+			}
+			fmt.Fprintf(stdout, "  %s%s: applicable=%d proven=%d missing=%d unassessable=%d\n",
+				tgt, state, tally.Applicable, tally.Proven, tally.Missing, tally.Unassessable)
 		}
 		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "PER-SURFACE DECISIONS:")
+		for _, tgt := range targets {
+			if tgt == serverTarget {
+				continue
+			}
+			d := decisions[tgt]
+			state := ""
+			if !assessable[tgt] {
+				state = " (unassessable)"
+			}
+			fmt.Fprintf(stdout, "  %s%s: supported=%d planned=%d unsupported=%d undecided=%d unticketed=%d\n",
+				tgt, state, d.Supported, d.Planned, d.Unsupported, d.Undecided, d.Unticketed)
+		}
+		fmt.Fprintln(stdout)
+
+		if len(proven) > 0 {
+			fmt.Fprintf(stdout, "PROVEN (%d):\n", len(proven))
+			for _, p := range proven {
+				fmt.Fprintf(stdout, "  ok  %s\n", p)
+			}
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintf(stdout, "MISSING (%d applicable, assessable cells with no proof):\n", len(missing))
+		for _, m := range missing {
+			fmt.Fprintf(stdout, "  --  %s\n", m)
+		}
+		if options.gaps {
+			printGaps(stdout, targets, gaps)
+		}
+
 	}
-	fmt.Fprintf(stdout, "MISSING (%d applicable, assessable cells with no proof):\n", len(missing))
-	for _, m := range missing {
-		fmt.Fprintf(stdout, "  --  %s\n", m)
+	switch {
+	case options.jsonOut:
+		if err := writeReleaseJSON(stdout, stamped(releaseRpt, options.now)); err != nil {
+			fmt.Fprintln(stderr, "featurecheck:", err)
+			return 2
+		}
+	case progressOnly:
+		printReleaseReport(stdout, releaseRpt)
 	}
-	if options.gaps {
-		printGaps(stdout, targets, gaps)
+	if options.recordPath != "" {
+		if err := recordReleaseRatchet(options.recordPath, targets, releaseRpt); err != nil {
+			fmt.Fprintln(stderr, "featurecheck:", err)
+			return 1
+		}
+		fmt.Fprintf(info, "\nrecorded the release %s ratchet in %s\n", options.release, options.recordPath)
 	}
 
 	if options.strict && miss > 0 {
@@ -283,7 +342,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	}
 	failed := false
 	if options.ratchetPath != "" {
-		if err := checkRatchet(options.ratchetPath, targets, assessable, byTarget, decisions, stdout); err != nil {
+		if err := checkRatchet(options.ratchetPath, targets, assessable, byTarget, decisions, progress, info); err != nil {
 			fmt.Fprintln(stderr, "\nfeaturecheck:", err)
 			failed = true
 		}
@@ -293,7 +352,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 			len(strictAreaMissing), strings.Join(enforcedAreaNames, ", "), strings.Join(strictAreaMissing, "\n  "))
 		failed = true
 	}
-	if len(releaseFailures) > 0 {
+	if len(releaseFailures) > 0 && !progressOnly {
 		fmt.Fprintf(stderr, "\nfeaturecheck: %d cell(s) targeted at release <= %s are not proven — release gate failing:\n  %s\n",
 			len(releaseFailures), options.release, strings.Join(releaseFailures, "\n  "))
 		failed = true
@@ -337,28 +396,6 @@ func tallyDecisions(targets []string, features []feature, assessable map[string]
 		}
 	}
 	return decisions, gaps
-}
-
-// checkRelease returns every cell whose release is at or before the given
-// version but is not proven. An absent target root cannot prove anything, so
-// its cells fail: the release gate is fail-closed.
-func checkRelease(release string, features []feature, assessable map[string]bool, covered map[string]map[string]bool) []string {
-	var failures []string
-	for _, f := range features {
-		for surface, first := range f.release {
-			if compareVersions(first, release) > 0 {
-				continue
-			}
-			switch {
-			case !assessable[surface]:
-				failures = append(failures, fmt.Sprintf("%s @ %s (release %s; target root absent)", f.id, surface, first))
-			case !covered[surface][f.id]:
-				failures = append(failures, fmt.Sprintf("%s @ %s (release %s)", f.id, surface, first))
-			}
-		}
-	}
-	sort.Strings(failures)
-	return failures
 }
 
 func printGaps(stdout io.Writer, targets []string, gaps map[string]map[string][]string) {
@@ -445,7 +482,7 @@ func parseStrictAreas(value string, features []feature) (map[string]bool, []stri
 	return enforced, enforcedNames, nil
 }
 
-func checkRatchet(path string, targets []string, assessable map[string]bool, byTarget map[string]targetTally, decisions map[string]decisionTally, stdout io.Writer) error {
+func checkRatchet(path string, targets []string, assessable map[string]bool, byTarget map[string]targetTally, decisions map[string]decisionTally, progress func(string) releaseReport, stdout io.Writer) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("reading ratchet: %w", err)
@@ -506,6 +543,9 @@ func checkRatchet(path string, targets []string, assessable map[string]bool, byT
 		if !knownTargets[tgt] {
 			failures = append(failures, fmt.Sprintf("%s is not a registry target", tgt))
 		}
+	}
+	if ratchet.Release != nil {
+		failures = append(failures, checkReleaseRatchet(*ratchet.Release, targets, progress, stdout)...)
 	}
 	if len(failures) > 0 {
 		sort.Strings(failures)

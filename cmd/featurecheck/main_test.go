@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseRegistryRequiresCanonicalFeatureStatus(t *testing.T) {
@@ -635,5 +637,451 @@ func writeSwift(t *testing.T, path, body string) {
 	}
 	if err := os.WriteFile(path, []byte(body+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// releaseRegistry targets 1.0 on four surfaces. At 1.0: web proves two cells
+// and misses one with no ticket; tvOS misses a ticketed cell; iPad misses an
+// unticketed one; androidtv has no source root, so its cell is unassessable.
+// release-later targets 1.1 and must stay out of a 1.0 report.
+const releaseRegistry = `
+schemaVersion: 1
+targets: [server, web, tvos, ipad, androidtv]
+features:
+  - id: pair-device
+    area: auth
+    summary: Pair a device.
+    adr: ["0012"]
+    applies: [server, web, tvos]
+    tickets:
+      tvos: CORE-2700
+    release:
+      web: "1.0"
+      tvos: "1.0"
+    status: partial
+  - id: search-keyword
+    area: browse
+    summary: Search by keyword.
+    adr: ["0011"]
+    applies: [server, web, ipad]
+    release:
+      web: "1.0"
+      ipad: "1.0"
+    status: shipped
+  - id: queue-edit
+    area: playback
+    summary: Edit the play queue.
+    adr: ["0050"]
+    applies: [web, androidtv]
+    release:
+      web: "1.0"
+      androidtv: "1.0"
+    status: planned
+  - id: release-later
+    area: playback
+    summary: Ships after 1.0.
+    adr: ["0050"]
+    applies: [web]
+    release:
+      web: "1.1"
+    status: planned
+`
+
+// releaseFixedNow stamps the JSON document in tests.
+func releaseFixedNow() time.Time { return time.Date(2026, 11, 28, 9, 30, 15, 0, time.UTC) }
+
+// setupReleaseFixture writes releaseRegistry, a web proof for the first two
+// features and the given ratchet. androidRoot makes the androidtv root exist
+// (so it is assessable) instead of absent behind a requiredUnless SKIP line.
+func setupReleaseFixture(t *testing.T, androidRoot bool, ratchet string) string {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	for _, dir := range []string{"testing", "internal", "web", "apple"} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs := []scanJob{
+		{dir: "internal", ext: "_test.go", targets: []string{"server"}},
+		{dir: "web", ext: ".test.ts", targets: []string{"web"}},
+		{dir: "apple", ext: ".swift", targets: []string{"tvos", "ipad"}},
+	}
+	if androidRoot {
+		if err := os.MkdirAll("android", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, scanJob{dir: "android", ext: ".kt", targets: []string{"androidtv"}})
+	} else {
+		jobs = append(jobs, scanJob{dir: "android", ext: ".kt", targets: []string{"androidtv"}, requiredUnless: "android-old"})
+	}
+	withScanJobs(t, jobs)
+	files := map[string]string{
+		registryPath:                         strings.TrimSpace(releaseRegistry) + "\n",
+		filepath.Join("web", "pair.test.ts"): "// feature:pair-device\n// feature:search-keyword\n",
+	}
+	path := filepath.Join("testing", "ratchet.json")
+	files[path] = ratchet
+	for name, body := range files {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+func TestReleaseReportCountsAndExit(t *testing.T) {
+	setupReleaseFixture(t, false, "{}")
+	var stdout, stderr bytes.Buffer
+	code := run(runOptions{release: "1.0", report: true}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run() code = %d, want 0 for -report\nstderr:\n%s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"release 1.0 feature progress: 6 cell(s) targeted, 2 proven, 1 missing with a ticket, 3 missing with no ticket",
+		"  web: targeted=3 proven=2 missing-with-ticket=0 missing-no-ticket=1",
+		"  tvos: targeted=1 proven=0 missing-with-ticket=1 missing-no-ticket=0",
+		"  ipad: targeted=1 proven=0 missing-with-ticket=0 missing-no-ticket=1",
+		"  androidtv (unassessable): targeted=1 proven=0 missing-with-ticket=0 missing-no-ticket=1",
+		"MISSING (4 cell(s), by surface/area):",
+		"  web/playback (1):\n    queue-edit      no ticket\n",
+		"  tvos/auth (1):\n    pair-device     CORE-2700\n",
+		"  ipad/browse (1):\n    search-keyword  no ticket\n",
+		"  androidtv/playback (1):\n    queue-edit      no ticket [target root absent]\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "release-later") {
+		t.Errorf("report lists a 1.1 cell in the 1.0 report:\n%s", out)
+	}
+	if strings.Contains(out, "feature-coverage ledger") {
+		t.Errorf("report prints the full ledger:\n%s", out)
+	}
+	if strings.Contains(stderr.String(), "release gate failing") {
+		t.Errorf("-report reported a release gate failure:\n%s", stderr.String())
+	}
+}
+
+func TestReleaseStrictExitWithoutReport(t *testing.T) {
+	tests := []struct {
+		name     string
+		options  runOptions
+		wantCode int
+		wantErr  []string
+	}{
+		{
+			name:     "strict release fails on unproven cells",
+			options:  runOptions{release: "1.0"},
+			wantCode: 1,
+			wantErr: []string{
+				"4 cell(s) targeted at release <= 1.0 are not proven — release gate failing:",
+				"pair-device @ tvos (release 1.0)",
+				"search-keyword @ ipad (release 1.0)",
+				"queue-edit @ web (release 1.0)",
+				"queue-edit @ androidtv (release 1.0; target root absent)",
+			},
+		},
+		{
+			name:     "json exits zero on unproven cells",
+			options:  runOptions{release: "1.0", jsonOut: true},
+			wantCode: 0,
+		},
+		{
+			name:     "report without a release is a usage error",
+			options:  runOptions{report: true},
+			wantCode: 2,
+			wantErr:  []string{"-report, -json and -record-release-ratchet need -release X.Y"},
+		},
+		{
+			name:     "json without a release is a usage error",
+			options:  runOptions{jsonOut: true},
+			wantCode: 2,
+			wantErr:  []string{"need -release X.Y"},
+		},
+		{
+			name:     "record without a release is a usage error",
+			options:  runOptions{recordPath: "testing/ratchet.json"},
+			wantCode: 2,
+			wantErr:  []string{"need -release X.Y"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupReleaseFixture(t, false, "{}")
+			var stdout, stderr bytes.Buffer
+			if code := run(tt.options, &stdout, &stderr); code != tt.wantCode {
+				t.Fatalf("run() code = %d, want %d\nstderr:\n%s", code, tt.wantCode, stderr.String())
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
+func TestReleaseJSONSchema(t *testing.T) {
+	setupReleaseFixture(t, false, "{}")
+	var stdout, stderr bytes.Buffer
+	code := run(runOptions{release: "1.0", jsonOut: true, now: releaseFixedNow}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("run() code = %d, want 0\nstderr:\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "SKIP android") {
+		t.Errorf("scan notes belong on stderr beside the JSON, got:\n%s", stderr.String())
+	}
+	// Decoding strictly pins the schema: an unknown or renamed field fails.
+	var got releaseReport
+	decoder := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&got); err != nil {
+		t.Fatalf("stdout is not a release report: %v\n%s", err, stdout.String())
+	}
+	if decoder.More() {
+		t.Fatalf("stdout holds more than one JSON document:\n%s", stdout.String())
+	}
+	if got.SchemaVersion != 1 || got.Release != "1.0" || got.Generated != "2026-11-28T09:30:15Z" {
+		t.Errorf("header = {%d %q %q}, want {1 \"1.0\" \"2026-11-28T09:30:15Z\"}", got.SchemaVersion, got.Release, got.Generated)
+	}
+	wantSurfaces := []releaseSurface{
+		{Surface: "web", Assessable: true, Targeted: 3, Proven: 2, Missing: 1, MissingUnticketed: 1},
+		{Surface: "tvos", Assessable: true, Targeted: 1, Missing: 1, MissingTicketed: 1},
+		{Surface: "ipad", Assessable: true, Targeted: 1, Missing: 1, MissingUnticketed: 1},
+		{Surface: "androidtv", Targeted: 1, Missing: 1, MissingUnticketed: 1},
+	}
+	if len(got.Surfaces) != len(wantSurfaces) {
+		t.Fatalf("surfaces = %#v, want %#v", got.Surfaces, wantSurfaces)
+	}
+	for i, want := range wantSurfaces {
+		if got.Surfaces[i] != want {
+			t.Errorf("surfaces[%d] = %#v, want %#v", i, got.Surfaces[i], want)
+		}
+	}
+	wantCells := []releaseCell{
+		{Feature: "pair-device", Area: "auth", Surface: "web", Release: "1.0", Status: "proven"},
+		{Feature: "search-keyword", Area: "browse", Surface: "web", Release: "1.0", Status: "proven"},
+		{Feature: "queue-edit", Area: "playback", Surface: "web", Release: "1.0", Status: "missing"},
+		{Feature: "pair-device", Area: "auth", Surface: "tvos", Release: "1.0", Status: "missing", Ticket: "CORE-2700"},
+		{Feature: "search-keyword", Area: "browse", Surface: "ipad", Release: "1.0", Status: "missing"},
+		{Feature: "queue-edit", Area: "playback", Surface: "androidtv", Release: "1.0", Status: "unassessable"},
+	}
+	if len(got.Cells) != len(wantCells) {
+		t.Fatalf("cells = %#v, want %#v", got.Cells, wantCells)
+	}
+	for i, want := range wantCells {
+		if got.Cells[i] != want {
+			t.Errorf("cells[%d] = %#v, want %#v", i, got.Cells[i], want)
+		}
+	}
+	// The totals are derived from the cells; keep them from drifting apart.
+	for _, row := range got.Surfaces {
+		var targeted, proven, ticketed int
+		for _, cell := range got.Cells {
+			if cell.Surface != row.Surface {
+				continue
+			}
+			targeted++
+			if cell.Status == "proven" {
+				proven++
+			} else if cell.Ticket != "" {
+				ticketed++
+			}
+		}
+		if row.Targeted != targeted || row.Proven != proven || row.MissingTicketed != ticketed || row.Missing != targeted-proven {
+			t.Errorf("%s totals %#v disagree with its cells", row.Surface, row)
+		}
+	}
+	for _, key := range []string{`"schemaVersion"`, `"generated"`, `"surfaces"`, `"cells"`, `"missingUnticketed"`, `"ticket"`} {
+		if !strings.Contains(stdout.String(), key) {
+			t.Errorf("JSON missing key %s:\n%s", key, stdout.String())
+		}
+	}
+}
+
+func TestReleaseRatchetFloorAndCeiling(t *testing.T) {
+	// Counts at 1.0 with every root present except androidtv's:
+	// web proven=2 unticketed=1, tvos proven=0 unticketed=0, ipad proven=0
+	// unticketed=1, androidtv unticketed=1 (floor skipped).
+	const recorded = `{"schemaVersion":1,"targets":{"server":{"minProven":0}},"release":{"version":"1.0","surfaces":{` +
+		`"web":{"minProven":2,"maxUnticketedMissing":1},` +
+		`"tvos":{"minProven":0,"maxUnticketedMissing":0},` +
+		`"ipad":{"minProven":0,"maxUnticketedMissing":1},` +
+		`"androidtv":{"minProven":5,"maxUnticketedMissing":1}}}}`
+	tests := []struct {
+		name       string
+		ratchet    string
+		wantCode   int
+		wantStdout []string
+		wantStderr []string
+	}{
+		{
+			name:     "recorded values pass while cells are unfinished",
+			ratchet:  recorded,
+			wantCode: 0,
+			wantStdout: []string{
+				"RATCHET ok release 1.0 web: proven=2 minProven=2",
+				"RATCHET ok release 1.0 web: missing-no-ticket=1 maxUnticketedMissing=1",
+				"RATCHET skip release 1.0 androidtv: target root absent",
+				"RATCHET ok release 1.0 androidtv: missing-no-ticket=1 maxUnticketedMissing=1",
+			},
+		},
+		{
+			name:       "a dropped floor fails",
+			ratchet:    strings.Replace(recorded, `"web":{"minProven":2`, `"web":{"minProven":3`, 1),
+			wantCode:   1,
+			wantStderr: []string{"release 1.0 web proven=2 below ratchet minProven=3"},
+		},
+		{
+			name:       "a raised ceiling fails",
+			ratchet:    strings.Replace(recorded, `"web":{"minProven":2,"maxUnticketedMissing":1}`, `"web":{"minProven":2,"maxUnticketedMissing":0}`, 1),
+			wantCode:   1,
+			wantStderr: []string{"release 1.0 web missing-no-ticket=1 above ratchet maxUnticketedMissing=0"},
+		},
+		{
+			name:       "a surface with no entry has floor and ceiling zero",
+			ratchet:    strings.Replace(recorded, `"ipad":{"minProven":0,"maxUnticketedMissing":1},`, ``, 1),
+			wantCode:   1,
+			wantStderr: []string{"release 1.0 ipad missing-no-ticket=1 above ratchet maxUnticketedMissing=0"},
+		},
+		{
+			name:       "malformed version",
+			ratchet:    strings.Replace(recorded, `"version":"1.0"`, `"version":"one"`, 1),
+			wantCode:   1,
+			wantStderr: []string{`release ratchet version "one" is not a version`},
+		},
+		{
+			name:       "server is not a release surface",
+			ratchet:    strings.Replace(recorded, `"tvos":{`, `"server":{"minProven":0,"maxUnticketedMissing":0},"tvos":{`, 1),
+			wantCode:   1,
+			wantStderr: []string{`release ratchet surface "server" is not a registry surface`},
+		},
+		{
+			name:       "negative ceiling",
+			ratchet:    strings.Replace(recorded, `"tvos":{"minProven":0,"maxUnticketedMissing":0}`, `"tvos":{"minProven":0,"maxUnticketedMissing":-1}`, 1),
+			wantCode:   1,
+			wantStderr: []string{"release ratchet tvos maxUnticketedMissing is negative"},
+		},
+		{
+			name:     "a ratchet without a release section checks nothing extra",
+			ratchet:  `{"schemaVersion":1,"targets":{"server":{"minProven":0}}}`,
+			wantCode: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := setupReleaseFixture(t, false, tt.ratchet)
+			var stdout, stderr bytes.Buffer
+			code := run(runOptions{ratchetPath: path}, &stdout, &stderr)
+			if code != tt.wantCode {
+				t.Fatalf("run() code = %d, want %d\nstdout:\n%s\nstderr:\n%s", code, tt.wantCode, stdout.String(), stderr.String())
+			}
+			for _, want := range tt.wantStdout {
+				if !strings.Contains(stdout.String(), want) {
+					t.Errorf("stdout missing %q:\n%s", want, stdout.String())
+				}
+			}
+			for _, want := range tt.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr missing %q:\n%s", want, stderr.String())
+				}
+			}
+		})
+	}
+}
+
+func TestRecordReleaseRatchet(t *testing.T) {
+	const before = `{
+  "schemaVersion": 1,
+  "targets": {
+    "server": { "minProven": 0 },
+    "web": { "minProven": 1, "maxUndecided": 9, "maxUnticketed": 9 }
+  }
+}
+`
+	t.Run("rewrites only the release section from measured counts", func(t *testing.T) {
+		path := setupReleaseFixture(t, true, before)
+		var stdout, stderr bytes.Buffer
+		if code := run(runOptions{release: "1.0", recordPath: path}, &stdout, &stderr); code != 0 {
+			t.Fatalf("run() code = %d, want 0\nstderr:\n%s", code, stderr.String())
+		}
+		got, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.TrimSuffix(before, "\n}\n") + `,
+  "release": {
+    "version": "1.0",
+    "surfaces": {
+      "web": { "minProven": 2, "maxUnticketedMissing": 1 },
+      "tvos": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "ipad": { "minProven": 0, "maxUnticketedMissing": 1 },
+      "androidtv": { "minProven": 0, "maxUnticketedMissing": 1 }
+    }
+  }
+}
+`
+		if string(got) != want {
+			t.Fatalf("recorded ratchet =\n%s\nwant\n%s", got, want)
+		}
+		if !strings.Contains(stdout.String(), "recorded the release 1.0 ratchet in") {
+			t.Errorf("stdout does not say what was recorded:\n%s", stdout.String())
+		}
+		// The recorded numbers are the ones the next ratchet run measures.
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(runOptions{ratchetPath: path}, &stdout, &stderr); code != 0 {
+			t.Fatalf("ratchet after record: code = %d, want 0\nstderr:\n%s", code, stderr.String())
+		}
+	})
+	t.Run("refuses while a surface with release cells has no root", func(t *testing.T) {
+		path := setupReleaseFixture(t, false, before)
+		var stdout, stderr bytes.Buffer
+		if code := run(runOptions{release: "1.0", recordPath: path}, &stdout, &stderr); code != 1 {
+			t.Fatalf("run() code = %d, want 1\nstderr:\n%s", code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "target root absent for androidtv") {
+			t.Errorf("stderr does not name the absent surface:\n%s", stderr.String())
+		}
+		got, err := os.ReadFile(filepath.Clean(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != before {
+			t.Errorf("refused record changed the ratchet:\n%s", got)
+		}
+	})
+}
+
+func TestFormatRatchetFileKeepsTheCommittedLayout(t *testing.T) {
+	const committed = `{
+  "schemaVersion": 1,
+  "targets": {
+    "server": { "minProven": 50 },
+    "web": { "minProven": 59, "maxUndecided": 62, "maxUnticketed": 72 }
+  },
+  "release": {
+    "version": "1.0",
+    "surfaces": {
+      "web": { "minProven": 7, "maxUnticketedMissing": 2 }
+    }
+  }
+}
+`
+	var ratchet ratchetFile
+	if err := json.Unmarshal([]byte(committed), &ratchet); err != nil {
+		t.Fatal(err)
+	}
+	got, err := formatRatchetFile(ratchet, []string{"server", "web", "tvos"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != committed {
+		t.Errorf("formatRatchetFile() =\n%s\nwant\n%s", got, committed)
+	}
+	if _, err := formatRatchetFile(ratchet, []string{"server"}); err == nil {
+		t.Error("formatRatchetFile() accepted a target the registry lacks")
 	}
 }

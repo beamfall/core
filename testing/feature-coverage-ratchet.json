@@ -10,5 +10,18 @@
     "androidmobile": { "minProven": 16, "maxUndecided": 115, "maxUnticketed": 62 },
     "macos": { "minProven": 31, "maxUndecided": 121, "maxUnticketed": 41 },
     "windows": { "minProven": 0, "maxUndecided": 148, "maxUnticketed": 45 }
+  },
+  "release": {
+    "version": "1.0",
+    "surfaces": {
+      "web": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "tvos": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "androidtv": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "iphone": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "ipad": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "androidmobile": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "macos": { "minProven": 0, "maxUnticketedMissing": 0 },
+      "windows": { "minProven": 0, "maxUnticketedMissing": 0 }
+    }
   }
 }

@@ -1,14 +1,14 @@
 ## 1. featurecheck
 
-- [ ] 1.1 Compute release progress once and derive the strict failures from it
-- [ ] 1.2 Add `-report` and `-json`
-- [ ] 1.3 Add the ratchet `release` section check and `-record-release-ratchet`
-- [ ] 1.4 Unit tests for report counts, JSON schema, floor, ceiling and the strict exit
+- [x] 1.1 Compute release progress once and derive the strict failures from it
+- [x] 1.2 Add `-report` and `-json`
+- [x] 1.3 Add the ratchet `release` section check and `-record-release-ratchet`
+- [x] 1.4 Unit tests for report counts, JSON schema, floor, ceiling and the strict exit
 
 ## 2. Targets and docs
 
-- [ ] 2.1 Add `release-progress`, `release-feature-gate` and `release-ratchet-record`
-- [ ] 2.2 Document the flags in `cmd/featurecheck`, the `testing/features.yaml` header and the coverage docs
+- [x] 2.1 Add `release-progress`, `release-feature-gate` and `release-ratchet-record`
+- [x] 2.2 Document the flags in `cmd/featurecheck`, the `testing/features.yaml` header and the coverage docs
 
 ## 3. Verify and close
 

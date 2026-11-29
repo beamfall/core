@@ -50,6 +50,17 @@
 #       web: "1.0"            the owner's per-release feature gate.
 #                             `featurecheck -release 1.0` fails unless every cell
 #                             targeted at 1.0 or earlier is proven.
+#   Release progress and the cut (no `server`; it has no release blocks):
+#     make release-progress RELEASE=1.0       per-surface totals and the missing
+#                                             cells by surface and area, with
+#                                             tickets; JSON in .cache/release-progress/
+#     make release-feature-gate RELEASE=1.0   strict `featurecheck -release 1.0`,
+#                                             run at the release cut, not in `make gate`
+#     make release-ratchet-record RELEASE=1.0 re-record the floor of proven cells and
+#                                             the ceiling of unticketed missing cells
+#                                             per surface (the `release` section of
+#                                             feature-coverage-ratchet.json); the
+#                                             existing gate step enforces it.
 #   fullParity lists the surfaces that support everything the server supports
 #   (owner, 2026-11-18): web is the functional gold standard, and the Mac and
 #   Windows viewers match the server.
