@@ -67,6 +67,11 @@ func reserveOutput(dst string) (*outputTemp, error) {
 	if dir == "" || base == "" || base == "." || base == string(filepath.Separator) {
 		return nil, ErrPathSwapped
 	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolving destination directory: %w", err)
+	}
+	dir = absDir
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("opening destination directory: %w", err)

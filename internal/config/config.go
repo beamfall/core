@@ -761,6 +761,11 @@ func validate(cfg Config) (Config, error) {
 	if cfg.DataDir == "" {
 		return Config{}, errors.New("data-dir is required")
 	}
+	absDataDir, err := filepath.Abs(cfg.DataDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve data-dir %q: %w", cfg.DataDir, err)
+	}
+	cfg.DataDir = absDataDir
 	if cfg.TranscodeCap < 1 {
 		return Config{}, errors.New("transcode-cap must be at least 1")
 	}
@@ -769,6 +774,11 @@ func validate(cfg Config) (Config, error) {
 		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
 			return Config{}, err
 		}
+		absScratch, err := filepath.Abs(cfg.TranscodeScratchDir)
+		if err != nil {
+			return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
+		}
+		cfg.TranscodeScratchDir = absScratch
 	} else {
 		cfg.TranscodeScratchDir = filepath.Join(cfg.DataDir, "transcode")
 	}

@@ -111,6 +111,12 @@ func sandboxProfileFor(conf confinement, shimPath, binPath string) string {
 // inherited @rpath chains and reexported/weak/upward dylibs. Sibling files in
 // the executable's or library directories are never granted.
 func sandboxBinaryRuntimeLibs(binPath string) []string {
+	if binPath == "" {
+		return nil
+	}
+	if abs, err := filepath.Abs(binPath); err == nil {
+		binPath = abs
+	}
 	resolvedBin, err := filepath.EvalSymlinks(binPath)
 	if err != nil {
 		resolvedBin = binPath
@@ -335,14 +341,15 @@ func isCoveredBySystemSandboxRoot(p string) bool {
 	return false
 }
 
-// sandboxResolvePaths expands each allow-list path to both its literal form and
-// its symlink-resolved real form, de-duplicated. macOS resolves SBPL subpath
-// rules against the kernel's canonical (real) path, but a job path may arrive
-// through a symlinked prefix — most importantly the per-process temp dir under
-// /var/folders, which is a symlink to /private/var/folders. Granting only the
-// literal path would let the kernel see the resolved path and deny the write
-// (an abort trap). Granting both forms keeps a legitimate convert working while
-// still scoping the grant to exactly the job's directory subtree.
+// sandboxResolvePaths expands each allow-list path to both its absolute form
+// and its symlink-resolved real form, de-duplicated. macOS resolves SBPL
+// subpath and literal rules against the kernel's canonical (real, absolute)
+// path, so a relative path would never match and a job path arriving through a
+// symlinked prefix — most importantly the per-process temp dir under
+// /var/folders, which is a symlink to /private/var/folders — would let the
+// kernel see the resolved path and deny the write (an abort trap). Resolving
+// relative paths first and granting both forms keeps a legitimate job working
+// while still scoping the grant to exactly the job's directory subtree.
 func sandboxResolvePaths(paths []string) []string {
 	seen := make(map[string]struct{}, len(paths)*2)
 	out := make([]string, 0, len(paths)*2)
@@ -357,6 +364,12 @@ func sandboxResolvePaths(paths []string) []string {
 		out = append(out, p)
 	}
 	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
 		add(p)
 		if resolved, err := filepath.EvalSymlinks(p); err == nil {
 			add(resolved)
