@@ -159,4 +159,6 @@ package store
 // CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
 // into, read by Library on the direct byte route's open, off the entity-query
 // hot path.
-const schemaFreezeCatalogMigrations = 141
+// CORE-3667 adds 0146 subscription notification preferences, inbox batch size
+// and a receipt ledger scoped to the catalogue write path.
+const schemaFreezeCatalogMigrations = 142

@@ -868,6 +868,11 @@
       "tier": "session"
     },
     {
+      "field": "notification",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "notifications",
       "effect": "read",
       "tier": "session"
@@ -1618,6 +1623,11 @@
       "tier": "session"
     },
     {
+      "field": "setfollownotifications",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "sethomelayout",
       "effect": "write",
       "tier": "session"
@@ -1778,6 +1788,11 @@
       "tier": "session"
     },
     {
+      "field": "setsubscriptionnotificationsettings",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "setsubscriptionretention",
       "effect": "write",
       "tier": "session"
@@ -1874,6 +1889,11 @@
     },
     {
       "field": "subscriptionfollow",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "subscriptionnotificationsettings",
       "effect": "read",
       "tier": "session"
     },
@@ -23410,6 +23430,44 @@
       ]
     },
     {
+      "field": "notification",
+      "kind": "object",
+      "children": [
+        {
+          "name": "body",
+          "kind": "scalar"
+        },
+        {
+          "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaCount",
+          "kind": "scalar"
+        },
+        {
+          "name": "read",
+          "kind": "scalar"
+        },
+        {
+          "name": "ref",
+          "kind": "scalar"
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "notifications",
       "kind": "object",
       "children": [
@@ -23427,6 +23485,10 @@
         },
         {
           "name": "kind",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaCount",
           "kind": "scalar"
         },
         {
@@ -58422,6 +58484,10 @@
           "kind": "scalar"
         },
         {
+          "name": "newEntryNotifications",
+          "kind": "scalar"
+        },
+        {
           "name": "newEntryRoute",
           "kind": "scalar"
         },
@@ -58441,6 +58507,36 @@
         },
         {
           "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "newEntryNotifications",
+          "kind": "scalar"
+        },
+        {
+          "name": "newEntryRoute",
+          "kind": "scalar"
+        },
+        {
+          "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setfollownotifications",
+      "kind": "object",
+      "children": [
+        {
+          "name": "followed",
+          "kind": "scalar"
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "newEntryNotifications",
           "kind": "scalar"
         },
         {
@@ -64475,6 +64571,32 @@
       ]
     },
     {
+      "field": "setsubscriptionnotificationsettings",
+      "kind": "object",
+      "children": [
+        {
+          "name": "enabled",
+          "kind": "scalar"
+        },
+        {
+          "name": "quietEnd",
+          "kind": "scalar"
+        },
+        {
+          "name": "quietStart",
+          "kind": "scalar"
+        },
+        {
+          "name": "timeZone",
+          "kind": "scalar"
+        },
+        {
+          "name": "webPushKey",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "setsubscriptionretention",
       "kind": "object",
       "children": [
@@ -66209,11 +66331,41 @@
           "kind": "scalar"
         },
         {
+          "name": "newEntryNotifications",
+          "kind": "scalar"
+        },
+        {
           "name": "newEntryRoute",
           "kind": "scalar"
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "subscriptionnotificationsettings",
+      "kind": "object",
+      "children": [
+        {
+          "name": "enabled",
+          "kind": "scalar"
+        },
+        {
+          "name": "quietEnd",
+          "kind": "scalar"
+        },
+        {
+          "name": "quietStart",
+          "kind": "scalar"
+        },
+        {
+          "name": "timeZone",
+          "kind": "scalar"
+        },
+        {
+          "name": "webPushKey",
           "kind": "scalar"
         }
       ]

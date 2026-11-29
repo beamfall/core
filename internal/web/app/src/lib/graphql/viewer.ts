@@ -640,7 +640,7 @@ function newCommandID(): string {
 }
 
 const NOTIFICATIONS_QUERY =
-  "query Notifications($unreadOnly: Boolean, $limit: Int) { notifications(unreadOnly: $unreadOnly, limit: $limit) { id kind title body ref createdAt read } }";
+  "query Notifications($unreadOnly: Boolean, $limit: Int) { notifications(unreadOnly: $unreadOnly, limit: $limit) { id kind title body ref createdAt read mediaCount } }";
 
 /** Notifications — reveal-filtered, per-Profile in-app inbox fallback. */
 export async function fetchNotifications(

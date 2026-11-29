@@ -73,6 +73,7 @@ type Notification struct {
 	Ref                string
 	CreatedAt          time.Time
 	ReadAt             time.Time
+	MediaCount         int
 }
 
 // CreateNotification inserts one inbox notification for a recipient Profile. It
@@ -149,7 +150,7 @@ func (s *Store) ListNotifications(ctx context.Context, recipient ProfileID, filt
 	}
 	args = append(args, limit)
 	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms
+		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
 		FROM notification
 		WHERE `+where+`
 		ORDER BY created_at_ms DESC, id DESC
@@ -190,7 +191,7 @@ func (s *Store) NotificationByID(ctx context.Context, id string, recipient Profi
 	}
 	args = append(args, id)
 	n, err := scanNotification(s.catalogR.QueryRowContext(ctx, `
-		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms
+		SELECT id, recipient_profile_id, kind, title, body, library_id, ref, created_at_ms, read_at_ms, media_count
 		FROM notification
 		WHERE `+where+` AND id = ?`, args...))
 	if err != nil {
@@ -296,8 +297,13 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 			args = append(args, library.ID)
 		}
 	}
-	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")"
-	return where, args, nil
+	certification, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
+	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")" + `
+		AND (kind <> 'subscription-new' OR EXISTS (
+			SELECT 1 FROM media m WHERE m.id = notification.ref AND m.library_id = notification.library_id
+			  AND m.trashed_at_ms IS NULL` + certification + `
+		))`
+	return where, append(args, certArgs...), nil
 }
 
 // notificationLibraryVisible reports whether a notification's library_id is
@@ -330,7 +336,7 @@ func scanNotification(row rowScanner) (Notification, error) {
 	var recipient, kind, libraryID string
 	var createdMS int64
 	var readMS sql.NullInt64
-	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS); err != nil {
+	if err := row.Scan(&n.ID, &recipient, &kind, &n.Title, &n.Body, &libraryID, &n.Ref, &createdMS, &readMS, &n.MediaCount); err != nil {
 		return Notification{}, err
 	}
 	n.RecipientProfileID = ProfileID(recipient)

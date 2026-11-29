@@ -40,6 +40,11 @@ import (
 // fields). The map is the source the reflection walk consumes; it intentionally
 // holds no behavior, only shape.
 var resultTypes = map[string]any{
+	"notification":                        NotificationInfo{},
+	"subscriptionnotificationsettings":    SubscriptionNotificationSettingsInfo{},
+	"setfollownotifications":              FollowInfo{},
+	"setsubscriptionnotificationsettings": SubscriptionNotificationSettingsInfo{},
+
 	// Unauthenticated.
 	"serverinfo": ServerInfo{},
 

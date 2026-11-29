@@ -577,6 +577,7 @@ export interface MyStreamTokenInfo {
 
 /** One reveal-filtered inbox row (graph.NotificationInfo). */
 export interface NotificationInfo {
+  mediaCount?: number;
   id: string;
   kind: string;
   title: string;
@@ -1255,6 +1256,7 @@ export interface FollowInfo {
   title: string;
   followed: boolean;
   newEntryRoute: string;
+  newEntryNotifications?: boolean;
 }
 
 /** The viewer-safe refreshSubscription response. */

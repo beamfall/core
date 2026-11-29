@@ -45,6 +45,8 @@ var originalScopedFields = []string{
 	"refreshsubscription",
 	"setsubscriptiondownloadpolicy",
 	"subscriptionentries",
+	"notification",
+	"subscriptionnotificationsettings",
 	"subscriptionfollow", // CORE-2959: viewer-safe follow state and route
 	"apikeys",
 	"apitokens",
@@ -368,6 +370,8 @@ var originalScopedFields = []string{
 	"setrating",                 // CORE-1194: personal rating set/clear
 	"setcontinuewatchinghidden", // CORE-2039: remove from / restore to Continue Watching, keeping progress
 	"setfollow",
+	"setfollownotifications",
+	"setsubscriptionnotificationsettings",
 	"setfollownewentryroute", // CORE-2958: per-follow new-entry route (own Profile)
 	"setlibraryaiindexing",
 	"skipdetectionenabled",    // ENR-7 (ADR-0048 Decision 3/6): per-Library skip-detection toggle (read)
