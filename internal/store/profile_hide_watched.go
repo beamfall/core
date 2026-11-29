@@ -160,9 +160,10 @@ func (s *Store) profileSourceItemsLocked(ctx context.Context, filter LibraryFilt
 }
 
 type sourceProfileVisibility struct {
-	watched map[MediaID]bool
-	muted   bool
-	seen    map[MediaID]bool
+	watched   map[MediaID]bool
+	muted     bool
+	relations map[LibraryID]*sql.DB
+	seen      map[MediaID]bool
 }
 
 func (s *Store) sourceProfileVisibilityLocked(ctx context.Context, query SourceQuery) (*sourceProfileVisibility, error) {
@@ -181,7 +182,14 @@ func (s *Store) sourceProfileVisibilityLocked(ctx context.Context, query SourceQ
 	if err != nil || watched == nil && !muted {
 		return nil, err
 	}
-	return &sourceProfileVisibility{watched: watched, muted: muted, seen: make(map[MediaID]bool)}, nil
+	visibility := &sourceProfileVisibility{watched: watched, muted: muted, seen: make(map[MediaID]bool)}
+	if muted {
+		visibility.relations = make(map[LibraryID]*sql.DB)
+		for _, plane := range s.unsealedEncryptedPlanesLocked() {
+			visibility.relations[plane.libraryID] = plane.reader
+		}
+	}
+	return visibility, nil
 }
 
 func (s *Store) visibleSourceBatchLocked(ctx context.Context, filter LibraryFilter, profileID ProfileID, visibility *sourceProfileVisibility, items []SourceItem) ([]SourceItem, error) {
@@ -190,7 +198,7 @@ func (s *Store) visibleSourceBatchLocked(ctx context.Context, filter LibraryFilt
 	}
 	if visibility.muted {
 		var err error
-		items, err = s.applyMuteFilterLocked(ctx, s.catalogR, profileID, filter, items)
+		items, err = s.applySourceMutesLocked(ctx, filter, profileID, visibility.relations, items)
 		if err != nil {
 			return nil, err
 		}
@@ -204,6 +212,44 @@ func (s *Store) visibleSourceBatchLocked(ctx context.Context, filter LibraryFilt
 		visibility.seen[item.ID] = true
 		return seen
 	}), nil
+}
+
+// applySourceMutesLocked evaluates each item's relations beside its catalog
+// row, then restores source order with the surviving membership annotations.
+func (s *Store) applySourceMutesLocked(ctx context.Context, filter LibraryFilter, profileID ProfileID, readers map[LibraryID]*sql.DB, items []SourceItem) ([]SourceItem, error) {
+	if len(readers) == 0 {
+		return s.applyMuteFilterLocked(ctx, s.catalogR, profileID, filter, items)
+	}
+	byPlane := make(map[*sql.DB][]SourceItem)
+	for _, item := range items {
+		reader := readers[item.LibraryID]
+		if reader == nil {
+			reader = s.catalogR
+		}
+		byPlane[reader] = append(byPlane[reader], item)
+	}
+	type itemKey struct {
+		library LibraryID
+		id      MediaID
+		kind    string
+	}
+	kept := make(map[itemKey]SourceItem, len(items))
+	for reader, batch := range byPlane {
+		batch, err := s.applyMuteFilterLocked(ctx, reader, profileID, filter, batch)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range batch {
+			kept[itemKey{item.LibraryID, item.ID, item.Kind}] = item
+		}
+	}
+	out := items[:0]
+	for _, original := range items {
+		if item, ok := kept[itemKey{original.LibraryID, original.ID, original.Kind}]; ok {
+			out = append(out, item)
+		}
+	}
+	return out, nil
 }
 
 // profileHasMutesLocked reports whether the Profile has any Mute. The caller holds s.mu.

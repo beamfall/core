@@ -390,6 +390,7 @@ type browseProgress struct {
 	watched     bool
 	inProgress  bool
 	lastWatched int64
+	lastPlayed  int64
 	plays       int64
 }
 
@@ -426,6 +427,7 @@ func (s *Store) browseProgressLocked(ctx context.Context, profileID ProfileID) (
 			watched:     watched != 0,
 			inProgress:  watched == 0 && position >= resumeFloorSeconds && channelContext == 0,
 			lastWatched: last,
+			lastPlayed:  played.Int64,
 			plays:       max(plays, 0),
 		}
 	}
@@ -567,31 +569,36 @@ func libraryBrowseAudienceScores(ctx context.Context, reader *sql.DB, visible []
 
 // libraryBrowseRatingsLocked attaches the Profile's own Media ratings.
 func (s *Store) libraryBrowseRatingsLocked(ctx context.Context, profileID ProfileID, candidates []libraryBrowseCandidate) error {
-	rows, err := s.eventsR.QueryContext(ctx, `
-		SELECT target_id, rating
-		FROM item_rating
-		WHERE profile_id = ? AND target_kind = ?
-	`, profileID, ItemTargetMedia)
+	byMedia, err := s.browseRatingsLocked(ctx, profileID, ItemTargetMedia)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	byMedia := map[MediaID]int{}
-	for rows.Next() {
-		var id MediaID
-		var rating int
-		if err := rows.Scan(&id, &rating); err != nil {
-			return err
-		}
-		byMedia[id] = rating
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for i := range candidates {
 		candidates[i].rating = byMedia[candidates[i].item.ID]
 	}
 	return nil
+}
+
+func (s *Store) browseRatingsLocked(ctx context.Context, profileID ProfileID, kind string) (map[MediaID]int, error) {
+	rows, err := s.eventsR.QueryContext(ctx, `
+		SELECT target_id, rating
+		FROM item_rating
+		WHERE profile_id = ? AND target_kind = ?
+	`, profileID, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ratings := map[MediaID]int{}
+	for rows.Next() {
+		var id MediaID
+		var rating int
+		if err := rows.Scan(&id, &rating); err != nil {
+			return nil, err
+		}
+		ratings[id] = rating
+	}
+	return ratings, rows.Err()
 }
 
 // libraryBrowseEntityTitles lists the Entities of one kind that at least one

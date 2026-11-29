@@ -2419,9 +2419,8 @@ func entityRelationFilterSQL(filter *EntityFilter, visible []LibraryID, liveOnly
 // containerRollUpSQL wraps the "all-items" candidate query matched so each
 // Media held by a member container whose parent container is live and in a
 // visible Library is listed once as that parent Entity; every other Media is
-// listed as itself. Both kinds sort together by title. placeholders and
-// visible are the visible-Library binds matched already uses; the returned
-// args follow matched's, before LIMIT and OFFSET.
+// listed as itself. placeholders and visible are the visible-Library binds
+// matched already uses; the returned args follow matched's.
 func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []string, visible []LibraryID) (string, []any) {
 	hasClimbed := len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0
 	hasDirect := len(rollUp.DirectRelations) > 0
@@ -2508,9 +2507,7 @@ func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []
 		WHERE id NOT IN (SELECT media_id FROM tops)
 		UNION ALL
 		SELECT top_id, 'entity', top_title, top_library_id, 0, group_concat(media_id, char(31)) FROM tops
-		GROUP BY top_id, top_title, top_library_id
-		ORDER BY 3 COLLATE NOCASE, 1
-		LIMIT ? OFFSET ?`, args
+		GROUP BY top_id, top_title, top_library_id`, args
 }
 
 func (s *Store) sourceItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilters map[string]any, entityFilter *EntityFilter, limit, offset int) ([]SourceItem, error) {
@@ -4036,15 +4033,38 @@ func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, sour
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
+	statement, args, err := allItemsSelection(visible, source, certClause, certArgs)
+	if err != nil {
+		return nil, err
+	}
+	// #nosec G202 -- the selection contains only generated predicates and bound values.
+	rows, err := reader.QueryContext(ctx, statement+`
+		ORDER BY 3 COLLATE NOCASE, 1 LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SourceItem{}
+	for rows.Next() {
+		item, err := scanLayoutSourceItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func allItemsSelection(visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
 	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible)+1)
+	args := make([]any, 0, len(visible))
 	for i, id := range visible {
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
 	filterClause, filterArgs, err := mediaFieldFilterSQL(source.FieldFilters)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	args = append(args, filterArgs...)
 	entityClause, entityArgs := entityRelationFilterSQL(source.EntityFilter, visible, false)
@@ -4055,51 +4075,12 @@ func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, sour
 		FROM media m
 		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
 		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
-	// #nosec G202 -- only generated placeholders and closed filter clauses are interpolated; every value is bound.
-	query := matched + `
-		ORDER BY m.title COLLATE NOCASE, m.id
-		LIMIT ? OFFSET ?`
 	rollUp := source.RollUp
-	rolling := rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0)
-	if rolling {
-		var rollUpArgs []any
-		query, rollUpArgs = containerRollUpSQL(matched, rollUp, placeholders, visible)
-		args = append(args, rollUpArgs...)
+	if rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0) {
+		statement, rollUpArgs := containerRollUpSQL(matched, rollUp, placeholders, visible)
+		return statement, append(args, rollUpArgs...), nil
 	}
-	args = append(args, limit, offset)
-	rows, err := reader.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SourceItem{}
-	for rows.Next() {
-		var id MediaID
-		var kind, title, members string
-		var libraryID LibraryID
-		var durationSeconds int
-		dest := []any{&id, &kind, &title, &libraryID, &durationSeconds}
-		if rolling {
-			dest = append(dest, &members)
-		}
-		if err := rows.Scan(dest...); err != nil {
-			return nil, err
-		}
-		item := SourceItem{ID: id, Kind: kind, Title: title, LibraryID: libraryID}
-		if kind == "media" {
-			item.Summary = mediaDurationSummary(durationSeconds)
-		}
-		if members != "" {
-			for _, member := range strings.Split(members, "\x1f") {
-				item.rollUpMembers = append(item.rollUpMembers, MediaID(member))
-			}
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+	return `SELECT matched.*, '' AS members FROM (` + matched + `) matched`, args, nil
 }
 
 // randomItemsSQL backs the "random" Source kind: a seeded shuffle

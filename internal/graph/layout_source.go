@@ -5,20 +5,21 @@ import (
 
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 func (h *Handler) layoutSourceOptions(req request, entityKind string) store.LayoutSourceOptions {
 	options := store.LayoutSourceOptions{
 		CreditRole:     stringVar(req, "creditRole"),
 		ProgressFilter: stringVar(req, "progressFilter"),
+		Containers:     h.engagementContainers,
 	}
 	sortKey := stringVar(req, "sortKey")
 	sortRole := stringVar(req, "sortCreditRole")
-	switch sortKey {
-	case store.LayoutSortPersonRelation, store.LayoutSortContainerPosition:
+	if slices.Contains(sdk.GridSortKeys(), sortKey) {
 		options.SortKey = sortKey
 	}
-	if options.CreditRole == "" && options.SortKey == "" {
+	if options.CreditRole == "" && options.SortKey != store.LayoutSortPersonRelation && options.SortKey != store.LayoutSortContainerPosition {
 		return options
 	}
 	options.Plugins = make(map[string]store.LayoutSourcePlugin)

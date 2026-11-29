@@ -4235,9 +4235,6 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		if text := strings.TrimSpace(query.Query); text != "" {
 			return s.archiveSearchMediaLocked(ctx, filter, text, limit, offset)
 		}
-		if query.Layout.ProgressFilter != "" || query.Layout.SortKey != "" {
-			return s.layoutAllItemsLocked(ctx, filter, query, limit, offset)
-		}
 		return s.allItemsSQL(ctx, filter, query, limit, offset)
 	case "on-this-day":
 		return s.onThisDayItemsSQL(ctx, filter, limit, offset)
@@ -4257,9 +4254,6 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 	case "entity-items":
 		if query.EntityKind == "" {
 			return []SourceItem{}, nil
-		}
-		if query.Layout.CreditRole != "" {
-			return s.creditRoleEntityItemsLocked(ctx, filter, query, limit, offset)
 		}
 		return s.entityItemsSQL(ctx, filter, query, limit, offset)
 	case "entity-media":

@@ -10,7 +10,18 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
+	sdk "github.com/beamfall/plugin-sdk"
 )
+
+func TestLayoutResolverPassesSDKSortKeys(t *testing.T) {
+	h := &Handler{}
+	for _, sortKey := range sdk.GridSortKeys() {
+		options := h.layoutSourceOptions(request{Variables: map[string]any{"sortKey": sortKey}}, "")
+		if options.SortKey != sortKey {
+			t.Errorf("sort key %q reached the store as %q", sortKey, options.SortKey)
+		}
+	}
+}
 
 func TestLayoutSectionSourceOptions(t *testing.T) {
 	st := storetest.Open(t)
@@ -91,7 +102,7 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 		{FromEntityID: "credit-z", Name: "credit", ToMediaID: mainItems["a"], Attributes: map[string]string{"role": "lead"}},
 		{FromEntityID: "credit-z", Name: "credit", ToMediaID: mainItems["c"], Attributes: map[string]string{"role": "lead"}},
 		{FromEntityID: "credit-guest", Name: "credit", ToMediaID: mainItems["b"], Attributes: map[string]string{"role": "guest"}},
-		{FromEntityID: "credit-empty", Name: "credit", ToMediaID: mainItems["d"]},
+		{FromEntityID: "credit-empty", Name: "credit", ToMediaID: mainItems["d"], Attributes: map[string]string{"role": "co-lead"}},
 		{FromEntityID: "credit-trash", Name: "credit", ToMediaID: mainItems["trashed"], Attributes: map[string]string{"role": "lead"}},
 		{FromEntityID: "credit-other", Name: "credit", ToMediaID: mainItems["other"], Attributes: map[string]string{"role": "lead"}},
 		{FromEntityID: "order-parent", Name: "holds", ToMediaID: mainItems["a"], SortOrder: &two},
@@ -139,8 +150,8 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	}
 
 	// Read each page through the HTTP GraphQL binding, using its manifest echo.
-	const sourceQuery = `query($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $offset: Int) {
-		sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, offset: $offset, limit: 1) { id }
+	const sourceQuery = `query($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $entityID: String, $offset: Int) {
+		sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, entityID: $entityID, offset: $offset, limit: 1) { id }
 	}`
 	checkPages := func(t *testing.T, vars map[string]any, want []store.MediaID) {
 		t.Helper()
@@ -186,6 +197,22 @@ func TestLayoutSectionSourceOptions(t *testing.T) {
 	t.Run("ordered position", func(t *testing.T) {
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID, "sortKey": sections[2].SortKey},
 			[]store.MediaID{mainItems["b"], mainItems["a"], mainItems["c"], mainItems["d"], mainItems["e"]})
+	})
+	t.Run("ordinary container progress", func(t *testing.T) {
+		checkPages(t, map[string]any{"kind": "entity-items", "libraryID": library.ID, "entityKind": "holder", "progressFilter": "in-progress"},
+			[]store.MediaID{"order-parent"})
+	})
+	t.Run("ordered position stays within the requested parent", func(t *testing.T) {
+		if err := st.UpsertEntity(ctx, store.Entity{ID: "another-parent", LibraryID: library.ID, Kind: "holder", Title: "Another"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertEntityRelation(ctx, store.EntityRelation{
+			FromEntityID: "another-parent", Name: "holds", ToMediaID: mainItems["a"], SortOrder: &zero,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		checkPages(t, map[string]any{"kind": "entity-media", "entityID": "order-parent", "libraryID": library.ID, "sortKey": sections[2].SortKey},
+			[]store.MediaID{mainItems["b"], mainItems["a"], mainItems["c"]})
 	})
 	t.Run("fallback", func(t *testing.T) {
 		checkPages(t, map[string]any{"kind": "all-items", "libraryID": library.ID},

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -12,6 +13,8 @@ const (
 	LayoutSortPersonRelation    = "person-relation"
 	LayoutSortContainerPosition = "ordered-container-position"
 	LayoutCreditRoleAttribute   = "role"
+	layoutSortRecentlyAdded     = "recently-added"
+	layoutSortRecentlyPlayed    = "recently-played"
 )
 
 // LayoutSourceOptions carries the optional Section settings and the relevant
@@ -21,6 +24,7 @@ type LayoutSourceOptions struct {
 	ProgressFilter string
 	SortKey        string
 	Plugins        map[string]LayoutSourcePlugin
+	Containers     map[EngagementContainerKey]EngagementContainerRelations
 }
 
 type LayoutSourcePlugin struct {
@@ -51,7 +55,7 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 		return []SourceItem{}, nil
 	}
 	sortKey := query.Layout.SortKey
-	if progressFilter == "" && sortKey == "" {
+	if progressFilter == "" && sortKey == "" && query.Layout.CreditRole == "" {
 		return s.profileSourceItemsLocked(ctx, filter, query, limit, offset)
 	}
 	var progress map[MediaID]browseProgress
@@ -70,50 +74,85 @@ func (s *Store) layoutSourceItemsLocked(ctx context.Context, filter LibraryFilte
 	if err != nil {
 		return nil, err
 	}
-	const chunk = engagementChunkSize
-	var kept []SourceItem
-	var ranked []layoutRankedItem
-	for read := 0; ; read += chunk {
-		raw, err := s.sourceItemsForKind(ctx, filter, query, chunk, read)
-		if err != nil {
-			return nil, err
-		}
-		rawCount := len(raw)
-		raw, err = s.visibleSourceBatchLocked(ctx, filter, query.ProfileID, visibility, raw)
-		if err != nil {
-			return nil, err
-		}
+	filterBatch := func(raw []SourceItem) ([]SourceItem, error) {
 		raw = slices.DeleteFunc(raw, func(item SourceItem) bool {
 			_, visible := libraries[item.LibraryID]
-			return !visible || (progressFilter != "" && progressFilter != layoutItemProgress(item, progress))
+			return !visible
 		})
-		if sortKey == "" {
-			kept = append(kept, raw...)
-			if len(kept)-offset >= limit {
-				break
+		raw, err := s.visibleSourceBatchLocked(ctx, filter, query.ProfileID, visibility, raw)
+		if err != nil || progressFilter == "" {
+			return raw, err
+		}
+		var containers []string
+		for _, item := range raw {
+			if item.Kind == "entity" && len(item.rollUpMembers) == 0 {
+				containers = append(containers, string(item.ID))
 			}
-		} else {
-			batch, err := rankLayoutItems(ctx, raw, libraries)
+		}
+		members, err := s.orderedChildrenLocked(ctx, containers, filter, query.Layout.Containers)
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(raw, func(item SourceItem) bool {
+			return progressFilter != layoutItemProgress(item, progress, members)
+		}), nil
+	}
+
+	relationSort := sortKey == LayoutSortPersonRelation || sortKey == LayoutSortContainerPosition
+	stream := (query.Kind == "all-items" && strings.TrimSpace(query.Query) == "") || query.Kind == "entity-items"
+	streamSorted := relationSort || sortKey == ""
+	var kept []SourceItem
+	if stream {
+		streamSort := ""
+		if relationSort {
+			streamSort = sortKey
+		}
+		skip, take := 0, -1
+		if streamSorted {
+			skip, take = offset, limit
+		}
+		kept, err = s.layoutCatalogPageLocked(ctx, filter, query, libraries, filterBatch, streamSort, skip, take)
+		if err != nil || streamSorted {
+			return kept, err
+		}
+	} else {
+		const chunk = engagementChunkSize
+		for read := 0; ; read += chunk {
+			raw, err := s.sourceItemsForKind(ctx, filter, query, chunk, read)
 			if err != nil {
 				return nil, err
 			}
-			ranked = append(ranked, batch...)
-		}
-		if rawCount < chunk {
-			break
-		}
-	}
-	if sortKey == "" {
-		return pageOf(kept, limit, offset), nil
-	}
-	slices.SortStableFunc(ranked, compareLayoutItems)
-	page := []SourceItem{}
-	if offset < len(ranked) {
-		for _, item := range ranked[offset:min(len(ranked), offset+limit)] {
-			page = append(page, item.item)
+			count := len(raw)
+			raw, err = filterBatch(raw)
+			if err != nil {
+				return nil, err
+			}
+			kept = append(kept, raw...)
+			if count < chunk || (sortKey == "" && len(kept)-offset >= limit) {
+				break
+			}
 		}
 	}
-	return page, nil
+	switch {
+	case relationSort:
+		var parent EntityID
+		if sortKey == LayoutSortContainerPosition && query.Kind == "entity-media" {
+			parent = query.EntityID
+		}
+		ranked, err := rankLayoutItems(ctx, kept, libraries, parent)
+		if err != nil {
+			return nil, err
+		}
+		slices.SortStableFunc(ranked, compareLayoutItems)
+		for i := range ranked {
+			kept[i] = ranked[i].item
+		}
+	case sortKey != "":
+		if err := s.sortLayoutItemsLocked(ctx, query, filter, libraries, kept); err != nil {
+			return nil, err
+		}
+	}
+	return pageOf(kept, limit, offset), nil
 }
 
 func (s *Store) layoutSourceLibrariesLocked(ctx context.Context, filter LibraryFilter, options LayoutSourceOptions) (map[LibraryID]layoutSortLibrary, error) {
@@ -146,49 +185,6 @@ func (s *Store) layoutSourceLibrariesLocked(ctx context.Context, filter LibraryF
 	return visible, nil
 }
 
-// layoutAllItemsLocked gives grid options the authoritative catalog for each
-// visible Library. A protected Library never falls back to the public catalog.
-func (s *Store) layoutAllItemsLocked(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
-	libraries, err := s.layoutSourceLibrariesLocked(ctx, filter, query.Layout)
-	if err != nil {
-		return nil, err
-	}
-	var plain []LibraryID
-	for id, library := range libraries {
-		if library.reader == s.catalogR {
-			plain = append(plain, id)
-		}
-	}
-	cert, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	if len(plain) == len(libraries) {
-		return allItemsFrom(ctx, s.catalogR, plain, query, cert, certArgs, limit, offset)
-	}
-	readLimit, readOffset := limit, offset
-	if len(plain) > 0 || len(libraries) > 1 {
-		readLimit, readOffset = offset+limit, 0
-	}
-	items, err := allItemsFrom(ctx, s.catalogR, plain, query, cert, certArgs, readLimit, readOffset)
-	if err != nil {
-		return nil, err
-	}
-	for id, library := range libraries {
-		if library.reader == s.catalogR {
-			continue
-		}
-		cert, args := planeCertificationFilterSQL(library.pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-		page, err := allItemsFrom(ctx, library.reader, []LibraryID{id}, query, cert, args, readLimit, readOffset)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, page...)
-	}
-	if len(libraries) == 1 {
-		return items, nil
-	}
-	slices.SortFunc(items, compareSourceTitles)
-	return pageOf(items, limit, offset), nil
-}
-
 func libraryPluginKey(library Library) string {
 	if library.PluginID == nil {
 		return ""
@@ -196,7 +192,7 @@ func libraryPluginKey(library Library) string {
 	return *library.PluginID
 }
 
-func layoutItemProgress(item SourceItem, progress map[MediaID]browseProgress) string {
+func layoutItemProgress(item SourceItem, progress map[MediaID]browseProgress, entityMembers map[string][]MediaID) string {
 	if item.Kind != "entity" {
 		p := progress[item.ID]
 		switch {
@@ -209,6 +205,9 @@ func layoutItemProgress(item SourceItem, progress map[MediaID]browseProgress) st
 		}
 	}
 	members := cardMembers(item)
+	if len(item.rollUpMembers) == 0 {
+		members = entityMembers[string(item.ID)]
+	}
 	if len(members) == 0 {
 		return ""
 	}
@@ -276,7 +275,7 @@ func compareLayoutItems(a, b layoutRankedItem) int {
 	return cmp.Compare(a.item.ID, b.item.ID)
 }
 
-func rankLayoutItems(ctx context.Context, items []SourceItem, libraries map[LibraryID]layoutSortLibrary) ([]layoutRankedItem, error) {
+func rankLayoutItems(ctx context.Context, items []SourceItem, libraries map[LibraryID]layoutSortLibrary, parent EntityID) ([]layoutRankedItem, error) {
 	type group struct {
 		library LibraryID
 		entity  bool
@@ -293,19 +292,24 @@ func rankLayoutItems(ctx context.Context, items []SourceItem, libraries map[Libr
 	}
 	for key, byID := range byGroup {
 		library := libraries[key.library]
+		ids := slices.Collect(maps.Keys(byID))
 		for _, rule := range library.rules.SortRelations {
 			if (rule.TargetKind != "media") != key.entity {
 				continue
 			}
-			if err := readLayoutSortValues(ctx, library.reader, key.library, key.entity, rule, byID, ranked); err != nil {
-				return nil, err
+			statement, args := layoutRelationSelection([]LibraryID{key.library}, rule, parent)
+			for batch := range slices.Chunk(ids, engagementChunkSize) {
+				if err := readLayoutSortValues(ctx, library.reader, statement, args, batch, byID, ranked); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
 	return ranked, nil
 }
 
-func readLayoutSortValues(ctx context.Context, reader *sql.DB, library LibraryID, entity bool, rule LayoutSortRelation, byID map[MediaID][]int, items []layoutRankedItem) error {
+func layoutRelationSelection(libraries []LibraryID, rule LayoutSortRelation, parent EntityID) (string, []any) {
+	entity := rule.TargetKind != "media"
 	target, table, fieldID := "to_media_id", "media", "media_id"
 	if entity {
 		target, table, fieldID = "to_entity_id", "entity", "entity_id"
@@ -313,14 +317,17 @@ func readLayoutSortValues(ctx context.Context, reader *sql.DB, library LibraryID
 	var args []any
 	var selectValues, joins, predicate string
 	if rule.CreditRole != "" {
-		selectValues = "e.title, NULL, 0"
+		selectValues = "e.title AS name, NULL AS position, 0 AS last"
 	} else {
-		selectValues = "'', COALESCE(r.sort_order, ordinal.value), COALESCE(last.value, 0)"
+		selectValues = "'' AS name, COALESCE(r.sort_order, ordinal.value) AS position, COALESCE(last.value, 0) AS last"
 		joins = " LEFT JOIN " + table + "_field_real ordinal ON ordinal." + fieldID + " = child.id AND ordinal.field = ?" +
 			" LEFT JOIN " + table + "_field_int last ON last." + fieldID + " = child.id AND last.field = ?"
 		args = append(args, rule.OrdinalField, rule.SortLastField)
 	}
-	args = append(args, library, rule.Kind, rule.Name)
+	for _, library := range libraries {
+		args = append(args, library)
+	}
+	args = append(args, rule.Kind, rule.Name)
 	if entity {
 		predicate = " AND child.kind = ?"
 		args = append(args, rule.TargetKind)
@@ -330,16 +337,25 @@ func readLayoutSortValues(ctx context.Context, reader *sql.DB, library LibraryID
 		predicate += attr
 		args = append(args, attrArgs...)
 	}
-	for id := range byID {
+	if parent != "" {
+		predicate += " AND e.id = ?"
+		args = append(args, parent)
+	}
+	return "SELECT child.id, " + selectValues +
+		" FROM entity_relation r JOIN entity e ON e.id = r.from_entity_id" +
+		" JOIN " + table + " child ON child.id = r." + target + joins +
+		" WHERE e.library_id IN (" + sqlPlaceholders(len(libraries)) + ") AND child.library_id = e.library_id" +
+		" AND e.trashed_at_ms IS NULL AND child.trashed_at_ms IS NULL AND e.kind = ? AND r.relation = ?" +
+		predicate, args
+}
+
+func readLayoutSortValues(ctx context.Context, reader *sql.DB, statement string, args []any, ids []MediaID, byID map[MediaID][]int, items []layoutRankedItem) error {
+	args = slices.Clone(args)
+	for _, id := range ids {
 		args = append(args, id)
 	}
 	// #nosec G202 -- SQL identifiers are closed and all declaration values are bound.
-	rows, err := reader.QueryContext(ctx, "SELECT child.id, "+selectValues+
-		" FROM entity_relation r JOIN entity e ON e.id = r.from_entity_id"+
-		" JOIN "+table+" child ON child.id = r."+target+joins+
-		" WHERE e.library_id = ? AND child.library_id = e.library_id"+
-		" AND e.trashed_at_ms IS NULL AND child.trashed_at_ms IS NULL AND e.kind = ? AND r.relation = ?"+
-		predicate+" AND child.id IN ("+sqlPlaceholders(len(byID))+")", args...)
+	rows, err := reader.QueryContext(ctx, statement+" AND child.id IN ("+sqlPlaceholders(len(ids))+")", args...)
 	if err != nil {
 		return err
 	}
