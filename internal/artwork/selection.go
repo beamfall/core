@@ -227,8 +227,9 @@ func (s *Service) recoverArtworkSelections(ctx context.Context, id store.MediaID
 }
 
 // restoreUploadedPoster covers uploads pinned before applied journals were
-// retained. Normalize outside the catalog writer and recheck the selection
-// and its owner before storing or publishing the result.
+// retained. A plain unlock leaves the upload applied and eligible for repair.
+// Normalize outside the catalog writer and recheck the selection and its
+// owner before storing or publishing the result.
 func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, owner store.LibraryID) error {
 	dst := s.PosterPath(id)
 	dir := filepath.Dir(dst)
@@ -244,8 +245,8 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		return nil
 	}
 	var selectedID, selectedSource string
-	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
-		if manual && candidateID != "" && IsUploadedSource(sourceURL) {
+	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, _ bool) error {
+		if candidateID != "" && IsUploadedSource(sourceURL) {
 			selectedID, selectedSource = candidateID, sourceURL
 		}
 		return nil
@@ -259,8 +260,8 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		return nil
 	}
 	ifStillSelected := func(use func() error) error {
-		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
-			if !manual || candidateID != selectedID || sourceURL != selectedSource {
+		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, _ bool) error {
+			if candidateID != selectedID || sourceURL != selectedSource {
 				return nil
 			}
 			return use()
@@ -337,7 +338,7 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 	}
 
 	var revert bool
-	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID, _ string, manual bool) error {
+	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID, sourceURL string, manual bool) error {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil
 		}
@@ -351,7 +352,9 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 			revert = true
 			return nil
 		}
-		if !record.Revert && manual && candidateID != "" && candidateID == record.CandidateID {
+		// An applied upload remains the poster after a plain unlock.
+		uploadedPoster := slot == SlotPoster && IsUploadedSource(sourceURL)
+		if !record.Revert && (manual || uploadedPoster) && candidateID != "" && candidateID == record.CandidateID {
 			if current {
 				return nil
 			}
