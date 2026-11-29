@@ -2422,6 +2422,21 @@ func entityRelationFilterSQL(filter *EntityFilter, visible []LibraryID, liveOnly
 // listed as itself. placeholders and visible are the visible-Library binds
 // matched already uses; the returned args follow matched's.
 func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []string, visible []LibraryID) (string, []any) {
+	paths, args := containerRollUpPathsSQL(rollUp, placeholders, visible, true)
+	return `
+		WITH matched AS (` + matched + `),
+		` + paths + `
+		SELECT id, kind, title, library_id, duration_seconds, '' AS members FROM matched
+		WHERE id NOT IN (SELECT media_id FROM tops)
+		UNION ALL
+		SELECT top_id, 'entity', top_title, top_library_id, 0, group_concat(media_id, char(31)) FROM tops
+		GROUP BY top_id, top_title, top_library_id`, args
+}
+
+// containerRollUpPathsSQL returns the live, visible paths from matched Media
+// to containers. When selecting cards, climbed paths take precedence over
+// direct paths, and single-item audio containers stay unrolled.
+func containerRollUpPathsSQL(rollUp *ContainerRollUp, placeholders []string, visible []LibraryID, selectCards bool) (string, []any) {
 	hasClimbed := len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0
 	hasDirect := len(rollUp.DirectRelations) > 0
 
@@ -2468,18 +2483,27 @@ func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []
 		for _, id := range visible {
 			args = append(args, id)
 		}
-		for _, relation := range rollUp.DirectRelations {
-			args = append(args, relation)
+		var eligibility string
+		if selectCards {
+			for _, relation := range rollUp.DirectRelations {
+				args = append(args, relation)
+			}
+			for _, id := range visible {
+				args = append(args, id)
+			}
+			eligibility = `WHERE (mt_m.media_class != 'audio' OR (
+				SELECT COUNT(DISTINCT mc.to_media_id)
+				FROM entity_relation mc
+				JOIN media mm ON mm.id = mc.to_media_id
+				WHERE mc.from_entity_id = t.id
+				  AND mc.relation IN (` + direct + `)
+				  AND mm.trashed_at_ms IS NULL
+				  AND mm.library_id IN (` + libs + `)
+			) >= 2)`
+			if hasClimbed {
+				eligibility += " AND mt.id NOT IN (SELECT media_id FROM climbed)"
+			}
 		}
-		for _, id := range visible {
-			args = append(args, id)
-		}
-		notClimbed := ""
-		if hasClimbed {
-			notClimbed = " AND mt.id NOT IN (SELECT media_id FROM climbed)"
-		}
-		// Keep single-track audio items (e.g. standalone singles) unrolled;
-		// multi-track audio containers (>= 2 visible tracks) and non-audio containers roll up.
 		ctes = append(ctes, `direct AS (
 			SELECT mt.id AS media_id, t.id AS top_id, t.title AS top_title, t.library_id AS top_library_id
 			FROM matched mt
@@ -2488,30 +2512,15 @@ func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []
 			  AND c.relation IN (`+direct+`)
 			JOIN entity t ON t.id = c.from_entity_id AND t.trashed_at_ms IS NULL
 			  AND t.library_id IN (`+libs+`)
-			WHERE (mt_m.media_class != 'audio' OR (
-				SELECT COUNT(DISTINCT mc.to_media_id)
-				FROM entity_relation mc
-				JOIN media mm ON mm.id = mc.to_media_id
-				WHERE mc.from_entity_id = t.id
-				  AND mc.relation IN (`+direct+`)
-				  AND mm.trashed_at_ms IS NULL
-				  AND mm.library_id IN (`+libs+`)
-			) >= 2)`+notClimbed+`
+			`+eligibility+`
 		)`)
 		topParts = append(topParts, `SELECT media_id, top_id, top_title, top_library_id FROM direct`)
 	}
 
-	return `
-		WITH matched AS (` + matched + `),
-		` + strings.Join(ctes, ",\n\t\t") + `,
+	return strings.Join(ctes, ",\n\t\t") + `,
 		tops AS (
 			` + strings.Join(topParts, "\n\t\t\tUNION ALL\n\t\t\t") + `
-		)
-		SELECT id, kind, title, library_id, duration_seconds, '' AS members FROM matched
-		WHERE id NOT IN (SELECT media_id FROM tops)
-		UNION ALL
-		SELECT top_id, 'entity', top_title, top_library_id, 0, group_concat(media_id, char(31)) FROM tops
-		GROUP BY top_id, top_title, top_library_id`, args
+		)`, args
 }
 
 func (s *Store) sourceItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilters map[string]any, entityFilter *EntityFilter, limit, offset int) ([]SourceItem, error) {

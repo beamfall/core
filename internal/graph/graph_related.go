@@ -143,7 +143,7 @@ func (h *Handler) relatedMedia(ctx context.Context, scope auth.Scope, req reques
 	read := func(ids []string) ([][]store.SourceItem, error) {
 		lists := make([][]store.SourceItem, 0, len(ids))
 		for _, id := range ids {
-			items, err := h.store.SourceItems(ctx, filter, store.SourceQuery{
+			items, err := h.readSourceItems(ctx, filter, store.SourceQuery{
 				Kind:                  "entity-media",
 				ExcludeEditionGroupOf: mediaID,
 				EntityID:              store.EntityID(id),

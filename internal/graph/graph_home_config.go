@@ -374,7 +374,7 @@ func (h *Handler) entityFieldSuggestions(ctx context.Context, scope auth.Scope, 
 			return nil
 		}
 	}
-	items, err := h.store.SourceItems(ctx, filter, store.SourceQuery{
+	items, err := h.readSourceItems(ctx, filter, store.SourceQuery{
 		Kind:       "entity-items",
 		EntityKind: entityKind,
 		Limit:      30,
@@ -570,7 +570,7 @@ func (h *Handler) evaluateHomeShelfRaw(ctx context.Context, scope auth.Scope, fi
 			}
 			q.Seed = homeShelfRandomSeed(shelf.ID, mode, time.Now().UTC())
 		}
-		items, err := h.store.SourceItems(ctx, scopedFilter, q)
+		items, err := h.readSourceItems(ctx, scopedFilter, q)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -591,7 +591,7 @@ func (h *Handler) evaluateHomeShelfRaw(ctx context.Context, scope auth.Scope, fi
 		if _, err := h.store.SmartCollectionByID(ctx, store.SmartCollectionID(id)); err == nil {
 			kind = "smart-collection"
 		}
-		items, err := h.store.SourceItems(ctx, scopedFilter, store.SourceQuery{
+		items, err := h.readSourceItems(ctx, scopedFilter, store.SourceQuery{
 			Kind:      kind,
 			Value:     id,
 			Limit:     limit,
@@ -618,7 +618,7 @@ func (h *Handler) evaluateHomeShelfRaw(ctx context.Context, scope auth.Scope, fi
 		}
 		var fieldFilters map[string]any
 		_ = json.Unmarshal([]byte(sf.FilterJSON), &fieldFilters)
-		items, err := h.store.SourceItems(ctx, scopedFilter, store.SourceQuery{
+		items, err := h.readSourceItems(ctx, scopedFilter, store.SourceQuery{
 			Kind:         "all-items",
 			LibraryID:    sf.LibraryID,
 			FieldFilters: fieldFilters,
@@ -645,7 +645,7 @@ func (h *Handler) evaluateHomeShelfRaw(ctx context.Context, scope auth.Scope, fi
 		if len(shelf.Source.LibraryIDs) == 1 {
 			q.LibraryID = shelf.Source.LibraryIDs[0]
 		}
-		items, err := h.store.SourceItems(ctx, scopedFilter, q)
+		items, err := h.readSourceItems(ctx, scopedFilter, q)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -671,7 +671,7 @@ func (h *Handler) evaluateHomeShelfRaw(ctx context.Context, scope auth.Scope, fi
 		if len(shelf.Source.LibraryIDs) == 1 {
 			q.LibraryID = shelf.Source.LibraryIDs[0]
 		}
-		items, err := h.store.SourceItems(ctx, scopedFilter, q)
+		items, err := h.readSourceItems(ctx, scopedFilter, q)
 		if err != nil {
 			return nil, 0, err
 		}

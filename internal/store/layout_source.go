@@ -193,8 +193,9 @@ func (s *Store) layoutSourceLibrariesLocked(ctx context.Context, filter LibraryF
 	return visible, nil
 }
 
-// loadRolledUpChildrenLocked checks the Source's matched Media against the
-// current roll-up paths, including relations that have no ordering.
+// loadRolledUpChildrenLocked finds current paths for the Source's matched
+// Media, including unordered relations. loadCardMembersLocked intersects
+// these paths with the members originally assigned to each card.
 func (s *Store) loadRolledUpChildrenLocked(ctx context.Context, filter LibraryFilter, items []SourceItem, children map[cardMemberKey][]MediaID) error {
 	if len(items) == 0 {
 		return nil
@@ -228,11 +229,13 @@ func (s *Store) loadRolledUpChildrenLocked(ctx context.Context, filter LibraryFi
 	for group, members := range candidates {
 		visible := librariesByReader[group.reader]
 		placeholders := slices.Repeat([]string{"?"}, len(visible))
+		paths, args := containerRollUpPathsSQL(group.rules, placeholders, visible, false)
 		for batch := range slices.Chunk(slices.Collect(maps.Keys(members)), engagementChunkSize) {
 			// Only generated placeholders are interpolated. IDs are bound below.
-			matched := `SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds FROM media m
-				WHERE m.trashed_at_ms IS NULL AND m.id IN (` + sqlPlaceholders(len(batch)) + `)` + mediaExcludeExtrasClause
-			statement, args := containerRollUpSQL(matched, group.rules, placeholders, visible)
+			statement := `WITH matched AS (
+				SELECT m.id FROM media m
+				WHERE m.trashed_at_ms IS NULL AND m.id IN (` + sqlPlaceholders(len(batch)) + `)` + mediaExcludeExtrasClause + `
+			), ` + paths + ` SELECT top_id, media_id FROM tops`
 			binds := make([]any, 0, len(batch)+len(args))
 			for _, id := range batch {
 				binds = append(binds, id)
@@ -252,14 +255,13 @@ func readRolledUpChildren(ctx context.Context, reader *sql.DB, rules *ContainerR
 	}
 	defer rows.Close()
 	for rows.Next() {
-		item, err := scanLayoutSourceItem(rows, nil)
-		if err != nil {
+		var key cardMemberKey
+		var id MediaID
+		if err := rows.Scan(&key.entityID, &id); err != nil {
 			return err
 		}
-		if item.Kind == "entity" {
-			key := cardMemberKey{string(item.ID), rules}
-			children[key] = append(children[key], item.rollUpMembers...)
-		}
+		key.rollUp = rules
+		children[key] = append(children[key], id)
 	}
 	return rows.Err()
 }

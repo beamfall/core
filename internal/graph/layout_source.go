@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"slices"
 
 	"github.com/beamfall/core/internal/plugin"
@@ -8,11 +9,16 @@ import (
 	sdk "github.com/beamfall/plugin-sdk"
 )
 
+// readSourceItems uses the same plugin container declarations as card annotation.
+func (h *Handler) readSourceItems(ctx context.Context, filter store.LibraryFilter, query store.SourceQuery) ([]store.SourceItem, error) {
+	query.Layout.Containers = h.engagementContainers
+	return h.store.SourceItems(ctx, filter, query)
+}
+
 func (h *Handler) layoutSourceOptions(req request, entityKind string) store.LayoutSourceOptions {
 	options := store.LayoutSourceOptions{
 		CreditRole:     stringVar(req, "creditRole"),
 		ProgressFilter: stringVar(req, "progressFilter"),
-		Containers:     h.engagementContainers,
 	}
 	sortKey := stringVar(req, "sortKey")
 	sortRole := stringVar(req, "sortCreditRole")

@@ -32,7 +32,7 @@ func entityFiltersArgument() NestedArgument {
 // to entity-items Sources.
 func (h *Handler) sourceItemsWithEntityFilters(ctx context.Context, filter store.LibraryFilter, req request, query store.SourceQuery) ([]store.SourceItem, error) {
 	if query.Kind != "entity-items" {
-		return h.store.SourceItems(ctx, filter, query)
+		return h.readSourceItems(ctx, filter, query)
 	}
 	filters, err := parseEntityFieldFilters(req.Variables["filters"])
 	if err != nil {
@@ -45,7 +45,7 @@ func (h *Handler) sourceItemsWithEntityFilters(ctx context.Context, filter store
 			query.EntityBrowseSources[string(pluginID)] = sources
 		}
 	}
-	return h.store.SourceItems(ctx, filter, query)
+	return h.readSourceItems(ctx, filter, query)
 }
 
 func parseEntityFieldFilters(raw any) ([]store.EntityField, error) {

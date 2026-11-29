@@ -130,6 +130,89 @@ func TestHomeStudioGraphRoundTrip(t *testing.T) {
 	}
 }
 
+func TestHomeWatchlistCountsVisibleIncomingPartMembers(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	const profile = store.ProfileID("profile-default")
+	const parent = store.EntityID("watchlist-parent")
+	const part = store.EntityID("watchlist-part")
+	bundle := plugin.Bundle{
+		ID: "watchlist-fixture", Version: "0.1.0", DisplayName: plugin.L("Watchlist fixture"), MediaLabel: plugin.L("Item"),
+		EntityKinds: []plugin.EntityKind{
+			{Name: "holder", Archetype: "container", OrderedChildren: true},
+			{Name: "part", Archetype: "container", OrderedChildren: true, Relations: []plugin.RelationSpec{
+				{Name: "part-of", ToKind: "holder"},
+				{Name: "holds", ToKind: plugin.MediaKindName, Cardinality: "one"},
+			}},
+		},
+		Layouts: []plugin.LayoutSpec{{ID: "home", Role: "browse", Sections: []plugin.SectionSpec{
+			{ID: "holders", Kind: "grid", Title: plugin.L("Holders"), Source: plugin.SourceSpec{Kind: "entity-items", EntityKind: "holder"}},
+		}}},
+	}
+	registry, err := newTestPluginRegistry([]plugin.Bundle{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	library, err := st.CreateLibrary(ctx, "Watchlist fixture", false, string(bundle.ID), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entity := range []store.Entity{
+		{ID: parent, LibraryID: library.ID, Kind: "holder", Title: "Holder"},
+		{ID: part, LibraryID: library.ID, Kind: "part", Title: "Part"},
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertEntityRelation(ctx, store.EntityRelation{FromEntityID: part, Name: "part-of", ToEntityID: parent}); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.LibraryFilter{AllLibraries: true}
+	for _, title := range []string{"Finished", "Muted"} {
+		item, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/watchlist/" + title + ".mkv", Title: title,
+			Container: "mkv", Codec: "h264", ContentFingerprint: "fp-watchlist-" + title,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.UpsertEntityRelation(ctx, store.EntityRelation{
+			FromEntityID: part, Name: "holds", ToMediaID: item.ID, SortOrder: new(1),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if title == "Muted" {
+			err = st.SetMute(ctx, profile, store.MuteKindMedia, string(item.ID), false, true)
+		} else {
+			_, err = st.SetItemWatched(ctx, profile, store.ItemTarget{MediaID: item.ID}, true, filter)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetItemWatchlisted(ctx, profile, store.ItemTarget{EntityID: parent}, true, filter); err != nil {
+		t.Fatal(err)
+	}
+
+	var preview HomeShelfPreviewInfo
+	execGraph(t, handler, authorizeViewer,
+		`query($shelf: HomeShelfInput!) { previewHomeShelf(shelf: $shelf) { items { id engagement { totalCount remainingCount completed } } } }`,
+		map[string]any{"shelf": store.HomeShelf{
+			ID: "hs-watchlist", Title: "Watchlist",
+			Display: store.HomeShelfDisplay{Style: "shelf", ArtworkSlot: "poster", Limit: 10},
+			Source:  store.HomeShelfSource{Type: "builtin", BuiltinKind: "watchlist"},
+		}}, "previewHomeShelf", &preview)
+	if len(preview.Items) != 1 || preview.Items[0].ID != string(parent) {
+		t.Fatalf("Home watchlist = %+v, want card %s", preview.Items, parent)
+	}
+	want := SourceItemEngagement{TotalCount: 1, Completed: true}
+	if got := preview.Items[0].Engagement; got == nil || *got != want {
+		t.Fatalf("Home watchlist engagement = %+v, want %+v", got, want)
+	}
+}
+
 func TestHomeShelfEvaluatesRollUpContainersForAudioMultiVsSingle(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()

@@ -515,6 +515,60 @@ func TestLayoutEngagementRechecksNestedMembership(t *testing.T) {
 	}
 }
 
+func TestLayoutEngagementPreservesLibraryScopedRollUp(t *testing.T) {
+	ctx := t.Context()
+	st := openSeeded(t)
+	const profile = ProfileID("profile-default")
+	const direct = EntityID("layout-direct")
+	const parent = EntityID("layout-parent")
+	other, err := st.CreateLibrary(ctx, "Other", false, "layout-fixture", profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entity := range []Entity{
+		{ID: direct, LibraryID: "library-local", Kind: "container", Title: "Direct"},
+		{ID: parent, LibraryID: other.ID, Kind: "container", Title: "Parent"},
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child := addLayoutMember(t, st, "library-local", direct, "finished-direct")
+	if err := st.UpsertEntityRelation(ctx, EntityRelation{FromEntityID: direct, Name: "part-of", ToEntityID: parent}); err != nil {
+		t.Fatal(err)
+	}
+	filter := LibraryFilter{AllLibraries: true}
+	if _, err := st.SetItemWatched(ctx, profile, ItemTarget{MediaID: child}, true, filter); err != nil {
+		t.Fatal(err)
+	}
+	query := SourceQuery{
+		Kind:      "all-items",
+		LibraryID: "library-local",
+		ProfileID: profile,
+		RollUp: &ContainerRollUp{
+			MemberRelations: []string{"holds"},
+			ParentRelations: []string{"part-of"},
+			DirectRelations: []string{"holds"},
+		},
+		Layout: LayoutSourceOptions{ProgressFilter: "finished"},
+	}
+	items, err := st.SourceItems(ctx, filter, query)
+	if err != nil || len(items) != 1 || items[0].ID != MediaID(direct) {
+		t.Fatalf("library-scoped finished cards = %v, err %v, want %s", items, err, direct)
+	}
+	query.LibraryID = ""
+	all, err := st.SourceItems(ctx, filter, query)
+	if err != nil || len(all) != 1 || all[0].ID != MediaID(parent) {
+		t.Fatalf("profile-scoped finished cards = %v, err %v, want %s", all, err, parent)
+	}
+	if err := st.AnnotateEngagement(ctx, profile, filter, items, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := items[0].Engagement; got == nil || !got.Completed || got.TotalCount != 1 || got.RemainingCount != 0 {
+		t.Fatalf("library-scoped card engagement = %+v, want one finished direct member", got)
+	}
+}
+
 func TestLayoutEntityProgressMatchesVisibleCard(t *testing.T) {
 	ctx := t.Context()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
