@@ -771,26 +771,24 @@ func validate(cfg Config) (Config, error) {
 	}
 	cfg.TranscodeScratchDir = strings.TrimSpace(cfg.TranscodeScratchDir)
 	if cfg.TranscodeScratchDir != "" {
-		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
-			return Config{}, err
-		}
-		// Anchor a relative path at the working directory without cleaning it.
-		// filepath.Abs and Clean are lexical: "alias/.." or ".." under a
-		// symlinked directory would collapse to a different directory than the
-		// one ValidateTranscodeScratchDir checked, and playback sweeps
-		// session-* entries here at startup. Absolute paths stay verbatim, and
-		// the OS resolves any ".." physically when the path is used.
+		// Resolve a relative path to its physical directory before validating
+		// it, and keep that resolved path. Abs and Clean are lexical, so
+		// "alias/.." under a symlink would collapse to a different directory,
+		// and keeping the alias would let a retargeted symlink redirect the
+		// startup sweep of session-* entries. Absolute paths stay verbatim.
 		if !filepath.IsAbs(cfg.TranscodeScratchDir) {
 			wd, err := os.Getwd()
 			if err != nil {
 				return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
 			}
-			cfg.TranscodeScratchDir = wd + string(filepath.Separator) + cfg.TranscodeScratchDir
-			// Pin an existing relative path to its physical directory now, so
-			// a symlink retargeted after validation cannot redirect the sweep.
-			if resolved, err := filepath.EvalSymlinks(cfg.TranscodeScratchDir); err == nil {
-				cfg.TranscodeScratchDir = resolved
+			resolved, err := filepath.EvalSymlinks(wd + string(filepath.Separator) + cfg.TranscodeScratchDir)
+			if err != nil {
+				return Config{}, fmt.Errorf("invalid transcode scratch dir %q: %w", cfg.TranscodeScratchDir, err)
 			}
+			cfg.TranscodeScratchDir = resolved
+		}
+		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
+			return Config{}, err
 		}
 	} else {
 		cfg.TranscodeScratchDir = filepath.Join(cfg.DataDir, "transcode")

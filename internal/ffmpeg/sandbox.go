@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -379,7 +380,12 @@ func sandboxResolvePaths(paths []string) []string {
 		}
 		resolved, err := filepath.EvalSymlinks(p)
 		if err != nil {
-			add(filepath.Clean(p))
+			// Unresolvable: grant the cleaned path only when cleaning cannot
+			// change which directory it names (no ".." element). Otherwise a
+			// dangling "alias/.." would grant alias's containing directory.
+			if !slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..") {
+				add(filepath.Clean(p))
+			}
 			continue
 		}
 		add(resolved)

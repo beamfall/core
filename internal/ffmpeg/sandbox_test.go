@@ -126,6 +126,24 @@ func TestSandboxProfileGrantsPhysicalParentOfSymlinkDotDot(t *testing.T) {
 	}
 }
 
+// TestSandboxProfileSkipsUnverifiableDotDot covers CORE-3600: a dangling
+// "alias/.." cannot be resolved, so it must not grant alias's lexical parent.
+func TestSandboxProfileSkipsUnverifiableDotDot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	for _, in := range []string{"alias/..", filepath.Join(root, "alias") + "/.."} {
+		if got := sandboxResolvePaths([]string{in}); len(got) != 0 {
+			t.Errorf("sandboxResolvePaths(%q) = %v, want none", in, got)
+		}
+	}
+}
+
 // TestSandboxRelativeOutputPathsSucceedOnDarwin covers CORE-3600 end to end on
 // macOS: with a real Seatbelt sandbox (sandbox-exec), relative output paths
 // under a relative data dir succeed for both subtitle WebVTT extraction and
