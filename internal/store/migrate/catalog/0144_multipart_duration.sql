@@ -1,0 +1,1 @@
+ALTER TABLE media ADD COLUMN multipart_duration_ms INTEGER NOT NULL DEFAULT 0;

@@ -374,7 +374,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
 		return err
 	}
-	if err := ensurePartBoundaryMarkers(s.ctx, s.st, s.prober, s.parser, parts, media.ID, media.DurationSeconds, now()); err != nil {
+	if err := ensurePartBoundaryMarkers(s.ctx, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
 		return err
 	}
 	// A multi-part Media hydrates from its first part's tags and path under
@@ -480,7 +480,7 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probeChapters []ffmpeg.ProbeChapter, probed, hydrate bool, tags map[string]string) error {
+func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool) error {
 	key := s.parsedPartKey(parsed)
 	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key {
 		if err := s.flushPendingParts(); err != nil {
@@ -488,15 +488,16 @@ func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed P
 		}
 	}
 	s.pendingParts = append(s.pendingParts, parsedPartImport{
-		key:           key,
-		imported:      imported,
-		parsed:        parsed,
-		refresh:       refresh,
-		markerTitle:   markerTitle,
-		probeChapters: append([]ffmpeg.ProbeChapter(nil), probeChapters...),
-		probed:        probed,
-		hydrate:       hydrate,
-		tags:          tags,
+		key:            key,
+		imported:       imported,
+		parsed:         parsed,
+		refresh:        refresh,
+		markerTitle:    markerTitle,
+		probeChapters:  append([]ffmpeg.ProbeChapter(nil), probe.Chapters...),
+		durationMillis: partDurationMillis(probe),
+		probed:         probed,
+		hydrate:        hydrate,
+		tags:           probe.Tags,
 	})
 	return nil
 }

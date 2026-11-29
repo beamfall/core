@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -484,6 +485,89 @@ func TestScanImportsEmbeddedChaptersForParserGroupedM4B(t *testing.T) {
 	}
 }
 
+func TestScanPersistsPreciseGroupedPartTimeline(t *testing.T) {
+	const partCount = 40
+	const partSeconds = 12.347
+	const chapterStart = 0.125
+	ctx := context.Background()
+	root, dataDir := t.TempDir(), t.TempDir()
+	st := storetest.OpenAt(t, dataDir)
+	library, err := st.CreateLibrary(ctx, "Audio", false, audiobook.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := &pathProber{probes: make(map[string]ffmpeg.Probe)}
+	for n := 1; n <= partCount; n++ {
+		name := fmt.Sprintf("%02d - Source title", n)
+		path := writeScanFile(t, root, "Collection/"+name+".m4b", []byte(name))
+		probe := ffmpeg.Probe{Container: "m4b", AudioCodec: "aac", DurationSeconds: 12, ExactDurationSeconds: partSeconds}
+		if n != 1 && n != 17 {
+			probe.Chapters = []ffmpeg.ProbeChapter{{Title: fmt.Sprintf("Chapter %d", n), StartSeconds: chapterStart, EndSeconds: partSeconds}}
+		}
+		prober.probes[path] = probe
+	}
+	req := Request{LibraryID: library.ID, Root: root}
+	parsers := map[string]FilenameParser{audiobook.PluginID: ordinalParser{}}
+	result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, req)
+	if err != nil || len(result.Files) != partCount || result.MediaImported != 1 {
+		t.Fatalf("scan result = %+v, err = %v, want one Media with %d Parts", result, err, partCount)
+	}
+	id := result.Files[0].MediaID
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+
+	noProbe := &countingProber{}
+	if _, err := Scan(ctx, st, noProbe, nil, parsers, nil, nil, req); err != nil || noProbe.calls != 0 {
+		t.Fatalf("unchanged scan after reopening = %v, probe calls = %d, want success without probes", err, noProbe.calls)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}}
+	media, err := st.Media(ctx, id, filter)
+	if err != nil || media.MultiPartDurationMillis != 493880 || media.DurationSeconds != 494 {
+		t.Fatalf("Media runtime = %d ms / %d s, err = %v, want 493880 ms / 494 s", media.MultiPartDurationMillis, media.DurationSeconds, err)
+	}
+	markers, err := st.MarkersForMedia(ctx, id, filter)
+	if err != nil || len(markers) != partCount {
+		t.Fatalf("markers = %d, err = %v, want %d", len(markers), err, partCount)
+	}
+	for i, marker := range markers {
+		n := i + 1
+		wantTitle := fmt.Sprintf("Chapter %d", n)
+		wantMethod := store.ChapterImportMarkerMethod
+		wantStart := float64(i)*partSeconds + chapterStart
+		if n == 1 || n == 17 {
+			wantTitle = fmt.Sprintf("Part %d", n)
+			wantMethod = partBoundaryMarkerMethod
+			wantStart = float64(i) * partSeconds
+		}
+		wantEnd := float64(n) * partSeconds
+		if marker.Method != wantMethod || marker.Title != wantTitle ||
+			math.Abs(marker.StartSeconds-wantStart) > 0.001 ||
+			marker.EndSeconds == nil || math.Abs(*marker.EndSeconds-wantEnd) > 0.001 {
+			t.Fatalf("marker %d = %+v, want %q %.3f–%.3f", n, marker, wantTitle, wantStart, wantEnd)
+		}
+	}
+
+	// The old tail is still in the catalog when the scanner writes the new
+	// timeline. Its missing-file pass runs only after the group is processed.
+	if err := os.Remove(filepath.Join(root, "Collection", "40 - Source title.m4b")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(ctx, st, prober, nil, parsers, nil, nil, req); err != nil {
+		t.Fatal(err)
+	}
+	shorter, err := st.Media(ctx, id, filter)
+	if err != nil || shorter.MultiPartDurationMillis != 481533 || shorter.DurationSeconds != 482 {
+		t.Fatalf("shortened runtime = %d ms / %d s, err = %v, want 481533 ms / 482 s",
+			shorter.MultiPartDurationMillis, shorter.DurationSeconds, err)
+	}
+	markers, err = st.MarkersForMedia(ctx, id, filter)
+	if err != nil || len(markers) != partCount-1 || markers[len(markers)-1].Title != "Chapter 39" {
+		t.Fatalf("shortened timeline has %d markers, err = %v, want 39 markers through Chapter 39", len(markers), err)
+	}
+}
+
 func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -500,13 +584,13 @@ func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T
 			initialMethod:   partBoundaryMarkerMethod,
 			initialCount:    2,
 			wantMethod:      "chapter-import",
-			wantCount:       1,
+			wantCount:       2,
 		},
 		{
 			name:            "lose embedded chapters",
 			initialChapters: []ffmpeg.ProbeChapter{{StartSeconds: 0, EndSeconds: 60, Title: "Old Chapter"}},
 			initialMethod:   "chapter-import",
-			initialCount:    1,
+			initialCount:    2,
 			wantMethod:      partBoundaryMarkerMethod,
 			wantCount:       2,
 		},
@@ -538,9 +622,13 @@ func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T
 			if len(markers) != tt.initialCount {
 				t.Fatalf("initial markers = %+v, want %d %s markers", markers, tt.initialCount, tt.initialMethod)
 			}
-			for _, marker := range markers {
-				if marker.Method != tt.initialMethod {
-					t.Fatalf("initial marker = %+v, want method %q", marker, tt.initialMethod)
+			for i, marker := range markers {
+				method := tt.initialMethod
+				if i == 1 {
+					method = partBoundaryMarkerMethod
+				}
+				if marker.Method != method {
+					t.Fatalf("initial marker = %+v, want method %q", marker, method)
 				}
 			}
 
@@ -560,9 +648,13 @@ func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T
 			if len(markers) != tt.wantCount {
 				t.Fatalf("transition markers = %+v, want %d %s markers", markers, tt.wantCount, tt.wantMethod)
 			}
-			for _, marker := range markers {
-				if marker.Method != tt.wantMethod {
-					t.Fatalf("transition marker = %+v, want method %q with no stale rows", marker, tt.wantMethod)
+			for i, marker := range markers {
+				method := tt.wantMethod
+				if i == 1 {
+					method = partBoundaryMarkerMethod
+				}
+				if marker.Method != method {
+					t.Fatalf("transition marker = %+v, want method %q with no stale rows", marker, method)
 				}
 			}
 		})

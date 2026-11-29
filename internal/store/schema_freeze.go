@@ -162,7 +162,9 @@ package store
 // Encrypted-library 0020 (CORE-0706) adds holding tables for legacy
 // Subscription and item-state import rows evacuated once at unseal; nothing
 // reads them on a request path.
+// Encrypted-library 0021 (CORE-3647) stores the precise grouped Media runtime
+// in the owning Library plane.
 const (
 	schemaFreezeEventsMigrations           = 34
-	schemaFreezeEncryptedLibraryMigrations = 20
+	schemaFreezeEncryptedLibraryMigrations = 21
 )

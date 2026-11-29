@@ -594,9 +594,12 @@ type Media struct {
 	// Year is the identified release year (0 until identification applies one).
 	Year            int
 	DurationSeconds int
-	Container       string
-	Codec           string
-	Class           MediaClass
+	// MultiPartDurationMillis is the scanned default Version's precise total.
+	// Zero indicates that a precise grouped timeline has not been recorded.
+	MultiPartDurationMillis int64 `json:"-"`
+	Container               string
+	Codec                   string
+	Class                   MediaClass
 	// VideoWidth/VideoHeight are the probed frame size in pixels; 0 for
 	// audio-class Media or files scanned before probing captured dimensions.
 	// The transcode ladder reads these to never advertise a rendition above

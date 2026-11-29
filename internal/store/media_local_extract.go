@@ -339,7 +339,7 @@ func (s *Store) ReconcileStandaloneLibraryMedia(ctx context.Context, libraryID L
 			`, group.mediaID, localExtractionProvenancePrefix+"%", localExtractionProvenancePrefix+primary.contentFingerprint); err != nil {
 				return err
 			}
-			if err := resetGroupMarkersTx(ctx, tx, plane, group.mediaID, []string{"part-boundary", "chapter-import"}); err != nil {
+			if err := resetGroupTimelineTx(ctx, tx, plane, group.mediaID, []string{PartBoundaryMarkerMethod, ChapterImportMarkerMethod}); err != nil {
 				return err
 			}
 		}
