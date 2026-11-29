@@ -1393,6 +1393,13 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	if err != nil {
 		t.Fatalf("ImportMediaFile shared: %v", err)
 	}
+	const uploadSource = UploadedArtworkSourcePrefix + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := st.UpsertArtworkCandidate(ctx, shared.ID, "poster", uploadSource, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertArtworkCandidate(ctx, "media-archive", "poster", uploadSource, "", ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
 		t.Fatalf("SetLibraryBacking: %v", err)
 	}
@@ -1403,6 +1410,18 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	mediaA, _, err := st.ImportMediaFile(ctx, first)
 	if err != nil {
 		t.Fatalf("ImportMediaFile a: %v", err)
+	}
+	if err := st.UpsertArtworkCandidate(ctx, mediaA.ID, "poster", uploadSource, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertArtworkCandidate(ctx, mediaA.ID, "poster", "https://images.example.test/poster.jpg", "scraper", "lookup"); err != nil {
+		t.Fatal(err)
+	}
+	strandedID := ArtworkCandidateID(mediaA.ID, "backdrop", uploadSource)
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO artwork_candidate(id, media_id, slot, source_url, created_at_ms)
+		VALUES (?, ?, 'backdrop', ?, 0)`, strandedID, mediaA.ID, uploadSource); err != nil {
+		t.Fatalf("seed stranded candidate: %v", err)
 	}
 	alternate := QualityCandidate{
 		ContentFingerprint: "sha256:reconcile-alternate",
@@ -1436,9 +1455,9 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	if call.libraryID != libraryID {
 		t.Fatalf("reconcile libraryID = %q, want %q", call.libraryID, libraryID)
 	}
-	got := map[MediaID][]string{}
+	got := map[MediaID]MediaDerivativeKey{}
 	for _, key := range call.liveKeys {
-		got[key.MediaID] = key.Fingerprints
+		got[key.MediaID] = key
 	}
 	want := map[MediaID][]string{
 		mediaA.ID:     {"sha256:reconcile-a", alternate.ContentFingerprint},
@@ -1450,8 +1469,17 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 		t.Errorf("reconcile inventory = %v, want %v", call.liveKeys, want)
 	}
 	for mediaID, fingerprints := range want {
-		if actual, ok := got[mediaID]; !ok || !slices.Equal(actual, fingerprints) {
-			t.Errorf("inventory for %q = %v (present=%t), want %v", mediaID, actual, ok, fingerprints)
+		if actual, ok := got[mediaID]; !ok || !slices.Equal(actual.Fingerprints, fingerprints) {
+			t.Errorf("fingerprints for %q = %v (present=%t), want %v", mediaID, actual.Fingerprints, ok, fingerprints)
+		}
+	}
+	wantCandidates := map[MediaID][]string{
+		mediaA.ID: {ArtworkCandidateID(mediaA.ID, "poster", uploadSource), strandedID},
+		shared.ID: {ArtworkCandidateID(shared.ID, "poster", uploadSource)},
+	}
+	for mediaID, key := range got {
+		if !slices.Equal(key.UploadedCandidateIDs, wantCandidates[mediaID]) {
+			t.Errorf("uploaded candidates for %q = %v, want %v", mediaID, key.UploadedCandidateIDs, wantCandidates[mediaID])
 		}
 	}
 }

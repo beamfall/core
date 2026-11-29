@@ -14,6 +14,9 @@ import (
 
 var artworkCandidateMutationMu sync.Mutex
 
+// UploadedArtworkSourcePrefix identifies candidate URLs for user-uploaded artwork.
+const UploadedArtworkSourcePrefix = "beamfall-upload://sha256/"
+
 // ArtworkCandidateID derives the stable candidate identity:
 // sha256(media_id|slot|source_url), with NUL separators to avoid ambiguous
 // concatenations while preserving the ADR's logical tuple.

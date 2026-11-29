@@ -475,7 +475,7 @@ func CandidateCacheID(candidateID string) store.MediaID {
 // manager uploaded. It names the upload's SHA-256 and is never fetched over the
 // network: the original bytes stay in the owning Media's artwork directory
 // (KeepUploadedCandidate), so purging that Media's artwork removes them too.
-const UploadedSourcePrefix = "beamfall-upload://sha256/"
+const UploadedSourcePrefix = store.UploadedArtworkSourcePrefix
 
 // uploadedCandidateDir holds kept upload originals inside a Media's artwork
 // directory. Slot files and their derivatives are plain files beside it.

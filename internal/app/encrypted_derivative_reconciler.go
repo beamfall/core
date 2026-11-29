@@ -23,15 +23,15 @@ import (
 // orphan (a derivative half-written before a crash sealed the Library, or a
 // pre-10b leak), and every such artifact is purged here.
 //
-// The store hands it the full live derivative-key set (each Media's ID plus its
-// files' content fingerprints) under the store lock; the store is the sole owner
-// of that confidential Media↔fingerprint join, materialized once so this
+// The store hands it the full derivative-key set (Media IDs, fingerprints and
+// uploaded candidate IDs) under the store lock, materialized once so this
 // reconciler never calls back into the store (a re-entrant read would deadlock on
 // the held write lock). Each derivative service owns its own path scheme and
 // exposes a purge keyed the same way it writes, so the sweep cannot drift from
 // the layout:
 //
 //   - artwork     — per-Media dir {dataDir}/artwork/<mediaID>/ (all slots+buckets)
+//     and uploaded previews under {dataDir}/artwork/candidate-<id>/
 //   - generated   — per-fingerprint dir {dataDir}/generated/<fp>/ (trickplay,
 //     preview, marker thumbs, waveform/loudness/silence,
 //     image-enrich)
@@ -89,14 +89,14 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedTranscodeScratch(_ con
 }
 
 // ReconcileEncryptedDerivatives purges every plaintext derivative belonging to
-// the just-unsealed Encrypted Library's live media. It never partially succeeds
+// the just-unsealed Encrypted Library's Media. It never partially succeeds
 // silently: every purge error for every class is joined and returned, so the
 // store fails the unseal closed rather than register a plane with a surviving
 // leak. Each class is swept independently (a failure in one does not skip the
 // others) so a single unwritable directory still surfaces alongside the rest.
-func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx context.Context, libraryID store.LibraryID, live []store.MediaDerivativeKey) error {
+func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx context.Context, libraryID store.LibraryID, keys []store.MediaDerivativeKey) error {
 	var joined error
-	for _, key := range live {
+	for _, key := range keys {
 		joined = errors.Join(joined, r.purgeMedia(libraryID, key))
 	}
 	if r.subtitles != nil {
@@ -114,8 +114,8 @@ func (r *encryptedDerivativeReconciler) ReconcileEncryptedDerivatives(ctx contex
 	return nil
 }
 
-// purgeMedia removes every derivative class for one live Media: the MediaID-keyed
-// classes (artwork, precompute) once, and the fingerprint-keyed classes
+// purgeMedia removes the per-Media classes (artwork, precompute), its uploaded
+// candidate previews, and the fingerprint-keyed classes
 // (generated assets, subtitle sidecars) once per content fingerprint. A
 // generated-asset directory that keeps ciphertext is attributed to libraryID,
 // so the Library's purge can remove it (CORE-2193).
@@ -123,6 +123,9 @@ func (r *encryptedDerivativeReconciler) purgeMedia(libraryID store.LibraryID, ke
 	var joined error
 	if r.artwork != nil {
 		joined = errors.Join(joined, r.artwork.PurgeMediaArtwork(key.MediaID))
+		for _, candidateID := range key.UploadedCandidateIDs {
+			joined = errors.Join(joined, r.artwork.PurgeMediaArtwork(artwork.CandidateCacheID(candidateID)))
+		}
 	}
 	joined = errors.Join(joined, playback.PurgePrecomputedRenditionsForMedia(r.precomputeCache, key.MediaID))
 	for _, fingerprint := range key.Fingerprints {
