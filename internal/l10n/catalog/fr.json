@@ -20,6 +20,8 @@
   "library_root.unreadable": "Le serveur n’a pas l’autorisation de lire {path}.",
   "manifest.shelf.next_up": "À suivre",
   "manifest.shelf.continue_listening": "Reprendre l'écoute",
+  "manifest.shelf.focus_subscription_new": "Nouveautés des abonnements",
+  "manifest.shelf.focus_favorites": "Favoris",
   "media_relation.invalid_input": "Vérifiez le média, le type d’entité, la relation et les attributs.",
   "media_relation.undo_conflict": "Cette fusion ne peut pas être annulée, car une relation a été modifiée depuis.",
   "notification.subscription_new.title": "Nouveautés d’un abonnement suivi",

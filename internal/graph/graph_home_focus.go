@@ -62,7 +62,7 @@ func (h *Handler) saveHomeFocus(ctx context.Context, scope auth.Scope, req reque
 	windows := make([]store.HomeFocusWindow, len(inputWindows))
 	for i, input := range inputWindows {
 		if input.Start == nil || input.End == nil {
-			return manifest.HomeFocusSettings{}, clientError("Home Focus windows require a start and end")
+			return manifest.HomeFocusSettings{}, clientError("invalid Home Focus windows: start and end are required")
 		}
 		windows[i] = store.HomeFocusWindow{ModeID: input.ModeID, Start: *input.Start, End: *input.End}
 		for _, day := range input.Days {

@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 )
@@ -57,15 +58,12 @@ func focusLayout(layout Layout, libraries []store.Library, override store.NavOve
 	generated := []Section{
 		{
 			ID: "focus-subscription-new", Kind: "shelf", ArtworkSlot: "poster",
-			Title: plugin.LocaleString{
-				"en": "New from subscriptions", "fr": "Nouveautés des abonnements",
-				"de": "Neu aus Abonnements", "es": "Novedades de suscripciones", "pt": "Novidades das assinaturas",
-			},
+			Title:  catalogTitle(l10n.ManifestShelfFocusSubscriptionNew),
 			Source: SourceSpec{Kind: "subscription-new"},
 		},
 		{
 			ID: "focus-favorites", Kind: "shelf", ArtworkSlot: "poster",
-			Title:  plugin.LocaleString{"en": "Favorites", "fr": "Favoris", "de": "Favoriten", "es": "Favoritos", "pt": "Favoritos"},
+			Title:  catalogTitle(l10n.ManifestShelfFocusFavorites),
 			Source: SourceSpec{Kind: "favorites"},
 		},
 	}

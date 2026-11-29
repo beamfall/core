@@ -65,6 +65,12 @@ const (
 const ManifestShelfNextUp Key = "manifest.shelf.next_up"
 const ManifestShelfContinueListening Key = "manifest.shelf.continue_listening"
 
+// Home Focus generated shelf titles (CORE-3664).
+const (
+	ManifestShelfFocusSubscriptionNew Key = "manifest.shelf.focus_subscription_new"
+	ManifestShelfFocusFavorites       Key = "manifest.shelf.focus_favorites"
+)
+
 // Station explanations (ADR-0098 area 5, CORE-2772): why an item joined a
 // generated Station, and the Station-level scarcity note.
 const (

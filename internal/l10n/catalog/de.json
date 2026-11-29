@@ -20,6 +20,8 @@
   "library_root.unreadable": "Der Server hat keine Berechtigung, {path} zu lesen.",
   "manifest.shelf.next_up": "Als Nächstes",
   "manifest.shelf.continue_listening": "Weiter hören",
+  "manifest.shelf.focus_subscription_new": "Neu aus Abonnements",
+  "manifest.shelf.focus_favorites": "Favoriten",
   "media_relation.invalid_input": "Prüfen Sie das Medium, den Entitätstyp, die Beziehung und die Attribute.",
   "media_relation.undo_conflict": "Diese Zusammenführung kann nicht rückgängig gemacht werden, da danach eine Beziehung bearbeitet wurde.",
   "notification.subscription_new.title": "Neue Einträge in einem gefolgten Abonnement",
