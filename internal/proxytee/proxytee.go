@@ -428,7 +428,7 @@ func (s *Service) Registered(mediaID store.MediaID) bool {
 }
 
 // Retire drops the in-memory registration of an unplayed stream and removes its
-// partial copies. A stream a promotion or registration still owns is left.
+// partial copy. A stream a promotion or registration still owns is left.
 func (s *Service) Retire(mediaID store.MediaID) {
 	s.mu.Lock()
 	slot := s.slots[mediaID]
@@ -443,11 +443,11 @@ func (s *Service) Retire(mediaID store.MediaID) {
 	if current == nil || s.checkArchiveRoot() != nil {
 		return
 	}
-	for _, path := range []string{current.teePath, current.archivePath} {
-		if path == "" {
-			continue
-		}
-		if rel, err := s.relativeArchivePath(path); err == nil {
+	// Only the partial this slot wrote. The final archive path may belong to a
+	// catalog row (a promotion that kept an existing file), so it is never
+	// unlinked here.
+	if current.teePath != "" {
+		if rel, err := s.relativeArchivePath(current.teePath); err == nil {
 			_ = s.archiveRoot.Remove(rel)
 		}
 	}

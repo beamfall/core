@@ -1255,3 +1255,51 @@ func TestRegisterRefusesPrivateOrigin(t *testing.T) {
 
 // ensure the scrape engine satisfies OriginOpener (compile-time contract).
 var _ OriginOpener = (*scrape.Engine)(nil)
+
+// TestRetireKeepsArchiveOwnedByAnotherRow: a promotion that kept an existing
+// archive (another catalog row owns the file) must not lose it when the
+// unpromoted stream is retired.
+func TestRetireKeepsArchiveOwnedByAnotherRow(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if err := h.store.SetLibraryRoots(ctx, "library-local", []string{h.archiveRoot}); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.beforeCAS = func() {
+		if err := os.MkdirAll(filepath.Dir(h.archivePath), 0o700); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.WriteFile(h.archivePath, enclosureBody, 0o600); err != nil {
+			t.Error(err)
+			return
+		}
+		fingerprint, err := store.SampleMediaFileContentChecked(ctx, h.archivePath, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if _, _, err := h.store.ImportMediaFile(ctx, store.ImportMediaFile{
+			LibraryID: "library-local", Title: "Owner", Path: h.archivePath, Class: store.MediaClassAudio,
+			Container: "mp3", Codec: "mp3", ContentFingerprint: fingerprint,
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.proxyToken(t), nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("proxy = %d", rec.Code)
+	}
+	if !h.svc.Registered(h.mediaID) {
+		t.Skip("promotion did not keep the slot; scenario not reached")
+	}
+	h.svc.Retire(h.mediaID)
+	if h.svc.Registered(h.mediaID) {
+		t.Fatal("slot survived Retire")
+	}
+	got, err := os.ReadFile(h.archivePath)
+	if err != nil || !bytes.Equal(got, enclosureBody) {
+		t.Fatalf("another row's archive was removed or changed: %v", err)
+	}
+}
