@@ -23,9 +23,12 @@ type partProbingTranscoder struct {
 	delay     time.Duration
 	// block, when set, makes the next probe signal it and then run until its
 	// context ends.
-	block   chan struct{}
-	running int
-	peak    int
+	block chan struct{}
+	// hold, when set, makes the next probe signal held and then run until
+	// hold closes, finishing normally.
+	hold, held chan struct{}
+	running    int
+	peak       int
 }
 
 func (p *partProbingTranscoder) Probe(ctx context.Context, path string) (ffmpeg.Probe, error) {
@@ -33,8 +36,8 @@ func (p *partProbingTranscoder) Probe(ctx context.Context, path string) (ffmpeg.
 	p.probes[path]++
 	p.running++
 	p.peak = max(p.peak, p.running)
-	seconds, block := p.durations[path], p.block
-	p.block = nil
+	seconds, block, hold, held := p.durations[path], p.block, p.hold, p.held
+	p.block, p.hold = nil, nil
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
@@ -47,6 +50,10 @@ func (p *partProbingTranscoder) Probe(ctx context.Context, path string) (ffmpeg.
 		close(block)
 		<-ctx.Done()
 		return ffmpeg.Probe{}, ctx.Err()
+	}
+	if hold != nil {
+		close(held)
+		<-hold
 	}
 	time.Sleep(p.delay)
 	return ffmpeg.Probe{ExactDurationSeconds: seconds}, nil
@@ -86,6 +93,27 @@ func partsFor(paths []string) []PartInfo {
 		parts = append(parts, PartInfo{Ordinal: i, file: store.MediaFile{Path: path, ContentFingerprint: path}})
 	}
 	return parts
+}
+
+// awaitFlightWaiters returns once the in-flight probe of path's current
+// generation has n waiters joined.
+func awaitFlightWaiters(t *testing.T, service *Service, path string, n int) {
+	t.Helper()
+	key := partDurationKey{path: path, generation: captureSource(path, nil, service.sessions.statSource).generation}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		service.partDurations.mu.Lock()
+		flight := service.partDurations.flights[key]
+		joined := flight != nil && flight.waiters >= n
+		service.partDurations.mu.Unlock()
+		if joined {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no flight for %s with %d waiters", path, n)
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func partTimelineService(t *testing.T, prober *partProbingTranscoder) *Service {
@@ -223,17 +251,8 @@ func TestProbePartTimingsWaiterRetriesACanceledLeader(t *testing.T) {
 		}
 		waiterDone <- timings
 	}()
-	// The waiter joins the leader's flight before the leader is canceled.
-	for {
-		service.partDurations.mu.Lock()
-		flights := len(service.partDurations.flights)
-		service.partDurations.mu.Unlock()
-		if flights == 1 && prober.probeCount(paths[0]) == 1 {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(10 * time.Millisecond)
+	// The waiter has joined the leader's flight before the leader is canceled.
+	awaitFlightWaiters(t, service, paths[0], 1)
 	cancelLeader()
 	if <-leaderDone {
 		t.Fatal("canceled leader reported timings, want unknown")
@@ -250,6 +269,50 @@ func TestProbePartTimingsWaiterRetriesACanceledLeader(t *testing.T) {
 	service.partDurations.mu.Unlock()
 	if entry.seconds != 30 {
 		t.Fatalf("cached runtime = %v, want 30 (a canceled probe caches nothing)", entry.seconds)
+	}
+}
+
+// TestProbePartTimingsEndsTheAttemptWhenThePartChangesUnderTheProbe covers
+// CORE-3636: when a Part's file is replaced while its shared probe runs, the
+// generation every request captured is gone, so the leader and its waiters
+// all end with the timing unknown (selectors withheld) after that one probe,
+// instead of each waiter re-probing the replaced file in turn.
+func TestProbePartTimingsEndsTheAttemptWhenThePartChangesUnderTheProbe(t *testing.T) {
+	paths := partFiles(t, "1.mp3")
+	hold, held := make(chan struct{}), make(chan struct{})
+	prober := &partProbingTranscoder{durations: map[string]float64{paths[0]: 30}, probes: map[string]int{}, hold: hold, held: held}
+	service := partTimelineService(t, prober)
+	parts := partsFor(paths)
+
+	const requests = 3
+	results := make(chan bool, requests)
+	go func() {
+		_, ok := service.probePartTimings(t.Context(), parts)
+		results <- ok
+	}()
+	<-held
+	for range requests - 1 {
+		go func() {
+			_, ok := service.probePartTimings(t.Context(), parts)
+			results <- ok
+		}()
+	}
+	awaitFlightWaiters(t, service, paths[0], requests-1)
+	if err := os.WriteFile(paths[0], []byte("a replacement recording"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(paths[0], later, later); err != nil {
+		t.Fatal(err)
+	}
+	close(hold)
+	for range requests {
+		if <-results {
+			t.Fatal("a request timed a Part that changed under its probe, want unknown")
+		}
+	}
+	if got := prober.probeCount(paths[0]); got != 1 {
+		t.Fatalf("probes = %d, want the one stale probe and no waiter re-probing", got)
 	}
 }
 

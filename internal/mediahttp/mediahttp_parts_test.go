@@ -156,8 +156,9 @@ func TestDirectStreamsPartBySelector(t *testing.T) {
 
 // TestPartsFallBackToThePrimaryUnlessEveryPartProvablyDirectPlays covers
 // CORE-3636: a book whose Parts cannot all be shown to direct-play keeps the
-// pre-Part shape exactly: the primary's timeline and credential lifetime, no
-// Part timing, and a grant the Part route refuses.
+// pre-Part shape: the primary file's own timeline and credential lifetime
+// (not the whole book's, which the Media row records), no Part timing, and a
+// grant bound to the primary file that the Part route refuses.
 func TestPartsFallBackToThePrimaryUnlessEveryPartProvablyDirectPlays(t *testing.T) {
 	f := newPartBookFixture(t)
 	mp3Only := playback.CapabilityProfile{
@@ -181,11 +182,14 @@ func TestPartsFallBackToThePrimaryUnlessEveryPartProvablyDirectPlays(t *testing.
 		if len(resp.Streams) == 0 {
 			t.Fatalf("%s: playbackInfo = %s without streams", name, resp.Decision)
 		}
-		if resp.Timeline.DurationSeconds != tc.media.DurationSeconds {
-			t.Fatalf("%s: timeline = %d, want the primary's %d", name, resp.Timeline.DurationSeconds, tc.media.DurationSeconds)
+		if tc.media.DurationSeconds != 4513 {
+			t.Fatalf("%s: Media runtime = %d, want the book's summed 4513s", name, tc.media.DurationSeconds)
 		}
-		if want := f.now().Add(time.Hour).Format(time.RFC3339); resp.Streams[0].ExpiresAt != want {
-			t.Fatalf("%s: stream expiry = %s, want the primary's %s", name, resp.Streams[0].ExpiresAt, want)
+		if resp.Timeline.DurationSeconds != 1801 {
+			t.Fatalf("%s: timeline = %d, want the primary Part's own 1801s", name, resp.Timeline.DurationSeconds)
+		}
+		if want := f.now().Add(2 * 1801 * time.Second).Format(time.RFC3339); resp.Streams[0].ExpiresAt != want {
+			t.Fatalf("%s: stream expiry = %s, want twice the primary Part's runtime %s", name, resp.Streams[0].ExpiresAt, want)
 		}
 		if len(resp.Parts) != 3 {
 			t.Fatalf("%s: %d Parts, want the 3 listed as before", name, len(resp.Parts))
@@ -223,10 +227,49 @@ func TestPartsFallBackToThePrimaryUnlessEveryPartProvablyDirectPlays(t *testing.
 		t.Fatalf("Part in an encrypted Library = %d %q, want 404", rec.Code, rec.Body.String())
 	}
 	encrypted := f.playbackInfo(t, f.media, f.allCodecs)
+	// No file in an encrypted Library is probed, so the primary Part's own
+	// runtime is unknown: its timeline says so, and the book runtime only
+	// bounds its credential's lifetime.
+	if encrypted.Timeline.DurationSeconds != 0 || len(encrypted.Streams) == 0 {
+		t.Fatalf("encrypted timeline = %d with %d streams, want unknown", encrypted.Timeline.DurationSeconds, len(encrypted.Streams))
+	}
+	if want := f.now().Add(2 * 4513 * time.Second).Format(time.RFC3339); encrypted.Streams[0].ExpiresAt != want {
+		t.Fatalf("encrypted stream expiry = %s, want the book-bounded %s", encrypted.Streams[0].ExpiresAt, want)
+	}
 	for i, part := range encrypted.Parts {
 		if part.DurationSeconds != nil {
 			t.Fatalf("encrypted Library Part %d timed %v, want no Part timing", i, *part.DurationSeconds)
 		}
+	}
+}
+
+// TestPartsFallbackGrantStaysBoundToThePrimaryFile covers CORE-3636: the
+// primary-only grant of a multi-Part Version binds the negotiated primary
+// file, without the Parts flag, so once that file goes missing its URL
+// refuses rather than following PrimaryMediaFile to a later Part this
+// decision never judged.
+func TestPartsFallbackGrantStaysBoundToThePrimaryFile(t *testing.T) {
+	f := newPartBookFixture(t)
+	mp3Only := playback.CapabilityProfile{
+		Client: "beamfall-test", Containers: []string{"mp3", "flac"},
+		AudioCodecs: []playback.AudioCodecCap{{Codec: "mp3", MaxChannels: 2}},
+	}
+	resp := f.playbackInfo(t, f.media, mp3Only)
+	if resp.Decision != "direct-play" || len(resp.Streams) == 0 || resp.Parts[2].DurationSeconds != nil {
+		t.Fatalf("playbackInfo = %s with Parts %v, want primary-only direct play", resp.Decision, resp.Parts)
+	}
+	grant, err := f.tokens.UnverifiedGrant(resp.Streams[0].Token, streamtoken.TargetMediaDirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grant.FileFingerprint != f.files[0].ContentFingerprint || grant.Parts {
+		t.Fatalf("fallback grant binds %q with Parts %v, want the primary %q without Parts", grant.FileFingerprint, grant.Parts, f.files[0].ContentFingerprint)
+	}
+	if err := f.store.MarkMediaFileMissing(t.Context(), "library-local", f.files[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.get(resp.Streams[0].URL, ""); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), f.bodies[1]) {
+		t.Fatalf("fallback URL after its file went missing = %d %q, want 404 without a later Part's bytes", rec.Code, rec.Body.String())
 	}
 }
 
@@ -418,6 +461,8 @@ func (f *partBookFixture) importParts(t *testing.T, title string, class store.Me
 		imported = append(imported, store.ImportMediaFilePart{SourceOrdinal: i + 1, File: store.ImportMediaFile{
 			LibraryID: "library-local", Title: title, Class: class,
 			Container: container, Codec: codec, Path: path, ContentFingerprint: fingerprint, Streams: streams[i],
+			// The scan's runtime hints, which the store sums onto the Media row.
+			DurationSecondsHint: int(math.Round(f.durations[i])),
 		}})
 	}
 	media, files, err := f.store.ImportMediaFileParts(ctx, imported)

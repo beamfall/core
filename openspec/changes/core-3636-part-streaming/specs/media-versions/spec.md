@@ -54,13 +54,26 @@ primary's direct-play policy, bitrate judged on the Part's fractional runtime.
 #### Scenario: Transcode
 
 - **WHEN** no Part direct-plays and the Version transcodes
-- **THEN** the timeline keeps the primary's duration
+- **THEN** the timeline runs the primary Part's own duration
 
 ### Requirement: Undeliverable Parts keep the primary-only answer
 
-When Parts are not delivered, playbackInfo SHALL answer as before Parts were streamed: the
-primary's timeline and token lifetime, `parts[]` without timing, and a grant the Part route
-refuses.
+When Parts are not delivered, playbackInfo SHALL answer for the primary Part alone: a timeline and
+token lifetime from the primary file's own runtime (never the whole book's runtime the Media row
+records), `parts[]` without timing, and a grant bound to the primary file that the Part route
+refuses. When the primary's runtime is unknown, the timeline SHALL report it unknown and the book
+runtime SHALL only bound the token lifetime.
+
+#### Scenario: Book with an unplayable later Part
+
+- **WHEN** a two-Part book of one-hour Parts records two hours on its Media row and Part 2 cannot
+  direct-play
+- **THEN** the timeline runs one hour and the token outlives it by twice that, not by four hours
+
+#### Scenario: Primary file goes missing
+
+- **WHEN** the primary Part's file is marked missing after the primary-only grant was issued
+- **THEN** the stream URL answers 404 and never serves a later Part
 
 #### Scenario: Selected subtitle on a video item
 
@@ -88,11 +101,17 @@ the summed runtime.
 ### Requirement: Part runtime probes never publish an unknown as zero
 
 A Part runtime probe whose request ended, or whose file changed while it ran, SHALL publish nothing
-about the file: a request still waiting on it SHALL probe again, and an unknown runtime SHALL
-withhold Parts. A request that ends SHALL stop scheduling probes and return only after the probes
-it started have exited.
+about the file, and an unknown runtime SHALL withhold Parts. A request waiting on a probe whose
+leading request ended SHALL probe again; every request waiting on a probe whose file changed SHALL
+end with the runtime unknown. A request that ends SHALL stop scheduling probes and return only
+after the probes it started have exited.
 
 #### Scenario: Leader canceled mid-probe
 
 - **WHEN** the request leading a shared probe is canceled while another request waits on it
 - **THEN** the waiting request probes again and receives the real runtime, and no zero is cached
+
+#### Scenario: Part replaced mid-probe
+
+- **WHEN** a Part's file is replaced while three requests share its probe
+- **THEN** all three withhold Parts after that one probe, and none probes the replaced file again
