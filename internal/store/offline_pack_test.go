@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -94,6 +95,41 @@ func TestOfflinePackCreateRollsBackWhenItemInsertFails(t *testing.T) {
 	}
 	if got := countCatalogRows(t, st, `SELECT COUNT(*) FROM offline_pack`); got != 0 {
 		t.Fatalf("packs after failed item insert = %d, want 0", got)
+	}
+}
+
+func TestOfflinePackCreateRollsBackWhenReadbackFails(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	const id OfflinePackID = "pack-readback"
+	if _, err := st.TrackOfflinePackBuild(ctx, testOfflinePackBuild(id), now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `CREATE TEMP TRIGGER fail_pack_readback
+		AFTER INSERT ON offline_pack BEGIN
+			UPDATE offline_pack SET library_ids_json = 'invalid JSON' WHERE id = NEW.id;
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	pack := OfflinePack{ID: id, ProfileID: "profile-default", DeviceID: "device-mac", TargetKind: "media", State: OfflinePackReady}
+	items := []OfflinePackItem{{MediaID: "media-alpha"}}
+	_, err := st.CreateOfflinePack(ctx, pack, items, now)
+	var malformed *json.SyntaxError
+	if !errors.As(err, &malformed) {
+		t.Fatalf("CreateOfflinePack err = %v, want injected readback error", err)
+	}
+	if got := countCatalogRows(t, st, `SELECT COUNT(*) FROM offline_pack WHERE id = 'pack-readback'`); got != 0 {
+		t.Fatalf("pack rows after failed readback = %d, want 0", got)
+	}
+	if _, err := st.OfflinePackBuildByID(ctx, id, pack.ProfileID); err != nil {
+		t.Fatalf("the pending build must survive rollback: %v", err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `DROP TRIGGER fail_pack_readback`); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := st.CreateOfflinePack(ctx, pack, items, now); err != nil || ready.State != OfflinePackReady || ready.ItemCount != 1 {
+		t.Fatalf("retry = %+v, %v, want one ready item", ready, err)
 	}
 }
 

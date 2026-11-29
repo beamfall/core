@@ -60,6 +60,12 @@ func newEncryptedDirectPlayFixture(t *testing.T, legacy bool) encryptedDirectPla
 	}
 	if legacy {
 		useLegacyDirectPlayKeyBundle(t, secrets)
+		// The active format is installed with the DEK at unseal, so reload the
+		// rewritten legacy bundle the way a legacy Library boots in production.
+		manager.Seal(string(libraryID))
+		if sealed := manager.BootUnseal([]string{string(libraryID)}); len(sealed) != 0 {
+			t.Fatalf("BootUnseal left %v sealed", sealed)
+		}
 	}
 	adapter := appLibEncryptDBCipher{manager: manager}
 

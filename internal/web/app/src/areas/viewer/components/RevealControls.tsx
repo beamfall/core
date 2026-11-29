@@ -95,7 +95,6 @@ export function RevealPinDialog({
             {t("pin")}
             <Input
               type="password"
-              inputMode="numeric"
               autoComplete="off"
               value={pin}
               onChange={(e) => setPin(e.target.value)}
