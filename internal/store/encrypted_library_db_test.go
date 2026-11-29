@@ -1641,7 +1641,7 @@ func TestEncryptedLibraryQuarantineRepairCheckpointsUnclosedWAL(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperEncryptedWALCrash$") // #nosec G204 G702 -- re-runs this test binary
-	cmd.Env = append(os.Environ(), walCrashHelperEnv+"="+workingDir)
+	cmd.Env = append(os.Environ(), walCrashHelperEnv+"="+workingDir, helperCoverDirEnv(t))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("wal crash helper: %v\n%s", err, out)
 	}

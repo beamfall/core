@@ -226,7 +226,7 @@ const (
 func holdInOtherProcess(t *testing.T, kind, path string) (release func()) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldDatabase$") // #nosec G204 G702 -- re-runs this test binary
-	cmd.Env = append(os.Environ(), holdDatabaseEnv+"="+kind+":"+path)
+	cmd.Env = append(os.Environ(), holdDatabaseEnv+"="+kind+":"+path, helperCoverDirEnv(t))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -363,4 +363,13 @@ func heldDatabaseFiles(t *testing.T, kind string) map[string][]byte {
 		files[suffix] = data
 	}
 	return files
+}
+
+// helperCoverDirEnv gives a re-executed test binary its own coverage
+// directory. A helper that writes counters into the parent's GOCOVERDIR, or
+// exits abruptly mid-write, corrupts the parent's coverage teardown, which
+// panics in processPod under go test -coverprofile (CORE-3663).
+func helperCoverDirEnv(t *testing.T) string {
+	t.Helper()
+	return "GOCOVERDIR=" + t.TempDir()
 }
