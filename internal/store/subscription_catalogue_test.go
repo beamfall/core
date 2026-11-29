@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -85,6 +86,56 @@ func TestRestoreSubscriptionEntryInvalidatesDocumentValidators(t *testing.T) {
 	if err := st.TrashMedia(ctx, mediaID, filter); err != nil {
 		t.Fatal(err)
 	}
+	testRestoreSubscriptionDocumentValidators(t, st, sub, mediaID, now, func() error {
+		return st.RestoreMedia(ctx, mediaID, filter)
+	})
+}
+
+func TestMergeUndoInvalidatesSubscriptionDocumentValidators(t *testing.T) {
+	for _, kind := range []string{opKindMerge, opKindMergeVersion} {
+		t.Run(kind, func(t *testing.T) {
+			st, sub, now := catalogueFixture(t)
+			ctx := t.Context()
+			filter := LibraryFilter{AllLibraries: true, Revealed: true}
+			var drop MediaID
+			var batchID string
+			if kind == opKindMerge {
+				root := t.TempDir()
+				if err := st.SetLibraryRoots(ctx, sub.LibraryID, []string{root}); err != nil {
+					t.Fatal(err)
+				}
+				const hash = "00000000cccc0001"
+				keep := importFileOnDisk(t, st, sub.LibraryID, filepath.Join(root, "keep.mp4"), "Keep", hash)
+				drop = importFileOnDisk(t, st, sub.LibraryID, filepath.Join(root, "drop.mp4"), "Drop", hash)
+				batch, err := st.MergeApply(ctx, sub.LibraryID, keep, filter, now)
+				if err != nil || batch.Affected != 1 {
+					t.Fatalf("duplicate merge = %+v, %v", batch, err)
+				}
+				batchID = batch.ID
+			} else {
+				keep, loser, _, _ := splitTitle(t, st)
+				result, err := st.MergeSplitVersions(ctx, sub.LibraryID, []MediaID{keep, loser}, now)
+				if err != nil || !slices.Equal(result.Merged, []MediaID{loser}) {
+					t.Fatalf("version merge = %+v, %v", result, err)
+				}
+				drop, batchID = loser, result.BatchID
+			}
+			if _, err := st.catalogW.ExecContext(ctx, `
+				INSERT INTO subscription_entry(subscription_id, guid, media_id, first_seen_at_ms)
+				VALUES (?, 'merged', ?, ?)`, sub.ID, drop, now.UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			testRestoreSubscriptionDocumentValidators(t, st, sub, drop, now, func() error {
+				_, err := st.UndoBatch(ctx, batchID, filter, now.Add(time.Minute))
+				return err
+			})
+		})
+	}
+}
+
+func testRestoreSubscriptionDocumentValidators(t *testing.T, st *Store, sub Subscription, mediaID MediaID, now time.Time, restore func() error) {
+	t.Helper()
+	ctx := t.Context()
 	if live, err := st.SubscriptionDocumentEntries(ctx, sub.ID); err != nil || len(live) != 0 {
 		t.Fatalf("trashed item in the document pass: %v, %v", live, err)
 	}
@@ -98,7 +149,7 @@ func TestRestoreSubscriptionEntryInvalidatesDocumentValidators(t *testing.T) {
 	if err != nil || stale.ETag != etag || stale.LastModified != lastModified {
 		t.Fatalf("seed validators = %q, %q, error %v", stale.ETag, stale.LastModified, err)
 	}
-	if err := st.RestoreMedia(ctx, mediaID, filter); err != nil {
+	if err := restore(); err != nil {
 		t.Fatal(err)
 	}
 	if live, err := st.SubscriptionDocumentEntries(ctx, sub.ID); err != nil || len(live) != 1 || live[0].MediaID != mediaID {

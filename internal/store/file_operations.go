@@ -336,7 +336,7 @@ const errUndoMergedVersionText = "an item in this batch was later merged into an
 // already re-confirmed by UndoBatch before this runs. The bool reports whether
 // the item was actually resurrected (a loser that wasn't trashed needs no work,
 // and must not emit a media.created — there is nothing to re-add).
-func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) (bool, error) {
+func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem, now time.Time) (bool, error) {
 	var state mergeItemState
 	if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 		return false, err
@@ -351,11 +351,7 @@ func undoMergeItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) (bool, e
 	} else if merged {
 		return false, ValidationError(errUndoMergedVersionText)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE media SET trashed_at_ms = NULL WHERE id = ?`, item.MediaID); err != nil {
-		return false, err
-	}
-	return true, nil
+	return restoreMediaTx(ctx, tx, item.MediaID, now)
 }
 
 // ---- organize plan + disk move helpers ----

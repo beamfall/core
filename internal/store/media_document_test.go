@@ -135,6 +135,38 @@ func TestPublishMediaDocumentMatchesTrashedChapterAcrossReorder(t *testing.T) {
 	}
 }
 
+func TestPublishMediaDocumentPreservesRenamedLegacyChapter(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	now := time.Now().UTC()
+	doc := MediaDocument{MediaID: "media-alpha", Kind: MediaDocumentChapters, SourceURL: "https://example.test/chapters", FetchedAt: now}
+	chapters := []Marker{{Title: "Opening"}, {Title: "Closing", StartSeconds: 90}}
+	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
+		t.Fatal(err)
+	}
+	stable, err := prepareDetectedMarker(doc.MediaID, ChapterDocumentMarkerMethod, 0, chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyID := deterministicDetectedMarkerID(doc.MediaID, ChapterDocumentMarkerMethod, 0)
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE marker SET id = ? WHERE id = ?`, legacyID, stable.ID); err != nil {
+		t.Fatal(err)
+	}
+	edited, err := st.UpdateMarker(ctx, Marker{ID: legacyID, Title: "My opening"}, filter, now.Add(time.Minute))
+	if err != nil || edited.Provenance != ProvenanceManual || edited.ID != legacyID {
+		t.Fatalf("legacy chapter edit = %+v, %v", edited, err)
+	}
+	if err := st.PublishMediaDocument(ctx, doc, chapters, nil); err != nil {
+		t.Fatal(err)
+	}
+	markers, err := st.MarkersForMedia(ctx, doc.MediaID, filter)
+	if err != nil || len(markers) != 2 || markers[0].ID != legacyID || markers[0].Title != edited.Title ||
+		markers[0].Provenance != ProvenanceManual || markers[1].Title != chapters[1].Title || markers[1].Provenance != ProvenanceDetected {
+		t.Fatalf("chapters after replay = %+v, %v", markers, err)
+	}
+}
+
 func TestUnpublishedMediaDocumentIsReadableAndCanBeRetried(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

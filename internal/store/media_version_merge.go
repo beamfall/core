@@ -698,7 +698,7 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 	}
 	var done []versionMergeRestored
 	for _, r := range pending {
-		if err := undoVersionMergeItemTx(ctx, tx, r.loser, r.state); err != nil {
+		if err := undoVersionMergeItemTx(ctx, tx, r.loser, r.state, now); err != nil {
 			return BulkOpBatch{}, err
 		}
 		done = append(done, r)
@@ -787,7 +787,7 @@ func (s *Store) revertQueueMovesLocked(ctx context.Context, items []versionMerge
 
 // undoVersionMergeItemTx puts one merged Media back as it was before the
 // merge, and the survivor back as it was before this Media joined it.
-func undoVersionMergeItemTx(ctx context.Context, tx *sql.Tx, loser MediaID, state versionMergeItemState) error {
+func undoVersionMergeItemTx(ctx context.Context, tx *sql.Tx, loser MediaID, state versionMergeItemState, now time.Time) error {
 	firstBefore, err := firstVersionFingerprintSQL(ctx, tx, state.Survivor)
 	if err != nil {
 		return err
@@ -821,7 +821,7 @@ func undoVersionMergeItemTx(ctx context.Context, tx *sql.Tx, loser MediaID, stat
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE media SET trashed_at_ms = NULL WHERE id = ?`, loser)
+	_, err = restoreMediaTx(ctx, tx, loser, now)
 	return err
 }
 

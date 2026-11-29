@@ -176,20 +176,29 @@ func replaceDetectedMarkersTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, 
 	`, mediaID, string(ProvenanceDetected), method, keepTrashed); err != nil {
 		return err
 	}
-	for _, marker := range markers {
+	for ordinal, marker := range markers {
+		var legacyID MarkerID
+		if keepTrashed {
+			legacyID = deterministicDetectedMarkerID(mediaID, method, ordinal)
+		}
 		// Legacy tombstones still have ordinal IDs. Match them by the same
 		// title and timestamp identity as new chapters, preserving restore IDs.
+		// A manual edit replaces the original title and clears the method, so
+		// keep the ordinal match for legacy manual overrides.
 		result, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO marker(id, media_id, title, start_seconds, end_seconds, segment_kind, provenance, method, confidence, flavor, created_by_profile_id, created_at_ms, updated_at_ms)
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-			WHERE NOT ? OR NOT EXISTS (
-				SELECT 1 FROM marker WHERE media_id = ? AND provenance = ? AND method = ?
-				AND trashed_at_ms IS NOT NULL AND title = ? AND start_seconds = ?
+			WHERE NOT ? OR (
+				NOT EXISTS (SELECT 1 FROM marker WHERE id = ? AND provenance = ?)
+				AND NOT EXISTS (
+					SELECT 1 FROM marker WHERE media_id = ? AND provenance = ? AND method = ?
+					AND trashed_at_ms IS NOT NULL AND title = ? AND start_seconds = ?
+				)
 			)
 		`, marker.ID, marker.MediaID, marker.Title, marker.StartSeconds,
 			nullFloat(marker.EndSeconds), nullString(marker.SegmentKind),
 			string(marker.Provenance), marker.Method, marker.Confidence, string(marker.Flavor),
-			nil, now.UnixMilli(), now.UnixMilli(), keepTrashed,
+			nil, now.UnixMilli(), now.UnixMilli(), keepTrashed, legacyID, string(ProvenanceManual),
 			mediaID, string(ProvenanceDetected), method, marker.Title, marker.StartSeconds)
 		if err != nil {
 			return err

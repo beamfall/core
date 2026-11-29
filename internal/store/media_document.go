@@ -189,20 +189,34 @@ type mediaDocumentKey struct {
 	kind    string
 }
 
+const unpublishedSubscriptionDocuments = `
+	FROM subscription_entry se
+	JOIN media_document d ON d.media_id = se.media_id
+	JOIN media m ON m.id = d.media_id
+	JOIN library l ON l.id = m.library_id
+	WHERE se.subscription_id = ? AND d.published = 0 AND m.trashed_at_ms IS NULL AND l.encrypted = 0`
+
+// HasUnpublishedSubscriptionDocuments reports whether a local body can still
+// be repaired, including bodies for entries that have rolled out of the feed.
+func (s *Store) HasUnpublishedSubscriptionDocuments(ctx context.Context, id SubscriptionID) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	var pending bool
+	err := s.catalogR.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 `+unpublishedSubscriptionDocuments+`)`, id).Scan(&pending)
+	return pending, err
+}
+
 func (s *Store) unpublishedSubscriptionDocumentKeys(ctx context.Context, id SubscriptionID) ([]mediaDocumentKey, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT DISTINCT d.media_id, d.kind FROM subscription_entry se
-		JOIN media_document d ON d.media_id = se.media_id
-		JOIN media m ON m.id = d.media_id
-		JOIN library l ON l.id = m.library_id
-		WHERE se.subscription_id = ? AND d.published = 0 AND m.trashed_at_ms IS NULL AND l.encrypted = 0
-		ORDER BY d.media_id, d.kind
-	`, id)
+	rows, err := s.catalogR.QueryContext(ctx, `SELECT DISTINCT d.media_id, d.kind `+unpublishedSubscriptionDocuments+`
+		ORDER BY d.media_id, d.kind`, id)
 	if err != nil {
 		return nil, err
 	}

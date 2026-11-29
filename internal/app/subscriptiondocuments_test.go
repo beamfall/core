@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/ingest"
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
@@ -134,16 +138,28 @@ func documentPublisher(st documentStore, fetcher *fakeDocumentFetcher) *subscrip
 	return p
 }
 
-func TestPublishDocumentsRepairsLegacyBodyAfterItemLeavesFeed(t *testing.T) {
+func TestPollRepairsLegacyDocumentsAfterRestartWithValidators(t *testing.T) {
 	ctx := t.Context()
+	const etag = `"unchanged"`
+	const lastModified = "Mon, 02 Jan 2006 15:04:05 GMT"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", lastModified)
+		if r.Header.Get("If-None-Match") == etag || r.Header.Get("If-Modified-Since") == lastModified {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(w, `<rss><channel><title>Feed</title></channel></rss>`)
+	}))
+	t.Cleanup(server.Close)
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
 	library, err := st.CreateLibrary(ctx, "Feed library", false, "test.feeds", "profile-default")
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	sub, err := st.AddSubscription(ctx, store.Subscription{LibraryID: library.ID, FeedURL: "https://feed.example/feed", Root: t.TempDir()}, now)
+	now := time.Now().UTC().Truncate(time.Millisecond).Add(-time.Hour)
+	sub, err := st.AddSubscription(ctx, store.Subscription{LibraryID: library.ID, FeedURL: server.URL, Root: t.TempDir()}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,14 +177,35 @@ func TestPublishDocumentsRepairsLegacyBodyAfterItemLeavesFeed(t *testing.T) {
 	if sources, err := st.MediaDocumentSources(ctx, mediaID); err != nil || len(sources) != 0 {
 		t.Fatalf("legacy document already published: %v, %v", sources, err)
 	}
-	data := []byte(`<rss><channel><title>Feed</title></channel></rss>`)
-	feed, err := scrape.ParseFeed(data)
-	if err != nil || len(feed.Entries) != 0 {
-		t.Fatalf("expected a valid feed without the old item: %v, %v", feed.Entries, err)
+	if err := st.RecordSubscriptionPollSuccessWithState(ctx, sub, etag, lastModified, &store.SubscriptionPollState{DocumentsPublished: true}, now, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	state, found, err := st.SubscriptionPollState(ctx, sub.ID)
+	if err != nil || !found || !state.DocumentsPublished || state.ETag != etag || state.LastModified != lastModified {
+		t.Fatalf("persisted poll state = %+v, found %t, error %v", state, found, err)
+	}
+	jobNow := time.Now().UTC()
+	job, err := ingest.NewPollJob(jobNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err = st.EnqueueJob(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := st.ClaimNextJob(ctx, "document-test", nil, jobNow)
+	if err != nil || claimed.ID != job.ID {
+		t.Fatalf("claim poll job = %v, %v", claimed.ID, err)
 	}
 	fetcher := &fakeDocumentFetcher{}
-	if err := documentPublisher(st, fetcher).PublishDocuments(ctx, sub, data, feed); err != nil {
-		t.Fatal(err)
+	poller := ingest.NewPoller(st, scrape.New(scrape.WithInsecureLoopback()))
+	poller.SetDocumentPublisher(documentPublisher(st, fetcher))
+	if _, err := ingest.Handler(poller)(ctx, claimed); !errors.Is(err, jobs.ErrYielded) {
+		t.Fatalf("poll job = %v, want yielded after processing the subscription", err)
 	}
 	if sources, err := st.MediaDocumentSources(ctx, mediaID); err != nil || sources[doc.Kind] != doc.SourceURL ||
 		sources[transcript.Kind] != transcript.SourceURL || len(fetcher.calls) != 0 {

@@ -267,6 +267,16 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	if !stateBound || (p.documents != nil && !prevState.DocumentsPublished) {
 		requestETag, requestLastModified = "", ""
 	}
+	if p.documents != nil && (requestETag != "" || requestLastModified != "") {
+		// Older passes could report success while leaving off-feed bodies unpublished.
+		pending, err := p.store.HasUnpublishedSubscriptionDocuments(ctx, subscription.ID)
+		if err != nil {
+			return published, err
+		}
+		if pending {
+			requestETag, requestLastModified = "", ""
+		}
+	}
 	result, err := p.engine.FetchFeed(ctx, subscription.FeedURL, requestETag, requestLastModified, authHeader)
 	if err != nil {
 		if ctx.Err() != nil {

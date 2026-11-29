@@ -217,30 +217,14 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 		return ErrRestoreMergedVersion
 	}
 	now := time.Now().UTC()
-	result, err := tx.ExecContext(ctx,
-		`UPDATE media SET trashed_at_ms = NULL WHERE id = ? AND trashed_at_ms IS NOT NULL`, id)
+	restored, err := restoreMediaTx(ctx, tx, id, now)
 	if err != nil {
 		return err
-	}
-	restored, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if restored != 0 {
-		// A previous pass could have skipped this item while it was in trash.
-		// Advance the refresh stamp so an in-flight poll cannot restore the validators.
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE subscription SET etag = '', last_modified = '',
-				refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
-			WHERE id IN (SELECT subscription_id FROM subscription_entry WHERE media_id = ?)
-		`, now.UnixMilli(), id); err != nil {
-			return err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if restored == 0 {
+	if !restored {
 		// A concurrent restore already returned it and announced it.
 		return nil
 	}
@@ -255,6 +239,28 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 		slog.Warn("media outbox event append failed", "kind", MediaEventCreated, "media", id, "error", eventErr)
 	}
 	return nil
+}
+
+// restoreMediaTx returns whether the Media left trash and invalidates feed
+// validators in the same transaction. The caller checks restore eligibility.
+func restoreMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, now time.Time) (bool, error) {
+	result, err := tx.ExecContext(ctx,
+		`UPDATE media SET trashed_at_ms = NULL WHERE id = ? AND trashed_at_ms IS NOT NULL`, id)
+	if err != nil {
+		return false, err
+	}
+	restored, err := result.RowsAffected()
+	if err != nil || restored == 0 {
+		return false, err
+	}
+	// A previous pass could have skipped the trashed item. Advance the refresh
+	// stamp so an in-flight poll cannot restore the validators.
+	_, err = tx.ExecContext(ctx, `
+		UPDATE subscription SET etag = '', last_modified = '',
+			refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
+		WHERE id IN (SELECT subscription_id FROM subscription_entry WHERE media_id = ?)
+	`, now.UnixMilli(), id)
+	return err == nil, err
 }
 
 // TrashedMediaList returns the trash contents visible to the caller's scope.

@@ -338,7 +338,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			}
 			events = append(events, mediaEvent{MediaEventUpdated, item.MediaID})
 		case opKindMerge:
-			resurrected, err := undoMergeItemTx(ctx, tx, item)
+			resurrected, err := undoMergeItemTx(ctx, tx, item, now)
 			if err != nil {
 				return fail(err)
 			}
