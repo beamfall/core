@@ -138,7 +138,8 @@ export function PlayerTransport({
   profileID = "",
   metadataAttribution,
   stageRef,
-  skipInterval = 10,
+  skipBack = 10,
+  skipForward = 10,
   showSkipInterval = "",
   showSkipIntervalLabel = "",
   showSkipIntervalCollection = "",
@@ -191,7 +192,8 @@ export function PlayerTransport({
   /** The player stage element — subtitle styling rides a CSS var/class on it. */
   stageRef: React.RefObject<HTMLElement | null>;
   /** Seconds used by the transport's back/forward skip controls. */
-  skipInterval?: number;
+  skipBack?: number;
+  skipForward?: number;
   /** Optional per-show override value; empty means use the Profile default. */
   showSkipInterval?: SkipInterval | "";
   /** The per-collection skip-interval row's label; the row is hidden without one. */
@@ -669,7 +671,7 @@ export function PlayerTransport({
       const side = currentPointer.right ? "right" : "left";
       const now = Date.now();
       if (lastTap && lastTap.side === side && now - lastTap.time <= 350) {
-        const amount = side === "left" ? -skipInterval : skipInterval;
+        const amount = side === "left" ? -skipBack : skipForward;
         seekBy(amount);
         showGestureFeedback({ kind: "seek", side, amount: Math.abs(amount) });
       }
@@ -691,7 +693,7 @@ export function PlayerTransport({
       stage.removeEventListener("pointercancel", cancel);
       if (gestureTimerRef.current) window.clearTimeout(gestureTimerRef.current);
     };
-  }, [seekBy, setVolume, showGestureFeedback, skipInterval, stageRef, videoRef]);
+  }, [seekBy, setVolume, showGestureFeedback, skipBack, skipForward, stageRef, videoRef]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -725,7 +727,8 @@ export function PlayerTransport({
   const visualControls = audioStage && canVisualize();
   usePlayerShortcuts({
     videoRef,
-    skipInterval,
+    skipBack,
+    skipForward,
     speeds: SPEEDS,
     setSpeed: onSpeed,
     markers: state.markers,
@@ -857,8 +860,8 @@ export function PlayerTransport({
     durationSeconds: duration,
   });
   const showChaptersDrawerButton = audioStage && !onUpNextToggle && chapters.length > 0;
-  const skipBackLabel = t("seekBackSeconds", { seconds: skipInterval });
-  const skipForwardLabel = t("seekForwardSeconds", { seconds: skipInterval });
+  const skipBackLabel = t("seekBackSeconds", { seconds: skipBack });
+  const skipForwardLabel = t("seekForwardSeconds", { seconds: skipForward });
 
   function seekTo(seconds: number | null) {
     const video = videoRef.current;
@@ -1071,13 +1074,13 @@ export function PlayerTransport({
             )}
             <button
               type="button"
-              onClick={() => seekBy(-skipInterval)}
+              onClick={() => seekBy(-skipBack)}
               aria-label={skipBackLabel}
               className="bf-control is-icon is-seek"
             >
               <RotateCcw aria-hidden="true" />
               <span aria-hidden="true" className="bf-seek-amount">
-                {skipInterval}
+                {skipBack}
               </span>
               <span className="sr-only">{skipBackLabel}</span>
             </button>
@@ -1092,13 +1095,13 @@ export function PlayerTransport({
             </button>
             <button
               type="button"
-              onClick={() => seekBy(skipInterval)}
+              onClick={() => seekBy(skipForward)}
               aria-label={skipForwardLabel}
               className="bf-control is-icon is-seek"
             >
               <RotateCw aria-hidden="true" />
               <span aria-hidden="true" className="bf-seek-amount">
-                {skipInterval}
+                {skipForward}
               </span>
               <span className="sr-only">{skipForwardLabel}</span>
             </button>
@@ -1519,7 +1522,8 @@ export function PlayerTransport({
         open={openKey === "shortcuts"}
         onOpenChange={(open) => setOpen("shortcuts", open)}
         container={layerRef}
-        skipInterval={skipInterval}
+        skipBack={skipBack}
+        skipForward={skipForward}
       />
       {subtitleSearchOpen && (
         <SubtitleSearchDialog

@@ -105,6 +105,10 @@ func buildManifestContract() ManifestContract {
 		Pattern:  "/api/manifest",
 		Response: shapeOf(reflect.TypeOf(server.ManifestResponse{})),
 		Notes: []string{
+			"The optional timeZone query parameter accepts an IANA time-zone identifier for Home Focus scheduling. Omit it to use the server zone. The Home layout publishes its active mode and next change in UTC in focus when the Profile has modes.",
+			"A focus-library source uses its value as the Library ID for a recently-added Home shelf. Echo kind and value to sourceItems.",
+			"Home focus.mediaView is the effective per-Profile, per-device selection: listen, watch, or all (the default when omitted). setHomeMediaView writes the selection and holds the active Focus mode until the next schedule boundary. A mode's preferred destination applies while the mode is active unless manually overridden.",
+			"Home hydration, search and searchResult use the effective mediaView. Pass homeFocus: true to sourceItems for other See All pages, or to libraries for the Home Library list. Pass the same optional IANA timeZone used for the manifest to evaluate the same schedule. Library filtering applies before pagination.",
 			"systemSurfaceDisclosure.metadataAllowed is server-authoritative for the Navigation Manifest metadata returned by REST /api/manifest and GraphQL navigationManifest. It is true only when that metadata is visible to every Profile with Reveal off. Missing fields, unknown snapshot versions, and false mean clients must publish no content-specific system metadata.",
 		},
 	}

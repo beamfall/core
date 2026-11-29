@@ -10,7 +10,11 @@ afterEach(() => {
 it("reads Home visibility from the scoped libraries selection", async () => {
   const libraries = [{ id: "quiet", title: "Quiet Library", showOnHome: true }];
   const request = vi.fn(async (_url: string, init?: RequestInit) => {
-    expect(JSON.parse(init?.body as string).query).toContain("libraries { id title showOnHome }");
+    const { query, variables } = JSON.parse(init?.body as string);
+    expect(query).toContain(
+      "libraries(homeFocus: true, timeZone: $timeZone) { id title showOnHome }",
+    );
+    expect(variables.timeZone).toBe(new Intl.DateTimeFormat().resolvedOptions().timeZone);
     return new Response(JSON.stringify({ data: { libraries } }));
   });
   vi.stubGlobal("fetch", request);

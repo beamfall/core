@@ -174,6 +174,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `qbittorrent` | Integration plugin state and job support for the qBittorrent bridge | 0020 |
 | `racefixture` | Test-only deliberately racy fixture for proving the race tier | 0121 §3 |
 | `release` | Signed release manifest, trust anchor, SBOM/provenance helpers | 0013 §A |
+| `remoteart` | Registry-gated server proxy for remote directory artwork, so clients never fetch third-party images | CORE-2966 |
 | `remoteaccess` | Direct HTTPS/ACME and self-hosted relay carrier client status for Console | 0012 §1, 0018, 0025 |
 | `reveal` | The Reveal-contract surface registry only (instance-scoped, stdlib-only); see §6 | 0004 §4, 0010 §3 |
 | `scan` | Walk → fingerprint → probe → sidecar → assemble → Identification handoff; runs as jobs | 0009 |
@@ -256,6 +257,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `scan` | store, jobs, ffmpeg |
 | `migrate` | store, jobs |
 | `scrape` | plugin |
+| `remoteart` | — (leaf; CORE-2966: serves only image addresses the graph registered, through a consumer-side egress-guarded `Fetcher` seam that `app` fills with the `scrape` engine; size cap, image-type sniffing, fetch budget and bounded cache) |
 | `identify` | store, artwork, scrape, plugin, jobs (CORE-1136: the Library-wide metadata refresh job handler) |
 | `ingest` | store, jobs, scan, scrape |
 | `playback` | store, auth, ffmpeg, governor, streamtoken, encderiv — CORE-1968: live HLS for an Encrypted Library starts its transcode through the encderiv loopback source, so plaintext never leaves the protected plane |

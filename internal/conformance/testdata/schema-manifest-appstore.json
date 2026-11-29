@@ -205,6 +205,11 @@
     "tier": "admin"
   },
   {
+    "field": "categoryfeeds",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "channels",
     "effect": "read",
     "tier": "session"
@@ -490,6 +495,11 @@
     "tier": "session"
   },
   {
+    "field": "feedcategories",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fixmatch",
     "effect": "write",
     "tier": "session"
@@ -535,6 +545,11 @@
     "tier": "session"
   },
   {
+    "field": "followsuggestions",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "formgroup",
     "effect": "write",
     "tier": "session"
@@ -546,6 +561,11 @@
   },
   {
     "field": "homefilterschema",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "homefocus",
     "effect": "read",
     "tier": "session"
   },
@@ -840,6 +860,11 @@
     "tier": "session"
   },
   {
+    "field": "notification",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "notifications",
     "effect": "read",
     "tier": "session"
@@ -1057,6 +1082,11 @@
   {
     "field": "preplayqueue",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "previewfeed",
+    "effect": "write",
     "tier": "session"
   },
   {
@@ -1425,6 +1455,11 @@
     "tier": "session"
   },
   {
+    "field": "savehomefocus",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "savewebhook",
     "effect": "write",
     "tier": "admin"
@@ -1565,7 +1600,17 @@
     "tier": "session"
   },
   {
+    "field": "setfollownotifications",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "sethomelayout",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "sethomemediaview",
     "effect": "write",
     "tier": "session"
   },
@@ -1705,6 +1750,11 @@
     "tier": "session"
   },
   {
+    "field": "setsubscriptionnotificationsettings",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setsubscriptionretention",
     "effect": "write",
     "tier": "session"
@@ -1805,12 +1855,22 @@
     "tier": "session"
   },
   {
+    "field": "subscriptionnotificationsettings",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "subscriptions",
     "effect": "read",
     "tier": "session"
   },
   {
     "field": "suppressunmatched",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "switchhomefocus",
     "effect": "write",
     "tier": "session"
   },

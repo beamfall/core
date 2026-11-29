@@ -599,9 +599,17 @@ function httpURLs(value: unknown): string[] {
   });
 }
 
-/** Fetch the Navigation Manifest (the Viewer's nav + layout document). */
+export function clientTimeZone(): string | undefined {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+}
+
+/** Fetch the Navigation Manifest in the Viewer’s local time zone. */
 export function getManifest<T = unknown>(signal?: AbortSignal): Promise<T> {
-  return getJSON<T>("/api/manifest", signal);
+  const zone = clientTimeZone();
+  return getJSON<T>(
+    zone ? `/api/manifest?timeZone=${encodeURIComponent(zone)}` : "/api/manifest",
+    signal,
+  );
 }
 
 import { type EventStreamState, openEventStream } from "./eventStream";

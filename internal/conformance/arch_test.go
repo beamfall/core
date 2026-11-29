@@ -82,6 +82,7 @@ var archWhitelist = map[string][]string{
 	"integrationhost": {"causation", "store", "plugin"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
 	"webhook":         {"store", "jsonstate"},           // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
 	"scrape":          {"plugin"},
+	"remoteart":       {}, // leaf; CORE-2966 registry-gated remote artwork proxy: fetches only server-registered image addresses through a consumer-side egress-guarded fetcher (scrape.Engine, adapted by app)
 
 	"watcher":      {"store"},
 	"schedule":     {"store"},

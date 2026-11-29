@@ -125,6 +125,29 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+self.addEventListener("push", (event) => {
+  let payload;
+  try {
+    payload = event.data?.json();
+  } catch {
+    return;
+  }
+  if (payload?.type !== "subscription-new" || typeof payload.eventId !== "string" ||
+      !/^[A-Z2-7]{26}$/.test(payload.eventId)) return;
+  event.waitUntil(self.registration.showNotification("Beamfall", {
+    tag: payload.eventId,
+    data: { eventId: payload.eventId },
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  const eventId = event.notification.data?.eventId;
+  if (typeof eventId !== "string" || !/^[A-Z2-7]{26}$/.test(eventId)) return;
+  event.notification.close();
+  const path = BASE + "notifications?eventId=" + encodeURIComponent(eventId);
+  event.waitUntil(self.clients.openWindow(path));
+});
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return; // never touch mutations

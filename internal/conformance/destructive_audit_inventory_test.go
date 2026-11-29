@@ -6,6 +6,12 @@ package conformance
 // is classified here or in destructiveGraphStoreMethods.
 var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SearchEntitiesByName":                  {},
+	"EntitiesSharingNeighbors":              {},
+	"FollowedSubscriptions":                 {},
+	"FollowNotifications":                   {},
+	"CreateRequestNotification":             {},
+	"NotificationByID":                      {},
+	"SubscriptionNotificationSettings":      {},
 	"EvaluateSmartRules":                    {},
 	"FilterMediaByRules":                    {},
 	"HomeConfig":                            {},

@@ -1,16 +1,22 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { Play } from "lucide-react";
+import { type FormEvent, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { graphqlErrorCode } from "@/lib/api";
 import {
+  type FeedPreview,
   type FeedSearchResult,
   type FeedSubscription,
+  type FeedSuggestion,
   type FeedTrendingResult,
-  fetchTrendingFeeds,
   followFeed,
+  previewFeed,
   searchFeeds,
+  setFollow,
 } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useViewerIdentity } from "@/lib/session";
 import {
   asFeedURL,
   canDiscoverFeedURL,
@@ -22,6 +28,10 @@ import {
   policyHintKey,
   policyLabelKey,
 } from "../../lib/feeds";
+import { mediaPath } from "../../lib/mediaAddress";
+import { playState } from "../../lib/trackList";
+import { preloadPlayer } from "../../player/preload";
+import { FeedDiscover } from "./FeedDiscover";
 
 type SearchState =
   | { kind: "idle" }
@@ -53,9 +63,15 @@ export function FeedFollowPanel({
   onFollowed: (subscription: FeedSubscription) => void;
 }) {
   const t = useT();
+  const identity = useViewerIdentity();
+  const navigate = useNavigate();
+  const [previewOpen, setPreviewOpen] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, FeedPreview>>({});
+  const [previewError, setPreviewError] = useState<
+    "feedsPreviewFailed" | "feedsPreviewPlayFailed" | null
+  >(null);
   const id = useId();
   const locale = useDisplayLocale();
-  const [trending, setTrending] = useState<FeedTrendingResult[]>([]);
   const [input, setInput] = useState("");
   const [state, setState] = useState<SearchState>({ kind: "idle" });
   // Bumped by each search and each clear, so a search answered after the
@@ -67,17 +83,7 @@ export function FeedFollowPanel({
   // null: no failure; "" a failure without a classified cause.
   const [followFailed, setFollowFailed] = useState<string | null>(null);
 
-  // Trending is best-effort: no source enabled, or a failure, shows nothing.
-  useEffect(() => {
-    let live = true;
-    const { language, region } = localeSubtags(locale);
-    fetchTrendingFeeds(region, language)
-      .then((results) => live && setTrending(results))
-      .catch(() => live && setTrending([]));
-    return () => {
-      live = false;
-    };
-  }, [locale]);
+  const { language, region } = localeSubtags(locale);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -115,17 +121,14 @@ export function FeedFollowPanel({
     }
   }
 
-  async function follow(feedURL: string) {
-    setFollowing(feedURL);
+  // key names the row in `following` and `followed`: a feed address, or
+  // "sub:<id>" for a suggestion, which is followed by its Subscription id.
+  async function runFollow(key: string, action: () => Promise<void>) {
+    setFollowing(key);
     setFollowFailed(null);
     try {
-      const subscription = await followFeed(feedURL, {
-        libraryID,
-        downloadPolicy: policy,
-        latestN: policy === "latest" ? DEFAULT_LATEST_N : undefined,
-      });
-      setFollowed((prev) => new Set(prev).add(feedURL));
-      onFollowed(subscription);
+      await action();
+      setFollowed((prev) => new Set(prev).add(key));
     } catch (err) {
       setFollowFailed(followErrorClass(err));
     } finally {
@@ -133,55 +136,209 @@ export function FeedFollowPanel({
     }
   }
 
-  function followButton(feedURL: string, title: string) {
-    const done = followed.has(feedURL);
+  async function togglePreview(feedURL: string) {
+    if (previewOpen === feedURL) {
+      setPreviewOpen(null);
+      return;
+    }
+    setPreviewOpen(feedURL);
+    setPreviewError(null);
+    if (previews[feedURL]) return;
+    try {
+      const preview = await previewFeed(feedURL, { libraryID });
+      setPreviews((prev) => ({ ...prev, [feedURL]: preview }));
+    } catch {
+      setPreviewError("feedsPreviewFailed");
+    }
+  }
+
+  // The server registers the episode's stream and answers with the Media it
+  // plays as; the ordinary player takes it from there. No Subscription exists.
+  async function playPreview(feedURL: string, entryID: string, title: string) {
+    setPreviewError(null);
+    try {
+      const preview = await previewFeed(feedURL, { libraryID, entryID });
+      if (!preview.mediaID) throw new Error("no media");
+      navigate(mediaPath("watch", preview.mediaID), {
+        state: playState(identity, [], { id: preview.mediaID, title }),
+      });
+    } catch {
+      setPreviewError("feedsPreviewPlayFailed");
+    }
+  }
+
+  function previewPanel(feedURL: string, title: string) {
+    if (previewOpen !== feedURL) return null;
+    const preview = previews[feedURL];
+    return (
+      <div className="ml-12 flex flex-col gap-1" data-preview={feedURL}>
+        {!preview && !previewError && (
+          <span role="status" className="text-sm text-[var(--text-muted)]">
+            {t("feedsPreviewLoading")}
+          </span>
+        )}
+        {previewError && (
+          <span role="alert" className="text-sm text-[var(--text-muted)]">
+            {t(previewError)}
+          </span>
+        )}
+        {preview && (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {preview.entries.map((entry) => {
+              const entryTitle = entry.title || t("feedsUntitled");
+              return (
+                <li key={entry.entryID} className="flex items-center gap-3 py-1">
+                  <button
+                    type="button"
+                    className="bf-row-play"
+                    aria-label={t("feedsPreviewPlay", { title: entryTitle })}
+                    onClick={() => void playPreview(feedURL, entry.entryID, entryTitle)}
+                    onPointerEnter={preloadPlayer}
+                    onFocus={preloadPlayer}
+                  >
+                    <Play aria-hidden />
+                  </button>
+                  <span className="min-w-0 flex-1 break-words text-sm">{entryTitle}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <span className="sr-only">{title}</span>
+      </div>
+    );
+  }
+
+  function follow(feedURL: string) {
+    return runFollow(feedURL, async () => {
+      onFollowed(
+        await followFeed(feedURL, {
+          libraryID,
+          downloadPolicy: policy,
+          latestN: policy === "latest" ? DEFAULT_LATEST_N : undefined,
+        }),
+      );
+    });
+  }
+
+  // A suggestion is already on this server: follow its Subscription for this
+  // profile instead of adding the feed again.
+  function followSuggestion(subscriptionID: string) {
+    return runFollow(`sub:${subscriptionID}`, async () => {
+      await setFollow(subscriptionID, true);
+    });
+  }
+
+  function followButton(key: string, title: string, onFollow: () => Promise<void>) {
+    const done = followed.has(key);
     return (
       <Button
         type="button"
         size="sm"
         disabled={done || following !== null}
         aria-label={done ? undefined : t("feedsFollowLabel", { title })}
-        onClick={() => void follow(feedURL)}
+        onClick={() => void onFollow()}
       >
         {done ? t("feedsFollowingNow") : t("feedsFollow")}
       </Button>
     );
   }
 
-  function trendingSourceKey(
-    source: string,
-  ): "feedsTrendingSourceIndex" | "feedsTrendingSourceChart" | null {
-    if (source === "directory-index") return "feedsTrendingSourceIndex";
-    if (source === "directory-chart") return "feedsTrendingSourceChart";
-    return null;
+  // Every Discover result says where it came from (provenance, CORE-2966).
+  function trendingSourceKey(source: string) {
+    switch (source) {
+      case "directory-index":
+        return "feedsTrendingSourceIndex";
+      case "directory-chart":
+        return "feedsTrendingSourceChart";
+      case "directory-search":
+        return "feedsTrendingSourceSearch";
+      case "local":
+        return "feedsSuggestionSourceLocal";
+      default:
+        return null;
+    }
+  }
+
+  function resultRow(row: {
+    key: string;
+    title: string;
+    artworkURL?: string | null;
+    source?: string;
+    description?: string | null;
+    onFollow: () => Promise<void>;
+    // A feed address the row can preview before following (CORE-3672).
+    // Suggestions have none: they never expose a feed address (CORE-2966).
+    previewURL?: string;
+  }) {
+    const title = row.title || t("feedsUntitled");
+    const sourceKey = row.source ? trendingSourceKey(row.source) : null;
+    const previewURL = row.previewURL;
+    return (
+      <li key={row.key} className="flex flex-col gap-2">
+        <div className="flex items-center gap-3">
+          <FeedArtwork title={title} src={row.artworkURL} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="font-medium">{title}</span>
+              {sourceKey && (
+                <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+              )}
+            </div>
+            {row.description && (
+              <span className="break-words text-sm text-[var(--text-muted)]">
+                {brief(row.description)}
+              </span>
+            )}
+          </div>
+          {previewURL && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-expanded={previewOpen === previewURL}
+              onClick={() => void togglePreview(previewURL)}
+            >
+              {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+            </Button>
+          )}
+          {followButton(row.key, title, row.onFollow)}
+        </div>
+        {previewURL && previewPanel(previewURL, title)}
+      </li>
+    );
   }
 
   function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
     return (
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {results.map((result) => {
-          const title = result.title || t("feedsUntitled");
-          const sourceKey = "source" in result ? trendingSourceKey(result.source) : null;
-          return (
-            <li key={result.feedURL} className="flex items-center gap-3">
-              <FeedArtwork title={title} src={result.artworkURL} />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-medium">{title}</span>
-                  {sourceKey && (
-                    <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
-                  )}
-                </div>
-                {result.description && (
-                  <span className="break-words text-sm text-[var(--text-muted)]">
-                    {brief(result.description)}
-                  </span>
-                )}
-              </div>
-              {followButton(result.feedURL, title)}
-            </li>
-          );
-        })}
+        {results.map((result) =>
+          resultRow({
+            key: result.feedURL,
+            title: result.title,
+            artworkURL: result.artworkURL,
+            source: "source" in result ? result.source : undefined,
+            description: result.description,
+            onFollow: () => follow(result.feedURL),
+            previewURL: result.feedURL,
+          }),
+        )}
+      </ul>
+    );
+  }
+
+  function suggestionList(items: ReadonlyArray<FeedSuggestion>) {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {items.map((item) =>
+          resultRow({
+            key: `sub:${item.subscriptionID}`,
+            title: item.title,
+            artworkURL: item.artworkURL,
+            source: item.source,
+            onFollow: () => followSuggestion(item.subscriptionID),
+          }),
+        )}
       </ul>
     );
   }
@@ -266,19 +423,24 @@ export function FeedFollowPanel({
               <span className="font-medium">{t("feedsPastedURL")}</span>
               <span className="break-all text-sm text-[var(--text-muted)]">{state.feedURL}</span>
             </div>
-            {followButton(state.feedURL, t("feedsPastedURL"))}
+            {followButton(state.feedURL, t("feedsPastedURL"), () => follow(state.feedURL))}
           </li>
         </ul>
       )}
       {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
-      {state.kind === "idle" && trending.length > 0 && (
-        <section aria-labelledby={`${id}-trending`} className="flex flex-col gap-2">
-          <h3 id={`${id}-trending`} className="m-0 text-base font-semibold">
-            {t("feedsTrendingHeading")}
-          </h3>
-          {resultList(trending)}
-        </section>
-      )}
+      {/* Kept mounted while a search shows, so clearing the field returns to
+          Discover without fetching it again. */}
+      <div
+        hidden={state.kind !== "idle"}
+        className={state.kind === "idle" ? "flex flex-col gap-4" : "hidden"}
+      >
+        <FeedDiscover
+          language={language}
+          region={region}
+          renderResults={resultList}
+          renderSuggestions={suggestionList}
+        />
+      </div>
     </section>
   );
 }

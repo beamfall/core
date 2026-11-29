@@ -162,4 +162,6 @@ package store
 // CORE-2965 adds 0146_media_document, the chapters and transcript documents
 // feed items link, written by the subscription poller and read by the lyrics
 // read, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 142
+// CORE-3667 adds 0146 subscription notification preferences, inbox batch size
+// and a receipt ledger scoped to the catalogue write path.
+const schemaFreezeCatalogMigrations = 143

@@ -8,7 +8,7 @@ import {
   postKeepalive,
   resetIdentityEpoch,
 } from "@/lib/api";
-import { fetchPlaybackMarkers } from "@/lib/graphql";
+import { fetchClientPrefs, fetchPlaybackMarkers } from "@/lib/graphql";
 import type { PlaybackMarker, ReportPlaybackVars } from "@/lib/graphql/types";
 import {
   endPlayback,
@@ -26,6 +26,7 @@ import {
   type UnavailableReasonMessages,
   unavailableReason,
 } from "../lib/playback";
+import { resolvePreferences } from "../lib/preferences";
 import {
   hlsLevelIndex,
   playbackDurationSeconds,
@@ -45,6 +46,7 @@ import {
 import { listenerMuted } from "./listenerMute";
 import { mediaPosition, type PartPlayback, partAt, partTimeline } from "./partTimeline";
 import { loadSleepMark, sleepHoldsAutoplay, sleepStopMark } from "./sleepStop";
+import { smartRewindPosition } from "./smartRewind";
 import {
   attachCaptionElements,
   captionLocale,
@@ -576,11 +578,16 @@ export function usePlayer(
   restorePartyPlayback = false,
   /** Initial key/tempo adjustment to apply on the first load without a double-start. */
   initialAdjustment?: PlaybackAdjustment,
+  /** The viewer's rewind preference; omitted on surfaces without local resume. */
+  smartRewind?: boolean,
 ) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const partVideoRef = useRef<HTMLVideoElement | null>(null);
   const multipartRef = useRef<PartPlayback | null>(null);
   const activeVideo = useCallback(() => partVideoRef.current ?? videoRef.current, []);
+  const pausedAtRef = useRef<number | null>(null);
+  const smartRewindRef = useRef(smartRewind);
+  smartRewindRef.current = smartRewind;
   const hlsRef = useRef<Hls | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const progressQueueRef = useRef<ProgressQueue | null>(null);
@@ -640,8 +647,12 @@ export function usePlayer(
   // The last presented position in song seconds, so Try again resumes where
   // the viewer was rather than at the opening ?t= or server resume point
   // (CORE-1364).
-  const lastPositionRef = useRef(0);
-  const retryFromRef = useRef<{ mediaID: string; position: number; paused?: boolean } | null>(null);
+  const lastPositionRef = useRef<number | undefined>(undefined);
+  const retryFromRef = useRef<{
+    mediaID: string;
+    position: number | undefined;
+    paused?: boolean;
+  } | null>(null);
   // A quality change (CORE-1971) reloads this way too and passes `paused`, so
   // a paused player stays paused where Try again would start it.
   const retry = useCallback(
@@ -900,8 +911,9 @@ export function usePlayer(
     let sleepMark = loadSleepMark();
     setState(emptyState());
     const reloading = retryFromRef.current?.mediaID === mediaID;
-    const retryFrom = reloading ? (retryFromRef.current?.position ?? 0) : 0;
+    const retryFrom = reloading ? retryFromRef.current?.position : undefined;
     const retryPaused = reloading && !!retryFromRef.current?.paused;
+    if (!reloading) pausedAtRef.current = null;
     retryFromRef.current = null;
     const restartFrom = restartRef.current?.mediaID === mediaID ? restartRef.current : null;
     restartRef.current = null;
@@ -1052,6 +1064,26 @@ export function usePlayer(
       ) {
         showUnavailable(info.reason, msg.playbackUnavailable);
         return;
+      }
+
+      let savedPosition = resumePositionFromInfo(info);
+      const pausedFor = info.timeline?.pausedForMS;
+      if (
+        !reloading &&
+        startAt === undefined &&
+        savedPosition > 0 &&
+        info.timeline?.resumableAudio &&
+        pausedFor !== undefined &&
+        smartRewindRef.current !== undefined &&
+        getWatchParty().status !== "active"
+      ) {
+        // A fresh resume may reach playback-info before Profile Settings.
+        // Confirm this Profile's choice before changing its saved position.
+        const prefs = await fetchClientPrefs().catch(() => null);
+        if (!alive || identity?.aborted) return;
+        if (prefs && resolvePreferences(prefs).smartRewind && getWatchParty().status !== "active") {
+          savedPosition = smartRewindPosition(savedPosition, pausedFor);
+        }
       }
 
       const mountedVideo = videoRef.current;
@@ -1741,11 +1773,11 @@ export function usePlayer(
       }
 
       // The opening song position, as a stream position.
-      const localOpening =
-        retryFrom > 0 ? retryFrom : startAt !== undefined ? startAt : resumePositionFromInfo(info);
+      const localOpening = retryFrom ?? startAt ?? savedPosition;
       const opening = leadOpening
         ? expectedPositionMS(leadOpening, partyNowMS()) / 1000
         : localOpening;
+      lastPositionRef.current = opening;
       if (parts) {
         const part = partAt(parts, opening);
         openPart(part.index, part.offset, !startPaused);
@@ -1873,6 +1905,8 @@ export function usePlayer(
     // start once `seeked` fires.
     const onPlay = () => {
       if (video !== activeVideo()) return;
+      const pausedAt = video.paused ? null : pausedAtRef.current;
+      if (!video.paused) pausedAtRef.current = null;
       const play = playRef.current;
       if (play && play.queue === progressQueueRef.current && play.queue.ended) {
         if (multipartRef.current) {
@@ -1888,13 +1922,33 @@ export function usePlayer(
         startHeartbeat();
       }
       clearQueuedFinish(progressQueueRef.current);
+      if (
+        pausedAt !== null &&
+        smartRewindRef.current &&
+        stateRef.current.info?.timeline?.resumableAudio &&
+        getWatchParty().status !== "active"
+      ) {
+        const multipart = multipartRef.current;
+        const scale = songScaleRef.current;
+        const position = multipart?.position() ?? video.currentTime * scale;
+        const target = smartRewindPosition(position, Date.now() - pausedAt);
+        if (target < position) {
+          presentedPositionRef.current = null;
+          lastPositionRef.current = target;
+          if (multipart) multipart.seek(target);
+          else video.currentTime = target / scale;
+          return;
+        }
+      }
       reportProgress();
     };
     const reportActiveProgress = () => {
       if (video === activeVideo()) reportProgress();
     };
     const onPause = () => {
-      if (video === activeVideo()) reportProgress("pause");
+      if (video !== activeVideo()) return;
+      if (video.paused && !video.ended) pausedAtRef.current ??= Date.now();
+      reportProgress("pause");
     };
     const onEnded = () => {
       if (video !== activeVideo() || multipartRef.current) return;

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,7 +64,7 @@ func (f *fakeExtensionPusher) Push(_ context.Context, targets []PushNotification
 
 // TestRequestExtensionPushesToAdults is acceptance (a): a managed-Profile request
 // raises a pending ExtensionRequest, drops a notification into every adult
-// Profile's inbox, and invokes the push fan-out with the request id.
+// Profile's inbox, and invokes the push fan-out with the inbox event ID.
 func TestRequestExtensionPushesToAdults(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
@@ -84,10 +85,6 @@ func TestRequestExtensionPushesToAdults(t *testing.T) {
 	if len(pusher.pushed) != 1 {
 		t.Fatalf("pusher.pushed = %v, want one notification target", pusher.pushed)
 	}
-	wantNotificationID := "extreq-profile-default-" + got.ID
-	if pusher.pushed[0].ProfileID != "profile-default" || pusher.pushed[0].NotificationID != wantNotificationID {
-		t.Fatalf("pusher target = %+v, want profile-default/%s", pusher.pushed[0], wantNotificationID)
-	}
 	// The adult Profile (profile-default) got an inbox notification referencing
 	// the request (the durable record alongside the push).
 	notes, err := st.ListNotifications(context.Background(), "profile-default", store.LibraryFilter{AllLibraries: true}, false, 50)
@@ -98,6 +95,9 @@ func TestRequestExtensionPushesToAdults(t *testing.T) {
 	for _, n := range notes {
 		noteID, noteNonce := parseExtensionApprovalToken(n.Ref)
 		if n.Kind == store.NotificationExtensionRequest && noteID == got.ID && noteNonce != "" {
+			if pusher.pushed[0].ProfileID != "profile-default" || pusher.pushed[0].NotificationID != n.ID {
+				t.Fatalf("pusher target = %+v, want profile-default/%s", pusher.pushed[0], n.ID)
+			}
 			found = true
 		}
 	}
@@ -300,9 +300,7 @@ func (b *recordingExtBackend) Send(_ context.Context, _ string, p push.Payload) 
 }
 
 // TestExtensionStorePusherMinimalPayload is the second half of acceptance (a):
-// the composition-root fan-out adapter dispatches ONLY {type:"extension_request",
-// eventId:notificationID} to every adult Profile's devices — no content (invariant
-// #5), and never to a managed Profile's devices.
+// the fan-out delivers an opaque, resolvable event ID to adult devices.
 func TestExtensionStorePusherMinimalPayload(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
@@ -326,29 +324,45 @@ func TestExtensionStorePusherMinimalPayload(t *testing.T) {
 		push.PlatformAPNs: apns,
 		push.PlatformFCM:  fcm,
 	})
-	pusher := NewExtensionStorePusher(st, dispatcher)
-
-	if err := pusher.Push(ctx, []PushNotificationTarget{{ProfileID: "profile-default", NotificationID: "note-adult"}}); err != nil {
-		t.Fatalf("Push: %v", err)
+	handler := newTestHandlerWithStore(st)
+	handler.SetExtensionPusher(NewExtensionStorePusher(st, dispatcher))
+	request := store.ExtensionRequest{ID: "private-extension-request-id", ProfileID: "profile-managed"}
+	if err := handler.notifyAdultsOfExtension(ctx, request); err != nil {
+		t.Fatal(err)
 	}
-	// The adult's APNs device got exactly the minimal payload.
+	assertRequestPush(t, st, apns.payloads, "extension_request", request.ID, request.ApprovalToken())
+	if err := handler.notifyAdultsOfExtension(ctx, request); err != nil {
+		t.Fatalf("replaying notification: %v", err)
+	}
 	if len(apns.payloads) != 1 {
-		t.Fatalf("adult APNs got %d payloads, want 1", len(apns.payloads))
+		t.Fatalf("replay sent %d total pushes, want 1", len(apns.payloads))
 	}
-	p := apns.payloads[0]
-	if p.Type != "extension_request" || p.EventID != "note-adult" {
-		t.Fatalf("payload = %+v, want type=extension_request eventId=note-adult", p)
-	}
-	// The minimal payload marshals to ONLY those two fields (invariant #5).
-	raw, _ := json.Marshal(p)
-	var fields map[string]any
-	_ = json.Unmarshal(raw, &fields)
-	if len(fields) != 2 {
-		t.Fatalf("payload wire fields = %v, want exactly {type, eventId}", fields)
-	}
-	// The managed Profile's FCM device was NOT pushed (supervisors are adults).
 	if len(fcm.payloads) != 0 {
 		t.Fatalf("managed device was pushed %d times; the fan-out must target only adults", len(fcm.payloads))
+	}
+}
+
+func assertRequestPush(t *testing.T, st *store.Store, payloads []push.Payload, kind, requestID, ref string) {
+	t.Helper()
+	if len(payloads) != 1 {
+		t.Fatalf("adult transport got %d payloads, want 1", len(payloads))
+	}
+	p := payloads[0]
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Type != kind || p.EventID == "" || strings.Contains(string(raw), "profile-default") ||
+		strings.Contains(string(raw), "profile-managed") || strings.Contains(string(raw), requestID) {
+		t.Fatalf("invalid private request push: %s", raw)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 2 {
+		t.Fatalf("payload wire fields = %v, want exactly {type, eventId}, err=%v", fields, err)
+	}
+	note, ok, err := st.NotificationByID(t.Context(), p.EventID, "profile-default", store.LibraryFilter{})
+	if err != nil || !ok || note.Ref != ref {
+		t.Fatalf("push ID resolved to %+v, found=%v, err=%v", note, ok, err)
 	}
 }
 

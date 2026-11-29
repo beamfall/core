@@ -41,6 +41,7 @@ import { SCHEME_PREFERENCES, type SchemePreference } from "@/lib/theme/runtime";
 import { THEME_PRESETS } from "@/lib/theme/theme.generated";
 import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
+import { HomeFocusEditor } from "../components/HomeFocusEditor";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   DOWNSTREAM_AUDIO_MODES,
@@ -53,7 +54,7 @@ import {
   resolvePreferences,
   SKIP_INTERVAL_DEFAULT,
   SKIP_INTERVALS,
-  type SkipInterval,
+  type SkipChoice,
   STILL_WATCHING_OFF,
   STILL_WATCHING_OPTIONS,
   type ViewerPreferences,
@@ -230,6 +231,8 @@ export function ProfileSettingsPage() {
             </CollapsibleCard>
           </section>
         )}
+
+        {profileID && <HomeFocusEditor key={viewerIdentity ?? profileID} />}
 
         {/* Appearance (CORE-1179): the scheme is this device's choice; the theme preset roams
             with the Profile through theme.preset and re-skins the app as soon as it is picked. */}
@@ -475,29 +478,47 @@ export function ProfileSettingsPage() {
                   </div>
                 </Advanced>
 
-                <Advanced keep={prefs.skipInterval !== SKIP_INTERVAL_DEFAULT}>
-                  <div className="settings-row flex items-center justify-between gap-4">
-                    <Label htmlFor="settings-skip-interval">{t("settingsSkipIntervalLabel")}</Label>
-                    <Select
-                      value={prefs.skipInterval}
-                      onValueChange={(v) =>
-                        persist(PREF_KEYS.skipInterval, v, {
-                          skipInterval: v as SkipInterval,
-                        })
-                      }
-                    >
-                      <SelectTrigger id="settings-skip-interval" className="w-28">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SKIP_INTERVALS.map((s) => (
-                          <SelectItem key={s} value={s}>
-                            {t("secondsShort", { seconds: s })}
+                {(
+                  [
+                    ["skipBack", "settingsSkipBackLabel"],
+                    ["skipForward", "settingsSkipForwardLabel"],
+                  ] as const
+                ).map(([direction, label]) => (
+                  <Advanced key={direction} keep={prefs[direction] !== SKIP_INTERVAL_DEFAULT}>
+                    <div className="settings-row flex items-center justify-between gap-4">
+                      <Label htmlFor={`settings-${direction}`}>{t(label)}</Label>
+                      <Select
+                        value={prefs[direction]}
+                        onValueChange={(value) =>
+                          persist(PREF_KEYS[direction], value, { [direction]: value as SkipChoice })
+                        }
+                      >
+                        <SelectTrigger id={`settings-${direction}`} className="w-36">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={SKIP_INTERVAL_DEFAULT}>
+                            {t("settingsSkipMediaDefault")}
                           </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                          {SKIP_INTERVALS.map((seconds) => (
+                            <SelectItem key={seconds} value={seconds}>
+                              {t("secondsShort", { seconds })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </Advanced>
+                ))}
+
+                <Advanced keep={!prefs.smartRewind}>
+                  <ToggleRow
+                    labelKey="settingsSmartRewind"
+                    checked={prefs.smartRewind}
+                    onChange={(on) =>
+                      persist(PREF_KEYS.smartRewind, on ? "on" : "off", { smartRewind: on })
+                    }
+                  />
                 </Advanced>
 
                 <Advanced keep={prefs.downstreamAudio !== DOWNSTREAM_AUDIO_DEFAULT}>

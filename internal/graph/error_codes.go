@@ -254,6 +254,8 @@ var clientErrorCodes = map[string]ErrorCode{
 
 	"admin password rejected":                                   ErrorCodeForbidden,
 	"adult profile required to follow feeds":                    ErrorCodeForbidden,
+	"adult profile required to preview feeds":                   ErrorCodeForbidden,
+	"feed entry not found":                                      ErrorCodeNotFound,
 	"adult profile or manager role required":                    ErrorCodeForbidden,
 	"cannot change the current device role":                     ErrorCodeForbidden,
 	"incorrect passphrase or recovery key":                      ErrorCodeForbidden,

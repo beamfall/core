@@ -240,12 +240,13 @@ describe("PlayerTransport", () => {
 
   it("opens the keyboard shortcut sheet on ? and closes it on Escape (CORE-1682)", async () => {
     const onMenuOpenChange = vi.fn();
-    render(<Harness onMenuOpenChange={onMenuOpenChange} skipInterval={30} />);
+    render(<Harness onMenuOpenChange={onMenuOpenChange} skipBack={15} skipForward={30} />);
 
     expect(dispatchKey("?", { shiftKey: true }).defaultPrevented).toBe(true);
     const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     expect(sheet).toHaveTextContent("Back or forward 10 seconds");
-    expect(sheet).toHaveTextContent("Back or forward 30 seconds");
+    expect(sheet).toHaveTextContent("Back 15s");
+    expect(sheet).toHaveTextContent("Forward 30s");
     expect(screen.getByTestId("stage")).toContainElement(sheet);
     await waitFor(() => expect(onMenuOpenChange).toHaveBeenLastCalledWith(true));
 
@@ -634,8 +635,8 @@ describe("PlayerTransport", () => {
     expect(video.currentTime).toBe(100);
   });
 
-  it("routes keyboard seeks through the configured skip interval", () => {
-    render(<Harness skipInterval={30} />);
+  it("routes button and keyboard seeks through the directional intervals", () => {
+    render(<Harness skipBack={15} skipForward={30} />);
     const video = screen.getByTestId("video") as HTMLVideoElement;
     Object.defineProperty(video, "duration", { configurable: true, value: 600 });
     video.currentTime = 100;
@@ -643,8 +644,11 @@ describe("PlayerTransport", () => {
     expect(dispatchKey("ArrowRight").defaultPrevented).toBe(true);
     expect(video.currentTime).toBe(130);
     dispatchKey("ArrowLeft");
-    expect(video.currentTime).toBe(100);
-    expect(screen.getByRole("button", { name: "Forward 30s" })).toBeInTheDocument();
+    expect(video.currentTime).toBe(115);
+    fireEvent.click(screen.getByRole("button", { name: "Forward 30s" }));
+    expect(video.currentTime).toBe(145);
+    fireEvent.click(screen.getByRole("button", { name: "Back 15s" }));
+    expect(video.currentTime).toBe(130);
   });
 
   it("offers a Version menu for two or more Versions and reports the pick (CORE-1676)", async () => {
@@ -802,7 +806,8 @@ describe("PlayerTransport waveform seek bar (CORE-2401)", () => {
 function Harness({
   onShare,
   onMenuOpenChange,
-  skipInterval,
+  skipBack,
+  skipForward,
   locale = "en",
   onSelectVersion,
   playerState = state,
@@ -811,7 +816,8 @@ function Harness({
 }: {
   onShare?: (seconds: number) => void;
   onMenuOpenChange?: (open: boolean) => void;
-  skipInterval?: number;
+  skipBack?: number;
+  skipForward?: number;
   locale?: Locale;
   onSelectVersion?: (versionID: string) => void;
   playerState?: PlayerState;
@@ -833,7 +839,8 @@ function Harness({
           mediaTitle="Long Weekend"
           onShare={onShare}
           onMenuOpenChange={onMenuOpenChange}
-          skipInterval={skipInterval}
+          skipBack={skipBack}
+          skipForward={skipForward}
           onSelectVersion={onSelectVersion}
           mediaID={mediaID}
           {...extra}

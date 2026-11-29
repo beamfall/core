@@ -597,6 +597,12 @@ var fixtureTableBackfills = map[string]string{
 		WHERE library.encrypted = 0 AND subscription.root <> ''
 		ORDER BY subscription.library_id, subscription.root
 	`, // 0145_library_download_root (CORE-3652)
+	// Existing entries count as already observed so the upgrade sends no notifications.
+	"catalog.subscription_notification_seen": `
+		SELECT DISTINCT subscription_id, media_id
+		FROM subscription_entry
+		ORDER BY subscription_id, media_id
+	`, // 0146_subscription_notifications (CORE-3667)
 }
 
 // fixtureIdentityBackfills names added columns that their migration fills with

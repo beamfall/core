@@ -344,21 +344,21 @@ func (h *Handler) notifyAdultsOfExtension(ctx context.Context, r store.Extension
 		if p.Kind != store.ProfileAdult {
 			continue
 		}
-		notificationID := "extreq-" + string(p.ID) + "-" + r.ID
-		// One inbox notification per adult Profile. The id is the request id scoped
-		// by recipient so a re-run is naturally idempotent per adult. No LibraryID
-		// (the request names no content) — visible to the adult regardless of
-		// reveal state.
-		if err := h.store.CreateNotification(ctx, store.Notification{
-			ID:                 notificationID,
+		legacyID := "extreq-" + string(p.ID) + "-" + r.ID
+		// The request names no content, so the notification is visible to the
+		// adult regardless of reveal state.
+		notificationID, err := h.store.CreateRequestNotification(ctx, store.Notification{
 			RecipientProfileID: p.ID,
 			Kind:               store.NotificationExtensionRequest,
 			Title:              storedNotificationTitle(store.NotificationExtensionRequest),
 			Ref:                extensionApprovalToken(r),
-		}); err != nil {
+		}, legacyID)
+		if err != nil {
 			return err
 		}
-		pushTargets = append(pushTargets, PushNotificationTarget{ProfileID: p.ID, NotificationID: notificationID})
+		if notificationID != "" {
+			pushTargets = append(pushTargets, PushNotificationTarget{ProfileID: p.ID, NotificationID: notificationID})
+		}
 	}
 	// Real-time push to adult devices (best-effort; dormant when push is
 	// unconfigured). A push failure must not fail the request — the inbox already
