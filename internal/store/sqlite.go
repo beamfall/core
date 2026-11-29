@@ -189,15 +189,16 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
-	if err := refuseObsoleteArtworkPublications(ctx, st.catalogW); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
 	if st.eventsW, err = openSQLiteWriter(eventsPath); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
 	if err := checkSQLiteIntegrity(ctx, st.eventsW, "events", eventsPath); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+
+	if err := st.retireDiscardedArtworkPublications(ctx); err != nil {
 		_ = st.Close()
 		return nil, err
 	}
@@ -216,6 +217,10 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 	// install applies well over a hundred, burying the first-run setup URL.
 	if catalogApplied+eventsApplied > 0 {
 		logger.InfoContext(ctx, "applied migrations", "catalog", catalogApplied, "events", eventsApplied)
+	}
+	if err := st.recoverManualArtwork(ctx); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("recover manual artwork: %w", err)
 	}
 	if profile := opts.resolvedSeedProfile(); profile != "" {
 		if err := st.seedData(ctx, profile); err != nil {
@@ -258,27 +263,6 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 	}
 	logger.InfoContext(ctx, "store opened", "dataDir", dataDir)
 	return st, nil
-}
-
-// Development builds briefly journaled manual artwork in the catalog. Refuse
-// that catalog before migrations can copy its payloads to a backup.
-func refuseObsoleteArtworkPublications(ctx context.Context, catalog *sql.DB) error {
-	var hasConfig bool
-	if err := catalog.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'server_config'
-	)`).Scan(&hasConfig); err != nil || !hasConfig {
-		return err
-	}
-	var legacyArtwork bool
-	if err := catalog.QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM server_config WHERE key GLOB 'artwork.publication:*' OR key GLOB 'artwork.scrub:*'
-	)`).Scan(&legacyArtwork); err != nil {
-		return fmt.Errorf("check obsolete artwork publication state: %w", err)
-	}
-	if legacyArtwork {
-		return errors.New("catalog contains unfinished artwork from a development build")
-	}
-	return nil
 }
 
 // requireExistingDataDir reports ErrNoDataDir unless dataDir holds a Beamfall

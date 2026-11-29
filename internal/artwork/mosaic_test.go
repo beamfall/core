@@ -198,8 +198,8 @@ func TestManualArtworkPinWaitsForEntityPosterCopyAndMosaic(t *testing.T) {
 						close(pinStarted)
 						return s.svc.WithManualArtworkLock(ctx, member, SlotPoster, run)
 					},
-					ApplyArtwork: func() (func() error, error) {
-						return s.svc.ApplyAuthorizedManualArtwork(ctx, member, SlotPoster, newCover)
+					ApplyArtwork: func(operation store.ArtworkFileOperation) (store.ArtworkFileSettle, error) {
+						return s.svc.ApplyAuthorizedManualArtwork(member, SlotPoster, newCover, operation)
 					},
 				})
 			}()

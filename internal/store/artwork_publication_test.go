@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,9 +43,9 @@ func TestArtworkPublicationRollsBackAfterAuditCommitFailure(t *testing.T) {
 	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
 		MediaID: artworkTestMedia, Slot: artworkTestSlot, SourceURL: artworkTestURL, Filter: &filter,
 		WithArtworkLock: func(run func() error) error { return run() },
-		ApplyArtwork: func() (func() error, error) {
+		ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 			installed = true
-			return func() error { rolledBack = true; return nil }, nil
+			return func(committed bool) error { rolledBack = !committed; return nil }, nil
 		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") || !installed || !rolledBack {
@@ -125,7 +127,7 @@ func TestBackupWaitsForArtworkPublicationAndRestoresSettledState(t *testing.T) {
 		applyDone <- st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
 			MediaID: artworkTestMedia, Slot: artworkTestSlot, SourceURL: artworkTestURL, Filter: &filter,
 			WithArtworkLock: func(run func() error) error { return run() },
-			ApplyArtwork: func() (func() error, error) {
+			ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 				close(reached)
 				<-release
 				return nil, fault
@@ -244,4 +246,157 @@ func holdArtworkTestCatalogSnapshot(t *testing.T, st *Store) *sql.Tx {
 		t.Fatal(err)
 	}
 	return read
+}
+
+func TestManualArtworkRestartAtCatalogCommit(t *testing.T) {
+	const priorSource = "https://images.example.test/prior.jpg"
+	const crashExit = 17
+	ctx := t.Context()
+	if boundary := os.Getenv("CORE_3164_PIN_BOUNDARY"); boundary != "" {
+		st, err := Open(ctx, os.Getenv("CORE_3164_PIN_DATA"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply := restartArtworkPick(st.dataDir, artworkTestURL, "replacement image")
+		err = st.applyArtworkCandidate(ctx, apply, 0, func(tx *sql.Tx) error {
+			if strings.HasPrefix(boundary, "after") {
+				if err := tx.Commit(); err != nil {
+					return err
+				}
+			}
+			os.Exit(crashExit)
+			return nil
+		})
+		t.Fatalf("did not reach the %s-commit boundary: %v", boundary, err)
+	}
+
+	for _, boundary := range []string{"before", "after", "after-revert"} {
+		t.Run(boundary, func(t *testing.T) {
+			st := openSeeded(t)
+			dir := st.dataDir
+			if err := st.ApplyArtworkCandidate(ctx, restartArtworkPick(dir, priorSource, "prior image")); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestManualArtworkRestartAtCatalogCommit$") //nolint:gosec // G204: same test binary with fixed arguments.
+			cmd.Env = append(os.Environ(), "CORE_3164_PIN_BOUNDARY="+boundary, "CORE_3164_PIN_DATA="+dir)
+			output, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != crashExit {
+				t.Fatalf("pin did not reach the injected exit: %v\n%s", err, output)
+			}
+			owner := filepath.Join(dir, "artwork", string(artworkTestMedia))
+			path := filepath.Join(owner, "poster.jpg")
+			assertRestartArtworkBytes(t, path, "replacement image")
+			if !ArtworkUndoPending(owner) {
+				t.Fatal("process replaced artwork without a durable undo")
+			}
+			events, err := openSQLiteReader(filepath.Join(dir, "db", "events.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			err = events.QueryRowContext(ctx, `SELECT count(*) FROM activity_entry WHERE action = ?`, ActivityArtworkPin).Scan(&count)
+			_ = events.Close()
+			if err != nil || count != 1 {
+				t.Fatalf("fault did not leave only the prior audit: %d, %v", count, err)
+			}
+
+			wantSource, wantBytes, wantCount := priorSource, "prior image", 1
+			if boundary == "after" {
+				wantSource, wantBytes, wantCount = artworkTestURL, "replacement image", 2
+			}
+			if boundary == "after-revert" {
+				// Model a revert that cleared the catalog selection while
+				// its file writer was blocked by the unfinished journal.
+				catalog, err := openSQLiteWriter(filepath.Join(dir, "db", "catalog.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = catalog.ExecContext(ctx, `UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?`, artworkTestMedia, artworkTestSlot)
+				_ = catalog.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantSource, wantCount = "", 2
+			}
+			for range 2 {
+				reopened, err := Open(ctx, dir, Options{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = reopened.Close() })
+				if wantSource != "" {
+					assertRestartArtworkBytes(t, path, wantBytes)
+				} else if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("restart exposed superseded artwork: %v", err)
+				}
+				if ArtworkUndoPending(owner) {
+					t.Fatal("restart left the slot unsettled")
+				}
+				candidates, err := reopened.ArtworkCandidates(ctx, artworkTestMedia, artworkTestSlot, LibraryFilter{AllLibraries: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var applied []string
+				for _, candidate := range candidates {
+					if candidate.Applied {
+						applied = append(applied, candidate.SourceURL)
+					}
+				}
+				var wantApplied []string
+				if wantSource != "" {
+					wantApplied = []string{wantSource}
+				}
+				if !slices.Equal(applied, wantApplied) {
+					t.Fatalf("applied candidates = %v, want %q", applied, wantSource)
+				}
+				err = reopened.eventsR.QueryRowContext(ctx, `SELECT count(*) FROM activity_entry WHERE action = ?`, ActivityArtworkPin).Scan(&count)
+				if err != nil || count != wantCount {
+					t.Fatalf("audit count = %d, %v, want %d", count, err, wantCount)
+				}
+				if err := reopened.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func restartArtworkPick(dataDir, source, data string) ArtworkCandidateApply {
+	owner := filepath.Join("artwork", string(artworkTestMedia))
+	dir := filepath.Join(dataDir, owner)
+	path := filepath.Join(dir, "poster.jpg")
+	return ArtworkCandidateApply{
+		MediaID: artworkTestMedia, Slot: artworkTestSlot, SourceURL: source,
+		ApplyArtwork: func(op ArtworkFileOperation) (ArtworkFileSettle, error) {
+			root, err := os.OpenRoot(dataDir)
+			if err != nil {
+				return nil, err
+			}
+			defer root.Close()
+			if err := root.MkdirAll(owner, 0o700); err != nil {
+				return nil, err
+			}
+			settle, err := PrepareArtworkFileUndo(dir, op, []string{path})
+			if err != nil {
+				return nil, err
+			}
+			return settle, writeFileSync0600(path, []byte(data))
+		},
+	}
+}
+
+func assertRestartArtworkBytes(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path) // #nosec G304 -- path under the test data directory.
+	if err != nil || string(got) != want {
+		t.Fatalf("artwork = %q, %v, want %q", got, err, want)
+	}
 }

@@ -382,15 +382,15 @@ func (i *uploadedArtworkTestImporter) ArtworkPath(mediaID store.MediaID, slot st
 }
 
 func (i *uploadedArtworkTestImporter) ApplyAuthorizedManualArtwork(
-	ctx context.Context,
 	mediaID store.MediaID,
 	slot string,
 	data []byte,
-) (func() error, error) {
+	operation store.ArtworkFileOperation,
+) (store.ArtworkFileSettle, error) {
 	if i.err != nil {
 		return nil, i.err
 	}
-	rollback, err := i.fakeArtworkImporter.ApplyAuthorizedManualArtwork(ctx, mediaID, slot, data)
+	rollback, err := i.fakeArtworkImporter.ApplyAuthorizedManualArtwork(mediaID, slot, data, operation)
 	if err != nil {
 		return nil, err
 	}

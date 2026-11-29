@@ -126,25 +126,41 @@ type ArtworkCandidateApply struct {
 	// ArtworkCurrent checks whether an already-applied upload still has its
 	// slot files. A cache eviction can leave the candidate without artwork.
 	ArtworkCurrent func() bool
-	// KeepOriginal may preserve the upload after a successful pin or repeat.
+	// KeepOriginal preserves a content-addressed original before publication or on a repeat.
 	KeepOriginal func()
-	// ApplyArtwork installs the files and returns an in-memory rollback.
-	ApplyArtwork func() (rollback func() error, err error)
+	// ApplyArtwork prepares a durable undo before installing slot files.
+	ApplyArtwork ArtworkFileApply
+	// PrepareArtwork can normalize bytes before the artwork and catalog writers
+	// are acquired. Only its staging callback runs under live write policy.
+	PrepareArtwork func(stage func(func() error) error) (ArtworkFileApply, error)
 }
 
 // ApplyArtworkCandidate authorizes and settles a manual pick synchronously.
-// File callbacks run under the catalog writer and must not call the Store.
+// Publication callbacks run under the catalog writer and must not call the Store.
 func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply) error {
 	if apply.Filter != nil && apply.WithArtworkLock == nil {
 		return errors.New("incomplete artwork publication")
 	}
-	if apply.WithArtworkLock != nil {
-		return apply.WithArtworkLock(func() error { return s.applyArtworkCandidate(ctx, apply) })
+	var preparedSequence int64
+	if apply.PrepareArtwork != nil {
+		publish, err := apply.PrepareArtwork(func(write func() error) error {
+			var err error
+			preparedSequence, err = s.stageManualArtwork(ctx, apply, write)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		apply.ApplyArtwork = publish
 	}
-	return s.applyArtworkCandidate(ctx, apply)
+	run := func() error { return s.applyArtworkCandidate(ctx, apply, preparedSequence, (*sql.Tx).Commit) }
+	if apply.WithArtworkLock != nil {
+		return apply.WithArtworkLock(run)
+	}
+	return run()
 }
 
-func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply) error {
+func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply, preparedSequence int64, commitCatalog func(*sql.Tx) error) error {
 	mediaID := apply.MediaID
 	if mediaID == "" {
 		return ValidationError("media ID is required")
@@ -189,7 +205,8 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		// Library identifiers; the Media ID stays on the private plane.
 		activity.TargetID = ""
 	}
-	catalog, tx, closeWrite, err := s.beginCatalogPlaneWrite(ctx, plane)
+	settleCtx := context.WithoutCancel(ctx)
+	catalog, tx, closeWrite, err := s.beginCatalogPlaneWrite(settleCtx, plane)
 	if err != nil {
 		return err
 	}
@@ -207,6 +224,20 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 			return errPlaneMediaNotFound
 		}
 		activity.LibraryID = media.LibraryID
+	}
+	operation := ArtworkFileOperation{}
+	if !plane.encrypted {
+		err := tx.QueryRowContext(ctx, `SELECT i.seq FROM media_insert_seq i JOIN media m ON i.media_id = m.id
+			JOIN library l ON l.id = m.library_id WHERE i.media_id = ? AND l.encrypted = 0`, mediaID).Scan(&operation.MediaSequence)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errPlaneMediaNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if preparedSequence != 0 && operation.MediaSequence != preparedSequence {
+			return errPlaneMediaNotFound
+		}
 	}
 	prior, err := loadArtworkCandidateApplyState(ctx, tx, mediaID, slot, candidateID)
 	if err != nil {
@@ -232,6 +263,17 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		return err
 	}
 	activity.OperationID = operationID
+	operation.ID = operationID
+	operation.Slot = slot
+	operation.CandidateID = candidateID
+	operation.PriorAppliedIDs = prior.appliedIDs
+	var auditKey string
+	if !plane.encrypted {
+		auditKey = artworkPinAuditPrefix + operationID
+		if err := saveArtworkPinAudit(ctx, tx, auditKey, activity); err != nil {
+			return err
+		}
+	}
 	if !prior.candidateExisted {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO artwork_candidate(id, media_id, slot, source_url, plugin_id, scraper_id, created_at_ms)
@@ -245,7 +287,6 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	}
 	// Check the audit insert before touching any files. The activity stays
 	// uncommitted until the slot and its catalog selection have settled.
-	settleCtx := context.WithoutCancel(ctx)
 	events, err := s.eventsW.BeginTx(settleCtx, nil)
 	if err != nil {
 		return err
@@ -254,28 +295,50 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	if err := appendActivitySQL(ctx, events, activity); err != nil {
 		return err
 	}
-	rollbackArtwork, err := apply.ApplyArtwork()
-	if err != nil {
-		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
-	}
-	if rollbackArtwork == nil {
-		return ValidationError("artwork rollback is required")
-	}
-	if err := tx.Commit(); err != nil {
-		rollbackErr := rollbackArtworkCandidateTransaction(tx)
-		restoreErr := restoreArtworkCandidateApplyState(
-			settleCtx, plane.writer, mediaID, slot, candidateID, prior,
-		)
-		return errors.Join(err, rollbackErr, restoreErr, rollbackArtworkCandidate(rollbackArtwork))
-	}
-	if err := events.Commit(); err != nil {
-		restoreErr := restoreArtworkCandidateApplyState(
-			settleCtx, plane.writer, mediaID, slot, candidateID, prior,
-		)
-		return errors.Join(err, restoreErr, rollbackArtworkCandidate(rollbackArtwork))
-	}
 	if apply.KeepOriginal != nil {
 		apply.KeepOriginal()
+	}
+	settle, err := apply.ApplyArtwork(operation)
+	if err != nil {
+		return errors.Join(err, settleArtworkCandidate(settle, false))
+	}
+	if settle == nil {
+		return ValidationError("artwork rollback is required")
+	}
+	compensate := func() error {
+		err := restoreArtworkCandidateApplyState(settleCtx, plane.writer, mediaID, slot, candidateID, auditKey, prior)
+		if err != nil {
+			// Leave the durable record to decide the outcome at startup.
+			return err
+		}
+		return settle(false)
+	}
+	if err := commitCatalog(tx); err != nil {
+		if rollbackErr := rollbackArtworkCandidateTransaction(tx); rollbackErr != nil {
+			return errors.Join(err, rollbackErr)
+		}
+		return errors.Join(err, compensate())
+	}
+	if err := events.Commit(); err != nil {
+		// SQLite can report an I/O error with an uncertain commit outcome.
+		// Never revert a pin whose activity is already durable.
+		var audited bool
+		readErr := s.eventsR.QueryRowContext(settleCtx, `SELECT EXISTS(
+			SELECT 1 FROM activity_entry WHERE operation_id = ?)`, operationID).Scan(&audited)
+		if readErr != nil {
+			return errors.Join(err, readErr)
+		}
+		if !audited {
+			return errors.Join(err, compensate())
+		}
+	}
+	if err := settle(true); err != nil {
+		return err
+	}
+	if auditKey != "" {
+		if _, err := plane.writer.ExecContext(settleCtx, `DELETE FROM server_config WHERE key = ?`, auditKey); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -288,11 +351,11 @@ func newArtworkCandidateApplyOperationID() (string, error) {
 	return "artwork-apply-" + hex.EncodeToString(raw[:]), nil
 }
 
-func rollbackArtworkCandidate(rollback func() error) error {
-	if rollback == nil {
+func settleArtworkCandidate(settle ArtworkFileSettle, committed bool) error {
+	if settle == nil {
 		return nil
 	}
-	return rollback()
+	return settle(committed)
 }
 
 func rollbackArtworkCandidateTransaction(tx *sql.Tx) error {
@@ -336,21 +399,26 @@ func loadArtworkCandidateApplyState(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return artworkCandidateApplyState{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id FROM artwork_candidate
-		WHERE media_id = ? AND slot = ? AND applied = 1`, mediaID, slot)
+	state.appliedIDs, err = appliedArtworkCandidateIDs(ctx, tx, mediaID, slot)
+	return state, err
+}
+
+func appliedArtworkCandidateIDs(ctx context.Context, db rowsQueryer, mediaID MediaID, slot string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id FROM artwork_candidate
+		WHERE media_id = ? AND slot = ? AND applied = 1 ORDER BY id`, mediaID, slot)
 	if err != nil {
-		return artworkCandidateApplyState{}, err
+		return nil, err
 	}
 	defer rows.Close()
+	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return artworkCandidateApplyState{}, err
+			return nil, err
 		}
-		state.appliedIDs = append(state.appliedIDs, id)
+		ids = append(ids, id)
 	}
-	return state, rows.Err()
+	return ids, rows.Err()
 }
 
 func markArtworkCandidateAppliedSQL(ctx context.Context, tx *sql.Tx, candidateID string) error {
@@ -377,7 +445,7 @@ func restoreArtworkCandidateApplyState(
 	ctx context.Context,
 	writer *sql.DB,
 	mediaID MediaID,
-	slot, candidateID string,
+	slot, candidateID, auditKey string,
 	state artworkCandidateApplyState,
 ) error {
 	tx, err := writer.BeginTx(ctx, nil)
@@ -413,6 +481,11 @@ func restoreArtworkCandidateApplyState(
 	}
 	if err != nil {
 		return err
+	}
+	if auditKey != "" {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, auditKey); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

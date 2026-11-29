@@ -283,8 +283,14 @@ func (h *Handler) prepareArtworkPick(
 	apply.ArtworkCurrent = func() bool {
 		return importer.ManualArtworkCurrent(media.ID, slot)
 	}
-	apply.ApplyArtwork = func() (func() error, error) {
-		return importer.ApplyAuthorizedManualArtwork(ctx, media.ID, slot, data)
+	apply.PrepareArtwork = func(stage func(func() error) error) (store.ArtworkFileApply, error) {
+		normalized, err := importer.NormalizeManualArtwork(ctx, media.ID, slot, data, stage)
+		if err != nil {
+			return nil, err
+		}
+		return func(operation store.ArtworkFileOperation) (store.ArtworkFileSettle, error) {
+			return importer.ApplyAuthorizedManualArtwork(media.ID, slot, normalized, operation)
+		}, nil
 	}
 	if !existingOnly {
 		apply.KeepOriginal = func() {

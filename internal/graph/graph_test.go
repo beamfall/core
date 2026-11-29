@@ -3,6 +3,7 @@ package graph
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -4495,9 +4497,13 @@ type fakeManualArtworkImporter struct {
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) ApplyAuthorizedManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte) (func() error, error) {
+func (f *fakeManualArtworkImporter) ApplyAuthorizedManualArtwork(mediaID store.MediaID, slot string, data []byte, operation store.ArtworkFileOperation) (store.ArtworkFileSettle, error) {
 	f.manual++
-	return f.fakeArtworkImporter.ApplyAuthorizedManualArtwork(ctx, mediaID, slot, data)
+	return f.fakeArtworkImporter.ApplyAuthorizedManualArtwork(mediaID, slot, data, operation)
+}
+
+func (*fakeArtworkImporter) NormalizeManualArtwork(_ context.Context, _ store.MediaID, _ string, data []byte, _ func(func() error) error) ([]byte, error) {
+	return data, nil
 }
 
 func (*fakeArtworkImporter) ManualArtworkCurrent(store.MediaID, string) bool { return true }
@@ -4508,13 +4514,13 @@ func (*fakeArtworkImporter) WithManualArtworkLock(_ context.Context, _ store.Med
 
 func (*fakeArtworkImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error { return nil }
 
-func (f *fakeArtworkImporter) ApplyAuthorizedManualArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) (func() error, error) {
+func (f *fakeArtworkImporter) ApplyAuthorizedManualArtwork(mediaID store.MediaID, slot string, data []byte, _ store.ArtworkFileOperation) (store.ArtworkFileSettle, error) {
 	f.imports = append(f.imports, struct {
 		mediaID store.MediaID
 		slot    string
 		data    string
 	}{mediaID: mediaID, slot: slot, data: string(data)})
-	return func() error { return nil }, nil
+	return func(bool) error { return nil }, nil
 }
 
 func TestArtworkCandidatesQueryIsManagerGatedRevealFilteredAndTokenized(t *testing.T) {
@@ -4730,7 +4736,7 @@ func TestIdenticalArtworkUploadRepairsEvictedSlotAfterEncryptionCancellation(t *
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
 		MediaID: id, Slot: slot, SourceURL: artwork.UploadedSourceURL(data), Filter: &filter,
 		WithArtworkLock: func(run func() error) error { return svc.WithManualArtworkLock(ctx, id, slot, run) },
-		ApplyArtwork: func() (func() error, error) {
+		ApplyArtwork: func(operation store.ArtworkFileOperation) (store.ArtworkFileSettle, error) {
 			t.Error("an encrypting Library reached file publication")
 			return nil, errors.New("unexpected publication")
 		},
@@ -6138,5 +6144,94 @@ func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {
 	execGraph(t, handler, authorizeViewer, `query { trendingFeeds { title } }`, nil, "trendingFeeds", &results)
 	if len(results) != 0 {
 		t.Fatalf("results = %+v", results)
+	}
+}
+
+func TestDiscardedLegacyArtworkIntentReopensBeforeUploadRetry(t *testing.T) {
+	for _, mode := range []string{"identical", "replacement"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			dir := storetest.MigratedDataDir(t)
+			st := storetest.OpenAt(t, dir)
+			svc := artwork.NewService(st, nil, dir)
+			h := newTestHandlerWithStore(st)
+			h.SetArtworkCandidateServices(nil, svc)
+			scope := auth.Scope{ProfileID: "profile-default", Revealed: true, AllLibraries: true}
+			const id store.MediaID = "media-alpha"
+			const slot = artwork.SlotPoster
+			original := testPNG(t)
+			if err := applyUploadedArtworkForTest(ctx, h, st, scope, id, slot, original); err != nil {
+				t.Fatal(err)
+			}
+			audits, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: scope.LibraryFilter()})
+			audits = slices.DeleteFunc(audits, func(entry store.ActivityEntry) bool { return entry.Action != store.ActivityArtworkPin })
+			if err != nil || len(audits) != 1 {
+				t.Fatalf("legacy fixture requires a completed prior audit: %+v, %v", audits, err)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			path := svc.ArtworkPath(id, slot)
+			for _, name := range []string{path, strings.TrimSuffix(path, ".jpg") + ".w320.jpg"} {
+				if err := os.WriteFile(name, []byte("older slot bytes hidden by the discarded intent"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			legacy, err := json.Marshal(struct {
+				MediaID     store.MediaID
+				Slot        string
+				CandidateID string
+				MediaSeq    int64
+				Activity    store.ActivityEntry
+				Discarded   bool
+			}{id, slot, store.ArtworkCandidateID(id, slot, artwork.UploadedSourceURL(original)), 1, audits[0], true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", filepath.Join(dir, "db", "catalog.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			key := "artwork.publication:" + store.ArtworkCandidateID(id, slot, "")
+			if _, err := db.ExecContext(ctx, `INSERT INTO server_config(key, value, updated_at_ms) VALUES (?, ?, 0)`, key, string(legacy)); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			st = storetest.OpenAt(t, dir)
+			svc = artwork.NewService(st, nil, dir)
+			h = newTestHandlerWithStore(st)
+			h.SetArtworkCandidateServices(nil, svc)
+			if _, ok := svc.ResolveSlot(id, slot); ok {
+				t.Fatal("opening the old catalog exposed the masked image")
+			}
+			if _, err := os.Stat(strings.TrimSuffix(path, ".jpg") + ".w320.jpg"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("opening the old catalog retained the discarded derivative: %v", err)
+			}
+			data := original
+			if mode == "replacement" {
+				data = append(bytes.Clone(original), byte(1))
+			}
+			if err := applyUploadedArtworkForTest(ctx, h, st, scope, id, slot, data); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path) // #nosec G304 -- server-derived path under the test artwork root.
+			if err != nil || !bytes.Equal(got, data) {
+				t.Fatalf("%s retry did not install its bytes: %v", mode, err)
+			}
+			candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, slot, artwork.UploadedSourceURL(data)), scope.LibraryFilter())
+			if err != nil || !candidate.Applied {
+				t.Fatalf("%s retry did not select its candidate: %+v, %v", mode, candidate, err)
+			}
+			audits, err = st.ActivityEntries(ctx, store.ActivityQuery{Filter: scope.LibraryFilter()})
+			audits = slices.DeleteFunc(audits, func(entry store.ActivityEntry) bool { return entry.Action != store.ActivityArtworkPin })
+			if err != nil || len(audits) != 2 {
+				t.Fatalf("reopen and retry should retain both audit entries once: %+v, %v", audits, err)
+			}
+		})
 	}
 }

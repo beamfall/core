@@ -303,7 +303,8 @@ type ArtworkCandidateFetcher interface {
 type ArtworkCandidateImporter interface {
 	WithManualArtworkLock(context.Context, store.MediaID, string, func() error) error
 	ManualArtworkCurrent(store.MediaID, string) bool
-	ApplyAuthorizedManualArtwork(context.Context, store.MediaID, string, []byte) (func() error, error)
+	NormalizeManualArtwork(context.Context, store.MediaID, string, []byte, func(func() error) error) ([]byte, error)
+	ApplyAuthorizedManualArtwork(store.MediaID, string, []byte, store.ArtworkFileOperation) (store.ArtworkFileSettle, error)
 	KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error
 }
 

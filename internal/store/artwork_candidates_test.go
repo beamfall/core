@@ -110,10 +110,12 @@ func TestApplyArtworkCandidateRetryConverges(t *testing.T) {
 			Slot:      "poster",
 			SourceURL: sourceURL,
 			Activity:  activity,
-			ApplyArtwork: func() (func() error, error) {
+			ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 				imports++
-				return func() error {
-					rollbacks++
+				return func(committed bool) error {
+					if !committed {
+						rollbacks++
+					}
 					return nil
 				}, nil
 			},
@@ -166,9 +168,9 @@ func TestApplyArtworkCandidateReapplyRecordsEachRealTransition(t *testing.T) {
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
 			},
-			ApplyArtwork: func() (func() error, error) {
+			ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 				imports++
-				return func() error { return nil }, nil
+				return func(bool) error { return nil }, nil
 			},
 		}); err != nil {
 			t.Fatalf("ApplyArtworkCandidate(%q): %v", sourceURL, err)
@@ -219,10 +221,12 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 			TargetID:   "media-alpha",
 			LibraryID:  "library-local",
 		},
-		ApplyArtwork: func() (func() error, error) {
+		ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 			fileChanged = true
-			return func() error {
-				fileChanged = false
+			return func(committed bool) error {
+				if !committed {
+					fileChanged = false
+				}
 				return nil
 			}, injected
 		},
@@ -282,10 +286,12 @@ func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
 			TargetID:   "media-alpha",
 			LibraryID:  "library-local",
 		},
-		ApplyArtwork: func() (func() error, error) {
+		ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 			fileState = "new"
-			return func() error {
-				fileState = "prior"
+			return func(committed bool) error {
+				if !committed {
+					fileState = "prior"
+				}
 				return nil
 			}, nil
 		},
@@ -316,8 +322,8 @@ func TestApplyArtworkCandidateRelocksAfterRevert(t *testing.T) {
 		Slot:      "poster",
 		SourceURL: "beamfall-upload://sha256/relock",
 		Activity:  ActivityEntry{OccurredAt: time.Unix(100, 0).UTC(), LibraryID: "library-local"},
-		ApplyArtwork: func() (func() error, error) {
-			return func() error { return nil }, nil
+		ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
+			return func(bool) error { return nil }, nil
 		},
 	}
 	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
@@ -367,12 +373,14 @@ func TestApplyArtworkCandidateCloseWaitsForPublication(t *testing.T) {
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
 			},
-			ApplyArtwork: func() (func() error, error) {
+			ApplyArtwork: func(operation ArtworkFileOperation) (ArtworkFileSettle, error) {
 				close(importStarted)
 				<-finishImport
 				fileState = "new"
-				return func() error {
-					fileState = "prior"
+				return func(committed bool) error {
+					if !committed {
+						fileState = "prior"
+					}
 					return nil
 				}, nil
 			},

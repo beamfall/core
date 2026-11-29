@@ -576,14 +576,15 @@ func TestManualArtworkNormalizationFailureRemovesRequestScratch(t *testing.T) {
 	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
 		MediaID: id, Slot: slot, SourceURL: UploadedSourceURL(data), Filter: &filter,
 		WithArtworkLock: func(run func() error) error { return svc.WithManualArtworkLock(ctx, id, slot, run) },
-		ApplyArtwork: func() (func() error, error) {
-			return svc.ApplyAuthorizedManualArtwork(ctx, id, slot, data)
+		PrepareArtwork: func(stage func(func() error) error) (store.ArtworkFileApply, error) {
+			_, err := svc.NormalizeManualArtwork(ctx, id, slot, data, stage)
+			return nil, err
 		},
 	})
 	if !errors.Is(err, injected) {
 		t.Fatalf("pin did not reach the injected normalization failure: %v", err)
 	}
-	entries, err := os.ReadDir(svc.manualArtworkScratch())
+	entries, err := os.ReadDir(filepath.Dir(svc.ArtworkPath(id, slot)))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("failed normalization retained request scratch: %v, %v", entries, err)
 	}
