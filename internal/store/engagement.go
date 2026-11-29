@@ -262,7 +262,7 @@ func (s *Store) newPlaybackProgressEventLocked(ctx context.Context, progress Pla
 			remaining := progress.DurationSeconds - progress.PositionSeconds
 			if remaining >= 0 && remaining <= resumeFinishRemainingSeconds {
 				var err error
-				watched, err = s.inFinalPlaybackSegmentLocked(ctx, progress)
+				watched, err = s.inFinalSinglePartChapterLocked(ctx, progress)
 				if err != nil {
 					return playbackProjectionEvent{}, err
 				}
@@ -344,10 +344,10 @@ func (s *Store) newPlaybackProgressEventLocked(ctx context.Context, progress Pla
 	}, nil
 }
 
-// inFinalPlaybackSegmentLocked checks the stored timeline in one catalog read.
-// Reports have no Version selector. Missing Parts or multiple Versions require
-// an explicit finish, as does an encrypted catalog without chapter metadata.
-func (s *Store) inFinalPlaybackSegmentLocked(ctx context.Context, progress PlaybackProgress) (bool, error) {
+// inFinalSinglePartChapterLocked checks the final chapter, if present, of an
+// unambiguous single-Part timeline. Multipart playback requires an explicit
+// finish because catalog Part offsets can drift from the player's timeline.
+func (s *Store) inFinalSinglePartChapterLocked(ctx context.Context, progress PlaybackProgress) (bool, error) {
 	plane, err := s.catalogPlaneForMediaLocked(ctx, progress.MediaID)
 	if err == errPlaneMediaNotFound || plane.encrypted {
 		return false, nil
@@ -355,40 +355,27 @@ func (s *Store) inFinalPlaybackSegmentLocked(ctx context.Context, progress Playb
 	if err != nil {
 		return false, err
 	}
-	var parts int
 	var lastStart sql.NullFloat64
 	err = plane.reader.QueryRowContext(ctx, `
-		WITH timeline AS (
-			SELECT m.id, m.duration_seconds, COUNT(*) AS parts
-			FROM media m
-			JOIN media_file f ON f.media_id = m.id
-			WHERE m.id = ? AND m.trashed_at_ms IS NULL AND m.duration_seconds = ?
-			GROUP BY m.id
-			HAVING COUNT(DISTINCT f.version_label) = 1
-			   AND MIN(f.part_ordinal) = 0 AND MAX(f.part_ordinal) + 1 = COUNT(*)
-			   AND COUNT(DISTINCT f.part_ordinal) = COUNT(*)
-			   AND COUNT(f.missing_at_ms) = 0
-		)
-		SELECT t.parts, (
+		SELECT (
 			SELECT MAX(start_seconds)
 			FROM marker
-			WHERE media_id = t.id AND provenance = 'detected'
-			  AND method IN ('part-boundary', 'chapter-import')
-			  AND (t.parts = 1 OR ROUND(end_seconds) = t.duration_seconds)
+			WHERE media_id = m.id AND provenance = 'detected' AND method = 'chapter-import'
 		)
-		FROM timeline t
-	`, progress.MediaID, progress.DurationSeconds).Scan(&parts, &lastStart)
+		FROM media m
+		JOIN media_file f ON f.media_id = m.id
+		WHERE m.id = ? AND m.trashed_at_ms IS NULL AND m.duration_seconds = ?
+		GROUP BY m.id
+		HAVING COUNT(*) = 1 AND MIN(f.part_ordinal) = 0 AND COUNT(f.missing_at_ms) = 0
+	`, progress.MediaID, progress.DurationSeconds).Scan(&lastStart)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	// For a grouped timeline, a chapter belonging to an earlier Part cannot
-	// establish where the final Part begins. Require a marker at the end.
 	// A trashed navigation marker still records the scan's timeline geometry.
-	// A report at the boundary may still come from the preceding Part's EOF.
-	return (lastStart.Valid || parts == 1) && float64(progress.PositionSeconds) > lastStart.Float64, nil
+	return !lastStart.Valid || float64(progress.PositionSeconds) >= lastStart.Float64, nil
 }
 
 // positionAdvancedPredicate is the ON CONFLICT test

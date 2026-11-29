@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -1379,54 +1380,58 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	media, _, err := st.ImportMediaFileParts(ctx, []store.ImportMediaFilePart{
-		{SourceOrdinal: 1, File: store.ImportMediaFile{
-			LibraryID: library.ID, Path: "/media/first.m4a", Title: "Recording",
+	parts := make([]store.ImportMediaFilePart, 0, 4)
+	for i, duration := range []int{330, 330, 330, 10} {
+		name := fmt.Sprintf("part-%d", i)
+		parts = append(parts, store.ImportMediaFilePart{SourceOrdinal: i + 1, File: store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/media/" + name + ".m4a", Title: "Recording",
 			Class: store.MediaClassAudio, Container: "m4a", Codec: "aac",
-			ContentFingerprint: "first", DurationSecondsHint: 990,
-		}},
-		{SourceOrdinal: 2, File: store.ImportMediaFile{
-			LibraryID: library.ID, Path: "/media/last.m4a", Title: "Recording",
-			Class: store.MediaClassAudio, Container: "m4a", Codec: "aac",
-			ContentFingerprint: "last", DurationSecondsHint: 10,
-		}},
-	})
+			ContentFingerprint: name, DurationSecondsHint: duration,
+		}})
+	}
+	media, _, err := st.ImportMediaFileParts(ctx, parts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.ReplaceDetectedMarkers(ctx, media.ID, "part-boundary", []store.Marker{
-		{Title: "First", StartSeconds: 0, EndSeconds: new(float64(990))},
+		{Title: "First", StartSeconds: 0, EndSeconds: new(float64(330))},
+		{Title: "Second", StartSeconds: 330, EndSeconds: new(float64(660))},
+		{Title: "Third", StartSeconds: 660, EndSeconds: new(float64(990))},
 		{Title: "Last", StartSeconds: 990, EndSeconds: new(float64(1000))},
 	}, store.LibraryFilter{AllLibraries: true}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	scope := auth.Scope{ProfileID: "profile-default", AllLibraries: true}
-	report := func(position int, finished bool, wantPosition int, wantPlayed bool) {
+	report := func(position, duration int, finished bool, wantPosition int, wantPlayed bool) {
 		t.Helper()
 		result, err := h.reportPlayback(ctx, scope, request{Variables: map[string]any{
-			"mediaID": string(media.ID), "positionSeconds": position, "durationSeconds": 1000, "finished": finished,
+			"mediaID": string(media.ID), "positionSeconds": position, "durationSeconds": duration, "finished": finished,
 			"eventTimeMS": int64(position) * 1000,
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if result.Watched != wantPlayed || result.PositionSeconds != wantPosition {
-			t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d", position, finished, result, wantPlayed, wantPosition)
+			t.Fatalf("report at %d/%d (finished=%t) = %+v, want played=%t position=%d", position, duration, finished, result, wantPlayed, wantPosition)
 		}
 	}
-	// Flooring the outgoing Part's EOF can land exactly on the catalog boundary.
-	report(990, false, 990, false)
+	// Three 330.4-second Parts end at 991.2 in the player and 990 in the catalog.
+	report(991, 1000, false, 991, false) // Older clients still report the catalog duration.
+	report(991, 1001, false, 991, false) // Timed playback.
+	report(991, 991, false, 991, false)  // Primary-only fallback.
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
 	st = storetest.OpenAt(t, dataDir)
 	progress, found, err := st.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
-	if err != nil || !found || progress.Watched || progress.PositionSeconds != 990 {
+	if err != nil || !found || progress.Watched || progress.PositionSeconds != 991 {
 		t.Fatalf("progress after reopening store = %+v, found=%t, err=%v", progress, found, err)
 	}
 	h = NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
-	report(999, false, 0, true)
-	report(990, false, 0, true)
+	report(999, 1000, false, 999, false)
+	report(999, 1000, true, 0, true)
+	report(991, 1001, false, 0, true)
+	report(1000, 1000, true, 0, true)
 }
 
 // TestReportPlaybackEventTimeGuardsAgainstStaleReplay is ABPARITY-1 (ADR-0011

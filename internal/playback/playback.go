@@ -1400,9 +1400,20 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// its credentials' lifetime only, never on its timeline.
 	// A Version is multi-Part by its catalog, missing Parts included: the
 	// live Part list decides only what is delivered.
-	multipart, err := s.store.MediaVersionHasAdditionalParts(ctx, media.ID, file.VersionLabel)
+	partCount, err := s.store.MediaVersionPartCount(ctx, media.ID, file.VersionLabel)
 	if err != nil {
 		return decision{}, err
+	}
+	multipart := partCount > 1 || file.PartOrdinal > 0
+	incompleteAudioParts := media.Class == store.MediaClassAudio && multipart && len(parts) != partCount
+	partsToDeliver := parts
+	if incompleteAudioParts {
+		partsToDeliver = nil
+		if len(parts) == 0 {
+			// Keep the primary-only response identifiable as a multipart
+			// fallback even when only one file is available.
+			parts = []PartInfo{{Ordinal: file.PartOrdinal, versionLabel: file.VersionLabel, partOrdinal: file.PartOrdinal, file: file}}
+		}
 	}
 	expirySeconds := 0
 	if !alternate && multipart {
@@ -1683,7 +1694,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		// direct credential run the whole book, and the grant carries the Parts
 		// flag the Part route requires. Otherwise it plays exactly as before:
 		// the primary file alone, on its own runtime.
-		if delivered, ok := s.deliverableParts(ctx, media, file, parts, profile, selectedSubtitleIndex, ov); ok {
+		if delivered, ok := s.deliverableParts(ctx, media, file, partsToDeliver, profile, selectedSubtitleIndex, ov); ok {
 			timeline.DurationSeconds = partsRuntimeSeconds(delivered)
 			directExpiry = s.now().Add(max(time.Hour, 2*time.Duration(timeline.DurationSeconds)*time.Second)).UTC()
 			parts = s.mintSelectors(delivered, media.ID, scope.ProfileID, directExpiry)

@@ -70,6 +70,7 @@ export function mediaPosition(timeline: PartTimeline, index: number, offset: num
 export interface PartPlayback {
   videoRef: { current: HTMLVideoElement | null };
   durationSeconds: number;
+  isFinalPart: () => boolean;
   /** Media position of the active element, or of an explicit Part-local offset. */
   position: (offset?: number) => number;
   seek: (seconds: number) => void;

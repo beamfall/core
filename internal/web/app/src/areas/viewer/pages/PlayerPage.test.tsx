@@ -2627,7 +2627,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     await waitFor(() =>
       expect(graphql).toHaveBeenCalledWith(
         expect.stringContaining("mutation ReportPlayback"),
-        expect.objectContaining({ positionSeconds: 125, durationSeconds: 181, finished: false }),
+        expect.objectContaining({ positionSeconds: 125, durationSeconds: 180, finished: false }),
         expect.any(AbortSignal),
       ),
     );
@@ -2687,93 +2687,205 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     await waitFor(() =>
       expect(
         graphql.mock.calls.filter(([, vars]) => vars?.finished).map(([, vars]) => vars),
-      ).toEqual([expect.objectContaining({ positionSeconds: 180, durationSeconds: 181 })]),
+      ).toEqual([expect.objectContaining({ positionSeconds: 180, durationSeconds: 180 })]),
     );
   });
 
-  it("keeps a resumable position when the timed handoff rounds up to 990.5 seconds on the wire", async () => {
-    const timedInfo = {
+  it.each([
+    { browserDuration: 990.25, partDuration: 990.25, tail: 10 },
+    { browserDuration: 990.4996, partDuration: 990.5, tail: 9.5 },
+  ])(
+    "keeps a resumable position at the $browserDuration-second handoff",
+    async ({ browserDuration, partDuration, tail }) => {
+      const timedInfo = {
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: partDuration },
+          { ordinal: 1, selector: "two", startSeconds: partDuration, durationSeconds: tail },
+        ],
+        timeline: { positionSeconds: 980, durationSeconds: 1000 },
+      };
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce(timedInfo);
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(browserDuration);
+      await open();
+      const first = getPart("one");
+      loadPart(first);
+      // Browsers can emit pause at EOF before ended fires.
+      first.currentTime = first.duration;
+      paused.add(first);
+      fireEvent.pause(first);
+      fireEvent.ended(first);
+      await waitFor(() => {
+        const reports = graphql.mock.calls.filter(([query]) =>
+          query.includes("mutation ReportPlayback"),
+        );
+        expect(reports.map(([, vars]) => vars)).toEqual([
+          expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+          expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+        ]);
+      });
+
+      cleanup();
+      created.length = 0;
+      const saved = graphql.mock.calls.at(-1)?.[1]?.positionSeconds as number;
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...timedInfo,
+        timeline: { ...timedInfo.timeline, positionSeconds: saved },
+      });
+      await open();
+      const reopened = getPart("one");
+      expect(reopened).toBe(stageVideo());
+      loadPart(reopened);
+      expect(reopened.currentTime).toBe(990);
+    },
+  );
+
+  it.each(["pause", "stop", "pagehide"] as const)(
+    "reports completion at 999/1000 during %s in the final Part",
+    async (edge) => {
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1002 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990.25 },
+          { ordinal: 1, selector: "two", startSeconds: 990.25, durationSeconds: 10 },
+        ],
+        timeline: { positionSeconds: 999, durationSeconds: 1000 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
+      const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
+      vi.spyOn(api, "getExpectedProfile").mockReturnValue("profile-a");
+      await open();
+      const last = getPart("two");
+      loadPart(last);
+      expect(last.currentTime).toBe(8.75);
+      const progress = expect.objectContaining({
+        positionSeconds: 999,
+        durationSeconds: 1000,
+        finished: true,
+      });
+      if (edge === "pagehide") {
+        vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        fireEvent.seeked(last);
+        const earlierEventTime = Number(graphql.mock.calls.at(-1)?.[1]?.eventTimeMS);
+        fireEvent(window, new Event("pagehide"));
+        expect(keepalive).toHaveBeenCalledWith(
+          "/api/graphql",
+          {
+            query: expect.stringContaining("mutation ReportPlayback"),
+            variables: progress,
+          },
+          "profile-a",
+        );
+        const body = keepalive.mock.calls.at(-1)?.[1] as { variables: { eventTimeMS: number } };
+        expect(body.variables.eventTimeMS).toBeGreaterThan(earlierEventTime);
+        return;
+      }
+      if (edge === "stop") {
+        cleanup();
+      } else {
+        paused.add(last);
+        fireEvent.pause(last);
+      }
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation ReportPlayback"),
+          progress,
+          expect.any(AbortSignal),
+        ),
+      );
+      if (edge === "pause") {
+        paused.delete(last);
+        fireEvent.play(last);
+        expect(last.currentTime).toBe(8.75);
+        expect(fetchPlaybackInfo).toHaveBeenCalledTimes(1);
+        endPart(last);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 1000,
+            finished: true,
+          }),
+        );
+      }
+    },
+  );
+
+  it.each(["timed", "fallback"] as const)(
+    "keeps resume after 991.2 seconds through the %s stream",
+    async (mode) => {
+      const timed = mode === "timed";
+      const parts = [
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 330.4 },
+        { ordinal: 1, selector: "two", startSeconds: 330.4, durationSeconds: 330.4 },
+        { ordinal: 2, selector: "three", startSeconds: 660.8, durationSeconds: 330.4 },
+        { ordinal: 3, selector: "four", startSeconds: 991.2, durationSeconds: 10 },
+      ];
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: timed ? parts : parts.map(({ ordinal, selector }) => ({ ordinal, selector })),
+        timeline: { positionSeconds: 980, durationSeconds: timed ? 1001 : 991 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(
+        timed ? 330.4 : 991.2,
+      );
+      await open();
+      const current = timed ? getPart("three") : stageVideo();
+      const advance = vi.fn();
+      current.addEventListener("ended", advance);
+      loadPart(current);
+      endPart(current);
+      await waitFor(() => {
+        const reports = graphql.mock.calls.filter(([query]) =>
+          query.includes("mutation ReportPlayback"),
+        );
+        expect(reports.map(([, vars]) => vars)).toEqual([
+          expect.objectContaining({
+            positionSeconds: 991,
+            durationSeconds: timed ? 1001 : 991,
+            finished: false,
+          }),
+        ]);
+      });
+      if (timed) expect(getPart("four")).not.toBe(current);
+      expect(advance).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports 40% and 80% against the selected Version's duration", async () => {
+    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1250 });
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
       ...info,
       parts: [
-        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990.5 },
-        { ordinal: 1, selector: "two", startSeconds: 990.5, durationSeconds: 9.5 },
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 900 },
+        { ordinal: 1, selector: "two", startSeconds: 900, durationSeconds: 100 },
       ],
-      timeline: { positionSeconds: 980, durationSeconds: 1000 },
-    };
-    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
-    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce(timedInfo);
-    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(990.4996);
+      timeline: { durationSeconds: 1000 },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(900);
     await open();
     const first = getPart("one");
     loadPart(first);
-    // Browsers can emit pause at EOF before ended fires.
-    first.currentTime = first.duration;
     paused.add(first);
-    fireEvent.pause(first);
-    fireEvent.ended(first);
-    await waitFor(() => {
-      const reports = graphql.mock.calls.filter(([query]) =>
-        query.includes("mutation ReportPlayback"),
+    for (const positionSeconds of [400, 800]) {
+      first.currentTime = positionSeconds;
+      fireEvent.pause(first);
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation ReportPlayback"),
+          expect.objectContaining({ positionSeconds, durationSeconds: 1000, finished: false }),
+          expect.any(AbortSignal),
+        ),
       );
-      expect(reports.map(([, vars]) => vars)).toEqual([
-        expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
-        expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
-      ]);
-    });
-
-    cleanup();
-    created.length = 0;
-    const saved = graphql.mock.calls.at(-1)?.[1]?.positionSeconds as number;
-    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
-      ...timedInfo,
-      timeline: { ...timedInfo.timeline, positionSeconds: saved },
-    });
-    await open();
-    const reopened = getPart("one");
-    expect(reopened).toBe(stageVideo());
-    loadPart(reopened);
-    expect(reopened.currentTime).toBe(990);
+    }
   });
 
-  it("reports a final-Part pause with the catalog duration so the store can finish it", async () => {
+  it("keeps the primary fallback when only one Part of the Version is available", async () => {
     vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
     vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
       ...info,
-      parts: [
-        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990.25 },
-        { ordinal: 1, selector: "two", startSeconds: 990.25, durationSeconds: 10 },
-      ],
-      timeline: { positionSeconds: 999, durationSeconds: 1001 },
-    });
-    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
-    await open();
-    const last = getPart("two");
-    loadPart(last);
-    expect(last.currentTime).toBe(8.75);
-    paused.add(last);
-    fireEvent.pause(last);
-    await waitFor(() =>
-      expect(graphql).toHaveBeenCalledWith(
-        expect.stringContaining("mutation ReportPlayback"),
-        expect.objectContaining({
-          positionSeconds: 999,
-          durationSeconds: 1000,
-          finished: false,
-          paused: true,
-        }),
-        expect.any(AbortSignal),
-      ),
-    );
-  });
-
-  it("keeps the primary fallback without sending a finish for the incomplete Version", async () => {
-    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
-    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
-      ...info,
-      parts: [
-        { ordinal: 0, selector: "one" },
-        { ordinal: 1, selector: "two" },
-      ],
+      parts: [{ ordinal: 0, selector: "one" }],
       timeline: { durationSeconds: 991 },
     });
     vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(990.25);
@@ -2787,7 +2899,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     await waitFor(() =>
       expect(graphql).toHaveBeenCalledWith(
         expect.stringContaining("mutation ReportPlayback"),
-        expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+        expect.objectContaining({ positionSeconds: 990, durationSeconds: 991, finished: false }),
         expect.any(AbortSignal),
       ),
     );
