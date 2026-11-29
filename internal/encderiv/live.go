@@ -53,8 +53,9 @@ var (
 // every file in it is encrypted under. Close zeroes the key; the owner removes
 // the directory.
 type LiveSession struct {
-	dir       string
-	libraryID string
+	dir        string
+	libraryID  string
+	revocation <-chan struct{}
 
 	// mu guards key and closed. Writers and readers hold it shared only while
 	// they use the key; Close takes it exclusively to zero it.
@@ -81,8 +82,9 @@ type LiveSession struct {
 }
 
 // NewLiveSession draws a fresh session key for the files under dir, which must
-// be absolute. libraryID binds every file to the session's Library.
-func NewLiveSession(dir, libraryID string) (*LiveSession, error) {
+// be absolute. libraryID binds every file to the session's Library, and
+// revocation cuts off access as soon as the Library seals.
+func NewLiveSession(dir, libraryID string, revocation <-chan struct{}) (*LiveSession, error) {
 	if dir == "" || !filepath.IsAbs(dir) {
 		return nil, errors.New("encderiv: live session directory must be absolute")
 	}
@@ -93,7 +95,7 @@ func NewLiveSession(dir, libraryID string) (*LiveSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &LiveSession{dir: filepath.Clean(dir), libraryID: libraryID, key: key}, nil
+	return &LiveSession{dir: filepath.Clean(dir), libraryID: libraryID, key: key, revocation: revocation}, nil
 }
 
 // Dir is the session directory.
@@ -104,6 +106,15 @@ func (s *LiveSession) Dir() string { return s.dir }
 func (s *LiveSession) Cutoff() {
 	s.cutoff.Store(true)
 	s.notify()
+}
+
+func (s *LiveSession) isCutoff() bool {
+	select {
+	case <-s.revocation:
+		return true
+	default:
+		return s.cutoff.Load()
+	}
 }
 
 // WaitChan returns a channel closed the next time a file is published or the
@@ -189,7 +200,7 @@ func (s *LiveSession) Rel(path string) (string, bool) {
 func (s *LiveSession) encrypt(dst io.Writer, src io.Reader, rel string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.cutoff.Load() {
+	if s.isCutoff() {
 		return ErrLiveSessionClosed
 	}
 	return libencrypt.EncryptStreamV2(dst, src, s.key, s.object(rel))
@@ -211,7 +222,7 @@ func (s *LiveSession) WriteFile(rel string, data []byte) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && s.cutoff.Load() {
+	if err == nil && s.isCutoff() {
 		err = ErrLiveSessionClosed
 	}
 	if err == nil {
@@ -259,6 +270,9 @@ func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, publish f
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
+	if err == nil && s.isCutoff() {
+		err = ErrLiveSessionClosed
+	}
 	if err == nil {
 		s.publish.Lock()
 		err = publish(func() error { return root.Rename(part, path) })
@@ -305,7 +319,7 @@ func (s *LiveSession) OpenFile(rel string, f *os.File) (*LiveFile, error) {
 	// Held until the file is registered, so Close cannot miss it.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.cutoff.Load() {
+	if s.isCutoff() {
 		_ = f.Close()
 		return nil, ErrLiveSessionClosed
 	}
@@ -353,11 +367,11 @@ func (f *LiveFile) ModTime() time.Time { return f.modTime }
 func (f *LiveFile) Read(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ended || f.owner.cutoff.Load() {
+	if f.ended || f.owner.isCutoff() {
 		return 0, ErrLiveSessionClosed
 	}
 	n, err := f.r.Read(p)
-	if f.owner.cutoff.Load() {
+	if f.owner.isCutoff() {
 		clear(p[:n])
 		return 0, ErrLiveSessionClosed
 	}
@@ -367,7 +381,7 @@ func (f *LiveFile) Read(p []byte) (int, error) {
 func (f *LiveFile) Seek(offset int64, whence int) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ended || f.owner.cutoff.Load() {
+	if f.ended || f.owner.isCutoff() {
 		return 0, ErrLiveSessionClosed
 	}
 	return f.r.Seek(offset, whence)
@@ -377,7 +391,7 @@ func (f *LiveFile) Seek(offset int64, whence int) (int64, error) {
 func (f *LiveFile) ReadAt(p []byte, off int64) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ended || f.owner.cutoff.Load() {
+	if f.ended || f.owner.isCutoff() {
 		return 0, ErrLiveSessionClosed
 	}
 	pos, err := f.r.Seek(0, io.SeekCurrent)
@@ -394,7 +408,7 @@ func (f *LiveFile) ReadAt(p []byte, off int64) (int, error) {
 	if _, seekErr := f.r.Seek(pos, io.SeekStart); err == nil {
 		err = seekErr
 	}
-	if f.owner.cutoff.Load() {
+	if f.owner.isCutoff() {
 		clear(p[:n])
 		return 0, ErrLiveSessionClosed
 	}
@@ -531,7 +545,7 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	}
 	ep, err := startEndpoint(endpointConfig{
 		disabled: cfg.Disabled,
-		cutoff:   &cfg.Session.cutoff,
+		cutoff:   cfg.Session.isCutoff,
 		open:     cfg.Open,
 		size:     cfg.Size,
 		deadline: cfg.now().Add(cfg.TTL),
