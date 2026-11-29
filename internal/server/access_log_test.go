@@ -167,6 +167,8 @@ func TestAccessLineRedactsTokensInUncleanPaths(t *testing.T) {
 		{"dot segment", "/api/media/./direct/" + tokenCanary + "/file.mp4", "/api/media/direct/[redacted]/file.mp4"},
 		{"dot-dot segment", "/web/../api/pack/key/" + tokenCanary, "/api/pack/key/[redacted]"},
 		{"token prefix not at the start", "/base/api/media/hls/" + tokenCanary + "/index.m3u8", "/base/api/media/hls/[redacted]/index.m3u8"},
+		{"direct Part selector", "/api/media/direct/" + tokenCanary + "/parts/" + secondCanary, "/api/media/direct/[redacted]/parts/[redacted]"},
+		{"direct Part selector with a suffix", "/api/media/direct/" + tokenCanary + "/parts/" + secondCanary + "/file.mp4", "/api/media/direct/[redacted]/parts/[redacted]/file.mp4"},
 		{"second token in the suffix", "/api/media/direct/" + tokenCanary + "/api/pack/key/" + secondCanary, "/api/media/direct/[redacted]/api/pack/key/[redacted]"},
 		{"encoded slashes in the prefix", "/api%2Fmedia%2Fdirect%2F" + tokenCanary + "%2Ffile.mp4", "/api/media/direct/[redacted]"},
 		{"encoded slash inside the token", "/api/media/direct/" + tokenCanary + "%2f" + secondCanary + "/file.mp4", "/api/media/direct/[redacted]"},

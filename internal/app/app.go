@@ -880,7 +880,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Opaque selected-file selector (ADR-0098 area 2): minted from the same root
 	// Stream Token key under a domain-separated derivation, so playbackInfo
 	// advertises a selector instead of a raw content fingerprint.
-	playbackInfo.SetSelector(playback.NewSelectorService(cfg.StreamTokenKey, readClock))
+	// One selector service both mints Part selectors in playbackInfo and
+	// resolves them on the direct route's Part requests (CORE-3636).
+	partSelectors := playback.NewSelectorService(cfg.StreamTokenKey, readClock)
+	playbackInfo.SetSelector(partSelectors)
 	pairingService := pairing.NewService(st, readClock)
 	setupToken, err := bootstrapAppSetupToken(ctx, st, pairingService)
 	if err != nil {
@@ -892,6 +895,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)
 	mediaHTTP.SetSubtitles(ffmpegRunner, filepath.Join(cfg.DataDir, "subtitles"))
 	// Bounded RAM hot-segment fan-out cache: only enabled when the

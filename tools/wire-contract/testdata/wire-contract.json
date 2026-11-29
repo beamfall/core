@@ -72176,6 +72176,20 @@
                   "shape": {
                     "type": "string"
                   }
+                },
+                {
+                  "name": "durationSeconds",
+                  "shape": {
+                    "type": "number",
+                    "optional": true
+                  }
+                },
+                {
+                  "name": "startSeconds",
+                  "shape": {
+                    "type": "number",
+                    "optional": true
+                  }
                 }
               ]
             },
@@ -72441,6 +72455,20 @@
                         "name": "selector",
                         "shape": {
                           "type": "string"
+                        }
+                      },
+                      {
+                        "name": "durationSeconds",
+                        "shape": {
+                          "type": "number",
+                          "optional": true
+                        }
+                      },
+                      {
+                        "name": "startSeconds",
+                        "shape": {
+                          "type": "number",
+                          "optional": true
                         }
                       }
                     ]
