@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // feature:reveal-contract
@@ -25,6 +27,18 @@ type revealPinResp struct {
 		Relock       *RevealState `json:"relock"`
 	} `json:"data"`
 	Errors []graphError `json:"errors"`
+}
+
+func TestSetRevealPinRefusesManagedProfileWithWeakPIN(t *testing.T) {
+	st := storetest.Open(t)
+	if err := st.SetSessionProfile(t.Context(), "session-manager", "profile-managed"); err != nil {
+		t.Fatal(err)
+	}
+	h := newTestHandlerWithStore(st)
+	_, errs := post(t, h, `{"query":"mutation SetPin($pin: String!) { setRevealPin(pin: $pin) { revealed } }","variables":{"pin":"1234"}}`, authorizeManager)
+	if len(errs) != 1 || errs[0].Extensions.Code != ErrorCodeForbidden || errs[0].Message != "profile has no reveal path" {
+		t.Fatalf("managed Reveal PIN setup errors = %#v, want FORBIDDEN with no Reveal path", errs)
+	}
 }
 
 // TestSetRevealPinPersistsAndGatesByRole drives setRevealPin end-to-end: a

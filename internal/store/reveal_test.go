@@ -24,6 +24,13 @@ func TestSetProfileRevealPINEnrollmentPolicy(t *testing.T) {
 	testPINEnrollmentPolicy(t, st.SetProfileRevealPIN, st.VerifyRevealPIN)
 }
 
+func TestSetProfileRevealPINRefusesManagedProfileWithWeakPIN(t *testing.T) {
+	st := openSeeded(t)
+	if err := st.SetProfileRevealPIN(t.Context(), "profile-managed", "1234"); !errors.Is(err, ErrNoRevealPath) {
+		t.Fatalf("managed Reveal PIN setup with a weak PIN = %v, want ErrNoRevealPath", err)
+	}
+}
+
 func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()

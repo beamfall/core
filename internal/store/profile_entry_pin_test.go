@@ -180,8 +180,8 @@ func TestProfileEntryPINVerifyFailsClosedWithoutVerifier(t *testing.T) {
 	if err := st.VerifyProfileEntryPIN(ctx, "profile-managed", "anything"); !errors.Is(err, ErrNoProfileEntryPIN) {
 		t.Fatalf("managed entry verification = %v, want ErrNoProfileEntryPIN", err)
 	}
-	if err := st.SetProfileEntryPIN(ctx, "profile-managed", "5180"); !errors.Is(err, ErrNoProfileEntryPIN) {
-		t.Fatalf("managed entry PIN set = %v, want ErrNoProfileEntryPIN", err)
+	if err := st.SetProfileEntryPIN(ctx, "profile-managed", "1234"); !errors.Is(err, ErrNoProfileEntryPIN) {
+		t.Fatalf("managed entry PIN setup with a weak PIN = %v, want ErrNoProfileEntryPIN", err)
 	}
 }
 

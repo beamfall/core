@@ -60,9 +60,6 @@ func verifyRevealPINHash(ctx context.Context, stored string, salt []byte, pin st
 // mints a fresh per-Profile salt, so two Profiles with the same PIN never
 // share a stored verifier.
 func (s *Store) SetProfileRevealPIN(ctx context.Context, id ProfileID, pin string) error {
-	if err := validateEnrollmentPIN(pin); err != nil {
-		return err
-	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -74,6 +71,9 @@ func (s *Store) SetProfileRevealPIN(ctx context.Context, id ProfileID, pin strin
 	}
 	if profile.Kind != ProfileAdult {
 		return ErrNoRevealPath
+	}
+	if err := validateEnrollmentPIN(pin); err != nil {
+		return err
 	}
 	salt := make([]byte, revealSaltLen)
 	if _, err := rand.Read(salt); err != nil {
