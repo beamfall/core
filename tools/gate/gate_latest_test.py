@@ -1343,22 +1343,42 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         if process.stderr is not None:
             process.stderr.close()
 
+    # Every wait below is a handshake on an observable event (a process exit,
+    # a ready file, a process disappearing), bounded only as a hang guard. The
+    # bound is not a speed assertion: at load 13+ with ~1500 host processes a
+    # 30 s bound produced false reds (CORE-2136).
+    HANG_GUARD_SECONDS = 120
+
     def wait_exit(self, process: subprocess.Popen, message: str) -> int:
-        # A readiness bound, not a speed assertion (see GateLatestTest.wait_for).
         try:
-            return process.wait(timeout=60)
+            return process.wait(timeout=self.HANG_GUARD_SECONDS)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=10)
             self.fail(message)
 
-    def wait_for(self, predicate, message: str) -> None:
-        deadline = time.monotonic() + 30
+    def wait_for(
+        self, predicate, message: str, *, watch: subprocess.Popen | None = None
+    ) -> None:
+        """Wait until predicate() holds. With watch, fail at once if that
+        process exits first, since the awaited event can then never happen."""
+        deadline = time.monotonic() + self.HANG_GUARD_SECONDS
         while time.monotonic() < deadline:
             if predicate():
                 return
+            if watch is not None and watch.poll() is not None:
+                if predicate():
+                    return
+                stderr = watch.stderr.read().decode(errors="replace") if watch.stderr else ""
+                self.fail(f"{message}: exited {watch.returncode} first\n{stderr}")
             time.sleep(0.02)
         self.fail(message)
+
+    def wait_body_ready(self, process: subprocess.Popen, message: str) -> None:
+        """Block on the fake body's ready file (written once it holds the
+        release wait), not on elapsed time."""
+        ready = Path(f"{self.release}.ready")
+        self.wait_for(ready.exists, message, watch=process)
 
     def event_lines(self) -> list[str]:
         try:
@@ -1372,16 +1392,35 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         except FileNotFoundError:
             return []
 
-    def assert_no_body_survives(self) -> None:
-        def gone(pid: int) -> bool:
-            try:
-                os.kill(pid, 0)
-                return False
-            except ProcessLookupError:
-                return True
+    @staticmethod
+    def body_alive(pid: int) -> bool:
+        """True while pid is still a running fake gate body. A zombie runs
+        nothing, and a recycled pid (another command, or another user's
+        process) is not the body, so neither counts as a survivor."""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return False
+        probe = subprocess.run(
+            ["ps", "-o", "stat=,command=", "-p", str(pid)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        stat, _, command = probe.stdout.strip().partition(" ")
+        if not stat or stat.startswith("Z"):
+            return False
+        return "gate.sh" in command
 
+    def assert_no_body_survives(self) -> None:
+        # The body is not this process's child, so waitpid is unavailable:
+        # wait for the process itself to leave the table (or turn zombie).
         for pid in self.body_pids():
-            self.wait_for(lambda: gone(pid), f"gate body descendant still alive: {pid}")
+            self.wait_for(
+                lambda: not self.body_alive(pid), f"gate body descendant still alive: {pid}"
+            )
 
     def capacity_held(self) -> bool:
         probe = subprocess.run(
@@ -1447,9 +1486,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
         self.assertIsNone(process.poll(), "direct gate did not queue for capacity")
         self.assertEqual(self.event_lines(), [], "direct gate overlapped the capacity holder")
         holder_release.touch()
-        self.wait_for(
-            lambda: Path(f"{self.release}.ready").exists(), "direct gate never started"
-        )
+        self.wait_body_ready(process, "direct gate never started")
         self.assertTrue(self.capacity_held(), "direct gate body ran without capacity")
         self.release.touch()
         self.assertEqual(self.wait_exit(process, "direct gate did not finish"), 0)
@@ -1463,10 +1500,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
                 for path in (self.events, self.pids, Path(f"{self.release}.ready")):
                     path.unlink(missing_ok=True)
                 process = self.start(self.evidence_wrapped(), self.environment(release=True))
-                self.wait_for(
-                    lambda: Path(f"{self.release}.ready").exists(),
-                    "evidence-wrapped gate body never started",
-                )
+                self.wait_body_ready(process, "evidence-wrapped gate body never started")
                 self.assertTrue(self.capacity_held())
                 process.send_signal(signum)
                 self.assertEqual(
@@ -1521,9 +1555,7 @@ class EvidenceWrappedCanonicalGateTest(unittest.TestCase):
             capture_output=True,
         )
         first = self.start(["make", "gate-preflight"], self.environment(release=True))
-        self.wait_for(
-            lambda: Path(f"{self.release}.ready").exists(), "first preflight never started"
-        )
+        self.wait_body_ready(first, "first preflight never started")
         second_stderr = self.directory / "second-preflight.stderr"
         with second_stderr.open("wb") as stream:
             second = subprocess.Popen(
