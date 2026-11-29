@@ -2,16 +2,222 @@ package libencrypt
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSealCanFinishWhileDecryptHeaderReadIsStalled(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ciphertext")
+	if err := m.EncryptObjectFrom(testLib, bytes.NewBufferString("lease-bound plaintext"), path, testObj); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := m.OpenDecryptReaderContext(t.Context(), testLib, path, testObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, readErr := io.ReadAll(baseline)
+	if err := errors.Join(readErr, baseline.Close()); err != nil || string(plain) != "lease-bound plaintext" {
+		t.Fatalf("valid ciphertext read = %q, %v", plain, err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started, release, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseRead sync.Once
+	unblock := func() { releaseRead.Do(func() { close(release) }) }
+	defer unblock()
+	openDone := make(chan error, 1)
+	go func() {
+		reader, err := m.openDecryptReaderContext(ctx, testLib, testObj, func() (ciphertextInput, error) {
+			input, err := openCiphertext(path)
+			if err != nil {
+				return ciphertextInput{}, err
+			}
+			stall := &stalledCiphertextHeader{input.reader, input.closer, started, release, closed}
+			return ciphertextInput{reader: stall, closer: stall, size: input.size}, nil
+		})
+		if reader != nil {
+			_ = reader.Close()
+		}
+		openDone <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture did not reach the ciphertext header read")
+	}
+
+	sealDone := make(chan struct{})
+	go func() { m.Seal(testLib); close(sealDone) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for !m.SealPending(testLib) {
+		if time.Now().After(deadline) {
+			t.Fatal("fixture did not announce Seal")
+		}
+		runtime.Gosched()
+	}
+	cancel()
+	select {
+	case err := <-openDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("open after cancellation = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel waited for the stalled header syscall")
+	}
+	select {
+	case <-sealDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Seal waited for the canceled reader's lease")
+	}
+	unblock()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("ciphertext file remained open after the read retired")
+	}
+}
+
+type stalledBundleStore struct {
+	SecretStore
+	block   atomic.Bool
+	started sync.Once
+	waiting chan struct{}
+	release chan struct{}
+}
+
+func (s *stalledBundleStore) Secret(ref string) (string, error) {
+	if ref == bundleRef(testLib) && s.block.Load() {
+		s.started.Do(func() { close(s.waiting) })
+		<-s.release
+	}
+	return s.SecretStore.Secret(ref)
+}
+
+func TestActiveGenerationReadsAndSealsWhileBundleLookupIsStalled(t *testing.T) {
+	secrets := &stalledBundleStore{
+		SecretStore: newMemStore(), waiting: make(chan struct{}), release: make(chan struct{}),
+	}
+	m := NewManagerWithParams(secrets, TestArgon2Params)
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	const body = "active key generation fixture"
+	path := filepath.Join(t.TempDir(), "ciphertext")
+	if err := m.EncryptObjectFrom(testLib, bytes.NewBufferString(body), path, testObj); err != nil {
+		t.Fatal(err)
+	}
+	m.Seal(testLib)
+	m = NewManagerWithParams(secrets, TestArgon2Params)
+	if err := m.AutoUnseal(testLib); err != nil {
+		t.Fatal(err)
+	}
+	read := func() error {
+		reader, err := m.OpenDecryptReaderContext(t.Context(), testLib, path, testObj)
+		if err != nil {
+			return err
+		}
+		plain, err := io.ReadAll(reader)
+		if err := errors.Join(err, reader.Close()); err != nil {
+			return err
+		}
+		if string(plain) != body {
+			return errors.New("fixture decrypted unexpected plaintext")
+		}
+		return nil
+	}
+	if err := read(); err != nil {
+		t.Fatal(err)
+	}
+	secrets.block.Store(true)
+	lookupDone := make(chan error, 1)
+	go func() {
+		// Probe the underlying storage without taking the Manager's lease.
+		_, err := secrets.Secret(bundleRef(testLib))
+		lookupDone <- err
+	}()
+	defer func() {
+		close(secrets.release)
+		if err := <-lookupDone; err != nil {
+			t.Errorf("fixture bundle lookup: %v", err)
+		}
+	}()
+	select {
+	case <-secrets.waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fixture did not block a bundle lookup")
+	}
+	operationDone := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-finished:
+		case <-time.After(3 * time.Second):
+			t.Error("fixture reader and Seal worker did not retire")
+		}
+	})
+	go func() {
+		defer close(finished)
+		if !m.Provisioned(testLib) || m.SealedEncrypted(testLib) {
+			operationDone <- errors.New("fixture active generation was not recognized")
+			return
+		}
+		if err := read(); err != nil {
+			operationDone <- err
+			return
+		}
+		operationDone <- m.SealPrepared(testLib, func(cipher OperationCipher) error {
+			if cipher.format != atRestFormatV2 {
+				return errors.New("fixture Seal received the wrong generation format")
+			}
+			return nil
+		})
+	}()
+	select {
+	case err := <-operationDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !m.Sealed(testLib) {
+			t.Fatal("Seal returned without sealing the library")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader or Seal waited for the stalled key bundle lookup")
+	}
+}
+
+type stalledCiphertextHeader struct {
+	io.ReaderAt
+	io.Closer
+	started, release, closed chan struct{}
+}
+
+func (r *stalledCiphertextHeader) ReadAt(p []byte, offset int64) (int, error) {
+	if offset == 0 && len(p) == atRestV2HeaderLen {
+		close(r.started)
+		<-r.release
+	}
+	return r.ReaderAt.ReadAt(p, offset)
+}
+
+func (r *stalledCiphertextHeader) Close() error {
+	err := r.Closer.Close()
+	close(r.closed)
+	return err
+}
 
 func TestSealWaitsForOpenDecryptReaderClose(t *testing.T) {
 	m, _ := newTestManager()
@@ -707,6 +913,11 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	token := m.LiveRevocation(testLib)
+	if token == nil {
+		_ = reader.Close()
+		t.Fatal("unsealed library did not issue a live token")
+	}
 	sealDone := make(chan struct{})
 	go func() {
 		m.Seal(testLib)
@@ -732,6 +943,14 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
+	select {
+	case <-token:
+	default:
+		t.Error("queued Seal left the live token open")
+	}
+	if m.LiveRevocation(testLib) != nil {
+		t.Error("queued Seal allowed a new live token")
+	}
 	answered := make(chan bool, 1)
 	go func() { answered <- m.SealedEncrypted(testLib) }()
 	select {
@@ -755,5 +974,75 @@ func TestSealedEncryptedDoesNotQueueBehindAWaitingSeal(t *testing.T) {
 	}
 	if lease.sealPending.Load() != 0 {
 		t.Fatalf("sealPending = %d after the Seal completed, want 0", lease.sealPending.Load())
+	}
+}
+
+func TestSealPreparedAnnouncesBeforeWaitingForReaders(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	release := m.acquireLibraryShared(testLib)
+	defer func() { release() }()
+	done := make(chan error, 1)
+	go func() { done <- m.SealPrepared(testLib, nil) }()
+	deadline := time.Now().Add(time.Second)
+	for !m.SealPending(testLib) {
+		if time.Now().After(deadline) {
+			t.Fatal("SealPrepared did not announce the pending Seal")
+		}
+		runtime.Gosched()
+	}
+	release()
+	release = func() {}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if m.SealPending(testLib) || !m.SealedEncrypted(testLib) {
+		t.Fatal("completed SealPrepared must leave the Library sealed and clear the pending flag")
+	}
+}
+
+func TestLiveRevocationSurvivesPreparedSealRollback(t *testing.T) {
+	m, _ := newTestManager()
+	if _, err := m.Provision(testLib, UnsealModeAuto, ""); err != nil {
+		t.Fatal(err)
+	}
+	old := m.LiveRevocation(testLib)
+	if old == nil {
+		t.Fatal("unsealed library did not issue a live token")
+	}
+	abort := errors.New("test prepare failure")
+	err := m.SealPrepared(testLib, func(OperationCipher) error {
+		select {
+		case <-old:
+		default:
+			t.Error("prepared seal left the live token open")
+		}
+		return abort
+	})
+	if !errors.Is(err, abort) {
+		t.Fatal(err)
+	}
+	fresh := m.LiveRevocation(testLib)
+	if fresh == nil || fresh == old || m.LiveRevocation(testLib) != fresh {
+		t.Fatal("rolled-back seal did not issue a fresh, stable live token")
+	}
+	if _, err := m.RewrapPrepared(testLib, UnsealModeAuto, "", nil, nil, func(RewrapCipher) error { return nil }, nil, true); err != nil {
+		t.Fatalf("rewrap and seal: %v", err)
+	}
+	select {
+	case <-fresh:
+	default:
+		t.Error("committed rewrap and seal left the live token open")
+	}
+	if m.LiveRevocation(testLib) != nil {
+		t.Fatal("sealed library issued a live token")
+	}
+	if err := m.AutoUnseal(testLib); err != nil {
+		t.Fatal(err)
+	}
+	if token := m.LiveRevocation(testLib); token == nil || token == old || token == fresh {
+		t.Fatal("unseal did not issue a fresh live token")
 	}
 }

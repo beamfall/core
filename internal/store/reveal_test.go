@@ -19,6 +19,18 @@ func readRevealHash(t *testing.T, st *Store, id ProfileID) string {
 	return hash.String
 }
 
+func TestSetProfileRevealPINEnrollmentPolicy(t *testing.T) {
+	st := openSeeded(t)
+	testPINEnrollmentPolicy(t, st.SetProfileRevealPIN, st.VerifyRevealPIN)
+}
+
+func TestSetProfileRevealPINRefusesManagedProfileWithWeakPIN(t *testing.T) {
+	st := openSeeded(t)
+	if err := st.SetProfileRevealPIN(t.Context(), "profile-managed", "1234"); !errors.Is(err, ErrNoRevealPath) {
+		t.Fatalf("managed Reveal PIN setup with a weak PIN = %v, want ErrNoRevealPath", err)
+	}
+}
+
 func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
@@ -33,7 +45,7 @@ func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 		t.Fatalf("CreateProfile Bravo: %v", err)
 	}
 
-	const pin = "1234"
+	const pin = "2468"
 	if err := st.SetProfileRevealPIN(ctx, a.ID, pin); err != nil {
 		t.Fatalf("SetProfileRevealPIN Alpha: %v", err)
 	}
@@ -51,6 +63,42 @@ func TestSetRevealPINSaltsPerProfile(t *testing.T) {
 	// The bare-sha256 of the PIN must never appear verbatim in storage.
 	if ha == HashDeviceSecret(pin) || hb == HashDeviceSecret(pin) {
 		t.Fatal("stored hash equals bare sha256(pin) — PIN is not stretched")
+	}
+}
+
+func TestVerifyRevealPINLegacyUpgradePreservesConcurrentRotation(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const profileID, oldPIN, newPIN = "profile-default", "9876", "Ab42x7"
+	if _, err := st.catalogW.ExecContext(ctx,
+		`UPDATE profile SET reveal_pin_hash = ?, reveal_pin_salt = NULL WHERE id = ?`,
+		HashDeviceSecret(oldPIN), profileID); err != nil {
+		t.Fatalf("seed legacy verifier: %v", err)
+	}
+
+	derived, resume := make(chan struct{}), make(chan struct{})
+	verified := make(chan error, 1)
+	verifyCtx := WithCredentialDerivationObserver(ctx, func(CredentialDerivation) {
+		close(derived)
+		<-resume
+	})
+	go func() { verified <- st.VerifyRevealPIN(verifyCtx, profileID, oldPIN) }()
+	select {
+	case <-derived:
+	case err := <-verified:
+		t.Fatalf("legacy verification ended before deriving an upgraded verifier: %v", err)
+	}
+	rotationErr := st.SetProfileRevealPIN(ctx, profileID, newPIN)
+	close(resume)
+	verificationErr := <-verified
+	if rotationErr != nil || verificationErr != nil {
+		t.Fatalf("rotation: %v, concurrent verification: %v", rotationErr, verificationErr)
+	}
+	if err := st.VerifyRevealPIN(ctx, profileID, newPIN); err != nil {
+		t.Fatalf("concurrent rotation was overwritten: %v", err)
+	}
+	if err := st.VerifyRevealPIN(ctx, profileID, oldPIN); !errors.Is(err, ErrRevealPINMismatch) {
+		t.Fatalf("old PIN after rotation: %v, want ErrRevealPINMismatch", err)
 	}
 }
 
