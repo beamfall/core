@@ -171,18 +171,18 @@ release-progress:
 	@test -n "$(RELEASE)" || { echo "usage: make release-progress RELEASE=X.Y" >&2; exit 2; }
 	@mkdir -p $(dir $(RELEASE_PROGRESS_JSON))
 	@tmp=$$(mktemp $(RELEASE_PROGRESS_JSON).XXXXXX) \
-		&& go run ./cmd/featurecheck -release $(RELEASE) -json > "$$tmp" \
+		&& go run ./cmd/featurecheck -release "$(RELEASE)" -json > "$$tmp" \
 		&& mv "$$tmp" $(RELEASE_PROGRESS_JSON)
 	@echo "wrote $(RELEASE_PROGRESS_JSON)"
-	@go run ./cmd/featurecheck -release $(RELEASE) -report
+	@go run ./cmd/featurecheck -release "$(RELEASE)" -report
 
 release-feature-gate:
 	@test -n "$(RELEASE)" || { echo "usage: make release-feature-gate RELEASE=X.Y" >&2; exit 2; }
-	@go run ./cmd/featurecheck -release $(RELEASE)
+	@go run ./cmd/featurecheck -release "$(RELEASE)"
 
 release-ratchet-record:
 	@test -n "$(RELEASE)" || { echo "usage: make release-ratchet-record RELEASE=X.Y" >&2; exit 2; }
-	@go run ./cmd/featurecheck -release $(RELEASE) -record-release-ratchet testing/feature-coverage-ratchet.json
+	@go run ./cmd/featurecheck -release "$(RELEASE)" -record-release-ratchet testing/feature-coverage-ratchet.json
 
 scenario-ledger:
 	@go run ./cmd/scenariocheck $(if $(STRICT),-strict,)

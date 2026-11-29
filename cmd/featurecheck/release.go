@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -312,8 +313,14 @@ func recordReleaseRatchet(path string, targets []string, report releaseReport) e
 	if err := decoder.Decode(&ratchet); err != nil {
 		return fmt.Errorf("parsing ratchet: %w", err)
 	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("parsing ratchet: unexpected data after the JSON document")
+	}
 	if ratchet.SchemaVersion != 1 {
 		return fmt.Errorf("ratchet schemaVersion must be 1, got %d", ratchet.SchemaVersion)
+	}
+	if len(ratchet.Targets) == 0 {
+		return errors.New("ratchet has no targets")
 	}
 	section := releaseRatchet{Version: report.Release, Surfaces: map[string]releaseRatchetSurface{}}
 	for _, row := range report.Surfaces {

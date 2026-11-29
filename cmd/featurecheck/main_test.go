@@ -1117,3 +1117,33 @@ func TestRecordReleaseRatchetRefusesUnknownFields(t *testing.T) {
 		t.Errorf("refused record changed the ratchet:\n%s", got)
 	}
 }
+
+func TestRecordReleaseRatchetRefusesUnusableBaselines(t *testing.T) {
+	for name, before := range map[string]string{
+		"trailing data": `{"schemaVersion":1,"targets":{"server":{"minProven":0}}}{"x":1}`,
+		"no targets":    `{"schemaVersion":1}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := setupReleaseFixture(t, true, before)
+			var stdout, stderr bytes.Buffer
+			if code := run(runOptions{release: "1.0", recordPath: path}, &stdout, &stderr); code != 1 {
+				t.Fatalf("run() code = %d, want 1\nstderr:\n%s", code, stderr.String())
+			}
+			got, err := os.ReadFile(filepath.Clean(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != before {
+				t.Errorf("refused record changed the ratchet:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestRecordReleaseRatchetCannotRunWithRatchetCheck(t *testing.T) {
+	path := setupReleaseFixture(t, true, `{"schemaVersion":1,"targets":{"server":{"minProven":0}}}`)
+	var stdout, stderr bytes.Buffer
+	if code := run(runOptions{release: "1.0", recordPath: path, ratchetPath: path}, &stdout, &stderr); code != 2 {
+		t.Fatalf("run() code = %d, want 2\nstderr:\n%s", code, stderr.String())
+	}
+}

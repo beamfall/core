@@ -1835,7 +1835,7 @@ features:
       macos: "1.0"
   - id: audiobooks-playback
     area: playback
-    summary: Audiobook playback: multi-Part timeline, per-book speed, book detail and controls.
+    summary: "Audiobook playback: multi-Part timeline, per-book speed, book detail and controls."
     adr: ["0055"]
     applies: [web, ipad, androidmobile, macos]
     status: planned
@@ -1864,7 +1864,7 @@ features:
       androidmobile: "1.0"
   - id: podcast-client
     area: plugin
-    summary: Podcast client: follow, play and keep episodes offline.
+    summary: "Podcast client: follow, play and keep episodes offline."
     adr: ["0030"]
     applies: [web, tvos, ipad, androidmobile, macos]
     status: planned

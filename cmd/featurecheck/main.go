@@ -217,6 +217,11 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if options.recordPath != "" && options.ratchetPath != "" {
+		fmt.Fprintln(stderr, "featurecheck: -record-release-ratchet rewrites the ratchet, so it cannot run with -ratchet; check first, then record")
+		return 2
+	}
+
 	// info carries everything but the JSON document, which owns stdout.
 	info := stdout
 	if options.jsonOut {

@@ -44,8 +44,8 @@ to be told when it regresses, without making the everyday gate fail for work tha
 - A release section with a malformed version, a negative number, a surface that is `server` or not a
   registry target fails the ratchet. A surface with release cells and no entry gets floor 0 and
   ceiling 0, so a new surface or ticket removal has to be recorded explicitly.
-- A floor is skipped, as the existing floors are, when the surface's target root is absent; the
-  ceiling still applies because tickets live in the registry.
+- A surface whose target root is absent is skipped entirely, floor and ceiling, because its proven
+  count cannot be assessed; recording refuses while such a surface has release cells.
 - Recording lowers a floor or raises a ceiling as readily as it raises one; the diff is the review.
 
 ## Acceptance evidence
