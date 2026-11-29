@@ -96,6 +96,36 @@ func TestSandboxProfileResolvesRelativePaths(t *testing.T) {
 	}
 }
 
+// TestSandboxProfileGrantsPhysicalParentOfSymlinkDotDot covers CORE-3600:
+// "alias/.." names the symlink target's parent physically, so the profile must
+// grant that directory and never the lexical parent of alias.
+func TestSandboxProfileGrantsPhysicalParentOfSymlinkDotDot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(root, "elsewhere", "target")
+	lexical := filepath.Join(root, "work")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(lexical, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(lexical, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(lexical)
+
+	for _, in := range []string{"alias/..", filepath.Join(lexical, "alias") + "/.."} {
+		got := sandboxResolvePaths([]string{in})
+		want := filepath.Join(root, "elsewhere")
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("sandboxResolvePaths(%q) = %v, want [%s]", in, got, want)
+		}
+	}
+}
+
 // TestSandboxRelativeOutputPathsSucceedOnDarwin covers CORE-3600 end to end on
 // macOS: with a real Seatbelt sandbox (sandbox-exec), relative output paths
 // under a relative data dir succeed for both subtitle WebVTT extraction and

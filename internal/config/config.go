@@ -786,6 +786,11 @@ func validate(cfg Config) (Config, error) {
 				return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
 			}
 			cfg.TranscodeScratchDir = wd + string(filepath.Separator) + cfg.TranscodeScratchDir
+			// Pin an existing relative path to its physical directory now, so
+			// a symlink retargeted after validation cannot redirect the sweep.
+			if resolved, err := filepath.EvalSymlinks(cfg.TranscodeScratchDir); err == nil {
+				cfg.TranscodeScratchDir = resolved
+			}
 		}
 	} else {
 		cfg.TranscodeScratchDir = filepath.Join(cfg.DataDir, "transcode")

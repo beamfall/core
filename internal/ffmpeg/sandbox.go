@@ -367,19 +367,28 @@ func sandboxResolvePaths(paths []string) []string {
 		if p == "" {
 			continue
 		}
-		// Resolve the path as given first: Abs cleans ".." lexically, which
-		// differs from the physical path when ".." follows a symlink.
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
-			if abs, err := filepath.Abs(resolved); err == nil {
-				add(abs)
+		// Anchor a relative path at the working directory without cleaning it:
+		// Abs and Clean are lexical, so "alias/.." would collapse to a
+		// different directory than the one the OS resolves physically.
+		if !filepath.IsAbs(p) {
+			wd, err := os.Getwd()
+			if err != nil {
+				continue
 			}
+			p = wd + string(filepath.Separator) + p
 		}
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
+		resolved, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			add(filepath.Clean(p))
+			continue
 		}
-		add(p)
-		if resolved, err := filepath.EvalSymlinks(p); err == nil {
-			add(resolved)
+		add(resolved)
+		// Also grant the cleaned spelling, but only when it names the same
+		// physical directory (for example /var and /private/var).
+		if clean := filepath.Clean(p); clean != resolved {
+			if r, err := filepath.EvalSymlinks(clean); err == nil && r == resolved {
+				add(clean)
+			}
 		}
 	}
 	return out
