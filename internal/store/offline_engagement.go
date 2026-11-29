@@ -79,7 +79,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	progress.ChannelContext = false
 	// The event ID is the play's ID, so play history groups the session.
 	progress.PlaybackID = ev.EventID
-	event, err := newPlaybackProgressEvent(progress, ev.Completed, ev.Policy, EngagementProvenance{}, playedAt)
+	event, err := s.newPlaybackProgressEventLocked(ctx, progress, ev.Completed, ev.Policy, EngagementProvenance{}, playedAt)
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
 	}

@@ -1868,10 +1868,10 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 	}
 	args := append([]any{id}, certArgs...)
 	err = db.QueryRowContext(ctx, `
-		SELECT m.id, m.library_id, m.title, m.summary, m.year, m.duration_seconds, m.container, m.codec, m.video_width, m.video_height, m.media_class, m.mutated_by
+		SELECT `+visibleMediaColumns+`
 		FROM media m
 		WHERE m.id = ? AND m.trashed_at_ms IS NULL`+certClause+`
-	`, args...).Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy)
+	`, args...).Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy, &media.MultiPartDurationMillis)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Media{}, ValidationError("media not found")
 	}
@@ -1943,14 +1943,14 @@ func (s *Store) visibleMediaIDsSQL(ctx context.Context, ids []MediaID, filter Li
 	return visible, nil
 }
 
-const visibleMediaColumns = `m.id, m.library_id, m.title, m.summary, m.year, m.duration_seconds, m.container, m.codec, m.video_width, m.video_height, m.media_class, m.mutated_by`
+const visibleMediaColumns = `m.id, m.library_id, m.title, m.summary, m.year, m.duration_seconds, m.container, m.codec, m.video_width, m.video_height, m.media_class, m.mutated_by, m.multipart_duration_ms`
 
 func scanVisibleMedia(rows *sql.Rows) (Media, error) {
 	var media Media
 	var summary sql.NullString
 	var year sql.NullInt64
 	var mutatedBy sql.NullString
-	if err := rows.Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy); err != nil {
+	if err := rows.Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy, &media.MultiPartDurationMillis); err != nil {
 		return Media{}, err
 	}
 	media.Summary = summary.String
@@ -3177,6 +3177,23 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	defer tx.Rollback()
 
+	if !imported.managedAdmission {
+		_, foreign, err := importFingerprintOwnerTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+		if foreign {
+			return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
+		}
+	}
+	pathConflict, err := importPathOwnedByOtherLibraryTx(ctx, tx, imported)
+	if err != nil {
+		return Media{}, MediaFile{}, false, err
+	}
+	if pathConflict {
+		return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
+	}
+
 	var mediaID MediaID
 	var versionLabel string
 	var partOrdinal int
@@ -3227,20 +3244,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		}
 	}
-	// Bytes that turn up in another Library leave their Versions behind: moving
-	// the whole Media would carry its other files into a Library their viewers
-	// may not see. The file detaches into a Media of its own instead.
-	detachedFrom := MediaID("")
-	if mediaID != "" {
-		shared, err := mediaHoldsOtherFilesInAnotherLibraryTx(ctx, tx, mediaID, imported)
-		if err != nil {
-			return Media{}, MediaFile{}, false, err
-		}
-		if shared {
-			detachedFrom, mediaID = mediaID, ""
-			versionLabel, partOrdinal = "", 0
-		}
-	}
 	// A file a Subscription downloaded to its recorded target path joins the
 	// entry's file-less Media instead of minting a new one, keeping the
 	// feed's title (CORE-2953). The catalogue lives on the catalog plane only.
@@ -3266,9 +3269,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		} else {
 			mediaID = mediaIDForFingerprint(imported.ContentFingerprint)
-			if mediaID == detachedFrom {
-				mediaID = mediaIDForFingerprint(HashMediaFilePath(imported.ContentFingerprint + "\x00" + string(imported.LibraryID)))
-			}
 		}
 	}
 	// A re-imported file that is not its Media's first Version leaves the row's
@@ -3276,7 +3276,7 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	// firstVersionFingerprintSQL), whose file playback trusts them for.
 	keepTitle, keepProbeFacts := false, false
 	splitReserved := 0
-	if mediaID != "" && detachedFrom == "" {
+	if mediaID != "" {
 		if err := tx.QueryRowContext(ctx, `
 			SELECT EXISTS(SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ?)
 		`, mediaID, legacyPartReservationField).Scan(&splitReserved); err != nil {
@@ -3332,9 +3332,9 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			return Media{}, MediaFile{}, false, err
 		}
 	}
-	if detachedFrom != "" || splitReserved != 0 {
-		// A detached or split-reconnected standalone file is the only file of
-		// its Media: it takes the default slot whatever Version/Part it held before.
+	if splitReserved != 0 {
+		// A split-reconnected standalone file takes the default slot whatever
+		// Version/Part it held before.
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE media_file SET version_label = '', part_ordinal = 0 WHERE content_fingerprint = ?",
 			imported.ContentFingerprint); err != nil {
@@ -3388,20 +3388,36 @@ func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID 
 	return mediaID, err
 }
 
-// mediaHoldsOtherFilesInAnotherLibraryTx reports whether mediaID belongs to a
-// Library other than imported's and holds a live file other than imported's.
-func mediaHoldsOtherFilesInAnotherLibraryTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, imported ImportMediaFile) (bool, error) {
-	var found int
+// importFingerprintOwnerTx checks ownership even for retained missing or
+// trashed rows. Only an available file can anchor a Part group.
+func importFingerprintOwnerTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, bool, error) {
+	var mediaID MediaID
+	var foreign, available bool
 	err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM media m JOIN media_file f ON f.media_id = m.id
-		WHERE m.id = ? AND m.library_id <> ? AND f.content_fingerprint <> ? AND f.missing_at_ms IS NULL
-		LIMIT 1`,
-		mediaID, imported.LibraryID, imported.ContentFingerprint,
-	).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		SELECT f.media_id, m.library_id <> ?, f.missing_at_ms IS NULL
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.content_fingerprint = ?`,
+		imported.LibraryID, imported.ContentFingerprint,
+	).Scan(&mediaID, &foreign, &available)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
 	}
-	return err == nil, err
+	if !available {
+		mediaID = ""
+	}
+	return mediaID, foreign, nil
+}
+
+// importPathOwnedByOtherLibraryTx checks the available row a replacement
+// would mark missing. The caller's write transaction keeps that owner stable.
+func importPathOwnedByOtherLibraryTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (bool, error) {
+	var foreign bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+			WHERE f.path = ? AND f.missing_at_ms IS NULL AND m.library_id <> ?
+		)`, imported.Path, imported.LibraryID).Scan(&foreign)
+	return foreign, err
 }
 
 // checkManagedAdmissionFingerprintTx rejects a managed admission whose content is
@@ -3428,8 +3444,11 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 	if err != nil {
 		return "", err
 	}
+	if libraryID != imported.LibraryID {
+		return "", &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, retained: missingAt.Valid || trashed}
+	}
 	legacy := fingerprint == imported.legacyFingerprint
-	if path == imported.Path && libraryID == imported.LibraryID {
+	if path == imported.Path {
 		if missingAt.Valid && !legacy {
 			return "", nil
 		}
@@ -3445,10 +3464,14 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 // file. keepProbeFacts leaves an existing row's duration, container, codec and
 // frame size as they are.
 func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, imported ImportMediaFile, encrypted, keepTitle, keepProbeFacts bool) (Media, bool, error) {
-	var existed int
-	err := tx.QueryRowContext(ctx, "SELECT 1 FROM media WHERE id = ?", mediaID).Scan(&existed)
+	var owner LibraryID
+	err := tx.QueryRowContext(ctx, "SELECT library_id FROM media WHERE id = ?", mediaID).Scan(&owner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Media{}, false, err
+	}
+	// A derived Media ID can already exist even when the file has no row.
+	if err == nil && owner != imported.LibraryID {
+		return Media{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
 	}
 	created := errors.Is(err, sql.ErrNoRows)
 	media := Media{
@@ -3475,7 +3498,6 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 		INSERT INTO media(id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, mutated_by, extra)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scan', ?)
 		ON CONFLICT(id) DO UPDATE SET
-		  library_id = excluded.library_id,
 		  title = CASE WHEN ? OR media.title_identified = 1 THEN media.title ELSE excluded.title END,
 		  summary = CASE WHEN media.summary_identified = 1 THEN media.summary
 		                 WHEN excluded.summary <> ''       THEN excluded.summary
@@ -3544,20 +3566,30 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	defer tx.Rollback()
 
 	var mediaID MediaID
+	var foreignPaths []string
+	var pathConflict bool
 	for _, part := range ordered {
-		err = tx.QueryRowContext(ctx,
-			"SELECT media_id FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL",
-			part.File.ContentFingerprint,
-		).Scan(&mediaID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
+		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
 			return Media{}, nil, false, err
 		}
-		if mediaID != "" {
-			break
+		if foreign {
+			foreignPaths = append(foreignPaths, part.File.Path)
+			continue
 		}
+		occupied, err := importPathOwnedByOtherLibraryTx(ctx, tx, part.File)
+		if err != nil {
+			return Media{}, nil, false, err
+		}
+		if occupied {
+			pathConflict = true
+			foreignPaths = append(foreignPaths, part.File.Path)
+		} else if mediaID == "" {
+			mediaID = owner
+		}
+	}
+	if len(foreignPaths) > 0 {
+		return Media{}, nil, false, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
 	}
 	if mediaID == "" {
 		if plane.encrypted {
@@ -3573,6 +3605,28 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	primary := ordered[0].File
 	mediaPrimary := primary
 	totalDuration, allDurationKnown := sumPartDurationHints(ordered)
+	var durationMillis int64
+	if err := tx.QueryRowContext(ctx, "SELECT multipart_duration_ms FROM media WHERE id = ?", mediaID).Scan(&durationMillis); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Media{}, nil, false, err
+	}
+	changed := false
+	if len(resetMethods) > 0 || durationMillis > 0 {
+		expected := make([]string, 0, len(ordered))
+		for _, part := range ordered {
+			expected = append(expected, part.File.ContentFingerprint)
+		}
+		current, err := mediaPartFingerprintsTx(ctx, tx, mediaID, 0)
+		if err != nil {
+			return Media{}, nil, false, err
+		}
+		changed = !slices.Equal(current, expected)
+		if changed {
+			durationMillis = 0
+		}
+	}
+	if durationMillis > 0 {
+		totalDuration, allDurationKnown = roundedPartDurationSeconds(durationMillis), true
+	}
 	if allDurationKnown {
 		mediaPrimary.DurationSecondsHint = totalDuration
 	}
@@ -3588,21 +3642,16 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	if err != nil {
 		return Media{}, nil, false, err
 	}
-	if allDurationKnown && totalDuration > 0 && media.DurationSeconds != totalDuration {
+	media.MultiPartDurationMillis = durationMillis
+	if allDurationKnown && media.DurationSeconds != totalDuration {
 		if _, err := tx.ExecContext(ctx, `UPDATE media SET duration_seconds = ? WHERE id = ?`, totalDuration, media.ID); err != nil {
 			return Media{}, nil, false, err
 		}
 		media.DurationSeconds = totalDuration
 	}
-	if !created && len(resetMethods) > 0 {
-		changed, err := mediaPartsDifferTx(ctx, tx, mediaID, ordered)
-		if err != nil {
+	if !created && changed {
+		if err := resetGroupTimelineTx(ctx, tx, plane, mediaID, resetMethods); err != nil {
 			return Media{}, nil, false, err
-		}
-		if changed {
-			if err := resetGroupMarkersTx(ctx, tx, plane, mediaID, resetMethods); err != nil {
-				return Media{}, nil, false, err
-			}
 		}
 	}
 	if len(resetMethods) > 0 {
@@ -3614,7 +3663,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 			return Media{}, nil, false, err
 		}
 		for _, source := range sources {
-			if err := resetGroupMarkersTx(ctx, tx, plane, source, resetMethods); err != nil {
+			if err := resetGroupTimelineTx(ctx, tx, plane, source, resetMethods); err != nil {
 				return Media{}, nil, false, err
 			}
 		}
@@ -3654,14 +3703,18 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	return media, files, created, nil
 }
 
-// partSourceMediaTx lists the Media other than mediaID that currently own one
-// of the ordered Parts' files, each once, in Part order.
+// partSourceMediaTx lists the Media other than mediaID, in mediaID's Library,
+// that currently own one of the ordered Parts' files, each once, in Part order.
+// A scan never resets another Library's timeline.
 func partSourceMediaTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered []ImportMediaFilePart) ([]MediaID, error) {
 	var sources []MediaID
 	for _, part := range ordered {
 		rows, err := tx.QueryContext(ctx,
-			"SELECT DISTINCT media_id FROM media_file WHERE content_fingerprint = ? AND media_id <> ?",
-			part.File.ContentFingerprint, mediaID,
+			`SELECT DISTINCT mf.media_id FROM media_file mf
+			JOIN media src ON src.id = mf.media_id
+			JOIN media dst ON dst.id = ?
+			WHERE mf.content_fingerprint = ? AND mf.media_id <> ? AND src.library_id = dst.library_id`,
+			mediaID, part.File.ContentFingerprint, mediaID,
 		)
 		if err != nil {
 			return nil, err
@@ -3686,10 +3739,12 @@ func partSourceMediaTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered
 	return sources, nil
 }
 
-// resetGroupMarkersTx drops a regrouped Media's detected Markers of methods in
-// the import transaction. Markers live only in the catalog database; an
-// encrypted library's plane has no marker table, so there is nothing to reset.
-func resetGroupMarkersTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, mediaID MediaID, methods []string) error {
+// resetGroupTimelineTx invalidates the precise total and derived Markers
+// together with the membership change. Encrypted planes have no Markers.
+func resetGroupTimelineTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, mediaID MediaID, methods []string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE media SET multipart_duration_ms = 0 WHERE id = ? AND multipart_duration_ms <> 0`, mediaID); err != nil {
+		return err
+	}
 	if plane.encrypted {
 		return nil
 	}
@@ -3704,32 +3759,27 @@ func resetGroupMarkersTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, me
 	return nil
 }
 
-func mediaPartsDifferTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered []ImportMediaFilePart) (bool, error) {
+func mediaPartFingerprintsTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, observedAtMillis int64) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT content_fingerprint
 		FROM media_file
 		WHERE media_id = ? AND version_label = '' AND missing_at_ms IS NULL
+		  AND (? = 0 OR last_seen_at_ms = ?)
 		ORDER BY part_ordinal ASC
-	`, mediaID)
+	`, mediaID, observedAtMillis, observedAtMillis)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer rows.Close()
-	i := 0
+	var fingerprints []string
 	for rows.Next() {
 		var fingerprint string
 		if err := rows.Scan(&fingerprint); err != nil {
-			return false, err
+			return nil, err
 		}
-		if i >= len(ordered) || ordered[i].File.ContentFingerprint != fingerprint {
-			return true, nil
-		}
-		i++
+		fingerprints = append(fingerprints, fingerprint)
 	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	return i != len(ordered), nil
+	return fingerprints, rows.Err()
 }
 
 func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) error {

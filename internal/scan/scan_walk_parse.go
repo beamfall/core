@@ -2,9 +2,11 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -346,15 +348,34 @@ func (s *scanWalkState) flushPendingParts() error {
 	}
 	parts := s.pendingParts
 	s.pendingParts = nil
+	lastPath := parts[len(parts)-1].imported.Path // Parts arrive in walk order.
 	orderParts(parts)
 	imports := make([]store.ImportMediaFilePart, len(parts))
-	for i, part := range parts {
-		imports[i] = store.ImportMediaFilePart{File: part.imported, SourceOrdinal: i + 1}
-	}
-	media, files, err := s.st.ImportMediaFilePartsResettingMarkers(s.ctx, imports, groupMarkerMethods)
-	if err != nil {
-		// A member a managed import is still admitting skips the whole group
-		// this pass; the next scan groups it with the cataloged file.
+	var media store.Media
+	var files []store.MediaFile
+	for len(parts) > 0 {
+		for i, part := range parts {
+			imports[i] = store.ImportMediaFilePart{File: part.imported, SourceOrdinal: i + 1}
+		}
+		var err error
+		media, files, err = s.st.ImportMediaFilePartsResettingMarkers(s.ctx, imports[:len(parts)], groupMarkerMethods)
+		if err == nil {
+			break
+		}
+		var conflict *store.FingerprintOwnedByOtherLibraryError
+		if errors.As(err, &conflict) {
+			rejected := make(map[string]bool, len(conflict.Paths))
+			for _, path := range conflict.Paths {
+				if skipErr := s.skipOrPropagate(path, err); skipErr != nil {
+					return skipErr
+				}
+				s.dropTallies(path)
+				rejected[path] = true
+			}
+			parts = slices.DeleteFunc(parts, func(part parsedPartImport) bool { return rejected[part.imported.Path] })
+			continue
+		}
+		// A pending managed admission skips the group until the next scan.
 		if err = skipManagedAdmissionInFlight(err, parts[0].imported.Path); err == nil {
 			for _, part := range parts {
 				s.dropTallies(part.imported.Path)
@@ -362,6 +383,10 @@ func (s *scanWalkState) flushPendingParts() error {
 			s.releaseHeld()
 		}
 		return err
+	}
+	if len(parts) == 0 {
+		s.releaseHeld()
+		return s.ctx.Err()
 	}
 	// The group is in the catalog from here, so a scan stopped before
 	// reporting it still counts every part (see resumeCheckpoint).
@@ -374,7 +399,7 @@ func (s *scanWalkState) flushPendingParts() error {
 	if err := s.refreshParserFields(media.ID, first.refresh); err != nil {
 		return err
 	}
-	if err := ensurePartBoundaryMarkers(s.ctx, s.st, s.prober, s.parser, parts, media.ID, media.DurationSeconds, now()); err != nil {
+	if err := ensurePartBoundaryMarkers(s.ctx, s.st, s.prober, s.parser, parts, media, files, now()); err != nil {
 		return err
 	}
 	// A multi-part Media hydrates from its first part's tags and path under
@@ -418,14 +443,14 @@ func (s *scanWalkState) flushPendingParts() error {
 			MediaID:            media.ID,
 			ContentFingerprint: file.ContentFingerprint,
 		})
-		if s.result.LastPath == "" || compareWalkOrder(s.req.Root, file.Path, s.result.LastPath) > 0 {
-			s.result.LastPath = file.Path
-		}
 		if !s.result.seenMedia[media.ID] {
 			s.result.seenMedia[media.ID] = true
 			s.result.MediaImported++
 			s.noteGroupMedia(media.ID)
 		}
+	}
+	if s.result.LastPath == "" || compareWalkOrder(s.req.Root, lastPath, s.result.LastPath) > 0 {
+		s.result.LastPath = lastPath
 	}
 	s.unreportedParts = nil
 	s.releaseHeld()
@@ -480,7 +505,7 @@ func appendParsedStructuralMediaFields(fields []store.MediaField, parsed ParsedM
 	return fields
 }
 
-func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probeChapters []ffmpeg.ProbeChapter, probed, hydrate bool, tags map[string]string) error {
+func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed ParsedMedia, refresh store.ParserFieldRefresh, markerTitle string, probe ffmpeg.Probe, probed, hydrate bool) error {
 	key := s.parsedPartKey(parsed)
 	if len(s.pendingParts) > 0 && s.pendingParts[len(s.pendingParts)-1].key != key {
 		if err := s.flushPendingParts(); err != nil {
@@ -488,15 +513,16 @@ func (s *scanWalkState) queueParsedPart(imported store.ImportMediaFile, parsed P
 		}
 	}
 	s.pendingParts = append(s.pendingParts, parsedPartImport{
-		key:           key,
-		imported:      imported,
-		parsed:        parsed,
-		refresh:       refresh,
-		markerTitle:   markerTitle,
-		probeChapters: append([]ffmpeg.ProbeChapter(nil), probeChapters...),
-		probed:        probed,
-		hydrate:       hydrate,
-		tags:          tags,
+		key:            key,
+		imported:       imported,
+		parsed:         parsed,
+		refresh:        refresh,
+		markerTitle:    markerTitle,
+		probeChapters:  append([]ffmpeg.ProbeChapter(nil), probe.Chapters...),
+		durationMillis: partDurationMillis(probe),
+		probed:         probed,
+		hydrate:        hydrate,
+		tags:           probe.Tags,
 	})
 	return nil
 }

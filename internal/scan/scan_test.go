@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -85,6 +86,122 @@ func TestScanImportsFilesByContentFingerprint(t *testing.T) {
 	}
 	if first == second {
 		t.Fatal("test setup created identical paths")
+	}
+}
+
+func TestScanSkipsFingerprintsOwnedByAnotherLibrary(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	sourceRoot := t.TempDir()
+	content := []byte("already cataloged in the source library")
+	sourcePath := writeScanFile(t, sourceRoot, "original.mp3", content)
+	source, err := Scan(ctx, st, nil, nil, nil, nil, nil, Request{LibraryID: "library-local", Root: sourceRoot})
+	if err != nil || len(source.Files) != 1 {
+		t.Fatalf("source Scan = %+v, %v; want one file", source, err)
+	}
+
+	root := t.TempDir()
+	standaloneCopy := writeScanFile(t, root, "A Copy.mp3", content)
+	standalone := writeScanFile(t, root, "B Unique.mp3", []byte("unique standalone content"))
+	part := writeScanFile(t, root, "Z Group/1 - Unique.mp3", []byte("unique group content"))
+	partCopy := writeScanFile(t, root, "Z Group/2 - Copy.mp3", content)
+	lastCopy := writeScanFile(t, root, "Z Group/3 - Copy.mp3", content)
+	library, err := st.CreateLibrary(ctx, "Destination", false, audiobook.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := captureJSONLogs(t)
+	result, err := Scan(ctx, st, nil, nil, map[string]FilenameParser{audiobook.PluginID: ordinalParser{}}, nil, nil, Request{LibraryID: library.ID, Root: root})
+	if err != nil || result.FilesSeen != 2 || result.FilesAdded != 2 || result.MediaImported != 2 || len(result.Files) != 2 {
+		t.Fatalf("destination Scan = %+v, %v; want two imported files", result, err)
+	}
+	if result.Files[0].Path != standalone || result.Files[1].Path != part || result.LastPath != lastCopy {
+		t.Fatalf("imported files = %+v, checkpoint = %q; want the two unique files and last examined Part", result.Files, result.LastPath)
+	}
+
+	warnings := map[string]int{}
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var entry struct {
+			Message string `json:"msg"`
+			Path    string `json:"path"`
+			Error   string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("parse scan warning: %v", err)
+		}
+		if entry.Message == "scan: skipping unreadable or invalid file" && entry.Error == "a file with the same content is already in a library" {
+			warnings[entry.Path]++
+		}
+	}
+	wantWarnings := map[string]int{standaloneCopy: 1, partCopy: 1, lastCopy: 1}
+	if !reflect.DeepEqual(warnings, wantWarnings) {
+		t.Fatalf("scan warnings = %v, want %v; logs: %s", warnings, wantWarnings, logs.String())
+	}
+	files, err := st.MediaFilesForMedia(ctx, source.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
+	if err != nil || len(files) != 1 || files[0].Path != sourcePath {
+		t.Fatalf("source files = %+v, %v; want original file at %q", files, err, sourcePath)
+	}
+}
+
+func TestScanSkipsOccupiedPathsOwnedByAnotherLibrary(t *testing.T) {
+	for _, tc := range []struct {
+		name, eligible, occupied string
+		parser                   FilenameParser
+	}{
+		{"single", "A Unique.mp3", "B Changed.mp3", nil},
+		{"Parts", "Group/1 - Unique.mp3", "Group/2 - Changed.mp3", ordinalParser{}},
+		{"Version", "Title (2004) - 1080p.mkv", "Title (2004) - 4K.mkv", labelledTitleParser{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := storetest.Open(t)
+			root := t.TempDir()
+			occupied := writeScanFile(t, root, tc.occupied, []byte("original file contents"))
+			req := Request{LibraryID: "library-local", Root: root}
+			source, err := Scan(ctx, st, nil, nil, nil, nil, nil, req)
+			if err != nil || len(source.Files) != 1 {
+				t.Fatalf("source Scan = %+v, %v; want one file", source, err)
+			}
+			writeScanFile(t, root, tc.occupied, []byte("changed contents at the same path"))
+			eligible := writeScanFile(t, root, tc.eligible, []byte("a new file in the destination"))
+
+			const pluginID = "test-parser"
+			dest, err := st.CreateLibrary(ctx, "Destination", false, pluginID, "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.LibraryID = dest.ID
+			parsers := map[string]FilenameParser{pluginID: tc.parser}
+			logs := captureJSONLogs(t)
+			result, err := Scan(ctx, st, nil, nil, parsers, nil, nil, req)
+			if err != nil || result.FilesSeen != 1 || len(result.Files) != 1 || result.Files[0].Path != eligible {
+				t.Errorf("destination Scan = %+v, %v; want only %q imported", result, err, eligible)
+			}
+			warnings := 0
+			for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+				if line == "" {
+					continue
+				}
+				var entry struct {
+					Message string `json:"msg"`
+					Path    string `json:"path"`
+					Error   string `json:"error"`
+				}
+				if err := json.Unmarshal([]byte(line), &entry); err != nil {
+					t.Fatalf("parse scan warning: %v", err)
+				}
+				if entry.Message == "scan: skipping unreadable or invalid file" && entry.Path == occupied && entry.Error == "import target already exists" {
+					warnings++
+				}
+			}
+			if warnings != 1 {
+				t.Errorf("path conflict warnings = %d, want 1; logs: %s", warnings, logs.String())
+			}
+			files, err := st.MediaFilesForMedia(ctx, source.Files[0].MediaID, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
+			if err != nil || len(files) != 1 || files[0].Path != occupied || files[0].ContentFingerprint != source.Files[0].ContentFingerprint {
+				t.Errorf("source files = %+v, %v; want original file still available at %q", files, err, occupied)
+			}
+		})
 	}
 }
 
@@ -484,6 +601,89 @@ func TestScanImportsEmbeddedChaptersForParserGroupedM4B(t *testing.T) {
 	}
 }
 
+func TestScanPersistsPreciseGroupedPartTimeline(t *testing.T) {
+	const partCount = 40
+	const partSeconds = 12.347
+	const chapterStart = 0.125
+	ctx := context.Background()
+	root, dataDir := t.TempDir(), t.TempDir()
+	st := storetest.OpenAt(t, dataDir)
+	library, err := st.CreateLibrary(ctx, "Audio", false, audiobook.PluginID, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prober := &pathProber{probes: make(map[string]ffmpeg.Probe)}
+	for n := 1; n <= partCount; n++ {
+		name := fmt.Sprintf("%02d - Source title", n)
+		path := writeScanFile(t, root, "Collection/"+name+".m4b", []byte(name))
+		probe := ffmpeg.Probe{Container: "m4b", AudioCodec: "aac", DurationSeconds: 12, ExactDurationSeconds: partSeconds}
+		if n != 1 && n != 17 {
+			probe.Chapters = []ffmpeg.ProbeChapter{{Title: fmt.Sprintf("Chapter %d", n), StartSeconds: chapterStart, EndSeconds: partSeconds}}
+		}
+		prober.probes[path] = probe
+	}
+	req := Request{LibraryID: library.ID, Root: root}
+	parsers := map[string]FilenameParser{audiobook.PluginID: ordinalParser{}}
+	result, err := Scan(ctx, st, prober, nil, parsers, nil, nil, req)
+	if err != nil || len(result.Files) != partCount || result.MediaImported != 1 {
+		t.Fatalf("scan result = %+v, err = %v, want one Media with %d Parts", result, err, partCount)
+	}
+	id := result.Files[0].MediaID
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+
+	noProbe := &countingProber{}
+	if _, err := Scan(ctx, st, noProbe, nil, parsers, nil, nil, req); err != nil || noProbe.calls != 0 {
+		t.Fatalf("unchanged scan after reopening = %v, probe calls = %d, want success without probes", err, noProbe.calls)
+	}
+	filter := store.LibraryFilter{AllowedIDs: []store.LibraryID{library.ID}}
+	media, err := st.Media(ctx, id, filter)
+	if err != nil || media.MultiPartDurationMillis != 493880 || media.DurationSeconds != 494 {
+		t.Fatalf("Media runtime = %d ms / %d s, err = %v, want 493880 ms / 494 s", media.MultiPartDurationMillis, media.DurationSeconds, err)
+	}
+	markers, err := st.MarkersForMedia(ctx, id, filter)
+	if err != nil || len(markers) != partCount {
+		t.Fatalf("markers = %d, err = %v, want %d", len(markers), err, partCount)
+	}
+	for i, marker := range markers {
+		n := i + 1
+		wantTitle := fmt.Sprintf("Chapter %d", n)
+		wantMethod := store.ChapterImportMarkerMethod
+		wantStart := float64(i)*partSeconds + chapterStart
+		if n == 1 || n == 17 {
+			wantTitle = fmt.Sprintf("Part %d", n)
+			wantMethod = partBoundaryMarkerMethod
+			wantStart = float64(i) * partSeconds
+		}
+		wantEnd := float64(n) * partSeconds
+		if marker.Method != wantMethod || marker.Title != wantTitle ||
+			math.Abs(marker.StartSeconds-wantStart) > 0.001 ||
+			marker.EndSeconds == nil || math.Abs(*marker.EndSeconds-wantEnd) > 0.001 {
+			t.Fatalf("marker %d = %+v, want %q %.3f–%.3f", n, marker, wantTitle, wantStart, wantEnd)
+		}
+	}
+
+	// The old tail is still in the catalog when the scanner writes the new
+	// timeline. Its missing-file pass runs only after the group is processed.
+	if err := os.Remove(filepath.Join(root, "Collection", "40 - Source title.m4b")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Scan(ctx, st, prober, nil, parsers, nil, nil, req); err != nil {
+		t.Fatal(err)
+	}
+	shorter, err := st.Media(ctx, id, filter)
+	if err != nil || shorter.MultiPartDurationMillis != 481533 || shorter.DurationSeconds != 482 {
+		t.Fatalf("shortened runtime = %d ms / %d s, err = %v, want 481533 ms / 482 s",
+			shorter.MultiPartDurationMillis, shorter.DurationSeconds, err)
+	}
+	markers, err = st.MarkersForMedia(ctx, id, filter)
+	if err != nil || len(markers) != partCount-1 || markers[len(markers)-1].Title != "Chapter 39" {
+		t.Fatalf("shortened timeline has %d markers, err = %v, want 39 markers through Chapter 39", len(markers), err)
+	}
+}
+
 func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -500,13 +700,13 @@ func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T
 			initialMethod:   partBoundaryMarkerMethod,
 			initialCount:    2,
 			wantMethod:      "chapter-import",
-			wantCount:       1,
+			wantCount:       2,
 		},
 		{
 			name:            "lose embedded chapters",
 			initialChapters: []ffmpeg.ProbeChapter{{StartSeconds: 0, EndSeconds: 60, Title: "Old Chapter"}},
 			initialMethod:   "chapter-import",
-			initialCount:    1,
+			initialCount:    2,
 			wantMethod:      partBoundaryMarkerMethod,
 			wantCount:       2,
 		},
@@ -538,9 +738,13 @@ func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T
 			if len(markers) != tt.initialCount {
 				t.Fatalf("initial markers = %+v, want %d %s markers", markers, tt.initialCount, tt.initialMethod)
 			}
-			for _, marker := range markers {
-				if marker.Method != tt.initialMethod {
-					t.Fatalf("initial marker = %+v, want method %q", marker, tt.initialMethod)
+			for i, marker := range markers {
+				method := tt.initialMethod
+				if i == 1 {
+					method = partBoundaryMarkerMethod
+				}
+				if marker.Method != method {
+					t.Fatalf("initial marker = %+v, want method %q", marker, method)
 				}
 			}
 
@@ -560,9 +764,13 @@ func TestScanRecomputesGroupedPartMarkersWhenEmbeddedChaptersChange(t *testing.T
 			if len(markers) != tt.wantCount {
 				t.Fatalf("transition markers = %+v, want %d %s markers", markers, tt.wantCount, tt.wantMethod)
 			}
-			for _, marker := range markers {
-				if marker.Method != tt.wantMethod {
-					t.Fatalf("transition marker = %+v, want method %q with no stale rows", marker, tt.wantMethod)
+			for i, marker := range markers {
+				method := tt.wantMethod
+				if i == 1 {
+					method = partBoundaryMarkerMethod
+				}
+				if marker.Method != method {
+					t.Fatalf("transition marker = %+v, want method %q with no stale rows", marker, method)
 				}
 			}
 		})

@@ -155,7 +155,8 @@ package store
 // CORE-3618 adds 0143_profile_owner_and_fixed_session: immutable per-Profile
 // owner_id, retired_profile_id table, and auth_session.profile_fixed with
 // immutability triggers, off the entity-query hot path.
+// CORE-3647 adds 0144_multipart_duration for the precise grouped Media runtime.
 // CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
 // into, read by Library on the direct byte route's open, off the entity-query
 // hot path.
-const schemaFreezeCatalogMigrations = 140
+const schemaFreezeCatalogMigrations = 141
