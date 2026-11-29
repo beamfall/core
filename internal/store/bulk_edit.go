@@ -178,7 +178,7 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	}
 	defer tx.Rollback()
 
-	filter, err = liveLibraryWriteFilter(ctx, tx, filter)
+	filter, err = s.liveLibraryWriteFilter(ctx, tx, filter)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -251,7 +251,7 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 // bulk edit, the prior file path for an organize/move, or the trashed flag for
 // a merge — then marks the batch undone so it can never be undone twice. The
 // batch's items must reach Media the caller can still see; an item whose Media
-// has left the caller's scope is skipped, never resurrected past the contract.
+// has been purged is skipped. An existing hidden item refuses the batch.
 func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
 	if batchID == "" {
 		return BulkOpBatch{}, ValidationError("batch id is required")
@@ -312,24 +312,21 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	defer tx.Rollback()
 
-	liveFilter, err := liveLibraryWriteFilter(ctx, tx, filter)
+	if err := claimUndoBatchTx(ctx, tx, batchID, now); err != nil {
+		return BulkOpBatch{}, err
+	}
+	liveFilter, err := s.liveLibraryWriteFilter(ctx, tx, filter)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
 	eligible := items[:0]
 	for _, item := range items {
-		_, err := visibleMediaTx(ctx, tx, item.MediaID, liveFilter)
-		if errors.Is(err, errMediaNotVisible) {
-			// A newly hidden item must not consume the undo journal.
-			if _, snapshotErr := visibleMediaTx(ctx, tx, item.MediaID, filter); snapshotErr == nil {
-				return BulkOpBatch{}, ValidationError("batch not found")
-			} else if !errors.Is(snapshotErr, errMediaNotVisible) {
-				return BulkOpBatch{}, snapshotErr
-			}
-			continue
-		}
+		visible, err := undoMediaVisibleTx(ctx, tx, item.MediaID, liveFilter)
 		if err != nil {
 			return BulkOpBatch{}, err
+		}
+		if !visible {
+			continue
 		}
 		eligible = append(eligible, item)
 	}
@@ -383,10 +380,6 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 			return fail(ValidationError("unknown batch kind"))
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE op_batch SET undone_at_ms = ? WHERE id = ?`, timeToMillis(now), batchID); err != nil {
-		return fail(err)
-	}
 	if err := tx.Commit(); err != nil {
 		return fail(err)
 	}
@@ -400,6 +393,41 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 	}
 	return BulkOpBatch{ID: batchID, Kind: kind, Affected: len(eligible)}, nil
+}
+
+// claimUndoBatchTx claims the pending journal in the transaction that replays it.
+func claimUndoBatchTx(ctx context.Context, tx *sql.Tx, batchID string, now time.Time) error {
+	at := timeToMillis(now)
+	if at == 0 {
+		at = time.Now().UnixMilli()
+	}
+	result, err := tx.ExecContext(ctx,
+		`UPDATE op_batch SET undone_at_ms = ? WHERE id = ? AND undone_at_ms = 0`, at, batchID)
+	if err != nil {
+		return err
+	}
+	claimed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if claimed == 0 {
+		return ValidationError("batch already undone")
+	}
+	return nil
+}
+
+func undoMediaVisibleTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryFilter) (bool, error) {
+	if _, err := visibleMediaTx(ctx, tx, id, filter); !errors.Is(err, errMediaNotVisible) {
+		return err == nil, err
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id = ?)`, id).Scan(&exists); err != nil {
+		return false, err
+	}
+	if exists {
+		return false, ValidationError("batch not found")
+	}
+	return false, nil
 }
 
 // undoBulkEditItemTx restores one bulk-edit item's prior field values. Every
@@ -508,8 +536,8 @@ func fieldNameSet(fields []MediaField) map[string]bool {
 	return names
 }
 
-// errMediaNotVisible marks a Media that exists but is outside the caller's
-// scope at undo time — undo skips it rather than failing the whole batch.
+// errMediaNotVisible marks an absent or out-of-scope Media. Undo distinguishes
+// those cases before deciding whether replay can proceed.
 var errMediaNotVisible = errors.New("media not visible")
 
 // visibleMediaTx confirms a Media is visible to the filter, inside a write

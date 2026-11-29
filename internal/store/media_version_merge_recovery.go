@@ -156,3 +156,125 @@ func clearVersionCopyEngagement(ctx context.Context, db sqlExecer, batchID strin
 	`, batchID)
 	return err
 }
+
+type versionMergeUndoQueue struct {
+	Loser    MediaID
+	Survivor MediaID
+	LoserSeq int64
+	Moves    []queueMove
+}
+
+func (s *Store) stageVersionMergeUndo(ctx context.Context, catalog *sql.Tx, batchID string, restored []versionMergeRestored) error {
+	var queueMoved bool
+	// Only the original merge activity certifies queue moves. Playback-only
+	// merge recovery uses the batch ID as its activity operation ID.
+	if err := s.eventsR.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM activity_entry WHERE action = ? AND target_id = ? AND operation_id IS NULL)
+	`, ActivityMediaMerge, batchID).Scan(&queueMoved); err != nil {
+		return err
+	}
+	var plan []versionMergeUndoQueue
+	if queueMoved {
+		for _, item := range restored {
+			if len(item.state.Queue) == 0 {
+				continue
+			}
+			entry := versionMergeUndoQueue{Loser: item.loser, Survivor: item.state.Survivor, Moves: item.state.Queue}
+			if err := catalog.QueryRowContext(ctx, `SELECT seq FROM media_insert_seq WHERE media_id = ?`, item.loser).Scan(&entry.LoserSeq); err != nil {
+				return err
+			}
+			plan = append(plan, entry)
+		}
+	}
+	payload, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	_, err = s.eventsW.ExecContext(ctx, `
+		INSERT INTO version_merge_undo(batch_id, payload) VALUES (?, ?)
+		ON CONFLICT(batch_id) DO UPDATE SET payload = excluded.payload
+	`, batchID, string(payload))
+	return err
+}
+
+func (s *Store) recoverVersionMergeUndos(ctx context.Context) error {
+	rows, err := s.eventsR.QueryContext(ctx, `SELECT batch_id FROM version_merge_undo`)
+	if err != nil {
+		return err
+	}
+	var batches []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		batches = append(batches, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, id := range batches {
+		if err := s.finishVersionMergeUndo(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Hold the catalog writer while checking the restored Media and consuming the
+// events plan. An interrupted catalog restore leaves the queue untouched.
+func (s *Store) finishVersionMergeUndo(ctx context.Context, batchID string) error {
+	catalog, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer catalog.Rollback()
+	var restored bool
+	if err := catalog.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM op_batch WHERE id = ? AND kind = ? AND undone_at_ms != 0)
+	`, batchID, opKindMergeVersion).Scan(&restored); err != nil {
+		return err
+	}
+	events, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer events.Rollback()
+	var payload string
+	err = events.QueryRowContext(ctx, `DELETE FROM version_merge_undo WHERE batch_id = ? RETURNING payload`, batchID).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if restored {
+		var plan []versionMergeUndoQueue
+		if err := json.Unmarshal([]byte(payload), &plan); err != nil {
+			return err
+		}
+		for _, entry := range plan {
+			var live bool
+			if err := catalog.QueryRowContext(ctx, `
+				SELECT EXISTS (SELECT 1 FROM media m JOIN media_insert_seq i ON i.media_id = m.id
+				               JOIN library l ON l.id = m.library_id
+				               WHERE m.id = ? AND i.seq = ? AND m.trashed_at_ms IS NULL
+				                 AND l.trashed_at_ms IS NULL AND l.encrypted = 0)
+			`, entry.Loser, entry.LoserSeq).Scan(&live); err != nil {
+				return err
+			}
+			if !live {
+				continue
+			}
+			for _, move := range entry.Moves {
+				if err := repointQueueEntryTx(ctx, events, move, entry.Survivor, entry.Loser); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := events.ExecContext(ctx, `DELETE FROM version_merge_playback WHERE batch_id = ?`, batchID); err != nil {
+			return err
+		}
+	}
+	return events.Commit()
+}

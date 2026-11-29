@@ -92,7 +92,7 @@ func (s *Store) writeOperatorMediaRelation(ctx context.Context, relation EntityR
 		return "", err
 	}
 	defer closeWrite()
-	filter, err = liveLibraryWriteFilter(ctx, gate, filter)
+	filter, err = s.liveLibraryWriteFilter(ctx, gate, filter)
 	if err != nil {
 		return "", err
 	}

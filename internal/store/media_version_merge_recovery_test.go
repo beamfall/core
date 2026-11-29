@@ -365,3 +365,92 @@ func mergeVerifiedVersionPair(t *testing.T, st *Store, pair VersionCopyPair) (Ve
 	return st.MergeSplitVersions(t.Context(), "library-local", []MediaID{pair.Sample.MediaID, pair.Legacy.MediaID},
 		time.Now(), VersionMergeOptions{Survivor: pair.Sample.MediaID, VerifiedCopy: &pair})
 }
+
+func TestVersionUndoQueueRecoversAfterRestart(t *testing.T) {
+	for _, fail := range []string{"catalog commit", "queue move"} {
+		t.Run(fail, func(t *testing.T) {
+			ctx := t.Context()
+			dir := migratedDataDir(t)
+			opts := Options{SeedDevelopmentData: true}
+			st, err := Open(ctx, dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			keep, drop, _, _ := splitTitle(t, st)
+			const profile = "profile-default"
+			insertRawQueueRow(t, st, profile, 0, drop)
+			now := time.Now()
+			filter := LibraryFilter{AllLibraries: true}
+			merge, err := st.MergeSplitVersions(ctx, "library-local", []MediaID{keep, drop}, now)
+			if err != nil || len(merge.Merged) != 1 {
+				t.Fatalf("prepare merge: %+v, %v", merge, err)
+			}
+			assertQueue := func(want MediaID) {
+				t.Helper()
+				var got MediaID
+				err := st.eventsR.QueryRowContext(ctx, `SELECT media_id FROM play_queue WHERE profile_id = ?`, profile).Scan(&got)
+				if err != nil || got != want {
+					t.Fatalf("queue item = %q, %v, want %q", got, err, want)
+				}
+			}
+			assertQueue(keep)
+			if fail == "catalog commit" {
+				for _, stmt := range []string{
+					`CREATE TEMP TABLE undo_fault_parent (id INTEGER PRIMARY KEY)`,
+					`CREATE TEMP TABLE undo_fault_child (parent INTEGER REFERENCES undo_fault_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
+					`CREATE TEMP TRIGGER undo_fault AFTER UPDATE OF undone_at_ms ON main.op_batch
+					 WHEN NEW.id = OLD.id BEGIN INSERT INTO undo_fault_child VALUES (1); END`,
+				} {
+					if _, err := st.catalogW.ExecContext(ctx, stmt); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else if _, err := st.eventsW.ExecContext(ctx, `
+				CREATE TEMP TRIGGER undo_fault BEFORE UPDATE OF media_id ON main.play_queue
+				BEGIN SELECT RAISE(ABORT, 'injected queue move failure'); END
+			`); err != nil {
+				t.Fatal(err)
+			}
+			undone, err := st.UndoBatch(ctx, merge.BatchID, filter, now)
+			if fail == "catalog commit" {
+				if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY constraint failed") {
+					t.Fatalf("undo must reach the injected catalog commit: %+v, %v", undone, err)
+				}
+			} else if err != nil || undone.Affected != 1 {
+				t.Fatalf("catalog undo with durable queue recovery: %+v, %v", undone, err)
+			}
+			assertQueue(keep)
+			if count := tableRows(t, st.eventsR, "version_merge_undo"); count != 1 {
+				t.Fatalf("pending queue recovery records = %d, want 1", count)
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := Open(ctx, dir, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st = reopened
+			if count := tableRows(t, st.eventsR, "version_merge_undo"); count != 0 {
+				t.Errorf("pending queue recovery records after startup = %d, want 0", count)
+			}
+			if fail == "catalog commit" {
+				assertQueue(keep)
+				if _, err := st.Media(ctx, drop, filter); err == nil {
+					t.Fatal("failed undo restored Media")
+				}
+				if batch, err := st.UndoBatch(ctx, merge.BatchID, filter, now); err != nil || batch.Affected != 1 {
+					t.Fatalf("retry after catalog rollback: %+v, %v", batch, err)
+				}
+			}
+			assertQueue(drop)
+			if _, err := st.Media(ctx, drop, filter); err != nil {
+				t.Fatalf("queue references unavailable Media: %v", err)
+			}
+			if count := tableRows(t, st.eventsR, "version_merge_undo"); count != 0 {
+				t.Fatalf("pending queue recovery records = %d, want 0", count)
+			}
+		})
+	}
+}

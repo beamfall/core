@@ -4692,6 +4692,7 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareUploadedArtwork: %v", err)
 	}
+	apply.KeepOriginal()
 	rollback, err := apply.ApplyArtwork()
 	if err != nil {
 		t.Fatalf("ApplyArtwork: %v", err)
@@ -4717,8 +4718,8 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	if err := os.Remove(kept); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data); err != nil {
-		t.Fatalf("repeat PrepareUploadedArtwork: %v", err)
+	if err := applyUploadedArtworkForTest(ctx, handler, st, scope, "media-alpha", artwork.SlotPoster, data); err != nil {
+		t.Fatalf("repeat upload: %v", err)
 	}
 	if got, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("repeat upload of the applied candidate did not restore its original: %v", err)

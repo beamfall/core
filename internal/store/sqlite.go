@@ -232,6 +232,10 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
+	if err := st.recoverVersionMergeUndos(ctx); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("recover Version merge undos: %w", err)
+	}
 	if err := st.recoverVersionCopyEngagement(ctx); err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("recover Version merge engagement: %w", err)
@@ -2021,7 +2025,7 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 
 		for _, library := range libraries {
 			libraryID := library.ID
-			if !library.Encrypted || !visibleLibraries[libraryID] {
+			if readers.encrypted == nil || !library.Encrypted || !visibleLibraries[libraryID] {
 				continue
 			}
 			reader := readers.encrypted(libraryID)

@@ -146,7 +146,7 @@ func (s *Store) mergeEntities(ctx context.Context, winnerID, loserID EntityID, f
 		return BulkOpBatch{}, err
 	}
 	defer tx.Rollback()
-	filter, err = liveLibraryWriteFilter(ctx, tx, filter)
+	filter, err = s.liveLibraryWriteFilter(ctx, tx, filter)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
@@ -285,34 +285,29 @@ func (s *Store) undoEntityMergeBatch(ctx context.Context, batchID string, filter
 	}
 	defer tx.Rollback()
 
-	liveFilter, err := liveLibraryWriteFilter(ctx, tx, filter)
+	if err := claimUndoBatchTx(ctx, tx, batchID, now); err != nil {
+		return BulkOpBatch{}, err
+	}
+	liveFilter, err := s.liveLibraryWriteFilter(ctx, tx, filter)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
 	reverted := 0
 	for _, item := range items {
 		visible, err := entityLibraryVisibleTx(ctx, tx, item.EntityID, liveFilter)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
 		if !visible {
-			wasVisible, err := entityLibraryVisibleTx(ctx, tx, item.EntityID, filter)
-			if err != nil {
-				return BulkOpBatch{}, err
-			}
-			if wasVisible {
-				return BulkOpBatch{}, ValidationError("batch not found")
-			}
-			continue
+			return BulkOpBatch{}, ValidationError("batch not found")
 		}
 		if err := undoMergeEntityItemTx(ctx, tx, s, item, liveFilter); err != nil {
 			return BulkOpBatch{}, err
 		}
 		reverted++
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE op_batch SET undone_at_ms = ? WHERE id = ?`, timeToMillis(now), batchID); err != nil {
-		return BulkOpBatch{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return BulkOpBatch{}, err
@@ -326,19 +321,16 @@ func (s *Store) undoEntityMergeBatch(ctx context.Context, batchID string, filter
 // by design, so undo re-derives the Reveal decision from the Library).
 func entityLibraryVisibleTx(ctx context.Context, tx *sql.Tx, id EntityID, filter LibraryFilter) (bool, error) {
 	var libraryID LibraryID
-	var restricted int
+	var restricted, active bool
 	err := tx.QueryRowContext(ctx, `
-		SELECT e.library_id, l.is_restricted
+		SELECT e.library_id, l.is_restricted, l.trashed_at_ms IS NULL
 		FROM entity e JOIN library l ON l.id = e.library_id
-		WHERE e.id = ? AND l.trashed_at_ms IS NULL
-	`, id).Scan(&libraryID, &restricted)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+		WHERE e.id = ?
+	`, id).Scan(&libraryID, &restricted, &active)
 	if err != nil {
 		return false, err
 	}
-	return libraryVisible(Library{ID: libraryID, IsRestricted: restricted != 0}, filter), nil
+	return active && libraryVisible(Library{ID: libraryID, IsRestricted: restricted}, filter), nil
 }
 
 // entityRelationRowsTx loads every entity_relation row that touches the entity
@@ -440,7 +432,7 @@ func undoMergeEntityItemTx(ctx context.Context, tx *sql.Tx, s *Store, item opBat
 	if winnerID == "" || winnerID == loserID {
 		return ValidationError("entity merge journal does not record its winner; undo refused")
 	}
-	if visible, err := entityLibraryVisibleTx(ctx, tx, winnerID, filter); err != nil {
+	if visible, err := entityLibraryVisibleTx(ctx, tx, winnerID, filter); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	} else if !visible {
 		return ValidationError("batch not found")

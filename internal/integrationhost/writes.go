@@ -305,7 +305,7 @@ func (h *Host) WriteMetadata(ctx context.Context, rawIDs []string, rawFields []M
 	if err := h.auditThenWrite(ctx, store.ActivityPluginMetadataWrite, sc, library, release); err != nil {
 		return store.BulkOpBatch{}, err
 	}
-	batch, err := h.deps.Metadata.BulkEditApply(ctx, ids, fields, sc.filter, now)
+	batch, err := h.deps.Metadata.BulkEditApply(ctx, ids, fields, sc.filter.WithWriteScope(sc.profile, ""), now)
 	if err != nil {
 		release()
 	}

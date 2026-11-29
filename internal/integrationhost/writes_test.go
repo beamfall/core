@@ -11,6 +11,7 @@ import (
 
 	"github.com/beamfall/core/internal/causation"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 var errNoSuchTarget = errors.New("not found")
@@ -692,5 +693,42 @@ func TestRefusedMetadataHoldsNoDescendantReservation(t *testing.T) {
 	writes.metadataErr = nil
 	if _, err := h.WriteMetadata(ctx, []string{"m-1"}, []MetadataField{{Name: "n", Type: "flag"}}); err != nil {
 		t.Fatalf("a valid write was refused after refused calls: %v", err)
+	}
+}
+
+type metadataAuditHook func(context.Context, store.ActivityEntry) error
+
+func (hook metadataAuditHook) AppendActivity(ctx context.Context, entry store.ActivityEntry) error {
+	return hook(ctx, entry)
+}
+
+func TestWriteMetadataRechecksProfileGrant(t *testing.T) {
+	st := storetest.Open(t)
+	cap, ctx := writeCap(t)
+	const profileID = "profile-default"
+	const mediaID = "media-alpha"
+	grant := approvedBound("p", PermWriteMetadata)
+	grant.BoundProfileID = profileID
+	fields := []MetadataField{{Name: "sortTitle", Type: "text", Text: "withdrawn write"}}
+	auditReached := false
+	host := hostWith("p", Deps{
+		Scope: st, Profiles: st, Metadata: st, Causation: cap,
+		Audit: metadataAuditHook(func(ctx context.Context, entry store.ActivityEntry) error {
+			auditReached = true
+			_, err := st.SetProfileLibraries(ctx, profileID, []store.LibraryID{"library-archive"})
+			return err
+		}),
+	}, grant)
+	if _, err := host.WriteMetadata(ctx, []string{mediaID}, fields); err != store.ValidationError("media not found") || !auditReached {
+		t.Fatalf("WriteMetadata passed the revoked grant or missed the audit seam: %v, reached=%v", err, auditReached)
+	}
+	current, err := st.MediaFields(ctx, mediaID, store.LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range current {
+		if field.Name == "sortTitle" && field.Text == "withdrawn write" {
+			t.Fatal("failed worker request changed metadata")
+		}
 	}
 }

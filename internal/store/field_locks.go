@@ -133,7 +133,7 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 		return nil, err
 	}
 	defer closeWrite()
-	filter, err = liveLibraryWriteFilter(ctx, catalog, filter)
+	filter, err = s.liveLibraryWriteFilter(ctx, catalog, filter)
 	if err != nil {
 		return nil, err
 	}

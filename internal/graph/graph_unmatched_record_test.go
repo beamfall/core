@@ -18,6 +18,7 @@ import (
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/streamtoken"
 )
 
@@ -692,6 +693,123 @@ func TestPrepareUploadedArtworkRejectsBadInputFailClosed(t *testing.T) {
 			_, err := handler.PrepareUploadedArtwork(ctx, managerScope(), tc.mediaID, tc.slot, tc.data)
 			if _, ok := err.(store.ValidationError); !ok {
 				t.Fatalf("err = %#v, want store.ValidationError", err)
+			}
+		})
+	}
+}
+
+type stagedRevocationImporter struct {
+	*uploadedArtworkTestImporter
+	revoke func() error
+	kept   int
+}
+
+func (i *stagedRevocationImporter) WithManualArtworkLock(_ context.Context, _ store.MediaID, _ string, run func() error) error {
+	if err := i.revoke(); err != nil {
+		return err
+	}
+	return run()
+}
+
+func (i *stagedRevocationImporter) PublishAuthorizedManualArtwork(ctx context.Context, media store.MediaID, slot string, data []byte) error {
+	return i.ImportArtwork(ctx, media, slot, data)
+}
+
+func (i *stagedRevocationImporter) KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error {
+	i.kept++
+	return nil
+}
+
+func TestStagedArtworkRefusesRevokedReveal(t *testing.T) {
+	for _, operation := range []string{"pin", "inline upload", "prepared upload", "repeat upload"} {
+		t.Run(operation, func(t *testing.T) {
+			st := storetest.Open(t)
+			ctx := t.Context()
+			handler := newTestHandlerWithStore(st)
+			scope := managerScope()
+			scope.SessionID = "session-revealed"
+			scope.DeviceID = "device-tv"
+			const media = "media-archive"
+			const slot = artwork.SlotPoster
+			data := []byte("staged artwork")
+			full := store.LibraryFilter{AllLibraries: true, Revealed: true}
+			if _, err := st.Media(ctx, media, scope.LibraryFilter()); err != nil {
+				t.Fatalf("artwork target must be visible: %v", err)
+			}
+			reached := false
+			importer := &stagedRevocationImporter{
+				uploadedArtworkTestImporter: &uploadedArtworkTestImporter{fakeArtworkImporter: &fakeArtworkImporter{}, dir: t.TempDir()},
+				revoke: func() error {
+					reached = true
+					return st.SetSessionRevealed(ctx, scope.SessionID, false)
+				},
+			}
+			handler.SetArtworkCandidateServices(&fakeArtworkCandidateFetcher{data: data}, importer)
+			oldURL := "https://images.example.test/prior.jpg"
+			if operation == "repeat upload" {
+				oldURL = artwork.UploadedSourceURL(data)
+			}
+			if err := st.UpsertArtworkCandidate(ctx, media, slot, oldURL, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			oldID := store.ArtworkCandidateID(media, slot, oldURL)
+			if err := st.MarkArtworkCandidateApplied(ctx, oldID); err != nil {
+				t.Fatal(err)
+			}
+			pickURL := "https://images.example.test/pick.jpg"
+			if operation == "pin" {
+				if err := st.UpsertArtworkCandidate(ctx, media, slot, pickURL, "", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			switch operation {
+			case "pin":
+				_, err = handler.pinArtworkCandidate(ctx, scope, request{Variables: map[string]any{
+					"mediaID": media, "slot": slot, "candidateID": store.ArtworkCandidateID(media, slot, pickURL),
+				}})
+			case "inline upload":
+				err = handler.pinUploadedArtwork(ctx, scope, media, data)
+			default:
+				apply, prepareErr := handler.PrepareUploadedArtwork(ctx, scope, media, slot, data)
+				if prepareErr != nil {
+					t.Fatal(prepareErr)
+				}
+				err = st.ApplyArtworkCandidate(ctx, apply)
+			}
+			if err == nil || !reached {
+				t.Errorf("staged artwork accepted after Reveal revocation: %v, reached=%v", err, reached)
+			}
+			if len(importer.imports) != 0 || importer.kept != 0 {
+				t.Errorf("stale request published or kept artwork: imports=%d, kept=%d", len(importer.imports), importer.kept)
+			}
+			candidates, err := st.ArtworkCandidates(ctx, media, slot, full)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCount := 1
+			if operation == "pin" {
+				wantCount = 2
+			}
+			if len(candidates) != wantCount {
+				t.Errorf("candidate rows changed: %+v", candidates)
+			}
+			for _, candidate := range candidates {
+				if candidate.Applied != (candidate.ID == oldID) {
+					t.Errorf("applied candidate changed: %+v", candidate)
+				}
+			}
+			if manual, err := st.ArtworkSlotManual(ctx, media, slot); err != nil || manual {
+				t.Errorf("stale request locked the slot: %v, %v", manual, err)
+			}
+			entries, err := st.ActivityEntries(ctx, store.ActivityQuery{Filter: full})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if entry.Action == store.ActivityArtworkPin && entry.TargetID == media {
+					t.Errorf("stale request recorded an artwork pin: %+v", entry)
+				}
 			}
 		})
 	}

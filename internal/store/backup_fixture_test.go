@@ -61,7 +61,9 @@ const fixtureMediaTable = "media"
 
 // Open consumes or discards these staging rows. Recovery tests supply real
 // pending batches, while the backup fixture covers the empty table's shape.
-const fixtureVersionMergePlaybackTable = "version_merge_playback"
+func versionMergeStagingTable(table string) bool {
+	return table == "version_merge_playback" || table == "version_merge_undo"
+}
 
 func TestBackupFixtureSeedCoversEveryDurableTable(t *testing.T) {
 	ctx := context.Background()
@@ -702,7 +704,7 @@ func seedEveryDurableFixtureTable(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	for _, table := range tables {
-		if table == fixtureVersionMergePlaybackTable {
+		if versionMergeStagingTable(table) {
 			continue
 		}
 		var count int
@@ -1096,7 +1098,7 @@ func assertFixtureDatabase(ctx context.Context, db *sql.DB) error {
 		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+quoteFixtureIdentifier(table)).Scan(&count); err != nil {
 			return err
 		}
-		if count == 0 && table != fixtureVersionMergePlaybackTable {
+		if count == 0 && !versionMergeStagingTable(table) {
 			return fmt.Errorf("durable table %s is empty", table)
 		}
 	}

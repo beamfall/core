@@ -354,7 +354,7 @@ func posterLocked(t *testing.T, st *Store) bool {
 	return false
 }
 
-func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
+func TestApplyArtworkCandidateCloseWaitsForPublication(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	importStarted := make(chan struct{})
@@ -386,23 +386,24 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 	go func() { closeResult <- st.Close() }()
 	select {
 	case err := <-closeResult:
-		if err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("Close blocked behind the artwork importer")
+		close(finishImport)
+		t.Fatalf("Close crossed the artwork publication boundary: %v", err)
+	case <-time.After(25 * time.Millisecond):
 	}
 	close(finishImport)
 	select {
 	case err := <-applyResult:
-		if !errors.Is(err, ErrClosed) {
-			t.Fatalf("ApplyArtworkCandidate error = %v, want ErrClosed", err)
+		if err != nil {
+			t.Fatalf("ApplyArtworkCandidate: %v", err)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("ApplyArtworkCandidate did not return after Close")
+		t.Fatal("ApplyArtworkCandidate did not return")
 	}
-	if fileState != "prior" {
-		t.Fatalf("file state = %q, want prior", fileState)
+	if err := <-closeResult; err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if fileState != "new" {
+		t.Fatalf("file state = %q, want new", fileState)
 	}
 }
 

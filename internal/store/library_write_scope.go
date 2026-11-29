@@ -18,7 +18,7 @@ func (f LibraryFilter) WithWriteScope(profile ProfileID, session SessionID) Libr
 // liveLibraryWriteFilter narrows a request filter to current catalog policy
 // (CORE-3164). The caller holds the catalog writer through the mutation's
 // commit, including when the write targets an encrypted plane.
-func liveLibraryWriteFilter(ctx context.Context, catalog *sql.Tx, filter LibraryFilter) (LibraryFilter, error) {
+func (s *Store) liveLibraryWriteFilter(ctx context.Context, catalog *sql.Tx, filter LibraryFilter) (LibraryFilter, error) {
 	if filter.writeProfile == "" && filter.writeSession == "" {
 		return filter, nil
 	}
@@ -30,6 +30,18 @@ func liveLibraryWriteFilter(ctx context.Context, catalog *sql.Tx, filter Library
 		}
 		if session.ProfileID != filter.writeProfile {
 			return LibraryFilter{}, ErrSessionProfileMismatch
+		}
+		if session.DeviceID != "" {
+			device, err := readDevice(ctx, catalog, session.DeviceID)
+			if err != nil {
+				return LibraryFilter{}, err
+			}
+			if device.Revoked {
+				return LibraryFilter{}, ErrDeviceRevoked
+			}
+		}
+		if !session.ExpiresAt.IsZero() && !s.now().Before(session.ExpiresAt) {
+			return LibraryFilter{}, ErrSessionExpired
 		}
 		revealed = session.Revealed
 	}
@@ -76,4 +88,26 @@ func (s *Store) beginCatalogPlaneWrite(ctx context.Context, plane catalogPlane) 
 		_ = tx.Rollback()
 		closeCatalog()
 	}, nil
+}
+
+// visibleSharedMediaForWriteTx is for mutations whose payload stays on the
+// shared plane. It also excludes shared copies awaiting encrypted evacuation.
+func visibleSharedMediaForWriteTx(ctx context.Context, tx *sql.Tx, id MediaID, filter LibraryFilter) (Media, error) {
+	readers := mediaReaders{catalog: tx}
+	visible, err := visibleMediaBatch(ctx, readers, []MediaID{id}, filter)
+	if err != nil {
+		return Media{}, err
+	}
+	media, ok := visible[id]
+	if !ok {
+		return Media{}, errPlaneMediaNotFound
+	}
+	var encrypted bool
+	if err := tx.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, media.LibraryID).Scan(&encrypted); err != nil {
+		return Media{}, err
+	}
+	if encrypted {
+		return Media{}, errPlaneMediaNotFound
+	}
+	return media, nil
 }

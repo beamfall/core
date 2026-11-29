@@ -6571,17 +6571,12 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
-	if err := importPickedArtwork(ctx, h.candidateImport, candidate.MediaID, candidate.Slot, data); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidate.ID); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	// A pin is a manual edit: lock the slot so a refresh or rescan keeps it.
-	if _, err := h.store.SetMediaFieldLock(ctx, candidate.MediaID, store.ArtworkLockField(candidate.Slot), true, scope.LibraryWriteFilter()); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), media.LibraryID); err != nil {
+	apply := h.prepareArtworkPick(ctx, scope, media, candidate.Slot, candidate.SourceURL, data, true)
+	if err := h.store.ApplyArtworkCandidate(ctx, apply); err != nil {
+		if errors.Is(err, store.ValidationError("media not found")) ||
+			errors.Is(err, store.ValidationError("artwork candidate not found")) {
+			return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
+		}
 		return ArtworkCandidateInfo{}, err
 	}
 	candidate.Applied = true

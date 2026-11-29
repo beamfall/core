@@ -141,6 +141,8 @@ package store
 // Events 0034 (CORE-3379) adds party_screen.qr_corner and muted, the host's
 // per-screen join-QR corner and sound setting, read only by party reads, off
 // the entity-query hot path.
+// Events 0035 (CORE-3164) stages Version undo queue moves for restart replay,
+// off the entity-query hot path.
 // Encrypted-library 0014 (CORE-0768) mirrors catalog 0078's collection and
 // collection_media in the owning Library plane, read only by Collection reads
 // and the collection Source, off the entity-query hot path.
@@ -165,6 +167,6 @@ package store
 // Encrypted-library 0021 (CORE-3647) stores the precise grouped Media runtime
 // in the owning Library plane.
 const (
-	schemaFreezeEventsMigrations           = 34
+	schemaFreezeEventsMigrations           = 35
 	schemaFreezeEncryptedLibraryMigrations = 21
 )

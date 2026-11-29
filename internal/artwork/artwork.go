@@ -523,9 +523,30 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
 		return nil
 	}
-	sourceURL := UploadedSourceURL(data)
 	s.uploadsMu.Lock()
 	defer s.uploadsMu.Unlock()
+	guard := func() error {
+		if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+			return errProtectedArtwork
+		}
+		return nil
+	}
+	err := s.keepUploadedOriginal(id, data, guard)
+	if errors.Is(err, errProtectedArtwork) {
+		return nil
+	}
+	return err
+}
+
+// KeepAuthorizedArtworkOriginal persists bytes while the store holds the
+// policy writer for the shared Library. Concurrent keeps of the same digest
+// publish identical bytes with distinct temporary files.
+func (s *Service) KeepAuthorizedArtworkOriginal(id store.MediaID, data []byte) error {
+	return s.keepUploadedOriginal(id, data, nil)
+}
+
+func (s *Service) keepUploadedOriginal(id store.MediaID, data []byte, guard func() error) error {
+	sourceURL := UploadedSourceURL(data)
 	if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
 		return nil
 	}
@@ -533,29 +554,13 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	// Checked on both sides of the rename, as ImportArtwork does, so a Library
-	// encrypted meanwhile keeps no plaintext original. The guard fails closed
-	// (a canceled request reads as protected), so a protected result only
-	// skips this original: the Media's other artwork is left to the
-	// encrypted-Library reconciler.
-	guard := func() error {
-		if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
-			return errProtectedArtwork
+	err := writeAtomicFile(dst, data, guard)
+	if errors.Is(err, errProtectedArtwork) {
+		if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			return rmErr
 		}
-		return nil
 	}
-	if err := writeAtomicFile(dst, data, guard); err != nil {
-		if errors.Is(err, errProtectedArtwork) {
-			// writeAtomicFile tried to remove anything it published; make
-			// sure no plaintext original survived that.
-			if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return rmErr
-			}
-			return nil
-		}
-		return err
-	}
-	return nil
+	return err
 }
 
 // UploadedCandidate returns the kept original of an uploaded candidate. It
@@ -1401,22 +1406,25 @@ func (s *Service) importMediaArtwork(ctx context.Context, id store.MediaID, slot
 	if ok != nil && !ok() {
 		return false, nil
 	}
+	err = s.publishMediaArtwork(ctx, id, slot, data, !honourLock)
+	return err == nil, err
+}
+
+func (s *Service) publishMediaArtwork(ctx context.Context, id store.MediaID, slot string, data []byte, manual bool) error {
+	dst := s.ArtworkPath(id, slot)
 	if err := s.importArtwork(ctx, dst, string(id), slot, data); err != nil {
-		return false, err
+		return err
 	}
 	s.recordDominantColor(dst, slot)
-	// The marker follows the bytes: an interruption before it leaves the new
-	// image looking replaceable, so a later scrape fetches again, rather than
-	// leaving the old embedded cover or frame grab looking imported for good.
 	if err := removeProvenanceMarkers(dst); err != nil {
-		return false, err
+		return err
 	}
-	if !honourLock {
+	if manual {
 		if err := os.WriteFile(manualMarkerPath(dst), nil, 0o600); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return true, os.WriteFile(importedMarkerPath(dst), nil, 0o600)
+	return os.WriteFile(importedMarkerPath(dst), nil, 0o600)
 }
 
 // removeProvenanceMarkers drops the generated, embedded, imported and manual
@@ -1516,18 +1524,20 @@ func (s *Service) importArtwork(ctx context.Context, dst, owner, slot string, da
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	tmp := dst + ".import.tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	defer os.Remove(tmp)
 	defer s.versions.forget(dst)
-	if s.scaler != nil {
-		if err := s.scaler.ScaleImage(ctx, tmp, posterWidth, dst); err != nil {
+	if s.scaler == nil {
+		if err := writeAtomicFile(dst, data, nil); err != nil {
+			return err
+		}
+	} else {
+		tmp := dst + ".import.tmp"
+		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+			return err
+		}
+		defer os.Remove(tmp)
+		if err := s.scaleImageAtomic(ctx, tmp, posterWidth, dst, nil); err != nil {
 			return fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
 		}
-	} else if err := os.Rename(tmp, dst); err != nil {
-		return err
 	}
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst)))

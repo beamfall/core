@@ -124,6 +124,26 @@ func (s *Service) ImportManualArtwork(ctx context.Context, id store.MediaID, slo
 	return err
 }
 
+// WithManualArtworkLock serializes a prepared pick and any rollback with
+// other writers of the artwork directory.
+func (s *Service) WithManualArtworkLock(ctx context.Context, id store.MediaID, slot string, apply func() error) error {
+	dst := s.ArtworkPath(id, slot)
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	defer s.versions.forgetDir(filepath.Dir(dst))
+	return apply()
+}
+
+// PublishAuthorizedManualArtwork publishes staged bytes with the artwork lock
+// held. The store caller has checked that the Media is in a public catalog and
+// holds its writer through publication.
+func (s *Service) PublishAuthorizedManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error {
+	return s.publishMediaArtwork(ctx, id, slot, data, true)
+}
+
 // RevertManualArtwork gives a Media slot back from an operator pick. When the
 // slot's lock marker names a local sidecar inside one of the Media's Library
 // roots, that sidecar is imported again at once. Otherwise, or when the

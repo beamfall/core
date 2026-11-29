@@ -170,39 +170,11 @@ func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, medi
 	if h.candidateImport == nil {
 		return clientError("artwork upload unavailable")
 	}
-	const slot = artwork.SlotPoster
-	sourceURL := artwork.UploadedSourceURL(data)
-	candidateID := store.ArtworkCandidateID(mediaID, slot, sourceURL)
-	candidates, err := h.store.ArtworkCandidates(ctx, mediaID, slot, scope.LibraryFilter())
+	apply, err := h.PrepareUploadedArtwork(ctx, scope, mediaID, artwork.SlotPoster, data)
 	if err != nil {
 		return err
 	}
-	for _, candidate := range candidates {
-		if candidate.ID == candidateID && candidate.Applied {
-			// The same bytes again: keep them in case an earlier upload kept none.
-			h.keepUploadedCandidate(ctx, mediaID, data)
-			return nil
-		}
-	}
-	if err := importPickedArtwork(ctx, h.candidateImport, mediaID, slot, data); err != nil {
-		return err
-	}
-	if err := h.store.UpsertArtworkCandidate(ctx, mediaID, slot, sourceURL, "", ""); err != nil {
-		return err
-	}
-	// Kept only once a candidate row names these bytes.
-	h.keepUploadedCandidate(ctx, mediaID, data)
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidateID); err != nil {
-		return err
-	}
-	if _, err := h.store.SetMediaFieldLock(ctx, mediaID, store.ArtworkLockField(slot), true, scope.LibraryWriteFilter()); err != nil {
-		return err
-	}
-	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
-	if err != nil {
-		return err
-	}
-	return h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(mediaID), media.LibraryID)
+	return h.store.ApplyArtworkCandidate(ctx, apply)
 }
 
 // visibleUnmatchedRecord resolves one pending record the caller may see. It
@@ -251,7 +223,10 @@ func (h *Handler) PrepareUploadedArtwork(
 	if err != nil {
 		return store.ArtworkCandidateApply{}, store.ValidationError("unknown media")
 	}
-	return h.prepareUploadedArtwork(ctx, scope, media, slot, data)
+	if _, ok := h.candidateImport.(uploadedArtworkImporter); !ok {
+		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
+	}
+	return h.prepareArtworkPick(ctx, scope, media, slot, artwork.UploadedSourceURL(data), data, false), nil
 }
 
 // uploadedCandidateKeeper is the optional ArtworkCandidateImporter extension
@@ -261,20 +236,6 @@ func (h *Handler) PrepareUploadedArtwork(
 type uploadedCandidateKeeper interface {
 	KeepUploadedCandidate(ctx context.Context, id store.MediaID, data []byte) error
 	UploadedCandidate(id store.MediaID, sourceURL string) ([]byte, error)
-}
-
-// keepUploadedCandidate keeps an upload's original when the importer can. It
-// is best effort: the upload itself has already been applied, so a failed keep
-// only means a later re-pin asks for the upload again, and it never adds a
-// failure point that would roll the applied artwork back.
-func (h *Handler) keepUploadedCandidate(ctx context.Context, mediaID store.MediaID, data []byte) {
-	keeper, ok := h.candidateImport.(uploadedCandidateKeeper)
-	if !ok {
-		return
-	}
-	if err := keeper.KeepUploadedCandidate(ctx, mediaID, data); err != nil {
-		slog.Warn("keeping uploaded artwork original failed", "media_id", mediaID, "error", err)
-	}
 }
 
 // artworkCandidateBytes returns a candidate's image: an upload's kept bytes,
@@ -302,24 +263,28 @@ type uploadedArtworkImporter interface {
 	ArtworkPath(store.MediaID, string) string
 }
 
-func (h *Handler) prepareUploadedArtwork(
+// scopedArtworkImporter publishes without reacquiring store or artwork locks.
+type scopedArtworkImporter interface {
+	WithManualArtworkLock(context.Context, store.MediaID, string, func() error) error
+	PublishAuthorizedManualArtwork(context.Context, store.MediaID, string, []byte) error
+	KeepAuthorizedArtworkOriginal(store.MediaID, []byte) error
+}
+
+func (h *Handler) prepareArtworkPick(
 	ctx context.Context,
 	scope auth.Scope,
 	media store.Media,
-	slot string,
+	slot, sourceURL string,
 	data []byte,
-) (store.ArtworkCandidateApply, error) {
-	importer, ok := h.candidateImport.(uploadedArtworkImporter)
-	if !ok {
-		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
-	}
-	sourceURL := artwork.UploadedSourceURL(data)
-	artworkPath := importer.ArtworkPath(media.ID, slot)
-	h.keepAppliedUploadedCandidate(ctx, scope.LibraryFilter(), media.ID, slot, sourceURL, data)
-	return store.ArtworkCandidateApply{
-		MediaID:   media.ID,
-		Slot:      slot,
-		SourceURL: sourceURL,
+	existingOnly bool,
+) store.ArtworkCandidateApply {
+	filter := scope.LibraryWriteFilter()
+	apply := store.ArtworkCandidateApply{
+		MediaID:      media.ID,
+		Slot:         slot,
+		SourceURL:    sourceURL,
+		Filter:       &filter,
+		ExistingOnly: existingOnly,
 		Activity: store.ActivityEntry{
 			OccurredAt: time.Now().UTC(),
 			SessionID:  scope.SessionID,
@@ -329,33 +294,39 @@ func (h *Handler) prepareUploadedArtwork(
 			TokenID:    scope.APITokenID,
 			APIKeyID:   scope.APIKeyID,
 		},
-		ApplyArtwork: func() (func() error, error) {
-			snapshot, err := captureUploadedArtwork(artworkPath)
+	}
+	publish := func() error { return importPickedArtwork(ctx, h.candidateImport, media.ID, slot, data) }
+	keep := func() error {
+		if keeper, ok := h.candidateImport.(uploadedCandidateKeeper); ok {
+			return keeper.KeepUploadedCandidate(ctx, media.ID, data)
+		}
+		return nil
+	}
+	if importer, ok := h.candidateImport.(scopedArtworkImporter); ok {
+		apply.WithArtworkLock = func(run func() error) error {
+			return importer.WithManualArtworkLock(ctx, media.ID, slot, run)
+		}
+		publish = func() error { return importer.PublishAuthorizedManualArtwork(ctx, media.ID, slot, data) }
+		keep = func() error { return importer.KeepAuthorizedArtworkOriginal(media.ID, data) }
+	}
+	if !existingOnly {
+		apply.KeepOriginal = func() {
+			if err := keep(); err != nil {
+				slog.Warn("keeping uploaded artwork original failed", "media_id", media.ID, "error", err)
+			}
+		}
+	}
+	apply.ApplyArtwork = func() (func() error, error) {
+		if importer, ok := h.candidateImport.(uploadedArtworkImporter); ok {
+			snapshot, err := captureUploadedArtwork(importer.ArtworkPath(media.ID, slot))
 			if err != nil {
 				return nil, err
 			}
-			if err := importer.ImportArtwork(ctx, media.ID, slot, data); err != nil {
-				return snapshot.restore, err
-			}
-			// Kept only once the import succeeded. A candidate write that
-			// rolls back leaves the content-addressed original behind; no
-			// candidate names it, and it goes with the Media's artwork.
-			h.keepUploadedCandidate(ctx, media.ID, data)
-			return snapshot.restore, nil
-		},
-	}, nil
-}
-
-// keepAppliedUploadedCandidate keeps the bytes of an upload that matches the
-// slot's already-applied candidate. ApplyArtworkCandidate does nothing for that
-// candidate, so this is how a repeat upload restores an original that an
-// earlier upload never kept.
-func (h *Handler) keepAppliedUploadedCandidate(ctx context.Context, filter store.LibraryFilter, mediaID store.MediaID, slot, sourceURL string, data []byte) {
-	candidate, err := h.store.ArtworkCandidate(ctx, store.ArtworkCandidateID(mediaID, slot, sourceURL), filter)
-	if err != nil || !candidate.Applied {
-		return
+			return snapshot.restore, publish()
+		}
+		return func() error { return nil }, publish()
 	}
-	h.keepUploadedCandidate(ctx, mediaID, data)
+	return apply
 }
 
 type uploadedArtworkSnapshot struct {
@@ -370,7 +341,17 @@ type uploadedArtworkFileSnapshot struct {
 }
 
 func captureUploadedArtwork(path string) (uploadedArtworkSnapshot, error) {
-	paths := []string{path, path + ".generated", path + ".embedded", path + ".imported"}
+	originals := []string{path}
+	if filepath.Ext(path) == ".png" {
+		originals = append(originals, strings.TrimSuffix(path, ".png")+".jpg")
+	}
+	var paths []string
+	for _, original := range originals {
+		paths = append(paths, original)
+		for _, suffix := range []string{".generated", ".embedded", ".imported", ".manual", ".color", ".lock"} {
+			paths = append(paths, original+suffix)
+		}
+	}
 	derivatives, err := uploadedArtworkDerivativePaths(path)
 	if err != nil {
 		return uploadedArtworkSnapshot{}, err
@@ -439,7 +420,7 @@ func uploadedArtworkDerivativePaths(path string) ([]string, error) {
 	derivatives := make([]string, 0)
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || name == original || !strings.HasPrefix(name, base+".") || !strings.HasSuffix(name, ".jpg") {
+		if entry.IsDir() || name == original || !strings.HasPrefix(name, base+".") || (!strings.HasSuffix(name, ".jpg") && !strings.HasSuffix(name, ".png")) {
 			continue
 		}
 		derivatives = append(derivatives, filepath.Join(filepath.Dir(path), name))
