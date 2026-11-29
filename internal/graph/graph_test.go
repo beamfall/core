@@ -1363,7 +1363,8 @@ func TestReportPlaybackRecordsResumeAndContinueWatching(t *testing.T) {
 
 func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 	ctx := context.Background()
-	st := storetest.Open(t)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
 	resume := true
 	registry, err := newTestPluginRegistry([]plugin.Bundle{{
 		ID: "long-form", Version: "1.0.0", DisplayName: plugin.L("Long Form"), MediaLabel: plugin.L("Recording"),
@@ -1382,7 +1383,7 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 		{SourceOrdinal: 1, File: store.ImportMediaFile{
 			LibraryID: library.ID, Path: "/media/first.m4a", Title: "Recording",
 			Class: store.MediaClassAudio, Container: "m4a", Codec: "aac",
-			ContentFingerprint: "first", DurationSecondsHint: 590,
+			ContentFingerprint: "first", DurationSecondsHint: 990,
 		}},
 		{SourceOrdinal: 2, File: store.ImportMediaFile{
 			LibraryID: library.ID, Path: "/media/last.m4a", Title: "Recording",
@@ -1394,8 +1395,8 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.ReplaceDetectedMarkers(ctx, media.ID, "part-boundary", []store.Marker{
-		{Title: "First", StartSeconds: 0, EndSeconds: new(float64(590))},
-		{Title: "Last", StartSeconds: 590, EndSeconds: new(float64(600))},
+		{Title: "First", StartSeconds: 0, EndSeconds: new(float64(990))},
+		{Title: "Last", StartSeconds: 990, EndSeconds: new(float64(1000))},
 	}, store.LibraryFilter{AllLibraries: true}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1403,7 +1404,7 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 	report := func(position int, finished bool, wantPosition int, wantPlayed bool) {
 		t.Helper()
 		result, err := h.reportPlayback(ctx, scope, request{Variables: map[string]any{
-			"mediaID": string(media.ID), "positionSeconds": position, "durationSeconds": 600, "finished": finished,
+			"mediaID": string(media.ID), "positionSeconds": position, "durationSeconds": 1000, "finished": finished,
 			"eventTimeMS": int64(position) * 1000,
 		}})
 		if err != nil {
@@ -1413,9 +1414,20 @@ func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
 			t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d", position, finished, result, wantPlayed, wantPosition)
 		}
 	}
-	report(580, false, 580, false)
-	report(600, true, 0, true)
-	report(580, false, 0, true)
+	// The web handoff encodes the last second of the outgoing Part as 989.
+	// At 990 the same report would already belong to the short final Part.
+	report(989, false, 989, false)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	progress, found, err := st.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+	if err != nil || !found || progress.Watched || progress.PositionSeconds != 989 {
+		t.Fatalf("progress after reopening store = %+v, found=%t, err=%v", progress, found, err)
+	}
+	h = NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	report(1000, true, 0, true)
+	report(989, false, 0, true)
 }
 
 // TestReportPlaybackEventTimeGuardsAgainstStaleReplay is ABPARITY-1 (ADR-0011

@@ -2472,7 +2472,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     mediaClass: "audio",
     decision: "direct-play",
     streams: [{ kind: "direct-play", url: "/api/media/direct/book-grant" }],
-    timeline: { durationSeconds: 180 },
+    timeline: { durationSeconds: 181 },
     parts: [
       { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 60.25 },
       { ordinal: 1, selector: "two", startSeconds: 60.25, durationSeconds: 59.5 },
@@ -2618,7 +2618,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     await waitFor(() =>
       expect(graphql).toHaveBeenCalledWith(
         expect.stringContaining("mutation ReportPlayback"),
-        expect.objectContaining({ positionSeconds: 125, durationSeconds: 180, finished: false }),
+        expect.objectContaining({ positionSeconds: 125, durationSeconds: 181, finished: false }),
         expect.any(AbortSignal),
       ),
     );
@@ -2663,7 +2663,7 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     expect(second.playbackRate).toBe(1.5);
     expect(second.preservesPitch).toBe(false);
     await waitFor(() =>
-      expect(graphql.mock.calls.some(([, vars]) => vars?.positionSeconds === 60)).toBe(true),
+      expect(graphql.mock.calls.some(([, vars]) => vars?.positionSeconds === 59)).toBe(true),
     );
     expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
 
@@ -2680,29 +2680,82 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
         graphql.mock.calls
           .filter(([, vars]) => vars?.finished)
           .map(([, vars]) => vars?.positionSeconds),
-      ).toEqual([180]),
+      ).toEqual([181]),
     );
   });
 
+  it("reports the outgoing Part when a short final Part starts at a whole second", async () => {
+    const timedInfo = {
+      ...info,
+      parts: [
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990 },
+        { ordinal: 1, selector: "two", startSeconds: 990, durationSeconds: 10 },
+      ],
+      timeline: { positionSeconds: 980, durationSeconds: 1000 },
+    };
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce(timedInfo);
+    await open();
+    const first = getPart("one");
+    loadPart(first);
+    // Browsers can emit pause at EOF before ended fires.
+    first.currentTime = 990;
+    paused.add(first);
+    fireEvent.pause(first);
+    fireEvent.ended(first);
+    await waitFor(() => {
+      const reports = graphql.mock.calls.filter(([query]) =>
+        query.includes("mutation ReportPlayback"),
+      );
+      expect(reports.map(([, vars]) => vars)).toEqual([
+        expect.objectContaining({ positionSeconds: 989, durationSeconds: 1000, finished: false }),
+        expect.objectContaining({ positionSeconds: 989, durationSeconds: 1000, finished: false }),
+      ]);
+    });
+
+    cleanup();
+    created.length = 0;
+    const saved = graphql.mock.calls.at(-1)?.[1]?.positionSeconds as number;
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+      ...timedInfo,
+      timeline: { ...timedInfo.timeline, positionSeconds: saved },
+    });
+    await open();
+    const reopened = getPart("one");
+    expect(reopened).toBe(stageVideo());
+    loadPart(reopened);
+    expect(reopened.currentTime).toBe(989);
+  });
+
   it("keeps the primary fallback without sending a finish for the incomplete Version", async () => {
+    vi.mocked(fetchAddressMedia).mockResolvedValueOnce({
+      id: "media-alpha",
+      title: "Recording",
+      durationSeconds: 1000,
+      favorited: false,
+      credits: [],
+    });
     vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
       ...info,
       parts: info.parts?.map(({ ordinal, selector }) => ({ ordinal, selector })),
-      timeline: { durationSeconds: 60 },
+      timeline: { durationSeconds: 990 },
     });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(990);
     await open();
     const primary = stageVideo();
     expect(primary.getAttribute("src")).toBe("/api/media/direct/book-grant");
+    const advance = vi.fn();
+    primary.addEventListener("ended", advance);
     loadPart(primary);
     endPart(primary);
     await waitFor(() =>
       expect(graphql).toHaveBeenCalledWith(
         expect.stringContaining("mutation ReportPlayback"),
-        expect.objectContaining({ positionSeconds: 60, finished: false }),
+        expect.objectContaining({ positionSeconds: 989, durationSeconds: 1000, finished: false }),
         expect.any(AbortSignal),
       ),
     );
     expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+    expect(advance).not.toHaveBeenCalled();
   });
 
   it("stops at a chapter end inside a later Part", async () => {
