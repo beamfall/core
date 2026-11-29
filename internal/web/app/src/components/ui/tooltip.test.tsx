@@ -8,6 +8,10 @@ import { ActionTooltip, TooltipProvider } from "./tooltip";
 
 afterEach(cleanup);
 
+// The provider opens tooltips after a 250ms hover delay; the default 1000ms
+// findBy/waitFor timeout is too tight when the gate saturates the CPU.
+const SLOW = { timeout: 5000 };
+
 describe("ActionTooltip", () => {
   it("shows on hover and focus, keeps aria-hidden on popup, and dismisses on Escape", async () => {
     const user = userEvent.setup();
@@ -23,16 +27,16 @@ describe("ActionTooltip", () => {
 
     const btn = screen.getByRole("button", { name: "Play episode" });
     await user.hover(btn);
-    const popup = await screen.findByText("Play episode");
+    const popup = await screen.findByText("Play episode", undefined, SLOW);
     expect(popup).toHaveAttribute("aria-hidden", "true");
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByText("Play episode")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Play episode")).toBeNull(), SLOW);
     await user.unhover(btn);
 
     await user.tab();
     expect(btn).toHaveFocus();
-    expect(await screen.findByText("Play episode")).toBeInTheDocument();
+    expect(await screen.findByText("Play episode", undefined, SLOW)).toBeInTheDocument();
   });
 
   it("suppresses the tooltip when disabled is true", async () => {
@@ -77,15 +81,18 @@ describe("ActionTooltip", () => {
 
     const trigger = screen.getByRole("button", { name: "More actions" });
     await user.hover(trigger);
-    expect(await screen.findByText("More actions")).toBeInTheDocument();
+    expect(await screen.findByText("More actions", undefined, SLOW)).toBeInTheDocument();
 
     await user.click(trigger);
-    expect(await screen.findByRole("menuitem", { name: "Add to list" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: "Add to list" }, SLOW)).toBeInTheDocument();
     expect(trigger).toHaveAttribute("aria-expanded", "true");
-    await waitFor(() => expect(screen.queryByText("More actions")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("More actions")).toBeNull(), SLOW);
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "Add to list" })).toBeNull());
+    await waitFor(
+      () => expect(screen.queryByRole("menuitem", { name: "Add to list" })).toBeNull(),
+      SLOW,
+    );
     expect(trigger).toHaveFocus();
   });
 });
