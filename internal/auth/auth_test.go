@@ -21,6 +21,42 @@ func TestRequestScopeRequiresSessionHeader(t *testing.T) {
 	}
 }
 
+func TestAPITokenLibraryWritesRecheckRevocation(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	now := time.Now()
+	token, credential, err := st.CreateAPIToken(ctx, "write authorization", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := NewService(st).ScopeFromAPIToken(ctx, credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := scope.LibraryWriteFilter(store.LibraryWriteManager)
+	ids := []store.MediaID{"media-alpha"}
+	fields := []store.MediaField{{Name: "summary", Type: store.EntityFieldText, Text: "token edit"}}
+	batch, err := st.BulkEditApply(ctx, ids, fields, filter, now)
+	if err != nil || batch.Affected != 1 {
+		t.Fatalf("live token edit = %+v, %v", batch, err)
+	}
+	if err := st.RevokeAPIToken(ctx, token.ID); err != nil {
+		t.Fatal(err)
+	}
+	fields[0].Text = "revoked token edit"
+	batch, err = st.BulkEditApply(ctx, ids, fields, filter, now)
+	if err == nil || batch.ID != "" || batch.Affected != 0 {
+		t.Fatalf("revoked token edit = %+v, %v", batch, err)
+	}
+	if err := st.TrashMedia(ctx, ids[0], filter); err == nil {
+		t.Fatal("revoked token trashed Media")
+	}
+	got, err := st.MediaFields(ctx, ids[0], scope.LibraryFilter())
+	if err != nil || len(got) != 1 || got[0].Name != "summary" || got[0].Text != "token edit" {
+		t.Fatalf("Media fields after refusals = %+v, %v", got, err)
+	}
+}
+
 func TestRevealedAdultScopeCanReveal(t *testing.T) {
 	service := NewService(storetest.Open(t))
 	req := authenticatedRequest("session-revealed", "device-tv", "dev-tv-secret")

@@ -1360,6 +1360,9 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 // LibraryWriteFilter binds the request policy and its resolver requirements for
 // rechecking under the catalog writer.
 func (s Scope) LibraryWriteFilter(requirements store.LibraryWriteRequirements) store.LibraryFilter {
+	if s.APITokenID != "" {
+		return s.LibraryFilter().WithAPITokenWriteScope(s.APITokenID)
+	}
 	return s.LibraryFilter().WithWriteScope(s.ProfileID, s.SessionID, requirements)
 }
 

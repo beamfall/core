@@ -241,6 +241,45 @@ func TestLibraryWriteScopeTrashRefusesUnmovedRows(t *testing.T) {
 	unchanged()
 }
 
+func TestLibraryWriteScopeExpiresAtFieldLockCommit(t *testing.T) {
+	for _, plane := range []string{"shared", "encrypted"} {
+		t.Run(plane, func(t *testing.T) {
+			ctx := t.Context()
+			st, target := seededEncryptedMedia(t, "expiring-write")
+			t.Cleanup(func() { _ = st.Close() })
+			if plane == "shared" {
+				target = Media{ID: "media-archive", LibraryID: "library-archive"}
+			}
+			now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+			deadline := now.Add(time.Minute)
+			st.now = func() time.Time { return now }
+			execWriteScopeSQL(t, st, `UPDATE auth_session SET expires_at_ms = ? WHERE id = ?`,
+				timeToMillis(deadline), "session-manager")
+			readFilter := LibraryFilter{AllLibraries: true, Revealed: true}
+			filter := readFilter.WithWriteScope("profile-default", "session-manager", LibraryWriteManager)
+			writeScopeOK(t, st.SetSessionRevealed(ctx, "session-manager", true))
+			locks, err := st.MediaFieldLocks(ctx, target.ID, readFilter)
+			writeScopeOK(t, err)
+			if fieldLocked(locks, "summary") {
+				t.Fatal("fixture summary was already locked")
+			}
+			reached := false
+			st.libraryWriteCommitHook = func() {
+				reached = true
+				now = deadline
+			}
+			if _, err := st.SetMediaFieldLock(ctx, target.ID, "summary", true, filter); !reached || !errors.Is(err, ErrSessionExpired) {
+				t.Fatalf("precommit reached = %t, field lock error = %v, want session expiry", reached, err)
+			}
+			locks, err = st.MediaFieldLocks(ctx, target.ID, readFilter)
+			writeScopeOK(t, err)
+			if fieldLocked(locks, "summary") {
+				t.Fatal("expired session committed the lock")
+			}
+		})
+	}
+}
+
 func execWriteScopeSQL(t *testing.T, st *Store, query string, args ...any) {
 	t.Helper()
 	_, err := st.catalogW.ExecContext(t.Context(), query, args...)

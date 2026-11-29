@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
+	"time"
 )
 
 // LibraryWriteRequirements records the authorization requirements of a resolver.
@@ -12,16 +14,20 @@ type LibraryWriteRequirements uint8
 const (
 	LibraryWriteManager LibraryWriteRequirements = 1 << iota
 	LibraryWriteAdult
+	LibraryWriteAdmin
 )
 
 type libraryWriteScope struct {
 	profile      ProfileID
 	session      SessionID
+	apiTokenID   string
 	requirements LibraryWriteRequirements
+	expiresAt    time.Time
+	adminUntil   time.Time
 }
 
 func (scope libraryWriteScope) bound() bool {
-	return scope.profile != "" || scope.session != ""
+	return scope.profile != "" || scope.session != "" || scope.apiTokenID != ""
 }
 
 // WithWriteScope binds a Profile and optional session to a request filter.
@@ -29,6 +35,33 @@ func (scope libraryWriteScope) bound() bool {
 func (f LibraryFilter) WithWriteScope(profile ProfileID, session SessionID, requirements LibraryWriteRequirements) LibraryFilter {
 	f.writeScope = libraryWriteScope{profile: profile, session: session, requirements: requirements}
 	return f
+}
+
+// WithAPITokenWriteScope binds a dispatch-authorized admin API token by ID.
+func (f LibraryFilter) WithAPITokenWriteScope(id string) LibraryFilter {
+	f.writeScope = libraryWriteScope{apiTokenID: id}
+	return f
+}
+
+func (scope libraryWriteScope) checkDeadline(now time.Time) error {
+	if !scope.expiresAt.IsZero() && !now.Before(scope.expiresAt) {
+		return ErrSessionExpired
+	}
+	if scope.requirements&LibraryWriteAdmin != 0 && !now.Before(scope.adminUntil) {
+		return errPlaneMediaNotFound
+	}
+	return nil
+}
+
+// commitLibraryWrite checks time-based policy while the catalog writer still
+// excludes concurrent credential and policy changes.
+func (s *Store) commitLibraryWrite(tx *sql.Tx, live LibraryFilter) error {
+	if live.writeScope.session != "" {
+		if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SnapshotLibraryWriteFilter resolves policy before a Profile-bound worker
@@ -54,6 +87,14 @@ func (s *Store) liveLibraryWriteFilter(ctx context.Context, catalog *sql.Tx, fil
 	scope := filter.writeScope
 	if !scope.bound() {
 		return filter, nil
+	}
+	if scope.apiTokenID != "" {
+		var revoked bool
+		err := catalog.QueryRowContext(ctx, `SELECT revoked FROM api_token WHERE id = ?`, scope.apiTokenID).Scan(&revoked)
+		if errors.Is(err, sql.ErrNoRows) || revoked {
+			return LibraryFilter{}, errInvalidAPIToken
+		}
+		return filter, err
 	}
 	var session Session
 	var device Device
@@ -87,16 +128,18 @@ func (s *Store) liveLibraryWriteFilter(ctx context.Context, catalog *sql.Tx, fil
 	if profile.Disabled {
 		return LibraryFilter{}, ErrProfileDisabled
 	}
-	if scope.requirements&LibraryWriteAdult != 0 && profile.Kind != ProfileAdult {
+	if scope.requirements&(LibraryWriteAdult|LibraryWriteAdmin) != 0 && profile.Kind != ProfileAdult {
 		return LibraryFilter{}, errPlaneMediaNotFound
 	}
-	if scope.requirements&LibraryWriteManager != 0 &&
+	if scope.requirements&(LibraryWriteManager|LibraryWriteAdmin) != 0 &&
 		(device.Role != DeviceRoleManager || device.PlayerProfileID != "" || profile.Kind == ProfilePlayer) {
 		return LibraryFilter{}, errPlaneMediaNotFound
 	}
-	if !session.ExpiresAt.IsZero() && !s.serverNow().Before(session.ExpiresAt) {
-		return LibraryFilter{}, ErrSessionExpired
+	scope.expiresAt, scope.adminUntil = session.ExpiresAt, session.AdminUntil
+	if err := scope.checkDeadline(s.serverNow()); err != nil {
+		return LibraryFilter{}, err
 	}
+	filter.writeScope = scope
 
 	allowed := make([]LibraryID, 0, len(profile.Library))
 	for _, id := range profile.Library {

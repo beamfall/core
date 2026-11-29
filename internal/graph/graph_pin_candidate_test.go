@@ -2,18 +2,81 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/beamfall/core/internal/artwork"
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
 func pinCandidateForTest(t *testing.T, handler *Handler, mediaID store.MediaID, slot, candidateID string) (ArtworkCandidateInfo, error) {
 	t.Helper()
-	return handler.pinArtworkCandidate(context.Background(), managerScope(), request{
+	return handler.pinArtworkCandidate(t.Context(), artworkManagerScope(t, handler), request{
 		Variables: map[string]any{"mediaID": string(mediaID), "slot": slot, "candidateID": candidateID},
 	})
+}
+
+func artworkManagerScope(t *testing.T, handler *Handler) auth.Scope {
+	t.Helper()
+	scope, err := handler.auth.Scope(t.Context(), "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scope
+}
+
+type artworkImportFunc func(context.Context, store.MediaID, string, []byte) error
+
+func (f artworkImportFunc) ImportArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error {
+	return f(ctx, id, slot, data)
+}
+
+func TestArtworkPinRefusesFieldLockAfterDeviceRevocation(t *testing.T) {
+	for _, operation := range []string{"candidate", "upload"} {
+		t.Run(operation, func(t *testing.T) {
+			handler, st := newIdentifyTestHandler(t)
+			ctx := t.Context()
+			scope := artworkManagerScope(t, handler)
+			var imported store.MediaID
+			handler.SetArtworkCandidateServices(&fakeArtworkCandidateFetcher{data: []byte("poster")}, artworkImportFunc(
+				func(ctx context.Context, id store.MediaID, _ string, _ []byte) error {
+					imported = id
+					return st.RevokeDevice(ctx, scope.DeviceID)
+				},
+			))
+			const slot = artwork.SlotPoster
+			var err error
+			if operation == "candidate" {
+				const id store.MediaID = "media-alpha"
+				const source = "https://img.example.test/poster.jpg"
+				if err := st.UpsertArtworkCandidate(ctx, id, slot, source, "", ""); err != nil {
+					t.Fatal(err)
+				}
+				_, err = handler.pinArtworkCandidate(ctx, scope, request{Variables: map[string]any{
+					"mediaID": string(id), "slot": slot, "candidateID": store.ArtworkCandidateID(id, slot, source),
+				}})
+			} else {
+				recordID := queueTestRecord(t, st, "/media/revoked-artwork.mkv")
+				_, err = handler.CreateMediaFromUnmatchedArtwork(ctx, scope, recordID, "library-local", "Test Media", 0, []byte("poster"))
+				record, readErr := st.UnmatchedRecordByID(ctx, recordID, scope.LibraryFilter())
+				if readErr != nil || record.Resolved() || record.MediaID != imported {
+					t.Fatalf("upload reservation = %+v, %v", record, readErr)
+				}
+			}
+			if imported == "" || !errors.Is(err, store.ErrDeviceRevoked) {
+				t.Fatalf("artwork import reached Media %q, mutation error = %v, want revoked device refusal", imported, err)
+			}
+			if slotLocked(t, st, imported, slot) {
+				t.Fatal("revoked device committed the artwork lock")
+			}
+			candidates, err := st.ArtworkCandidates(ctx, imported, slot, scope.LibraryFilter())
+			if err != nil || len(candidates) != 1 || candidates[0].Applied {
+				t.Fatalf("candidates after refusal = %+v, %v", candidates, err)
+			}
+		})
+	}
 }
 
 func slotLocked(t *testing.T, st *store.Store, mediaID store.MediaID, slot string) bool {

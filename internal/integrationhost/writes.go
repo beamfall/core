@@ -51,7 +51,7 @@ type ScopeReader interface {
 // releases the rows' causation bindings on an error.
 type MetadataWriter interface {
 	SnapshotLibraryWriteFilter(ctx context.Context, filter store.LibraryFilter) (store.LibraryFilter, error)
-	BulkEditApply(ctx context.Context, ids []store.MediaID, fields []store.MediaField, filter store.LibraryFilter, now time.Time) (store.BulkOpBatch, error)
+	BulkEditApplyAll(ctx context.Context, ids []store.MediaID, fields []store.MediaField, filter store.LibraryFilter, now time.Time) (store.BulkOpBatch, error)
 }
 
 // CollectionWriter creates collections and adds media (write-collections).
@@ -297,7 +297,7 @@ func (h *Host) WriteMetadata(ctx context.Context, rawIDs []string, rawFields []M
 		return store.BulkOpBatch{}, err
 	}
 	now, release, err := h.admitWrite(ctx, methodWriteMetadata, func(now time.Time) []string {
-		// BulkEditApply appends one media.updated row per id, stamped now.
+		// BulkEditApplyAll appends one media.updated row per id, stamped now.
 		keys := make([]string, len(ids))
 		for i, id := range ids {
 			keys[i] = descendantKey(store.OutboxAggregateMedia, string(id), now)
@@ -310,7 +310,7 @@ func (h *Host) WriteMetadata(ctx context.Context, rawIDs []string, rawFields []M
 	if err := h.auditThenWrite(ctx, store.ActivityPluginMetadataWrite, sc, library, release); err != nil {
 		return store.BulkOpBatch{}, err
 	}
-	batch, err := h.deps.Metadata.BulkEditApply(ctx, ids, fields, sc.filter, now)
+	batch, err := h.deps.Metadata.BulkEditApplyAll(ctx, ids, fields, sc.filter, now)
 	if err != nil {
 		release()
 	}

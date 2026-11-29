@@ -342,25 +342,7 @@ func (h *Handler) bulkTrash(ctx context.Context, scope auth.Scope, libraryID sto
 	if err != nil {
 		return BulkOpResult{}, err
 	}
-	trashed := 0
-	for _, item := range items {
-		if keep[item.MediaID] {
-			continue
-		}
-		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryWriteFilter(store.LibraryWriteAdult)); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-		trashed++
-	}
-	if trashed > 0 {
-		if err := h.refreshHealthCache(ctx); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-	}
-	return BulkOpResult{Affected: trashed}, nil
+	return h.trashHealthItems(ctx, scope, items, func(id store.MediaID) bool { return !keep[id] })
 }
 
 // bulkRescrapeScrapeFailures re-enqueues a scan job for each root of one
@@ -589,25 +571,32 @@ func (h *Handler) bulkTrashSelected(ctx context.Context, scope auth.Scope, libra
 	if err != nil {
 		return BulkOpResult{}, err
 	}
+	return h.trashHealthItems(ctx, scope, items, func(id store.MediaID) bool { return include[id] })
+}
+
+func (h *Handler) trashHealthItems(ctx context.Context, scope auth.Scope, items []store.HealthItem, selected func(store.MediaID) bool) (BulkOpResult, error) {
+	filter := scope.LibraryWriteFilter(store.LibraryWriteAdmin)
 	trashed := 0
+	var err error
 	for _, item := range items {
-		if !include[item.MediaID] {
+		if !selected(item.MediaID) {
 			continue
 		}
-		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryWriteFilter(store.LibraryWriteAdult)); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
-			return BulkOpResult{Affected: trashed}, err
+		if err = h.store.TrashMedia(ctx, item.MediaID, filter); err != nil {
+			break
 		}
 		trashed++
-	}
-	if trashed > 0 {
-		if err := h.refreshHealthCache(ctx); err != nil {
-			return BulkOpResult{Affected: trashed}, err
+		if err = h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
+			break
 		}
 	}
-	return BulkOpResult{Affected: trashed}, nil
+	// A later refusal can leave a committed prefix, which still changes Health.
+	if trashed > 0 {
+		if refreshErr := h.refreshHealthCache(ctx); err == nil {
+			err = refreshErr
+		}
+	}
+	return BulkOpResult{Affected: trashed}, err
 }
 
 // bulkFetchMissingArtwork enqueues the global artwork-sweep job, which fills

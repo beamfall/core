@@ -166,7 +166,7 @@ func (s *Store) writeOperatorMediaRelation(ctx context.Context, relation EntityR
 	if err := recordMediaRelationActivityTx(ctx, tx, activity, relation, before, after); err != nil {
 		return "", err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return "", err
 	}
 	release()

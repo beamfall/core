@@ -414,6 +414,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
+	scope := artworkManagerScope(t, handler)
 	recordID := queueTestRecord(t, st, "/media/retry-artwork.mkv")
 	injected := errors.New("injected artwork failure")
 	importer := &uploadedArtworkTestImporter{
@@ -425,7 +426,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 	upload := []byte("retry artwork bytes")
 
 	if _, err := handler.CreateMediaFromUnmatchedArtwork(
-		ctx, managerScope(), recordID, "library-local", "Retry Artwork", 2001, upload,
+		ctx, scope, recordID, "library-local", "Retry Artwork", 2001, upload,
 	); !errors.Is(err, injected) {
 		t.Fatalf("failed artwork create = %v, want %v", err, injected)
 	}
@@ -445,7 +446,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 
 	importer.err = nil
 	mediaID, err := handler.CreateMediaFromUnmatchedArtwork(
-		ctx, managerScope(), recordID, "library-local", "Retry Artwork", 2001, upload,
+		ctx, scope, recordID, "library-local", "Retry Artwork", 2001, upload,
 	)
 	if err != nil {
 		t.Fatalf("retry artwork create: %v", err)
@@ -473,7 +474,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 		t.Fatal(err)
 	}
 	replayedID, err := handler.CreateMediaFromUnmatchedArtwork(
-		ctx, managerScope(), recordID, "library-local", "Retry Artwork", 2001, upload,
+		ctx, scope, recordID, "library-local", "Retry Artwork", 2001, upload,
 	)
 	if err != nil || replayedID != mediaID {
 		t.Fatalf("lost-response retry media=%q err=%v, want %q", replayedID, err, mediaID)

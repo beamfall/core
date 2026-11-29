@@ -150,7 +150,7 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 	if hook := s.libraryWriteCommitHook; hook != nil {
 		hook()
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return nil, err
 	}
 	return mediaFieldLocksFrom(ctx, plane.reader, id)

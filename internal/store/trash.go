@@ -108,7 +108,7 @@ func (s *Store) trashMediaReporting(ctx context.Context, id MediaID, filter Libr
 	if !moved {
 		return false, errPlaneMediaNotFound
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return false, err
 	}
 	// Emit AFTER the catalog write committed (cross-DB ordering: see
