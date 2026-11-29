@@ -56,6 +56,38 @@ func (s *Store) LibraryRoots(ctx context.Context, libraryID LibraryID) ([]string
 	return libraryRootsSQL(ctx, s.catalogR, libraryID)
 }
 
+// LibraryTrustedRoots returns the folders a cataloged file of the Library may
+// be served from: the Library's own roots and every root a Subscription of it
+// has downloaded into, including Subscriptions since removed (CORE-3652).
+func (s *Store) LibraryTrustedRoots(ctx context.Context, libraryID LibraryID) ([]string, error) {
+	if libraryID == "" {
+		return nil, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT root FROM library_roots WHERE library_id = ?
+		UNION
+		SELECT root FROM library_download_root WHERE library_id = ?
+		ORDER BY root`, libraryID, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	roots := []string{}
+	for rows.Next() {
+		var root string
+		if err := rows.Scan(&root); err != nil {
+			return nil, err
+		}
+		roots = append(roots, root)
+	}
+	return roots, rows.Err()
+}
+
 // AllLibraryRoots returns the configured root folders of every Library.
 func (s *Store) AllLibraryRoots(ctx context.Context) ([]string, error) {
 	s.mu.RLock()

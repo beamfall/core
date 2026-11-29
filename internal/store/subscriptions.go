@@ -624,6 +624,15 @@ func (s *Store) PublishSubscriptionEntry(ctx context.Context, id SubscriptionID,
 	`, path, id, guid, path); err != nil {
 		return err
 	}
+	// The poller places a download directly in the Subscription root, so the
+	// file's directory is the root the direct route opens it from, kept after
+	// an unsubscribe (CORE-3652).
+	if _, err := tx.ExecContext(ctx, `
+		INSERT OR IGNORE INTO library_download_root(library_id, root)
+		SELECT library_id, ? FROM subscription WHERE id = ?
+	`, filepath.Dir(path), id); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

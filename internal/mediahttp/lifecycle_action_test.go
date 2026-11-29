@@ -61,6 +61,7 @@ func streamTokenLifecycleSetBytes(t *testing.T, handler *Handler, mediaID store.
 	if err := handler.store.SetPrimaryMediaFile(context.Background(), mediaID, path); err != nil {
 		t.Fatal(err)
 	}
+	addMediaLibraryRoot(t, handler.store, mediaID, filepath.Dir(path))
 }
 
 // streamTokenLifecycleDirectToken mints a real direct-play token for sessionID

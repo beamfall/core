@@ -48,6 +48,7 @@ type Handler struct {
 	mediaResolver         func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
 	subtitleSearch        SubtitleSearcher
 	selectors             *playback.SelectorService
+	proxyArchiveRoot      string
 	renditionUseMu        sync.Mutex
 	renditionUseAt        map[store.PlaybackRenditionID]time.Time
 }
@@ -69,6 +70,13 @@ func (h *Handler) SetSealed(sealed SealedPredicate) {
 // (the default) refuses every Part request.
 func (h *Handler) SetSelectors(selectors *playback.SelectorService) {
 	h.selectors = selectors
+}
+
+// SetProxyArchiveRoot wires the proxy archive folder (proxytee.Service
+// ArchiveDir) that promoted first-play copies live under, so the direct route
+// can open them rooted on it (CORE-3652). "" (the default) serves none.
+func (h *Handler) SetProxyArchiveRoot(dir string) {
+	h.proxyArchiveRoot = dir
 }
 
 // EncryptedByteDecryptor decrypts one encrypted-Library ciphertext object after
@@ -1719,14 +1727,21 @@ func (h *Handler) selectedPart(ctx context.Context, selector string, scope auth.
 	return store.MediaFile{}, errGrantFileGone
 }
 
-// libraryRootedPath names a cataloged file by the Library root that contains it
+// libraryRootedPath names a cataloged file by the trusted root that contains it
 // and its path below that root, so openRooted confines every directory on the
-// way down, not only the final component. A file outside every root fails
-// closed.
+// way down, not only the final component (CORE-3652). The trusted roots are the
+// Library's folders, the folders its Subscriptions downloaded into, and the
+// proxy archive. A link above a root (macOS /var, Unraid /mnt/user) resolves as
+// it always has; a directory below one swapped for a link out of it does not.
+// A file outside every root, such as a download of a Subscription removed
+// before its root was recorded, fails closed.
 func (h *Handler) libraryRootedPath(ctx context.Context, libraryID store.LibraryID, path string) (rootedPath, error) {
-	roots, err := h.store.LibraryRoots(ctx, libraryID)
+	roots, err := h.store.LibraryTrustedRoots(ctx, libraryID)
 	if err != nil {
 		return rootedPath{}, err
+	}
+	if h.proxyArchiveRoot != "" {
+		roots = append(roots, h.proxyArchiveRoot)
 	}
 	root, rel, ok := containingRoot(roots, path)
 	if !ok {
@@ -1877,19 +1892,14 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: bytes.NewReader(plain)})
 		return
 	}
-	// The cataloged path is opened root-scoped against its own directory and bound
-	// to that directory entry, so the file the catalog authorised and the file
-	// whose bytes leave the process are the same inode — a media name replaced by
-	// a link to an unauthorised file after the catalog lookup is refused.
-	// A Part is opened from its Library root, so no directory on the catalog
-	// path can be swapped for a link that leads out of the Library.
-	rooted := rootedFile(file.Path)
-	if partRequest {
-		rooted, err = h.libraryRootedPath(r.Context(), media.LibraryID, file.Path)
-		if err != nil {
-			http.Error(w, "media file unavailable", http.StatusNotFound)
-			return
-		}
+	// The cataloged file, primary or Part, is opened through a descriptor on the
+	// trusted root that holds it and bound to the regular file it resolved, so
+	// no directory on the catalog path can be swapped for a link that leads out
+	// of that root, and the bytes served come from the verified descriptor.
+	rooted, err := h.libraryRootedPath(r.Context(), media.LibraryID, file.Path)
+	if err != nil {
+		http.Error(w, "media file unavailable", http.StatusNotFound)
+		return
 	}
 	f, info, err := openRooted(rooted)
 	if err != nil {
