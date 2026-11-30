@@ -63,7 +63,9 @@ func accessRequestInfo(r store.AccessRequest) AccessRequestInfo {
 
 // requestAccess raises a pending access request for a Locked item (ADR-0113
 // §2.2). Only a managed Profile may request — the managed-kind check IS the
-// authorization (an adult has the Reveal path, not an access-request gate).
+// authorization (an adult has the Reveal path, not an access-request gate) —
+// and only for a Media it can see and that is Locked for it; anything else
+// gets errAccessRequestUnavailable and writes no row.
 // Dedup: a second tap while a request is pending returns the existing row (the
 // store's partial-index idempotent INSERT). On create, every adult Profile's
 // inbox is notified and the push fan-out fires (best-effort).
@@ -80,6 +82,13 @@ func (h *Handler) requestAccess(ctx context.Context, scope auth.Scope, req reque
 	mediaID := trimmedVariable(req, "mediaID")
 	if mediaID == "" {
 		return AccessRequestInfo{}, clientError("mediaID is required")
+	}
+	requestable, err := h.mediaRequestable(ctx, scope, store.MediaID(mediaID))
+	if err != nil {
+		return AccessRequestInfo{}, err
+	}
+	if !requestable {
+		return AccessRequestInfo{}, errAccessRequestUnavailable
 	}
 	now := time.Now().UTC()
 	created, err := h.store.CreateAccessRequest(ctx, store.AccessRequestInput{
@@ -99,6 +108,29 @@ func (h *Handler) requestAccess(ctx context.Context, scope auth.Scope, req reque
 		return AccessRequestInfo{}, err
 	}
 	return accessRequestInfo(created), nil
+}
+
+// errAccessRequestUnavailable is the one answer requestAccess gives for an
+// unknown id, a Media the caller cannot see (hide-mode ceiling, unrevealed
+// restricted Library, Library outside its access list) and a Media it can
+// already play, so the mutation is not an existence oracle (CORE-3797).
+var errAccessRequestUnavailable = clientError("locked media not found")
+
+// mediaRequestable reports whether the caller may ask for id: the Media must
+// resolve through the caller's browse filter and be Locked for it (ADR-0113
+// §2.2: requests cover visible-but-blocked items only). Locked uses the same
+// rule as annotateMediaAccess, so an AccessGrant already makes it playable.
+func (h *Handler) mediaRequestable(ctx context.Context, scope auth.Scope, id store.MediaID) (bool, error) {
+	filter := scope.LibraryFilter()
+	if _, err := h.store.Media(ctx, id, filter); err != nil {
+		// Any lookup failure answers the same as "hidden", as the media read does.
+		return false, nil
+	}
+	locked, err := h.store.LockedMediaIDs(ctx, filter, []store.MediaID{id})
+	if err != nil {
+		return false, err
+	}
+	return locked[id], nil
 }
 
 // resolveAccessRequest resolves a pending access request.
