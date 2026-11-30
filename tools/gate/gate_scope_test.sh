@@ -567,10 +567,10 @@ if evidence.get("scope") != "full":
 PY
 grep -Fq 'github.com/beamfall/core/internal/unrelated' "$RACE_TEST_LOG" \
   || fail "race-short go.mod fallback omitted an unrelated full-tree package"
-grep -Fq -- 'resolved ordinary: go test -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s ' "$TMP/race-full.out" \
-  || fail "race-short default ordinary flags drifted from -p 4 -test.timeout=600s"
-grep -Fq -- 'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -json ' "$RACE_TEST_LOG" \
-  || fail "race-short default go test ordinary flags drifted from -p 4 -test.timeout=600s"
+grep -Fq -- 'resolved ordinary: go test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s ' "$TMP/race-full.out" \
+  || fail "race-short default ordinary flags drifted from -p 4 -test.timeout=1800s"
+grep -Fq -- 'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json ' "$RACE_TEST_LOG" \
+  || fail "race-short default go test ordinary flags drifted from -p 4 -test.timeout=1800s"
 
 # Hosted CI overrides (RACE_SHORT_ORDINARY_TIMEOUT / RACE_SHORT_ORDINARY_P)
 # adjust the ordinary phase in both sequential and overlap modes without

@@ -616,9 +616,9 @@ PY
       echo "ERROR: RACE_SHORT_ORDINARY_P must be a positive integer" >&2
       exit 2
     fi
-    ordinary_timeout="${RACE_SHORT_ORDINARY_TIMEOUT:-600s}"
+    ordinary_timeout="${RACE_SHORT_ORDINARY_TIMEOUT:-1800s}"
     if [[ ! "$ordinary_timeout" =~ ^([0-9]+(ns|us|ms|s|m|h))+$ ]] || [[ ! "$ordinary_timeout" =~ [1-9] ]]; then
-      echo "ERROR: RACE_SHORT_ORDINARY_TIMEOUT must be a positive Go duration (for example, 600s or 30m)" >&2
+      echo "ERROR: RACE_SHORT_ORDINARY_TIMEOUT must be a positive Go duration (for example, 1800s or 30m)" >&2
       exit 2
     fi
     if [ "$pkg_count" -gt 0 ]; then

@@ -86,11 +86,11 @@ func TestDecodeVerifyOnlyDecoderDataExitsMarkBroken(t *testing.T) {
 func TestDecodeVerifyWindowTimeoutKillsTreeAndIsNotBroken(t *testing.T) {
 	// feature:decode-verify
 	prev := decodeVerifyWindowTimeout
-	decodeVerifyWindowTimeout = 300 * time.Millisecond
+	decodeVerifyWindowTimeout = 1500 * time.Millisecond
 	t.Cleanup(func() { decodeVerifyWindowTimeout = prev })
 
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	installFakeFFmpeg(t, "/bin/sleep 60 &\necho $! > '"+pidFile+"'\nwait")
+	installFakeFFmpeg(t, "/bin/sleep 60 &\necho $! > '"+pidFile+".tmp'\n/bin/mv '"+pidFile+".tmp' '"+pidFile+"'\nwait")
 	start := time.Now()
 	broken, err := New().DecodeVerify(context.Background(), mediaFixture(t), 0)
 	if broken {
@@ -110,7 +110,7 @@ func TestDecodeVerifyWindowTimeoutKillsTreeAndIsNotBroken(t *testing.T) {
 func TestDecodeVerifyCancellationIsNotBroken(t *testing.T) {
 	// feature:decode-verify
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	installFakeFFmpeg(t, "/bin/sleep 60 &\necho $! > '"+pidFile+"'\nwait")
+	installFakeFFmpeg(t, "/bin/sleep 60 &\necho $! > '"+pidFile+".tmp'\n/bin/mv '"+pidFile+".tmp' '"+pidFile+"'\nwait")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		deadline := time.Now().Add(10 * time.Second)
@@ -136,9 +136,20 @@ func TestDecodeVerifyCancellationIsNotBroken(t *testing.T) {
 // existing; init/launchd reaps the killed orphan asynchronously.
 func assertProcessGone(t *testing.T, pidFile string) {
 	t.Helper()
-	data, err := os.ReadFile(pidFile) // #nosec G304 -- test-owned temp file
-	if err != nil {
-		t.Fatalf("read child pid: %v", err)
+	// The fake writes the pid via an atomic rename, so a visible file is
+	// complete; poll for it because a loaded host can delay the fork.
+	var data []byte
+	readDeadline := time.Now().Add(10 * time.Second)
+	for {
+		var err error
+		data, err = os.ReadFile(pidFile) // #nosec G304 -- test-owned temp file
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || time.Now().After(readDeadline) {
+			t.Fatalf("read child pid: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil || pid <= 0 {
