@@ -87,3 +87,36 @@ issue answer SHALL report `protocol: 2`.
 
 - **WHEN** a Device is issued a session through `POST /api/device/session`
 - **THEN** the answer's `protocol` is `2`
+
+### Requirement: Bounded ledger keyed by Device or session
+
+The report ledger SHALL be keyed by owner and Device, or by owner and session when the session has
+no Device. A guarded report with neither SHALL be refused with `REPORT_REJECTED`. Each guarded write
+SHALL drop the owner's entries older than 180 days and keep at most 4096 entries per key.
+
+#### Scenario: Two Device-less sessions do not share entries
+
+- **WHEN** two Profile sessions without a Device send the same `eventID`
+- **THEN** both reports are applied, and a repeat on either session is a duplicate
+
+#### Scenario: Old entries are pruned
+
+- **WHEN** a guarded report is written after an owner's ledger entries pass the retention
+- **THEN** those entries, under every key, are removed in the same transaction
+
+### Requirement: Every report path honours the tombstone
+
+Every playback write, guarded or not, from Graph, `/v1`, a player-bound session or an import, SHALL
+be refused once the Profile owner's token is tombstoned. A guarded report SHALL name the Profile's
+own owner. Player-bound sessions and `PUT /v1/media/{mediaID}/progress` SHALL refuse `eventID` and
+`expectedHistoryToken` rather than write the report unguarded.
+
+#### Scenario: A legacy report after the tombstone
+
+- **WHEN** a report without `eventID` arrives after Profile deletion tombstoned the owner's token
+- **THEN** it writes nothing: Graph answers `REPORT_REJECTED`, `/v1` answers 409
+
+#### Scenario: A guard on /v1
+
+- **WHEN** a `/v1` progress report names `eventID` or `expectedHistoryToken`
+- **THEN** it is refused with 400 and writes nothing
