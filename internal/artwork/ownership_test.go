@@ -305,7 +305,7 @@ func TestArtworkRevertRefusedLeavesNoJournal(t *testing.T) {
 	if err := svc.WithMediaArtworkMutation(ctx, id, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(poster); err != nil || string(got) != "provider" {
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "provider" {
 		t.Fatalf("active poster after refused revert = %q, %v", got, err)
 	}
 }
