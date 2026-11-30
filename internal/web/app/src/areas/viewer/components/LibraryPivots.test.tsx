@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibrarySidebar } from "@/components/chrome/LibrarySidebar";
+import { fetchSourceItems } from "@/lib/graphql";
 import type { NavigationNode } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { pivotOfPath, readLibraryPivot, rememberedLibraryPath } from "@/lib/libraryPivot";
@@ -14,6 +15,11 @@ const session = vi.hoisted(() => ({
   manifest: { libraries: [] as { id: string; pluginID: string | null }[] },
 }));
 vi.mock("@/lib/session", () => ({ useSession: () => session }));
+// The Favorites pivot probes the favourites feed (CORE-2992): empty unless a test says otherwise.
+vi.mock("@/lib/graphql", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/graphql")>()),
+  fetchSourceItems: vi.fn(async () => []),
+}));
 
 // CORE-2826: reopening a Library returns to the pivot last used there.
 
@@ -176,5 +182,48 @@ describe("karaoke Library pivots", () => {
     renderAt("/n/library-films");
     expect(screen.getByRole("link", { name: "Recommended" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Songbook" })).toBeNull();
+  });
+});
+
+describe("Favorites pivot (CORE-2992)", () => {
+  afterEach(() => {
+    vi.mocked(fetchSourceItems).mockReset();
+    vi.mocked(fetchSourceItems).mockImplementation(async () => []);
+  });
+
+  function pivotNames() {
+    const links = screen.getByRole("navigation", { name: "Library views" }).querySelectorAll("a");
+    return [...links].map((link) => link.textContent);
+  }
+
+  it("shows once the viewer has a favourite in the Library", async () => {
+    vi.mocked(fetchSourceItems).mockImplementation(async (vars) =>
+      vars.kind === "favorites" && vars.libraryID === NODE.libraryID
+        ? [{ id: "m1", kind: "media", title: "Beach" }]
+        : [],
+    );
+    renderAt("/n/library-films");
+    expect(await screen.findByRole("link", { name: "Favorites" })).toHaveAttribute(
+      "href",
+      "/n/library-films/favorites",
+    );
+    expect(pivotNames()).toEqual([
+      "Recommended",
+      "Library",
+      "Collections",
+      "Categories",
+      "Favorites",
+    ]);
+  });
+
+  it("stays hidden without a favourite, except on its own address", async () => {
+    renderAt("/n/library-films");
+    await vi.waitFor(() => expect(fetchSourceItems).toHaveBeenCalled());
+    expect(screen.queryByRole("link", { name: "Favorites" })).toBeNull();
+    cleanup();
+
+    renderAt("/n/library-films/favorites");
+    expect(screen.getByRole("link", { name: "Favorites" })).toHaveAttribute("aria-current", "page");
+    expect(pivotOfPath("/n/library-films/favorites")).toBe("/favorites");
   });
 });

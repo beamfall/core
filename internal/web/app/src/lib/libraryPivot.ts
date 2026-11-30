@@ -5,8 +5,16 @@ import { nodePath } from "./nodePath";
 // cleared store, or a value that is no longer a pivot, means Recommended.
 
 /** Each pivot's sub-path under the Library's address; "" is Recommended and
- * "/feeds" is Following (CORE-2957). */
-export const LIBRARY_PIVOT_PATHS = ["", "/all", "/collections", "/categories", "/feeds"] as const;
+ * "/feeds" is Following (CORE-2957) and "/favorites" the viewer's favourites
+ * in the Library (CORE-2992). */
+export const LIBRARY_PIVOT_PATHS = [
+  "",
+  "/all",
+  "/collections",
+  "/categories",
+  "/feeds",
+  "/favorites",
+] as const;
 export type LibraryPivotPath = (typeof LIBRARY_PIVOT_PATHS)[number];
 
 const LEGACY_PIVOT_KEY = "beamfall.libraryPivot.library-";

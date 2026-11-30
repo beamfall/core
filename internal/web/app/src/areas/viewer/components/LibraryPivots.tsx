@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { type LibraryPivotPath, pivotOfPath, writeLibraryPivot } from "@/lib/libraryPivot";
 import { nodePath } from "@/lib/nodePath";
 import type { StringKey } from "@/strings";
+import { useLibraryHasFavorites } from "../lib/favorites";
 import { useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
 
@@ -38,13 +39,27 @@ const FEEDS_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
   label: "feedsPivot",
 };
 
+// Favorites (CORE-2992) lists what the viewer favourited in this Library, the
+// Photos "Favourites" album among them. It shows once there is one, the same
+// way Following does, so a Library with none keeps its pivot row unchanged.
+const FAVORITES_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
+  path: "/favorites",
+  label: "libraryPivotFavorites",
+};
+
 export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID: string }) {
   const t = useT();
   const { pathname } = useLocation();
   const hasFeeds = useLibraryHasFeeds(libraryID);
   const onFeeds = pivotOfPath(pathname) === FEEDS_PIVOT.path;
   const base = useIsKaraokeLibrary(libraryID) ? KARAOKE_PIVOTS : PIVOTS;
-  const pivots = hasFeeds || onFeeds ? [...base, FEEDS_PIVOT] : base;
+  const hasFavorites = useLibraryHasFavorites(libraryID);
+  const onFavorites = pivotOfPath(pathname) === FAVORITES_PIVOT.path;
+  const pivots = [
+    ...base,
+    ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
+    ...(hasFeeds || onFeeds ? [FEEDS_PIVOT] : []),
+  ];
   useEffect(() => {
     writeLibraryPivot(libraryID, pivotOfPath(pathname));
   }, [libraryID, pathname]);
