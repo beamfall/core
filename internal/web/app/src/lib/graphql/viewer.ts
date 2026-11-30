@@ -324,7 +324,7 @@ export async function fetchEntity(id: string, signal?: AbortSignal): Promise<Ent
 }
 
 const MEDIA_QUERY =
-  "query Media($id: String!) { media(id: $id) { id title mediaClass playsAlone placeholderIcon libraryID artworkSlots credits { entityID title kind kindDisplayName kindPluralDisplayName archetype relation attributes artworkSlots } metadataAttribution { providerName text url } } }";
+  "query Media($id: String!) { media(id: $id) { id title mediaClass playsAlone placeholderIcon libraryID locked accessRequest { id profileID mediaID status verdict createdAt ttlExpiresAt responder } artworkSlots credits { entityID title kind kindDisplayName kindPluralDisplayName archetype relation attributes artworkSlots } metadataAttribution { providerName text url } } }";
 
 /** Media — the player's now-playing read: title, artwork, linked credits and metadata credit. */
 export async function fetchMedia(

@@ -1,21 +1,54 @@
 import { Lock } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import { pendingAccessRequests, requestAccess } from "@/lib/graphql";
+import type { AccessRequestInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 
 type RequestState = "idle" | "submitting" | "pending" | "denied" | "suppressed" | "error";
 
+/** How often a waiting request is rechecked while the page stays in view. */
+export const ACCESS_REQUEST_POLL_MS = 30_000;
+
+function stateOf(request: AccessRequestInfo | null | undefined): RequestState {
+  if (!request) return "idle";
+  if (request.status === "pending") return "pending";
+  if (request.verdict === "suppressed") return "suppressed";
+  if (request.verdict === "denied") return "denied";
+  return "idle";
+}
+
 // The managed Profile's "Ask a parent" action for a Locked item (ADR-0113
 // §2.2). A re-tap is a server-side no-op, so the button is safe to offer
 // again after a soft denial; it sits in the item's actions in place of Play.
-export function AccessRequestControl({ mediaID }: { mediaID: string }) {
+//
+// `request` is the latest request the server reports for this item (a fresh
+// load shows a denial without asking again). While a request waits, it is
+// rechecked on focus and on an interval; once the pending row is gone,
+// `onSettled` asks the page to re-read the item so a grant drops the lock.
+export function AccessRequestControl({
+  mediaID,
+  request,
+  onSettled,
+}: {
+  mediaID: string;
+  request?: AccessRequestInfo | null;
+  onSettled?: () => void;
+}) {
   const t = useT();
-  const [state, setState] = useState<RequestState>("idle");
+  const [state, setState] = useState<RequestState>(() => stateOf(request));
+  const settled = useRef(onSettled);
+  settled.current = onSettled;
+  const requestKey = request ? `${request.id}:${request.status}:${request.verdict}` : "";
+
+  // The server's latest read wins whenever it changes (fresh load, refetch).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: requestKey stands for request.
+  useEffect(() => {
+    setState(stateOf(request));
+  }, [mediaID, requestKey]);
 
   useEffect(() => {
     const controller = new AbortController();
-    setState("idle");
     pendingAccessRequests(controller.signal).then(
       (rows) => {
         if (rows.some((row) => row.mediaID === mediaID && row.status === "pending")) {
@@ -27,12 +60,43 @@ export function AccessRequestControl({ mediaID }: { mediaID: string }) {
     return () => controller.abort();
   }, [mediaID]);
 
+  const waiting = state === "pending";
+  useEffect(() => {
+    if (!waiting) return;
+    let controller: AbortController | null = null;
+    const check = () => {
+      controller?.abort();
+      const own = new AbortController();
+      controller = own;
+      pendingAccessRequests(own.signal).then(
+        (rows) => {
+          if (!rows.some((row) => row.mediaID === mediaID && row.status === "pending")) {
+            settled.current?.();
+          }
+        },
+        () => {},
+      );
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    const timer = window.setInterval(check, ACCESS_REQUEST_POLL_MS);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", onVisible);
+      controller?.abort();
+    };
+  }, [waiting, mediaID]);
+
   async function ask() {
     setState("submitting");
     try {
-      const request = await requestAccess(mediaID);
-      if (request.status === "resolved") {
-        setState(request.verdict === "suppressed" ? "suppressed" : "denied");
+      const next = await requestAccess(mediaID);
+      if (next.status === "resolved") {
+        setState(next.verdict === "suppressed" ? "suppressed" : "denied");
       } else {
         setState("pending");
       }
@@ -41,7 +105,6 @@ export function AccessRequestControl({ mediaID }: { mediaID: string }) {
     }
   }
 
-  const waiting = state === "pending";
   const closed = state === "suppressed";
   return (
     <div className="bf-detail-access flex flex-wrap items-center gap-3">
