@@ -189,3 +189,29 @@ func isReportRejected(err error) bool {
 	var reasoned reasonedClientError
 	return errors.As(err, &reasoned) && reasoned.reason == ErrorReasonReportRejected
 }
+
+// TestReportPlaybackRejectsOnlyPermanentRefusals pins P2-c: a bad argument
+// the store refuses (a negative position) carries REPORT_REJECTED, while a
+// store failure stays a plain error the client retries.
+func TestReportPlaybackRejectsOnlyPermanentRefusals(t *testing.T) {
+	handler := newTestHandler(t)
+	ctx := context.Background()
+	profile, err := handler.store.Profile(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := auth.Scope{SessionID: "session-default", ProfileID: "profile-default", OwnerID: profile.OwnerID}
+	report := func(position int) error {
+		_, err := handler.reportPlayback(ctx, viewer, request{Variables: map[string]any{"mediaID": "media-alpha", "positionSeconds": float64(position)}})
+		return err
+	}
+	if _, errs := guardedReport(t, handler, "media-alpha", "", "", -5); len(errs) != 1 || errs[0].Extensions.Reason != ErrorReasonReportRejected {
+		t.Fatalf("negative position errors = %#v, want REPORT_REJECTED", errs)
+	}
+	if err := handler.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := report(30); err == nil || isReportRejected(err) {
+		t.Fatalf("store failure err = %v, want a retryable error without REPORT_REJECTED", err)
+	}
+}

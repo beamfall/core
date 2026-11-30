@@ -5155,9 +5155,16 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		}
 		sequence = &v
 	}
+	// REPORT_REJECTED is for refusals a retry cannot change: a missing or
+	// hidden Media (the store answers a ValidationError) or a bad argument. A
+	// store failure stays a plain error the client retries.
 	media, err := h.store.Media(ctx, store.MediaID(mediaID), scope.PlaybackFilter())
-	if err != nil {
+	var invalid store.ValidationError
+	if errors.As(err, &invalid) {
 		return PlaybackReport{}, rejectReport("unknown media")
+	}
+	if err != nil {
+		return PlaybackReport{}, err
 	}
 	if durationSeconds <= 0 {
 		durationSeconds = media.DurationSeconds
@@ -5199,6 +5206,8 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		return PlaybackReport{}, rejectReport("offline report has no Device or session")
 	case errors.Is(err, store.ErrHistoryOwnerGone):
 		return PlaybackReport{}, rejectReport("the Profile's history was deleted")
+	case errors.As(err, &invalid):
+		return PlaybackReport{}, rejectReport(clientError(invalid))
 	case errors.Is(err, store.ErrHistoryEventDuplicate):
 		stored, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 		if err != nil {
