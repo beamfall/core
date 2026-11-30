@@ -703,7 +703,13 @@ func (s *Service) EntityArtworkDerivative(ctx context.Context, id store.EntityID
 	if !ValidSlot(slot) {
 		return "", fmt.Errorf("unknown artwork slot %q", slot)
 	}
-	return s.derivative(ctx, storedSlotPath(s.EntityArtworkPath(id, slot)), string(id), slot, bucket)
+	original := storedSlotPath(s.EntityArtworkPath(id, slot))
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(original))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	return s.derivativeLocked(ctx, original, string(id), slot, bucket, s.entityArtworkGuard(ctx, id))
 }
 
 // derivative backs the Media and Entity artwork derivative paths; owner is
@@ -1533,14 +1539,22 @@ func (s *Service) ImportEntityPoster(ctx context.Context, id store.EntityID, dat
 	if lock, locked := readSlotLock(dst); locked {
 		return &SlotLockedError{Slot: SlotPoster, Source: lock.Source}
 	}
-	if err := s.importArtwork(ctx, dst, string(id), SlotPoster, data); err != nil {
-		return err
+	err = s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
+		return s.entityArtworkGuard(ctx, id)(func() error {
+			if err := s.publishArtwork(staged, dst, SlotPoster); err != nil {
+				return err
+			}
+			s.recordDominantColor(dst, SlotPoster)
+			if err := os.Remove(inheritedMarkerPath(dst)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			return nil
+		})
+	})
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return nil
 	}
-	s.recordDominantColor(dst, SlotPoster)
-	if err := os.Remove(inheritedMarkerPath(dst)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return err
 }
 
 // ImportEntityArtwork stores fetched artwork bytes in one of the Entity's
@@ -1569,7 +1583,29 @@ func (s *Service) ImportEntityArtwork(ctx context.Context, id store.EntityID, sl
 	if lock, locked := readSlotLock(dst); locked {
 		return &SlotLockedError{Slot: slot, Source: lock.Source}
 	}
-	return s.importArtwork(ctx, dst, string(id), slot, data)
+	err = s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
+		return s.entityArtworkGuard(ctx, id)(func() error {
+			return s.publishArtwork(staged, dst, slot)
+		})
+	})
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return nil
+	}
+	return err
+}
+
+// entityArtworkGuard is the publication guard for an Entity's shared-plane
+// artwork: the write runs only while the store does not count the Entity as
+// exclusive to an Encrypted Library, and is refused with
+// store.ErrArtworkProtected otherwise (CORE-3788). Callers take it inside the
+// directory lock, as the Media guard is taken.
+func (s *Service) entityArtworkGuard(ctx context.Context, id store.EntityID) func(func() error) error {
+	if s.store == nil {
+		return unguardedArtwork
+	}
+	return func(use func() error) error {
+		return s.store.WithPlaintextEntityArtwork(ctx, id, use)
+	}
 }
 
 // importArtwork backs the Media and Entity artwork import paths; owner is the
