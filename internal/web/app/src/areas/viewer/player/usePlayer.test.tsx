@@ -1731,6 +1731,7 @@ describe("usePlayer", () => {
     expect(screen.getByTestId("phase")).toHaveTextContent("playing");
   });
 
+  // feature:precomputed-renditions
   it("plays a composed picture's precomputed rendition over HLS", async () => {
     vi.mocked(Hls.isSupported).mockReturnValue(true);
     vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({

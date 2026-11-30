@@ -119,6 +119,7 @@ function wrap(
   );
 }
 
+// feature:podcast-client (follow, play, download policy and downloaded state)
 describe("feed helpers", () => {
   it("tells a feed address from search words", () => {
     expect(asFeedURL("https://feeds.example.org/show.xml")).toBe(

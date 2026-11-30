@@ -13,6 +13,7 @@ const info: PlaybackInfo = {
 };
 const direct = { kind: "direct-play", url: "/api/media/direct/grant?param=1" };
 
+// feature:audiobooks-playback (multi-Part audiobook timeline)
 describe("Part timeline", () => {
   it("round-trips fractional positions and assigns each seam to the following Part", () => {
     const timeline = partTimeline(info, direct);

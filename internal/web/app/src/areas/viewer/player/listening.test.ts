@@ -27,6 +27,7 @@ import {
   speedValue,
 } from "./listening";
 
+// feature:audiobooks-playback (per-book speed)
 describe("speed", () => {
   it("clamps to 0.5–3 in 0.05 steps and stores a short form", () => {
     expect(clampSpeed(0.1)).toBe(0.5);
