@@ -1097,12 +1097,17 @@ func (s *Service) RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, o
 	}
 	defer unlock()
 
-	// Only a marker that still verifies the active poster speaks for the
-	// sidecar; a stale one fails closed and leaves the poster alone. A
-	// pre-digest marker whose sidecar is gone locks nothing.
+	// Only a marker that still verifies the active poster, or the pending
+	// marker of an interrupted import, may be released, and only if it
+	// predates the discovery pass. A stale or unverified one fails closed and
+	// leaves the poster alone. A completed pre-digest marker whose sidecar is
+	// gone locks nothing. This check only reads the marker.
 	marker, locked := readSlotLock(dst)
-	if locked && !legacySidecarGone(marker) && (!sidecarSupersedes(dst) || !localLockPredates(dst, observedAt)) {
-		return nil
+	if locked && !legacySidecarGone(marker) {
+		releasable := pendingSlotLock(marker) || sidecarState(dst) == sidecarActive
+		if !releasable || !localLockPredates(dst, observedAt) {
+			return nil
+		}
 	}
 	manual, err := s.store.ArtworkSlotManual(ctx, id, SlotPoster)
 	if err != nil {

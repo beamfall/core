@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/beamfall/core/internal/store"
 )
@@ -270,7 +272,7 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		// A completed sidecar import replaced the upload. A manual lock does
 		// not say which image it pins, and an upload still active under a
 		// stale sidecar lock needs no restore.
-		if sel.CandidateID != "" && IsUploadedSource(sel.SourceURL) && !sidecarSupersedes(dst) {
+		if sel.CandidateID != "" && IsUploadedSource(sel.SourceURL) && sidecarState(dst) == sidecarNone {
 			selectedID, selectedSource, selectedPublication = sel.CandidateID, sel.SourceURL, sel.Publication
 		}
 		return nil
@@ -319,57 +321,60 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	})
 }
 
-// sidecarSupersedes reports whether the active poster is the completed local
-// sidecar its lock marker records: the marker names the digest of the poster
-// that is active now, and the file verifies against it. A marker that a
-// rename stripped or that survived a later pick never matches, so the journal
-// or applied candidate wins. A marker written before digests existed is
-// trusted once, while its sidecar still exists, and is then bound to the
-// active poster's digest.
-func sidecarSupersedes(dst string) bool {
+// sidecarClaim says what a local sidecar lock marker proves about the active
+// poster. Reading it never writes: only a guarded re-import may bind a
+// pre-digest marker to the poster (see importLocalLocked).
+type sidecarClaim int
+
+const (
+	// sidecarNone: no completed local import speaks for the active poster.
+	sidecarNone sidecarClaim = iota
+	// sidecarActive: the marker's digest verifies the active poster.
+	sidecarActive
+	// sidecarUnverified: a pre-digest marker whose sidecar may still exist,
+	// or a poster that could not be read. Callers fail closed.
+	sidecarUnverified
+)
+
+// sidecarState classifies the poster's local lock marker. A digest marker
+// that a rename stripped or that survived a later pick never matches, so the
+// journal or applied candidate wins.
+func sidecarState(dst string) sidecarClaim {
 	lock, ok := readSlotLock(dst)
 	if !ok || lock.Source != SourceLocal || !nonEmptyRegularFile(dst) || regularFileExists(generatedMarkerPath(dst)) {
-		return false
+		return sidecarNone
+	}
+	if lock.Digest == "" {
+		if lock.Size <= 0 || lock.Path == "" || legacySidecarGone(lock) {
+			return sidecarNone
+		}
+		return sidecarUnverified
 	}
 	digest, err := fileDigest(dst)
 	if err != nil {
-		return false
+		return sidecarUnverified
 	}
-	if lock.Digest != "" {
-		return lock.Digest == digest
+	if lock.Digest == digest {
+		return sidecarActive
 	}
-	if legacySidecarGone(lock) {
-		return false
-	}
-	backfillSlotLockDigest(dst, lock, digest)
-	return true
+	return sidecarNone
 }
 
-// legacySidecarGone reports whether lock predates digests and its sidecar no
-// longer exists, so it no longer speaks for any poster.
+// pendingSlotLock reports whether lock is the marker an interrupted local
+// import leaves before it publishes, which names no completed sidecar.
+func pendingSlotLock(lock slotLock) bool {
+	return lock.Source == SourceLocal && lock.Digest == "" && lock.Size <= 0
+}
+
+// legacySidecarGone reports whether a completed pre-digest marker's sidecar
+// no longer exists, so it no longer speaks for any poster. Only a missing
+// path counts; any other Lstat failure leaves the marker in force.
 func legacySidecarGone(lock slotLock) bool {
-	if lock.Source != SourceLocal || lock.Digest != "" {
+	if lock.Source != SourceLocal || lock.Digest != "" || lock.Size <= 0 || lock.Path == "" {
 		return false
 	}
-	if lock.Size <= 0 || lock.Path == "" {
-		return true
-	}
-	info, err := os.Lstat(lock.Path)
-	return err != nil || !info.Mode().IsRegular()
-}
-
-// backfillSlotLockDigest binds a pre-digest marker to the active poster. It
-// keeps the marker's mtime, which dates the import for release checks; a
-// failed write leaves the legacy marker to be bound on a later read.
-func backfillSlotLockDigest(dst string, lock slotLock, digest string) {
-	info, err := os.Stat(lockMarkerPath(dst))
-	if err != nil {
-		return
-	}
-	lock.Digest = digest
-	if writeSlotLock(dst, lock) == nil {
-		_ = os.Chtimes(lockMarkerPath(dst), info.ModTime(), info.ModTime())
-	}
+	_, err := os.Lstat(lock.Path)
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func fileDigest(path string) (string, error) {
@@ -462,8 +467,15 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 		// retained copy must not be republished over it. Only a verified
 		// active selection means the sidecar lock is stale: a manual lock
 		// taken after the import pins the sidecar, not the upload.
-		if applied && !record.Revert && uploadedPoster && !current && sidecarSupersedes(dst) {
-			return discardArtworkSelection(path)
+		// A pre-digest marker may name either image: hold the journal, and
+		// republish nothing, until a guarded re-import verifies it.
+		if applied && !record.Revert && uploadedPoster && !current {
+			switch sidecarState(dst) {
+			case sidecarActive:
+				return discardArtworkSelection(path)
+			case sidecarUnverified:
+				return nil
+			}
 		}
 		// Only the publication the catalog committed may be completed. A
 		// pending journal must name it; a retained one names the commit that

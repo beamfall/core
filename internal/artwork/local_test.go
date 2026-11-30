@@ -318,6 +318,97 @@ func TestRefreshEmbeddedPosterReplacesRemovedLegacySidecar(t *testing.T) {
 	}
 }
 
+// RefreshEmbeddedPoster only reads the marker. A pre-digest marker whose
+// sidecar still exists, or cannot be checked, keeps the poster and is never
+// rewritten. A pending marker from an interrupted import is released only if
+// it predates the discovery pass.
+func TestRefreshEmbeddedPosterMarkerRules(t *testing.T) {
+	before, after := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name     string
+		marker   func(t *testing.T, dst, sidecar string)
+		observed time.Time
+		replace  bool
+	}{
+		{"legacy sidecar present", func(t *testing.T, dst, _ string) { stripSlotLockDigest(t, dst) }, after, false},
+		{"legacy sidecar unreadable", func(t *testing.T, dst, sidecar string) {
+			stripSlotLockDigest(t, dst)
+			dir := filepath.Dir(sidecar)
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- restores a test directory.
+		}, after, false},
+		{"pending after discovery", pendingSlotLockMarker, before, false},
+		{"pending before discovery", pendingSlotLockMarker, after, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := storetest.Open(t)
+			setPrimaryFile(t, st, "media-alpha")
+			grabber := &fakeGrabber{embedded: true}
+			svc := NewService(st, grabber, t.TempDir())
+			sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+			if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil {
+				t.Fatal(err)
+			}
+			dst := svc.PosterPath("media-alpha")
+			tc.marker(t, dst, sidecar)
+			marker, err := os.ReadFile(lockMarkerPath(dst))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.RefreshEmbeddedPoster(ctx, "media-alpha", tc.observed); err != nil {
+				t.Fatal(err)
+			}
+			got := readSlot(t, dst)
+			if tc.replace {
+				if got == string(testJPEG) || len(grabber.embeddedCalls) != 1 || regularFileExists(lockMarkerPath(dst)) {
+					t.Fatalf("poster = %q, embedded = %v; want the embedded poster and no marker", got, grabber.embeddedCalls)
+				}
+				return
+			}
+			kept, err := os.ReadFile(lockMarkerPath(dst))
+			if got != string(testJPEG) || len(grabber.embeddedCalls) != 0 || err != nil || string(kept) != string(marker) {
+				t.Fatalf("poster = %q, embedded = %v, marker = %q, %v; want the poster and marker unchanged", got, grabber.embeddedCalls, kept, err)
+			}
+		})
+	}
+}
+
+// pendingSlotLockMarker rewrites dst's marker as the one an interrupted
+// import leaves before publishing.
+func pendingSlotLockMarker(t *testing.T, dst, sidecar string) {
+	t.Helper()
+	if err := writeSlotLock(dst, slotLock{Source: SourceLocal, Path: sidecar}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only a missing path means a pre-digest marker's sidecar is gone.
+func TestLegacySidecarGoneOnlyForMissingPath(t *testing.T) {
+	dir := t.TempDir()
+	file := writeSidecar(t, dir, "poster.jpg", testJPEG)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) // #nosec G302 -- restores a test directory.
+	for path, want := range map[string]bool{
+		file:                                false,
+		filepath.Join(dir, "missing.jpg"):   true,
+		filepath.Join(file, "child.jpg"):    true,
+		filepath.Join(locked, "poster.jpg"): false,
+	} {
+		if got := legacySidecarGone(slotLock{Source: SourceLocal, Path: path, Size: 9}); got != want {
+			t.Errorf("legacySidecarGone(%s) = %v, want %v", path, got, want)
+		}
+	}
+	if legacySidecarGone(slotLock{Source: SourceLocal, Path: filepath.Join(dir, "missing.jpg")}) {
+		t.Error("a pending marker was treated as a removed legacy sidecar")
+	}
+}
+
 func TestEntityLocalArtworkLocksEntityPoster(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)

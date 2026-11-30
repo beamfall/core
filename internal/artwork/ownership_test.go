@@ -985,12 +985,37 @@ func TestHoldUnverifiedPosterKeepsFirstCopyAndSkipsGeneratedFallbacks(t *testing
 // the active poster, so it never outranks the upload's journal: an evicted or
 // overwritten poster is republished from the upload.
 func TestArtworkStaleSidecarLockKeepsManualUploadJournal(t *testing.T) {
-	for _, damage := range []string{"evicted", "overwritten"} {
-		t.Run(damage, func(t *testing.T) { staleSidecarLockKeepsUploadJournal(t, damage == "evicted") })
+	for _, damage := range []string{"evicted", "overwritten", "pre-digest marker"} {
+		t.Run(damage, func(t *testing.T) {
+			staleSidecarLockKeepsUploadJournal(t, damage != "overwritten", damage == "pre-digest marker")
+		})
 	}
 }
 
-func staleSidecarLockKeepsUploadJournal(t *testing.T, evict bool) {
+// A pre-digest marker older than the applied upload must not bind unrelated
+// active bytes: recovery holds the journal, and a re-import binds nothing
+// because the poster is not the sidecar's image.
+func staleLegacyMarkerLeavesUploadJournal(t *testing.T, svc *Service, sidecar, journal string, settle func()) {
+	t.Helper()
+	dst := svc.PosterPath("media-alpha")
+	stripSlotLockDigest(t, dst)
+	if err := os.WriteFile(dst, []byte("unrelated bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if changed, err := svc.ImportLocalArtwork(t.Context(), "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || changed {
+		t.Fatalf("re-import = %v, %v; want false, nil", changed, err)
+	}
+	settle()
+	if !regularFileExists(journal) {
+		t.Fatal("pre-digest marker discarded the manual upload journal")
+	}
+	if lock, _ := readSlotLock(dst); lock.Digest != "" {
+		t.Fatal("pre-digest marker was bound to bytes that are not the sidecar's")
+	}
+}
+
+func staleSidecarLockKeepsUploadJournal(t *testing.T, evict, legacy bool) {
 	const id = store.MediaID("media-alpha")
 	const owner = store.LibraryID("library-local")
 	ctx := store.WithArtworkOwner(t.Context(), owner)
@@ -1031,6 +1056,9 @@ func staleSidecarLockKeepsUploadJournal(t *testing.T, evict bool) {
 	if !regularFileExists(journal) {
 		t.Fatal("stale sidecar lock discarded the manual upload journal")
 	}
+	if legacy {
+		staleLegacyMarkerLeavesUploadJournal(t, svc, sidecar, journal, settle)
+	}
 	if evict {
 		if err := os.Remove(dst); err != nil {
 			t.Fatal(err)
@@ -1052,8 +1080,9 @@ func TestArtworkSidecarSupersedesAppliedUploadAfterUnlock(t *testing.T) {
 	}
 }
 
-// A pre-digest marker still names a sidecar that exists, so it beats the older
-// upload and is bound to the active poster's digest.
+// A pre-digest marker still names a sidecar that exists. Reads hold the
+// upload's journal without writing; a re-import of that sidecar binds the
+// marker to the active poster's digest, and it then beats the older upload.
 func sidecarSupersedesAppliedUpload(t *testing.T, legacy bool) {
 	ctx := t.Context()
 	const id = store.MediaID("media-alpha")
@@ -1076,6 +1105,21 @@ func sidecarSupersedesAppliedUpload(t *testing.T, legacy bool) {
 	}
 	if legacy {
 		stripSlotLockDigest(t, svc.PosterPath(id))
+		marker, err := os.ReadFile(lockMarkerPath(svc.PosterPath(id)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.WithArtworkDerivative(ctx, id, id, owner, false, SlotPoster, BucketOriginal, func(_, _ string) error {
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := os.ReadFile(lockMarkerPath(svc.PosterPath(id))); err != nil || string(after) != string(marker) {
+			t.Fatalf("read rewrote the pre-digest marker: %q, %v", after, err)
+		}
+		if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || changed {
+			t.Fatalf("re-import = %v, %v; want false, nil", changed, err)
+		}
 	}
 	check := func(stage string, svc *Service) {
 		t.Helper()

@@ -410,6 +410,7 @@ func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root,
 	}
 	var want slotLock
 	var data []byte
+	var bind bool
 	err = guard(func() error {
 		libraryRoot, err := os.OpenRoot(root)
 		if err != nil {
@@ -430,14 +431,26 @@ func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root,
 		// An unchanged sidecar never re-takes the slot, even from a later pick
 		// that left its marker behind; the digest only matters to recovery.
 		current, hadLock := readSlotLock(dst)
+		legacy := current.Digest == ""
 		current.Digest = ""
 		if !force && hadLock && current == want && nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
-			return nil
+			if !legacy {
+				return nil
+			}
+			// A pre-digest marker is bound below only if the active poster
+			// is this sidecar's normalized image.
+			bind = true
 		}
 		data, err = readLocalImage(libraryRoot, rel, src, info)
 		return err
 	})
 	if err != nil || len(data) == 0 {
+		return false, err
+	}
+	if bind {
+		err = s.stageArtwork(ctx, dst, owner, data, func(staged []byte) error {
+			return guard(func() error { return bindSlotLockDigest(dst, want, artworkDigest(staged)) })
+		})
 		return false, err
 	}
 	err = s.stageArtwork(ctx, dst, owner, data, func(staged []byte) error {
@@ -484,6 +497,29 @@ func (s *Service) releaseLocal(ctx context.Context, dst string, observedAt time.
 		}
 		return removeLocalLock(dst)
 	})
+}
+
+// bindSlotLockDigest records digest in a pre-digest marker for want when the
+// active poster has exactly that digest. Any other poster or marker is left
+// alone, so an unrelated upload's journal keeps its claim. The marker keeps
+// its mtime, which dates the import for release checks.
+func bindSlotLockDigest(dst string, want slotLock, digest string) error {
+	current, ok := readSlotLock(dst)
+	if !ok || current != want || regularFileExists(generatedMarkerPath(dst)) {
+		return nil
+	}
+	if active, err := fileDigest(dst); err != nil || active != digest {
+		return nil
+	}
+	info, err := os.Stat(slotLockMarker(dst))
+	if err != nil {
+		return err
+	}
+	want.Digest = digest
+	if err := writeSlotLock(dst, want); err != nil {
+		return err
+	}
+	return os.Chtimes(slotLockMarker(dst), info.ModTime(), info.ModTime())
 }
 
 func localLockPredates(dst string, observedAt time.Time) bool {
