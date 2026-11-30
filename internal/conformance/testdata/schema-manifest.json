@@ -745,9 +745,19 @@
     "tier": "session"
   },
   {
+    "field": "liveschedule",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "livesessions",
     "effect": "read",
     "tier": "admin"
+  },
+  {
+    "field": "livesources",
+    "effect": "read",
+    "tier": "session"
   },
   {
     "field": "managedlivesessions",

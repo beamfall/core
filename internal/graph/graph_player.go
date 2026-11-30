@@ -602,6 +602,8 @@ var walkUpBlockedFields = map[string]bool{
 	"collections":         true,
 	"smartcollections":    true,
 	"channels":            true,
+	"livesources":         true,
+	"liveschedule":        true,
 	"stations":            true,
 	"stationgenerate":     true,
 	"ambientqueue":        true,

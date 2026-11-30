@@ -199,6 +199,8 @@ var originalScopedFields = []string{
 	"livesessions",
 	"managedlivesessions", // ADR-0242 §2.3: adult-Profile read of managed-Profile live sessions
 	"offlineowner",        // CORE-3619 C8: session Profile's owner ID and history token
+	"livesources",         // ADR-0244 D2: a live Library's lineup with now/next
+	"liveschedule",        // ADR-0244 D2: bounded guide-window read
 	"hostmetrics",
 	"playhistory",
 	"playstats",

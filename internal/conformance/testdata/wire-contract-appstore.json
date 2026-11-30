@@ -723,9 +723,19 @@
       "tier": "session"
     },
     {
+      "field": "liveschedule",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "livesessions",
       "effect": "read",
       "tier": "admin"
+    },
+    {
+      "field": "livesources",
+      "effect": "read",
+      "tier": "session"
     },
     {
       "field": "managedlivesessions",
@@ -3205,6 +3215,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "live",
           "kind": "scalar",
           "optional": true
         },
@@ -8014,6 +8029,11 @@
           "optional": true
         },
         {
+          "name": "live",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "mediaClass",
           "kind": "scalar",
           "optional": true
@@ -11099,6 +11119,11 @@
               "optional": true
             },
             {
+              "name": "live",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "mediaClass",
               "kind": "scalar",
               "optional": true
@@ -11554,6 +11579,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "live",
           "kind": "scalar",
           "optional": true
         },
@@ -13722,6 +13752,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "live",
           "kind": "scalar",
           "optional": true
         },
@@ -17298,6 +17333,138 @@
       ]
     },
     {
+      "field": "liveschedule",
+      "kind": "object",
+      "children": [
+        {
+          "name": "from",
+          "kind": "scalar"
+        },
+        {
+          "name": "slots",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "artworkURL",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "end",
+                "kind": "scalar"
+              },
+              {
+                "name": "liveSourceID",
+                "kind": "scalar"
+              },
+              {
+                "name": "rating",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "start",
+                "kind": "scalar"
+              },
+              {
+                "name": "subtitle",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "summary",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "tags",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "title",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "withheld",
+                "kind": "scalar",
+                "optional": true
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "artworkURL",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "end",
+              "kind": "scalar"
+            },
+            {
+              "name": "liveSourceID",
+              "kind": "scalar"
+            },
+            {
+              "name": "rating",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "start",
+              "kind": "scalar"
+            },
+            {
+              "name": "subtitle",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "summary",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "tags",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "title",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "withheld",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "to",
+          "kind": "scalar"
+        },
+        {
+          "name": "truncated",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "livesessions",
       "kind": "object",
       "children": [
@@ -17365,6 +17532,307 @@
         },
         {
           "name": "transcoding",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "livesources",
+      "kind": "list",
+      "elem": {
+        "kind": "object",
+        "children": [
+          {
+            "name": "artworkURL",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "id",
+            "kind": "scalar"
+          },
+          {
+            "name": "libraryID",
+            "kind": "scalar"
+          },
+          {
+            "name": "locked",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "next",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "artworkURL",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "end",
+                "kind": "scalar"
+              },
+              {
+                "name": "liveSourceID",
+                "kind": "scalar"
+              },
+              {
+                "name": "rating",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "start",
+                "kind": "scalar"
+              },
+              {
+                "name": "subtitle",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "summary",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "tags",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "title",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "withheld",
+                "kind": "scalar",
+                "optional": true
+              }
+            ]
+          },
+          {
+            "name": "now",
+            "kind": "object",
+            "optional": true,
+            "nullable": true,
+            "children": [
+              {
+                "name": "artworkURL",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "end",
+                "kind": "scalar"
+              },
+              {
+                "name": "liveSourceID",
+                "kind": "scalar"
+              },
+              {
+                "name": "rating",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "start",
+                "kind": "scalar"
+              },
+              {
+                "name": "subtitle",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "summary",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "tags",
+                "kind": "list",
+                "optional": true,
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              },
+              {
+                "name": "title",
+                "kind": "scalar",
+                "optional": true
+              },
+              {
+                "name": "withheld",
+                "kind": "scalar",
+                "optional": true
+              }
+            ]
+          },
+          {
+            "name": "number",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "title",
+            "kind": "scalar"
+          }
+        ]
+      },
+      "children": [
+        {
+          "name": "artworkURL",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "kind": "scalar"
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "locked",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "next",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "artworkURL",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "end",
+              "kind": "scalar"
+            },
+            {
+              "name": "liveSourceID",
+              "kind": "scalar"
+            },
+            {
+              "name": "rating",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "start",
+              "kind": "scalar"
+            },
+            {
+              "name": "subtitle",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "summary",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "tags",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "title",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "withheld",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "now",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "artworkURL",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "end",
+              "kind": "scalar"
+            },
+            {
+              "name": "liveSourceID",
+              "kind": "scalar"
+            },
+            {
+              "name": "rating",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "start",
+              "kind": "scalar"
+            },
+            {
+              "name": "subtitle",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "summary",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "tags",
+              "kind": "list",
+              "optional": true,
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            },
+            {
+              "name": "title",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "withheld",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "number",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "title",
           "kind": "scalar"
         }
       ]
@@ -18963,6 +19431,11 @@
           "optional": true
         },
         {
+          "name": "live",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "mediaClass",
           "kind": "scalar",
           "optional": true
@@ -19709,6 +20182,11 @@
             },
             {
               "name": "libraryID",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "live",
               "kind": "scalar",
               "optional": true
             },
@@ -58826,6 +59304,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "live",
           "kind": "scalar",
           "optional": true
         },

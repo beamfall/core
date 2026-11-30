@@ -167,6 +167,7 @@
         "id",
         "index",
         "libraryID",
+        "live",
         "mediaClass",
         "metadataAttribution",
         "placeholderIcon",
@@ -847,6 +848,7 @@
         "id",
         "index",
         "libraryID",
+        "live",
         "mediaClass",
         "metadataAttribution",
         "placeholderIcon",
@@ -1359,6 +1361,7 @@
         "id",
         "index",
         "libraryID",
+        "live",
         "mediaClass",
         "metadataAttribution",
         "placeholderIcon",
@@ -1582,6 +1585,7 @@
         "id",
         "index",
         "libraryID",
+        "live",
         "mediaClass",
         "metadataAttribution",
         "placeholderIcon",
@@ -1981,6 +1985,17 @@
       ]
     },
     {
+      "field": "liveschedule",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "from",
+        "slots",
+        "to",
+        "truncated"
+      ]
+    },
+    {
       "field": "livesessions",
       "effect": "read",
       "tier": "admin",
@@ -2001,6 +2016,21 @@
         "sessionID",
         "title",
         "transcoding"
+      ]
+    },
+    {
+      "field": "livesources",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "artworkURL",
+        "id",
+        "libraryID",
+        "locked",
+        "next",
+        "now",
+        "number",
+        "title"
       ]
     },
     {
@@ -2083,6 +2113,7 @@
         "id",
         "index",
         "libraryID",
+        "live",
         "mediaClass",
         "metadataAttribution",
         "placeholderIcon",
@@ -4784,6 +4815,7 @@
         "id",
         "index",
         "libraryID",
+        "live",
         "mediaClass",
         "metadataAttribution",
         "placeholderIcon",

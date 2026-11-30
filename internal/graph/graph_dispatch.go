@@ -513,6 +513,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	161: dispatchFieldBlock161,
 	162: dispatchFieldBlock162,
 	163: dispatchFieldBlock163,
+	164: dispatchFieldBlock164,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -658,6 +659,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"livesessions":                       newFieldHandler("liveSessions", "liveSessions", fieldRead, roleSession|roleAdmin, 145),
 	"managedlivesessions":                newFieldHandler("managedLiveSessions", "managedLiveSessions", fieldRead, roleSession, 161),
 	"offlineowner":                       newFieldHandler("offlineOwner", "offlineOwner", fieldRead, roleSession, 163),
+	"livesources":                        newFieldHandler("liveSources", "liveSources", fieldRead, roleSession, 164),
+	"liveschedule":                       newFieldHandler("liveSchedule", "liveSchedule", fieldRead, roleSession, 164),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
@@ -5150,6 +5153,21 @@ func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
 	if fields["managedlivesessions"] {
 		sessions, err := dispatch.handler.managedLiveSessions(dispatch.ctx, dispatch.scope)
 		return resolveField(dispatch, "managedlivesessions", sessions, err)
+	}
+	return response{}
+}
+
+// dispatchFieldBlock164 resolves the live Library reads (ADR-0244 D2).
+func dispatchFieldBlock164(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["livesources"] {
+		sources, err := h.liveSources(ctx, scope, req)
+		return resolveField(dispatch, "livesources", sources, err)
+	}
+	if fields["liveschedule"] {
+		schedule, err := h.liveSchedule(ctx, scope, req)
+		return resolveField(dispatch, "liveschedule", schedule, err)
 	}
 	return response{}
 }
