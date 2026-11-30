@@ -494,12 +494,20 @@ func (s *Store) ApplyImportedPlays(ctx context.Context, profileID ProfileID, med
 		ImportImporterID: prov.ImporterID,
 		ImportMatch:      prov.MatchMethod,
 	}
+	owner, err := s.historyWriteOwnerRead(ctx, profileID)
+	if err != nil {
+		return err
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := historyOwnerLiveTx(ctx, tx, owner); err != nil {
+		return err
+	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
+
 		return err
 	}
 	if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {

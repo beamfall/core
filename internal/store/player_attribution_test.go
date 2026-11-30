@@ -348,7 +348,24 @@ func TestPlayerCommandedOriginatorResumeAndGrantLifecycle(t *testing.T) {
 	}, 1, PlayerOriginatorPolicy{}); err != nil || !published {
 		t.Fatalf("publish rebound grant = %v, %v", published, err)
 	}
+	// CORE-3619 C5: once the originator's history token is tombstoned
+	// (Profile deletion's first step) the report credits nothing, even while
+	// the catalog row still exists.
+	if err := st.tombstoneHistoryToken(ctx, bob.OwnerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.eventsW.ExecContext(ctx, `DELETE FROM playback_progress WHERE profile_id = ?`, bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	rTomb, err := report("sess-tv-2", 2, "pg-3", &seq2, 60, false)
+	if err != nil || rTomb.Accepted || rTomb.DropReason != "originator-unavailable" {
+		t.Fatalf("tombstoned originator resolution = %+v, %v, want originator-unavailable", rTomb, err)
+	}
+	if _, ok, err := st.PlaybackProgressFor(ctx, bob.ID, "media-alpha"); err != nil || ok {
+		t.Fatalf("tombstoned originator gained progress: %v, %v", ok, err)
+	}
 	if err := st.DeleteProfile(ctx, bob.ID); err != nil {
+
 		t.Fatal(err)
 	}
 	rDeleted, err := report("sess-tv-2", 2, "pg-3", &seq1, 120, true)

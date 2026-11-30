@@ -135,3 +135,21 @@ func TestHistoryLegacyReportAfterProfileDeletionCompletes(t *testing.T) {
 		t.Fatal("a legacy report recreated a deleted Profile's history")
 	}
 }
+
+// TestHistoryImportedPlaysRefuseATombstonedOwner pins C5 on the import path:
+// an imported play for an owner whose token is tombstoned writes nothing.
+func TestHistoryImportedPlaysRefuseATombstonedOwner(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	owner, _ := historyOwner(t, st, "profile-default")
+	if err := st.tombstoneHistoryToken(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	err := st.ApplyImportedPlays(ctx, "profile-default", "media-alpha", 3, time.Now(), EngagementProvenance{})
+	if !errors.Is(err, ErrHistoryOwnerGone) {
+		t.Fatalf("imported play for a tombstoned owner err = %v, want owner gone", err)
+	}
+	if _, ok := historyPosition(t, st, "profile-default"); ok {
+		t.Fatal("an imported play wrote history for a tombstoned owner")
+	}
+}

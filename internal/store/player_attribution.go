@@ -683,15 +683,28 @@ func (s *Store) RecordPlayerPlaybackReport(
 	// Check that the originator Profile still exists, is enabled, and is not a
 	// Player Profile. If deleted, the playing item finishes on its grant and
 	// records nothing (ADR-0240 D5).
+	// A tombstoned owner (Profile deletion under way, CORE-3619 C5) is
+	// unavailable too: its credited history must not grow back.
 	var origKind ProfileKind
 	var origDisabled int
+	var origOwner ProfileOwnerID
 	err = s.catalogR.QueryRowContext(ctx, `
-		SELECT kind, disabled FROM profile WHERE id = ?
-	`, g.OriginatorProfileID).Scan(&origKind, &origDisabled)
+		SELECT kind, disabled, owner_id FROM profile WHERE id = ?
+	`, g.OriginatorProfileID).Scan(&origKind, &origDisabled, &origOwner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return PlayerReportResolution{}, err
 	}
-	if errors.Is(err, sql.ErrNoRows) || origDisabled != 0 || origKind == ProfilePlayer {
+	gone := errors.Is(err, sql.ErrNoRows)
+	if !gone {
+		switch err := historyOwnerLiveTx(ctx, tx, origOwner); {
+		case errors.Is(err, ErrHistoryOwnerGone):
+			gone = true
+		case err != nil:
+			return PlayerReportResolution{}, err
+		}
+	}
+	if gone || origDisabled != 0 || origKind == ProfilePlayer {
+
 		if err := tx.Commit(); err != nil {
 			return PlayerReportResolution{}, err
 		}
