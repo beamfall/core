@@ -1,3 +1,4 @@
+// feature:browser-enrollment feature:managed-folder-browser
 import { collectFatalErrors, harnessState } from "./lib/spec";
 import { expect, type Page, test } from "./lib/test";
 

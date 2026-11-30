@@ -1,3 +1,4 @@
+// feature:server-authoritative-compat (ADR-0063: terminal server refusals latch and the client fails closed)
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchMock = vi.fn();

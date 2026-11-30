@@ -1,3 +1,4 @@
+// feature:accessibility-contract (ADR-0100: axe, large-text reflow, headings and names in Chromium)
 import { seedViewerFocusSections } from "./fixtures/viewer-focus-sections";
 import { expectNoAxeViolations, runAxe, runAxeRules } from "./lib/axe";
 import {
