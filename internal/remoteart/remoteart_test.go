@@ -65,6 +65,25 @@ func TestRegisterHandsOutOpaqueServerPaths(t *testing.T) {
 	}
 }
 
+func TestAllowedMatchesRegisterWithoutRegistering(t *testing.T) {
+	p := New(&stubFetcher{}, nil)
+	if !p.Allowed(" https://img.example.com/a.jpg#frag ") {
+		t.Fatal("Allowed refused an address Register accepts")
+	}
+	for _, refused := range []string{"", "http://img.example.com/a.jpg", "https://blocked.example.com/a.jpg", "file:///etc/passwd", "://"} {
+		if p.Allowed(refused) {
+			t.Fatalf("Allowed(%q) = true, want refused", refused)
+		}
+	}
+	if len(p.sources) != 0 {
+		t.Fatalf("Allowed registered %d sources", len(p.sources))
+	}
+	var nilProxy *Proxy
+	if nilProxy.Allowed("https://img.example.com/a.jpg") {
+		t.Fatal("nil proxy allowed an address")
+	}
+}
+
 func TestServeCachesAllowedImagesWithSafeHeaders(t *testing.T) {
 	fetcher := &stubFetcher{body: pngHeader}
 	p := New(fetcher, nil)

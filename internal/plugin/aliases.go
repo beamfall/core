@@ -33,6 +33,10 @@ type (
 	Candidate            = sdk.Candidate
 	ParsedMedia          = sdk.ParsedMedia
 	MatchScorer          = sdk.MatchScorer
+	LiveSourceProvider   = sdk.LiveSourceProvider
+	LiveSource           = sdk.LiveSource
+	ScheduleSlot         = sdk.ScheduleSlot
+	ScheduleWindow       = sdk.ScheduleWindow
 )
 
 func ArtworkSlots() []string                 { return sdk.ArtworkSlots() }
@@ -60,6 +64,7 @@ const (
 	MediaFieldKeyPrefix       = sdk.MediaFieldKeyPrefix
 	MediaKindName             = sdk.MediaKindName
 	FeatureAudioStation       = sdk.FeatureAudioStation
+	FeatureLiveSource         = sdk.FeatureLiveSource
 )
 
 func L(value string) LocaleString { return sdk.L(value) }
