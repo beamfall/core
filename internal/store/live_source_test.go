@@ -113,7 +113,7 @@ func TestReplaceLiveLineupRefusesInvalidInputAtomically(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	ingestLive(t, st, "library-local", liveTestLineup(), liveTestSlots())
-	bad := append(liveTestLineup(), livesource.Source{Key: "k3", Locator: "https://user:secret@origin.example/live/3"})
+	bad := append(liveTestLineup(), livesource.Source{Key: "k3", Locator: "https://origin.example/live/3"})
 	if _, err := st.ReplaceLiveLineup(ctx, "library-local", bad, nil, livesource.RollingWindow(liveTestNow)); err == nil {
 		t.Fatal("origin-URL locator accepted")
 	}
