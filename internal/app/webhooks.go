@@ -37,7 +37,7 @@ func buildWebhookManager(cfg config.Config, st *store.Store, art *artwork.Servic
 		Derive: webhook.DeriveOptions{
 			Catalog: st,
 			Sealed:  sealed,
-			Artwork: webhookArtwork{artwork: art},
+			Artwork: webhookArtwork{store: st, artwork: art},
 		},
 		Logger: logger,
 	})
@@ -60,6 +60,7 @@ const webhookArtworkLimit = 8 << 20
 // ciphertext on disk, and a notification leaving the server is no place to
 // decrypt them. The emitter has already refused sealed Libraries.
 type webhookArtwork struct {
+	store   *store.Store
 	artwork *artwork.Service
 }
 
@@ -67,6 +68,11 @@ func (w webhookArtwork) Artwork(ctx context.Context, id store.MediaID) (*webhook
 	owner := store.ExpectedArtworkOwner(ctx)
 	if owner == "" {
 		return nil, nil
+	}
+	// The unrevealed full grant hides restricted Libraries, so a Library
+	// restricted after the event never has its artwork sent off the server.
+	if _, err := w.store.Media(ctx, id, store.LibraryFilter{AllLibraries: true}); err != nil {
+		return nil, err
 	}
 	// Read through an os.Root so a link swapped into the artwork tree cannot
 	// point the read outside its directory.
