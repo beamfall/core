@@ -240,12 +240,12 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		}
 	}
 	path := artworkSelectionPath(dir, SlotPoster, owner) + appliedSelectionSuffix
-	if regularFileExists(path) || sidecarSupersedes(dst) {
+	if regularFileExists(path) {
 		return nil
 	}
 	var selectedID, selectedSource string
-	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, _ bool) error {
-		if candidateID != "" && IsUploadedSource(sourceURL) {
+	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
+		if candidateID != "" && IsUploadedSource(sourceURL) && (manual || !sidecarSupersedes(dst)) {
 			selectedID, selectedSource = candidateID, sourceURL
 		}
 		return nil
@@ -372,8 +372,9 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 		// An applied upload remains the poster after a plain unlock.
 		uploadedPoster := slot == SlotPoster && IsUploadedSource(sourceURL)
 		// A local sidecar imported after the unlock replaced the upload. The
-		// retained copy must not be republished over it.
-		if applied && !record.Revert && uploadedPoster && sidecarSupersedes(dst) {
+		// retained copy must not be republished over it. A manual lock or a
+		// verified active selection means the sidecar lock is stale.
+		if applied && !record.Revert && uploadedPoster && !manual && !current && sidecarSupersedes(dst) {
 			return discardArtworkSelection(path)
 		}
 		if !record.Revert && (manual || uploadedPoster) && candidateID != "" && candidateID == record.CandidateID {

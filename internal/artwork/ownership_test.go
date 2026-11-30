@@ -894,6 +894,58 @@ func TestHoldUnverifiedPosterKeepsFirstCopyAndSkipsGeneratedFallbacks(t *testing
 	}
 }
 
+// A sidecar lock left from before a manual upload pin is stale: the pin
+// keeps its retained copy and comes back after eviction.
+func TestArtworkStaleSidecarLockKeepsManualUploadJournal(t *testing.T) {
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	ctx := store.WithArtworkOwner(t.Context(), owner)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, &fakeScaler{}, dataDir)
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+		t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
+	}
+	original := []byte("manual upload")
+	if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	source := UploadedSourceURL(original)
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, original, true, apply)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath(id)
+	journal := artworkSelectionPath(filepath.Dir(dst), SlotPoster, owner) + appliedSelectionSuffix
+	if !regularFileExists(lockMarkerPath(dst)) || !regularFileExists(journal) {
+		t.Fatal("fixture lacks the stale sidecar lock or the applied journal")
+	}
+	settle := func() {
+		t.Helper()
+		if err := svc.WithMediaArtworkMutation(ctx, id, func(context.Context) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+	if !regularFileExists(journal) {
+		t.Fatal("stale sidecar lock discarded the manual upload journal")
+	}
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	settle()
+	if !hasArtworkSelection(dst, store.ArtworkCandidateID(id, SlotPoster, source), "") {
+		t.Fatal("evicted manual upload was not republished")
+	}
+}
+
 func TestArtworkSidecarSupersedesAppliedUploadAfterUnlock(t *testing.T) {
 	ctx := t.Context()
 	const id = store.MediaID("media-alpha")
