@@ -1,3 +1,4 @@
+// feature:design-token-conformance (ADR-0106: resolver vs golden vectors; generated tokens vs a fresh generation)
 // Design-system-backed checks (CORE-1179): the resolver against the golden vectors, and the
 // generated token CSS and presets against a fresh generation. Both read the sibling
 // beamfall-design-system checkout at test time ($BEAMFALL_DESIGN_SYSTEM_DIR, default

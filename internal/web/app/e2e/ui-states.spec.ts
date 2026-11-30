@@ -1,3 +1,4 @@
+// feature:system-state-families (ADR-0101: empty, loading, error and no-access states across the UI state inventory)
 // CORE-1305: covers rows of the UI state inventory (lib/ui-states.mjs) that no other spec does.
 // Two projects run this file: ui-states at desktop width and ui-states-mobile on a phone. Titles
 // carry "UI state inventory" so the smoke runs them once, in its unfiltered run, where the
