@@ -293,10 +293,17 @@ func (h *Handler) artworkCandidateApply(scope auth.Scope, media store.Media, slo
 				if artwork.IsUploadedSource(sourceURL) && publication.Finish != nil {
 					// Kept only once an authorized catalog commit names these
 					// bytes: Finish runs after that commit, so a refused pin
-					// leaves no original behind.
+					// leaves no original behind. The keep completes that
+					// committed decision, so like the publication's own Finish
+					// it no longer re-resolves the caller's write scope: a
+					// session that expires after the commit must not leave an
+					// applied upload with no original (CORE-3763). The
+					// plaintext guard still refuses a Sealed or Encrypted
+					// Library.
 					finish := publication.Finish
 					publication.Finish = func() error {
-						h.keepUploadedCandidate(store.WithArtworkOwner(ctx, media.LibraryID), media.ID, data)
+						done := store.WithoutArtworkWriteFilter(context.WithoutCancel(store.WithArtworkOwner(ctx, media.LibraryID)))
+						h.keepUploadedCandidate(done, media.ID, data)
 						return finish()
 					}
 				}
