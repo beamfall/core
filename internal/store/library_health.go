@@ -65,6 +65,9 @@ type LibraryHealth struct {
 	LibraryID LibraryID
 	Title     string
 	Counts    map[HealthDimension]int
+	// LiveRefresh is the last guide refresh outcome of a live Library, nil
+	// when no refresh has run for it.
+	LiveRefresh *LiveRefresh
 }
 
 // HealthItem is one Media item surfaced in a dimension drill-down. It carries
@@ -225,6 +228,10 @@ func (s *Store) LibraryHealthCounts(ctx context.Context, filter LibraryFilter) (
 			}
 		}
 	}()
+	refreshes, err := s.liveRefreshesLocked(ctx, "")
+	if err != nil {
+		return nil, err
+	}
 
 	out := make([]LibraryHealth, 0, len(libraries))
 	for _, library := range libraries {
@@ -248,11 +255,15 @@ func (s *Store) LibraryHealthCounts(ctx context.Context, filter LibraryFilter) (
 			}
 			counts[dim] = n
 		}
-		out = append(out, LibraryHealth{
+		health := LibraryHealth{
 			LibraryID: library.ID,
 			Title:     library.Title,
 			Counts:    counts,
-		})
+		}
+		if refresh, ok := refreshes[library.ID]; ok {
+			health.LiveRefresh = &refresh
+		}
+		out = append(out, health)
 	}
 	return out, nil
 }

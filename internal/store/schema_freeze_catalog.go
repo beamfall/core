@@ -181,4 +181,6 @@ package store
 // path.
 // CORE-3772 adds 0156_live_source: the media.live flag, the live_lineup window,
 // live_source rows holding opaque locators and rolling schedule_slot rows.
-const schemaFreezeCatalogMigrations = 152
+// CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
+// Library read by Library health, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 153
