@@ -1421,6 +1421,23 @@ func requestCarriesScopedKey(r *http.Request) bool {
 	return strings.HasPrefix(strings.TrimSpace(bearer), store.ScopedKeyPrefix)
 }
 
+// extensionRequestOnlyOperation reports whether an operation asks for nothing
+// but requestExtension or extensionRequest. Only such an operation resolves a
+// managed session outside its access schedule (CORE-3794): the viewer whose
+// window ended may ask for more time and read the answer, and any other field
+// in the same operation keeps the whole operation behind the schedule.
+func extensionRequestOnlyOperation(fields map[string]bool) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	for name := range fields {
+		if name != "requestextension" && name != "extensionrequest" {
+			return false
+		}
+	}
+	return true
+}
+
 // ServeHTTP implements the starter GraphQL JSON-over-HTTP contract.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -1449,6 +1466,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := plan.fields()
+	if extensionRequestOnlyOperation(fields) {
+		r = r.WithContext(auth.WithExtensionRequestOnly(r.Context()))
+	}
 	if fields["issueofflinepackdownloadgrant"] {
 		w.Header().Set("Cache-Control", "no-store")
 	}
