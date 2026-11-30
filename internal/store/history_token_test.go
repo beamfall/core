@@ -103,3 +103,89 @@ func TestHistoryTokenBindsReportsAndLedgerIsPerOwnerAndDevice(t *testing.T) {
 		t.Fatal("an eventID with a space was accepted")
 	}
 }
+
+func historyDeleteEntry(op string, scope MyDataDeleteScope) ActivityEntry {
+	return ActivityEntry{
+		OperationID: op,
+		OccurredAt:  time.Unix(200, 0).UTC(),
+		Action:      ActivityMyDataDelete,
+		ProfileID:   "profile-default",
+		TargetType:  string(scope),
+	}
+}
+
+func historyCurrent(t *testing.T, st *Store, owner ProfileOwnerID) string {
+	t.Helper()
+	token, err := st.HistoryToken(context.Background(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func TestHistoryTokenEveryDeletionReplacesItOnce(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	owner, t0 := historyOwner(t, st, "profile-default")
+	if err := historyReport(t, st, "profile-default", owner, "device-a", "event-1", t0, 300); err != nil {
+		t.Fatal(err)
+	}
+
+	// Media scope: one events transaction replaces the token.
+	stale := "ht-stale"
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteMedia, "media-alpha", filter, historyDeleteEntry("op-media-stale", MyDataDeleteMedia), &stale); !errors.Is(err, ErrHistoryMismatch) {
+		t.Fatalf("stale media delete err = %v", err)
+	}
+	if _, ok := historyPosition(t, st, "profile-default"); !ok {
+		t.Fatal("a stale media delete removed history")
+	}
+	t1, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteMedia, "media-alpha", filter, historyDeleteEntry("op-media", MyDataDeleteMedia), &t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t1 == "" || t1 == t0 || historyCurrent(t, st, owner) != t1 {
+		t.Fatalf("media delete token = %q (old %q)", t1, t0)
+	}
+	if _, ok := historyPosition(t, st, "profile-default"); ok {
+		t.Fatal("media delete kept history")
+	}
+	// A report recorded before the deletion and sent after it is dropped.
+	if err := historyReport(t, st, "profile-default", owner, "device-a", "event-2", t0, 500); !errors.Is(err, ErrHistoryMismatch) {
+		t.Fatalf("pre-deletion report err = %v", err)
+	}
+
+	// All scope: a stale token is refused before any intent is written.
+	if err := st.SetMediaFavorite(ctx, "profile-default", "media-alpha", true, filter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-all-stale", MyDataDeleteAll), &t0); !errors.Is(err, ErrHistoryMismatch) {
+		t.Fatalf("stale full delete err = %v", err)
+	}
+	var pending int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM server_config WHERE key = ?`, profileDeleteIntentKey("profile-default")).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("stale full delete left %d intents, err=%v", pending, err)
+	}
+	if fav, err := st.MediaFavorited(ctx, "profile-default", "media-alpha"); err != nil || !fav {
+		t.Fatalf("stale full delete removed a favorite: %v, %v", fav, err)
+	}
+	t2, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-all", MyDataDeleteAll), &t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t2 == "" || t2 == t1 || historyCurrent(t, st, owner) != t2 {
+		t.Fatalf("full delete token = %q (old %q)", t2, t1)
+	}
+
+	// The operator and guardian path replaces it too, with no token named.
+	if err := st.DeleteProfileFootprintAudited(ctx, "profile-default", historyDeleteEntry("op-operator", MyDataDeleteAll)); err != nil {
+		t.Fatal(err)
+	}
+	if t3 := historyCurrent(t, st, owner); t3 == "" || t3 == t2 {
+		t.Fatalf("operator delete token = %q (old %q)", t3, t2)
+	}
+	// Report and deletion in the other order: the new token works.
+	if err := historyReport(t, st, "profile-default", owner, "device-a", "event-3", historyCurrent(t, st, owner), 700); err != nil {
+		t.Fatalf("report after deletions: %v", err)
+	}
+}
