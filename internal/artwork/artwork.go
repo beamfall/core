@@ -1430,18 +1430,39 @@ func removeProvenanceMarkers(dst string) error {
 	return nil
 }
 
-// ImportCandidateArtwork stores a fetched artwork *candidate* preview under its
-// synthetic candidate-cache ID (CandidateCacheID). Unlike ImportArtwork it does
-// NOT apply the Sealed-Library gate: a candidate preview is server-fetched
-// REMOTE art (from the candidate's SourceURL shown during identify/fix-match),
-// not a derivative of the user's encrypted Media, so it is not the plaintext
-// leak vector the Sealed gate closes — and the synthetic ID has no owning Media
-// to resolve a Library from, so isSealed would spuriously fail closed and skip
-// every preview. The owning Media's Sealed state is enforced at the serving
-// call site (mediahttp) before this is reached, so a candidate for a genuinely
-// Sealed Library is still handled per policy there.
-func (s *Service) ImportCandidateArtwork(ctx context.Context, id store.MediaID, data []byte) error {
-	return s.importArtwork(ctx, s.ArtworkPath(id, SlotPoster), string(id), SlotPoster, data)
+// CandidatePreview returns a candidate's preview for the requested bucket.
+// On a cache miss, load supplies the original bytes before publication.
+func (s *Service) CandidatePreview(ctx context.Context, candidate store.ArtworkCandidate, bucket string, load func() ([]byte, error)) (string, error) {
+	var data []byte
+	if load != nil {
+		var err error
+		data, err = load()
+		if err != nil {
+			return "", err
+		}
+	}
+	id := CandidateCacheID(candidate.ID)
+	var path string
+	publish := func() error {
+		if load != nil {
+			if err := s.importArtwork(ctx, s.ArtworkPath(id, SlotPoster), string(id), SlotPoster, data); err != nil {
+				return err
+			}
+		}
+		var err error
+		path, err = s.ArtworkDerivative(ctx, id, SlotPoster, bucket)
+		return err
+	}
+	if IsUploadedSource(candidate.SourceURL) {
+		// Both import and lazy bucket generation write plaintext from the
+		// upload, even when the request found a cached original.
+		err := s.store.WithPlaintextArtworkCandidatePreview(ctx, candidate.MediaID, publish)
+		return path, err
+	}
+	// Scraped candidates contain remote artwork, so their preview cache
+	// keeps its existing policy. The handler already checks Sealed state.
+	err := publish()
+	return path, err
 }
 
 // ImportEntityPoster stores fetched artwork bytes as the Entity's poster —

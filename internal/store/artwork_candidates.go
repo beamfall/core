@@ -17,6 +17,33 @@ var artworkCandidateMutationMu sync.Mutex
 // UploadedArtworkSourcePrefix identifies candidate URLs for user-uploaded artwork.
 const UploadedArtworkSourcePrefix = "beamfall-upload://sha256/"
 
+// WithPlaintextArtworkCandidatePreview runs a file-only operation for an
+// uploaded candidate while its Media's Library permits plaintext. The read
+// lock excludes backing changes and unseal reconciliation from the check
+// through the last preview write. publish must not call back into the Store.
+func (s *Store) WithPlaintextArtworkCandidatePreview(ctx context.Context, mediaID MediaID, publish func() error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	var libraryID LibraryID
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT media.library_id FROM media
+		JOIN library ON library.id = media.library_id
+		WHERE media.id = ? AND library.encrypted = 0`, mediaID).Scan(&libraryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errPlaneMediaNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if s.encryptedDBs[libraryID] != nil {
+		return errPlaneMediaNotFound
+	}
+	return publish()
+}
+
 // ArtworkCandidateID derives the stable candidate identity:
 // sha256(media_id|slot|source_url), with NUL separators to avoid ambiguous
 // concatenations while preserving the ADR's logical tuple.

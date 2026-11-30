@@ -45,9 +45,9 @@ func mustBeGone(t *testing.T, label, path string) {
 }
 
 func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
-	for _, name := range []string{"purge", "refuse and retry on removal failure"} {
+	for _, name := range []string{"purge", "refuse and retry on removal failure", "in-flight preview"} {
 		t.Run(name, func(t *testing.T) {
-			blocked := name != "purge"
+			blocked := name == "refuse and retry on removal failure"
 			if blocked && os.Geteuid() == 0 {
 				t.Skip("root can remove files from a read-only directory")
 			}
@@ -99,6 +99,43 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 			if body, err := os.ReadFile(preview); err != nil || string(body) != upload { // #nosec G304 -- preview is under t.TempDir().
 				t.Fatalf("cached preview = %q, err = %v, want uploaded bytes", body, err)
 			}
+			resumePreview := make(chan struct{})
+			previewDone := make(chan error, 1)
+			if name == "in-flight preview" {
+				if err := os.Remove(preview); err != nil {
+					t.Fatal(err)
+				}
+				candidate, err := st.ArtworkCandidate(ctx, candidateID, scope.LibraryFilter())
+				if err != nil {
+					t.Fatal(err)
+				}
+				loaded := make(chan error, 1)
+				go func() {
+					_, err := art.CandidatePreview(ctx, candidate, artwork.BucketOriginal, func() ([]byte, error) {
+						// Hold bytes from a cache miss across the real unseal and purge.
+						data, err := art.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+						loaded <- err
+						if err != nil {
+							return nil, err
+						}
+						select {
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						case <-resumePreview:
+							return data, nil
+						}
+					})
+					previewDone <- err
+				}()
+				select {
+				case err := <-loaded:
+					if err != nil {
+						t.Fatalf("read uploaded bytes before unseal: %v", err)
+					}
+				case err := <-previewDone:
+					t.Fatalf("preview finished before reading uploaded bytes: %v", err)
+				}
+			}
 			if err := st.TrashMedia(ctx, mediaID, store.LibraryFilter{AllLibraries: true}); err != nil {
 				t.Fatal(err)
 			}
@@ -138,6 +175,14 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 				t.Fatal("Library stayed sealed after successful preview removal")
 			}
 			mustBeGone(t, "uploaded candidate preview directory", previewDir)
+			if name == "in-flight preview" {
+				close(resumePreview)
+				err := <-previewDone
+				mustBeGone(t, "in-flight uploaded candidate preview directory", previewDir)
+				if err == nil {
+					t.Fatal("stale preview publication succeeded after unseal")
+				}
+			}
 		})
 	}
 }

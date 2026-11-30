@@ -1205,21 +1205,20 @@ func TestEncryptedUnsealedLibrarySkipsPosterGenerationAndImport(t *testing.T) {
 	}
 }
 
-// TestImportCandidateArtworkBypassesSealedGate: a fetched artwork *candidate*
-// preview caches under its synthetic candidate-cache ID even with a Sealed
-// predicate wired (ENCPRIV-10b-LIVE regression). The synthetic ID resolves to
-// no Media/Library, so the fail-closed isSealed verdict must NOT apply here —
-// candidate previews are remote art, not encrypted-Media derivatives, and the
-// owning Media's Sealed state is enforced at the mediahttp serving boundary.
-func TestImportCandidateArtworkBypassesSealedGate(t *testing.T) {
+// The remote artwork preview cache uses a synthetic ID (ENCPRIV-10b-LIVE).
+// The HTTP handler enforces the owning Media's Sealed state.
+func TestArtworkCandidateRemotePreviewBypassesMediaSealedGate(t *testing.T) {
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
 	// Seal *everything*: even under a maximally paranoid predicate the synthetic
 	// candidate cache must still import, since it is not a Media derivative.
 	svc.SetSealed(func(store.LibraryID) bool { return true })
 
-	cacheID := CandidateCacheID("cand-123")
-	if err := svc.ImportCandidateArtwork(context.Background(), cacheID, []byte("remote-jpeg")); err != nil {
-		t.Fatalf("ImportCandidateArtwork returned error: %v", err)
+	candidate := store.ArtworkCandidate{ID: "cand-123", SourceURL: "https://images.example.test/art.jpg"}
+	cacheID := CandidateCacheID(candidate.ID)
+	if _, err := svc.CandidatePreview(t.Context(), candidate, BucketOriginal, func() ([]byte, error) {
+		return []byte("remote-jpeg"), nil
+	}); err != nil {
+		t.Fatalf("CandidatePreview returned error: %v", err)
 	}
 	if !svc.HasPoster(cacheID) {
 		t.Fatal("candidate preview did not cache under its synthetic ID")
