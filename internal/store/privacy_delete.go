@@ -100,6 +100,33 @@ func (s *Store) DeleteMyEngagementAudited(ctx context.Context, profileID Profile
 	return currentHistoryToken(ctx, s.eventsW, owner)
 }
 
+// HistoryTokenMatchesAfterStrandedDelete first finishes (or abandons) a full
+// deletion a crash stranded for profileID, then compares token with its
+// owner's history token, both under the exclusive barrier. A guarded deletion
+// calls it before the PIN, so a token the stranded deletion replaced answers
+// HISTORY_MISMATCH before any PIN attempt is recorded (CORE-3619).
+func (s *Store) HistoryTokenMatchesAfterStrandedDelete(ctx context.Context, profileID ProfileID, token string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	prior, err := s.profileDeleteStateLocked(ctx, profileDeleteIntentKey(profileID))
+	switch {
+	case err == nil:
+		if err := s.resumeProfileDeleteStateLocked(ctx, prior); err != nil && !errors.Is(err, ErrHistoryMismatch) {
+			return false, err
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return false, err
+	}
+	owner, err := s.profileOwnerIDLocked(ctx, profileID)
+	if err != nil {
+		return false, err
+	}
+	return historyTokenMatches(ctx, s.eventsW, owner, token)
+}
+
 // DeleteProfileFootprintAudited is the operator/guardian full-footprint path.
 func (s *Store) DeleteProfileFootprintAudited(ctx context.Context, profileID ProfileID, activity ActivityEntry) error {
 	if profileID == "" {
@@ -211,21 +238,19 @@ func deleteProfileMediaRowsTx(ctx context.Context, tx *sql.Tx, profileID Profile
 }
 
 // startOrResumeProfileDeleteLocked runs one full deletion. A retry of the same
-// operation resumes its intent. A stranded intent of another operation is
-// finished (or abandoned on a token mismatch) as its own operation first, so
-// this request never reports success for an older deletion whose events step
-// it did not run.
+// operation resumes its intent. A guarded request compares its token first,
+// so a stale one is refused before it touches another operation's intent. A
+// stranded intent of another operation is then finished (or abandoned on a
+// token mismatch) as its own operation, so this request never reports success
+// for an older deletion whose events step it did not run.
 func (s *Store) startOrResumeProfileDeleteLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry, expectedHistoryToken *string) error {
 	prior, err := s.profileDeleteStateLocked(ctx, profileDeleteIntentKey(profileID))
-	switch {
-	case err == nil && prior.OperationID == activity.OperationID:
-		return s.resumeProfileDeleteStateLocked(ctx, prior)
-	case err == nil:
-		if err := s.resumeProfileDeleteStateLocked(ctx, prior); err != nil && !errors.Is(err, ErrHistoryMismatch) {
-			return err
-		}
-	case !errors.Is(err, sql.ErrNoRows):
+	stranded := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if stranded && prior.OperationID == activity.OperationID {
+		return s.resumeProfileDeleteStateLocked(ctx, prior)
 	}
 	if expectedHistoryToken != nil {
 		// The barrier is held exclusively, so no report, deletion or token
@@ -241,6 +266,11 @@ func (s *Store) startOrResumeProfileDeleteLocked(ctx context.Context, profileID 
 		}
 		if !ok {
 			return ErrHistoryMismatch
+		}
+	}
+	if stranded {
+		if err := s.resumeProfileDeleteStateLocked(ctx, prior); err != nil && !errors.Is(err, ErrHistoryMismatch) {
+			return err
 		}
 	}
 	state, err := s.loadOrCreateProfileDeleteStateLocked(ctx, profileID, activity, expectedHistoryToken)

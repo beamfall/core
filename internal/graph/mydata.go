@@ -610,7 +610,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 			return MyDataDeleteResult{}, clientError("expectedHistoryToken must be a string")
 		}
 		expectedToken = &token
-		matches, err := h.store.HistoryTokenMatches(ctx, scope.OwnerID, token)
+		matches, err := h.store.HistoryTokenMatchesAfterStrandedDelete(ctx, scope.ProfileID, token)
 		if err != nil {
 			return MyDataDeleteResult{}, err
 		}

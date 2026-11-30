@@ -439,3 +439,56 @@ func TestHistoryTokenMediaDeletionsAnswerTheirOwnToken(t *testing.T) {
 		seen[tokens[i]] = true
 	}
 }
+
+// strandBeforeEventsStep leaves full deletion op-a's intent, guarded by t0,
+// as a crash before its events step would, over a report made under t0.
+func strandBeforeEventsStep(t *testing.T, st *Store, owner ProfileOwnerID, t0 string) {
+	t.Helper()
+	if err := historyReport(t, st, "profile-default", owner, "device-a", "event-before", t0, 400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.loadOrCreateProfileDeleteStateLocked(context.Background(), "profile-default", historyDeleteEntry("op-a", MyDataDeleteAll), &t0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A guarded deletion with a stale token is refused before it resumes another
+// operation's stranded intent: it erases nothing and leaves that intent for
+// recovery.
+func TestHistoryTokenStaleDeletionDoesNotResumeAStrandedOne(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	owner, t0 := historyOwner(t, st, "profile-default")
+	strandBeforeEventsStep(t, st, owner, t0)
+	stale := "ht-stale"
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-b", MyDataDeleteAll), &stale); !errors.Is(err, ErrHistoryMismatch) {
+		t.Fatalf("stale delete = %v, want ErrHistoryMismatch", err)
+	}
+	if _, ok := historyPosition(t, st, "profile-default"); !ok {
+		t.Fatal("a refused deletion erased history by resuming the stranded one")
+	}
+	if _, err := st.profileDeleteStateLocked(ctx, profileDeleteIntentKey("profile-default")); err != nil {
+		t.Fatalf("stranded intent was consumed: %v", err)
+	}
+}
+
+// The pre-PIN check finishes a stranded deletion before it compares, so a
+// token that deletion replaces is answered as a mismatch there (no PIN is
+// verified or recorded after it).
+func TestHistoryTokenPrecheckFinishesAStrandedDeletionFirst(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	owner, t0 := historyOwner(t, st, "profile-default")
+	strandBeforeEventsStep(t, st, owner, t0)
+	ok, err := st.HistoryTokenMatchesAfterStrandedDelete(ctx, "profile-default", t0)
+	if err != nil || ok {
+		t.Fatalf("precheck = %v, %v; want a mismatch after the stranded deletion", ok, err)
+	}
+	if _, ok := historyPosition(t, st, "profile-default"); ok {
+		t.Fatal("the stranded deletion did not run")
+	}
+	if _, err := st.profileDeleteStateLocked(ctx, profileDeleteIntentKey("profile-default")); err == nil {
+		t.Fatal("the stranded intent survived the precheck")
+	}
+}
