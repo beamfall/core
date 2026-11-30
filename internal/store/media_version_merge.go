@@ -730,6 +730,13 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 			}
 		}
 	}
+	// Refuse an expired session before the queue repoints commit, so a policy
+	// refusal never needs the best-effort queue revert below.
+	if live.writeScope.session != "" {
+		if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
 	if err := etx.Commit(); err != nil {
 		return BulkOpBatch{}, err
 	}
