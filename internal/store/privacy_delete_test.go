@@ -79,7 +79,9 @@ func TestProfileFootprintDeleteResumesAfterCatalogFailure(t *testing.T) {
 			count++
 		}
 	}
-	if count != 1 {
-		t.Fatalf("delete activity count = %d, want 1", count)
+	// The second request finishes the stranded deletion, then runs as its own
+	// audited operation (CORE-3619): one entry per request.
+	if count != 2 {
+		t.Fatalf("delete activity count = %d, want 2", count)
 	}
 }

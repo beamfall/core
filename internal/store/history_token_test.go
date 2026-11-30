@@ -192,14 +192,13 @@ func TestHistoryTokenEveryDeletionReplacesItOnce(t *testing.T) {
 	}
 }
 
-// A deletion resumed after its events transaction committed must not replace
-// the token again or remove a report made under the new token: its ID is
-// recorded as erased in that transaction.
-func TestHistoryTokenResumedDeletionSkipsErasedEventsStep(t *testing.T) {
-	st := openSeeded(t)
+// strandAfterEventsStep strands full deletion op-resume after its events
+// transaction committed (phase rewound as if the crash came before the phase
+// write) and writes a report at 400 under the new token, which it returns.
+func strandAfterEventsStep(t *testing.T, st *Store, owner ProfileOwnerID, t0 string) string {
+	t.Helper()
 	ctx := context.Background()
 	filter := LibraryFilter{Revealed: true, AllLibraries: true}
-	owner, t0 := historyOwner(t, st, "profile-default")
 	if _, err := st.catalogW.ExecContext(ctx, `
 		CREATE TEMP TRIGGER fail_history_catalog_delete
 		BEFORE DELETE ON saved_filter
@@ -230,7 +229,19 @@ func TestHistoryTokenResumedDeletionSkipsErasedEventsStep(t *testing.T) {
 	if _, err := st.catalogW.ExecContext(ctx, `DROP TRIGGER fail_history_catalog_delete`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-resume-2", MyDataDeleteAll), nil); err != nil {
+	return t1
+}
+
+// A deletion resumed after its events transaction committed must not replace
+// the token again or remove a report made under the new token: its ID is
+// recorded as erased in that transaction.
+func TestHistoryTokenResumedDeletionSkipsErasedEventsStep(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	owner, t0 := historyOwner(t, st, "profile-default")
+	t1 := strandAfterEventsStep(t, st, owner, t0)
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-resume", MyDataDeleteAll), nil); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if got := historyCurrent(t, st, owner); got != t1 {
@@ -359,5 +370,29 @@ func TestHistoryTokenResumeEnforcesTheIntentsToken(t *testing.T) {
 	}
 	if _, err := st.profileDeleteStateLocked(ctx, profileDeleteIntentKey("profile-default")); err == nil {
 		t.Fatal("the stale intent was not abandoned")
+	}
+}
+
+// A fresh full deletion that finds another operation's stranded intent
+// finishes that one first and then runs its own events step, so it never
+// reports success while a report made after the older deletion survives.
+func TestHistoryTokenFreshDeletionRunsAsItsOwnOperation(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	owner, t0 := historyOwner(t, st, "profile-default")
+	t1 := strandAfterEventsStep(t, st, owner, t0)
+	t2, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-fresh", MyDataDeleteAll), &t1)
+	if err != nil {
+		t.Fatalf("fresh delete: %v", err)
+	}
+	if t2 == "" || t2 == t1 {
+		t.Fatalf("fresh delete token = %q, want a new one (was %q)", t2, t1)
+	}
+	if _, ok := historyPosition(t, st, "profile-default"); ok {
+		t.Fatal("fresh delete reported success but kept the newer report")
+	}
+	if _, err := st.profileDeleteStateLocked(ctx, profileDeleteIntentKey("profile-default")); err == nil {
+		t.Fatal("an intent survived both deletions")
 	}
 }

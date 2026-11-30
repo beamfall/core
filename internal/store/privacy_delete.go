@@ -36,7 +36,6 @@ type profileDeleteState struct {
 	ExpectedHistoryToken *string `json:"expectedHistoryToken,omitempty"`
 }
 
-
 // DeleteMyEngagementAudited performs the ADR-0036 audit-before-delete order.
 // A one-Media erase is one events transaction. A full Profile erase uses the
 // durable cross-file state machine below because catalog.db and events.db are
@@ -97,18 +96,6 @@ func (s *Store) DeleteMyEngagementAudited(ctx context.Context, profileID Profile
 	owner, err := s.profileOwnerIDLocked(ctx, profileID)
 	if err != nil {
 		return "", err
-	}
-	if expectedHistoryToken != nil {
-		// The barrier is held exclusively, so no report, deletion or token
-		// write can run between this compare and the events step: a mismatch
-		// leaves no durable intent behind for a later resume to complete.
-		ok, err := historyTokenMatches(ctx, s.eventsW, owner, *expectedHistoryToken)
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", ErrHistoryMismatch
-		}
 	}
 	if err := s.startOrResumeProfileDeleteLocked(ctx, profileID, entry, expectedHistoryToken); err != nil {
 		return "", err
@@ -213,14 +200,45 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 	return tx.Commit()
 }
 
+// startOrResumeProfileDeleteLocked runs one full deletion. A retry of the same
+// operation resumes its intent. A stranded intent of another operation is
+// finished (or abandoned on a token mismatch) as its own operation first, so
+// this request never reports success for an older deletion whose events step
+// it did not run.
 func (s *Store) startOrResumeProfileDeleteLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry, expectedHistoryToken *string) error {
+	prior, err := s.profileDeleteStateLocked(ctx, profileDeleteIntentKey(profileID))
+	switch {
+	case err == nil && prior.OperationID == activity.OperationID:
+		return s.resumeProfileDeleteStateLocked(ctx, prior)
+	case err == nil:
+		if err := s.resumeProfileDeleteStateLocked(ctx, prior); err != nil && !errors.Is(err, ErrHistoryMismatch) {
+			return err
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	if expectedHistoryToken != nil {
+		// The barrier is held exclusively, so no report, deletion or token
+		// write can run between this compare and the events step: a mismatch
+		// leaves no durable intent behind for a later resume to complete.
+		owner, err := s.profileOwnerIDLocked(ctx, profileID)
+		if err != nil {
+			return err
+		}
+		ok, err := historyTokenMatches(ctx, s.eventsW, owner, *expectedHistoryToken)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrHistoryMismatch
+		}
+	}
 	state, err := s.loadOrCreateProfileDeleteStateLocked(ctx, profileID, activity, expectedHistoryToken)
 	if err != nil {
 		return err
 	}
 	return s.resumeProfileDeleteStateLocked(ctx, state)
 }
-
 
 func profileDeleteIntentKey(profileID ProfileID) string {
 	return profileDeleteIntentPrefix + string(profileID)
