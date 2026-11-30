@@ -900,6 +900,11 @@
     "tier": "session"
   },
   {
+    "field": "offlineowner",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "offlinepacks",
     "effect": "read",
     "tier": "session"

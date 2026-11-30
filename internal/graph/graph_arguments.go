@@ -339,10 +339,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"deletemarker": {
 		{Name: "markerID", Kind: "string"},
 	},
-	"deletemyengagement": {
-		{Name: "pin", Kind: "string", Optional: true},
-		{Name: "scope", Kind: "string"},
-	},
+	"deletemyengagement": fieldArguments["deletemyengagement"],
 	"deletemypacktokens": {},
 	"deleteretentionrule": {
 		{Name: "id", Kind: "string"},
@@ -525,6 +522,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"livesessions":        {},
 	"managedlivesessions": {},
+	"offlineowner":        {},
 	"manifest":            fieldArguments["manifest"],
 	"markers": {
 		{Name: "mediaID", Kind: "string"},
@@ -815,19 +813,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"endplayback": {
 		{Name: "mediaId", Kind: "string"},
 	},
-	"reportplayback": {
-		{Name: "ambient", Kind: "boolean", Optional: true},
-		{Name: "durationSeconds", Kind: "int", Optional: true},
-		{Name: "eventTimeMS", Kind: "number", Optional: true},
-		{Name: "finished", Kind: "boolean", Optional: true},
-		{Name: "grantID", Kind: "string", Optional: true},
-		{Name: "mediaID", Kind: "string"},
-		{Name: "paused", Kind: "boolean", Optional: true},
-		{Name: "playbackID", Kind: "string", Optional: true},
-		{Name: "playedMS", Kind: "int", Optional: true},
-		{Name: "positionSeconds", Kind: "int", Optional: true},
-		{Name: "sequence", Kind: "int", Optional: true},
-	},
+	"reportplayback": fieldArguments["reportplayback"],
 	"replayofflineengagement": {
 		{Name: "events", Kind: "list", Elem: &NestedArgument{Kind: "object", Fields: []NestedArgument{
 			{Name: "completed", Kind: "boolean"},

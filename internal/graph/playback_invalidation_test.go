@@ -313,7 +313,9 @@ func inUpsertPlaybackProgress() bool {
 	frames := runtime.CallersFrames(pcs[:n])
 	for {
 		frame, more := frames.Next()
-		if strings.Contains(frame.Function, "UpsertPlaybackProgress") {
+		// A query's row watcher (database/sql Rows.awaitDone) runs on its own
+		// goroutine for a query the upsert started; it belongs to the upsert.
+		if strings.Contains(frame.Function, "UpsertPlaybackProgress") || strings.Contains(frame.Function, "database/sql.(*Rows).awaitDone") {
 			return true
 		}
 		if !more {

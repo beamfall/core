@@ -339,3 +339,27 @@ func TestLibraryItemsPublishesFieldSort(t *testing.T) {
 	}
 	t.Fatal("catalog libraryItems has no sort argument")
 }
+
+// TestNestedSchemaPublishesTheHistoryGuardArguments pins CORE-3619: the offline
+// history guard is wire contract, so reportPlayback and deleteMyEngagement
+// publish their arguments, guard fields included, in the nested schema.
+func TestNestedSchemaPublishesTheHistoryGuardArguments(t *testing.T) {
+	want := map[string][]string{
+		"reportplayback":     {"eventID", "eventTimeMS", "expectedHistoryToken", "mediaID", "positionSeconds"},
+		"deletemyengagement": {"expectedHistoryToken", "pin", "scope"},
+	}
+	for field, names := range want {
+		got := map[string]bool{}
+		for _, arg := range topLevel(t, field).Arguments {
+			got[arg.Name] = arg.Optional
+			if arg.Name == "expectedHistoryToken" && !arg.Optional {
+				t.Errorf("%s publishes expectedHistoryToken as required", field)
+			}
+		}
+		for _, name := range names {
+			if _, ok := got[name]; !ok {
+				t.Errorf("NestedSchema() %s omits argument %q", field, name)
+			}
+		}
+	}
+}

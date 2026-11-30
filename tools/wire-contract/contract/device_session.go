@@ -58,6 +58,7 @@ func deviceSessionNotes() []string {
 		"A fixed session never changes Profile: switchProfile refuses it with FORBIDDEN \"fixed session cannot switch profiles\". A Device whose session is fixed enters another Profile through this route instead. Sessions made by enrolment are not fixed and keep switching in place.",
 		"ownerID names the Profile on this server. It is random, set when the Profile is created, never changes and is never used again; a deleted Profile's ID is never given to another Profile, so a target that does not exist, including a deleted one, is PROFILE_NOT_FOUND.",
 		"protocol is the offline-ownership level of the binary that made the session: 1 is this route and fixed sessions. Levels are cumulative. A server without the route answers 404.",
+		"Protocol 2 (CORE-3619) adds the per-owner history token: offlineOwner answers ownerID and historyToken, reportPlayback takes eventID and expectedHistoryToken together and answers duplicate, and deleteMyEngagement takes expectedHistoryToken and answers the new historyToken. A stale token answers HISTORY_MISMATCH and writes nothing.",
 		"A refusal answers the status and code listed for its reason, with the body {error, code, reason}. reason is the closed vocabulary listed here; growing it is a wire-contract change, and a client treats an unknown reason as a refusal with no finer meaning.",
 	}
 }

@@ -76,10 +76,40 @@ func validateAdditiveSnapshot(previous map[string]any, current Snapshot) error {
 		delete(previous, metadata)
 		delete(next, metadata)
 	}
+	if !protocolLevelAdditive(previous, next) {
+		return fmt.Errorf("wire contract lowers deviceSession.protocol; bump the major version")
+	}
 	if !jsonSubset(previous, next) {
 		return fmt.Errorf("wire contract removes or changes an existing shape; bump the major version")
 	}
 	return nil
+}
+
+// protocolLevelAdditive is the one scalar that may change in an additive
+// release (CORE-3619). deviceSession.protocol levels are cumulative, so a
+// higher level only adds behaviour: when both snapshots carry a numeric level
+// and the new one is not lower, the old value is written into previous so
+// jsonSubset compares everything else as before. A lower level answers false;
+// any other shape is left for jsonSubset to judge.
+func protocolLevelAdditive(previous, next map[string]any) bool {
+	oldSession, ok := previous["deviceSession"].(map[string]any)
+	if !ok {
+		return true
+	}
+	newSession, ok := next["deviceSession"].(map[string]any)
+	if !ok {
+		return true
+	}
+	oldLevel, oldOK := oldSession["protocol"].(float64)
+	newLevel, newOK := newSession["protocol"].(float64)
+	if !oldOK || !newOK {
+		return true
+	}
+	if newLevel < oldLevel {
+		return false
+	}
+	oldSession["protocol"] = newLevel
+	return true
 }
 
 func parseVersion(raw string) ([3]int, error) {

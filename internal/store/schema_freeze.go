@@ -167,7 +167,10 @@ package store
 // Events 0035 (CORE-3667) persists per-follow notification opt-in, used by polls only.
 // Encrypted-library 0022 (CORE-2794) records the Library of pending artwork actions.
 // Events 0036 (CORE-2654) covers the per-device retained grant session lookup.
+// Events 0037 (CORE-3619) adds the per-owner history token, erased deletion IDs
+// and the report event ledger; each is a point lookup by primary key, so no
+// benchmarked query shape changes.
 const (
-	schemaFreezeEventsMigrations           = 36
+	schemaFreezeEventsMigrations           = 37
 	schemaFreezeEncryptedLibraryMigrations = 22
 )

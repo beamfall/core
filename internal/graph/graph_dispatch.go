@@ -512,6 +512,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	160: dispatchFieldBlock160,
 	161: dispatchFieldBlock161,
 	162: dispatchFieldBlock162,
+	163: dispatchFieldBlock163,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -656,6 +657,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"linkscrobble":                       newFieldHandler("linkScrobble", "linkScrobble", fieldMutation, roleSession, 27),
 	"livesessions":                       newFieldHandler("liveSessions", "liveSessions", fieldRead, roleSession|roleAdmin, 145),
 	"managedlivesessions":                newFieldHandler("managedLiveSessions", "managedLiveSessions", fieldRead, roleSession, 161),
+	"offlineowner":                       newFieldHandler("offlineOwner", "offlineOwner", fieldRead, roleSession, 163),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
@@ -5148,6 +5150,16 @@ func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
 	if fields["managedlivesessions"] {
 		sessions, err := dispatch.handler.managedLiveSessions(dispatch.ctx, dispatch.scope)
 		return resolveField(dispatch, "managedlivesessions", sessions, err)
+	}
+	return response{}
+}
+
+// dispatchFieldBlock163 resolves the offline owner and history token (CORE-3619, C8).
+func dispatchFieldBlock163(dispatch *fieldDispatchContext) response {
+	fields := dispatch.fields
+	if fields["offlineowner"] {
+		info, err := dispatch.handler.offlineOwner(dispatch.ctx, dispatch.scope)
+		return resolveField(dispatch, "offlineowner", info, err)
 	}
 	return response{}
 }

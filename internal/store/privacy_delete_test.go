@@ -34,7 +34,7 @@ func TestProfileFootprintDeleteResumesAfterCatalogFailure(t *testing.T) {
 		ProfileID:   "profile-default",
 		TargetType:  "all",
 	}
-	err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, activity)
+	_, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, activity, nil)
 	if err == nil || !strings.Contains(err.Error(), "injected catalog delete failure") {
 		t.Fatalf("delete err = %v", err)
 	}
@@ -51,9 +51,9 @@ func TestProfileFootprintDeleteResumesAfterCatalogFailure(t *testing.T) {
 	if _, err := st.catalogW.ExecContext(ctx, `DROP TRIGGER fail_profile_catalog_delete`); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, ActivityEntry{
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, ActivityEntry{
 		OccurredAt: time.Unix(102, 0).UTC(), Action: ActivityMyDataDelete, ProfileID: "profile-default", TargetType: "all",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("resume delete: %v", err)
 	}
 	filters, err := st.SavedFilters(ctx, "profile-default", "library-local")
@@ -79,7 +79,9 @@ func TestProfileFootprintDeleteResumesAfterCatalogFailure(t *testing.T) {
 			count++
 		}
 	}
-	if count != 1 {
-		t.Fatalf("delete activity count = %d, want 1", count)
+	// The second request finishes the stranded deletion, then runs as its own
+	// audited operation (CORE-3619): one entry per request.
+	if count != 2 {
+		t.Fatalf("delete activity count = %d, want 2", count)
 	}
 }

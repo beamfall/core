@@ -829,7 +829,8 @@ func (s *Store) DeleteMyEngagement(ctx context.Context, profileID ProfileID, sco
 		ProfileID:  profileID,
 		TargetType: string(scope),
 	}
-	return s.DeleteMyEngagementAudited(ctx, profileID, scope, mediaID, filter, activity)
+	_, err := s.DeleteMyEngagementAudited(ctx, profileID, scope, mediaID, filter, activity, nil)
+	return err
 }
 
 // DeleteProfileFootprint hard-DELETEs a TARGET Profile's entire engagement

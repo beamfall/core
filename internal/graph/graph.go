@@ -485,6 +485,12 @@ type Handler struct {
 	// leadWatch holds the pending silence check of each playing lead party
 	// (graph_groupconductor.go watchLeadLocked). Guarded by partyMu.
 	leadWatch map[string]*time.Timer
+	// historyDeleteLocks holds one *sync.Mutex per Profile owner: a
+	// deleteMyEngagement holds it from its history-token check through the
+	// PIN accounting and the token rotation (mydata.go), so a token another
+	// deletion rotates in between cannot fail a delete after its PIN attempt
+	// was counted.
+	historyDeleteLocks sync.Map
 
 	manifest        *manifest.Service
 	auth            *auth.Service
@@ -5068,6 +5074,22 @@ type PlaybackReport struct {
 	MediaID         string `json:"mediaID"`
 	PositionSeconds int    `json:"positionSeconds"`
 	Watched         bool   `json:"watched"`
+	// Duplicate is true when the report's eventID was already applied for
+	// this owner and Device: nothing was written and the fields echo the
+	// stored state (CORE-3619, C6).
+	Duplicate bool `json:"duplicate"`
+}
+
+// rejectReport marks a reportPlayback refusal a retry cannot change: it keeps
+// its code and carries REPORT_REJECTED (CORE-3619, C10).
+func rejectReport(message clientError) error {
+	return reasonedClientError{message: message, reason: ErrorReasonReportRejected}
+}
+
+// historyMismatch is the HISTORY_MISMATCH refusal: the named history token is
+// not the owner's current one (CORE-3619, C6, C7).
+func historyMismatch() error {
+	return reasonedClientError{message: clientError("history token does not match"), reason: ErrorReasonHistoryMismatch}
 }
 
 // reportPlayback records the session Profile's playback position for a Media
@@ -5081,10 +5103,20 @@ type PlaybackReport struct {
 // any engagement projection. An ambient report still reveal-resolves the Media
 // (so it cannot probe hidden items) and echoes the stored state back, but
 // performs NO write: the engagement DB is left untouched.
+//
+// A report that names eventID and expectedHistoryToken (an offline report,
+// CORE-3619) is checked against the owner's history token before anything
+// else, so a stale token answers HISTORY_MISMATCH even when the Media is gone
+// (O1). The store compares it again in the writing transaction and records
+// eventID in the owner and Device ledger there; a repeat answers Duplicate.
 func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req request) (PlaybackReport, error) {
+	history, err := h.reportHistoryGuard(ctx, scope, req)
+	if err != nil {
+		return PlaybackReport{}, err
+	}
 	mediaID := trimmedVariable(req, "mediaID")
 	if mediaID == "" {
-		return PlaybackReport{}, clientError("mediaID is required")
+		return PlaybackReport{}, rejectReport("mediaID is required")
 	}
 	positionSeconds := intVar(req, "positionSeconds")
 	durationSeconds := intVar(req, "durationSeconds")
@@ -5109,7 +5141,7 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	if raw, ok := req.Variables["playedMS"]; ok && raw != nil {
 		v, ok := playedMSVar(raw)
 		if !ok {
-			return PlaybackReport{}, clientError("playedMS must be a non-negative integer")
+			return PlaybackReport{}, rejectReport("playedMS must be a non-negative integer")
 		}
 		playedMS = &v
 	}
@@ -5119,20 +5151,27 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	// It is checked exactly as sent, never trimmed (store.ValidatePlaybackID).
 	playbackID := stringVar(req, "playbackID")
 	if err := store.ValidatePlaybackID(playbackID); err != nil {
-		return PlaybackReport{}, clientError(err.Error())
+		return PlaybackReport{}, rejectReport(clientError(err.Error()))
 	}
 	grantID := trimmedVariable(req, "grantID")
 	var sequence *int64
 	if raw, ok := req.Variables["sequence"]; ok && raw != nil {
 		v, ok := playedMSVar(raw)
 		if !ok {
-			return PlaybackReport{}, clientError("sequence must be a non-negative integer")
+			return PlaybackReport{}, rejectReport("sequence must be a non-negative integer")
 		}
 		sequence = &v
 	}
+	// REPORT_REJECTED is for refusals a retry cannot change: a missing or
+	// hidden Media (the store answers a ValidationError) or a bad argument. A
+	// store failure stays a plain error the client retries.
 	media, err := h.store.Media(ctx, store.MediaID(mediaID), scope.PlaybackFilter())
+	var invalid store.ValidationError
+	if errors.As(err, &invalid) {
+		return PlaybackReport{}, rejectReport("unknown media")
+	}
 	if err != nil {
-		return PlaybackReport{}, clientError("unknown media")
+		return PlaybackReport{}, err
 	}
 	if durationSeconds <= 0 {
 		durationSeconds = media.DurationSeconds
@@ -5165,8 +5204,33 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		PlayedMS:        playedMS,
 		GrantID:         grantID,
 		ReportSequence:  sequence,
+		History:         history,
 	}, finished)
-	if err != nil {
+	switch {
+	case errors.Is(err, store.ErrHistoryMismatch):
+		return PlaybackReport{}, historyMismatch()
+	case errors.Is(err, store.ErrHistoryLedgerUnkeyed):
+		return PlaybackReport{}, rejectReport("offline report has no Device or session")
+	case errors.Is(err, store.ErrHistoryOwnerGone) && history.EventID != "":
+		// A guarded report answers a gone owner as the precheck does, so the
+		// client recovers the same way whichever side of the deletion it hit.
+		return PlaybackReport{}, historyMismatch()
+	case errors.Is(err, store.ErrHistoryOwnerGone):
+		return PlaybackReport{}, rejectReport("the Profile's history was deleted")
+	case errors.As(err, &invalid):
+		return PlaybackReport{}, rejectReport(clientError(invalid.Error()))
+	case errors.Is(err, store.ErrHistoryEventDuplicate):
+		stored, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+		if err != nil {
+			return PlaybackReport{}, err
+		}
+		return PlaybackReport{
+			MediaID:         string(media.ID),
+			PositionSeconds: stored.PositionSeconds,
+			Watched:         stored.Watched,
+			Duplicate:       true,
+		}, nil
+	case err != nil:
 		return PlaybackReport{}, err
 	}
 	return PlaybackReport{
@@ -5174,6 +5238,41 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		PositionSeconds: progress.PositionSeconds,
 		Watched:         progress.Watched,
 	}, nil
+}
+
+// reportHistoryGuard reads reportPlayback's eventID and expectedHistoryToken.
+// Neither present (absent or null): no guard. A present field, even an empty
+// or non-string one, makes the report guarded, so a malformed guard is
+// refused rather than written unguarded. A guarded report needs both as
+// non-empty strings, a player-bound session cannot name them (it has no owner
+// history), and the token must be the owner's current one.
+func (h *Handler) reportHistoryGuard(ctx context.Context, scope auth.Scope, req request) (store.HistoryGuard, error) {
+	rawEvent, rawExpected := req.Variables["eventID"], req.Variables["expectedHistoryToken"]
+	if rawEvent == nil && rawExpected == nil {
+		return store.HistoryGuard{}, nil
+	}
+	if scope.IsPlayerBound() {
+		return store.HistoryGuard{}, rejectReport("a player-bound report cannot name a history token")
+	}
+	eventID, eventOK := rawEvent.(string)
+	expected, expectedOK := rawExpected.(string)
+	if !eventOK || !expectedOK || eventID == "" || expected == "" {
+		return store.HistoryGuard{}, rejectReport("eventID and expectedHistoryToken must be sent together")
+	}
+	ok, err := h.store.HistoryTokenMatches(ctx, scope.OwnerID, expected)
+	if err != nil {
+		return store.HistoryGuard{}, err
+	}
+	if !ok {
+		return store.HistoryGuard{}, historyMismatch()
+	}
+	if err := store.ValidateHistoryEventID(eventID); err != nil {
+		return store.HistoryGuard{}, rejectReport(clientError(err.Error()))
+	}
+	if int64Var(req, "eventTimeMS") <= 0 {
+		return store.HistoryGuard{}, rejectReport("a report naming eventID must send eventTimeMS")
+	}
+	return store.HistoryGuard{OwnerID: scope.OwnerID, EventID: eventID, ExpectedToken: expected, SessionID: scope.SessionID}, nil
 }
 
 // RecordPlaybackProgress records a playback position reported through the
@@ -5290,6 +5389,7 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 		PlaybackID:      report.PlaybackID,
 		Paused:          report.Paused,
 		PlayedMS:        report.PlayedMS,
+		History:         report.History,
 	}, finished, h.resumePolicy(ctx, media)); err != nil {
 		return store.PlaybackProgress{}, err
 	}
@@ -7421,6 +7521,7 @@ var queryFields = map[string]bool{
 	"transcodeconfig":        true,
 	"livesessions":           true,
 	"managedlivesessions":    true,
+	"offlineowner":           true,
 	"hostmetrics":            true,
 	"playhistory":            true,
 	"playstats":              true,

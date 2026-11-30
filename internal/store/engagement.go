@@ -63,6 +63,12 @@ type PlaybackProgress struct {
 	// and deduplicate per (grant, sequence). Empty/nil for ordinary clients.
 	GrantID        string
 	ReportSequence *int64
+	// History is the offline report's C6 guard (CORE-3619): the scope's owner
+	// ID, the client's event ID and the history token it was recorded under.
+	// When active, the writing events transaction compares the token and
+	// records the event ID in the owner's ledger for DeviceID; a mismatch or
+	// a recorded event ID writes nothing.
+	History HistoryGuard
 	// Provenance is the ADR-0009 §7 import discriminator: "" native,
 	// a shape-named source value for imported engagement. Write-only on input
 	// is via UpsertPlaybackProgressWithProvenance; this field is the read-back.
@@ -220,11 +226,21 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	if err != nil {
 		return err
 	}
+	// The owner ID never changes for a Profile, so it is read from the catalog
+	// read pool before the events transaction (catalog before events, and no
+	// wait on the catalog writer).
+	owner, err := s.historyWriteOwnerRead(ctx, progress.ProfileID)
+	if err != nil {
+		return err
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.historyWriteAllowedTx(ctx, tx, owner, progress); err != nil {
+		return err
+	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
 		return err
 	}
@@ -478,12 +494,20 @@ func (s *Store) ApplyImportedPlays(ctx context.Context, profileID ProfileID, med
 		ImportImporterID: prov.ImporterID,
 		ImportMatch:      prov.MatchMethod,
 	}
+	owner, err := s.historyWriteOwnerRead(ctx, profileID)
+	if err != nil {
+		return err
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := historyOwnerLiveTx(ctx, tx, owner); err != nil {
+		return err
+	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
+
 		return err
 	}
 	if err := applyPlaybackProjectionEvent(ctx, tx, event); err != nil {

@@ -205,14 +205,32 @@ func (s *Store) DeleteProfile(ctx context.Context, id ProfileID) error {
 		return err
 	}
 
+	// CORE-3619 (C5): tombstone the owner's history token in events.db before
+	// the catalog transaction deletes the Profile, so no report or deletion
+	// naming its last token can apply afterwards. A catalog failure after this
+	// leaves the Profile with dead history; the order is the design's.
+	var isOwner int
+	var ownerID ProfileOwnerID
+	err := s.catalogW.QueryRowContext(ctx, `SELECT is_owner, owner_id FROM profile WHERE id = ?`, id).Scan(&isOwner, &ownerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ValidationError("profile not found")
+	}
+	if err != nil {
+		return err
+	}
+	if isOwner != 0 {
+		return ValidationError("cannot delete the owner profile")
+	}
+	if err := s.tombstoneHistoryToken(ctx, ownerID); err != nil {
+		return err
+	}
+
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	var isOwner int
-	var ownerID ProfileOwnerID
 	err = tx.QueryRowContext(ctx, `SELECT is_owner, owner_id FROM profile WHERE id = ?`, id).Scan(&isOwner, &ownerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ValidationError("profile not found")

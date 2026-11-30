@@ -878,6 +878,11 @@
       "tier": "session"
     },
     {
+      "field": "offlineowner",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "offlinepacks",
       "effect": "read",
       "tier": "session"
@@ -8764,6 +8769,22 @@
     {
       "field": "deletemyengagement",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "expectedHistoryToken",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "pin",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "scope",
+          "kind": "string"
+        }
+      ],
       "children": [
         {
           "name": "complete",
@@ -8801,6 +8822,10 @@
           "name": "exclusionMessage",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "historyToken",
+          "kind": "scalar"
         },
         {
           "name": "scope",
@@ -23867,6 +23892,20 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "offlineowner",
+      "kind": "object",
+      "children": [
+        {
+          "name": "historyToken",
+          "kind": "scalar"
+        },
+        {
+          "name": "ownerID",
           "kind": "scalar"
         }
       ]
@@ -50330,7 +50369,77 @@
     {
       "field": "reportplayback",
       "kind": "object",
+      "arguments": [
+        {
+          "name": "ambient",
+          "kind": "boolean",
+          "optional": true
+        },
+        {
+          "name": "durationSeconds",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "eventID",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "eventTimeMS",
+          "kind": "number",
+          "optional": true
+        },
+        {
+          "name": "expectedHistoryToken",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "finished",
+          "kind": "boolean",
+          "optional": true
+        },
+        {
+          "name": "grantID",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "paused",
+          "kind": "boolean",
+          "optional": true
+        },
+        {
+          "name": "playbackID",
+          "kind": "string",
+          "optional": true
+        },
+        {
+          "name": "playedMS",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "positionSeconds",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "sequence",
+          "kind": "int",
+          "optional": true
+        }
+      ],
       "children": [
+        {
+          "name": "duplicate",
+          "kind": "scalar"
+        },
         {
           "name": "mediaID",
           "kind": "scalar"
@@ -74955,7 +75064,7 @@
         "code": "THROTTLED"
       }
     ],
-    "protocol": 1,
+    "protocol": 2,
     "notes": [
       "The route is authenticated by the Device ID and Device secret headers alone, the same check web session renewal uses; it needs no session. The body is optional: an empty body issues a new session for the Profile of the Device's current session.",
       "Each successful call deletes every session the Device holds and inserts one new session with a new ID, fixed to its Profile, with Reveal locked and no admin window. It never hands back an earlier session. The replaced sessions' transcodes end.",
@@ -74963,6 +75072,7 @@
       "A fixed session never changes Profile: switchProfile refuses it with FORBIDDEN \"fixed session cannot switch profiles\". A Device whose session is fixed enters another Profile through this route instead. Sessions made by enrolment are not fixed and keep switching in place.",
       "ownerID names the Profile on this server. It is random, set when the Profile is created, never changes and is never used again; a deleted Profile's ID is never given to another Profile, so a target that does not exist, including a deleted one, is PROFILE_NOT_FOUND.",
       "protocol is the offline-ownership level of the binary that made the session: 1 is this route and fixed sessions. Levels are cumulative. A server without the route answers 404.",
+      "Protocol 2 (CORE-3619) adds the per-owner history token: offlineOwner answers ownerID and historyToken, reportPlayback takes eventID and expectedHistoryToken together and answers duplicate, and deleteMyEngagement takes expectedHistoryToken and answers the new historyToken. A stale token answers HISTORY_MISMATCH and writes nothing.",
       "A refusal answers the status and code listed for its reason, with the body {error, code, reason}. reason is the closed vocabulary listed here; growing it is a wire-contract change, and a client treats an unknown reason as a refusal with no finer meaning."
     ]
   },
@@ -75026,7 +75136,9 @@
       "ACCESS_SCHEDULE_ENDED",
       "UPDATE_REQUIRED",
       "DISPLAY_OFFLINE",
-      "DISPLAY_IN_PARTY"
+      "DISPLAY_IN_PARTY",
+      "HISTORY_MISMATCH",
+      "REPORT_REJECTED"
     ],
     "notes": [
       "Every entry in a GraphQL response's errors array carries extensions.code from the closed vocabulary in codes. Clients branch on the code, never on the message text; growing the vocabulary is a deliberate wire-contract change.",

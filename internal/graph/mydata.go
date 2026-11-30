@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -544,6 +545,10 @@ type MyDataDeleteResult struct {
 	SealedLibrariesExcluded int                         `json:"sealedLibrariesExcluded"`
 	ExclusionMessage        string                      `json:"exclusionMessage,omitempty"`
 	ExcludedLibraries       []MyDataExcludedLibraryInfo `json:"excludedLibraries"`
+	// HistoryToken is the owner's history token after the deletion replaced
+	// it; an offline client drops events named with the old one (CORE-3619,
+	// C7).
+	HistoryToken string `json:"historyToken"`
 }
 
 // deleteMyEngagement hard-DELETEs the caller's own adult-Profile engagement
@@ -588,6 +593,29 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	// is an unbounded, offline-speed brute-force surface against the reveal PIN.
 	// Reuse the auth-attempt window/lockout used by reveal(pin), on a dedicated
 	// per-Profile lane (see myDataDeleteAttempt* constants).
+	//
+	// expectedHistoryToken (CORE-3619, C7) is compared first: a stale token
+	// answers HISTORY_MISMATCH before the throttle or the PIN, so it counts no
+	// PIN attempt. The store compares it again where it replaces the token.
+	// The owner's deletion lock spans that check, the PIN accounting and the
+	// rotation, so no other deletion rotates the token in between.
+	defer h.lockHistoryDeletes(scope.OwnerID)()
+	var expectedToken *string
+	if raw, ok := req.Variables["expectedHistoryToken"]; ok && raw != nil {
+		// A present but malformed token is refused, never read as omitted.
+		token, isString := raw.(string)
+		if !isString {
+			return MyDataDeleteResult{}, clientError("expectedHistoryToken must be a string")
+		}
+		expectedToken = &token
+		matches, err := h.store.HistoryTokenMatchesAfterStrandedDelete(ctx, scope.ProfileID, token)
+		if err != nil {
+			return MyDataDeleteResult{}, err
+		}
+		if !matches {
+			return MyDataDeleteResult{}, historyMismatch()
+		}
+	}
 	now := time.Now().UTC()
 	until, err := h.store.AuthBackoffUntil(ctx, myDataDeleteAttemptAction, string(scope.ProfileID), now, myDataDeleteBackoff)
 	if err != nil {
@@ -629,14 +657,18 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	// not memorialize what the user deleted; that would defeat the deletion.
 	// No LibraryID: this is the user's own act on their own data, not a
 	// content reference, so it stays visible across reveal state.
-	if err := h.store.DeleteMyEngagementAudited(ctx, scope.ProfileID, deleteScope, mediaID, filter, store.ActivityEntry{
+	historyToken, err := h.store.DeleteMyEngagementAudited(ctx, scope.ProfileID, deleteScope, mediaID, filter, store.ActivityEntry{
 		OccurredAt: time.Now().UTC(),
 		Action:     store.ActivityMyDataDelete,
 		SessionID:  scope.SessionID,
 		DeviceID:   scope.DeviceID,
 		ProfileID:  scope.ProfileID,
 		TargetType: string(deleteScope),
-	}); err != nil {
+	}, expectedToken)
+	if errors.Is(err, store.ErrHistoryMismatch) {
+		return MyDataDeleteResult{}, historyMismatch()
+	}
+	if err != nil {
 		return MyDataDeleteResult{}, err
 	}
 	excluded := sealedLibraryInfos(filter.SealedIDs)
@@ -646,6 +678,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 		SealedLibrariesExcluded: len(excluded),
 		ExclusionMessage:        myDataExclusionMessage(len(excluded)),
 		ExcludedLibraries:       excluded,
+		HistoryToken:            historyToken,
 	}, nil
 }
 
@@ -714,6 +747,18 @@ func (h *Handler) operatorDeleteProfileData(ctx context.Context, scope auth.Scop
 	if target == "" {
 		return OperatorDeleteProfileDataResult{}, clientError("profileID is required")
 	}
+	// The erasure replaces the target owner's history token, so it holds that
+	// owner's deletion lock: no self-deletion compares its token and PIN while
+	// this rotation runs. An unknown Profile has no owner yet, so the lock is
+	// keyed by the requested ID and the store below refuses it.
+	profile, err := h.store.Profile(ctx, store.ProfileID(target))
+	owner := profile.OwnerID
+	if errors.Is(err, store.ValidationError("profile not found")) {
+		owner = store.ProfileOwnerID(target)
+	} else if err != nil {
+		return OperatorDeleteProfileDataResult{}, err
+	}
+	defer h.lockHistoryDeletes(owner)()
 	// Operator audit trail: who (scope.ProfileID, via logActivity) deleted whose
 	// data (target Profile id in TargetID). Unlike the self-delete activity, this
 	// names the target — it is GDPR/offboarding evidence, not the subject's view.
@@ -813,4 +858,13 @@ func (h *Handler) mySessions(ctx context.Context, scope auth.Scope) (MySessionsI
 		})
 	}
 	return info, nil
+}
+
+// lockHistoryDeletes takes owner's history deletion lock (CORE-3619) and
+// returns its unlock. Every Graph path that replaces an owner's history token
+// by a deletion holds it across its token compare and the rotation.
+func (h *Handler) lockHistoryDeletes(owner store.ProfileOwnerID) func() {
+	lock, _ := h.historyDeleteLocks.LoadOrStore(owner, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	return lock.(*sync.Mutex).Unlock
 }
