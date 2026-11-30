@@ -3,9 +3,50 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 )
+
+// SetCertificationScales wires the activated plugins’ ordered certification scales.
+func (s *Store) SetCertificationScales(scales map[string][]string) {
+	snapshot := make(map[string][]string, len(scales))
+	for pluginID, values := range scales {
+		snapshot[pluginID] = slices.Clone(values)
+	}
+	s.certificationScales.Store(&snapshot)
+}
+
+// CertificationConstraints resolves a Profile's stored ceilings against the
+// wired scales: the allowed set is the scale prefix up to and including the
+// ceiling. A ceiling whose plugin scale is unknown, or whose value is not on
+// the scale, yields an empty allowed set — fail-closed, consistent with the
+// unrated-blocked-by-default posture.
+func (s *Store) CertificationConstraints(ceilings []ProfileCertificationCeiling) []CertificationConstraint {
+	if len(ceilings) == 0 {
+		return nil
+	}
+	var scales map[string][]string
+	if snapshot := s.certificationScales.Load(); snapshot != nil {
+		scales = *snapshot
+	}
+	constraints := make([]CertificationConstraint, 0, len(ceilings))
+	for _, ceiling := range ceilings {
+		constraint := CertificationConstraint{
+			PluginID:     ceiling.PluginID,
+			AllowUnrated: ceiling.AllowUnrated,
+			Locked:       ceiling.FilterVisibility == "locked",
+		}
+		for i, value := range scales[ceiling.PluginID] {
+			if value == ceiling.Ceiling {
+				constraint.Allowed = append([]string(nil), scales[ceiling.PluginID][:i+1]...)
+				break
+			}
+		}
+		constraints = append(constraints, constraint)
+	}
+	return constraints
+}
 
 // annotateLockedLocked marks SourceItems that are visible in browse but blocked
 // by a locked certification ceiling. It is called

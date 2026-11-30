@@ -1928,6 +1928,36 @@ func TestTrashRestoreLifecycle(t *testing.T) {
 	}
 }
 
+func TestTrashAuditsOnlyConfirmedMoves(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	body := `{"query":"mutation($mediaID:String!){ trashMedia(mediaID:$mediaID){ id } }","variables":{"mediaID":"media-alpha"}}`
+	for attempt := range 2 {
+		var resp response
+		if err := json.Unmarshal(graphPost(t, handler, authorizeManager, body), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(resp.Errors); got != attempt {
+			t.Fatalf("attempt %d returned errors %v", attempt, resp.Errors)
+		}
+	}
+	entries, err := st.ActivityEntries(t.Context(), store.ActivityQuery{
+		Filter: store.LibraryFilter{AllLibraries: true, Revealed: true}, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moves int
+	for _, entry := range entries {
+		if entry.Action == store.ActivityMediaTrash && entry.TargetID == "media-alpha" {
+			moves++
+		}
+	}
+	if moves != 1 {
+		t.Fatalf("trash audit entries = %d, want one", moves)
+	}
+}
+
 func TestRevealLifecycleAndThrottling(t *testing.T) {
 	handler := newTestHandler(t)
 	post := func(body string, authorize func(*http.Request)) *httptest.ResponseRecorder {
@@ -4489,16 +4519,21 @@ type fakeArtworkImporter struct {
 	}
 }
 
-// fakeManualArtworkImporter also offers the manual-pick import, which a pin
-// or an upload must prefer (ADR-0072).
+// fakeManualArtworkImporter records when a manual pick is published.
 type fakeManualArtworkImporter struct {
 	fakeArtworkImporter
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) ImportManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte) error {
-	f.manual++
-	return f.ImportArtwork(ctx, mediaID, slot, data)
+func (f *fakeManualArtworkImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
+	return commit(func() error {
+		f.manual++
+		return f.ImportArtwork(ctx, mediaID, slot, data)
+	})
+}
+
+func (f *fakeArtworkImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
+	return commit(func() error { return f.ImportArtwork(ctx, mediaID, slot, data) })
 }
 
 func (f *fakeArtworkImporter) ImportArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) error {

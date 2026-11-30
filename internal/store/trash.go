@@ -68,20 +68,47 @@ func (s *Store) trashMediaAt(ctx context.Context, id MediaID, filter LibraryFilt
 }
 
 // trashMediaReporting is trashMediaAt reporting whether this call moved the
-// Media to the trash, false when it was already there.
+// Media to the trash. An absent, encrypted or already trashed row is refused.
 func (s *Store) trashMediaReporting(ctx context.Context, id MediaID, filter LibraryFilter, now time.Time) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	media, err := s.visibleMediaSQL(ctx, id, filter)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback()
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return false, err
+	}
+	// Recoverable Media trash and restore operate on the shared plane only.
+	visible, err := visibleLibraryWriteMedia(ctx, mediaReaders{catalog: tx}, []MediaID{id}, filter, live)
+	if err != nil {
+		return false, err
+	}
+	media, ok := visible[id]
+	if !ok {
+		return false, errPlaneMediaNotFound
+	}
+	var encrypted bool
+	if err := tx.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, media.LibraryID).Scan(&encrypted); err != nil {
+		return false, err
+	}
+	if encrypted {
+		return false, errPlaneMediaNotFound
+	}
 	now = now.UTC()
-	moved, err := setMediaTrashedAt(ctx, s.catalogW, id, now)
-	if err != nil || !moved {
+	moved, err := setMediaTrashedAt(ctx, tx, id, now)
+	if err != nil {
+		return false, err
+	}
+	if !moved {
+		return false, errPlaneMediaNotFound
+	}
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return false, err
 	}
 	// Emit AFTER the catalog write committed (cross-DB ordering: see

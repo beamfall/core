@@ -68,15 +68,27 @@ type bulkEditItemState struct {
 
 const encryptedBulkEditError = "bulk editing is unavailable for encrypted media"
 
-func (s *Store) rejectEncryptedBulkEditTargetsLocked(ctx context.Context, visible map[MediaID]Media) error {
-	for id := range visible {
-		plane, err := s.catalogPlaneForMediaLocked(ctx, id)
-		if err != nil {
+func rejectEncryptedBulkEditTargets(ctx context.Context, q queryRower, visible map[MediaID]Media) error {
+	checked := make(map[LibraryID]bool)
+	for _, media := range visible {
+		if checked[media.LibraryID] {
+			continue
+		}
+		if err := rejectEncryptedBulkEditLibrary(ctx, q, media.LibraryID); err != nil {
 			return err
 		}
-		if plane.encrypted {
-			return ValidationError(encryptedBulkEditError)
-		}
+		checked[media.LibraryID] = true
+	}
+	return nil
+}
+
+func rejectEncryptedBulkEditLibrary(ctx context.Context, q queryRower, id LibraryID) error {
+	var encrypted bool
+	if err := q.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, id).Scan(&encrypted); err != nil {
+		return err
+	}
+	if encrypted {
+		return ValidationError(encryptedBulkEditError)
 	}
 	return nil
 }
@@ -97,7 +109,7 @@ func (s *Store) BulkEditPreview(ctx context.Context, ids []MediaID, fields []Med
 	if err != nil {
 		return nil, err
 	}
-	if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
+	if err := rejectEncryptedBulkEditTargets(ctx, s.catalogR, visible); err != nil {
 		return nil, err
 	}
 	edited := fieldNameSet(fields)
@@ -136,6 +148,16 @@ func (s *Store) BulkEditPreview(ctx context.Context, ids []MediaID, fields []Med
 // fields change). Returns the batch id (the undo handle) and the affected
 // count. An empty visible set writes no batch and reports zero affected.
 func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []MediaField, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
+	return s.bulkEditApply(ctx, ids, fields, filter, now, false)
+}
+
+// BulkEditApplyAll requires every admitted Media ID to remain visible in the
+// write transaction. If any target is unavailable, the whole edit is refused.
+func (s *Store) BulkEditApplyAll(ctx context.Context, ids []MediaID, fields []MediaField, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
+	return s.bulkEditApply(ctx, ids, fields, filter, now, true)
+}
+
+func (s *Store) bulkEditApply(ctx context.Context, ids []MediaID, fields []MediaField, filter LibraryFilter, now time.Time, requireAll bool) (BulkOpBatch, error) {
 	if err := validateMediaFields(fields); err != nil {
 		return BulkOpBatch{}, ValidationError(err.Error())
 	}
@@ -147,25 +169,22 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 	if err := s.guardLocked(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	visible, err := s.visibleMediaBatchSQL(ctx, ids, filter)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-	if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
-		return BulkOpBatch{}, err
+	var preliminary map[MediaID]Media
+	if !requireAll {
+		var err error
+		preliminary, err = s.visibleMediaBatchSQL(ctx, ids, filter)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
 	}
 	editedNames := make([]string, 0, len(fields))
 	for _, f := range fields {
 		editedNames = append(editedNames, f.Name)
 	}
-	// Dedup and drop out-of-scope ids BEFORE touching the DB: an empty result
-	// here means no batch is written at all (no BeginTx, no rollback round
-	// trip either) — same "empty visible set writes no batch" contract as
-	// before, just without opening a transaction to discover it.
 	editIDs := make([]MediaID, 0, len(ids))
 	seen := map[MediaID]bool{}
 	for _, id := range ids {
-		if _, ok := visible[id]; !ok || seen[id] {
+		if _, visible := preliminary[id]; seen[id] || (!requireAll && !visible) {
 			continue
 		}
 		seen[id] = true
@@ -180,6 +199,22 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 		return BulkOpBatch{}, err
 	}
 	defer tx.Rollback()
+
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	readers := mediaReaders{catalog: tx, encrypted: s.encryptedMediaReaderLocked}
+	visible, err := visibleLibraryWriteMedia(ctx, readers, editIDs, filter, live)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if len(visible) != len(editIDs) {
+		return BulkOpBatch{}, errPlaneMediaNotFound
+	}
+	if err := rejectEncryptedBulkEditTargets(ctx, tx, visible); err != nil {
+		return BulkOpBatch{}, err
+	}
 
 	batchID, err := newBatchID()
 	if err != nil {
@@ -218,7 +253,7 @@ func (s *Store) BulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 		return BulkOpBatch{}, err
 	}
 
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return BulkOpBatch{}, err
 	}
 	// Emit a realtime media.updated per edited Media AFTER the catalog tx
@@ -274,30 +309,31 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if kind == opKindMergeVersion {
 		return s.undoVersionMergeBatch(ctx, batchID, filter, now)
 	}
-	if kind == opKindBulkEdit {
-		ids, err := batchItemMediaIDs(ctx, s.catalogR, batchID)
-		if err != nil {
-			return BulkOpBatch{}, err
-		}
-		visible, err := s.visibleMediaBatchSQL(ctx, ids, filter)
-		if err != nil {
-			return BulkOpBatch{}, err
-		}
-		if err := s.rejectEncryptedBulkEditTargetsLocked(ctx, visible); err != nil {
-			return BulkOpBatch{}, err
-		}
-	}
-
-	items, err := batchItems(ctx, s.catalogR, batchID)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return BulkOpBatch{}, err
 	}
 	defer tx.Rollback()
+
+	if kind == opKindBulkEdit {
+		ids, err := batchItemMediaIDs(ctx, tx, batchID)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		readers := mediaReaders{catalog: tx, encrypted: s.encryptedMediaReaderLocked}
+		visible, err := visibleMediaBatch(ctx, readers, ids, filter)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		if err := rejectEncryptedBulkEditTargets(ctx, tx, visible); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
+
+	items, err := batchItems(ctx, tx, batchID)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 
 	reverted := 0
 	// Realtime events to emit per reverted item, AFTER the catalog tx commits
@@ -316,7 +352,8 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	for _, item := range items {
 		// Re-confirm visibility under the caller's scope at undo time.
-		if _, err := visibleMediaTx(ctx, tx, item.MediaID, filter); err != nil {
+		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, filter)
+		if err != nil {
 			if errors.Is(err, errMediaNotVisible) {
 				continue
 			}
@@ -324,6 +361,11 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 		switch kind {
 		case opKindBulkEdit:
+			// Undo may restore fields on a trashed shared row. The live
+			// precheck above excludes those rows.
+			if err := rejectEncryptedBulkEditLibrary(ctx, tx, libraryID); err != nil {
+				return fail(err)
+			}
 			if err := undoBulkEditItemTx(ctx, tx, item); err != nil {
 				return fail(err)
 			}
@@ -439,7 +481,7 @@ func appendBatchItemTx(ctx context.Context, tx *sql.Tx, batchID string, seq int,
 	return err
 }
 
-func batchItems(ctx context.Context, db *sql.DB, batchID string) ([]opBatchItem, error) {
+func batchItems(ctx context.Context, db rowsQueryer, batchID string) ([]opBatchItem, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT seq, media_id, prior_state FROM op_batch_item WHERE batch_id = ? ORDER BY seq`, batchID)
 	if err != nil {
@@ -457,7 +499,7 @@ func batchItems(ctx context.Context, db *sql.DB, batchID string) ([]opBatchItem,
 	return items, rows.Err()
 }
 
-func batchItemMediaIDs(ctx context.Context, db *sql.DB, batchID string) ([]MediaID, error) {
+func batchItemMediaIDs(ctx context.Context, db rowsQueryer, batchID string) ([]MediaID, error) {
 	rows, err := db.QueryContext(ctx, `SELECT media_id FROM op_batch_item WHERE batch_id = ?`, batchID)
 	if err != nil {
 		return nil, err

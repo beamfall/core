@@ -84,7 +84,7 @@ func (h *Handler) setMediaFieldLock(ctx context.Context, scope auth.Scope, req r
 		return nil, clientError("locked is required")
 	}
 	revert, _ := newVars(req).Bool("revert")
-	locks, err := h.store.SetMediaFieldLock(ctx, store.MediaID(mediaID), field, locked, scope.LibraryFilter())
+	locks, err := h.store.SetMediaFieldLock(ctx, store.MediaID(mediaID), field, locked, scope.LibraryWriteFilter(store.LibraryWriteManager|store.LibraryWriteAdult))
 	if err != nil {
 		return nil, err
 	}

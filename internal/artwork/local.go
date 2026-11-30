@@ -124,6 +124,106 @@ func (s *Service) ImportManualArtwork(ctx context.Context, id store.MediaID, slo
 	return err
 }
 
+// StageManualArtwork prepares a manual pick without touching its live slot.
+// commit calls publish under the catalog authorization boundary. The directory
+// lock covers publication and any rollback so neither can overwrite a later
+// artwork write. A manual pick leaves the sidecar lock in place (ADR-0072).
+func (s *Service) StageManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
+	if !ValidSlot(slot) {
+		return fmt.Errorf("unknown artwork slot %q", slot)
+	}
+	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+		return store.ValidationError("media not found")
+	}
+	dst := s.ArtworkPath(id, slot)
+	dir := filepath.Dir(dst)
+	unlock, err := s.lockDerivative(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(dir, ".artwork-pick-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+
+	image := filepath.Join(stage, filepath.Base(dst))
+	if err := s.writeArtworkImage(ctx, image, string(id), data); err != nil {
+		return err
+	}
+	if err := os.Chmod(image, 0o600); err != nil {
+		return err
+	}
+	paths := []string{generatedMarkerPath(dst), embeddedMarkerPath(dst), importedMarkerPath(dst), manualMarkerPath(dst), dst}
+	replacements := []string{"", "", importedMarkerPath(image), manualMarkerPath(image), image}
+	for _, marker := range replacements[2:4] {
+		if err := os.WriteFile(marker, nil, 0o600); err != nil {
+			return err
+		}
+	}
+	for _, replacement := range replacements[2:] {
+		if err := syncFile(replacement); err != nil {
+			return err
+		}
+	}
+
+	// Save the live files by link so their exact bytes and timestamps survive
+	// a failed publication. Rename the new image only once its markers exist.
+	backups := make([]string, len(paths))
+	changed := 0
+	err = commit(func() error {
+		for i, path := range paths {
+			backup := filepath.Join(stage, "prior-"+filepath.Base(path))
+			if err := os.Link(path, backup); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			backups[i] = backup
+		}
+		for i, path := range paths {
+			if replacement := replacements[i]; replacement != "" {
+				if err := os.Rename(replacement, path); err != nil {
+					return err
+				}
+			} else if err := removeArtworkFile(path); err != nil {
+				return err
+			}
+			changed++
+		}
+		return syncDir(dir)
+	})
+	if err != nil {
+		if changed == 0 {
+			return err
+		}
+		for i := changed - 1; i >= 0; i-- {
+			if backups[i] == "" {
+				err = errors.Join(err, removeArtworkFile(paths[i]))
+			} else {
+				err = errors.Join(err, os.Rename(backups[i], paths[i]))
+			}
+		}
+		s.versions.forget(dst)
+		return errors.Join(err, syncDir(dir))
+	}
+	s.invalidateImportedArtwork(dst, slot)
+	s.recordDominantColor(dst, slot)
+	return nil
+}
+
+func removeArtworkFile(path string) error {
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // RevertManualArtwork gives a Media slot back from an operator pick. When the
 // slot's lock marker names a local sidecar inside one of the Media's Library
 // roots, that sidecar is imported again at once. Otherwise, or when the

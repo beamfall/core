@@ -1,19 +1,178 @@
 package graph
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/artwork"
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
 func pinCandidateForTest(t *testing.T, handler *Handler, mediaID store.MediaID, slot, candidateID string) (ArtworkCandidateInfo, error) {
 	t.Helper()
-	return handler.pinArtworkCandidate(context.Background(), managerScope(), request{
+	return handler.pinArtworkCandidate(t.Context(), artworkManagerScope(t, handler), request{
 		Variables: map[string]any{"mediaID": string(mediaID), "slot": slot, "candidateID": candidateID},
 	})
+}
+
+func artworkManagerScope(t *testing.T, handler *Handler) auth.Scope {
+	t.Helper()
+	scope, err := handler.auth.Scope(t.Context(), "session-manager")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scope
+}
+
+type revokingArtworkScaler struct {
+	beforeWrite func(context.Context) error
+}
+
+func (revokingArtworkScaler) FrameGrab(context.Context, string, float64, int, string) error {
+	return errors.New("unexpected frame grab")
+}
+
+func (s revokingArtworkScaler) ScaleImage(ctx context.Context, src string, _ int, dst string) error {
+	data, err := os.ReadFile(src) // #nosec G304 -- the real importer creates this test fixture path.
+	if err != nil {
+		return err
+	}
+	if err := s.beforeWrite(ctx); err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o600) // #nosec G703 -- the importer owns this path beneath t.TempDir.
+}
+
+func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
+	for _, operation := range []string{"candidate", "upload"} {
+		t.Run(operation, func(t *testing.T) {
+			handler, st := newIdentifyTestHandler(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			scope := artworkManagerScope(t, handler)
+			const slot = artwork.SlotPoster
+			const previousSource = "https://img.example.test/previous.jpg"
+			const nextSource = "https://img.example.test/next.jpg"
+			const title = "Test Artwork"
+			previous := testPNG(t)
+			next := append(bytes.Clone(previous), []byte("new artwork")...)
+			mediaID := store.MediaID("media-alpha")
+			var recordID string
+			if operation == "upload" {
+				recordID = queueTestRecord(t, st, "/media/revoked-artwork-upload.mkv")
+				digest := sha256.Sum256(next)
+				pending := errors.New("leave reservation pending")
+				_, err := st.CreateManualMediaFromUnmatched(ctx, recordID, "library-local", title, 0, hex.EncodeToString(digest[:]), time.Now(),
+					func(id store.MediaID) error {
+						mediaID = id
+						return pending
+					},
+				)
+				if !errors.Is(err, pending) || mediaID == "media-alpha" {
+					t.Fatalf("reserve upload Media = %q, %v", mediaID, err)
+				}
+			} else if err := st.UpsertArtworkCandidate(ctx, mediaID, slot, nextSource, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertArtworkCandidate(ctx, mediaID, slot, previousSource, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			previousID := store.ArtworkCandidateID(mediaID, slot, previousSource)
+			if err := st.MarkArtworkCandidateApplied(ctx, previousID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.SetMediaFieldLock(ctx, mediaID, store.ArtworkLockField(slot), true, scope.LibraryFilter()); err != nil {
+				t.Fatal(err)
+			}
+
+			dir := t.TempDir()
+			seed := artwork.NewService(st, nil, dir)
+			if err := seed.ImportManualArtwork(ctx, mediaID, slot, previous); err != nil {
+				t.Fatal(err)
+			}
+			path := seed.ArtworkPath(mediaID, slot)
+			// Distinct marker contents detect deletion and recreation as well as loss.
+			markers := map[string][]byte{
+				".lock": []byte("sidecar lock"), ".manual": []byte("manual"), ".imported": []byte("imported"),
+			}
+			for suffix, data := range markers {
+				if err := os.WriteFile(path+suffix, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			color, err := os.ReadFile(path + ".color") // #nosec G304 -- artwork fixture beneath t.TempDir.
+			if err != nil {
+				t.Fatal(err)
+			}
+			markers[".color"] = color
+
+			var scaled bool
+			importer := artwork.NewService(st, revokingArtworkScaler{beforeWrite: func(ctx context.Context) error {
+				scaled = true
+				return st.RevokeDevice(ctx, scope.DeviceID)
+			}}, dir)
+			handler.SetArtworkCandidateServices(&fakeArtworkCandidateFetcher{data: next}, importer)
+			if operation == "candidate" {
+				_, err = handler.pinArtworkCandidate(ctx, scope, request{Variables: map[string]any{
+					"mediaID": string(mediaID), "slot": slot, "candidateID": store.ArtworkCandidateID(mediaID, slot, nextSource),
+				}})
+			} else {
+				_, err = handler.CreateMediaFromUnmatchedArtwork(ctx, scope, recordID, "library-local", title, 0, next)
+				record, readErr := st.UnmatchedRecordByID(ctx, recordID, scope.LibraryFilter())
+				if readErr != nil || record.Resolved() || record.MediaID != mediaID {
+					t.Fatalf("upload reservation after refusal = %+v, %v", record, readErr)
+				}
+			}
+			if !scaled || !errors.Is(err, store.ErrDeviceRevoked) {
+				t.Fatalf("scaled=%t, mutation error = %v, want revoked device refusal", scaled, err)
+			}
+
+			// Read the persisted slot with a fresh service, without any cached version.
+			reopened := artwork.NewService(st, nil, dir)
+			path = reopened.ArtworkPath(mediaID, slot)
+			markers[""] = previous
+			for suffix, want := range markers {
+				got, err := os.ReadFile(path + suffix) // #nosec G304 -- artwork fixture beneath t.TempDir.
+				if err != nil || !bytes.Equal(got, want) {
+					t.Errorf("persisted artwork %q changed: %v (got %d bytes, want %d)", suffix, err, len(got), len(want))
+				}
+			}
+			entries, err := os.ReadDir(filepath.Dir(path))
+			if err != nil || len(entries) != len(markers) {
+				t.Errorf("slot directory after refusal = %v, %v", entries, err)
+			}
+			candidates, err := st.ArtworkCandidates(ctx, mediaID, slot, scope.LibraryFilter())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCandidates := 2
+			if operation == "upload" {
+				wantCandidates = 1
+			}
+			if len(candidates) != wantCandidates {
+				t.Errorf("candidates after refusal = %v, want %d candidates", candidates, wantCandidates)
+			}
+			for _, candidate := range candidates {
+				if candidate.Applied != (candidate.ID == previousID) ||
+					candidate.SourceURL == artwork.UploadedSourceURL(next) {
+					t.Errorf("unexpected candidate after refusal: %+v", candidate)
+				}
+			}
+			if !slotLocked(t, st, mediaID, slot) {
+				t.Error("previous candidate lost its lock")
+			}
+		})
+	}
 }
 
 func slotLocked(t *testing.T, st *store.Store, mediaID store.MediaID, slot string) bool {
@@ -93,7 +252,7 @@ func TestSetMediaFieldLockRevertGivesArtworkSlotBack(t *testing.T) {
 		if revert {
 			vars["revert"] = true
 		}
-		if _, err := handler.setMediaFieldLock(ctx, managerScope(), request{Variables: vars}); err != nil {
+		if _, err := handler.setMediaFieldLock(ctx, artworkManagerScope(t, handler), request{Variables: vars}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -119,7 +278,7 @@ func TestSetMediaFieldLockRevertGivesArtworkSlotBack(t *testing.T) {
 
 	// Revert on a non-artwork field is a plain unlock.
 	vars := map[string]any{"mediaID": "media-alpha", "field": "title", "locked": false, "revert": true}
-	if _, err := handler.setMediaFieldLock(ctx, managerScope(), request{Variables: vars}); err != nil {
+	if _, err := handler.setMediaFieldLock(ctx, artworkManagerScope(t, handler), request{Variables: vars}); err != nil {
 		t.Fatal(err)
 	}
 	if len(importer.reverted) != 1 {

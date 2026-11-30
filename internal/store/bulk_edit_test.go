@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -255,6 +256,48 @@ func TestBulkEditRejectsEncryptedMediaWithoutPlaintextLeaks(t *testing.T) {
 	if events != 0 {
 		t.Fatalf("rejected encrypted undo emitted %d plaintext events", events)
 	}
+}
+
+func TestBulkEditRejectsLegacySharedRowOfEncryptedLibrary(t *testing.T) {
+	st, private := seededEncryptedMedia(t, "legacy-bulk-edit")
+	t.Cleanup(func() { _ = st.Close() })
+	ctx := t.Context()
+	const id MediaID = "media-archive"
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	prior := []MediaField{{Name: "caption", Type: EntityFieldText, Text: "legacy value"}}
+	legacyBatch, err := st.BulkEditApply(ctx, []MediaID{id}, prior, filter, time.Now())
+	writeScopeOK(t, err)
+	if legacyBatch.Affected != 1 {
+		t.Fatalf("legacy batch fixture = %+v", legacyBatch)
+	}
+	execWriteScopeSQL(t, st, `UPDATE media SET library_id = ? WHERE id = ?`, private.LibraryID, id)
+	plane, err := st.catalogPlaneForMediaLocked(ctx, id)
+	writeScopeOK(t, err)
+	if plane.encrypted {
+		t.Fatal("fixture Media must reside on the shared plane")
+	}
+	visible, err := st.MediaByIDs(ctx, []MediaID{id}, filter)
+	writeScopeOK(t, err)
+	if visible[id].LibraryID != private.LibraryID {
+		t.Fatalf("fixture Media was not visible in the encrypted Library: %+v", visible)
+	}
+
+	edit := []MediaField{{Name: "caption", Type: EntityFieldText, Text: "must never be written"}}
+	unchanged := assertWriteScopeUnchanged(t, st.catalogR, st.encryptedDBs[private.LibraryID].reader, st.eventsR)
+	batch, err := st.BulkEditApply(ctx, []MediaID{id}, edit, filter, time.Now())
+	if err != ValidationError(encryptedBulkEditError) || batch.ID != "" {
+		t.Fatalf("apply = %+v, %v, want encrypted Media refusal", batch, err)
+	}
+	unchanged()
+	if got := fieldByName(t, st, id)["caption"]; got.Text != prior[0].Text {
+		t.Fatalf("legacy field = %q, want %q", got.Text, prior[0].Text)
+	}
+	execWriteScopeSQL(t, st, `UPDATE media SET trashed_at_ms = 1 WHERE id = ?`, id)
+	unchanged = assertWriteScopeUnchanged(t, st.catalogR, st.eventsR)
+	if _, err := st.UndoBatch(ctx, legacyBatch.ID, filter, time.Now()); !errors.Is(err, ValidationError(encryptedBulkEditError)) {
+		t.Fatalf("undo on trashed legacy Media = %v, want encrypted Media refusal", err)
+	}
+	unchanged()
 }
 
 func TestUndoBatchUnknownBatch(t *testing.T) {

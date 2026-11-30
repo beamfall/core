@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,78 @@ import (
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
+
+func TestBulkTrashRechecksAdminSessionBetweenItems(t *testing.T) {
+	for _, action := range []string{"all", "selected"} {
+		for _, change := range []string{"end admin session", "demote device"} {
+			t.Run(action+"/"+change, func(t *testing.T) {
+				st, handler := setupHealthStore(t)
+				ctx := t.Context()
+				openManagerAdminSession(t, st)
+				scope, err := handler.auth.Scope(ctx, "session-manager")
+				if err != nil || !scope.Admin {
+					t.Fatalf("admin scope = %+v, %v", scope, err)
+				}
+				include := make(map[store.MediaID]bool)
+				for _, title := range []string{"broken-a", "broken-b"} {
+					id := bulkOpsImport(t, st, "library-local", title, "/media/local/"+title+".mp4", "sha256:"+title, title)
+					ok, err := st.SetMediaFileDecodeBroken(ctx, id, true, time.Now())
+					if err != nil || !ok {
+						t.Fatalf("mark %s broken = %v, %v", id, ok, err)
+					}
+					include[id] = true
+				}
+				before, err := st.LibraryHealthItems(ctx, "library-local", store.HealthBroken, scope.LibraryFilter(), 0)
+				if err != nil || len(before) < 2 {
+					t.Fatalf("initial broken Media = %+v, %v", before, err)
+				}
+				if err := handler.refreshHealthCache(ctx); err != nil {
+					t.Fatal(err)
+				}
+				var trashed []store.MediaID
+				handler.mutationAuditAppend = func(ctx context.Context, entry store.ActivityEntry) error {
+					if entry.Action == store.ActivityMediaTrash {
+						trashed = append(trashed, store.MediaID(entry.TargetID))
+						if len(trashed) == 1 {
+							var err error
+							if change == "end admin session" {
+								err = handler.auth.EndAdminSession(ctx, scope)
+							} else {
+								_, err = st.SetDeviceRole(ctx, scope.DeviceID, store.DeviceRoleViewer)
+							}
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					return nil
+				}
+				var result BulkOpResult
+				if action == "all" {
+					result, err = handler.bulkTrash(ctx, scope, "library-local", store.HealthBroken, nil)
+				} else {
+					result, err = handler.bulkTrashSelected(ctx, scope, "library-local", store.HealthBroken, include)
+				}
+				if len(trashed) != 1 || result.Affected != 1 || !errors.Is(err, store.ValidationError("media not found")) {
+					t.Fatalf("bulk trash = %+v, %v, audited Media = %v", result, err, trashed)
+				}
+				live, err := st.LibraryHealthItems(ctx, "library-local", store.HealthBroken, scope.LibraryFilter(), 0)
+				if err != nil || len(live) != len(before)-1 {
+					t.Fatalf("remaining broken Media = %+v, %v", live, err)
+				}
+				for _, item := range live {
+					if item.MediaID == trashed[0] {
+						t.Fatalf("trashed Media %q is still live", trashed[0])
+					}
+				}
+				counts, err := st.LibraryHealthCounts(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}})
+				if err != nil || len(counts) != 1 || counts[0].Counts[store.HealthBroken] != len(live) {
+					t.Fatalf("cached broken Media count = %+v, %v, want %d", counts, err, len(live))
+				}
+			})
+		}
+	}
+}
 
 // Library Health Dashboard bulk operations, the two not covered by
 // graph_health_test.go's bulk-merge slice: bulkRescanUnmatched (enqueues a scan

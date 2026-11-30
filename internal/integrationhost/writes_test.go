@@ -11,6 +11,7 @@ import (
 
 	"github.com/beamfall/core/internal/causation"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 var errNoSuchTarget = errors.New("not found")
@@ -62,7 +63,7 @@ type fakeWrites struct {
 	reads    int
 	// stamped is the time each outbox-emitting seam was told to stamp its rows.
 	stamped []time.Time
-	// metadataErr, when set, fails BulkEditApply before it writes anything.
+	// metadataErr, when set, fails BulkEditApplyAll before it writes anything.
 	metadataErr error
 }
 
@@ -83,7 +84,11 @@ func newFakeWrites() *fakeWrites {
 	}
 }
 
-func (f *fakeWrites) BulkEditApply(_ context.Context, ids []store.MediaID, _ []store.MediaField, _ store.LibraryFilter, now time.Time) (store.BulkOpBatch, error) {
+func (f *fakeWrites) SnapshotLibraryWriteFilter(_ context.Context, filter store.LibraryFilter) (store.LibraryFilter, error) {
+	return filter, nil
+}
+
+func (f *fakeWrites) BulkEditApplyAll(_ context.Context, ids []store.MediaID, _ []store.MediaField, _ store.LibraryFilter, now time.Time) (store.BulkOpBatch, error) {
 	if f.metadataErr != nil {
 		return store.BulkOpBatch{}, f.metadataErr
 	}
@@ -692,5 +697,82 @@ func TestRefusedMetadataHoldsNoDescendantReservation(t *testing.T) {
 	writes.metadataErr = nil
 	if _, err := h.WriteMetadata(ctx, []string{"m-1"}, []MetadataField{{Name: "n", Type: "flag"}}); err != nil {
 		t.Fatalf("a valid write was refused after refused calls: %v", err)
+	}
+}
+
+type policyChangeAudit func(context.Context, store.ActivityEntry) error
+
+func (record policyChangeAudit) AppendActivity(ctx context.Context, entry store.ActivityEntry) error {
+	return record(ctx, entry)
+}
+
+func TestMetadataWriteRechecksBoundProfile(t *testing.T) {
+	st := storetest.Open(t)
+	cap, ctx := writeCap(t)
+	profile := store.ProfileID("profile-default")
+	deps := Deps{Profiles: st, Scope: st, Metadata: st, Causation: cap}
+	var audited bool
+	deps.Audit = policyChangeAudit(func(ctx context.Context, entry store.ActivityEntry) error {
+		if entry.Action != store.ActivityPluginMetadataWrite || entry.ProfileID != profile {
+			t.Fatalf("unexpected metadata audit: %+v", entry)
+		}
+		// The worker has resolved the visible target and admitted the call.
+		audited = true
+		_, err := st.SetProfileLibraries(ctx, profile, []store.LibraryID{"library-archive"})
+		return err
+	})
+	grant := approvedBound("p", PermWriteMetadata)
+	grant.BoundProfileID = profile
+	h := hostWith("p", deps, grant)
+	batch, err := h.WriteMetadata(ctx, []string{"media-alpha"}, []MetadataField{{Name: "summary", Type: "text", Text: "Edited"}})
+	if !audited || !errors.Is(err, store.ValidationError("media not found")) || batch.ID != "" {
+		t.Fatalf("metadata write returned %+v, %v after Library grant removal (audit ran: %t)", batch, err, audited)
+	}
+	item, err := st.Media(ctx, "media-alpha", store.LibraryFilter{AllLibraries: true})
+	if err != nil || item.Summary == "Edited" {
+		t.Fatalf("read after refusal = %+v, %v", item, err)
+	}
+}
+
+func TestMetadataWriteRefusesRestrictedLibraryAfterAdmission(t *testing.T) {
+	st := storetest.Open(t)
+	stamp := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return stamp }
+	cap := causation.NewCausationCap(causation.DefaultLimits(), clock)
+	token, err := cap.TokenFor("outbox:writes", stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := causation.WithToken(t.Context(), token)
+	const id = "media-alpha"
+	const library = "library-local"
+	key := descendantKey(store.OutboxAggregateMedia, id, stamp)
+	deps := Deps{Profiles: st, Scope: st, Metadata: st, Causation: cap}
+	audited := false
+	deps.Audit = policyChangeAudit(func(ctx context.Context, entry store.ActivityEntry) error {
+		audited = true
+		if cap.Inherited(key) != token || entry.LibraryID != library {
+			t.Fatalf("audit reached before metadata admission: %+v", entry)
+		}
+		return st.UpdateLibraryRestricted(ctx, library, true)
+	})
+	grant := approvedBound("p", PermWriteMetadata)
+	grant.BoundProfileID = "profile-default"
+	h := NewHost("p", deps, fixedGrants{grants: map[string][]Grant{"p": {grant}}}, clock)
+	batch, err := h.WriteMetadata(ctx, []string{id}, []MetadataField{{Name: "summary", Type: "text", Text: "Edited"}})
+	if !audited || !errors.Is(err, store.ValidationError("media not found")) || batch.ID != "" {
+		t.Fatalf("write after Library restriction = %+v, %v (audit ran: %t)", batch, err, audited)
+	}
+	if cap.Inherited(key) != "" {
+		t.Fatal("refused edit kept its descendant reservation")
+	}
+	fields, err := st.MediaFields(ctx, id, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range fields {
+		if field.Name == "summary" && field.Text == "Edited" {
+			t.Fatal("refused edit changed the summary field")
+		}
 	}
 }

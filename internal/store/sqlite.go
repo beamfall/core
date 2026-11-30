@@ -1900,8 +1900,9 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 }
 
 type mediaReaders struct {
-	catalog   rowsQueryer
-	encrypted func(LibraryID) rowsQueryer
+	skipShared bool
+	catalog    rowsQueryer
+	encrypted  func(LibraryID) rowsQueryer
 }
 
 func (s *Store) encryptedMediaReaderLocked(id LibraryID) rowsQueryer {
@@ -2007,25 +2008,27 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 	for start := 0; start < len(ids); start += chunkSize {
 		chunk := ids[start:min(start+chunkSize, len(ids))]
 		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk)+len(certArgs))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		args = append(args, certArgs...)
-		// #nosec G202 -- columns is a fixed column list; only generated placeholders and closed certification SQL are interpolated.
-		err := read(readers.catalog, `
-			SELECT `+columns+`
-			FROM media m
-			WHERE m.id IN (`+placeholders+`)
-			  AND m.trashed_at_ms IS NULL`+certClause+`
-		`, args, func(media Media) bool { return visibleLibraries[media.LibraryID] })
-		if err != nil {
-			return err
+		if !readers.skipShared {
+			args := make([]any, 0, len(chunk)+len(certArgs))
+			for _, id := range chunk {
+				args = append(args, id)
+			}
+			args = append(args, certArgs...)
+			// #nosec G202 -- columns is a fixed column list; only generated placeholders and closed certification SQL are interpolated.
+			err := read(readers.catalog, `
+				SELECT `+columns+`
+				FROM media m
+				WHERE m.id IN (`+placeholders+`)
+				  AND m.trashed_at_ms IS NULL`+certClause+`
+			`, args, func(media Media) bool { return visibleLibraries[media.LibraryID] })
+			if err != nil {
+				return err
+			}
 		}
 
 		for _, library := range libraries {
 			libraryID := library.ID
-			if !library.Encrypted || !visibleLibraries[libraryID] {
+			if readers.encrypted == nil || !library.Encrypted || !visibleLibraries[libraryID] {
 				continue
 			}
 			reader := readers.encrypted(libraryID)
