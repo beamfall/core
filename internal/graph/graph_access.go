@@ -81,6 +81,9 @@ func (h *Handler) requestAccess(ctx context.Context, scope auth.Scope, req reque
 	if mediaID == "" {
 		return AccessRequestInfo{}, clientError("mediaID is required")
 	}
+	if err := h.requireRequestableMedia(ctx, scope, store.MediaID(mediaID)); err != nil {
+		return AccessRequestInfo{}, err
+	}
 	now := time.Now().UTC()
 	created, err := h.store.CreateAccessRequest(ctx, store.AccessRequestInput{
 		ProfileID: scope.ProfileID,
@@ -99,6 +102,35 @@ func (h *Handler) requestAccess(ctx context.Context, scope auth.Scope, req reque
 		return AccessRequestInfo{}, err
 	}
 	return accessRequestInfo(created), nil
+}
+
+// errMediaNotRequestable (NOT_FOUND) is the one answer requestAccess gives for an unknown
+// id, Media the caller cannot browse (hide-mode ceiling, unrevealed restricted
+// Library, ungranted or Sealed Library) and Media it can already play, so the
+// mutation is not an existence oracle (CORE-3797).
+var errMediaNotRequestable = clientError("media not found")
+
+// requireRequestableMedia admits only Media that passes the caller's browse
+// filter and is Locked for it: ADR-0113 limits a request to visible-but-blocked
+// items. Store "not found" answers collapse into errMediaNotRequestable; any
+// other failure is an internal error and passes through.
+func (h *Handler) requireRequestableMedia(ctx context.Context, scope auth.Scope, id store.MediaID) error {
+	filter := scope.LibraryFilter()
+	if _, err := h.store.Media(ctx, id, filter); err != nil {
+		var notFound store.ValidationError
+		if errors.As(err, &notFound) {
+			return errMediaNotRequestable
+		}
+		return err
+	}
+	locked, err := h.store.LockedMediaIDs(ctx, filter, []store.MediaID{id})
+	if err != nil {
+		return err
+	}
+	if !locked[id] {
+		return errMediaNotRequestable
+	}
+	return nil
 }
 
 // resolveAccessRequest resolves a pending access request.
