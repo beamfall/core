@@ -1076,3 +1076,60 @@ func TestArtworkSidecarSupersedesAppliedUploadAfterUnlock(t *testing.T) {
 	}
 	check("restart", svc)
 }
+
+// Re-locking the slot after a sidecar replaced an unlocked upload pins the
+// sidecar. The lock must not be read as evidence for the older upload.
+func TestArtworkRelockedSidecarKeepsReplacedUploadOut(t *testing.T) {
+	for _, journaled := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "journaled"}[journaled], func(t *testing.T) {
+			const id = store.MediaID("media-alpha")
+			const owner = store.LibraryID("library-local")
+			ctx := store.WithArtworkOwner(t.Context(), owner)
+			filter := store.LibraryFilter{AllLibraries: true}
+			dataDir := storetest.MigratedDataDir(t)
+			st := storetest.OpenAt(t, dataDir)
+			svc := NewService(st, &fakeScaler{}, dataDir)
+			original := []byte("replaced upload")
+			if !journaled {
+				legacyUploadPin(t, st, svc, id, owner, original)
+			} else {
+				if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+					t.Fatal(err)
+				}
+				source := UploadedSourceURL(original)
+				if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+					WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+					MediaID:     id, Slot: SlotPoster, SourceURL: source,
+					Activity: store.ActivityEntry{LibraryID: owner},
+					WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+						return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, original, true, apply)
+					},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+				_, err := st.SetMediaFieldLock(ctx, id, store.ArtworkLockField(SlotPoster), false, filter)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+			if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+				t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
+			}
+			// Lock the sidecar without the artwork lock, so no recovery runs
+			// between the import and the re-lock.
+			if _, err := st.SetMediaFieldLock(ctx, id, store.ArtworkLockField(SlotPoster), true, filter); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.WithMediaArtworkMutation(ctx, id, func(context.Context) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			dst := svc.PosterPath(id)
+			if regularFileExists(selectionMarkerPath(dst)) || !regularFileExists(lockMarkerPath(dst)) {
+				t.Fatal("re-locking the sidecar republished the upload it replaced")
+			}
+		})
+	}
+}

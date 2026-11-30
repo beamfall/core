@@ -265,7 +265,10 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	}
 	var selectedID, selectedSource, selectedPublication string
 	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(sel store.ArtworkSlotSelection) error {
-		if sel.CandidateID != "" && IsUploadedSource(sel.SourceURL) && (sel.Manual || !sidecarSupersedes(dst)) {
+		// A completed sidecar import replaced the upload. A manual lock does
+		// not say which image it pins, and an upload still active under a
+		// stale sidecar lock needs no restore.
+		if sel.CandidateID != "" && IsUploadedSource(sel.SourceURL) && !sidecarSupersedes(dst) {
 			selectedID, selectedSource, selectedPublication = sel.CandidateID, sel.SourceURL, sel.Publication
 		}
 		return nil
@@ -396,9 +399,10 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 		// An applied upload remains the poster after a plain unlock.
 		uploadedPoster := slot == SlotPoster && IsUploadedSource(sel.SourceURL)
 		// A local sidecar imported after the unlock replaced the upload. The
-		// retained copy must not be republished over it. A manual lock or a
-		// verified active selection means the sidecar lock is stale.
-		if applied && !record.Revert && uploadedPoster && !manual && !current && sidecarSupersedes(dst) {
+		// retained copy must not be republished over it. Only a verified
+		// active selection means the sidecar lock is stale: a manual lock
+		// taken after the import pins the sidecar, not the upload.
+		if applied && !record.Revert && uploadedPoster && !current && sidecarSupersedes(dst) {
 			return discardArtworkSelection(path)
 		}
 		// Only the publication the catalog committed may be completed. A
