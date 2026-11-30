@@ -23,8 +23,11 @@ const (
 	MaxSources = 5000
 	// MaxSlotsPerSource caps the Schedule Slots kept per Live Source in one window.
 	MaxSlotsPerSource = 2000
-	// MaxWindow is the longest schedule window core keeps.
-	MaxWindow = 14 * 24 * time.Hour
+	// MaxLocatorBytes caps a Live Source's opaque locator.
+	MaxLocatorBytes = 4096
+	// MaxWindow is the longest schedule window core keeps: 6 hours back plus
+	// 14 days ahead (ADR-0244 D3).
+	MaxWindow = 14*24*time.Hour + 6*time.Hour
 	// maxTextBytes caps every free-text field; longer text is cut on a rune boundary.
 	maxTextBytes = 4096
 	// maxTags caps the tags kept on one slot.
@@ -97,8 +100,9 @@ func ValidKey(key string) bool {
 }
 
 // NormalizeLineup validates and orders a lineup. It refuses the whole lineup
-// on an invalid or duplicate key or when it holds more than MaxSources, so an
-// ingest never stores part of one. Text is trimmed and capped, a negative
+// on an invalid or duplicate key, a locator longer than MaxLocatorBytes, or
+// when it holds more than MaxSources, so an ingest never stores part of one.
+// The error names the key but never the locator. Text is trimmed and capped, a negative
 // MaxTunes becomes 0 (no limit), and the result is ordered by display number
 // in natural order, then title, then key.
 func NormalizeLineup(sources []Source) ([]Source, error) {
@@ -113,6 +117,9 @@ func NormalizeLineup(sources []Source) ([]Source, error) {
 		}
 		if _, dup := seen[src.Key]; dup {
 			return nil, &LineupError{Key: src.Key, Reason: "duplicate key"}
+		}
+		if len(src.Locator) > MaxLocatorBytes {
+			return nil, &LineupError{Key: src.Key, Reason: fmt.Sprintf("locator longer than %d bytes", MaxLocatorBytes)}
 		}
 		seen[src.Key] = struct{}{}
 		src.Number = cleanText(src.Number)

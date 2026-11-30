@@ -69,6 +69,21 @@ func TestNormalizeLineupRefusals(t *testing.T) {
 	}
 }
 
+func TestNormalizeLineupLocatorBound(t *testing.T) {
+	if _, err := NormalizeLineup([]Source{{Key: "k", Locator: strings.Repeat("l", MaxLocatorBytes)}}); err != nil {
+		t.Fatalf("locator at the bound refused: %v", err)
+	}
+	secret := "secret-" + strings.Repeat("l", MaxLocatorBytes)
+	_, err := NormalizeLineup([]Source{{Key: "ok"}, {Key: "k", Locator: secret}})
+	var le *LineupError
+	if !errors.As(err, &le) || le.Key != "k" {
+		t.Fatalf("err = %v, want LineupError for key \"k\"", err)
+	}
+	if strings.Contains(err.Error(), "secret-") {
+		t.Fatal("lineup error echoes the locator")
+	}
+}
+
 func TestNormalizeLineupCleansFields(t *testing.T) {
 	got, err := NormalizeLineup([]Source{{Key: "k", Title: "  News \xff ", MaxTunes: -3, ArtworkRef: " art:1 "}})
 	if err != nil {
@@ -91,6 +106,13 @@ func TestWindowValidate(t *testing.T) {
 	}
 	if err := (Window{From: base, To: base.Add(MaxWindow)}).Validate(); err != nil {
 		t.Fatal(err)
+	}
+	// ADR-0244 D3: 6 hours back plus 14 days ahead.
+	if MaxWindow != 14*24*time.Hour+6*time.Hour {
+		t.Fatalf("MaxWindow = %v, want 342h", MaxWindow)
+	}
+	if !errors.Is((Window{From: base, To: base.Add(MaxWindow + time.Nanosecond)}).Validate(), ErrInvalidWindow) {
+		t.Fatal("window one nanosecond over MaxWindow accepted")
 	}
 }
 

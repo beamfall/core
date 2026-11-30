@@ -14,9 +14,9 @@ ordered, non-overlapping model before anything is stored or served.
 
 - New stdlib-only leaf package `internal/livesource`:
   - `NormalizeLineup` validates Live Source keys, trims text, rejects duplicate keys, caps the
-    lineup size and sorts by display number in natural order, then title.
+    locator at 4096 bytes and the lineup size and sorts by display number in natural order, then title.
   - `NormalizeSchedule` drops slots with no duration or an unknown Live Source, clips slots to a
-    window of at most 14 days, sorts per source, repairs overlaps so a later start truncates the
+    window of at most 6 hours back plus 14 days ahead, sorts per source, repairs overlaps so a later start truncates the
     earlier slot, drops slots that share a start, and caps the slot count per source.
   - `NowNext` returns the airing and the following slot for a Live Source at an instant.
 - `internal/conformance/arch_test.go` whitelists the package as a leaf.

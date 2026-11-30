@@ -4,7 +4,7 @@
 
 Core SHALL normalize a plugin-supplied lineup before storing it: each Live Source key SHALL be a
 non-empty printable token of at most 128 bytes, keys SHALL be unique, the lineup SHALL hold at
-most 5000 Live Sources, text fields SHALL be trimmed, and the result SHALL be ordered by display
+most 5000 Live Sources, each locator SHALL be at most 4096 bytes, text fields SHALL be trimmed, and the result SHALL be ordered by display
 number in natural order and then by title. A lineup that breaks a key or size rule SHALL be
 refused as a whole.
 
@@ -20,7 +20,7 @@ refused as a whole.
 
 ### Requirement: Schedule window bounds
 
-Core SHALL normalize Schedule Slots against a window of at most 14 days. Slots with an end at or
+Core SHALL normalize Schedule Slots against a window of at most 6 hours back plus 14 days ahead. Slots with an end at or
 before their start, slots for a Live Source missing from the lineup, and slots wholly outside the
 window SHALL be dropped, and slots crossing a window edge SHALL be clipped to it. Each Live Source
 SHALL hold at most 2000 slots in a window.
