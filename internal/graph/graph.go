@@ -6734,7 +6734,7 @@ func artworkApplyError(err error) error {
 	case errors.Is(err, store.ErrArtworkProtected):
 		return clientError("artwork candidate pin unavailable")
 	case errors.Is(err, store.ErrArtworkSlotChanged):
-		return clientError(artworkSlotChangedMessage)
+		return clientError("artwork changed while the pick was prepared; try again")
 	default:
 		return err
 	}
