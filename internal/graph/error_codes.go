@@ -347,6 +347,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"offline pack is still building":                                                       ErrorCodeConflict,
 	"another offline pack build for the same selection is running; retry when it finishes": ErrorCodeConflict,
 	"the previous offline pack build is still finishing; retry shortly":                    ErrorCodeConflict,
+	"artwork changed while the pick was prepared; try again":                               ErrorCodeConflict, // CORE-3748
 	"queue has items; pass confirmReplace to replace it":                                   ErrorCodeConflict,
 	"eventID and expectedHistoryToken must be sent together":                               ErrorCodeInvalid,   // CORE-3619
 	"eventID is too long":                                                                  ErrorCodeInvalid,   // CORE-3619

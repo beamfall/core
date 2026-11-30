@@ -197,3 +197,21 @@ func TestRequestValueNeverReadsAsServerFailure(t *testing.T) {
 		}
 	}
 }
+
+// TestArtworkApplySlotChangedIsRetryableConflict is CORE-3748: a pick the
+// store refuses because the slot moved during normalization reaches the
+// client as CONFLICT with a retry message, not as a generic INTERNAL error.
+func TestArtworkApplySlotChangedIsRetryableConflict(t *testing.T) {
+	err := artworkApplyError(fmt.Errorf("pin: %w", store.ErrArtworkSlotChanged))
+	var ce clientError
+	if !errors.As(err, &ce) || string(ce) != artworkSlotChangedMessage {
+		t.Fatalf("artworkApplyError = %v, want clientError %q", err, artworkSlotChangedMessage)
+	}
+	if code := errorCode(err); code != ErrorCodeConflict {
+		t.Fatalf("errorCode = %s, want %s", code, ErrorCodeConflict)
+	}
+	other := errors.New("disk full")
+	if got := artworkApplyError(other); got != other {
+		t.Fatalf("artworkApplyError(other) = %v, want it unchanged", got)
+	}
+}

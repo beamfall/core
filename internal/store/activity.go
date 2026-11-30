@@ -413,6 +413,9 @@ func (s *Store) ActivityEntries(ctx context.Context, query ActivityQuery) ([]Act
 	if err := s.flushMediaRelationActivityLocked(ctx); err != nil {
 		return nil, err
 	}
+	if err := s.flushActivityOutboxLocked(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.flushSubscriptionRetentionActivityLocked(ctx); err != nil {
 		return nil, err
 	}
@@ -490,6 +493,9 @@ func (s *Store) ActivityByID(ctx context.Context, id int64, filter LibraryFilter
 		return ActivityEntry{}, err
 	}
 	if err := s.flushMediaRelationActivityLocked(ctx); err != nil {
+		return ActivityEntry{}, err
+	}
+	if err := s.flushActivityOutboxLocked(ctx); err != nil {
 		return ActivityEntry{}, err
 	}
 	libraries, err := loadLibraries(ctx, s.catalogR)
