@@ -11,6 +11,7 @@ import { findNodeBySlug, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useSession } from "@/lib/session";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { PosterSizeControl } from "../components/PosterSizeControl";
+import { ProfileFeed } from "../components/ProfileFeed";
 import { ViewerActions } from "../components/ViewerActions";
 import { artworkBucketURL, artworkSrcSet } from "../lib/artwork";
 import { sortCollections } from "../lib/collections";
@@ -35,10 +36,11 @@ import {
 } from "../lib/libraryViews";
 import "./library-categories.css";
 
-export type LibraryPivotName = "collections" | "categories";
+export type LibraryPivotName = "collections" | "categories" | "favorites";
 
 // The Collections and Categories pivots of a Library page (CORE-2437), at
-// /n/:nodeId/collections and /n/:nodeId/categories. The node resolves the way
+// /n/:nodeId/collections and /n/:nodeId/categories, and its Favorites pivot
+// (CORE-2992) at /n/:nodeId/favorites. The node resolves the way
 // the Library browse does: a node with no Library goes back to its own page,
 // and an old raw-ID address moves to the readable one.
 export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
@@ -80,7 +82,14 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
           heading={displayString(node.title, displayLocale)}
           aside={<PosterSizeControl className="ml-auto" />}
         />
-        {pivot === "collections" ? (
+        {pivot === "favorites" ? (
+          <ProfileFeed
+            key={node.libraryID}
+            kind="favorites"
+            filters={{ query: "", libraryID: node.libraryID, playedAfter: "" }}
+            empty={t("favoritesEmpty")}
+          />
+        ) : pivot === "collections" ? (
           <LibraryCollections key={node.libraryID} libraryID={node.libraryID} />
         ) : (
           <LibraryCategories

@@ -8,9 +8,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   addCollectionMedia,
   type CollectionInfo,
+  deleteCollection,
   removeCollectionMedia,
   reorderCollectionMedia,
   searchResult,
+  updateCollection,
 } from "@/lib/graphql";
 import type { SearchResultItem, SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -33,7 +35,9 @@ import {
 // CORE-1684): a playlist or a box set, its entries in curated order. Play all
 // hands the whole order to the player as its queue, so previous/next and
 // auto-advance walk the list. A Manager Device can reorder, remove and add
-// entries; Collections are household-shared, so every Profile sees the change.
+// entries, rename the Collection and move it to the trash, where Manage can
+// restore it (CORE-2992); Collections are household-shared, so every Profile
+// sees the change.
 export function CollectionPage() {
   const t = useT();
   const navigate = useNavigate();
@@ -102,6 +106,24 @@ export function CollectionPage() {
   function remove(id: string) {
     if (!collection) return;
     void save(() => removeCollectionMedia(collection.id, [id]));
+  }
+
+  function rename(name: string): Promise<boolean> {
+    if (!collection) return Promise.resolve(false);
+    return save(() => updateCollection({ id: collection.id, name }));
+  }
+
+  async function trash() {
+    if (!collection) return;
+    setSaving(true);
+    setSaveFailed(false);
+    try {
+      await deleteCollection(collection.id);
+      navigate("/collections", { replace: true });
+    } catch {
+      setSaveFailed(true);
+      setSaving(false);
+    }
   }
 
   function playAll() {
@@ -226,6 +248,13 @@ export function CollectionPage() {
         )}
         {collection && editing && isManager ? (
           <>
+            <CollectionSettings
+              key={collection.id}
+              name={collection.name}
+              disabled={saving}
+              onRename={rename}
+              onTrash={() => void trash()}
+            />
             <ol className="mydata-list" aria-label={collection.name}>
               {items.map((item, index) => (
                 <li key={item.id} className="mydata-row">
@@ -288,6 +317,79 @@ export function CollectionPage() {
         )}
       </div>
     </AppShell>
+  );
+}
+
+// The Collection's own edits: its name, and a move to the trash behind a
+// confirmation. The trash is recoverable from Manage, which the prompt says.
+function CollectionSettings({
+  name,
+  disabled,
+  onRename,
+  onTrash,
+}: {
+  name: string;
+  disabled: boolean;
+  onRename: (name: string) => Promise<boolean>;
+  onTrash: () => void;
+}) {
+  const t = useT();
+  const nameID = useId();
+  const [draft, setDraft] = useState(name);
+  const [confirming, setConfirming] = useState(false);
+  const trimmed = draft.trim();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!trimmed || trimmed === name || disabled) return;
+    if (await onRename(trimmed)) setDraft(trimmed);
+  }
+
+  return (
+    <div className="mydata-panel flex flex-col gap-3">
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={submit}
+        aria-label={t("viewerCollectionRename")}
+      >
+        <label htmlFor={nameID} className="flex min-w-48 flex-1 flex-col gap-1 text-sm">
+          {t("viewerCollectionsName")}
+          <Input
+            id={nameID}
+            value={draft}
+            maxLength={200}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        </label>
+        <Button type="submit" disabled={disabled || !trimmed || trimmed === name}>
+          {t("viewerCollectionRename")}
+        </Button>
+      </form>
+      {confirming ? (
+        <div role="group" aria-label={t("viewerCollectionTrash")} className="flex flex-col gap-2">
+          <p className="m-0 text-sm">{t("viewerCollectionTrashConfirm", { name })}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="destructive" disabled={disabled} onClick={onTrash}>
+              <Trash2 aria-hidden />
+              {t("viewerCollectionTrash")}
+            </Button>
+            <Button variant="outline" disabled={disabled} onClick={() => setConfirming(false)}>
+              {t("viewerCollectionCancel")}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Button
+          variant="outline"
+          className="self-start"
+          disabled={disabled}
+          onClick={() => setConfirming(true)}
+        >
+          <Trash2 aria-hidden />
+          {t("viewerCollectionTrash")}
+        </Button>
+      )}
+    </div>
   );
 }
 

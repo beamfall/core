@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  FolderPlus,
   Heart,
   ImageIcon,
   Info,
@@ -23,6 +24,7 @@ import { restoreMedia } from "@/lib/graphql";
 import type { EntityFieldInfo, GenericMediaInfo } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { AddToCollectionDialog } from "../components/AddToCollectionDialog";
 import { NotAvailable } from "../components/NotAvailable";
 import { ViewerFilmstrip } from "../components/ViewerFilmstrip";
 import { artworkBucketURL } from "../lib/artwork";
@@ -102,6 +104,8 @@ export function ImageViewerPage() {
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [rotation, setRotation] = useState(0);
   const [infoOpen, setInfoOpen] = useState(false);
+  // The Add to collection dialog, for the item it was opened on.
+  const [addingTo, setAddingTo] = useState<string | null>(null);
   const [fields, setFields] = useState<{ id: string; list: EntityFieldInfo[] } | null>(null);
   const drag = useRef<{ x: number; y: number; ox: number; oy: number; moved: boolean } | null>(
     null,
@@ -417,7 +421,7 @@ export function ImageViewerPage() {
     wakeChrome();
     return () => window.clearTimeout(idleTimer.current);
   }, [wakeChrome]);
-  const chromeHidden = chromeIdle && !overChrome && !infoOpen && !toast;
+  const chromeHidden = chromeIdle && !overChrome && !infoOpen && !toast && !addingTo;
 
   useEffect(() => {
     if (!infoOpen || !mediaId || fields?.id === mediaId) return;
@@ -436,6 +440,8 @@ export function ImageViewerPage() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       wakeChrome();
+      // The dialog owns the keyboard while it is open.
+      if (addingTo) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -501,6 +507,7 @@ export function ImageViewerPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    addingTo,
     canTrash,
     clip,
     close,
@@ -622,6 +629,17 @@ export function ImageViewerPage() {
               <RotateCw aria-hidden />
             </button>
           </>
+        )}
+        {isManager && (
+          <button
+            type="button"
+            className="bf-image-viewer-button"
+            onClick={() => setAddingTo(mediaId ?? null)}
+            disabled={!media || trashedHere}
+            aria-label={t("imageViewerAddToCollection")}
+          >
+            <FolderPlus aria-hidden />
+          </button>
         )}
         {canTrash && (
           <button
@@ -823,6 +841,10 @@ export function ImageViewerPage() {
           </aside>
         )}
       </div>
+
+      {addingTo && (
+        <AddToCollectionDialog mediaID={addingTo} title={title} onClose={() => setAddingTo(null)} />
+      )}
 
       {toast && (
         <div className="bf-image-viewer-toast" role="status">
