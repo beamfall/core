@@ -90,3 +90,37 @@ func TestJSONSubsetTreatsEnumValuesAsASet(t *testing.T) {
 		t.Fatal("an enum renaming a value passed as additive")
 	}
 }
+
+// TestAdditiveRefreshAllowsOnlyAProtocolIncrease pins CORE-3619's one scalar
+// exception: deviceSession.protocol levels are cumulative, so a higher level
+// is additive, a lower one is breaking, and every other scalar change still
+// needs a major bump.
+func TestAdditiveRefreshAllowsOnlyAProtocolIncrease(t *testing.T) {
+	base := Snapshot{ContractVersion: "3.11.0", DeviceSession: DeviceSessionContract{Method: "POST", Protocol: 1}}
+	previous, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bumped := base
+	bumped.ContractVersion = "3.12.0"
+	bumped.DeviceSession.Protocol = 2
+	if err := ValidateVersionTransition(previous, bumped); err != nil {
+		t.Fatalf("protocol increase rejected as breaking: %v", err)
+	}
+
+	higher, err := json.Marshal(bumped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowered := base
+	lowered.ContractVersion = "3.13.0"
+	if err := ValidateVersionTransition(higher, lowered); err == nil || !strings.Contains(err.Error(), "lowers deviceSession.protocol") {
+		t.Fatalf("protocol decrease passed as additive: %v", err)
+	}
+
+	otherScalar := bumped
+	otherScalar.DeviceSession.Method = "PUT"
+	if err := ValidateVersionTransition(previous, otherScalar); err == nil {
+		t.Fatal("a changed deviceSession.method passed as additive alongside the protocol increase")
+	}
+}
