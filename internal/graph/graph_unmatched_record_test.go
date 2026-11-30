@@ -317,7 +317,7 @@ func TestPreparedUploadedArtworkAppliesAndAudits(t *testing.T) {
 	upload := []byte("uploaded poster bytes")
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := applyUploadedArtworkForTest(
-			ctx, handler, st, managerScope(), mediaID, artwork.SlotPoster, upload,
+			ctx, handler, st, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, upload,
 		); err != nil {
 			t.Fatalf("apply uploaded artwork attempt %d: %v", attempt, err)
 		}
@@ -546,7 +546,7 @@ func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
 		}
 	}
 	err = applyUploadedArtworkForTest(
-		ctx, handler, st, managerScope(), mediaID, artwork.SlotPoster, []byte("partially written artwork"),
+		ctx, handler, st, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, []byte("partially written artwork"),
 	)
 	if !errors.Is(err, injected) {
 		t.Fatalf("apply uploaded artwork error = %v, want injected failure", err)
@@ -620,13 +620,13 @@ func TestPreparedUploadedArtworkFailureRestoresLatestSerializedState(t *testing.
 		}
 	}
 	first, err := handler.PrepareUploadedArtwork(
-		ctx, managerScope(), mediaID, artwork.SlotPoster, []byte("first replacement"),
+		ctx, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, []byte("first replacement"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := handler.PrepareUploadedArtwork(
-		ctx, managerScope(), mediaID, artwork.SlotPoster, []byte("failed second replacement"),
+		ctx, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, []byte("failed second replacement"),
 	)
 	if err != nil {
 		t.Fatal(err)

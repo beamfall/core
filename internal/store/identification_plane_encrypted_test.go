@@ -52,6 +52,7 @@ func TestEncryptedIdentificationStateStaysOnPrivatePlane(t *testing.T) {
 		t.Fatalf("AllArtworkCandidateIDs = %#v, %v", allIDs, err)
 	}
 	if err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
+		WriteFilter:  LibraryFilter{AllLibraries: true, Revealed: true},
 		MediaID:      media.ID,
 		Slot:         "backdrop",
 		SourceURL:    "upload://backdrop",

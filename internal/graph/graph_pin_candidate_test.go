@@ -239,6 +239,41 @@ func TestPinArtworkCandidateRejectsLibraryMoveBeforeImport(t *testing.T) {
 	}
 }
 
+// A multipart upload is authorized at request time but committed later. The
+// prepared apply carries the caller's write scope, so a device revoked in
+// between is refused at commit and nothing is published (CORE-2794).
+func TestUploadedArtworkRefusesRevokedWriteScopeAtCommit(t *testing.T) {
+	handler, st := newIdentifyTestHandler(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	scope := artworkManagerScope(t, handler)
+	const mediaID, slot = store.MediaID("media-alpha"), artwork.SlotPoster
+	data := testPNG(t)
+	dir := t.TempDir()
+	handler.SetArtworkCandidateServices(&fakeArtworkCandidateFetcher{}, artwork.NewService(st, nil, dir))
+
+	apply, err := handler.PrepareUploadedArtwork(ctx, scope, mediaID, slot, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeDevice(ctx, scope.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); !errors.Is(err, store.ErrDeviceRevoked) {
+		t.Fatalf("apply after revocation = %v, want revoked device refusal", err)
+	}
+	id := store.ArtworkCandidateID(mediaID, slot, artwork.UploadedSourceURL(data))
+	if candidate, err := st.ArtworkCandidate(ctx, id, store.LibraryFilter{Revealed: true, AllLibraries: true}); err == nil {
+		t.Errorf("refused upload left candidate %+v", candidate)
+	}
+	if slotLocked(t, st, mediaID, slot) {
+		t.Error("refused upload locked the slot")
+	}
+	if _, err := os.Stat(artwork.NewService(st, nil, dir).ArtworkPath(mediaID, slot)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("refused upload published artwork: %v", err)
+	}
+}
+
 // Every known slot is pinnable and lockable: a pin never changes the image
 // and then fails on an unknown lock field (CORE-2905).
 func TestPinArtworkCandidateLocksEveryKnownSlot(t *testing.T) {

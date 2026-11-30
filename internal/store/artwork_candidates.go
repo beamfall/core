@@ -488,9 +488,10 @@ type ArtworkCandidateApply struct {
 	// final publication with the slot's other writers and readers.
 	WithPublication func(context.Context, func(ArtworkFilePublication) error) error
 	ApplyArtwork    func() (rollback func() error, err error)
-	// WriteFilter, when set, is the caller's Library write policy. It is
-	// resolved live under the catalog writer that commits the pin.
-	WriteFilter *LibraryFilter
+	// WriteFilter is the caller's Library write policy, resolved live under
+	// the catalog writer that commits the pin. It is mandatory: the zero
+	// value grants no Library, so an apply built without one is refused.
+	WriteFilter LibraryFilter
 }
 
 // ApplyArtworkCandidate is the failure-atomic boundary for an uploaded image.
@@ -581,7 +582,7 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	return err
 }
 
-func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID string, activity ActivityEntry, plaintext, repairFile bool, filter *LibraryFilter) (bool, error) {
+func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID string, activity ActivityEntry, plaintext, repairFile bool, filter LibraryFilter) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -805,7 +806,7 @@ func restoreArtworkCandidateApplyState(
 }
 
 // lockArtworkSlot records a manual source for one Media artwork slot.
-func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot string, libraryID LibraryID, plaintext bool, filter *LibraryFilter) error {
+func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot string, libraryID LibraryID, plaintext bool, filter LibraryFilter) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -832,24 +833,21 @@ func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot strin
 }
 
 // beginArtworkOwnerWrite reserves the catalog writer ahead of the Media's
-// plane writer, resolves a bound caller's write policy live on that
+// plane writer, resolves the caller's write policy live on that
 // reservation, and checks that the Media still belongs to owner. The policy
 // stays fixed until the returned transaction commits through
 // commitLibraryWrite.
-func (s *Store) beginArtworkOwnerWrite(ctx context.Context, plane catalogPlane, mediaID MediaID, owner LibraryID, filter *LibraryFilter) (*sql.Tx, LibraryFilter, func(), error) {
+func (s *Store) beginArtworkOwnerWrite(ctx context.Context, plane catalogPlane, mediaID MediaID, owner LibraryID, filter LibraryFilter) (*sql.Tx, LibraryFilter, func(), error) {
 	catalog, tx, release, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return nil, LibraryFilter{}, nil, err
 	}
-	var live LibraryFilter
-	if filter != nil {
-		live, err = s.liveLibraryWriteFilter(ctx, catalog, *filter)
-		if err == nil {
-			var visible map[MediaID]Media
-			visible, err = visibleLibraryWriteMedia(ctx, plane.writeMediaReaders(catalog, tx), []MediaID{mediaID}, *filter, live)
-			if _, ok := visible[mediaID]; err == nil && !ok {
-				err = errPlaneMediaNotFound
-			}
+	live, err := s.liveLibraryWriteFilter(ctx, catalog, filter)
+	if err == nil {
+		var visible map[MediaID]Media
+		visible, err = visibleLibraryWriteMedia(ctx, plane.writeMediaReaders(catalog, tx), []MediaID{mediaID}, filter, live)
+		if _, ok := visible[mediaID]; err == nil && !ok {
+			err = errPlaneMediaNotFound
 		}
 	}
 	if err == nil {

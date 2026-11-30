@@ -258,7 +258,8 @@ func TestEncryptLibraryFinishesCommittedArtworkBeforeBackingChange(t *testing.T)
 	}
 	stop := errors.New("stop after catalog commit")
 	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: slot, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: slot, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return art.WithArtworkPublication(ctx, id, owner, slot, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
@@ -312,7 +313,8 @@ func TestEncryptLibraryWaitsForDeferredLegacyUploadRepair(t *testing.T) {
 	}
 	source := artwork.UploadedSourceURL(original)
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: artwork.SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		ApplyArtwork: func() (func() error, error) {
 			return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)

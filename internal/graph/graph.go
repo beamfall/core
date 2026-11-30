@@ -6615,8 +6615,7 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
 	apply := h.artworkCandidateApply(scope, current, slot, candidate.SourceURL, data, true)
-	writeFilter := scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
-	apply.WriteFilter = &writeFilter
+	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
 	if err := h.store.ApplyArtworkCandidate(ctx, apply); err != nil {
 		if errors.Is(err, store.ErrArtworkProtected) {
 			return ArtworkCandidateInfo{}, clientError("artwork candidate pin unavailable")

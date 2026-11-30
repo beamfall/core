@@ -133,10 +133,11 @@ func TestApplyArtworkCandidateRetryConverges(t *testing.T) {
 	rollbacks := 0
 	for range 2 {
 		if err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-			MediaID:   "media-alpha",
-			Slot:      "poster",
-			SourceURL: sourceURL,
-			Activity:  activity,
+			WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     "media-alpha",
+			Slot:        "poster",
+			SourceURL:   sourceURL,
+			Activity:    activity,
 			ApplyArtwork: func() (func() error, error) {
 				imports++
 				return func() error {
@@ -186,9 +187,10 @@ func TestApplyArtworkCandidateReapplyRecordsEachRealTransition(t *testing.T) {
 	imports := 0
 	for _, sourceURL := range []string{sourceA, sourceB, sourceA} {
 		if err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-			MediaID:   "media-alpha",
-			Slot:      "poster",
-			SourceURL: sourceURL,
+			WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     "media-alpha",
+			Slot:        "poster",
+			SourceURL:   sourceURL,
 			Activity: ActivityEntry{
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
@@ -236,9 +238,10 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 	injected := errors.New("injected import failure")
 	fileChanged := false
 	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-		MediaID:   "media-alpha",
-		Slot:      "poster",
-		SourceURL: "beamfall-upload://sha256/failed-content",
+		WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     "media-alpha",
+		Slot:        "poster",
+		SourceURL:   "beamfall-upload://sha256/failed-content",
 		Activity: ActivityEntry{
 			OccurredAt: time.Unix(100, 0).UTC(),
 			Action:     ActivityArtworkPin,
@@ -299,9 +302,10 @@ func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
 	}
 	fileState := "prior"
 	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-		MediaID:   "media-alpha",
-		Slot:      "poster",
-		SourceURL: "beamfall-upload://sha256/new-content",
+		WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     "media-alpha",
+		Slot:        "poster",
+		SourceURL:   "beamfall-upload://sha256/new-content",
 		Activity: ActivityEntry{
 			OccurredAt: time.Unix(100, 0).UTC(),
 			Action:     ActivityArtworkPin,
@@ -342,10 +346,11 @@ func TestApplyArtworkCandidateRelocksAfterRevert(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	apply := ArtworkCandidateApply{
-		MediaID:   "media-alpha",
-		Slot:      "poster",
-		SourceURL: "beamfall-upload://sha256/relock",
-		Activity:  ActivityEntry{OccurredAt: time.Unix(100, 0).UTC(), LibraryID: "library-local"},
+		WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     "media-alpha",
+		Slot:        "poster",
+		SourceURL:   "beamfall-upload://sha256/relock",
+		Activity:    ActivityEntry{OccurredAt: time.Unix(100, 0).UTC(), LibraryID: "library-local"},
 		ApplyArtwork: func() (func() error, error) {
 			return func() error { return nil }, nil
 		},
@@ -390,9 +395,10 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 	fileState := "prior"
 	go func() {
 		applyResult <- st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-			MediaID:   "media-alpha",
-			Slot:      "poster",
-			SourceURL: "beamfall-upload://sha256/close-race",
+			WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     "media-alpha",
+			Slot:        "poster",
+			SourceURL:   "beamfall-upload://sha256/close-race",
 			Activity: ActivityEntry{
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",

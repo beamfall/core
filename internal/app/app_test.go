@@ -3386,7 +3386,8 @@ func TestStartupWithLegacyUploadAndNoFFmpeg(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-				MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+				WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+				MediaID:     id, Slot: artwork.SlotPoster, SourceURL: source,
 				Activity: store.ActivityEntry{LibraryID: owner},
 				ApplyArtwork: func() (func() error, error) {
 					return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
@@ -3472,7 +3473,8 @@ func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
 	}
 	interrupted := errors.New("fixture interrupted publication after committing")
 	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: artwork.SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return art.WithArtworkPublication(ctx, id, owner, artwork.SlotPoster, source, []byte("replacement"), true, func(pub store.ArtworkFilePublication) error {

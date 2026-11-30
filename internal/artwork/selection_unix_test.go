@@ -24,7 +24,8 @@ func TestArtworkServingReadsRetainedJournalWithoutHoldingCatalogWriter(t *testin
 	const owner = store.LibraryID("library-local")
 	const source = "https://img.example.test/pinned.jpg"
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pinned"), true, apply)

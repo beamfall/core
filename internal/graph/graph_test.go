@@ -4736,7 +4736,7 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	svc := artwork.NewService(st, nil, dir)
 	handler := newTestHandlerWithStore(st)
 	handler.SetArtworkCandidateServices(nil, svc)
-	scope := auth.Scope{ProfileID: "profile-default", Revealed: true, AllLibraries: true}
+	scope := artworkManagerScope(t, handler)
 	data := testPNG(t)
 	sourceURL := artwork.UploadedSourceURL(data)
 

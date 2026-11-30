@@ -125,7 +125,8 @@ func TestArtworkSelectionRecoversOnlyCommittedPublication(t *testing.T) {
 	}
 	stop := errors.New("stop after catalog commit")
 	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
@@ -185,7 +186,8 @@ func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
 	const source = "https://img.example.test/restore.jpg"
 	ctx := store.WithArtworkOwner(t.Context(), owner)
 	apply := store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("manual"), true, apply)
@@ -233,7 +235,8 @@ func TestArtworkSelectionDefersTrashedLibraryUntilRestore(t *testing.T) {
 	const source = "https://img.example.test/trashed.jpg"
 	stop := errors.New("stop after catalog commit")
 	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
@@ -283,7 +286,8 @@ func TestArtworkSweepRestoresManualSelectionAfterEviction(t *testing.T) {
 	setPrimaryFile(t, st, id)
 	svc := NewService(st, &fakeGrabber{}, dataDir)
 	apply := store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pinned"), true, apply)
@@ -331,7 +335,8 @@ func TestArtworkSweepRestoresLegacyUploadedPoster(t *testing.T) {
 	// Use the catalog and file path from before the publication journal.
 	sourceURL := UploadedSourceURL(original)
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: sourceURL,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: sourceURL,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		ApplyArtwork: func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
@@ -374,7 +379,8 @@ func TestArtworkStartupRepairsStaleSelectedPoster(t *testing.T) {
 	const source = "https://img.example.test/pinned.jpg"
 	svc := NewService(st, nil, dataDir)
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pinned"), true, apply)
@@ -417,7 +423,8 @@ func TestArtworkStartupRepairsUnmarkedLegacyUploadedPoster(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		ApplyArtwork: func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
@@ -477,7 +484,8 @@ func TestArtworkStartupRepairsLegacyUploadWithUncommittedReplacement(t *testing.
 		}
 	}
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		ApplyArtwork: func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
@@ -683,7 +691,8 @@ func legacyUploadPin(t *testing.T, st *store.Store, svc *Service, id store.Media
 		t.Fatal(err)
 	}
 	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: UploadedSourceURL(original),
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: UploadedSourceURL(original),
 		Activity: store.ActivityEntry{LibraryID: owner},
 		ApplyArtwork: func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
@@ -750,7 +759,8 @@ func TestArtworkUploadAbortCannotRestoreOverProviderWrite(t *testing.T) {
 	uploadDone := make(chan error, 1)
 	go func() {
 		uploadDone <- st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-			MediaID: id, Slot: SlotPoster, SourceURL: source,
+			WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     id, Slot: SlotPoster, SourceURL: source,
 			Activity: store.ActivityEntry{LibraryID: owner},
 			WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 				return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, upload, false, func(pub store.ArtworkFilePublication) error {
@@ -794,7 +804,8 @@ func TestArtworkPinRejectsMoveBetweenStagingAndCandidateCommit(t *testing.T) {
 	}
 	staged := false
 	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
-		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
 		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
 			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("pin"), true, func(pub store.ArtworkFilePublication) error {

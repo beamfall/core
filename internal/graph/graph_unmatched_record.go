@@ -172,8 +172,7 @@ func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, medi
 	if err != nil {
 		return err
 	}
-	writeFilter := scope.LibraryWriteFilter(store.LibraryWriteManager)
-	apply.WriteFilter = &writeFilter
+	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager)
 	return h.store.ApplyArtworkCandidate(ctx, apply)
 }
 
@@ -223,7 +222,14 @@ func (h *Handler) PrepareUploadedArtwork(
 	if err != nil {
 		return store.ArtworkCandidateApply{}, store.ValidationError("unknown media")
 	}
-	return h.prepareUploadedArtwork(ctx, scope, media, slot, data, false)
+	apply, err := h.prepareUploadedArtwork(ctx, scope, media, slot, data, false)
+	if err != nil {
+		return store.ArtworkCandidateApply{}, err
+	}
+	// The upload handler's request-time role check is not enough: the pin
+	// commits later, so the write scope is re-resolved under its writer.
+	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
+	return apply, nil
 }
 
 // uploadedCandidateKeeper is the optional ArtworkCandidateImporter extension
