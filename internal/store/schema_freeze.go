@@ -170,7 +170,9 @@ package store
 // Events 0037 (CORE-3619) adds the per-owner history token, erased deletion IDs
 // and the report event ledger; each is a point lookup by primary key, so no
 // benchmarked query shape changes.
+// Encrypted-library 0023 (CORE-3748) mirrors catalog 0155's activity outbox in
+// the owning Library plane, read only before activity reads.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 22
+	schemaFreezeEncryptedLibraryMigrations = 23
 )

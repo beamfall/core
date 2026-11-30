@@ -1570,17 +1570,27 @@ func (s *Service) importArtwork(ctx context.Context, dst, owner, slot string, da
 // stageArtwork keeps both the input and normalized result in memory until
 // the caller can publish under its owner guard.
 func (s *Service) stageArtwork(ctx context.Context, dst, owner string, data []byte, publish func([]byte) error) error {
+	normalized, err := s.normalizeArtwork(ctx, dst, owner, data)
+	if err != nil {
+		return err
+	}
+	return publish(normalized)
+}
+
+// normalizeArtwork converts picked bytes in memory into the form stored at
+// dst. It touches no file and takes no lock.
+func (s *Service) normalizeArtwork(ctx context.Context, dst, owner string, data []byte) ([]byte, error) {
 	if len(data) == 0 {
-		return errors.New("artwork data is empty")
+		return nil, errors.New("artwork data is empty")
 	}
-	if s.scaler != nil {
-		normalized, err := s.scaler.NormalizeArtwork(ctx, data, posterWidth, filepath.Ext(dst) == ".png")
-		if err != nil {
-			return fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
-		}
-		data = normalized
+	if s.scaler == nil {
+		return data, nil
 	}
-	return publish(data)
+	normalized, err := s.scaler.NormalizeArtwork(ctx, data, posterWidth, filepath.Ext(dst) == ".png")
+	if err != nil {
+		return nil, fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
+	}
+	return normalized, nil
 }
 
 // ClearImportStaging removes scratch files left by interrupted imports.

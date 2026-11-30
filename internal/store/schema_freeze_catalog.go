@@ -176,4 +176,7 @@ package store
 // off the entity-query hot path.
 // CORE-2794 adds 0154_artwork_action_owner to bind pending artwork actions to
 // the Library that queued them, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 150
+// CORE-3748 adds 0155_activity_outbox, audit rows committed with an artwork
+// pick and appended to the events log from there, off the entity-query hot
+// path.
+const schemaFreezeCatalogMigrations = 151

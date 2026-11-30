@@ -76,14 +76,28 @@ func (s *Service) lockMediaArtwork(ctx context.Context, id store.MediaID) (func(
 // WithArtworkPublication prepares one operator pick in memory. It writes a
 // durable copy in the authorized Media's artwork directory before selecting
 // the candidate in the catalog. The old active file stays intact until then.
+//
+// The Library and the caller's write scope bound to ctx are checked before
+// the image is normalized, and normalization holds no lock: not the backing
+// barrier, the Media's artwork lock or a catalog writer. Everything checked
+// is checked again under those locks before the journal is written, and the
+// catalog commit rechecks the slot the Store reserved.
 func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, sourceURL string, data []byte, manual bool, apply func(store.ArtworkFilePublication) error) error {
 	if !ValidSlot(slot) {
 		return store.ValidationError("unknown artwork slot")
 	}
+	ctx = store.WithArtworkOwner(ctx, owner)
+	dst := s.ArtworkPath(id, slot)
+	if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, nil); err != nil {
+		return err
+	}
+	staged, err := s.normalizeArtwork(ctx, dst, string(id), data)
+	if err != nil {
+		return err
+	}
 	release := s.store.HoldArtworkPublication()
 	defer release()
-	return s.WithMediaArtworkMutation(store.WithArtworkOwner(ctx, owner), id, func(ctx context.Context) error {
-		dst := s.ArtworkPath(id, slot)
+	return s.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
 		path := artworkSelectionPath(filepath.Dir(dst), slot, owner)
 		candidateID := store.ArtworkCandidateID(id, slot, strings.TrimSpace(sourceURL))
 		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, nil); err != nil {
@@ -101,23 +115,17 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 				if _, err := s.importOwner(ctx, id); err != nil {
 					return nil, err
 				}
-				if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
+				var abort func() error
+				err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
 					if lock, locked := readSlotLock(dst); !manual && locked {
 						return &SlotLockedError{Slot: slot, Source: lock.Source}
 					}
-					return nil
-				}); err != nil {
-					return nil, err
-				}
-				abort := func() error { return discardArtworkSelection(path) }
-				err := s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
-					return s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
-						record := artworkSelection{
-							CandidateID: candidateID, Publication: publication, SourceDigest: sourceDigest,
-							Manual: manual, Data: staged,
-						}
-						return writeArtworkSelection(path, record)
-					})
+					abort = func() error { return discardArtworkSelection(path) }
+					record := artworkSelection{
+						CandidateID: candidateID, Publication: publication, SourceDigest: sourceDigest,
+						Manual: manual, Data: staged,
+					}
+					return writeArtworkSelection(path, record)
 				})
 				return abort, err
 			},
