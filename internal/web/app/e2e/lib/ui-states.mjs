@@ -35,6 +35,7 @@ export const VIEWER_ROUTES = Object.freeze([
   "/n/:nodeId/collections",
   "/n/:nodeId/categories",
   "/n/:nodeId/feeds",
+  "/n/:nodeId/favorites",
   "/n/:nodeId/feeds/:subscriptionId",
   "/entity/:entityId",
   "/media/*",
