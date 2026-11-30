@@ -427,9 +427,11 @@ func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root,
 			return fmt.Errorf("local artwork %q has unsupported size %d", src, info.Size())
 		}
 		want = slotLock{Source: SourceLocal, Path: src, Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()}
-		current, _ := readSlotLock(dst)
+		// An unchanged sidecar never re-takes the slot, even from a later pick
+		// that left its marker behind; the digest only matters to recovery.
+		current, hadLock := readSlotLock(dst)
 		current.Digest = ""
-		if !force && current == want && sidecarSupersedes(dst) {
+		if !force && hadLock && current == want && nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
 			return nil
 		}
 		data, err = readLocalImage(libraryRoot, rel, src, info)
