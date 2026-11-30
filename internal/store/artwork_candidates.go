@@ -134,20 +134,23 @@ func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner 
 // WithArtworkSelection reads the durable slot decision under the owner guard.
 // The applied candidate can be absent independently of the manual lock.
 // Backing changes drain selections for trashed Media too.
-func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID, sourceURL string, manual bool) error) error {
-	var candidateID, sourceURL string
+// publication is the identity the committing publication recorded, or ""
+// when the applied candidate was selected without a journaled file.
+func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID, sourceURL, publication string, manual bool) error) error {
+	var candidateID, sourceURL, publication string
 	var manual bool
 	return s.withMediaArtwork(ctx, id, owner, false, true, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `
+			SELECT id, source_url, publication_id FROM artwork_candidate
+			WHERE media_id = ? AND slot = ? AND applied = 1
+		`, id, slot).Scan(&candidateID, &sourceURL, &publication)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		return tx.QueryRowContext(ctx, `
-			SELECT COALESCE((
-				SELECT id FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
-			), ''), COALESCE((
-				SELECT source_url FROM artwork_candidate WHERE media_id = ? AND slot = ? AND applied = 1
-			), ''), EXISTS (
-				SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ? AND source = ?
-			)
-		`, id, slot, id, slot, id, ArtworkLockField(slot), MutationSourceManual).Scan(&candidateID, &sourceURL, &manual)
-	}, func() error { return use(candidateID, sourceURL, manual) })
+			SELECT EXISTS (SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ? AND source = ?)
+		`, id, ArtworkLockField(slot), MutationSourceManual).Scan(&manual)
+	}, func() error { return use(candidateID, sourceURL, publication, manual) })
 }
 
 // HoldArtworkPublication keeps a journaled mutation ahead of any backing
@@ -339,7 +342,7 @@ func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID str
 			return err
 		}
 	}
-	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID); err != nil {
+	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -458,6 +461,9 @@ type ArtworkFilePublication struct {
 	Stage      func() (abort func() error, err error)
 	Finish     func() error
 	NeedsWrite bool
+	// ID is unique to this publication. The catalog commit records it, so
+	// recovery completes only a staged file whose selection committed.
+	ID string
 }
 
 // ArtworkCandidateApply carries the prepared file mutation and audit context
@@ -491,15 +497,15 @@ type ArtworkCandidateApply struct {
 // applied-state transition receives its own activity operation ID.
 func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply) error {
 	if apply.WithPublication == nil {
-		return s.applyArtworkCandidate(ctx, apply, nil, false)
+		return s.applyArtworkCandidate(ctx, apply, nil, false, "")
 	}
 	return apply.WithPublication(ctx, func(publication ArtworkFilePublication) error {
 		apply.ApplyArtwork = publication.Stage
-		return s.applyArtworkCandidate(ctx, apply, publication.Finish, publication.NeedsWrite)
+		return s.applyArtworkCandidate(ctx, apply, publication.Finish, publication.NeedsWrite, publication.ID)
 	})
 }
 
-func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply, finish func() error, repairFile bool) error {
+func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidateApply, finish func() error, repairFile bool, publicationID string) error {
 	mediaID := apply.MediaID
 	if mediaID == "" {
 		return ValidationError("media ID is required")
@@ -561,7 +567,7 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 
 	// File rollback can recheck ownership through the Store. Release the
 	// catalog lease first, including on a failed publish or closed Store.
-	published, err := s.publishArtworkCandidate(ctx, mediaID, slot, sourceURL, candidateID, activity, finish != nil, repairFile, apply.WriteFilter)
+	published, err := s.publishArtworkCandidate(ctx, mediaID, slot, sourceURL, candidateID, publicationID, activity, finish != nil, repairFile, apply.WriteFilter)
 	if !published {
 		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
 	}
@@ -571,7 +577,7 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	return err
 }
 
-func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID string, activity ActivityEntry, plaintext, repairFile bool, filter LibraryFilter) (bool, error) {
+func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, slot, sourceURL, candidateID, publicationID string, activity ActivityEntry, plaintext, repairFile bool, filter LibraryFilter) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -614,7 +620,7 @@ func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, sl
 		candidateID, mediaID, slot, sourceURL, timeToMillis(s.now().UTC())); err != nil {
 		return false, err
 	}
-	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID); err != nil {
+	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidateID, publicationID); err != nil {
 		return false, err
 	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
@@ -680,6 +686,7 @@ func rollbackArtworkCandidateTransaction(tx *sql.Tx) error {
 type artworkCandidateApplyState struct {
 	candidateExisted bool
 	candidateApplied bool
+	publicationID    string
 	appliedIDs       []string
 	// lockSource is the slot's recorded provenance source before the apply,
 	// or "" when it had none.
@@ -694,7 +701,9 @@ func loadArtworkCandidateApplyState(
 ) (artworkCandidateApplyState, error) {
 	var state artworkCandidateApplyState
 	var applied int
-	err := tx.QueryRowContext(ctx, `SELECT applied FROM artwork_candidate WHERE id = ?`, candidateID).Scan(&applied)
+	err := tx.QueryRowContext(ctx,
+		`SELECT applied, publication_id FROM artwork_candidate WHERE id = ?`, candidateID,
+	).Scan(&applied, &state.publicationID)
 	switch {
 	case err == nil:
 		state.candidateExisted = true
@@ -726,7 +735,9 @@ func loadArtworkCandidateApplyState(
 	return state, rows.Err()
 }
 
-func markArtworkCandidateAppliedSQL(ctx context.Context, tx *sql.Tx, candidateID string) error {
+// markArtworkCandidateAppliedSQL replaces the publication identity too: an
+// apply without a journaled file leaves nothing for recovery to complete.
+func markArtworkCandidateAppliedSQL(ctx context.Context, tx *sql.Tx, candidateID, publicationID string) error {
 	var mediaID MediaID
 	var slot string
 	if err := tx.QueryRowContext(ctx,
@@ -742,7 +753,8 @@ func markArtworkCandidateAppliedSQL(ctx context.Context, tx *sql.Tx, candidateID
 	); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE artwork_candidate SET applied = 1 WHERE id = ?`, candidateID)
+	_, err := tx.ExecContext(ctx,
+		`UPDATE artwork_candidate SET applied = 1, publication_id = ? WHERE id = ?`, publicationID, candidateID)
 	return err
 }
 
@@ -778,6 +790,10 @@ func restoreArtworkCandidateApplyState(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM artwork_candidate WHERE id = ?`, candidateID); err != nil {
 			return err
 		}
+	} else if _, err := tx.ExecContext(ctx,
+		`UPDATE artwork_candidate SET publication_id = ? WHERE id = ?`, state.publicationID, candidateID,
+	); err != nil {
+		return err
 	}
 	lockField := ArtworkLockField(slot)
 	if state.lockSource == "" {

@@ -2,6 +2,7 @@ package artwork
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,9 +28,15 @@ var errArtworkRepairDeferred = errors.New("artwork repair deferred")
 
 type artworkSelection struct {
 	CandidateID string
-	Manual      bool
-	Revert      bool
-	Data        []byte
+	// Publication is the identity the catalog commit records. Recovery
+	// completes the file only while the catalog still holds it.
+	Publication string
+	// SourceDigest identifies the picked bytes before normalization, so a
+	// changed image at the same URL is not taken as already published.
+	SourceDigest string
+	Manual       bool
+	Revert       bool
+	Data         []byte
 }
 
 type artworkDirectoryKey struct{ service *Service }
@@ -80,8 +87,14 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 		if err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, nil); err != nil {
 			return err
 		}
-		current := regularFileExists(path+appliedSelectionSuffix) && hasArtworkSelection(dst, candidateID, "")
+		publication, err := newPublicationID()
+		if err != nil {
+			return err
+		}
+		sourceDigest := artworkDigest(data)
+		current := appliedSelectionCurrent(path+appliedSelectionSuffix, dst, candidateID, sourceDigest)
 		return apply(store.ArtworkFilePublication{
+			ID: publication,
 			Stage: func() (func() error, error) {
 				if _, err := s.importOwner(ctx, id); err != nil {
 					return nil, err
@@ -97,7 +110,10 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 				abort := func() error { return discardArtworkSelection(path) }
 				err := s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
 					return s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
-						record := artworkSelection{CandidateID: candidateID, Manual: manual, Data: staged}
+						record := artworkSelection{
+							CandidateID: candidateID, Publication: publication, SourceDigest: sourceDigest,
+							Manual: manual, Data: staged,
+						}
 						return writeArtworkSelection(path, record)
 					})
 				})
@@ -243,10 +259,10 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	if regularFileExists(path) {
 		return nil
 	}
-	var selectedID, selectedSource string
-	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, manual bool) error {
+	var selectedID, selectedSource, selectedPublication string
+	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL, publication string, manual bool) error {
 		if candidateID != "" && IsUploadedSource(sourceURL) && (manual || !sidecarSupersedes(dst)) {
-			selectedID, selectedSource = candidateID, sourceURL
+			selectedID, selectedSource, selectedPublication = candidateID, sourceURL, publication
 		}
 		return nil
 	})
@@ -259,8 +275,8 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		return nil
 	}
 	ifStillSelected := func(use func() error) error {
-		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL string, _ bool) error {
-			if candidateID != selectedID || sourceURL != selectedSource {
+		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL, publication string, _ bool) error {
+			if candidateID != selectedID || sourceURL != selectedSource || publication != selectedPublication {
 				return nil
 			}
 			return use()
@@ -269,7 +285,7 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	original, err := s.UploadedCandidate(id, selectedSource)
 	if err == nil {
 		err = s.stageArtwork(ctx, dst, string(id), original, func(staged []byte) error {
-			record := artworkSelection{CandidateID: selectedID, Manual: true, Data: staged}
+			record := artworkSelection{CandidateID: selectedID, Publication: selectedPublication, Manual: true, Data: staged}
 			digest := artworkDigest(staged)
 			return ifStillSelected(func() error {
 				if err := writeArtworkSelection(path, record); err != nil {
@@ -355,7 +371,7 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 	}
 
 	var revert bool
-	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID, sourceURL string, manual bool) error {
+	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID, sourceURL, publication string, manual bool) error {
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil
 		}
@@ -377,7 +393,12 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 		if applied && !record.Revert && uploadedPoster && !manual && !current && sidecarSupersedes(dst) {
 			return discardArtworkSelection(path)
 		}
-		if !record.Revert && (manual || uploadedPoster) && candidateID != "" && candidateID == record.CandidateID {
+		// Only the publication the catalog committed may be completed. A
+		// pending journal must name it; a retained one names the commit that
+		// was already verified, or "" for a pick made before identities.
+		committed := candidateID != "" && candidateID == record.CandidateID &&
+			publication == record.Publication && (applied || publication != "")
+		if !record.Revert && (manual || uploadedPoster) && committed {
 			if current {
 				return nil
 			}
@@ -430,6 +451,26 @@ func artworkDigest(data []byte) string {
 }
 
 func selectionMarkerPath(dst string) string { return dst + ".selection" }
+
+func newPublicationID() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+// appliedSelectionCurrent reports whether the retained selection holds the
+// same picked bytes and is still the verified active file.
+func appliedSelectionCurrent(path, dst, candidateID, sourceDigest string) bool {
+	raw, err := os.ReadFile(path) // #nosec G304 -- slot journal is under the server-owned artwork directory.
+	var record artworkSelection
+	if err != nil || json.Unmarshal(raw, &record) != nil {
+		return false
+	}
+	return record.CandidateID == candidateID && record.SourceDigest == sourceDigest &&
+		hasArtworkSelection(dst, candidateID, artworkDigest(record.Data))
+}
 
 // hasArtworkSelection verifies both the candidate and the published bytes.
 // Eviction or replacement can leave a provenance marker behind.

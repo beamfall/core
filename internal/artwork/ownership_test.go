@@ -177,6 +177,59 @@ func TestArtworkSelectionRecoversOnlyCommittedPublication(t *testing.T) {
 	}
 }
 
+// The same provider URL can serve new bytes. A re-pin must publish them,
+// and a re-pin staged but never committed must not reach the active file
+// just because the catalog already selects that candidate.
+func TestArtworkRepinOfChangedBytesNeedsItsOwnCommit(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/same-url.jpg"
+	ctx := store.WithArtworkOwner(t.Context(), owner)
+	pin := func(svc *Service, st *store.Store, data string) {
+		t.Helper()
+		if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+			WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     id, Slot: SlotPoster, SourceURL: source,
+			Activity: store.ActivityEntry{LibraryID: owner},
+			WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+				return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte(data), true, apply)
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pin(svc, st, "first")
+	// Stop after staging the changed bytes, before any catalog commit.
+	err := svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("uncommitted"), true, func(pub store.ArtworkFilePublication) error {
+		if !pub.NeedsWrite {
+			t.Error("changed bytes at the same URL were taken as already published")
+		}
+		_, err := pub.Stage()
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	svc = NewService(st, nil, dataDir)
+	if err := svc.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "first" {
+		t.Fatalf("active poster after uncommitted re-pin = %q, %v", got, err)
+	}
+	pin(svc, st, "second")
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "second" {
+		t.Fatalf("active poster after re-pin = %q, %v", got, err)
+	}
+}
+
 func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
 	dataDir := storetest.MigratedDataDir(t)
 	st := storetest.OpenAt(t, dataDir)
