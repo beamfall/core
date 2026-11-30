@@ -226,15 +226,20 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	if err != nil {
 		return err
 	}
+	// The owner ID never changes for a Profile, so it is read from the catalog
+	// read pool before the events transaction (catalog before events, and no
+	// wait on the catalog writer).
+	owner, err := s.profileOwnerIDRead(ctx, progress.ProfileID)
+	if err != nil {
+		return err
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if progress.History.Active() {
-		if err := s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID)); err != nil {
-			return err
-		}
+	if err := s.historyWriteAllowedTx(ctx, tx, owner, progress); err != nil {
+		return err
 	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
 		return err

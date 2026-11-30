@@ -89,3 +89,28 @@ func TestHistoryLedgerIsBoundedByCountAndAge(t *testing.T) {
 		t.Fatalf("ledger rows after the retention passed = %d, want only e6 (age prune covers every key)", got)
 	}
 }
+
+// TestHistoryUnguardedReportCannotBypassATombstone pins C5 for every write
+// path: once the owner's token is tombstoned (Profile deletion's first step),
+// a legacy report with no event ID writes nothing, and a guarded report must
+// name the Profile's own owner.
+func TestHistoryUnguardedReportCannotBypassATombstone(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	owner, token := historyOwner(t, st, "profile-default")
+	if err := historySessionReport(t, st, "owner-someone-else", "device-a", "", "event-1", token); !errors.Is(err, ErrHistoryMismatch) {
+		t.Fatalf("guard naming a foreign owner err = %v, want mismatch", err)
+	}
+	if err := historySessionReport(t, st, "", "device-a", "", "", ""); err != nil {
+		t.Fatalf("legacy report before the tombstone: %v", err)
+	}
+	if err := st.tombstoneHistoryToken(ctx, owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := historySessionReport(t, st, "", "device-a", "", "", ""); !errors.Is(err, ErrHistoryOwnerGone) {
+		t.Fatalf("legacy report after the tombstone err = %v, want owner gone", err)
+	}
+	if err := historySessionReport(t, st, owner, "device-a", "", "event-2", token); !errors.Is(err, ErrHistoryMismatch) {
+		t.Fatalf("guarded report after the tombstone err = %v, want mismatch", err)
+	}
+}

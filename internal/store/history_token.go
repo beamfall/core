@@ -241,6 +241,36 @@ func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard Hist
 	return nil
 }
 
+// historyWriteAllowedTx runs in every playback write's events transaction
+// (CORE-3619 C5, C6), whatever path the report came by: Graph, /v1, a
+// player-bound session or an import. owner is the Profile's owner ID. A
+// tombstoned owner refuses every write, guarded or not, so a
+// legacy report cannot add history to a Profile being deleted. A guarded
+// report must name that same owner, then passes guardHistoryReportTx.
+func (s *Store) historyWriteAllowedTx(ctx context.Context, tx *sql.Tx, owner ProfileOwnerID, progress PlaybackProgress) error {
+	if progress.History.Active() {
+		if owner == "" || progress.History.OwnerID != owner {
+			return ErrHistoryMismatch
+		}
+		return s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID))
+	}
+	if owner == "" {
+		return nil
+	}
+	var tombstoned bool
+	err := tx.QueryRowContext(ctx, `SELECT tombstoned FROM history_token WHERE owner_id = ?`, string(owner)).Scan(&tombstoned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if tombstoned {
+		return ErrHistoryOwnerGone
+	}
+	return nil
+}
+
 // pruneHistoryLedgerTx drops the owner's ledger entries older than the
 // retention under every key (so a Device that goes quiet does not keep its
 // entries forever), then this key's all but the newest historyLedgerCap-1 so the insert that
@@ -353,6 +383,17 @@ func (s *Store) tombstoneHistoryToken(ctx context.Context, owner ProfileOwnerID)
 		return err
 	}
 	return tx.Commit()
+}
+
+// profileOwnerIDRead is profileOwnerIDLocked on the catalog read pool, for a
+// write path that must not wait on the catalog writer.
+func (s *Store) profileOwnerIDRead(ctx context.Context, profileID ProfileID) (ProfileOwnerID, error) {
+	var owner string
+	err := s.catalogR.QueryRowContext(ctx, `SELECT owner_id FROM profile WHERE id = ?`, profileID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return ProfileOwnerID(owner), err
 }
 
 // profileOwnerIDLocked reads a Profile's owner ID from the catalog. A missing
