@@ -490,6 +490,8 @@ function ManagedPolicyControls({
   onChanged: () => void;
 }) {
   const t = useT();
+  // Bumped when a request is answered, so the grant list reloads at once.
+  const [grantsVersion, setGrantsVersion] = useState(0);
   const [cap, setCap] = useState("");
   const [capApplied, setCapApplied] = useState(false);
   const bitrate = useBitratePresets();
@@ -623,19 +625,24 @@ function ManagedPolicyControls({
         )}
       </Advanced>
 
-      {managed && <AccessRequestList profileID={profileID} />}
-      {managed && <AccessGrantList profileID={profileID} />}
+      {managed && (
+        <AccessRequestList
+          profileID={profileID}
+          onResolved={() => setGrantsVersion((v) => v + 1)}
+        />
+      )}
+      {managed && <AccessGrantList profileID={profileID} version={grantsVersion} />}
     </div>
   );
 }
 
 // AccessGrantList shows the active per-title access grants for a managed Profile
 // (ACCESS-3, ADR-0113 §2.3) and lets an adult revoke individual grants.
-function AccessGrantList({ profileID }: { profileID: string }) {
+function AccessGrantList({ profileID, version }: { profileID: string; version: number }) {
   const t = useT();
   const { data, failed, refresh } = useAsync(
     (signal) => accessGrantsForProfile(profileID, signal),
-    [profileID],
+    [profileID, version],
   );
   const [revoking, setRevoking] = useState<string | null>(null);
 
@@ -691,7 +698,13 @@ function AccessGrantList({ profileID }: { profileID: string }) {
 
 // AccessRequestList is the adult's pending-request inbox for one managed Profile
 // (ADR-0113 §2.2): each row is granted or denied; the first adult to answer wins.
-function AccessRequestList({ profileID }: { profileID: string }) {
+function AccessRequestList({
+  profileID,
+  onResolved,
+}: {
+  profileID: string;
+  onResolved: () => void;
+}) {
   const t = useT();
   const { data, failed, refresh } = useAsync(
     (signal) => pendingAccessRequests(signal),
@@ -713,6 +726,7 @@ function AccessRequestList({ profileID }: { profileID: string }) {
     } finally {
       setResolving(null);
     }
+    onResolved();
     await refresh();
   }
 

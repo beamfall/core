@@ -469,6 +469,48 @@ describe("ProfilesAccess managed-Profile policy", () => {
     expect(await screen.findByText("No pending requests.")).toBeInTheDocument();
   });
 
+  // feature:access-request-grant
+  it("reloads the access grant list when a request is granted", async () => {
+    vi.mocked(pendingAccessRequests).mockResolvedValueOnce([
+      {
+        id: "r1",
+        profileID: "p2",
+        mediaID: "media-1",
+        status: "pending",
+        verdict: "",
+        createdAt: "2026-06-20T00:00:00Z",
+        ttlExpiresAt: "2026-06-27T00:00:00Z",
+        responder: "",
+      },
+    ]);
+    vi.mocked(accessGrantsForProfile)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        {
+          profileID: "p2",
+          mediaID: "media-1",
+          requestID: "r1",
+          actorProfileID: "p1",
+          createdAt: "2026-06-20T00:00:00Z",
+          updatedAt: "2026-06-20T00:00:00Z",
+        },
+      ]);
+    vi.mocked(resolveAccessRequest).mockResolvedValue({
+      id: "r1",
+      profileID: "p2",
+      mediaID: "media-1",
+      status: "resolved",
+      verdict: "granted",
+      createdAt: "",
+      ttlExpiresAt: "",
+      responder: "p1",
+    });
+    const user = await pickProfile("Kid");
+    await user.click(await screen.findByRole("button", { name: "Grant" }));
+    expect(await screen.findByText("No pending requests.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Revoke" })).toBeInTheDocument();
+  });
+
   it("denies a pending access request", async () => {
     vi.mocked(pendingAccessRequests).mockResolvedValueOnce([
       {
