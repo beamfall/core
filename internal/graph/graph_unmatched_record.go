@@ -170,33 +170,16 @@ func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, medi
 	if h.candidateImport == nil {
 		return clientError("artwork upload unavailable")
 	}
-	const slot = artwork.SlotPoster
-	sourceURL := artwork.UploadedSourceURL(data)
-	candidateID := store.ArtworkCandidateID(mediaID, slot, sourceURL)
-	candidates, err := h.store.ArtworkCandidates(ctx, mediaID, slot, scope.LibraryFilter())
+	candidate := store.ArtworkCandidate{MediaID: mediaID, Slot: artwork.SlotPoster, SourceURL: artwork.UploadedSourceURL(data)}
+	applied, err := h.applyArtworkPin(ctx, scope, candidate, data, store.LibraryWriteManager)
 	if err != nil {
 		return err
 	}
-	for _, candidate := range candidates {
-		if candidate.ID == candidateID && candidate.Applied {
-			// The same bytes again: keep them in case an earlier upload kept none.
-			h.keepUploadedCandidate(ctx, mediaID, data)
-			return nil
-		}
-	}
-	if err := importPickedArtwork(ctx, h.candidateImport, mediaID, slot, data); err != nil {
-		return err
-	}
-	if err := h.store.UpsertArtworkCandidate(ctx, mediaID, slot, sourceURL, "", ""); err != nil {
-		return err
-	}
-	// Kept only once a candidate row names these bytes.
+	// Kept only once an authorized candidate row names these bytes. An
+	// identical retry can restore an original that an earlier upload never kept.
 	h.keepUploadedCandidate(ctx, mediaID, data)
-	if _, err := h.store.SetMediaFieldLock(ctx, mediaID, store.ArtworkLockField(slot), true, scope.LibraryWriteFilter(store.LibraryWriteManager)); err != nil {
-		return err
-	}
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidateID); err != nil {
-		return err
+	if !applied {
+		return nil
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {

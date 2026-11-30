@@ -1510,6 +1510,16 @@ func (s *Service) ImportEntityArtwork(ctx context.Context, id store.EntityID, sl
 // importArtwork backs the Media and Entity artwork import paths; owner is the
 // ID reported when normalization fails.
 func (s *Service) importArtwork(ctx context.Context, dst, owner, slot string, data []byte) error {
+	if err := s.writeArtworkImage(ctx, dst, owner, data); err != nil {
+		s.versions.forget(dst)
+		return err
+	}
+	s.invalidateImportedArtwork(dst, slot)
+	return nil
+}
+
+// writeArtworkImage normalizes bytes without updating slot markers or derivatives.
+func (s *Service) writeArtworkImage(ctx context.Context, dst, owner string, data []byte) error {
 	if len(data) == 0 {
 		return errors.New("artwork data is empty")
 	}
@@ -1521,21 +1531,23 @@ func (s *Service) importArtwork(ctx context.Context, dst, owner, slot string, da
 		return err
 	}
 	defer os.Remove(tmp)
-	defer s.versions.forget(dst)
 	if s.scaler != nil {
 		if err := s.scaler.ScaleImage(ctx, tmp, posterWidth, dst); err != nil {
 			return fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
 		}
-	} else if err := os.Rename(tmp, dst); err != nil {
-		return err
+		return nil
 	}
+	return os.Rename(tmp, dst)
+}
+
+func (s *Service) invalidateImportedArtwork(dst, slot string) {
+	s.versions.forget(dst)
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst)))
 	}
 	if legacy := legacyOverlayPath(dst); legacy != "" {
 		s.removeLegacyOverlay(dst, legacy, slot)
 	}
-	return nil
 }
 
 // removeLegacyOverlay drops the JPEG an overlay slot was stored as before

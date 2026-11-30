@@ -411,6 +411,10 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 	return i.err
 }
 
+func (i *uploadedArtworkTestImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
+	return commit(func() error { return i.ImportArtwork(ctx, mediaID, slot, data) })
+}
+
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()

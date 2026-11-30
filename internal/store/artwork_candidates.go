@@ -108,6 +108,100 @@ func (s *Store) findArtworkCandidateLocked(ctx context.Context, candidateID stri
 	return ArtworkCandidate{}, catalogPlane{}, ValidationError("artwork candidate not found")
 }
 
+// ArtworkCommit publishes a prepared image within its catalog mutation. The
+// staging caller keeps its artwork lock until this returns and restores the
+// previous files if publication or catalog commit failed.
+type ArtworkCommit func(publish func() error) error
+
+// PinArtworkCandidate applies a manual pick. An empty candidate ID denotes a
+// new upload, for which the same already-applied source is a no-op.
+func (s *Store) PinArtworkCandidate(ctx context.Context, candidate ArtworkCandidate, filter LibraryFilter, stage func(ArtworkCommit) error) (bool, error) {
+	derivedID := ArtworkCandidateID(candidate.MediaID, candidate.Slot, candidate.SourceURL)
+	upload := candidate.ID == ""
+	if !upload && candidate.ID != derivedID {
+		return false, ValidationError("artwork candidate not found")
+	}
+	artworkCandidateMutationMu.Lock()
+	defer artworkCandidateMutationMu.Unlock()
+	if upload {
+		candidate.ID = derivedID
+		applied, err := s.artworkCandidateApplied(ctx, candidate.MediaID, candidate.ID)
+		if err != nil {
+			return false, err
+		}
+		if applied {
+			return false, s.commitArtworkPin(ctx, candidate, filter, true, nil)
+		}
+	}
+	err := stage(func(publish func() error) error {
+		return s.commitArtworkPin(ctx, candidate, filter, upload, publish)
+	})
+	return err == nil, err
+}
+
+func (s *Store) commitArtworkPin(ctx context.Context, candidate ArtworkCandidate, filter LibraryFilter, upload bool, publish func() error) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, candidate.MediaID)
+	if err != nil {
+		return err
+	}
+	// Manual artwork currently has only a plaintext derivative path.
+	if plane.encrypted {
+		return errPlaneMediaNotFound
+	}
+	catalog, tx, release, err := s.beginCatalogPlaneWrite(ctx, plane)
+	if err != nil {
+		return err
+	}
+	defer release()
+	live, err := s.liveLibraryWriteFilter(ctx, catalog, filter)
+	if err != nil {
+		return err
+	}
+	visible, err := visibleLibraryWriteMedia(ctx, plane.writeMediaReaders(catalog, tx), []MediaID{candidate.MediaID}, filter, live)
+	if err != nil {
+		return err
+	}
+	if _, ok := visible[candidate.MediaID]; !ok {
+		return errPlaneMediaNotFound
+	}
+	var encrypted bool
+	if err := catalog.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", plane.libraryID).Scan(&encrypted); err != nil {
+		return err
+	}
+	if encrypted {
+		return errPlaneMediaNotFound
+	}
+	if publish == nil {
+		return s.commitLibraryWrite(tx, live)
+	}
+	if upload {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO artwork_candidate(id, media_id, slot, source_url, plugin_id, scraper_id, created_at_ms)
+			VALUES (?, ?, ?, ?, '', '', ?)`,
+			candidate.ID, candidate.MediaID, candidate.Slot, candidate.SourceURL, timeToMillis(s.now().UTC())); err != nil {
+			return err
+		}
+	}
+	if err := recordFieldProvenanceTx(ctx, tx, candidate.MediaID, ArtworkLockField(candidate.Slot), MutationSourceManual); err != nil {
+		return err
+	}
+	if err := markArtworkCandidateAppliedSQL(ctx, tx, candidate.ID); err != nil {
+		return err
+	}
+	if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
+		return err
+	}
+	if err := publish(); err != nil {
+		return err
+	}
+	return s.commitLibraryWrite(tx, live)
+}
+
 // ArtworkCandidateApply carries the prepared file mutation and audit context
 // for one uploaded candidate. The store owns execution so its catalog changes,
 // the file callbacks, and the append-only activity row share one failure

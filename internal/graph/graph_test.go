@@ -4519,16 +4519,21 @@ type fakeArtworkImporter struct {
 	}
 }
 
-// fakeManualArtworkImporter also offers the manual-pick import, which a pin
-// or an upload must prefer (ADR-0072).
+// fakeManualArtworkImporter records when a manual pick is published.
 type fakeManualArtworkImporter struct {
 	fakeArtworkImporter
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) ImportManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte) error {
-	f.manual++
-	return f.ImportArtwork(ctx, mediaID, slot, data)
+func (f *fakeManualArtworkImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
+	return commit(func() error {
+		f.manual++
+		return f.ImportArtwork(ctx, mediaID, slot, data)
+	})
+}
+
+func (f *fakeArtworkImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
+	return commit(func() error { return f.ImportArtwork(ctx, mediaID, slot, data) })
 }
 
 func (f *fakeArtworkImporter) ImportArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) error {

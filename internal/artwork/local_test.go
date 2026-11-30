@@ -19,6 +19,49 @@ var (
 	testWEBP = []byte("RIFF\x00\x00\x00\x00WEBPVP8 local")
 )
 
+func TestStagedManualArtworkRestoresLiveSlotOnCommitFailure(t *testing.T) {
+	ctx := t.Context()
+	svc := NewService(nil, nil, t.TempDir())
+	const id store.MediaID = "media-alpha"
+	const slot = SlotPoster
+	path := svc.ArtworkPath(id, slot)
+	if err := svc.ImportArtwork(ctx, id, slot, []byte("previous artwork")); err != nil {
+		t.Fatal(err)
+	}
+	previous := map[string]string{
+		path: "previous artwork", generatedMarkerPath(path): "generated",
+		embeddedMarkerPath(path): "embedded", importedMarkerPath(path): "imported",
+		dominantColorPath(path): "prior color", lockMarkerPath(path): "sidecar lock", filepath.Join(filepath.Dir(path), "poster.w320.jpg"): "derivative",
+	}
+	for file, data := range previous {
+		if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commitErr := errors.New("catalog commit failed")
+	err := svc.StageManualArtwork(ctx, id, slot, []byte("replacement"), func(publish func() error) error {
+		if err := publish(); err != nil {
+			return err
+		}
+		if got := readSlot(t, path); got != "replacement" {
+			t.Fatalf("published artwork = %q", got)
+		}
+		return commitErr
+	})
+	if !errors.Is(err, commitErr) {
+		t.Fatalf("stage returned %v, want %v", err, commitErr)
+	}
+	for file, want := range previous {
+		if got := readSlot(t, file); got != want {
+			t.Errorf("restored %s = %q, want %q", filepath.Base(file), got, want)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != len(previous) {
+		t.Errorf("slot directory after rollback = %v, %v", entries, err)
+	}
+}
+
 func writeSidecar(t *testing.T, dir, name string, data []byte) string {
 	t.Helper()
 	path := filepath.Join(dir, name)
