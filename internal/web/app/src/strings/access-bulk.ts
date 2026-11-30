@@ -187,7 +187,8 @@ export const accessBulkStrings = {
     accessRequestDeny: "Ablehnen",
     accessRequestResolving: "Wird gespeichert…",
     accessRequestsUnavailable: "Zugriffsanfragen konnten nicht geladen werden.",
-    accessRequestResolveFailed: "Diese Anfrage wurde bereits beantwortet oder ist nicht mehr verfügbar.",
+    accessRequestResolveFailed:
+      "Diese Anfrage wurde bereits beantwortet oder ist nicht mehr verfügbar.",
     weekdaySunday: "Sonntag",
     weekdayMonday: "Montag",
     weekdayTuesday: "Dienstag",

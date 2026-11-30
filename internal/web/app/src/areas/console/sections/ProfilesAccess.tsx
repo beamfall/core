@@ -1,5 +1,4 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 import {
   EmptyState,
   ErrorState,
@@ -80,8 +79,7 @@ export function ProfilesAccess() {
   );
   const [profileID, setProfileID] = useState("");
   // A notification deep-links here with ?request=<id>: select that request's profile.
-  const [searchParams] = useSearchParams();
-  const requestParam = searchParams.get("request");
+  const requestParam = new URLSearchParams(window.location.search).get("request");
   useEffect(() => {
     if (!requestParam) return;
     const controller = new AbortController();
@@ -730,7 +728,6 @@ function AccessRequestList({ profileID }: { profileID: string }) {
     }
     await refresh();
   }
-
 
   if (failed) {
     return (

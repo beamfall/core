@@ -42,7 +42,6 @@ export function AccessRequestControl({
   const requestKey = request ? `${request.id}:${request.status}:${request.verdict}` : "";
 
   // The server's latest read wins whenever it changes (fresh load, refetch).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: requestKey stands for request.
   useEffect(() => {
     setState(stateOf(request));
   }, [mediaID, requestKey]);
