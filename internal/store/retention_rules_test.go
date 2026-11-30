@@ -334,12 +334,12 @@ func TestRetentionKeepPerProfileIndependenceAndMyDataDelete(t *testing.T) {
 		t.Fatalf("kept ApplyRetentionRules trashed=%d skipped=%v err=%v", trashed, skipped, err)
 	}
 	// My Data deletion for the keeping Profile removes that Profile's keep.
-	if err := st.DeleteMyEngagementAudited(ctx, "profile-managed", MyDataDeleteAll, "", filter, ActivityEntry{
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-managed", MyDataDeleteAll, "", filter, ActivityEntry{
 		OccurredAt: now.Add(3 * 24 * time.Hour),
 		Action:     ActivityMyDataDelete,
 		ProfileID:  "profile-managed",
 		TargetType: "all",
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatalf("DeleteMyEngagementAudited: %v", err)
 	}
 	if kept, err := st.MediaFavorited(ctx, "profile-managed", media.ID); err != nil || kept {

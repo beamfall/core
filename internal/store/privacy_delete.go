@@ -26,39 +26,56 @@ type profileDeleteState struct {
 	ProfileID   ProfileID          `json:"profileID"`
 	Phase       profileDeletePhase `json:"phase"`
 	Activity    ActivityEntry      `json:"activity"`
+	// OwnerID is the Profile's owner ID, kept so a resumed deletion replaces
+	// the right history token (CORE-3619, C5). Empty in intents written
+	// before C5; the events step then reads it from the catalog.
+	OwnerID ProfileOwnerID `json:"ownerID,omitempty"`
 }
 
 // DeleteMyEngagementAudited performs the ADR-0036 audit-before-delete order.
 // A one-Media erase is one events transaction. A full Profile erase uses the
 // durable cross-file state machine below because catalog.db and events.db are
 // intentionally independent WAL files.
-func (s *Store) DeleteMyEngagementAudited(ctx context.Context, profileID ProfileID, scope MyDataDeleteScope, mediaID MediaID, filter LibraryFilter, activity ActivityEntry) error {
+//
+// Every scope replaces the owner's history token once (CORE-3619, C5) and
+// answers the new token. A non-nil expectedHistoryToken must name the current
+// token (C7): it is compared under the writer barrier before anything durable
+// is written and again in the events transaction that replaces the token; a
+// mismatch answers ErrHistoryMismatch and deletes nothing.
+func (s *Store) DeleteMyEngagementAudited(ctx context.Context, profileID ProfileID, scope MyDataDeleteScope, mediaID MediaID, filter LibraryFilter, activity ActivityEntry, expectedHistoryToken *string) (string, error) {
 	if profileID == "" {
-		return ValidationError("profile ID is required")
+		return "", ValidationError("profile ID is required")
 	}
 	switch scope {
 	case MyDataDeleteAll:
 	case MyDataDeleteMedia:
 		if mediaID == "" {
-			return ValidationError("media ID is required")
+			return "", ValidationError("media ID is required")
 		}
 	default:
-		return ValidationError("unknown delete scope")
+		return "", ValidationError("unknown delete scope")
 	}
 	if scope == MyDataDeleteMedia {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		if err := s.guardLocked(); err != nil {
-			return err
+			return "", err
 		}
 		if _, err := s.visibleMediaSQL(ctx, mediaID, filter); err != nil {
-			return err
+			return "", err
 		}
 		entry, err := s.prepareDeleteActivity(activity, ActivityMyDataDelete, profileID, string(scope), "")
 		if err != nil {
-			return err
+			return "", err
 		}
-		return s.deleteProfileMediaAuditedLocked(ctx, profileID, mediaID, entry)
+		owner, err := s.profileOwnerIDLocked(ctx, profileID)
+		if err != nil {
+			return "", err
+		}
+		if err := s.deleteProfileMediaAuditedLocked(ctx, profileID, owner, mediaID, entry, expectedHistoryToken); err != nil {
+			return "", err
+		}
+		return currentHistoryToken(ctx, s.eventsW, owner)
 	}
 	// Every ordinary store operation holds the shared side of this barrier.
 	// Full-Profile erasure takes it exclusively so no engagement write can land
@@ -66,13 +83,32 @@ func (s *Store) DeleteMyEngagementAudited(ctx context.Context, profileID Profile
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
-		return err
+		return "", err
 	}
 	entry, err := s.prepareDeleteActivity(activity, ActivityMyDataDelete, profileID, string(scope), "")
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.startOrResumeProfileDeleteLocked(ctx, profileID, entry)
+	owner, err := s.profileOwnerIDLocked(ctx, profileID)
+	if err != nil {
+		return "", err
+	}
+	if expectedHistoryToken != nil {
+		// The barrier is held exclusively, so no report, deletion or token
+		// write can run between this compare and the events step: a mismatch
+		// leaves no durable intent behind for a later resume to complete.
+		ok, err := historyTokenMatches(ctx, s.eventsW, owner, *expectedHistoryToken)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", ErrHistoryMismatch
+		}
+	}
+	if err := s.startOrResumeProfileDeleteLocked(ctx, profileID, entry, expectedHistoryToken); err != nil {
+		return "", err
+	}
+	return currentHistoryToken(ctx, s.eventsW, owner)
 }
 
 // DeleteProfileFootprintAudited is the operator/guardian full-footprint path.
@@ -97,7 +133,7 @@ func (s *Store) DeleteProfileFootprintAudited(ctx context.Context, profileID Pro
 	if err != nil {
 		return err
 	}
-	return s.startOrResumeProfileDeleteLocked(ctx, profileID, entry)
+	return s.startOrResumeProfileDeleteLocked(ctx, profileID, entry, nil)
 }
 
 func (s *Store) prepareDeleteActivity(entry ActivityEntry, action string, profileID ProfileID, targetType, targetID string) (ActivityEntry, error) {
@@ -137,12 +173,16 @@ func newPrivacyDeleteOperationID() (string, error) {
 	return "privacy-delete-" + hex.EncodeToString(raw[:]), nil
 }
 
-func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID ProfileID, mediaID MediaID, activity ActivityEntry) error {
+func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID ProfileID, owner ProfileOwnerID, mediaID MediaID, activity ActivityEntry, expectedHistoryToken *string) error {
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	skip, err := s.beginHistoryDeletionTx(ctx, tx, activity.OperationID, owner, expectedHistoryToken)
+	if err != nil || skip {
+		return err
+	}
 	if err := appendActivitySQL(ctx, tx, activity); err != nil {
 		return err
 	}
@@ -168,12 +208,12 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 	return tx.Commit()
 }
 
-func (s *Store) startOrResumeProfileDeleteLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry) error {
+func (s *Store) startOrResumeProfileDeleteLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry, expectedHistoryToken *string) error {
 	state, err := s.loadOrCreateProfileDeleteStateLocked(ctx, profileID, activity)
 	if err != nil {
 		return err
 	}
-	return s.resumeProfileDeleteStateLocked(ctx, state)
+	return s.resumeProfileDeleteStateLocked(ctx, state, expectedHistoryToken)
 }
 
 func profileDeleteIntentKey(profileID ProfileID) string {
@@ -189,7 +229,11 @@ func (s *Store) loadOrCreateProfileDeleteStateLocked(ctx context.Context, profil
 	if !errors.Is(err, sql.ErrNoRows) {
 		return profileDeleteState{}, err
 	}
-	state = profileDeleteState{OperationID: activity.OperationID, ProfileID: profileID, Phase: profileDeleteIntent, Activity: activity}
+	owner, err := s.profileOwnerIDLocked(ctx, profileID)
+	if err != nil {
+		return profileDeleteState{}, err
+	}
+	state = profileDeleteState{OperationID: activity.OperationID, ProfileID: profileID, Phase: profileDeleteIntent, Activity: activity, OwnerID: owner}
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return profileDeleteState{}, err
@@ -231,7 +275,10 @@ func validateProfileDeleteState(key string, state profileDeleteState) error {
 	}
 }
 
-func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profileDeleteState) error {
+// resumeProfileDeleteStateLocked drives a full-Profile deletion to completion.
+// expectedHistoryToken is the live request's C7 token (nil at boot resume and
+// for operator deletions).
+func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profileDeleteState, expectedHistoryToken *string) error {
 	for {
 		switch state.Phase {
 		case profileDeleteIntent:
@@ -243,7 +290,7 @@ func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profil
 				return err
 			}
 		case profileDeleteAuditDurable:
-			if err := s.deleteProfileEventsLocked(ctx, state.ProfileID); err != nil {
+			if err := s.deleteProfileEventsLocked(ctx, state, expectedHistoryToken); err != nil {
 				return err
 			}
 			state.Phase = profileDeleteEventsDeleted
@@ -287,12 +334,29 @@ func (s *Store) saveProfileDeleteStateLocked(ctx context.Context, state profileD
 	return nil
 }
 
-func (s *Store) deleteProfileEventsLocked(ctx context.Context, profileID ProfileID) error {
+// deleteProfileEventsLocked is the full deletion's events step (C5): one
+// events transaction replaces the owner's history token, records the
+// operation ID as erased and removes the history. When a crash lands between
+// this commit and the saved events-deleted phase, the resume finds the ID
+// erased and skips the step, so a report written under the new token survives.
+func (s *Store) deleteProfileEventsLocked(ctx context.Context, state profileDeleteState, expectedHistoryToken *string) error {
+	profileID := state.ProfileID
+	owner := state.OwnerID
+	if owner == "" {
+		var err error
+		if owner, err = s.profileOwnerIDLocked(ctx, profileID); err != nil {
+			return err
+		}
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	skip, err := s.beginHistoryDeletionTx(ctx, tx, state.OperationID, owner, expectedHistoryToken)
+	if err != nil || skip {
+		return err
+	}
 	for _, table := range []string{"playback_progress", "media_favorite", "engagement_event", "watchlist_item", "item_rating", "version_merge_playback", "offline_engagement_event"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE profile_id = ?`, profileID); err != nil {
@@ -402,7 +466,7 @@ func (s *Store) resumeProfileFootprintDeletes(ctx context.Context) error {
 		return err
 	}
 	for _, state := range states {
-		if err := s.resumeProfileDeleteStateLocked(ctx, state); err != nil {
+		if err := s.resumeProfileDeleteStateLocked(ctx, state, nil); err != nil {
 			return err
 		}
 	}
