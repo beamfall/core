@@ -176,3 +176,15 @@ func (r *encryptedDerivativeReconciler) PurgeEncryptedEntityArtwork(ids []store.
 	}
 	return joined
 }
+
+// SweepUnlistedEntityArtwork removes the shared-plane artwork directory of
+// every Entity outside keep, the Entities of the shared catalog and the open
+// Encrypted Library planes. The store calls it at boot, while every Encrypted
+// Library is still Sealed (CORE-3799).
+func (r *encryptedDerivativeReconciler) SweepUnlistedEntityArtwork(keep []store.EntityID) error {
+	if r.artwork == nil {
+		return nil
+	}
+	_, err := r.artwork.SweepUnlistedEntityArtwork(keep)
+	return err
+}

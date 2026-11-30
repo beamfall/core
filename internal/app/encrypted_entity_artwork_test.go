@@ -35,9 +35,28 @@ const (
 
 func newEncryptedEntityArtworkFixture(t *testing.T) *encryptedEntityArtworkFixture {
 	t.Helper()
+	return newEncryptedEntityArtworkFixtureWith(t, storetest.OpenAt)
+}
+
+// openWithEncryptedLibraryDBs opens dataDir like storetest.OpenAt with the
+// Encrypted Library plane lifecycle enabled, so a Library can move to its
+// own plane and be sealed.
+func openWithEncryptedLibraryDBs(t testing.TB, dataDir string) *store.Store {
+	t.Helper()
+	st, err := store.OpenOwner(t.Context(), dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.InstallSnapshotSealer(st)
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+func newEncryptedEntityArtworkFixtureWith(t *testing.T, open func(testing.TB, string) *store.Store) *encryptedEntityArtworkFixture {
+	t.Helper()
 	ctx := t.Context()
 	dataDir := storetest.MigratedDataDir(t)
-	st := storetest.OpenAt(t, dataDir)
+	st := open(t, dataDir)
 	f := &encryptedEntityArtworkFixture{dataDir: dataDir, st: st, art: artwork.NewService(st, nil, dataDir)}
 	entities := []store.Entity{
 		{ID: entityExclusive, LibraryID: "library-local", Kind: "set", Title: "Exclusive"},
@@ -168,4 +187,56 @@ func testJPEG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// TestStartupSweepPurgesSealedPlaneEntityArtwork models a passphrase-mode
+// Library encrypted, given plane Entities and sealed before the Entity purge
+// existed (CORE-3799): plaintext artwork of its plane Entities is left on the
+// shared plane. The boot reconcile must remove it while the Library stays
+// Sealed and keep every shared Entity's artwork.
+func TestStartupSweepPurgesSealedPlaneEntityArtwork(t *testing.T) {
+	ctx := t.Context()
+	f := newEncryptedEntityArtworkFixtureWith(t, openWithEncryptedLibraryDBs)
+	const library store.LibraryID = "library-local"
+	const planeEntity store.EntityID = "entity-sealed-plane"
+	if err := f.st.SetLibraryBacking(ctx, library, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.UnsealEncryptedLibraryDB(ctx, library, passthroughAppDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.UpsertEntity(ctx, store.Entity{ID: planeEntity, LibraryID: library, Kind: "set", Title: "Sealed Plane"}); err != nil {
+		t.Fatal(err)
+	}
+	f.plant(t, planeEntity)
+	// A stray file at the Entity artwork root is not an Entity directory.
+	stray := filepath.Join(filepath.Dir(f.entityDir(planeEntity)), "stray.txt")
+	writeFile(t, stray)
+	if err := f.st.SealEncryptedLibraryDB(ctx, library, passthroughAppDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f.st = openWithEncryptedLibraryDBs(t, f.dataDir)
+	f.art = artwork.NewService(f.st, nil, f.dataDir)
+	f.st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(f.art, nil, nil, nil, ""))
+	if err := f.st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(f.art.EntityPosterPath(planeEntity)); err != nil {
+		t.Fatalf("fixture: the shared-catalog reconcile cannot see a Sealed plane, artwork should remain: %v", err)
+	}
+	if err := f.st.ReconcileUnlistedEntityArtwork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.st.EncryptedLibraryDBRegistered(library) {
+		t.Fatal("the sweep unsealed the Library")
+	}
+	mustBeGone(t, "Sealed plane Entity artwork", f.entityDir(planeEntity))
+	f.assertPurged(t)
+	if _, err := os.Stat(stray); err != nil {
+		t.Fatalf("stray file at the Entity artwork root removed: %v", err)
+	}
 }
