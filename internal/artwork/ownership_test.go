@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -1148,6 +1149,220 @@ func sidecarSupersedesAppliedUpload(t *testing.T, legacy bool) {
 		t.Fatal(err)
 	}
 	check("restart", svc)
+}
+
+// versionedScaler normalizes to version+input, so a changed version models
+// an FFmpeg upgrade that re-encodes the same sidecar to different bytes.
+type versionedScaler struct {
+	fakeGrabber
+	version string
+	calls   int
+}
+
+func (f *versionedScaler) ScaleArtwork(context.Context, string, int, bool) ([]byte, error) {
+	return []byte(f.version + "scaled"), nil
+}
+
+func (f *versionedScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	f.calls++
+	return append([]byte(f.version), data...), nil
+}
+
+// legacySidecarOverJournaledUpload applies an upload with a retained
+// journal, unlocks the slot, imports a sidecar over it under normalizer v1
+// and strips the marker's digest. It returns the service, sidecar, scaler
+// and the upload's normalized bytes.
+func legacySidecarOverJournaledUpload(t *testing.T, id store.MediaID, owner store.LibraryID) (*store.Store, *Service, string, *versionedScaler, []byte) {
+	t.Helper()
+	ctx := store.WithArtworkOwner(t.Context(), owner)
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	setPrimaryFile(t, st, id)
+	scaler := &versionedScaler{fakeGrabber: fakeGrabber{embedded: true}, version: "v1:"}
+	svc := NewService(st, scaler, dataDir)
+	original := []byte("committed upload")
+	if err := svc.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	source := UploadedSourceURL(original)
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, original, true, apply)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		_, err := st.SetMediaFieldLock(ctx, id, store.ArtworkLockField(SlotPoster), false, store.LibraryFilter{AllLibraries: true})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+		t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
+	}
+	dst := svc.PosterPath(id)
+	stripSlotLockDigest(t, dst)
+	journal := artworkSelectionPath(filepath.Dir(dst), SlotPoster, owner) + appliedSelectionSuffix
+	if !regularFileExists(journal) {
+		t.Fatal("fixture: the applied upload's journal is gone before the re-import")
+	}
+	return st, svc, sidecar, scaler, append([]byte("v1:"), original...)
+}
+
+// reimportUnchangedSidecar re-imports sidecar three times and fails if any
+// pass after the first re-normalizes it.
+func reimportUnchangedSidecar(t *testing.T, svc *Service, scaler *versionedScaler, id store.MediaID, sidecar string) {
+	t.Helper()
+	for pass := range 3 {
+		scaler.calls = 0
+		if changed, err := svc.ImportLocalArtwork(t.Context(), id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || changed {
+			t.Fatalf("pass %d: re-import = %v, %v; want false, nil", pass, changed, err)
+		}
+		if pass > 0 && scaler.calls != 0 {
+			t.Fatalf("pass %d re-normalized the unchanged sidecar %d times", pass, scaler.calls)
+		}
+	}
+}
+
+// A pre-digest marker over a poster that a pick holds is retired on the
+// first re-import (CORE-3764): the poster is exactly the applied upload's
+// journaled bytes, so the marker records the sidecar's digest, later passes
+// skip the unchanged sidecar, and the upload keeps the slot.
+func TestArtworkLegacyMarkerRetiredUnderJournaledUpload(t *testing.T) {
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	_, svc, sidecar, scaler, upload := legacySidecarOverJournaledUpload(t, id, owner)
+	dst := svc.PosterPath(id)
+	if err := os.WriteFile(dst, upload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reimportUnchangedSidecar(t, svc, scaler, id, sidecar)
+	sidecarDigest := artworkDigest(append([]byte("v1:"), testJPEG...))
+	if lock, ok := readSlotLock(dst); !ok || lock.Digest != sidecarDigest {
+		t.Fatalf("legacy marker = %+v, %v; want retired to the sidecar's digest", lock, ok)
+	}
+	if err := svc.WithArtworkDerivative(t.Context(), id, id, owner, false, SlotPoster, BucketOriginal, func(_, _ string) error {
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	candidate := store.ArtworkCandidateID(id, SlotPoster, UploadedSourceURL([]byte("committed upload")))
+	if got := readSlot(t, dst); got != string(upload) || !hasArtworkSelection(dst, candidate, "") {
+		t.Fatalf("poster = %q; want the applied upload to keep the slot", got)
+	}
+}
+
+// After an FFmpeg upgrade the unchanged sidecar normalizes to other bytes
+// than the poster it produced. With no pick holding the poster, the
+// pre-digest marker binds to the active poster (CORE-3764): the applied
+// upload's journal is not republished over the operator's sidecar, and
+// removing the sidecar still releases the lock.
+func TestArtworkLegacyMarkerBindsAcrossNormalizerDrift(t *testing.T) {
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	_, svc, sidecar, scaler, _ := legacySidecarOverJournaledUpload(t, id, owner)
+	dst := svc.PosterPath(id)
+	sidecarPoster := readSlot(t, dst)
+	scaler.version = "v2:"
+	reimportUnchangedSidecar(t, svc, scaler, id, sidecar)
+	if lock, ok := readSlotLock(dst); !ok || lock.Digest != artworkDigest([]byte(sidecarPoster)) {
+		t.Fatalf("legacy marker = %+v, %v; want bound to the active poster", lock, ok)
+	}
+	if sidecarState(dst) != sidecarActive {
+		t.Fatal("bound marker does not verify the active poster")
+	}
+	if err := svc.WithArtworkDerivative(t.Context(), id, id, owner, false, SlotPoster, BucketOriginal, func(_, _ string) error {
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSlot(t, dst); got != sidecarPoster {
+		t.Fatalf("poster = %q; want the sidecar's poster %q kept", got, sidecarPoster)
+	}
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshEmbeddedPoster(t.Context(), id, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if regularFileExists(lockMarkerPath(dst)) || len(scaler.embeddedCalls) != 1 {
+		t.Fatalf("lock kept after the sidecar was removed (embedded calls %v)", scaler.embeddedCalls)
+	}
+}
+
+// A manual marker is positive evidence that a pick holds the poster, even
+// when no journal has its bytes: the pre-digest marker retires to the
+// sidecar's digest instead of binding over the pick (CORE-3764).
+func TestArtworkLegacyMarkerRetiredUnderManualMarker(t *testing.T) {
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	_, svc, sidecar, scaler, _ := legacySidecarOverJournaledUpload(t, id, owner)
+	dst := svc.PosterPath(id)
+	if err := os.WriteFile(dst, []byte("operator pick"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicFile(manualMarkerPath(dst), nil); err != nil {
+		t.Fatal(err)
+	}
+	scaler.version = "v2:"
+	reimportUnchangedSidecar(t, svc, scaler, id, sidecar)
+	if lock, ok := readSlotLock(dst); !ok || lock.Digest != artworkDigest(append([]byte("v2:"), testJPEG...)) {
+		t.Fatalf("legacy marker = %+v, %v; want retired to the sidecar's digest", lock, ok)
+	}
+	if sidecarState(dst) != sidecarNone {
+		t.Fatal("retired marker still speaks for the picked poster")
+	}
+}
+
+// Unreadable journals are no proof that nothing holds the poster: binding
+// fails and leaves the marker unbound, so recovery keeps holding the
+// upload's journal (CORE-3764). Discovery runs recovery first, which reads
+// the same journals, so bind is exercised directly.
+func TestArtworkLegacyMarkerStaysUnboundWhenJournalsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads mode-0 files")
+	}
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	for _, tc := range []struct {
+		name       string
+		unreadable func(dst string) string
+	}{
+		{"directory", func(dst string) string { return filepath.Join(filepath.Dir(dst), selectionDir) }},
+		{"journal", func(dst string) string {
+			return artworkSelectionPath(filepath.Dir(dst), SlotPoster, owner) + appliedSelectionSuffix
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, svc, _, _, _ := legacySidecarOverJournaledUpload(t, id, owner)
+			dst := svc.PosterPath(id)
+			want, ok := readSlotLock(dst)
+			if !ok || want.Digest != "" {
+				t.Fatalf("fixture marker = %+v, %v; want pre-digest", want, ok)
+			}
+			path := tc.unreadable(dst)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(path, info.Mode().Perm()) })
+			drifted := artworkDigest(append([]byte("v2:"), testJPEG...))
+			if err := bindSlotLockDigest(dst, SlotPoster, want, drifted); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("bind = %v; want the journal read error", err)
+			}
+			if lock, ok := readSlotLock(dst); !ok || lock.Digest != "" {
+				t.Fatalf("legacy marker = %+v, %v; want it left unbound", lock, ok)
+			}
+		})
+	}
 }
 
 // Re-locking the slot after a sidecar replaced an unlocked upload pins the

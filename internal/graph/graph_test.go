@@ -6105,6 +6105,53 @@ func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {
 	}
 }
 
+// A scope revoked after the pin's catalog commit but before its Finish still
+// keeps the applied upload's original: the keep completes a decision that
+// already committed under a live scope (CORE-3763).
+func TestUploadedArtworkKeepsOriginalWhenScopeRevokedAfterCommit(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := artwork.NewService(st, nil, dir)
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(nil, svc)
+	scope := artworkManagerScope(t, handler)
+	data := testPNG(t)
+	sourceURL := artwork.UploadedSourceURL(data)
+	apply, err := handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPublication := apply.WithPublication
+	revoked := false
+	apply.WithPublication = func(ctx context.Context, commit func(store.ArtworkFilePublication) error) error {
+		return withPublication(ctx, func(publication store.ArtworkFilePublication) error {
+			finish := publication.Finish
+			publication.Finish = func() error {
+				revoked = true
+				if err := st.RevokeDevice(context.Background(), "device-mac"); err != nil {
+					return err
+				}
+				return finish()
+			}
+			return commit(publication)
+		})
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked {
+		t.Fatal("pin never reached Finish")
+	}
+	candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID("media-alpha", artwork.SlotPoster, sourceURL), store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || !candidate.Applied {
+		t.Fatalf("candidate = %+v, %v; want applied", candidate, err)
+	}
+	if kept, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil || !bytes.Equal(kept, data) {
+		t.Fatalf("applied upload has no kept original after a post-commit revoke: %v", err)
+	}
+}
+
 // A repeat upload from a revoked scope must not recreate the kept original:
 // that file write re-resolves the write scope, not the read filter.
 func TestUploadedArtworkRevokedRetryKeepsNoOriginal(t *testing.T) {
