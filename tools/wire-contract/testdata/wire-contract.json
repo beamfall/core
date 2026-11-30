@@ -16930,6 +16930,31 @@
           "kind": "scalar"
         },
         {
+          "name": "liveRefresh",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "consecutiveFailures",
+              "kind": "scalar"
+            },
+            {
+              "name": "failure",
+              "kind": "scalar"
+            },
+            {
+              "name": "lastAttempt",
+              "kind": "scalar"
+            },
+            {
+              "name": "lastSuccess",
+              "kind": "scalar",
+              "optional": true
+            }
+          ]
+        },
+        {
           "name": "title",
           "kind": "scalar"
         }

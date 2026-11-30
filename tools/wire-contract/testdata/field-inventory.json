@@ -1925,6 +1925,7 @@
       "children": [
         "counts",
         "libraryID",
+        "liveRefresh",
         "title"
       ]
     },

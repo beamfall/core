@@ -32,6 +32,34 @@ type LibraryHealthInfo struct {
 	LibraryID string         `json:"libraryID"`
 	Title     string         `json:"title"`
 	Counts    map[string]int `json:"counts"`
+	// LiveRefresh is a live Library's last guide refresh outcome; absent for
+	// every other Library and before the first refresh (ADR-0244 D3).
+	LiveRefresh *LiveRefreshInfo `json:"liveRefresh,omitempty"`
+}
+
+// LiveRefreshInfo is a guide refresh outcome on the wire. Failure is a stable
+// code (empty after a success), never provider text; a failed refresh keeps
+// the last good guide, which lastSuccess dates.
+type LiveRefreshInfo struct {
+	LastAttempt         string `json:"lastAttempt"`
+	LastSuccess         string `json:"lastSuccess,omitempty"`
+	Failure             string `json:"failure"`
+	ConsecutiveFailures int    `json:"consecutiveFailures"`
+}
+
+func liveRefreshInfo(refresh *store.LiveRefresh) *LiveRefreshInfo {
+	if refresh == nil {
+		return nil
+	}
+	info := &LiveRefreshInfo{
+		LastAttempt:         refresh.LastAttempt.UTC().Format(time.RFC3339),
+		Failure:             refresh.Failure,
+		ConsecutiveFailures: refresh.ConsecutiveFailures,
+	}
+	if !refresh.LastSuccess.IsZero() {
+		info.LastSuccess = refresh.LastSuccess.UTC().Format(time.RFC3339)
+	}
+	return info
 }
 
 // HealthItemInfo is one Media surfaced in a dimension drill-down — operator
@@ -78,9 +106,10 @@ func (h *Handler) libraryHealth(ctx context.Context, scope auth.Scope) ([]Librar
 			wire[string(dim)] = n
 		}
 		out = append(out, LibraryHealthInfo{
-			LibraryID: string(c.LibraryID),
-			Title:     c.Title,
-			Counts:    wire,
+			LibraryID:   string(c.LibraryID),
+			Title:       c.Title,
+			Counts:      wire,
+			LiveRefresh: liveRefreshInfo(c.LiveRefresh),
 		})
 	}
 	return out, nil
