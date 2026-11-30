@@ -272,6 +272,9 @@ func (s *Store) ReconcileArtworkCandidatePreviews(ctx context.Context) error {
 }
 
 func (s *Store) reconcileArtworkCandidatePreviewsLocked(ctx context.Context) error {
+	if err := s.reconcileEncryptedEntityArtworkLocked(ctx); err != nil {
+		return err
+	}
 	if reconciler, ok := s.encDerivativeReconciler.(interface {
 		DiscardArtworkPublications([]MediaID) error
 	}); ok {

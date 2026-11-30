@@ -160,3 +160,19 @@ func (r *encryptedDerivativeReconciler) purgeMedia(libraryID store.LibraryID, ke
 	}
 	return joined
 }
+
+// PurgeEncryptedEntityArtwork removes the shared-plane artwork directory of
+// each Entity the store found exclusive to an Encrypted Library (CORE-3788).
+// Entity artwork is provider, library-file or Media-derived and regenerates,
+// so the purge is a hard delete. Every Entity is attempted and the errors
+// are joined, so one failure does not leave the rest in place.
+func (r *encryptedDerivativeReconciler) PurgeEncryptedEntityArtwork(ids []store.EntityID) error {
+	if r.artwork == nil {
+		return nil
+	}
+	var joined error
+	for _, id := range ids {
+		joined = errors.Join(joined, r.artwork.RemoveEntityArtwork(id))
+	}
+	return joined
+}
