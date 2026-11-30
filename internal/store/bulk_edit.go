@@ -272,8 +272,10 @@ func (s *Store) bulkEditApply(ctx context.Context, ids []MediaID, fields []Media
 // It replays each item's journaled prior state — restoring field values for a
 // bulk edit, the prior file path for an organize/move, or the trashed flag for
 // a merge — then marks the batch undone so it can never be undone twice. The
-// batch's items must reach Media the caller can still see; an item whose Media
-// has left the caller's scope is skipped, never resurrected past the contract.
+// batch's items must reach Media the caller can still see under the live scope
+// resolved inside the write transaction: a purged Media is skipped, and one that
+// exists but is hidden by its Library, Reveal or certification ceiling refuses
+// the whole undo, leaving the journal pending for an authorized retry.
 func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
 	if batchID == "" {
 		return BulkOpBatch{}, ValidationError("batch id is required")
@@ -315,13 +317,20 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	}
 	defer tx.Rollback()
 
+	if err := claimUndoBatchTx(ctx, tx, batchID, now); err != nil {
+		return BulkOpBatch{}, err
+	}
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	if kind == opKindBulkEdit {
 		ids, err := batchItemMediaIDs(ctx, tx, batchID)
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
 		readers := mediaReaders{catalog: tx, encrypted: s.encryptedMediaReaderLocked}
-		visible, err := visibleMediaBatch(ctx, readers, ids, filter)
+		visible, err := visibleMediaBatch(ctx, readers, ids, live)
 		if err != nil {
 			return BulkOpBatch{}, err
 		}
@@ -333,6 +342,18 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	items, err := batchItems(ctx, tx, batchID)
 	if err != nil {
 		return BulkOpBatch{}, err
+	}
+	// Check every item before replaying any, so a hidden item refuses the
+	// undo before a file move or a resurrection runs.
+	eligible := items[:0]
+	for _, item := range items {
+		ok, err := undoMediaTargetTx(ctx, tx, item.MediaID, filter, live)
+		if err != nil {
+			return BulkOpBatch{}, err
+		}
+		if ok {
+			eligible = append(eligible, item)
+		}
 	}
 
 	reverted := 0
@@ -350,13 +371,9 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	fail := func(err error) (BulkOpBatch, error) {
 		return BulkOpBatch{}, compensateFileMoves(err, diskMoves)
 	}
-	for _, item := range items {
-		// Re-confirm visibility under the caller's scope at undo time.
-		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, filter)
+	for _, item := range eligible {
+		libraryID, err := visibleMediaTx(ctx, tx, item.MediaID, live)
 		if err != nil {
-			if errors.Is(err, errMediaNotVisible) {
-				continue
-			}
 			return fail(err)
 		}
 		switch kind {
@@ -399,11 +416,7 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 		}
 		reverted++
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE op_batch SET undone_at_ms = ? WHERE id = ?`, timeToMillis(now), batchID); err != nil {
-		return fail(err)
-	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return fail(err)
 	}
 	// Emit the realtime events AFTER the catalog tx committed (cross-DB ordering:
