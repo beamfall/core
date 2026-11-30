@@ -63,6 +63,7 @@ import {
   containerSkipKey,
   containerSpeedKey,
   encodeBool,
+  mediaSpeedKey,
   PREF_KEYS,
   resolvePreferences,
   resolveSkipIntervals,
@@ -975,7 +976,14 @@ function FeaturePlayer({
   const partyActive = watchParty.party.status === "active";
   const listeningHeld = !!karaokeSong || songScale !== 1 || partyActive;
   const listening = showAudioStage && !listeningHeld;
-  const savedSpeed = resolveSpeed(clientPrefs, collectionID);
+  const savedSpeed = resolveSpeed(clientPrefs, collectionID, mediaId || "");
+  // Resumable audio (a book, an episode) keeps its own speed per Media, so it
+  // resumes at that speed on every client of the Profile (CORE-3012). An item
+  // another client already gave its own speed keeps it too.
+  const mediaSpeed =
+    savedSpeed.fromMedia || (infoIsCurrent && state.info?.timeline?.resumableAudio === true)
+      ? mediaSpeedKey(mediaId || "")
+      : "";
   const [speedDraft, setSpeedDraft] = useState<number | null>(null);
   const speed = speedDraft ?? savedSpeed.speed;
   usePlaybackSpeed(multipart?.videoRef ?? videoRef, speed, listening);
@@ -1934,7 +1942,8 @@ function FeaturePlayer({
 
   const { share: shareLink, node: shareLinkNode } = useShareLink(navTitle || t("brand"));
   // A chosen speed goes to the container's own key while its override is on,
-  // else to the Profile's default (CORE-2960).
+  // else to the item's own key for resumable audio (CORE-3012), else to the
+  // Profile's default (CORE-2960).
   const speedKey = containerSpeedKey(collectionID);
   const forContainer = savedSpeed.fromContainer && speedKey !== "";
   const setSpeed = useCallback(
@@ -1942,20 +1951,25 @@ function FeaturePlayer({
       setSpeedDraft(null);
       storePrefs([
         {
-          key: forContainer ? speedKey : PREF_KEYS.playbackSpeedDefault,
+          key: forContainer ? speedKey : mediaSpeed || PREF_KEYS.playbackSpeedDefault,
           value: speedValue(next),
         },
       ]);
     },
-    [storePrefs, forContainer, speedKey],
+    [storePrefs, forContainer, speedKey, mediaSpeed],
   );
   const previewSpeed = useCallback((next: number) => setSpeedDraft(clampSpeed(next)), []);
+  // Turning the override on moves the item's own speed to the container, so
+  // the override applies here too; turning it off keeps the speed for this item.
   const setSpeedForContainer = useCallback(
     (on: boolean) => {
       if (!speedKey) return;
-      storePrefs([{ key: speedKey, value: on ? speedValue(speed) : "" }]);
+      const value = speedValue(speed);
+      const writes = [{ key: speedKey, value: on ? value : "" }];
+      if (mediaSpeed) writes.push({ key: mediaSpeed, value: on ? "" : value });
+      storePrefs(writes);
     },
-    [storePrefs, speedKey, speed],
+    [storePrefs, speedKey, speed, mediaSpeed],
   );
   const setContainerSkip = useCallback(
     (edge: ContainerSkipEdge, seconds: number) => {

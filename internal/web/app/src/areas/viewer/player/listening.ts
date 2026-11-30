@@ -2,6 +2,7 @@ import type { ClientPref, PlaybackMarker } from "@/lib/graphql/types";
 import {
   containerSkipKey,
   containerSpeedKey,
+  mediaSpeedKey,
   PLAYBACK_SPEED_MAX,
   PLAYBACK_SPEED_MIN,
   PREF_KEYS,
@@ -31,20 +32,33 @@ export function speedValue(value: number): string {
 
 export interface ResolvedSpeed {
   speed: number;
+  /** Whether the item's own Media speed decided it (CORE-3012). */
+  fromMedia: boolean;
   /** Whether the container Entity's own speed decided it. */
   fromContainer: boolean;
 }
 
 /**
- * The speed for an item: its container Entity's override, else the Profile's
- * default, else 1×. A malformed or out-of-range value falls to the next level.
+ * The speed for an item: its own Media speed, else its container Entity's
+ * override, else the Profile's default, else 1×. A malformed or out-of-range
+ * value falls to the next level.
  */
-export function resolveSpeed(prefs: readonly ClientPref[], containerID: string): ResolvedSpeed {
+export function resolveSpeed(
+  prefs: readonly ClientPref[],
+  containerID: string,
+  mediaID = "",
+): ResolvedSpeed {
   const value = (key: string) =>
     key ? parsePlaybackSpeed(prefs.find((pref) => pref.key === key)?.value) : "";
+  const media = value(mediaSpeedKey(mediaID));
+  if (media) return { speed: Number(media), fromMedia: true, fromContainer: false };
   const container = value(containerSpeedKey(containerID));
-  if (container) return { speed: Number(container), fromContainer: true };
-  return { speed: Number(value(PREF_KEYS.playbackSpeedDefault) || 1), fromContainer: false };
+  if (container) return { speed: Number(container), fromMedia: false, fromContainer: true };
+  return {
+    speed: Number(value(PREF_KEYS.playbackSpeedDefault) || 1),
+    fromMedia: false,
+    fromContainer: false,
+  };
 }
 
 /** The seconds skipped at the start and end of an item (CORE-3670). */

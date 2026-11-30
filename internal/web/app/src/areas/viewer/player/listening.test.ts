@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   containerSkipKey,
   containerSpeedKey,
+  mediaSpeedKey,
   PREF_KEYS,
   parseContainerSkip,
   resolvePreferences,
@@ -41,13 +42,46 @@ describe("speed", () => {
       { key: PREF_KEYS.playbackSpeedDefault, value: "1.2" },
       { key, value: "1.75" },
     ];
-    expect(resolveSpeed(prefs, "entity/1")).toEqual({ speed: 1.75, fromContainer: true });
-    expect(resolveSpeed(prefs, "other")).toEqual({ speed: 1.2, fromContainer: false });
+    expect(resolveSpeed(prefs, "entity/1")).toEqual({
+      speed: 1.75,
+      fromMedia: false,
+      fromContainer: true,
+    });
+    expect(resolveSpeed(prefs, "other")).toEqual({
+      speed: 1.2,
+      fromMedia: false,
+      fromContainer: false,
+    });
     expect(resolveSpeed([{ key, value: "7" }], "entity/1")).toEqual({
       speed: 1,
+      fromMedia: false,
       fromContainer: false,
     });
     expect(containerSpeedKey("x".repeat(200))).toBe("");
+  });
+
+  it("prefers the item's own Media speed; other items keep the default (CORE-3012)", () => {
+    const key = mediaSpeedKey("media/book-1");
+    expect(key).toBe("playback.speed.media.media%2Fbook-1");
+    const prefs = [
+      { key: PREF_KEYS.playbackSpeedDefault, value: "1.2" },
+      { key: containerSpeedKey("series/1"), value: "1.5" },
+      { key, value: "2.25" },
+    ];
+    expect(resolveSpeed(prefs, "series/1", "media/book-1")).toEqual({
+      speed: 2.25,
+      fromMedia: true,
+      fromContainer: false,
+    });
+    expect(resolveSpeed(prefs, "", "media/book-2")).toEqual({
+      speed: 1.2,
+      fromMedia: false,
+      fromContainer: false,
+    });
+    expect(resolveSpeed(prefs, "series/1", "media/book-2").speed).toBe(1.5);
+    expect(resolveSpeed([{ key, value: "fast" }], "", "media/book-1").speed).toBe(1);
+    expect(mediaSpeedKey("")).toBe("");
+    expect(mediaSpeedKey("x".repeat(200))).toBe("");
   });
 
   it("honours any stored default speed in range", () => {

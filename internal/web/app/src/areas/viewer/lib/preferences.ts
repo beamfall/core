@@ -100,6 +100,17 @@ export function containerSpeedKey(entityID: string): string {
   const key = `playback.speed.container.${encodeURIComponent(entityID)}`;
   return key.length <= 200 ? key : "";
 }
+/**
+ * The speed one Profile keeps for one Media item, such as an audiobook
+ * (CORE-3012): it outranks the container override and the Profile default, so
+ * every client of the Profile resumes that item at the same speed. "" when the
+ * Media id would push the key past the server's 200-character limit.
+ */
+export function mediaSpeedKey(mediaID: string): string {
+  if (!mediaID) return "";
+  const key = `playback.speed.media.${encodeURIComponent(mediaID)}`;
+  return key.length <= 200 ? key : "";
+}
 /** The offset choices (seconds) the container skip menus offer; any stored 1..MAX is honoured. */
 export const CONTAINER_SKIP_CHOICES = [0, 5, 10, 15, 30, 45, 60, 90] as const;
 export const CONTAINER_SKIP_MAX = 600;
