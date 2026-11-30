@@ -1,0 +1,459 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/livesource"
+)
+
+var liveTestNow = time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+
+func liveTestLineup() []livesource.Source {
+	return []livesource.Source{
+		{Key: "k10", Number: "10", Title: "Ten", Locator: "tuner-a/10", MaxTunes: 2},
+		{Key: "k2", Number: "2", Title: "Two", Locator: "tuner-a/2", ArtworkRef: "art:2"},
+	}
+}
+
+func liveTestSlots() []livesource.Slot {
+	at := func(h int) time.Time { return liveTestNow.Add(time.Duration(h) * time.Hour) }
+	return []livesource.Slot{
+		{SourceKey: "k2", Start: at(-1), End: at(1), Title: "Morning", Tags: []string{"news"}, Rating: "TV-G"},
+		{SourceKey: "k2", Start: at(1), End: at(2), Title: "Noon"},
+		{SourceKey: "k2", Start: at(2), End: at(3), Title: "Later"},
+		{SourceKey: "k10", Start: at(3), End: at(4), Title: "Evening"},
+		{SourceKey: "gone", Start: at(0), End: at(1), Title: "Unknown source"},
+	}
+}
+
+func ingestLive(t *testing.T, st *Store, library LibraryID, sources []livesource.Source, slots []livesource.Slot) LiveLineupResult {
+	t.Helper()
+	result, err := st.ReplaceLiveLineup(context.Background(), library, sources, slots, livesource.RollingWindow(liveTestNow))
+	if err != nil {
+		t.Fatalf("ReplaceLiveLineup: %v", err)
+	}
+	return result
+}
+
+var allLibraries = LibraryFilter{AllLibraries: true}
+
+const (
+	liveTestLibrary       LibraryID = "library-live"
+	liveTestHiddenLibrary LibraryID = "library-live-hidden"
+	liveTestPlugin                  = "live-plugin"
+)
+
+// openLive opens the seeded store with two empty live Libraries bound to
+// liveTestPlugin: liveTestLibrary and the restricted liveTestHiddenLibrary.
+func openLive(t *testing.T) *Store {
+	t.Helper()
+	st := openSeeded(t)
+	addLiveTestLibraries(t, st)
+	return st
+}
+
+func addLiveTestLibraries(t *testing.T, st *Store) {
+	t.Helper()
+	for id, restricted := range map[LibraryID]int{liveTestLibrary: 0, liveTestHiddenLibrary: 1} {
+		if _, err := st.catalogW.ExecContext(context.Background(),
+			"INSERT INTO library(id, title, plugin_id, is_restricted) VALUES (?, ?, ?, ?)",
+			id, string(id), liveTestPlugin, restricted); err != nil {
+			t.Fatalf("insert live Library %s: %v", id, err)
+		}
+	}
+}
+
+func liveTrashActivity(t *testing.T, st *Store, id MediaID) []ActivityEntry {
+	t.Helper()
+	entries, err := st.ActivityEntries(context.Background(), ActivityQuery{Filter: LibraryFilter{AllLibraries: true, Revealed: true}, Limit: 100})
+	if err != nil {
+		t.Fatalf("ActivityEntries: %v", err)
+	}
+	var out []ActivityEntry
+	for _, entry := range entries {
+		if entry.Action == ActivityMediaTrash && entry.TargetID == string(id) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+func TestReplaceLiveLineupStoresFilelessLiveMedia(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	result := ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	if result.Sources != 2 || result.Created != 2 || result.Slots != 4 || result.Schedule.Dropped != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	sources, err := st.LiveSources(ctx, allLibraries, liveTestLibrary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 2 || sources[0].Key != "k2" || sources[1].Key != "k10" {
+		t.Fatalf("lineup = %+v", sources)
+	}
+	if sources[0].ArtworkRef != "art:2" || sources[1].MaxTunes != 2 || sources[0].MediaID != liveSourceMediaID(liveTestLibrary, "k2") {
+		t.Fatalf("lineup fields = %+v", sources)
+	}
+	var live, files int
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT live FROM media WHERE id = ?", sources[0].MediaID).Scan(&live); err != nil || live != 1 {
+		t.Fatalf("media.live = %d, err %v", live, err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM media_file WHERE media_id = ?", sources[0].MediaID).Scan(&files); err != nil || files != 0 {
+		t.Fatalf("media_file rows = %d, err %v", files, err)
+	}
+	locator, err := st.LiveSourceLocator(ctx, allLibraries, sources[1].MediaID)
+	if err != nil || locator != "tuner-a/10" {
+		t.Fatalf("locator = %q, err %v", locator, err)
+	}
+
+	// A second ingest keeps Media IDs, creates nothing and replaces the slots.
+	again := ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots()[:1])
+	if again.Created != 0 || again.Slots != 1 {
+		t.Fatalf("second ingest = %+v", again)
+	}
+	window := livesource.RollingWindow(liveTestNow)
+	slots, err := st.ScheduleSlots(ctx, allLibraries, liveTestLibrary, window.From, window.To)
+	if err != nil || len(slots) != 1 || slots[0].Title != "Morning" || !slices.Equal(slots[0].Tags, []string{"news"}) || slots[0].Rating != "TV-G" {
+		t.Fatalf("slots after replace = %+v, err %v", slots, err)
+	}
+}
+
+func TestReplaceLiveLineupTrashesAndRevivesSources(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	result := ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], liveTestSlots())
+	if result.Trashed != 1 || result.TrashSkipped != 0 {
+		t.Fatalf("departure result = %+v", result)
+	}
+	if _, err := st.LiveSourceLocator(ctx, allLibraries, dropped); !errors.Is(err, ErrLiveSourceNotFound) {
+		t.Fatalf("locator of dropped source err = %v", err)
+	}
+	// The locator stays while the Media is in trash; only its slots went.
+	var locators, slots int
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM live_source WHERE media_id = ?", dropped).Scan(&locators); err != nil || locators != 1 {
+		t.Fatalf("dropped live_source rows = %d, err %v", locators, err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM schedule_slot WHERE media_id = ?", dropped).Scan(&slots); err != nil || slots != 0 {
+		t.Fatalf("dropped schedule slots = %d, err %v", slots, err)
+	}
+	trash, err := st.TrashedMediaList(ctx, allLibraries)
+	if err != nil || !slices.ContainsFunc(trash, func(entry TrashedMedia) bool { return entry.ID == dropped }) {
+		t.Fatalf("trash = %+v, err %v", trash, err)
+	}
+	if got := countMediaEvents(mediaOutboxEvents(t, st), MediaEventDeleted, dropped); got != 1 {
+		t.Fatalf("media.deleted events = %d, want 1", got)
+	}
+	activity := liveTrashActivity(t, st, dropped)
+	if len(activity) != 1 || activity[0].LibraryID != liveTestLibrary || activity[0].ProfileID != "" {
+		t.Fatalf("media.trash activity = %+v", activity)
+	}
+	// A repeat ingest without it neither trashes nor announces it again.
+	if again := ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], nil); again.Trashed != 0 {
+		t.Fatalf("repeat departure = %+v", again)
+	}
+	if got := len(liveTrashActivity(t, st, dropped)); got != 1 {
+		t.Fatalf("media.trash activity after repeat = %d", got)
+	}
+
+	result = ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	if result.Created != 0 || result.Restored != 1 {
+		t.Fatalf("returning source result = %+v", result)
+	}
+	if got := countMediaEvents(mediaOutboxEvents(t, st), MediaEventCreated, dropped); got != 2 {
+		t.Fatalf("media.created events = %d, want 2 (ingest, return)", got)
+	}
+	sources, err := st.LiveSources(ctx, allLibraries, liveTestLibrary)
+	if err != nil || len(sources) != 2 {
+		t.Fatalf("revived lineup = %+v, err %v", sources, err)
+	}
+}
+
+func TestRestoredDepartedLiveSourceIsTunable(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], nil)
+	if err := st.RestoreMedia(ctx, dropped, allLibraries); err != nil {
+		t.Fatalf("RestoreMedia: %v", err)
+	}
+	if locator, err := st.LiveSourceLocator(ctx, allLibraries, dropped); err != nil || locator != "tuner-a/10" {
+		t.Fatalf("restored locator = %q, err %v", locator, err)
+	}
+}
+
+func TestDepartedLiveSourceGoesWithThePurge(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], nil)
+	if _, err := st.PurgeTrashedBefore(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("PurgeTrashedBefore: %v", err)
+	}
+	var locators int
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM live_source WHERE media_id = ?", dropped).Scan(&locators); err != nil || locators != 0 {
+		t.Fatalf("purged live_source rows = %d, err %v", locators, err)
+	}
+}
+
+func TestReplaceLiveLineupKeepsUserTrashedSourcesTrashed(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	two := liveSourceMediaID(liveTestLibrary, "k2")
+	if err := st.TrashMedia(ctx, two, allLibraries); err != nil {
+		t.Fatalf("TrashMedia: %v", err)
+	}
+	result := ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	if result.Restored != 0 || result.Trashed != 0 {
+		t.Fatalf("ingest over a user-trashed source = %+v", result)
+	}
+	sources, err := st.LiveSources(ctx, allLibraries, liveTestLibrary)
+	if err != nil || len(sources) != 1 || sources[0].MediaID == two {
+		t.Fatalf("lineup = %+v, err %v", sources, err)
+	}
+	window := livesource.RollingWindow(liveTestNow)
+	slots, err := st.ScheduleSlots(ctx, allLibraries, liveTestLibrary, window.From, window.To)
+	if err != nil || slices.ContainsFunc(slots, func(slot ScheduleSlot) bool { return slot.MediaID == two }) {
+		t.Fatalf("slots include a trashed source: %+v, err %v", slots, err)
+	}
+	// Leaving the lineup and coming back does not restore it either.
+	ingestLive(t, st, liveTestLibrary, liveTestLineup()[:1], nil)
+	if result := ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil); result.Restored != 0 {
+		t.Fatalf("user-trashed source restored by a return: %+v", result)
+	}
+}
+
+func TestReplaceLiveLineupWithTrashDisabledLeavesDeparturesInPlace(t *testing.T) {
+	ctx := context.Background()
+	st, err := OpenOwner(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, TrashDisabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	addLiveTestLibraries(t, st)
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	result, err := st.ReplaceLiveLineup(ctx, liveTestLibrary, liveTestLineup()[1:], liveTestSlots(), livesource.RollingWindow(liveTestNow))
+	if !errors.Is(err, ErrTrashDisabledConfirmationRequired) {
+		t.Fatalf("err = %v, want ErrTrashDisabledConfirmationRequired", err)
+	}
+	if result.TrashSkipped != 1 || result.Trashed != 0 || result.Slots != 3 {
+		t.Fatalf("result = %+v", result)
+	}
+	if locator, err := st.LiveSourceLocator(ctx, allLibraries, dropped); err != nil || locator != "tuner-a/10" {
+		t.Fatalf("departed source changed while trash is disabled: %q, err %v", locator, err)
+	}
+	if got := countMediaEvents(mediaOutboxEvents(t, st), MediaEventDeleted, dropped); got != 0 {
+		t.Fatalf("media.deleted events = %d, want 0", got)
+	}
+	if got := len(liveTrashActivity(t, st, dropped)); got != 0 {
+		t.Fatalf("media.trash activity = %d, want 0", got)
+	}
+}
+
+func TestReplaceLiveLineupRefusesInvalidInputAtomically(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	bad := append(liveTestLineup(), livesource.Source{Key: "k3", Locator: "https://origin.example/live/3"})
+	if _, err := st.ReplaceLiveLineup(ctx, liveTestLibrary, bad, nil, livesource.RollingWindow(liveTestNow)); err == nil {
+		t.Fatal("origin-URL locator accepted")
+	}
+	var stored int
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM live_source WHERE locator LIKE '%://%'").Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("origin URL stored: %d, err %v", stored, err)
+	}
+	tooLong := livesource.Window{From: liveTestNow, To: liveTestNow.Add(livesource.MaxWindow + time.Hour)}
+	if _, err := st.ReplaceLiveLineup(ctx, liveTestLibrary, liveTestLineup(), nil, tooLong); err == nil {
+		t.Fatal("oversized window accepted")
+	}
+	if _, err := st.ReplaceLiveLineup(ctx, "library-missing", liveTestLineup(), nil, livesource.RollingWindow(liveTestNow)); err == nil {
+		t.Fatal("unknown Library accepted")
+	}
+	if _, err := st.ReplaceLiveLineup(ctx, "library-local", liveTestLineup(), nil, livesource.RollingWindow(liveTestNow)); !errors.Is(err, ErrNotLiveLibrary) {
+		t.Fatalf("lineup into a Library of file-backed Media err = %v, want ErrNotLiveLibrary", err)
+	}
+	var mixed int
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM media WHERE library_id = 'library-local' AND live = 1").Scan(&mixed); err != nil || mixed != 0 {
+		t.Fatalf("live Media stored in a file Library: %d, err %v", mixed, err)
+	}
+	sources, err := st.LiveSources(ctx, allLibraries, liveTestLibrary)
+	if err != nil || len(sources) != 2 {
+		t.Fatalf("lineup changed by refused ingests: %+v, err %v", sources, err)
+	}
+}
+
+func TestLiveLibraryAndEncryptionAreExclusive(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
+	if err := st.SetLibraryBacking(ctx, liveTestLibrary, false, true); !errors.Is(err, ErrEncryptedLiveLibrary) {
+		t.Fatalf("encrypting a live Library err = %v, want ErrEncryptedLiveLibrary", err)
+	}
+	if err := st.SetLibraryBacking(ctx, "library-archive", false, true); err != nil {
+		t.Fatalf("encrypting a plain Library: %v", err)
+	}
+	if _, err := st.ReplaceLiveLineup(ctx, "library-archive", liveTestLineup(), nil, livesource.RollingWindow(liveTestNow)); !errors.Is(err, ErrEncryptedLiveLibrary) {
+		t.Fatalf("live ingest into an Encrypted Library err = %v, want ErrEncryptedLiveLibrary", err)
+	}
+	var rows int
+	if err := st.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM live_source WHERE library_id = 'library-archive'").Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("encrypted Library live rows = %d, err %v", rows, err)
+	}
+}
+
+func TestLiveReadsApplyLibraryFilter(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestHiddenLibrary, liveTestLineup(), liveTestSlots())
+	id := liveSourceMediaID(liveTestHiddenLibrary, "k2")
+	window := livesource.RollingWindow(liveTestNow)
+	hidden := []LibraryID{liveTestHiddenLibrary}
+	managed := func(constraint CertificationConstraint) LibraryFilter {
+		return LibraryFilter{AllowedIDs: hidden, Revealed: true, Certification: []CertificationConstraint{constraint}}
+	}
+	filters := map[string]LibraryFilter{
+		"empty filter fails closed":         {},
+		"other Library only":                {AllowedIDs: []LibraryID{liveTestLibrary}},
+		"other Library only, revealed":      {AllowedIDs: []LibraryID{liveTestLibrary}, Revealed: true},
+		"restricted without reveal":         {AllLibraries: true},
+		"sealed even when revealed":         {AllLibraries: true, Revealed: true, SealedIDs: hidden},
+		"allowed but restricted hidden":     {AllowedIDs: hidden},
+		"managed ceiling hides unrated":     managed(CertificationConstraint{PluginID: liveTestPlugin, Allowed: []string{"low"}}),
+		"managed ceiling with empty scale":  managed(CertificationConstraint{PluginID: liveTestPlugin}),
+		"managed ceiling at the byte gate":  {AllowedIDs: hidden, Revealed: true, PlaybackGate: true, Certification: []CertificationConstraint{{PluginID: liveTestPlugin, Locked: true}}},
+		"managed ceiling grants other item": {AllowedIDs: hidden, Revealed: true, GrantedMediaIDs: []MediaID{"media-alpha"}, Certification: []CertificationConstraint{{PluginID: liveTestPlugin}}},
+	}
+	for name, filter := range filters {
+		t.Run(name, func(t *testing.T) {
+			if sources, err := st.LiveSources(ctx, filter, liveTestHiddenLibrary); err != nil || len(sources) != 0 {
+				t.Fatalf("LiveSources = %+v, err %v", sources, err)
+			}
+			if slots, err := st.ScheduleSlots(ctx, filter, liveTestHiddenLibrary, window.From, window.To); err != nil || len(slots) != 0 {
+				t.Fatalf("ScheduleSlots = %+v, err %v", slots, err)
+			}
+			if entries, err := st.LiveNowNext(ctx, filter, liveTestHiddenLibrary, liveTestNow); err != nil || len(entries) != 0 {
+				t.Fatalf("LiveNowNext = %+v, err %v", entries, err)
+			}
+			if _, err := st.LiveSourceLocator(ctx, filter, id); !errors.Is(err, ErrLiveSourceNotFound) {
+				t.Fatalf("LiveSourceLocator err = %v", err)
+			}
+		})
+	}
+	visible := map[string]LibraryFilter{
+		"revealed":                       {AllowedIDs: hidden, Revealed: true},
+		"managed ceiling allows unrated": managed(CertificationConstraint{PluginID: liveTestPlugin, Allowed: []string{"low"}, AllowUnrated: true}),
+		"ceiling of another plugin":      managed(CertificationConstraint{PluginID: "other-plugin"}),
+		"managed ceiling with a grant":   {AllowedIDs: hidden, Revealed: true, GrantedMediaIDs: []MediaID{id}, Certification: []CertificationConstraint{{PluginID: liveTestPlugin}}},
+	}
+	for name, filter := range visible {
+		t.Run(name, func(t *testing.T) {
+			sources, err := st.LiveSources(ctx, filter, liveTestHiddenLibrary)
+			if err != nil || len(sources) == 0 {
+				t.Fatalf("LiveSources = %+v, err %v", sources, err)
+			}
+			if locator, err := st.LiveSourceLocator(ctx, filter, id); err != nil || locator != "tuner-a/2" {
+				t.Fatalf("locator = %q, err %v", locator, err)
+			}
+		})
+	}
+	// A locked ceiling keeps the lineup and guide visible but refuses the tune.
+	locked := managed(CertificationConstraint{PluginID: liveTestPlugin, Locked: true})
+	sources, err := st.LiveSources(ctx, locked, liveTestHiddenLibrary)
+	if err != nil || len(sources) != 2 || !sources[0].Locked || !sources[1].Locked {
+		t.Fatalf("locked LiveSources = %+v, err %v", sources, err)
+	}
+	if slots, err := st.ScheduleSlots(ctx, locked, liveTestHiddenLibrary, window.From, window.To); err != nil || len(slots) != 4 {
+		t.Fatalf("locked ScheduleSlots = %+v, err %v", slots, err)
+	}
+	if _, err := st.LiveSourceLocator(ctx, locked, id); !errors.Is(err, ErrLiveSourceNotFound) {
+		t.Fatalf("locked LiveSourceLocator err = %v", err)
+	}
+}
+
+func TestScheduleSlotsBoundsTheRange(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	slots, err := st.ScheduleSlots(ctx, allLibraries, liveTestLibrary, liveTestNow.Add(90*time.Minute), liveTestNow.Add(3*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := make([]string, 0, len(slots))
+	for _, slot := range slots {
+		titles = append(titles, slot.Title)
+	}
+	if !slices.Equal(titles, []string{"Noon", "Later"}) {
+		t.Fatalf("titles = %v", titles)
+	}
+	if _, err := st.ScheduleSlots(ctx, allLibraries, liveTestLibrary, liveTestNow, liveTestNow.Add(livesource.MaxWindow+time.Hour)); err == nil {
+		t.Fatal("oversized range accepted")
+	}
+}
+
+func TestLiveNowNext(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	entries, err := st.LiveNowNext(ctx, allLibraries, liveTestLibrary, liveTestNow)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %+v, err %v", entries, err)
+	}
+	two, ten := entries[0], entries[1]
+	if two.Now == nil || two.Now.Title != "Morning" || two.Next == nil || two.Next.Title != "Noon" {
+		t.Fatalf("k2 now/next = %+v / %+v", two.Now, two.Next)
+	}
+	if ten.Now != nil || ten.Next == nil || ten.Next.Title != "Evening" {
+		t.Fatalf("k10 now/next = %+v / %+v", ten.Now, ten.Next)
+	}
+}
+
+func TestPruneScheduleSlotsDropsSlotsBehindTheWindow(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	pruned, err := st.PruneScheduleSlots(ctx, liveTestNow.Add(livesource.KeepBehind+2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pruned != 2 {
+		t.Fatalf("pruned = %d, want 2 (Morning, Noon)", pruned)
+	}
+}
+
+func TestLiveSchemaKeepsDomainAgnosticNames(t *testing.T) {
+	st := openSeeded(t)
+	rows, err := st.catalogR.QueryContext(context.Background(), `
+		SELECT m.name || '.' || p.name FROM sqlite_master m, pragma_table_info(m.name) p
+		WHERE m.type = 'table' AND m.name IN ('live_lineup', 'live_source', 'schedule_slot')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	seen := 0
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		seen++
+		for _, banned := range []string{"channel", "episode", "url"} {
+			if strings.Contains(strings.ToLower(name), banned) {
+				t.Errorf("live schema identifier %q contains %q", name, banned)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil || seen == 0 {
+		t.Fatalf("schema columns seen = %d, err %v", seen, err)
+	}
+}

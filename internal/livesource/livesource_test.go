@@ -22,13 +22,13 @@ func keys(sources []Source) []string {
 
 func TestNormalizeLineupOrdersNaturally(t *testing.T) {
 	got, err := NormalizeLineup([]Source{
-		{Key: "c", Number: "10", Title: "Ten"},
-		{Key: "e", Number: "", Title: "Unnumbered"},
-		{Key: "b", Number: " 2.1 ", Title: "Two point one"},
-		{Key: "a", Number: "2", Title: "Two"},
-		{Key: "d", Number: "002", Title: "Also two"},
-		{Key: "f", Number: "9a", Title: "Nine a"},
-		{Key: "g", Number: "99999999999999999999999", Title: "Huge"},
+		{Key: "c", Number: "10", Locator: "loc", Title: "Ten"},
+		{Key: "e", Number: "", Locator: "loc", Title: "Unnumbered"},
+		{Key: "b", Number: " 2.1 ", Locator: "loc", Title: "Two point one"},
+		{Key: "a", Number: "2", Locator: "loc", Title: "Two"},
+		{Key: "d", Number: "002", Locator: "loc", Title: "Also two"},
+		{Key: "f", Number: "9a", Locator: "loc", Title: "Nine a"},
+		{Key: "g", Number: "99999999999999999999999", Locator: "loc", Title: "Huge"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +52,12 @@ func TestNormalizeLineupRefusals(t *testing.T) {
 		{"space in key", []Source{{Key: "a b"}}, "a b"},
 		{"control char", []Source{{Key: "a\x00"}}, "a\x00"},
 		{"long key", []Source{{Key: strings.Repeat("k", MaxKeyBytes+1)}}, strings.Repeat("k", MaxKeyBytes+1)},
-		{"duplicate", []Source{{Key: "x"}, {Key: "y"}, {Key: "x"}}, "x"},
+		{"duplicate", []Source{{Key: "x", Locator: "l"}, {Key: "y", Locator: "l"}, {Key: "x", Locator: "l"}}, "x"},
+		{"missing locator", []Source{{Key: "m"}}, "m"},
+		{"origin URL locator", []Source{{Key: "u", Locator: "http://tuner.lan/stream/4"}}, "u"},
+		{"credential locator", []Source{{Key: "c", Locator: "user:pass@tuner"}}, "c"},
+		{"spaced locator", []Source{{Key: "s", Locator: "a b"}}, "s"},
+		{"long locator", []Source{{Key: "l", Locator: strings.Repeat("x", MaxLocatorBytes+1)}}, "l"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,7 +75,7 @@ func TestNormalizeLineupRefusals(t *testing.T) {
 }
 
 func TestNormalizeLineupCleansFields(t *testing.T) {
-	got, err := NormalizeLineup([]Source{{Key: "k", Title: "  News \xff ", MaxTunes: -3, ArtworkRef: " art:1 "}})
+	got, err := NormalizeLineup([]Source{{Key: "k", Locator: "tuner/4", Title: "  News \xff ", MaxTunes: -3, ArtworkRef: " art:1 "}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,5 +198,16 @@ func TestCleanTextCutsOnRuneBoundary(t *testing.T) {
 	got := cleanText(s)
 	if len(got) > maxTextBytes || !strings.HasPrefix(s, got) || len(got)%2 != 0 {
 		t.Fatalf("cut to %d bytes", len(got))
+	}
+}
+
+func TestRollingWindowSpansKeepBehindAndAhead(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	w := RollingWindow(now)
+	if !w.From.Equal(now.Add(-6*time.Hour)) || !w.To.Equal(now.Add(14*24*time.Hour)) {
+		t.Fatalf("window = %+v", w)
+	}
+	if err := w.Validate(); err != nil {
+		t.Fatalf("rolling window invalid: %v", err)
 	}
 }

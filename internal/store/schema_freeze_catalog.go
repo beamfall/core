@@ -179,4 +179,6 @@ package store
 // CORE-3748 adds 0155_activity_outbox, audit rows committed with an artwork
 // pick and appended to the events log from there, off the entity-query hot
 // path.
+// CORE-3772 adds 0156_live_source: the media.live flag, the live_lineup window,
+// live_source rows holding opaque locators and rolling schedule_slot rows.
 const schemaFreezeCatalogMigrations = 151

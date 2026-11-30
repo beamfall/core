@@ -23,8 +23,14 @@ const (
 	MaxSources = 5000
 	// MaxSlotsPerSource caps the Schedule Slots kept per Live Source in one window.
 	MaxSlotsPerSource = 2000
-	// MaxWindow is the longest schedule window core keeps.
-	MaxWindow = 14 * 24 * time.Hour
+	// KeepBehind is how far before now the rolling schedule window reaches.
+	KeepBehind = 6 * time.Hour
+	// KeepAhead is how far after now the rolling schedule window reaches.
+	KeepAhead = 14 * 24 * time.Hour
+	// MaxWindow is the longest schedule window core keeps: KeepBehind plus KeepAhead.
+	MaxWindow = KeepBehind + KeepAhead
+	// MaxLocatorBytes caps a Live Source locator.
+	MaxLocatorBytes = 1024
 	// maxTextBytes caps every free-text field; longer text is cut on a rune boundary.
 	maxTextBytes = 4096
 	// maxTags caps the tags kept on one slot.
@@ -64,6 +70,12 @@ type Window struct {
 // ErrInvalidWindow reports a window that is empty, reversed or longer than MaxWindow.
 var ErrInvalidWindow = errors.New("livesource: invalid schedule window")
 
+// RollingWindow is the window core keeps at now: KeepBehind before it to
+// KeepAhead after it.
+func RollingWindow(now time.Time) Window {
+	return Window{From: now.Add(-KeepBehind), To: now.Add(KeepAhead)}
+}
+
 // Validate reports whether w is non-empty and at most MaxWindow long.
 func (w Window) Validate() error {
 	if !w.To.After(w.From) || w.To.Sub(w.From) > MaxWindow {
@@ -96,6 +108,25 @@ func ValidKey(key string) bool {
 	return true
 }
 
+// ValidLocator reports whether locator is a usable opaque handle: non-empty,
+// at most MaxLocatorBytes of printable UTF-8 with no spaces, and not an
+// origin URL. A value with a scheme separator or userinfo is refused so an
+// origin address or credential never reaches core storage.
+func ValidLocator(locator string) bool {
+	if locator == "" || len(locator) > MaxLocatorBytes || !utf8.ValidString(locator) {
+		return false
+	}
+	if strings.Contains(locator, "://") || strings.Contains(locator, "@") {
+		return false
+	}
+	for _, r := range locator {
+		if !unicode.IsPrint(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeLineup validates and orders a lineup. It refuses the whole lineup
 // on an invalid or duplicate key or when it holds more than MaxSources, so an
 // ingest never stores part of one. Text is trimmed and capped, a negative
@@ -113,6 +144,9 @@ func NormalizeLineup(sources []Source) ([]Source, error) {
 		}
 		if _, dup := seen[src.Key]; dup {
 			return nil, &LineupError{Key: src.Key, Reason: "duplicate key"}
+		}
+		if !ValidLocator(src.Locator) {
+			return nil, &LineupError{Key: src.Key, Reason: "invalid locator"}
 		}
 		seen[src.Key] = struct{}{}
 		src.Number = cleanText(src.Number)

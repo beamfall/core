@@ -2681,6 +2681,15 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 			return err
 		}
 	}
+	if encrypted {
+		live, err := liveSourcesExistTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if live {
+			return ErrEncryptedLiveLibrary
+		}
+	}
 	result, err := tx.ExecContext(ctx,
 		"UPDATE library SET custodial = ?, encrypted = ? WHERE id = ?",
 		boolToInt(custodial), boolToInt(encrypted), id)

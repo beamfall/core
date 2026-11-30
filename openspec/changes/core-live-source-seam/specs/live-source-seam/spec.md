@@ -18,9 +18,21 @@ refused as a whole.
 - **WHEN** two Live Sources in one lineup share a key
 - **THEN** normalization refuses the lineup and names the duplicate key
 
+### Requirement: Opaque locator
+
+Each Live Source locator SHALL be a non-empty printable opaque handle of at most 1024 bytes that is
+not an origin URL and carries no credential. A lineup with an invalid locator SHALL be refused as
+a whole.
+
+#### Scenario: Origin URL as locator
+
+- **WHEN** a provider supplies a Live Source whose locator is an origin URL or carries a credential
+- **THEN** normalization refuses the lineup and names that Live Source's key
+
 ### Requirement: Schedule window bounds
 
-Core SHALL normalize Schedule Slots against a window of at most 14 days. Slots with an end at or
+Core SHALL normalize Schedule Slots against a window of at most 14 days 6 hours: the rolling
+window runs from 6 hours before now to 14 days after it. Slots with an end at or
 before their start, slots for a Live Source missing from the lineup, and slots wholly outside the
 window SHALL be dropped, and slots crossing a window edge SHALL be clipped to it. Each Live Source
 SHALL hold at most 2000 slots in a window.
@@ -54,3 +66,32 @@ before it, end after it) and the first slot starting after it.
 
 - **WHEN** no slot covers the instant and a slot starts later
 - **THEN** now is empty and next is that later slot
+
+### Requirement: Live Source storage
+
+Core SHALL store each Live Source as a file-less Media flagged live in its live Library, keyed by a
+stable identifier derived from the Library and the Live Source key, together with its opaque
+locator, display number, artwork address and concurrent-tune limit. Each ingest SHALL replace the
+Library's lineup and Schedule Slots in one transaction, trash Live Sources that left the lineup,
+and prune slots that ended before the rolling window.
+
+#### Scenario: Live Source leaves the lineup
+
+- **WHEN** an ingest omits a Live Source the previous ingest stored
+- **THEN** its Media is trashed and its Schedule Slots are removed
+
+### Requirement: Live Library isolation
+
+Core SHALL refuse a live lineup in an Encrypted Library and SHALL refuse to encrypt a Library that
+holds Live Sources. Reads of the lineup and its slots SHALL apply the caller's Library filter, and
+lineup reads SHALL NOT return the locator.
+
+#### Scenario: Encrypted Library refused
+
+- **WHEN** a lineup is ingested into an Encrypted Library
+- **THEN** core refuses it and stores nothing
+
+#### Scenario: Hidden Library
+
+- **WHEN** a caller whose filter hides a restricted live Library reads its lineup or slots
+- **THEN** core answers as if the Library does not exist
