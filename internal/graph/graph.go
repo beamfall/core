@@ -484,6 +484,12 @@ type Handler struct {
 	// leadWatch holds the pending silence check of each playing lead party
 	// (graph_groupconductor.go watchLeadLocked). Guarded by partyMu.
 	leadWatch map[string]*time.Timer
+	// historyDeleteLocks holds one *sync.Mutex per Profile owner: a
+	// deleteMyEngagement holds it from its history-token check through the
+	// PIN accounting and the token rotation (mydata.go), so a token another
+	// deletion rotates in between cannot fail a delete after its PIN attempt
+	// was counted.
+	historyDeleteLocks sync.Map
 
 	manifest        *manifest.Service
 	auth            *auth.Service

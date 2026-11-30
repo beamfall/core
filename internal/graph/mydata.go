@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -596,6 +597,11 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	// expectedHistoryToken (CORE-3619, C7) is compared first: a stale token
 	// answers HISTORY_MISMATCH before the throttle or the PIN, so it counts no
 	// PIN attempt. The store compares it again where it replaces the token.
+	// The owner's deletion lock spans that check, the PIN accounting and the
+	// rotation, so no other deletion rotates the token in between.
+	ownerLock, _ := h.historyDeleteLocks.LoadOrStore(scope.OwnerID, &sync.Mutex{})
+	ownerLock.(*sync.Mutex).Lock()
+	defer ownerLock.(*sync.Mutex).Unlock()
 	var expectedToken *string
 	if raw, ok := req.Variables["expectedHistoryToken"]; ok && raw != nil {
 		token := stringVar(req, "expectedHistoryToken")
