@@ -348,6 +348,10 @@ var clientErrorCodes = map[string]ErrorCode{
 	"another offline pack build for the same selection is running; retry when it finishes": ErrorCodeConflict,
 	"the previous offline pack build is still finishing; retry shortly":                    ErrorCodeConflict,
 	"queue has items; pass confirmReplace to replace it":                                   ErrorCodeConflict,
+	"eventID and expectedHistoryToken must be sent together":                               ErrorCodeInvalid,  // CORE-3619
+	"eventID is too long":                                                                  ErrorCodeInvalid,  // CORE-3619
+	"eventID must be printable ASCII without spaces":                                       ErrorCodeInvalid,  // CORE-3619
+	"a player-bound report cannot name a history token":                                    ErrorCodeInvalid,  // CORE-3619
 	"history token does not match":                                                         ErrorCodeConflict, // CORE-3619
 	"the session is bound to another profile":                                              ErrorCodeConflict,
 	"session has no active playback":                                                       ErrorCodeConflict,

@@ -544,6 +544,10 @@ type MyDataDeleteResult struct {
 	SealedLibrariesExcluded int                         `json:"sealedLibrariesExcluded"`
 	ExclusionMessage        string                      `json:"exclusionMessage,omitempty"`
 	ExcludedLibraries       []MyDataExcludedLibraryInfo `json:"excludedLibraries"`
+	// HistoryToken is the owner's history token after the deletion replaced
+	// it; an offline client drops events named with the old one (CORE-3619,
+	// C7).
+	HistoryToken string `json:"historyToken"`
 }
 
 // deleteMyEngagement hard-DELETEs the caller's own adult-Profile engagement
@@ -588,6 +592,22 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	// is an unbounded, offline-speed brute-force surface against the reveal PIN.
 	// Reuse the auth-attempt window/lockout used by reveal(pin), on a dedicated
 	// per-Profile lane (see myDataDeleteAttempt* constants).
+	//
+	// expectedHistoryToken (CORE-3619, C7) is compared first: a stale token
+	// answers HISTORY_MISMATCH before the throttle or the PIN, so it counts no
+	// PIN attempt. The store compares it again where it replaces the token.
+	var expectedToken *string
+	if raw, ok := req.Variables["expectedHistoryToken"]; ok && raw != nil {
+		token := stringVar(req, "expectedHistoryToken")
+		expectedToken = &token
+		matches, err := h.store.HistoryTokenMatches(ctx, scope.OwnerID, token)
+		if err != nil {
+			return MyDataDeleteResult{}, err
+		}
+		if !matches {
+			return MyDataDeleteResult{}, historyMismatch()
+		}
+	}
 	now := time.Now().UTC()
 	until, err := h.store.AuthBackoffUntil(ctx, myDataDeleteAttemptAction, string(scope.ProfileID), now, myDataDeleteBackoff)
 	if err != nil {
@@ -629,14 +649,18 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	// not memorialize what the user deleted; that would defeat the deletion.
 	// No LibraryID: this is the user's own act on their own data, not a
 	// content reference, so it stays visible across reveal state.
-	if err := h.store.DeleteMyEngagementAudited(ctx, scope.ProfileID, deleteScope, mediaID, filter, store.ActivityEntry{
+	historyToken, err := h.store.DeleteMyEngagementAudited(ctx, scope.ProfileID, deleteScope, mediaID, filter, store.ActivityEntry{
 		OccurredAt: time.Now().UTC(),
 		Action:     store.ActivityMyDataDelete,
 		SessionID:  scope.SessionID,
 		DeviceID:   scope.DeviceID,
 		ProfileID:  scope.ProfileID,
 		TargetType: string(deleteScope),
-	}); err != nil {
+	}, expectedToken)
+	if errors.Is(err, store.ErrHistoryMismatch) {
+		return MyDataDeleteResult{}, historyMismatch()
+	}
+	if err != nil {
 		return MyDataDeleteResult{}, err
 	}
 	excluded := sealedLibraryInfos(filter.SealedIDs)
@@ -646,6 +670,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 		SealedLibrariesExcluded: len(excluded),
 		ExclusionMessage:        myDataExclusionMessage(len(excluded)),
 		ExcludedLibraries:       excluded,
+		HistoryToken:            historyToken,
 	}, nil
 }
 
