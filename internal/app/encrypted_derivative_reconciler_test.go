@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,11 +16,13 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/artwork"
+	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/genassets"
 	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/sessiontest"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/streamtoken"
 )
 
 // writeFile creates a file (and its parents) with placeholder plaintext so the
@@ -37,6 +41,149 @@ func mustBeGone(t *testing.T, label, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("%s survived reconcile (%s): stat err=%v, want removed", label, path, err)
+	}
+}
+
+func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
+	for _, name := range []string{"purge", "refuse and retry on removal failure", "in-flight preview"} {
+		t.Run(name, func(t *testing.T) {
+			blocked := name == "refuse and retry on removal failure"
+			if blocked && os.Geteuid() == 0 {
+				t.Skip("root can remove files from a read-only directory")
+			}
+			ctx := t.Context()
+			dataDir := t.TempDir()
+			st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+
+			const libraryID store.LibraryID = "library-local"
+			const mediaID store.MediaID = "media-alpha"
+			const upload = "uploaded artwork bytes"
+			art := artwork.NewService(st, nil, dataDir)
+			source := artwork.UploadedSourceURL([]byte(upload))
+			if err := art.KeepUploadedCandidate(ctx, mediaID, []byte(upload)); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertArtworkCandidate(ctx, mediaID, artwork.SlotPoster, source, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			candidateID := store.ArtworkCandidateID(mediaID, artwork.SlotPoster, source)
+			authService := auth.NewService(st)
+			scope, err := authService.Scope(ctx, "session-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Unix(100, 0).UTC()
+			tokens := streamtoken.NewService([]byte("test-token-key"), func() time.Time { return now })
+			token, err := tokens.Issue(ctx, streamtoken.Grant{
+				Target:    streamtoken.TargetArtworkCandidate,
+				MediaID:   mediaID,
+				DeviceID:  scope.DeviceID,
+				SessionID: scope.SessionID,
+				ProfileID: scope.ProfileID,
+				ExpiresAt: now.Add(time.Hour),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler := mediahttp.NewHandler(st, authService, tokens, art, nil)
+			rec := httptest.NewRecorder()
+			handler.ArtworkCandidate(rec, httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+token+"/"+candidateID, nil))
+			if rec.Code != http.StatusOK || rec.Body.String() != upload {
+				t.Fatalf("preview = %d/%q, want uploaded bytes", rec.Code, rec.Body.String())
+			}
+			preview := art.PosterPath(artwork.CandidateCacheID(candidateID))
+			if body, err := os.ReadFile(preview); err != nil || string(body) != upload { // #nosec G304 -- preview is under t.TempDir().
+				t.Fatalf("cached preview = %q, err = %v, want uploaded bytes", body, err)
+			}
+			resumePreview := make(chan struct{})
+			previewDone := make(chan error, 1)
+			if name == "in-flight preview" {
+				if err := os.Remove(preview); err != nil {
+					t.Fatal(err)
+				}
+				candidate, err := st.ArtworkCandidate(ctx, candidateID, scope.LibraryFilter())
+				if err != nil {
+					t.Fatal(err)
+				}
+				loaded := make(chan error, 1)
+				go func() {
+					_, err := art.CandidatePreview(ctx, candidate, artwork.BucketOriginal, func() ([]byte, error) {
+						// Hold bytes from a cache miss across the real unseal and purge.
+						data, err := art.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+						loaded <- err
+						if err != nil {
+							return nil, err
+						}
+						select {
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						case <-resumePreview:
+							return data, nil
+						}
+					})
+					previewDone <- err
+				}()
+				select {
+				case err := <-loaded:
+					if err != nil {
+						t.Fatalf("read uploaded bytes before unseal: %v", err)
+					}
+				case err := <-previewDone:
+					t.Fatalf("preview finished before reading uploaded bytes: %v", err)
+				}
+			}
+			if err := st.TrashMedia(ctx, mediaID, store.LibraryFilter{AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+				t.Fatal(err)
+			}
+			st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+			previewDir := filepath.Dir(preview)
+			cipher := passthroughAppDBCipher{}
+			if blocked {
+				restorePermissions := func() {
+					if err := os.Chmod(previewDir, 0o700); err != nil && !errors.Is(err, fs.ErrNotExist) { // #nosec G302 -- the owner needs search permission.
+						t.Error(err)
+					}
+				}
+				t.Cleanup(restorePermissions)
+				if err := os.Chmod(previewDir, 0o500); err != nil { // #nosec G302 -- allow lookup while denying removal.
+					t.Fatal(err)
+				}
+				err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher)
+				var removalErr *fs.PathError
+				if !errors.Is(err, fs.ErrPermission) || !errors.As(err, &removalErr) || removalErr.Path != preview {
+					t.Fatalf("unseal = %v, want permission error removing %s", err, preview)
+				}
+				if st.EncryptedLibraryDBRegistered(libraryID) {
+					t.Fatal("Library registered despite failed preview removal")
+				}
+				if _, err := os.Stat(preview); err != nil {
+					t.Fatalf("unremovable preview missing before retry: %v", err)
+				}
+				restorePermissions()
+			}
+			if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+				t.Fatalf("unseal: %v", err)
+			}
+			if !st.EncryptedLibraryDBRegistered(libraryID) {
+				t.Fatal("Library stayed sealed after successful preview removal")
+			}
+			mustBeGone(t, "uploaded candidate preview directory", previewDir)
+			if name == "in-flight preview" {
+				close(resumePreview)
+				err := <-previewDone
+				mustBeGone(t, "in-flight uploaded candidate preview directory", previewDir)
+				if err == nil {
+					t.Fatal("stale preview publication succeeded after unseal")
+				}
+			}
+		})
 	}
 }
 

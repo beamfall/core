@@ -1451,28 +1451,21 @@ func (s *Store) requireProfileLocked(ctx context.Context, id ProfileID) error {
 	return nil
 }
 
-// MediaDerivativeKey is one Encrypted-Library Media's full derivative-address
-// footprint, handed to the reconciler at the unseal→register flip. MediaID keys
-// the per-Media derivative classes (artwork under {dataDir}/artwork/<mediaID>/,
-// precompute renditions named precompute:<mediaID>:…); Fingerprints keys the
-// content-addressed classes (generated assets under {dataDir}/generated/<fp>/,
-// subtitle sidecars {dataDir}/subtitles/<fp>.<idx>.vtt). Both are needed: an
-// Encrypted-Library Media ID is random (media-enc-…, never derived from its
-// fingerprint), and the content fingerprint lives only in the sealed metadata
-// DB, so the reconciler — which must not call back into the store — cannot
-// otherwise learn which content-addressed derivative dirs belong to this
-// Library. The store is the sole owner of this confidential join; it materializes
-// it under its own lock so the fingerprint↔Media map never crosses a store
-// callback.
+// MediaDerivativeKey describes one Media's derivative addresses for unseal.
+// MediaID keys artwork and precomputed renditions, Fingerprints key generated
+// assets and subtitle sidecars, and UploadedCandidateIDs key upload previews.
+// The store resolves these associations across both catalogs under its lock so
+// the reconciler can purge without calling back into the store.
 type MediaDerivativeKey struct {
-	MediaID      MediaID
-	Fingerprints []string
+	MediaID              MediaID
+	Fingerprints         []string
+	UploadedCandidateIDs []string
 }
 
 // EncryptedDerivativeReconciler is the app-layer seam that re-establishes
 // protected-plane derivative invariants for an Encrypted Library at the exact
 // moment its media inventory becomes enumerable (ADR-0045 §reconcile). The store
-// enumerates the inventory (snapshot-before-flip) and hands the live derivative
+// enumerates the inventory (snapshot-before-flip) and hands the derivative
 // key set to the reconciler; the reconciler owns the derivative filesystem layout
 // (thumbnails, HLS, artwork, renditions) and purges any orphaned plaintext
 // derivative — for an Encrypted Library, generation is fail-closed,
@@ -1481,7 +1474,7 @@ type MediaDerivativeKey struct {
 // drift under it; it must not call back into the store (a re-entrant read would
 // deadlock on the held write lock).
 type EncryptedDerivativeReconciler interface {
-	ReconcileEncryptedDerivatives(ctx context.Context, libraryID LibraryID, live []MediaDerivativeKey) error
+	ReconcileEncryptedDerivatives(ctx context.Context, libraryID LibraryID, keys []MediaDerivativeKey) error
 }
 
 // SetEncryptedDerivativeReconciler installs the unseal→register derivative
@@ -1503,48 +1496,87 @@ func (s *Store) SetSnapshotSealer(sealer SnapshotSealer) {
 	s.snapshotSealer = sealer
 }
 
-// snapshotEncryptedLibraryMediaLocked enumerates the non-trashed Media of a
-// freshly-unsealed Encrypted Library — each Media's ID plus every content
-// fingerprint of its files — directly from its own (not-yet-published) reader:
-// the snapshot-before-flip taken at the instant the inventory becomes enumerable.
-// Because the caller holds s.mu and the reader is not yet reachable through
-// catalogPlaneForLibraryLocked, the returned set is a stable inventory the
-// derivative reconciler can trust. Media come back in stable rowid order; a Media
-// with no files (or empty fingerprints) still appears so its per-Media derivative
-// classes are reconciled. The (Media ↔ fingerprint) join is materialized here,
-// under the store lock, and never crosses a store callback — the reconciler needs
-// both keys but must not query the store.
+// snapshotEncryptedLibraryMediaLocked inventories derivative keys for every
+// Media in the Library, including trash and rows still in the shared catalog.
+// Only uploaded previews are purged here because their source is private.
+// The caller holds s.mu through reconciliation, before readers can reach the
+// unsealed plane. Media without files still need per-Media derivative cleanup.
 func (s *Store) snapshotEncryptedLibraryMediaLocked(ctx context.Context, db *encryptedLibraryDB) ([]MediaDerivativeKey, error) {
-	rows, err := db.reader.QueryContext(ctx, `
+	const inventory = `
 		SELECT m.id, f.content_fingerprint
 		FROM media m
 		LEFT JOIN media_file f ON f.media_id = m.id
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
+		WHERE m.library_id = ?
 		ORDER BY m.rowid, f.rowid
-	`, db.libraryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	`
 	keys := []MediaDerivativeKey{}
 	index := map[MediaID]int{}
-	for rows.Next() {
-		var id MediaID
-		var fingerprint sql.NullString
-		if err := rows.Scan(&id, &fingerprint); err != nil {
+	var mediaIDs []MediaID
+	readers := []*sql.DB{db.reader, s.catalogR}
+	for _, reader := range readers {
+		err := func() error {
+			rows, err := reader.QueryContext(ctx, inventory, db.libraryID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id MediaID
+				var fingerprint sql.NullString
+				if err := rows.Scan(&id, &fingerprint); err != nil {
+					return err
+				}
+				pos, seen := index[id]
+				if !seen {
+					pos = len(keys)
+					index[id] = pos
+					keys = append(keys, MediaDerivativeKey{MediaID: id})
+					mediaIDs = append(mediaIDs, id)
+				}
+				if fingerprint.Valid && fingerprint.String != "" && !slices.Contains(keys[pos].Fingerprints, fingerprint.String) {
+					keys[pos].Fingerprints = append(keys[pos].Fingerprints, fingerprint.String)
+				}
+			}
+			return rows.Err()
+		}()
+		if err != nil {
 			return nil, err
 		}
-		pos, seen := index[id]
-		if !seen {
-			pos = len(keys)
-			index[id] = pos
-			keys = append(keys, MediaDerivativeKey{MediaID: id})
-		}
-		if fingerprint.Valid && fingerprint.String != "" {
-			keys[pos].Fingerprints = append(keys[pos].Fingerprints, fingerprint.String)
+	}
+	// A shared candidate can outlive its shared Media row until evacuation.
+	// Look up the complete set of Media IDs in both catalogs.
+	for _, reader := range readers {
+		for batch := range slices.Chunk(mediaIDs, bulkWriteChunkSize) {
+			if err := collectUploadedDerivativeCandidates(ctx, reader, batch, keys, index); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return keys, rows.Err()
+	return keys, nil
+}
+
+func collectUploadedDerivativeCandidates(ctx context.Context, reader *sql.DB, mediaIDs []MediaID, keys []MediaDerivativeKey, index map[MediaID]int) error {
+	placeholders, args := mediaIDPlaceholders(mediaIDs)
+	args = append(args, UploadedArtworkSourcePrefix+"*")
+	//nolint:gosec // G202: only generated placeholders are interpolated; IDs and source prefix are bound args.
+	rows, err := reader.QueryContext(ctx, `SELECT media_id, id FROM artwork_candidate
+		WHERE media_id IN (`+placeholders+`) AND source_url GLOB ? ORDER BY id`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mediaID MediaID
+		var candidateID string
+		if err := rows.Scan(&mediaID, &candidateID); err != nil {
+			return err
+		}
+		key := &keys[index[mediaID]]
+		if !slices.Contains(key.UploadedCandidateIDs, candidateID) {
+			key.UploadedCandidateIDs = append(key.UploadedCandidateIDs, candidateID)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) catalogPlaneForMediaLocked(ctx context.Context, id MediaID) (catalogPlane, error) {
@@ -2593,8 +2625,8 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if id == "" {
 		return errors.New("library ID is required")
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}

@@ -1591,18 +1591,13 @@ func (h *Handler) ArtworkCandidate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) artworkCandidatePreviewPath(ctx context.Context, candidate store.ArtworkCandidate, bucket string) (string, error) {
-	cacheID := artwork.CandidateCacheID(candidate.ID)
-	source := h.artwork.ArtworkPath(cacheID, artwork.SlotPoster)
-	if !regularFileExists(source) {
-		data, err := h.artworkCandidateSource(ctx, candidate)
-		if err != nil {
-			return "", err
-		}
-		if err := h.artwork.ImportCandidateArtwork(ctx, cacheID, data); err != nil {
-			return "", err
-		}
+	source := h.artwork.PosterPath(artwork.CandidateCacheID(candidate.ID))
+	if regularFileExists(source) {
+		return h.artwork.CandidatePreview(ctx, candidate, bucket, nil)
 	}
-	return h.artwork.ArtworkDerivative(ctx, cacheID, artwork.SlotPoster, bucket)
+	return h.artwork.CandidatePreview(ctx, candidate, bucket, func() ([]byte, error) {
+		return h.artworkCandidateSource(ctx, candidate)
+	})
 }
 
 // artworkCandidateSource returns a candidate's image: an upload's kept bytes
