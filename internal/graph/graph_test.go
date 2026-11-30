@@ -6104,3 +6104,35 @@ func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {
 		t.Fatalf("results = %+v", results)
 	}
 }
+
+// A repeat upload from a revoked scope must not recreate the kept original:
+// that file write re-resolves the write scope, not the read filter.
+func TestUploadedArtworkRevokedRetryKeepsNoOriginal(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := artwork.NewService(st, nil, dir)
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(nil, svc)
+	scope := artworkManagerScope(t, handler)
+	data := testPNG(t)
+	sourceURL := artwork.UploadedSourceURL(data)
+	apply, err := handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dir, "artwork", "media-alpha", "uploads", strings.TrimPrefix(sourceURL, artwork.UploadedSourcePrefix)+".bin")
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeDevice(ctx, "device-mac"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
+	if _, err := svc.UploadedCandidate("media-alpha", sourceURL); !errors.Is(err, artwork.ErrUploadedCandidateMissing) {
+		t.Fatalf("revoked retry recreated the original: %v", err)
+	}
+}

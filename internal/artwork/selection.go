@@ -120,7 +120,9 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 				return abort, err
 			},
 			Finish: func() error {
-				return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path, false)
+				// The catalog committed this pick under the caller's scope.
+				done := store.WithoutArtworkWriteFilter(context.WithoutCancel(ctx))
+				return s.recoverArtworkSelection(done, id, owner, slot, path, false)
 			},
 			NeedsWrite: !current,
 		})

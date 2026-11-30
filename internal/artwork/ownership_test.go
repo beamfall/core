@@ -1133,3 +1133,51 @@ func TestArtworkRelockedSidecarKeepsReplacedUploadOut(t *testing.T) {
 		})
 	}
 }
+
+type revokeOnNormalize struct {
+	scalerFunc
+	revoke func()
+}
+
+func (r revokeOnNormalize) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	r.revoke()
+	return data, nil
+}
+
+// A scope revoked while the upload normalizes must not stage durable bytes:
+// the journal write re-resolves the scope under its own guard.
+func TestArtworkUploadRevokedDuringNormalizationStagesNothing(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	ctx := t.Context()
+	svc := NewService(st, revokeOnNormalize{revoke: func() {
+		if err := st.RevokeDevice(ctx, "device-mac"); err != nil {
+			t.Error(err)
+		}
+	}}, dataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "beamfall-upload://sha256/revoked"
+	journal := artworkSelectionPath(filepath.Dir(svc.PosterPath(id)), SlotPoster, owner)
+	staged := false
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		WriteFilter: store.LibraryFilter{AllLibraries: true}.
+			WithWriteScope("profile-default", "session-manager", store.LibraryWriteManager),
+		MediaID: id, Slot: SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return svc.WithArtworkPublication(ctx, id, owner, SlotPoster, source, []byte("revoked"), true, func(pub store.ArtworkFilePublication) error {
+				stage := pub.Stage
+				pub.Stage = func() (func() error, error) {
+					abort, err := stage()
+					staged = regularFileExists(journal)
+					return abort, err
+				}
+				return apply(pub)
+			})
+		},
+	})
+	if err == nil || staged {
+		t.Fatalf("revoked upload = %v, staged journal %v", err, staged)
+	}
+}

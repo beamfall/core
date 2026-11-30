@@ -168,11 +168,10 @@ func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, medi
 	if err != nil || media.LibraryID != libraryID {
 		return clientError("unknown media")
 	}
-	apply, err := h.prepareUploadedArtwork(ctx, scope, media, artwork.SlotPoster, data, true)
+	apply, err := h.prepareUploadedArtwork(ctx, scope, media, artwork.SlotPoster, data, true, scope.LibraryWriteFilter(store.LibraryWriteManager))
 	if err != nil {
 		return err
 	}
-	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager)
 	return h.store.ApplyArtworkCandidate(ctx, apply)
 }
 
@@ -222,14 +221,9 @@ func (h *Handler) PrepareUploadedArtwork(
 	if err != nil {
 		return store.ArtworkCandidateApply{}, store.ValidationError("unknown media")
 	}
-	apply, err := h.prepareUploadedArtwork(ctx, scope, media, slot, data, false)
-	if err != nil {
-		return store.ArtworkCandidateApply{}, err
-	}
 	// The upload handler's request-time role check is not enough: the pin
 	// commits later, so the write scope is re-resolved under its writer.
-	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
-	return apply, nil
+	return h.prepareUploadedArtwork(ctx, scope, media, slot, data, false, scope.LibraryWriteFilter(store.LibraryWriteManager|store.LibraryWriteAdult))
 }
 
 // uploadedCandidateKeeper is the optional ArtworkCandidateImporter extension
@@ -319,6 +313,7 @@ func (h *Handler) prepareUploadedArtwork(
 	slot string,
 	data []byte,
 	manual bool,
+	writeFilter store.LibraryFilter,
 ) (store.ArtworkCandidateApply, error) {
 	if h.candidateImport == nil {
 		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
@@ -327,9 +322,13 @@ func (h *Handler) prepareUploadedArtwork(
 		return store.ArtworkCandidateApply{}, store.ValidationError("artwork upload unavailable")
 	}
 	sourceURL := artwork.UploadedSourceURL(data)
-	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
-	h.keepAppliedUploadedCandidate(ctx, scope.LibraryFilter(), media.ID, slot, sourceURL, data)
-	return h.artworkCandidateApply(scope, media, slot, sourceURL, data, manual), nil
+	// A repeat upload can write the kept original here, before any pin: the
+	// file write re-resolves the write scope under its own guard.
+	keepCtx := store.WithArtworkWriteFilter(store.WithArtworkOwner(ctx, media.LibraryID), writeFilter)
+	h.keepAppliedUploadedCandidate(keepCtx, scope.LibraryFilter(), media.ID, slot, sourceURL, data)
+	apply := h.artworkCandidateApply(scope, media, slot, sourceURL, data, manual)
+	apply.WriteFilter = writeFilter
+	return apply, nil
 }
 
 // keepAppliedUploadedCandidate keeps the bytes of an upload that matches the

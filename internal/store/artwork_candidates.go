@@ -29,6 +29,49 @@ func ExpectedArtworkOwner(ctx context.Context) LibraryID {
 	return libraryID
 }
 
+type artworkWriteFilterKey struct{}
+
+// WithArtworkWriteFilter binds artwork file writes on ctx to the caller's
+// write scope. Every owner guard re-resolves that scope live, with its
+// deadline, on the reservation that holds the file write, so a caller revoked
+// at any point before the write never leaves durable bytes behind.
+func WithArtworkWriteFilter(ctx context.Context, filter LibraryFilter) context.Context {
+	return context.WithValue(ctx, artworkWriteFilterKey{}, &filter)
+}
+
+// WithoutArtworkWriteFilter drops that binding for work that completes a
+// catalog decision which already committed under the scope.
+func WithoutArtworkWriteFilter(ctx context.Context) context.Context {
+	return context.WithValue(ctx, artworkWriteFilterKey{}, (*LibraryFilter)(nil))
+}
+
+// checkArtworkWriteLive resolves a bound write scope on the guard's catalog
+// transaction. Only the shared plane carries a bound artwork write.
+func (s *Store) checkArtworkWriteLive(ctx context.Context, tx *sql.Tx, mediaID MediaID, encrypted bool) error {
+	filter, _ := ctx.Value(artworkWriteFilterKey{}).(*LibraryFilter)
+	if filter == nil {
+		return nil
+	}
+	if encrypted {
+		return ErrArtworkProtected
+	}
+	live, err := s.liveLibraryWriteFilter(ctx, tx, *filter)
+	if err != nil {
+		return err
+	}
+	visible, err := visibleLibraryWriteMedia(ctx, catalogPlane{}.writeMediaReaders(tx, tx), []MediaID{mediaID}, *filter, live)
+	if err != nil {
+		return err
+	}
+	if _, ok := visible[mediaID]; !ok {
+		return errPlaneMediaNotFound
+	}
+	if live.writeScope.session != "" {
+		return live.writeScope.checkDeadline(s.serverNow())
+	}
+	return nil
+}
+
 type unrevealedArtworkKey struct{}
 
 // WithUnrevealedArtwork marks artwork read for a reader with no Reveal, such
@@ -119,6 +162,9 @@ func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID
 		err = checkArtworkMediaRow(ctx, privateTx, mediaID, libraryID, false)
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.checkArtworkWriteLive(ctx, tx, mediaID, encrypted); err != nil {
 		return err
 	}
 	if check != nil {
@@ -525,7 +571,7 @@ func (s *Store) ApplyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 	if apply.WithPublication == nil {
 		return s.applyArtworkCandidate(ctx, apply, nil, false, "")
 	}
-	return apply.WithPublication(ctx, func(publication ArtworkFilePublication) error {
+	return apply.WithPublication(WithArtworkWriteFilter(ctx, apply.WriteFilter), func(publication ArtworkFilePublication) error {
 		apply.ApplyArtwork = publication.Stage
 		return s.applyArtworkCandidate(ctx, apply, publication.Finish, publication.NeedsWrite, publication.ID)
 	})
@@ -583,11 +629,6 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		return err
 	}
 	activity.OperationID = operationID
-	// Staging writes a durable file. Refuse a scope that no longer admits the
-	// write first; publishArtworkCandidate repeats the check at commit.
-	if err := s.checkArtworkOwnerWriteLive(ctx, mediaID, activity.LibraryID, apply.WriteFilter); err != nil {
-		return err
-	}
 	rollbackArtwork, err := apply.ApplyArtwork()
 	if err != nil {
 		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
@@ -866,29 +907,6 @@ func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot strin
 		return err
 	}
 	return s.commitLibraryWrite(tx, live)
-}
-
-// checkArtworkOwnerWriteLive resolves the caller's bound write scope on the
-// catalog reservation and checks its deadline without writing anything.
-func (s *Store) checkArtworkOwnerWriteLive(ctx context.Context, mediaID MediaID, owner LibraryID, filter LibraryFilter) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if err := s.guardLocked(); err != nil {
-		return err
-	}
-	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
-	if err != nil {
-		return err
-	}
-	_, live, release, err := s.beginArtworkOwnerWrite(ctx, plane, mediaID, owner, filter)
-	if err != nil {
-		return err
-	}
-	defer release()
-	if live.writeScope.session != "" {
-		return live.writeScope.checkDeadline(s.serverNow())
-	}
-	return nil
 }
 
 // beginArtworkOwnerWrite reserves the catalog writer ahead of the Media's

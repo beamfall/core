@@ -71,35 +71,3 @@ func TestArtworkRevertSkipsJournalAfterBackingFlip(t *testing.T) {
 		t.Fatal("revert journaled a plaintext file operation for an encrypted Library")
 	}
 }
-
-// An upload whose bound scope is already revoked must not stage: staging
-// writes a durable file, so the live scope check runs before it.
-func TestArtworkUploadRefusedScopeStagesNothing(t *testing.T) {
-	ctx := t.Context()
-	st, _ := seededEncryptedMedia(t, "upload-revoked")
-	t.Cleanup(func() { _ = st.Close() })
-	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-	st.now = func() time.Time { return now }
-	execWriteScopeSQL(t, st, `UPDATE auth_session SET expires_at_ms = ? WHERE id = ?`,
-		timeToMillis(now.Add(-time.Minute)), "session-manager")
-	filter := LibraryFilter{AllLibraries: true, Revealed: true}.
-		WithWriteScope("profile-default", "session-manager", LibraryWriteManager)
-	staged := false
-	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-		WriteFilter: filter,
-		MediaID:     "media-archive",
-		Slot:        "poster",
-		SourceURL:   "beamfall-upload://sha256/revoked",
-		Activity:    ActivityEntry{OccurredAt: now, LibraryID: "library-archive"},
-		ApplyArtwork: func() (func() error, error) {
-			staged = true
-			return func() error { return nil }, nil
-		},
-	})
-	if err == nil {
-		t.Fatal("upload under a revoked scope succeeded")
-	}
-	if staged {
-		t.Fatalf("upload under a revoked scope staged artwork (err %v)", err)
-	}
-}
