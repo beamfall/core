@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
+import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import {
   fetchNotification,
   fetchSubscriptionNotificationSettings,
@@ -37,6 +37,7 @@ vi.mock("../player/watchPartyStore", () => ({
 vi.mock("@/lib/graphql", () => ({
   fetchNotifications: vi.fn(),
   markNotificationRead: vi.fn(),
+  respondExtension: vi.fn(),
 }));
 
 vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
@@ -299,6 +300,52 @@ describe("NotificationsPage", () => {
     await screen.findByText("Watch Party seek request");
 
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  // feature:access-request-grant
+  it("lets an adult approve an extension request with a chosen grant", async () => {
+    vi.mocked(fetchNotifications).mockResolvedValue([
+      { ...unreadNotification, ref: "ext-1:nonce" },
+    ]);
+    vi.mocked(respondExtension).mockResolvedValue({
+      id: "ext-1",
+      profileID: "p2",
+      triggerSource: "schedule",
+      status: "approved",
+      grantMinutes: 30,
+      createdAt: "",
+      expiresAt: "",
+      responder: "p1",
+    });
+    vi.mocked(markNotificationRead).mockResolvedValue({ id: "notification-1", found: true });
+    const user = userEvent.setup();
+    renderNotificationsPage();
+    await user.selectOptions(await screen.findByLabelText("Extra time"), "+30");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(respondExtension).toHaveBeenCalledWith("ext-1:nonce", true, "+30");
+    await waitFor(() => expect(markNotificationRead).toHaveBeenCalledWith("notification-1"));
+  });
+
+  // feature:access-request-grant
+  it("lets an adult deny an extension request", async () => {
+    vi.mocked(fetchNotifications).mockResolvedValue([
+      { ...unreadNotification, ref: "ext-1:nonce" },
+    ]);
+    vi.mocked(respondExtension).mockResolvedValue({
+      id: "ext-1",
+      profileID: "p2",
+      triggerSource: "schedule",
+      status: "denied",
+      grantMinutes: 0,
+      createdAt: "",
+      expiresAt: "",
+      responder: "p1",
+    });
+    vi.mocked(markNotificationRead).mockResolvedValue({ id: "notification-1", found: true });
+    const user = userEvent.setup();
+    renderNotificationsPage();
+    await user.click(await screen.findByRole("button", { name: "Deny" }));
+    expect(respondExtension).toHaveBeenCalledWith("ext-1:nonce", false, undefined);
   });
 });
 

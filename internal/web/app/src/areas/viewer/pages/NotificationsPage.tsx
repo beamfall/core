@@ -4,9 +4,9 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
-import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
+import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
-import type { NotificationInfo } from "@/lib/graphql/types";
+import type { ExtensionGrantOption, NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { SubscriptionNotificationSettings } from "../components/SubscriptionNotificationSettings";
 import { ViewerActions } from "../components/ViewerActions";
@@ -157,6 +157,23 @@ export function NotificationsPage() {
     if (!notification.read) void onMarkRead(notification.id);
   }
 
+  // Approve or deny a managed profile's request for more time. The ref carries
+  // the approval nonce the server checks; the first adult to answer wins.
+  async function onRespondExtension(
+    notification: NotificationInfo,
+    approve: boolean,
+    grant: ExtensionGrantOption,
+  ) {
+    setError(null);
+    try {
+      await respondExtension(notification.ref, approve, approve ? grant : undefined);
+    } catch {
+      setError(t("extensionRespondError"));
+      return;
+    }
+    if (!notification.read) void onMarkRead(notification.id);
+  }
+
   const unreadCount = notifications.filter((row) => !row.read).length;
 
   return (
@@ -205,6 +222,7 @@ export function NotificationsPage() {
                   joining={joiningID === notification.id}
                   onJoinParty={onJoinParty}
                   onDecideRequest={onDecideRequest}
+                  onRespondExtension={onRespondExtension}
                 />
               ))}
             </ul>
@@ -221,14 +239,32 @@ function NotificationRow({
   joining,
   onJoinParty,
   onDecideRequest,
+  onRespondExtension,
 }: {
   notification: NotificationInfo;
   onMarkRead: (id: string) => void;
   joining: boolean;
   onJoinParty: (notification: NotificationInfo) => void;
   onDecideRequest: (notification: NotificationInfo, approve: boolean) => void;
+  onRespondExtension: (
+    notification: NotificationInfo,
+    approve: boolean,
+    grant: ExtensionGrantOption,
+  ) => Promise<void>;
 }) {
   const t = useT();
+  const [grant, setGrant] = useState<ExtensionGrantOption>("finish-item");
+  const [responding, setResponding] = useState(false);
+  const extension =
+    notification.kind === "extension-request" && notification.ref !== "" && !notification.read;
+  async function respond(approve: boolean) {
+    setResponding(true);
+    try {
+      await onRespondExtension(notification, approve, grant);
+    } finally {
+      setResponding(false);
+    }
+  }
   const party = useWatchPartyState();
   const joinLabel =
     party.status !== "idle" && party.partyID !== notification.ref
@@ -302,6 +338,33 @@ function NotificationRow({
               onClick={() => onDecideRequest(notification, false)}
             >
               {t("watchPartyDecline")}
+            </Button>
+          </>
+        )}
+        {extension && (
+          <>
+            <select
+              aria-label={t("extensionGrantLabel")}
+              className="h-8 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-sm"
+              value={grant}
+              disabled={responding}
+              onChange={(e) => setGrant(e.target.value as ExtensionGrantOption)}
+            >
+              <option value="finish-item">{t("extensionGrantFinish")}</option>
+              <option value="+15">{t("extensionGrant15")}</option>
+              <option value="+30">{t("extensionGrant30")}</option>
+              <option value="+60">{t("extensionGrant60")}</option>
+            </select>
+            <Button size="sm" disabled={responding} onClick={() => void respond(true)}>
+              {responding ? t("extensionRespondSaving") : t("extensionRespondApprove")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={responding}
+              onClick={() => void respond(false)}
+            >
+              {t("extensionRespondDeny")}
             </Button>
           </>
         )}

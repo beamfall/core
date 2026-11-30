@@ -1624,3 +1624,60 @@ export async function resolveAccessRequest(
   );
   return data.resolveaccessrequest;
 }
+
+const EXTENSION_FIELDS =
+  "id profileID triggerSource status grantMinutes createdAt expiresAt responder";
+
+const REQUEST_EXTENSION_MUTATION = `mutation RequestExtension($remainingMinutes: Int, $triggerSource: String) { requestExtension(remainingMinutes: $remainingMinutes, triggerSource: $triggerSource) { ${EXTENSION_FIELDS} } }`;
+
+/**
+ * requestExtension — a managed Profile asks every adult for more time when a
+ * limit ends (ADR-0039 §2.1). The Profile comes from the session.
+ */
+export async function requestExtension(
+  input: { remainingMinutes?: number; triggerSource?: "schedule" | "cap" | "budget" } = {},
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ requestExtension: import("./types").ExtensionRequestInfo }>(
+    REQUEST_EXTENSION_MUTATION,
+    input,
+    signal,
+  );
+  return data.requestExtension;
+}
+
+const RESPOND_EXTENSION_MUTATION = `mutation RespondExtension($id: String!, $approve: Boolean, $grant: String) { respondExtension(id: $id, approve: $approve, grant: $grant) { ${EXTENSION_FIELDS} } }`;
+
+/**
+ * respondExtension — an adult approves (with a grant option) or denies a
+ * pending extension request; the first responder wins (ADR-0039 §2.3). `id` is
+ * the notification ref, which carries the approval nonce.
+ */
+export async function respondExtension(
+  id: string,
+  approve: boolean,
+  grant?: import("./types").ExtensionGrantOption,
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ respondExtension: import("./types").ExtensionRequestInfo }>(
+    RESPOND_EXTENSION_MUTATION,
+    { id, approve, ...(grant ? { grant } : {}) },
+    signal,
+  );
+  return data.respondExtension;
+}
+
+const EXTENSION_REQUEST_QUERY = `query ExtensionRequest($id: String!) { extensionRequest(id: $id) { ${EXTENSION_FIELDS} } }`;
+
+/** extensionRequest — read one request, so the requester sees its outcome. */
+export async function extensionRequest(
+  id: string,
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ extensionRequest: import("./types").ExtensionRequestInfo }>(
+    EXTENSION_REQUEST_QUERY,
+    { id },
+    signal,
+  );
+  return data.extensionRequest;
+}

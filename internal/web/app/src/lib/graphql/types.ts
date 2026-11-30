@@ -2618,6 +2618,22 @@ export interface HomeShelfPreviewInfo {
   items: SourceItem[];
 }
 
+/** One parental extension request (graph.ExtensionRequestInfo, ADR-0039 §2). */
+export interface ExtensionRequestInfo {
+  id: string;
+  profileID: string;
+  triggerSource: string;
+  /** pending | approved | denied | expired */
+  status: string;
+  grantMinutes: number;
+  createdAt: string;
+  expiresAt: string;
+  responder: string;
+}
+
+/** The closed approval options of respondExtension (ADR-0039 §2.2). */
+export type ExtensionGrantOption = "finish-item" | "+15" | "+30" | "+60";
+
 /** One per-title access request (graph.AccessRequestInfo, ADR-0113 §2.2). */
 export interface AccessRequestInfo {
   id: string;
