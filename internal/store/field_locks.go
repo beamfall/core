@@ -113,15 +113,18 @@ func (s *Store) MediaFieldLocks(ctx context.Context, id MediaID, filter LibraryF
 // record so the next of those fills the field again. An unknown field or a
 // hidden/unknown Media is rejected before any write.
 func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter) ([]MediaFieldLock, error) {
-	return s.setMediaFieldLock(ctx, id, field, locked, filter, "")
+	return s.setMediaFieldLock(ctx, id, field, locked, filter, "", nil)
 }
 
 // RevertArtworkFieldLock clears the lock and applied selection together.
-func (s *Store) RevertArtworkFieldLock(ctx context.Context, id MediaID, slot string, filter LibraryFilter) ([]MediaFieldLock, error) {
-	return s.setMediaFieldLock(ctx, id, ArtworkLockField(slot), false, filter, slot)
+// journal, when set, runs only after the write is authorized and only for a
+// plaintext Library, so a refused revert never leaves a file operation for
+// recovery to replay. It must not call back into the Store.
+func (s *Store) RevertArtworkFieldLock(ctx context.Context, id MediaID, slot string, filter LibraryFilter, journal func() error) ([]MediaFieldLock, error) {
+	return s.setMediaFieldLock(ctx, id, ArtworkLockField(slot), false, filter, slot, journal)
 }
 
-func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter, revertSlot string) ([]MediaFieldLock, error) {
+func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter, revertSlot string, journal func() error) ([]MediaFieldLock, error) {
 	if id == "" {
 		return nil, ValidationError("media ID is required")
 	}
@@ -165,6 +168,11 @@ func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string,
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?
 		`, id, revertSlot); err != nil {
+			return nil, err
+		}
+	}
+	if journal != nil && !plane.encrypted {
+		if err := journal(); err != nil {
 			return nil, err
 		}
 	}

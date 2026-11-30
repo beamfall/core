@@ -300,7 +300,7 @@ type ArtworkCandidateFetcher interface {
 
 type ArtworkCandidateImporter interface {
 	WithArtworkPublication(context.Context, store.MediaID, store.LibraryID, string, string, []byte, bool, func(store.ArtworkFilePublication) error) error
-	WithArtworkRevert(context.Context, store.MediaID, store.LibraryID, string, func(context.Context) error) error
+	WithArtworkRevert(context.Context, store.MediaID, store.LibraryID, string, func(ctx context.Context, journal func() error) error) error
 	WithMediaArtworkMutation(context.Context, store.MediaID, func(context.Context) error) error
 }
 

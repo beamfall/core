@@ -4545,8 +4545,8 @@ func (f *fakeArtworkImporter) WithArtworkPublication(ctx context.Context, id sto
 	})
 }
 
-func (*fakeArtworkImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, _ string, clear func(context.Context) error) error {
-	return clear(ctx)
+func (*fakeArtworkImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, _ string, clear func(context.Context, func() error) error) error {
+	return clear(ctx, nil)
 }
 
 func (*fakeArtworkImporter) WithMediaArtworkMutation(ctx context.Context, _ store.MediaID, use func(context.Context) error) error {

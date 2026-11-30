@@ -91,10 +91,10 @@ func (h *Handler) setMediaFieldLock(ctx context.Context, scope auth.Scope, req r
 	var locks []store.MediaFieldLock
 	var changed bool
 	writeFilter := scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
-	update := func(ctx context.Context) error {
+	update := func(ctx context.Context, journal func() error) error {
 		var err error
 		if revertArtwork {
-			locks, err = h.store.RevertArtworkFieldLock(ctx, id, slot, writeFilter)
+			locks, err = h.store.RevertArtworkFieldLock(ctx, id, slot, writeFilter, journal)
 		} else {
 			locks, err = h.store.SetMediaFieldLock(ctx, id, field, locked, writeFilter)
 		}
@@ -105,9 +105,9 @@ func (h *Handler) setMediaFieldLock(ctx context.Context, scope auth.Scope, req r
 	case h.candidateImport != nil && revertArtwork:
 		err = h.candidateImport.WithArtworkRevert(ctx, id, media.LibraryID, slot, update)
 	case h.candidateImport != nil && isArtwork:
-		err = h.candidateImport.WithMediaArtworkMutation(ctx, id, update)
+		err = h.candidateImport.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error { return update(ctx, nil) })
 	default:
-		err = update(ctx)
+		err = update(ctx, nil)
 	}
 	if changed {
 		err = errors.Join(err, h.logActivity(ctx, scope, store.ActivityMediaFieldLock, "media", mediaID, media.LibraryID))

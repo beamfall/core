@@ -196,15 +196,12 @@ func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
 	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
 		t.Fatal(err)
 	}
-	err := svc.WithArtworkRevert(ctx, id, owner, SlotPoster, func(ctx context.Context) error {
-		if _, err := st.RevertArtworkFieldLock(ctx, id, SlotPoster, store.LibraryFilter{AllLibraries: true}); err != nil {
-			t.Fatal(err)
-		}
-		// The lock-list read can fail after the clear committed.
-		return context.Canceled
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("revert = %v, want post-commit error", err)
+	// Stop between the catalog commit and the file operation.
+	journal := artworkSelectionPath(filepath.Dir(svc.PosterPath(id)), SlotPoster, owner)
+	if _, err := st.RevertArtworkFieldLock(ctx, id, SlotPoster, store.LibraryFilter{AllLibraries: true}, func() error {
+		return writeArtworkSelection(journal, artworkSelection{Revert: true})
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID(id, SlotPoster, source), store.LibraryFilter{AllLibraries: true}); err != nil || candidate.Applied {
 		t.Fatalf("candidate after clear = %+v, %v", candidate, err)
@@ -222,6 +219,41 @@ func TestArtworkRevertRecoversTheCommittedClear(t *testing.T) {
 	}
 	if svc.HasPoster(id) {
 		t.Fatal("recovery did not remove the reverted poster")
+	}
+}
+
+// A revert the write filter refuses must leave no journal behind: the next
+// lock acquisition would otherwise replay it and delete unpinned artwork.
+func TestArtworkRevertRefusedLeavesNoJournal(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	svc := NewService(st, nil, dataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	ctx := store.WithArtworkOwner(t.Context(), owner)
+	poster := svc.PosterPath(id)
+	if err := os.MkdirAll(filepath.Dir(poster), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(poster, []byte("provider"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.WithArtworkRevert(ctx, id, owner, SlotPoster, func(ctx context.Context, journal func() error) error {
+		_, err := st.RevertArtworkFieldLock(ctx, id, SlotPoster, store.LibraryFilter{}, journal)
+		return err
+	})
+	if err == nil {
+		t.Fatal("revert without a write grant succeeded")
+	}
+	journal := artworkSelectionPath(filepath.Dir(poster), SlotPoster, owner)
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused revert journal stat = %v, want not exist", err)
+	}
+	if err := svc.WithMediaArtworkMutation(ctx, id, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(poster); err != nil || string(got) != "provider" {
+		t.Fatalf("active poster after refused revert = %q, %v", got, err)
 	}
 }
 

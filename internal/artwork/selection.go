@@ -113,8 +113,10 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 
 // WithArtworkRevert records the file operation before clearing the durable
 // selection. Recovery can complete the revert if the process stops between
-// clearing the catalog and removing or replacing the active artwork.
-func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner store.LibraryID, slot string, clear func(context.Context) error) error {
+// clearing the catalog and removing or replacing the active artwork. clear
+// must call journal only once the write is authorized, inside the catalog
+// transaction that clears the selection.
+func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner store.LibraryID, slot string, clear func(ctx context.Context, journal func() error) error) error {
 	if !ValidSlot(slot) {
 		return store.ValidationError("unknown artwork slot")
 	}
@@ -123,21 +125,18 @@ func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner
 	ctx = store.WithArtworkOwner(ctx, owner)
 	return s.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
 		path := artworkSelectionPath(filepath.Dir(s.ArtworkPath(id, slot)), slot, owner)
-		err := s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
+		var journaled bool
+		err := clear(ctx, func() error {
+			journaled = true
 			return writeArtworkSelection(path, artworkSelection{Revert: true})
 		})
-		if errors.Is(err, store.ErrArtworkProtected) {
-			// Encrypted Libraries have no plaintext file to revert.
-			return clear(ctx)
-		}
-		if err != nil {
+		if !journaled {
+			// Refused, or an encrypted Library with no plaintext file.
 			return err
 		}
-		if err := clear(ctx); err != nil {
-			// The refreshed lock read can fail after the clear commits.
-			return err
-		}
-		return s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path, false)
+		// The commit or the refreshed lock read can fail after the journal
+		// is written. Recovery settles the file from the durable decision.
+		return errors.Join(err, s.recoverArtworkSelection(context.WithoutCancel(ctx), id, owner, slot, path, false))
 	})
 }
 
