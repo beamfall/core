@@ -599,9 +599,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	// PIN attempt. The store compares it again where it replaces the token.
 	// The owner's deletion lock spans that check, the PIN accounting and the
 	// rotation, so no other deletion rotates the token in between.
-	ownerLock, _ := h.historyDeleteLocks.LoadOrStore(scope.OwnerID, &sync.Mutex{})
-	ownerLock.(*sync.Mutex).Lock()
-	defer ownerLock.(*sync.Mutex).Unlock()
+	defer h.lockHistoryDeletes(scope.OwnerID)()
 	var expectedToken *string
 	if raw, ok := req.Variables["expectedHistoryToken"]; ok && raw != nil {
 		// A present but malformed token is refused, never read as omitted.
@@ -749,6 +747,12 @@ func (h *Handler) operatorDeleteProfileData(ctx context.Context, scope auth.Scop
 	if target == "" {
 		return OperatorDeleteProfileDataResult{}, clientError("profileID is required")
 	}
+	// The erasure replaces the target owner's history token, so it holds that
+	// owner's deletion lock: no self-deletion compares its token and PIN while
+	// this rotation runs. An unknown Profile is refused by the store below.
+	if profile, err := h.store.Profile(ctx, store.ProfileID(target)); err == nil {
+		defer h.lockHistoryDeletes(profile.OwnerID)()
+	}
 	// Operator audit trail: who (scope.ProfileID, via logActivity) deleted whose
 	// data (target Profile id in TargetID). Unlike the self-delete activity, this
 	// names the target — it is GDPR/offboarding evidence, not the subject's view.
@@ -848,4 +852,13 @@ func (h *Handler) mySessions(ctx context.Context, scope auth.Scope) (MySessionsI
 		})
 	}
 	return info, nil
+}
+
+// lockHistoryDeletes takes owner's history deletion lock (CORE-3619) and
+// returns its unlock. Every Graph path that replaces an owner's history token
+// by a deletion holds it across its token compare and the rotation.
+func (h *Handler) lockHistoryDeletes(owner store.ProfileOwnerID) func() {
+	lock, _ := h.historyDeleteLocks.LoadOrStore(owner, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	return lock.(*sync.Mutex).Unlock
 }

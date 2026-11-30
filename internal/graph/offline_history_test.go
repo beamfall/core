@@ -14,6 +14,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 const offlineOwnerQuery = `{"query":"{ offlineOwner { ownerID historyToken } }"}`
@@ -279,5 +280,41 @@ func TestReportHistoryGuardRefusesAMalformedField(t *testing.T) {
 	body := `{"query":"mutation D($t: Int){ deleteMyEngagement(scope: \"all\", pin: \"1234\", expectedHistoryToken: $t){ scope } }","variables":{"t":5}}`
 	if _, errs := post(t, handler, body, authorizeViewer); len(errs) == 0 {
 		t.Fatal("non-string deletion token was accepted")
+	}
+}
+
+// TestOperatorDeleteHoldsTheOwnersHistoryDeleteLock pins round-2 P2: the
+// operator erasure replaces the target owner's token under the same per-owner
+// lock as deleteMyEngagement, so it cannot rotate between that path's token
+// compare and its PIN accounting.
+func TestOperatorDeleteHoldsTheOwnersHistoryDeleteLock(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	openManagerAdminSession(t, st)
+	ctx := context.Background()
+	mydataSeedEngagement(t, handler, authorizeViewer)
+	old := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
+	profile, err := handler.store.Profile(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, _ := handler.historyDeleteLocks.LoadOrStore(profile.OwnerID, &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	done := make(chan []graphError, 1)
+	go func() {
+		_, errs := post(t, handler, `{"query":"mutation D($profileID: String!){ operatorDeleteProfileData(profileID: $profileID){ profileID } }","variables":{"profileID":"profile-default"}}`, authorizeManager)
+		done <- errs
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if got := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken; got != old {
+		lock.(*sync.Mutex).Unlock()
+		t.Fatalf("operator delete rotated the token while the owner's lock was held: %q -> %q", old, got)
+	}
+	lock.(*sync.Mutex).Unlock()
+	if errs := <-done; len(errs) != 0 {
+		t.Fatalf("operator delete errors = %#v", errs)
+	}
+	if got := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken; got == old {
+		t.Fatal("operator delete did not replace the token")
 	}
 }
