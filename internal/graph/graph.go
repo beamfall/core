@@ -6612,20 +6612,26 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
-	if _, err := h.applyArtworkPin(ctx, scope, candidate, data, store.LibraryWriteManager|store.LibraryWriteAdult); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), media.LibraryID); err != nil {
+	if _, err := h.applyArtworkPin(ctx, scope, candidate, data, store.LibraryWriteManager|store.LibraryWriteAdult, media.LibraryID); err != nil {
 		return ArtworkCandidateInfo{}, err
 	}
 	candidate.Applied = true
 	return h.artworkCandidateInfo(ctx, scope, candidate)
 }
 
-func (h *Handler) applyArtworkPin(ctx context.Context, scope auth.Scope, candidate store.ArtworkCandidate, data []byte, requirements store.LibraryWriteRequirements) (bool, error) {
-	return h.store.PinArtworkCandidate(ctx, candidate, scope.LibraryWriteFilter(requirements), func(commit store.ArtworkCommit) error {
+// applyArtworkPin pins candidate and records the artwork.pin activity for
+// libraryID. applied is false when the slot already held these bytes.
+func (h *Handler) applyArtworkPin(ctx context.Context, scope auth.Scope, candidate store.ArtworkCandidate, data []byte, requirements store.LibraryWriteRequirements, libraryID store.LibraryID) (bool, error) {
+	applied, err := h.store.PinArtworkCandidate(ctx, candidate, scope.LibraryWriteFilter(requirements), func(commit store.ArtworkCommit) error {
 		return h.candidateImport.StageManualArtwork(ctx, candidate.MediaID, candidate.Slot, data, commit)
 	})
+	if err != nil {
+		return false, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), libraryID); err != nil {
+		return applied, err
+	}
+	return applied, nil
 }
 
 func (h *Handler) artworkCandidateInfo(ctx context.Context, scope auth.Scope, candidate store.ArtworkCandidate) (ArtworkCandidateInfo, error) {

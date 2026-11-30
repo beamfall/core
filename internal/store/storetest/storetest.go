@@ -382,3 +382,15 @@ func SeedFilelessGUIDMedia(t testing.TB, dataDir string, libraryID store.Library
 	}
 	return mediaID
 }
+
+// OpenDataDirDB opens one live database file under dataDir/db read-write, for
+// tests outside internal/store that must stage on-disk state directly.
+func OpenDataDirDB(t testing.TB, dataDir, file string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "db", file)+"?mode=rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}

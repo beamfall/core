@@ -577,20 +577,24 @@ func (h *Handler) bulkTrashSelected(ctx context.Context, scope auth.Scope, libra
 func (h *Handler) trashHealthItems(ctx context.Context, scope auth.Scope, items []store.HealthItem, selected func(store.MediaID) bool) (BulkOpResult, error) {
 	filter := scope.LibraryWriteFilter(store.LibraryWriteAdmin)
 	trashed := 0
-	var err error
 	for _, item := range items {
 		if !selected(item.MediaID) {
 			continue
 		}
-		if err = h.store.TrashMedia(ctx, item.MediaID, filter); err != nil {
-			break
+		if err := h.store.TrashMedia(ctx, item.MediaID, filter); err != nil {
+			return h.finishHealthTrash(ctx, trashed, err)
 		}
 		trashed++
-		if err = h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
-			break
+		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
+			return h.finishHealthTrash(ctx, trashed, err)
 		}
 	}
-	// A later refusal can leave a committed prefix, which still changes Health.
+	return h.finishHealthTrash(ctx, trashed, nil)
+}
+
+// finishHealthTrash refreshes Health after any committed trash, including the
+// prefix a later refusal leaves behind, and keeps the first error.
+func (h *Handler) finishHealthTrash(ctx context.Context, trashed int, err error) (BulkOpResult, error) {
 	if trashed > 0 {
 		if refreshErr := h.refreshHealthCache(ctx); err == nil {
 			err = refreshErr

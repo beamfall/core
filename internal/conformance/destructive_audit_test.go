@@ -66,8 +66,8 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"RestoreManagedPath":            graphAudit("ActivityManagedFileRestore"),
 	"RestoreMedia":                  graphAudit("ActivityMediaRestore"),
 	"TrashCollection":               graphAudit("ActivityCollectionTrash"),
+	"PinArtworkCandidate":           graphAudit("ActivityArtworkPin"),
 	"TrashMedia":                    graphAudit("ActivityMediaTrash"),
-	"UpsertArtworkCandidate":        graphAudit("ActivityArtworkPin"),
 }
 
 type destructiveAuditFinding struct {

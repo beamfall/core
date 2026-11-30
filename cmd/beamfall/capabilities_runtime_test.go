@@ -5,11 +5,9 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -111,11 +109,7 @@ func TestCapabilitiesLeavesPendingMigrationsForTheOwner(t *testing.T) {
 		{"catalog.db", "idx_auth_session_device_id", "0147_auth_session_device_id.sql"},
 		{"events.db", "idx_stream_token_ledger_device_session", "0036_stream_token_ledger_device_session.sql"},
 	} {
-		db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "db", fixture.path)+"?mode=rw")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = db.Close() })
+		db := storetest.OpenDataDirDB(t, dataDir, fixture.path)
 		var version int
 		if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 			t.Fatal(err)

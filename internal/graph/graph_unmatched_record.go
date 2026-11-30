@@ -171,21 +171,17 @@ func (h *Handler) pinUploadedArtwork(ctx context.Context, scope auth.Scope, medi
 		return clientError("artwork upload unavailable")
 	}
 	candidate := store.ArtworkCandidate{MediaID: mediaID, Slot: artwork.SlotPoster, SourceURL: artwork.UploadedSourceURL(data)}
-	applied, err := h.applyArtworkPin(ctx, scope, candidate, data, store.LibraryWriteManager)
+	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
+		return err
+	}
+	if _, err := h.applyArtworkPin(ctx, scope, candidate, data, store.LibraryWriteManager, media.LibraryID); err != nil {
 		return err
 	}
 	// Kept only once an authorized candidate row names these bytes. An
 	// identical retry can restore an original that an earlier upload never kept.
 	h.keepUploadedCandidate(ctx, mediaID, data)
-	if !applied {
-		return nil
-	}
-	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
-	if err != nil {
-		return err
-	}
-	return h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(mediaID), media.LibraryID)
+	return nil
 }
 
 // visibleUnmatchedRecord resolves one pending record the caller may see. It
