@@ -4,6 +4,6 @@ CORE-3754 prevents parallel changes from claiming the same migration ordinal in 
 
 ## What changes
 
-The store rejects duplicate ordinals at startup and the loader rejects them before applying migrations. The error identifies both files. A fast unit test checks all embedded migration sets in `make gate`.
+The store rejects duplicate ordinals and malformed migration filenames before opening its databases or applying migrations. A duplicate error identifies both files. A fast unit test checks all embedded migration sets in `make gate`.
 
 Existing migration files and schema versions are outside this change. Reverting the check requires no schema rollback.
