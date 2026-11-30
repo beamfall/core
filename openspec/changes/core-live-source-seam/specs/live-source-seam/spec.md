@@ -4,9 +4,15 @@
 
 Core SHALL normalize a plugin-supplied lineup before storing it: each Live Source key SHALL be a
 non-empty printable token of at most 128 bytes, keys SHALL be unique, the lineup SHALL hold at
-most 5000 Live Sources, text fields SHALL be trimmed, and the result SHALL be ordered by display
+most 5000 Live Sources, each locator SHALL be a non-empty printable opaque handle of at most 1024
+bytes that is not an origin URL and carries no credential, text fields SHALL be trimmed, and the result SHALL be ordered by display
 number in natural order and then by title. A lineup that breaks a key or size rule SHALL be
 refused as a whole.
+
+#### Scenario: Origin URL as locator
+
+- **WHEN** a provider supplies a Live Source whose locator is an origin URL or carries a credential
+- **THEN** normalization refuses the lineup and names that Live Source's key
 
 #### Scenario: Natural number order
 
@@ -20,7 +26,8 @@ refused as a whole.
 
 ### Requirement: Schedule window bounds
 
-Core SHALL normalize Schedule Slots against a window of at most 14 days. Slots with an end at or
+Core SHALL normalize Schedule Slots against a window of at most 14 days 6 hours: the rolling
+window runs from 6 hours before now to 14 days after it. Slots with an end at or
 before their start, slots for a Live Source missing from the lineup, and slots wholly outside the
 window SHALL be dropped, and slots crossing a window edge SHALL be clipped to it. Each Live Source
 SHALL hold at most 2000 slots in a window.
@@ -54,3 +61,24 @@ before it, end after it) and the first slot starting after it.
 
 - **WHEN** no slot covers the instant and a slot starts later
 - **THEN** now is empty and next is that later slot
+
+### Requirement: Live Source storage
+
+Core SHALL store each Live Source as a file-less Media flagged live in its live Library, keyed by a
+stable identifier derived from the Library and the Live Source key, together with its opaque
+locator, display number, artwork address and concurrent-tune limit. Each ingest SHALL replace the
+Library's lineup and Schedule Slots in one transaction, trash Live Sources that left the lineup,
+and prune slots that ended before the rolling window. Core SHALL refuse a live lineup in an
+Encrypted Library and SHALL refuse to encrypt a Library that holds Live Sources. Reads of the
+lineup and its slots SHALL apply the caller's Library filter, and lineup reads SHALL NOT return
+the locator.
+
+#### Scenario: Encrypted Library refused
+
+- **WHEN** a lineup is ingested into an Encrypted Library
+- **THEN** core refuses it and stores nothing
+
+#### Scenario: Hidden Library
+
+- **WHEN** a caller whose filter hides a restricted live Library reads its lineup or slots
+- **THEN** core answers as if the Library does not exist
