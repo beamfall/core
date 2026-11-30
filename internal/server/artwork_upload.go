@@ -47,6 +47,10 @@ type ArtworkImporter interface {
 	) (store.ArtworkCandidateApply, error)
 }
 
+// artworkSlotChangedMessage answers an upload refused because the artwork
+// slot changed while the upload was being prepared; retrying is safe.
+const artworkSlotChangedMessage = "artwork changed while the upload was prepared; try again"
+
 type artworkApplyStore interface {
 	ApplyArtworkCandidate(context.Context, store.ArtworkCandidateApply) error
 }
@@ -129,6 +133,12 @@ func (s *Server) uploadArtwork(w http.ResponseWriter, r *http.Request) {
 		var verr store.ValidationError
 		if errors.As(err, &verr) {
 			writeError(w, r, http.StatusBadRequest, string(verr))
+			return
+		}
+		// The slot moved while the upload was normalized (CORE-3748). Nothing
+		// was written, so the client may upload again.
+		if errors.Is(err, store.ErrArtworkSlotChanged) {
+			writeError(w, r, http.StatusConflict, artworkSlotChangedMessage)
 			return
 		}
 		writeErrorCause(w, r, http.StatusInternalServerError, "artwork upload failed", err)

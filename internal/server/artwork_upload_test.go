@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
@@ -484,5 +485,30 @@ func TestUploadArtworkRejectsEncryptedLibraryWithoutTempStorage(t *testing.T) {
 	candidates, err := st.ArtworkCandidates(t.Context(), id, artwork.SlotPoster, store.LibraryFilter{AllLibraries: true})
 	if err != nil || len(candidates) != 0 {
 		t.Fatalf("encrypted upload candidates = %+v, %v", candidates, err)
+	}
+}
+
+type slotChangedArtworkApply struct{ calls int }
+
+func (a *slotChangedArtworkApply) ApplyArtworkCandidate(context.Context, store.ArtworkCandidateApply) error {
+	a.calls++
+	return fmt.Errorf("applying upload: %w", store.ErrArtworkSlotChanged)
+}
+
+// TestUploadArtworkSlotChangedIsRetryableConflict is CORE-3748: a pick the
+// store refuses because the slot moved during normalization answers 409 with
+// a retry message, not a generic 500.
+func TestUploadArtworkSlotChangedIsRetryableConflict(t *testing.T) {
+	srv, st := newArtworkUploadTestServer(t)
+	id := createArtworkUploadMedia(t, st, "Slot Changed Artwork")
+	apply := &slotChangedArtworkApply{}
+	srv.artworkApply = apply
+	req := uploadArtworkRequest(t, string(id), artwork.SlotPoster, "poster.png", pngArtwork(t, 32, 24), "image/png")
+	authorizeManager(req)
+	req.Header.Set(auth.CSRFHeader, "1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if apply.calls != 1 || rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), artworkSlotChangedMessage) {
+		t.Fatalf("slot changed upload calls=%d status=%d body=%s, want one apply and 409 %q", apply.calls, rec.Code, rec.Body, artworkSlotChangedMessage)
 	}
 }

@@ -6717,13 +6717,27 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 	apply := h.artworkCandidateApply(scope, current, slot, candidate.SourceURL, data, true)
 	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
 	if err := h.store.ApplyArtworkCandidate(ctx, apply); err != nil {
-		if errors.Is(err, store.ErrArtworkProtected) {
-			return ArtworkCandidateInfo{}, clientError("artwork candidate pin unavailable")
-		}
-		return ArtworkCandidateInfo{}, err
+		return ArtworkCandidateInfo{}, artworkApplyError(err)
 	}
 	candidate.Applied = true
 	return h.artworkCandidateInfo(ctx, scope, candidate)
+}
+
+// artworkSlotChangedMessage answers a pick the store refused because the
+// slot changed while the pick was normalized (CORE-3748). Nothing was
+// written; the client may pick again.
+const artworkSlotChangedMessage = "artwork changed while the pick was prepared; try again"
+
+// artworkApplyError maps the store's artwork-apply refusals to client errors.
+func artworkApplyError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrArtworkProtected):
+		return clientError("artwork candidate pin unavailable")
+	case errors.Is(err, store.ErrArtworkSlotChanged):
+		return clientError(artworkSlotChangedMessage)
+	default:
+		return err
+	}
 }
 
 func (h *Handler) artworkCandidateInfo(ctx context.Context, scope auth.Scope, candidate store.ArtworkCandidate) (ArtworkCandidateInfo, error) {

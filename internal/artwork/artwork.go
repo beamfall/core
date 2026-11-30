@@ -131,7 +131,15 @@ type Service struct {
 	entityPosterMu sync.Mutex
 	versions       versionCache
 	failed         scaleFailures
+	// normalizeSlots bounds concurrent FFmpeg normalizations. Normalization
+	// runs outside every artwork lock (CORE-3748), so without it a Manager
+	// could start one FFmpeg process per request.
+	normalizeSlots chan struct{}
 }
+
+// maxConcurrentNormalizations is how many artwork normalizations may run
+// FFmpeg at once.
+const maxConcurrentNormalizations = 2
 
 type derivativeLock struct {
 	once sync.Once
@@ -156,7 +164,12 @@ type EncryptedPredicate func(libraryID store.LibraryID) bool
 
 // NewService creates an artwork service rooted at dataDir/artwork.
 func NewService(st *store.Store, grabber FrameGrabber, dataDir string) *Service {
-	s := &Service{store: st, grabber: grabber, dir: filepath.Join(dataDir, "artwork")}
+	s := &Service{
+		store:          st,
+		grabber:        grabber,
+		dir:            filepath.Join(dataDir, "artwork"),
+		normalizeSlots: make(chan struct{}, maxConcurrentNormalizations),
+	}
 	if scaler, ok := grabber.(ImageScaler); ok {
 		s.scaler = scaler
 	}
@@ -1578,13 +1591,23 @@ func (s *Service) stageArtwork(ctx context.Context, dst, owner string, data []by
 }
 
 // normalizeArtwork converts picked bytes in memory into the form stored at
-// dst. It touches no file and takes no lock.
+// dst. It touches no file and takes no lock; it waits for one of the bounded
+// normalization slots, or returns early when ctx ends.
 func (s *Service) normalizeArtwork(ctx context.Context, dst, owner string, data []byte) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, errors.New("artwork data is empty")
 	}
 	if s.scaler == nil {
 		return data, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case s.normalizeSlots <- struct{}{}:
+		defer func() { <-s.normalizeSlots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	normalized, err := s.scaler.NormalizeArtwork(ctx, data, posterWidth, filepath.Ext(dst) == ".png")
 	if err != nil {
