@@ -241,7 +241,7 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		}
 	}
 	path := artworkSelectionPath(dir, SlotPoster, owner) + appliedSelectionSuffix
-	if regularFileExists(path) {
+	if regularFileExists(path) || sidecarSupersedes(dst) {
 		return nil
 	}
 	var selectedID, selectedSource string
@@ -295,14 +295,32 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	})
 }
 
+// sidecarSupersedes reports whether the active poster is a completed local
+// sidecar import, which replaces any applied upload.
+func sidecarSupersedes(dst string) bool {
+	lock, ok := readSlotLock(dst)
+	return ok && lock.Source == SourceLocal && lock.Size > 0 &&
+		nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst))
+}
+
 func holdUnverifiedPoster(dst string) error {
 	if _, err := os.Lstat(dst); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
+	// A generated fallback is derived data, not the only copy of an upload.
+	if regularFileExists(generatedMarkerPath(dst)) {
+		return nil
+	}
 	dir := filepath.Dir(dst)
 	journalDir := filepath.Join(dir, selectionDir)
+	// Keep the first unverified copy; later sweeps must not add more.
+	if held, err := filepath.Glob(filepath.Join(journalDir, unverifiedPosterPrefix+"*", filepath.Base(dst))); err != nil {
+		return err
+	} else if len(held) > 0 {
+		return nil
+	}
 	if err := os.MkdirAll(journalDir, 0o700); err != nil {
 		return err
 	}
@@ -354,6 +372,11 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 		}
 		// An applied upload remains the poster after a plain unlock.
 		uploadedPoster := slot == SlotPoster && IsUploadedSource(sourceURL)
+		// A local sidecar imported after the unlock replaced the upload. The
+		// retained copy must not be republished over it.
+		if applied && !record.Revert && uploadedPoster && sidecarSupersedes(dst) {
+			return discardArtworkSelection(path)
+		}
 		if !record.Revert && (manual || uploadedPoster) && candidateID != "" && candidateID == record.CandidateID {
 			if current {
 				return nil
