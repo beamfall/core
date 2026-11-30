@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func artworkDirSnapshot(t *testing.T, dir string) map[string]string {
 		if err != nil {
 			return err
 		}
-		snapshot[path] = info.ModTime().String() + "/" + string(rune(info.Size()))
+		snapshot[path] = info.ModTime().String() + "/" + strconv.FormatInt(info.Size(), 10)
 		return nil
 	})
 	if err != nil {
