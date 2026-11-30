@@ -280,6 +280,44 @@ func TestRefreshEmbeddedPosterKeepsPosterUnderStaleSidecarLock(t *testing.T) {
 	}
 }
 
+// stripSlotLockDigest rewrites dst's lock marker as a pre-digest marker.
+func stripSlotLockDigest(t *testing.T, dst string) {
+	t.Helper()
+	lock, ok := readSlotLock(dst)
+	if !ok || lock.Digest == "" {
+		t.Fatalf("marker = %+v, %v; want a digest-bound marker", lock, ok)
+	}
+	lock.Digest = ""
+	if err := writeSlotLock(dst, lock); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pre-digest marker whose sidecar was removed no longer locks the poster:
+// the embedded refresh replaces the obsolete sidecar poster.
+func TestRefreshEmbeddedPosterReplacesRemovedLegacySidecar(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	setPrimaryFile(t, st, "media-alpha")
+	grabber := &fakeGrabber{embedded: true}
+	svc := NewService(st, grabber, t.TempDir())
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath("media-alpha")
+	stripSlotLockDigest(t, dst)
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshEmbeddedPoster(ctx, "media-alpha", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSlot(t, dst); got == string(testJPEG) || len(grabber.embeddedCalls) != 1 || regularFileExists(lockMarkerPath(dst)) {
+		t.Fatalf("poster = %q, embedded = %v; want the embedded poster and no marker", got, grabber.embeddedCalls)
+	}
+}
+
 func TestEntityLocalArtworkLocksEntityPoster(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)

@@ -1045,6 +1045,16 @@ func staleSidecarLockKeepsUploadJournal(t *testing.T, evict bool) {
 }
 
 func TestArtworkSidecarSupersedesAppliedUploadAfterUnlock(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "digest", true: "pre-digest marker"}[legacy], func(t *testing.T) {
+			sidecarSupersedesAppliedUpload(t, legacy)
+		})
+	}
+}
+
+// A pre-digest marker still names a sidecar that exists, so it beats the older
+// upload and is bound to the active poster's digest.
+func sidecarSupersedesAppliedUpload(t *testing.T, legacy bool) {
 	ctx := t.Context()
 	const id = store.MediaID("media-alpha")
 	const owner = store.LibraryID("library-local")
@@ -1064,6 +1074,9 @@ func TestArtworkSidecarSupersedesAppliedUploadAfterUnlock(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
 	}
+	if legacy {
+		stripSlotLockDigest(t, svc.PosterPath(id))
+	}
 	check := func(stage string, svc *Service) {
 		t.Helper()
 		// Serving runs recovery, which must not republish the upload.
@@ -1076,6 +1089,9 @@ func TestArtworkSidecarSupersedesAppliedUploadAfterUnlock(t *testing.T) {
 		dst := svc.PosterPath(id)
 		if regularFileExists(selectionMarkerPath(dst)) || !regularFileExists(lockMarkerPath(dst)) {
 			t.Fatalf("%s: upload was republished over the sidecar", stage)
+		}
+		if lock, _ := readSlotLock(dst); lock.Digest == "" {
+			t.Fatalf("%s: sidecar marker was not bound to the poster digest", stage)
 		}
 	}
 	check("read", svc)
