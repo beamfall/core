@@ -138,3 +138,50 @@ func (s *Store) WithPlaintextEntityArtwork(ctx context.Context, id EntityID, use
 	}
 	return use()
 }
+
+// unlistedEntityArtworkSweeper is the reconciler capability that removes the
+// shared-plane artwork directory of every Entity not in keep.
+type unlistedEntityArtworkSweeper interface {
+	SweepUnlistedEntityArtwork(keep []EntityID) error
+}
+
+// ReconcileUnlistedEntityArtwork removes, at startup, the shared-plane
+// artwork of every Entity that no open catalog holds (CORE-3799). The
+// reconcile at the backing flip and at unseal reads Entity ids from the
+// shared catalog and the open Encrypted Library planes, so it cannot see the
+// Entities of a Sealed plane. A passphrase-mode Library encrypted before that
+// reconcile existed would keep their plaintext artwork until the operator
+// unsealed it.
+//
+// Every Entity lives in the shared catalog or an Encrypted Library plane, so
+// an artwork directory named for no shared-catalog or open-plane Entity
+// belongs to a Sealed plane or to no Entity at all. A plane-only Entity is
+// exclusive to its Encrypted Library: a plane refuses relations into another
+// Library and entityArtworkExclusiveLocked selects it, so the unseal
+// reconcile would purge the same directory; this sweep only moves that purge
+// ahead of the unseal. Every Entity of a plaintext Library, and every Entity
+// a plaintext Library shares, is in the shared catalog, so its artwork is
+// kept. The app calls this once at boot, before the boot unseal and before
+// any worker starts, so it never races an Entity being created.
+func (s *Store) ReconcileUnlistedEntityArtwork(ctx context.Context) error {
+	s.artworkBackingMu.Lock()
+	defer s.artworkBackingMu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	sweeper, ok := s.encDerivativeReconciler.(unlistedEntityArtworkSweeper)
+	if !ok {
+		return nil
+	}
+	var keep []EntityID
+	for _, plane := range s.allCatalogPlanesLocked() {
+		ids, err := queryIDs[EntityID](ctx, plane.reader, "SELECT id FROM entity")
+		if err != nil {
+			return err
+		}
+		keep = append(keep, ids...)
+	}
+	return sweeper.SweepUnlistedEntityArtwork(keep)
+}

@@ -1158,6 +1158,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
 		return nil, fmt.Errorf("reconciling artwork candidate previews: %w", err)
 	}
+	// A Sealed Library's plane Entities are in no open catalog, so their
+	// plaintext artwork from before CORE-3788 goes now, not at unseal.
+	if err := st.ReconcileUnlistedEntityArtwork(ctx); err != nil {
+		return nil, fmt.Errorf("reconciling unlisted entity artwork: %w", err)
+	}
 	// Entity inheritance reads poster files directly, so settle committed
 	// replacements before workers can copy an older poster.
 	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {

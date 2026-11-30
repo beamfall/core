@@ -420,6 +420,42 @@ func (s *Service) RemoveEntityArtwork(id store.EntityID) error {
 	return s.removeArtworkDir(filepath.Dir(s.EntityPosterPath(id)))
 }
 
+// SweepUnlistedEntityArtwork removes every Entity artwork directory whose
+// name is not that of an Entity in keep, and reports how many it removed. It
+// matches directory names the way EntityArtworkPath derives them. Entries
+// that are not directories are left alone. A missing Entity artwork root is
+// fine: no Entity has artwork yet.
+func (s *Service) SweepUnlistedEntityArtwork(keep []store.EntityID) (int, error) {
+	kept := make(map[string]struct{}, len(keep))
+	for _, id := range keep {
+		kept[filepath.Base(string(id))] = struct{}{}
+	}
+	root := filepath.Join(s.dir, "entity")
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	var joined error
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, ok := kept[entry.Name()]; ok {
+			continue
+		}
+		if err := s.removeArtworkDir(filepath.Join(root, entry.Name())); err != nil {
+			joined = errors.Join(joined, err)
+			continue
+		}
+		removed++
+	}
+	return removed, joined
+}
+
 // PurgeMediaArtwork removes a Media item's entire artwork directory — every slot
 // plus every scaled bucket derivative — through the same path scheme ArtworkPath
 // writes, so the purge can never drift from the layout. It is the reconcile hook
