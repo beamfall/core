@@ -1,0 +1,91 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+func historySessionReport(t *testing.T, st *Store, owner ProfileOwnerID, device DeviceID, session SessionID, eventID, token string) error {
+	t.Helper()
+	return st.UpsertPlaybackProgress(context.Background(), PlaybackProgress{
+		ProfileID:       "profile-default",
+		MediaID:         "media-alpha",
+		PositionSeconds: 120,
+		DurationSeconds: 3600,
+		DeviceID:        device,
+		History:         HistoryGuard{OwnerID: owner, EventID: eventID, ExpectedToken: token, SessionID: session},
+	}, false, ResumePolicy{Class: MediaClassVideo})
+}
+
+func historyLedgerRows(t *testing.T, st *Store, owner ProfileOwnerID) int {
+	t.Helper()
+	var n int
+	if err := st.eventsW.QueryRow(`SELECT COUNT(*) FROM history_event_ledger WHERE owner_id = ?`, string(owner)).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestHistoryLedgerKeysDeviceLessReportsBySession pins C6 for a Profile session
+// with no Device: the ledger is keyed by the session, so two such sessions
+// never share entries, and a report with neither key is refused.
+func TestHistoryLedgerKeysDeviceLessReportsBySession(t *testing.T) {
+	st := openSeeded(t)
+	owner, token := historyOwner(t, st, "profile-default")
+	if err := historySessionReport(t, st, owner, "", "session-a", "event-1", token); err != nil {
+		t.Fatalf("first Device-less report: %v", err)
+	}
+	if err := historySessionReport(t, st, owner, "", "session-a", "event-1", token); !errors.Is(err, ErrHistoryEventDuplicate) {
+		t.Fatalf("repeat on the same session err = %v, want duplicate", err)
+	}
+	if err := historySessionReport(t, st, owner, "", "session-b", "event-1", token); err != nil {
+		t.Fatalf("same event ID on another session must apply: %v", err)
+	}
+	if err := historySessionReport(t, st, owner, "device-a", "session-a", "event-1", token); err != nil {
+		t.Fatalf("same event ID from a Device must apply: %v", err)
+	}
+	if err := historySessionReport(t, st, owner, "", "", "event-2", token); !errors.Is(err, ErrHistoryLedgerUnkeyed) {
+		t.Fatalf("report with no Device and no session err = %v", err)
+	}
+	if got := historyLedgerRows(t, st, owner); got != 3 {
+		t.Fatalf("ledger rows = %d, want 3", got)
+	}
+}
+
+// TestHistoryLedgerIsBoundedByCountAndAge pins the ledger bound: one owner
+// and key keeps at most historyLedgerCap entries, and the owner's entries
+// older than the retention, under any key, are dropped on the next guarded
+// write.
+func TestHistoryLedgerIsBoundedByCountAndAge(t *testing.T) {
+	oldCap, oldRetention := historyLedgerCap, historyLedgerRetention
+	historyLedgerCap, historyLedgerRetention = 3, 24*time.Hour
+	t.Cleanup(func() { historyLedgerCap, historyLedgerRetention = oldCap, oldRetention })
+	st := openSeeded(t)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	st.now = func() time.Time { return now }
+	owner, token := historyOwner(t, st, "profile-default")
+	for _, id := range []string{"e1", "e2", "e3", "e4", "e5"} {
+		now = now.Add(time.Minute)
+		if err := historySessionReport(t, st, owner, "device-a", "", id, token); err != nil {
+			t.Fatalf("report %s: %v", id, err)
+		}
+	}
+	if got := historyLedgerRows(t, st, owner); got != 3 {
+		t.Fatalf("ledger rows after five reports = %d, want cap 3", got)
+	}
+	if err := historySessionReport(t, st, owner, "device-a", "", "e5", token); !errors.Is(err, ErrHistoryEventDuplicate) {
+		t.Fatalf("newest event replay err = %v, want duplicate", err)
+	}
+	if err := historySessionReport(t, st, owner, "device-b", "", "other", token); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(25 * time.Hour)
+	if err := historySessionReport(t, st, owner, "device-a", "", "e6", token); err != nil {
+		t.Fatal(err)
+	}
+	if got := historyLedgerRows(t, st, owner); got != 1 {
+		t.Fatalf("ledger rows after the retention passed = %d, want only e6 (age prune covers every key)", got)
+	}
+}

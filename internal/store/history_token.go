@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"time"
 )
 
 // History token (CORE-3619, offline ownership C5 to C8).
@@ -42,7 +43,37 @@ type HistoryGuard struct {
 	OwnerID       ProfileOwnerID
 	EventID       string
 	ExpectedToken string
+	// SessionID keys the ledger when the report's session has no Device, so
+	// two Device-less sessions never share one ledger.
+	SessionID SessionID
 }
+
+// historyLedgerRetention and historyLedgerCap bound the report ledger. Every
+// guarded write prunes the owner's entries older than the retention and keeps
+// at most the cap newest for its ledger key. A replay of a pruned event ID
+// applies again; positions are last-writer upserts and a late play joins its
+// run, so an over-old replay costs at most one repeated history row.
+// Variables so tests can shrink them.
+var (
+	historyLedgerRetention = 180 * 24 * time.Hour
+	historyLedgerCap       = 4096
+)
+
+// historyLedgerKey is the ledger's Device column: the Device when the report
+// has one, else its session (CORE-3619 C6).
+func historyLedgerKey(deviceID string, sessionID SessionID) (string, error) {
+	if deviceID != "" {
+		return "device:" + deviceID, nil
+	}
+	if sessionID != "" {
+		return "session:" + string(sessionID), nil
+	}
+	return "", ErrHistoryLedgerUnkeyed
+}
+
+// ErrHistoryLedgerUnkeyed refuses a guarded report with neither a Device nor
+// a session to key its ledger entry.
+var ErrHistoryLedgerUnkeyed = errors.New("offline report has no Device or session")
 
 // Active reports whether the report carries a guard.
 func (g HistoryGuard) Active() bool { return g.EventID != "" || g.ExpectedToken != "" }
@@ -185,10 +216,18 @@ func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard Hist
 	if err := ValidateHistoryEventID(guard.EventID); err != nil {
 		return err
 	}
+	key, err := historyLedgerKey(deviceID, guard.SessionID)
+	if err != nil {
+		return err
+	}
+	now := s.serverNow().UTC()
+	if err := pruneHistoryLedgerTx(ctx, tx, guard.OwnerID, key, now); err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO history_event_ledger(owner_id, device_id, event_id, applied_at_ms) VALUES (?, ?, ?, ?)
 		ON CONFLICT(owner_id, device_id, event_id) DO NOTHING`,
-		string(guard.OwnerID), deviceID, guard.EventID, timeToMillis(s.serverNow().UTC()))
+		string(guard.OwnerID), key, guard.EventID, timeToMillis(now))
 	if err != nil {
 		return err
 	}
@@ -200,6 +239,23 @@ func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard Hist
 		return ErrHistoryEventDuplicate
 	}
 	return nil
+}
+
+// pruneHistoryLedgerTx drops the owner's ledger entries older than the
+// retention under every key (so a Device that goes quiet does not keep its
+// entries forever), then this key's all but the newest historyLedgerCap-1 so the insert that
+// follows keeps the count at the cap.
+func pruneHistoryLedgerTx(ctx context.Context, tx *sql.Tx, owner ProfileOwnerID, key string, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM history_event_ledger WHERE owner_id = ? AND applied_at_ms < ?`,
+		string(owner), timeToMillis(now.Add(-historyLedgerRetention))); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `
+		DELETE FROM history_event_ledger WHERE owner_id = ? AND device_id = ? AND event_id IN (
+			SELECT event_id FROM history_event_ledger WHERE owner_id = ? AND device_id = ?
+			ORDER BY applied_at_ms DESC, event_id DESC LIMIT -1 OFFSET ?)`,
+		string(owner), key, string(owner), key, historyLedgerCap-1)
+	return err
 }
 
 // HistoryTokenMatches is the read-only C6/C7 pre-check run before any other
