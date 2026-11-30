@@ -945,6 +945,7 @@ func fixtureSemanticValue(ctx context.Context, db *sql.DB, table, column string)
 		"media_operator_ordinal.sequence":           "2",
 		"media_relation_activity.before_rows":       "[]",
 		"media_relation_activity.after_rows":        "[]",
+		"activity_outbox.activity":                  `{"OperationID":"fixture-outbox-operation","OccurredAt":"2026-01-01T00:00:00Z","Action":"artwork.pin","TargetType":"media","TargetID":"fixture-media","LibraryID":"fixture-library"}`,
 		"entity_relation.operator_locked_at_ms":     int64(1700000000000),
 		"entity_relation.operator_lock_activity_id": "fixture-relation-activity",
 		"entity_relation.operator_lock_one":         1,

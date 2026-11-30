@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "envelope": "beamfall-20261130T151025.919812000Z/set.bbk",
+  "expectations": "expectations.json",
+  "encryptedLibraryIDs": [
+    "library-acc-archive"
+  ],
+  "syntheticTestBackupKey": "Q6Z32-CZ0XD-T3Y50-26XBW-E6SQA-C271K-WH54P-AE8KD-VEFDT-ZH84J-B0T1X-C",
+  "credentialScope": "public synthetic fixture data only; never accepted for production"
+}

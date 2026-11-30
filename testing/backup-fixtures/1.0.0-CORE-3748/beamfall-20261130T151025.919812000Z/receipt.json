@@ -1,0 +1,10 @@
+{
+  "type": "backup",
+  "createdAt": "2026-11-30T15:10:25.919812Z",
+  "envelope": "set.bbk",
+  "envelopeVersion": 2,
+  "keyFingerprint": "ntCQKCNa4Wm9L7NE",
+  "envelopeSizeBytes": 2683276,
+  "envelopeSha256": "200bdeb7e69aeaab75fc46f16bfe075f6f0ad6482567a30fbb01f955c6a3f012",
+  "manifestFormatEncrypted": true
+}
