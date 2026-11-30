@@ -157,7 +157,7 @@ func OpenCatalogForInspection(ctx context.Context, dataDir string) (*Store, erro
 }
 
 func refuseInterruptedRestorePublish(dataDir string) error {
-	_, err := os.Lstat(filepath.Join(dataDir, restorePublishTransactionName))
+	_, err := os.Lstat(filepath.Join(dataDir, restorePublishTransactionName)) // #nosec G703 -- the data directory the operator named; fixed file name
 	if err == nil {
 		return errRestorePublishInterrupted
 	}
