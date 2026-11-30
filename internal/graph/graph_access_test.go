@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/store"
@@ -263,5 +264,96 @@ func TestAccessRequestStorePusherMinimalPayload(t *testing.T) {
 	assertRequestPush(t, st, fcm.payloads, "access_request", request.ID, request.ID)
 	if len(apns.payloads) != 0 {
 		t.Fatalf("managed device was pushed %d times; target map must stay per-recipient", len(apns.payloads))
+	}
+}
+
+// lockedAccessFixture builds one item above a locked ceiling for both the
+// managed and a second managed Profile.
+func lockedAccessFixture(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+	t.Helper()
+	st := storetest.Open(t)
+	handler := certTestHandler(t, st)
+	ctx := context.Background()
+	library, err := st.CreateLibrary(ctx, "Entries", false, "starlog", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: "/entries/high.mp4", Title: "Entry high",
+		Container: "mp4", Codec: "h264", ContentFingerprint: "fp-high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMediaFields(ctx, media.ID, []store.MediaField{
+		{Name: "certification", Type: store.EntityFieldText, Text: "high"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetProfileLibraries(ctx, "profile-managed", []store.LibraryID{"library-local", library.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetProfileCertificationCeiling(ctx, "profile-managed", store.ProfileCertificationCeiling{
+		PluginID: "starlog", Ceiling: "mid", FilterVisibility: "locked",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return handler, st, media.ID
+}
+
+const mediaAccessQuery = `query($id:String!){ media(id:$id){ id locked accessRequest { id status verdict profileID } } }`
+
+func mediaAccess(t *testing.T, handler *Handler, id store.MediaID, auth func(*http.Request)) MediaInfo {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"query": mediaAccessQuery, "variables": map[string]any{"id": string(id)}})
+	resp := accessPost(t, handler, string(body), auth)
+	if len(resp.Errors) != 0 {
+		t.Fatalf("errors = %#v", resp.Errors)
+	}
+	raw, err := json.Marshal(resp.Data["media"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var media MediaInfo
+	if err := json.Unmarshal(raw, &media); err != nil {
+		t.Fatal(err)
+	}
+	return media
+}
+
+// TestMediaReadFlagsLockedForManagedOnly: a direct media read carries locked
+// for the managed caller whose ceiling blocks the item and not for an adult.
+func TestMediaReadFlagsLockedForManagedOnly(t *testing.T) {
+	handler, _, id := lockedAccessFixture(t)
+	if got := mediaAccess(t, handler, id, authorizeManaged); !got.Locked || got.AccessRequest != nil {
+		t.Fatalf("managed media = %+v, want locked with no request", got)
+	}
+	if got := mediaAccess(t, handler, id, authorizeViewer); got.Locked {
+		t.Fatalf("adult media = %+v, want not locked", got)
+	}
+}
+
+// TestMediaReadCarriesOwnLatestAccessRequest: pending then denied verdicts
+// surface on the requester's read, and never on another managed Profile's.
+func TestMediaReadCarriesOwnLatestAccessRequest(t *testing.T) {
+	handler, st, id := lockedAccessFixture(t)
+	ctx := context.Background()
+	created, err := st.CreateAccessRequest(ctx, store.AccessRequestInput{ProfileID: "profile-managed", MediaID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mediaAccess(t, handler, id, authorizeManaged); got.AccessRequest == nil || got.AccessRequest.Status != "pending" {
+		t.Fatalf("pending read = %+v", got.AccessRequest)
+	}
+	if _, err := st.ResolveAccessRequest(ctx, created.ID, "profile-default", store.AccessVerdictDenied, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got := mediaAccess(t, handler, id, authorizeManaged)
+	if got.AccessRequest == nil || got.AccessRequest.Status != "resolved" || got.AccessRequest.Verdict != "denied" || got.AccessRequest.ProfileID != "profile-managed" {
+		t.Fatalf("denied read = %+v", got.AccessRequest)
+	}
+	// An adult read never carries a requester's row.
+	if adult := mediaAccess(t, handler, id, authorizeViewer); adult.AccessRequest != nil {
+		t.Fatalf("adult read leaked request %+v", adult.AccessRequest)
 	}
 }

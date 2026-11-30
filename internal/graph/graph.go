@@ -6002,6 +6002,18 @@ type MediaInfo struct {
 	ClassLabel  plugin.LocaleString `json:"classLabel,omitempty"`
 	VideoWidth  int                 `json:"videoWidth,omitempty"`
 	VideoHeight int                 `json:"videoHeight,omitempty"`
+	// Locked is as on SourceItem: the caller's certification ceiling blocks
+	// this item in locked mode, so playback is refused. Filled only by the
+	// media(id) read, so a direct link can offer "Ask a parent" without a
+	// browse card (CORE-3790). A locked read withholds Credits and
+	// MetadataAttribution, which a browse card never carries.
+	Locked bool `json:"locked,omitempty"`
+	// AccessRequest is the calling managed Profile's latest per-title access
+	// request for this item, pending or resolved (granted, denied or
+	// suppressed). Filled only by the media(id) read, only for a managed
+	// Profile, and only from that Profile's own rows; absent when it never
+	// asked (CORE-3790, ADR-0113 §2.2).
+	AccessRequest *AccessRequestInfo `json:"accessRequest,omitempty"`
 }
 
 // MediaCreditInfo is one Entity a Media item is linked to, with the declared
@@ -6070,6 +6082,9 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.PlaysAlone, info.SelectPlays = flags.playsAlone, flags.selectPlays
 	info.PlaceholderIcon = h.libraryPlaceholderIcon(ctx, media.LibraryID)
 	h.describeOrderedMedia(ctx, media, &info)
+	if err := h.annotateMediaAccess(ctx, scope, &info); err != nil {
+		return MediaInfo{}, err
+	}
 	return info, nil
 }
 

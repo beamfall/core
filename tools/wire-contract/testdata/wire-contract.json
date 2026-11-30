@@ -3076,6 +3076,46 @@
       "kind": "object",
       "children": [
         {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "artworkSlots",
           "kind": "map",
           "optional": true,
@@ -3275,6 +3315,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
           "kind": "scalar",
           "optional": true
         },
@@ -8107,6 +8152,46 @@
       "kind": "object",
       "children": [
         {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "artworkSlots",
           "kind": "map",
           "optional": true,
@@ -8306,6 +8391,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
           "kind": "scalar",
           "optional": true
         },
@@ -11192,6 +11282,46 @@
           "nullable": true,
           "children": [
             {
+              "name": "accessRequest",
+              "kind": "object",
+              "optional": true,
+              "nullable": true,
+              "children": [
+                {
+                  "name": "createdAt",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "id",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "mediaID",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "profileID",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "responder",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "status",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "ttlExpiresAt",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "verdict",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
               "name": "artworkSlots",
               "kind": "map",
               "optional": true,
@@ -11391,6 +11521,11 @@
             },
             {
               "name": "libraryID",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "locked",
               "kind": "scalar",
               "optional": true
             },
@@ -11651,6 +11786,46 @@
       ],
       "children": [
         {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "artworkSlots",
           "kind": "map",
           "optional": true,
@@ -11850,6 +12025,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
           "kind": "scalar",
           "optional": true
         },
@@ -13819,6 +13999,46 @@
       "kind": "object",
       "children": [
         {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "artworkSlots",
           "kind": "map",
           "optional": true,
@@ -14018,6 +14238,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
           "kind": "scalar",
           "optional": true
         },
@@ -19241,6 +19466,46 @@
       ],
       "children": [
         {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "artworkSlots",
           "kind": "map",
           "optional": true,
@@ -19440,6 +19705,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
           "kind": "scalar",
           "optional": true
         },
@@ -19991,6 +20261,46 @@
           "kind": "object",
           "children": [
             {
+              "name": "accessRequest",
+              "kind": "object",
+              "optional": true,
+              "nullable": true,
+              "children": [
+                {
+                  "name": "createdAt",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "id",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "mediaID",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "profileID",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "responder",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "status",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "ttlExpiresAt",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "verdict",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
               "name": "artworkSlots",
               "kind": "map",
               "optional": true,
@@ -20190,6 +20500,11 @@
             },
             {
               "name": "libraryID",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "locked",
               "kind": "scalar",
               "optional": true
             },
@@ -59553,6 +59868,46 @@
       "kind": "object",
       "children": [
         {
+          "name": "accessRequest",
+          "kind": "object",
+          "optional": true,
+          "nullable": true,
+          "children": [
+            {
+              "name": "createdAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileID",
+              "kind": "scalar"
+            },
+            {
+              "name": "responder",
+              "kind": "scalar"
+            },
+            {
+              "name": "status",
+              "kind": "scalar"
+            },
+            {
+              "name": "ttlExpiresAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "verdict",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
           "name": "artworkSlots",
           "kind": "map",
           "optional": true,
@@ -59752,6 +60107,11 @@
         },
         {
           "name": "libraryID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "locked",
           "kind": "scalar",
           "optional": true
         },

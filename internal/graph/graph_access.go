@@ -270,6 +270,36 @@ func (h *Handler) pendingAccessRequests(ctx context.Context, scope auth.Scope, r
 	return out, nil
 }
 
+// annotateMediaAccess fills MediaInfo.Locked and, for a managed Profile,
+// MediaInfo.AccessRequest. Locked reuses the rule browse cards use
+// (LockedMediaIDs); a locked read drops the credits and attribution a card
+// never shows. The request lookup is keyed by the caller's own ProfileID.
+func (h *Handler) annotateMediaAccess(ctx context.Context, scope auth.Scope, info *MediaInfo) error {
+	id := store.MediaID(info.ID)
+	locked, err := h.store.LockedMediaIDs(ctx, scope.LibraryFilter(), []store.MediaID{id})
+	if err != nil {
+		return err
+	}
+	if locked[id] {
+		info.Locked = true
+		info.Credits = nil
+		info.MetadataAttribution = nil
+	}
+	if scope.Profile != store.ProfileManaged || scope.ProfileID == "" {
+		return nil
+	}
+	r, err := h.store.LatestAccessRequestForProfileMedia(ctx, scope.ProfileID, id, time.Now().UTC())
+	if errors.Is(err, store.ErrAccessRequestNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	out := accessRequestInfo(r)
+	info.AccessRequest = &out
+	return nil
+}
+
 // notifyAdultsOfAccessRequest drops an inbox notification for every adult
 // Profile and fires the push fan-out (best-effort). The inbox is the durable
 // record; the push is the real-time accelerator.
