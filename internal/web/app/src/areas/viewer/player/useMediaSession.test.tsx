@@ -7,6 +7,7 @@ import type { PlaybackNext } from "../lib/playback";
 import { useMediaSession } from "./useMediaSession";
 import { lastViewerIntent } from "./viewerIntent";
 
+// feature:browser-media-session
 // Minimal stubs for the Media Session API surface jsdom lacks.
 type Handler = ((d?: { seekOffset?: number; seekTime?: number }) => void) | null;
 
