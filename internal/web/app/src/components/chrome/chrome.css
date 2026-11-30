@@ -1681,6 +1681,32 @@
   padding: 0;
 }
 
+/* Select mode's tick (CORE-2992): a ring on the artwork, filled when chosen. */
+[data-register="viewer"] .bf-card-select {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid var(--text-primary);
+  background: color-mix(in oklab, var(--bg-root) 55%, transparent);
+  color: var(--bg-root);
+}
+
+[data-register="viewer"] .bf-card-select-on {
+  background: var(--text-primary);
+}
+
+[data-register="viewer"] .bf-card[data-selected] .bf-poster {
+  outline: 3px solid var(--text-primary);
+  outline-offset: -3px;
+}
+
 [data-register="viewer"] .bf-card-play {
   position: absolute;
   inset: 0;

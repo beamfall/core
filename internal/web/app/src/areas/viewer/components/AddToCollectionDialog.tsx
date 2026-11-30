@@ -29,11 +29,12 @@ import { mediaLibraryID } from "../lib/playlists";
 // about what the Media is. Changing a Collection needs a manager device (the
 // server gates the mutations), so other devices see why and load nothing.
 export function AddToCollectionDialog({
-  mediaID,
+  mediaIDs,
   title,
   onClose,
 }: {
-  mediaID: string;
+  /** The items to add (all in one Library); a several-item add is Select mode's. */
+  mediaIDs: readonly string[];
   title: string;
   onClose: () => void;
 }) {
@@ -46,13 +47,14 @@ export function AddToCollectionDialog({
   const [name, setName] = useState("");
   const [status, setStatus] = useState<{ text: string; failed: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const firstID = mediaIDs[0] ?? "";
 
   useEffect(() => {
     if (!isManager) return;
     let alive = true;
     setCollections(null);
     setLoadFailed(false);
-    mediaLibraryID(mediaID)
+    mediaLibraryID(firstID)
       .then(async (library) => {
         const list = await fetchCollections(library);
         if (!alive) return;
@@ -65,7 +67,7 @@ export function AddToCollectionDialog({
     return () => {
       alive = false;
     };
-  }, [isManager, mediaID]);
+  }, [isManager, firstID]);
 
   function replace(next: CollectionInfo) {
     setCollections((current) => {
@@ -94,14 +96,18 @@ export function AddToCollectionDialog({
 
   function toggle(collection: CollectionInfo) {
     if (busy) return;
-    if (contains(collection, mediaID)) {
+    if (containsAll(collection, mediaIDs)) {
       void run(
-        () => removeCollectionMedia(collection.id, [mediaID]),
+        () => removeCollectionMedia(collection.id, [...mediaIDs]),
         (name) => t("addToCollectionRemoved", { name }),
       );
     } else {
       void run(
-        () => addCollectionMedia(collection.id, [mediaID]),
+        () =>
+          addCollectionMedia(
+            collection.id,
+            mediaIDs.filter((id) => !contains(collection, id)),
+          ),
         (name) => t("addToCollectionAdded", { name }),
       );
     }
@@ -116,7 +122,7 @@ export function AddToCollectionDialog({
         const created = await createCollection({ libraryID, name: trimmed });
         // Listed now, so a failed add still leaves the new Collection to pick.
         replace(created);
-        return addCollectionMedia(created.id, [mediaID]);
+        return addCollectionMedia(created.id, [...mediaIDs]);
       },
       (name) => t("addToCollectionAdded", { name }),
     );
@@ -132,7 +138,11 @@ export function AddToCollectionDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("addToCollectionTitle", { title })}</DialogTitle>
+          <DialogTitle>
+            {mediaIDs.length > 1
+              ? t("addToCollectionTitleMany", { count: mediaIDs.length })
+              : t("addToCollectionTitle", { title })}
+          </DialogTitle>
           {!isManager && <DialogDescription>{t("addToCollectionManagerOnly")}</DialogDescription>}
         </DialogHeader>
         {loadFailed && (
@@ -146,7 +156,7 @@ export function AddToCollectionDialog({
         {collections && collections.length > 0 && (
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {collections.map((collection) => {
-              const inside = contains(collection, mediaID);
+              const inside = containsAll(collection, mediaIDs);
               return (
                 <li key={collection.id}>
                   <Button
@@ -209,4 +219,9 @@ export function AddToCollectionDialog({
 /** Whether the Collection already holds the Media. */
 function contains(collection: CollectionInfo, mediaID: string): boolean {
   return collection.members.some((member) => member.mediaID === mediaID);
+}
+
+/** Whether the Collection holds every one of the Media (and there is one). */
+function containsAll(collection: CollectionInfo, mediaIDs: readonly string[]): boolean {
+  return mediaIDs.length > 0 && mediaIDs.every((id) => contains(collection, id));
 }

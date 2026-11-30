@@ -843,7 +843,11 @@ export function ImageViewerPage() {
       </div>
 
       {addingTo && (
-        <AddToCollectionDialog mediaID={addingTo} title={title} onClose={() => setAddingTo(null)} />
+        <AddToCollectionDialog
+          mediaIDs={[addingTo]}
+          title={title}
+          onClose={() => setAddingTo(null)}
+        />
       )}
 
       {toast && (

@@ -67,6 +67,7 @@ export function MediaItemCard({
   intrinsicArtwork = false,
   quickPlay = true,
   continueWatching = false,
+  selection,
 }: {
   item: SourceItem;
   /** 1-based aria-posinset for grid a11y; omit outside a grid. */
@@ -102,6 +103,11 @@ export function MediaItemCard({
   quickPlay?: boolean;
   /** The card is on the Continue Watching row: its menu offers to leave it (CORE-2017). */
   continueWatching?: boolean;
+  /**
+   * Select mode (CORE-2992): the card is ticked rather than opened, shows its
+   * tick on the artwork and offers no More menu.
+   */
+  selection?: { selected: boolean; onToggle: () => void };
 }) {
   const navigate = useNavigate();
   const cardImageSizes = useCardImageSizes();
@@ -337,7 +343,7 @@ export function MediaItemCard({
     return mediaQueryMatches(POINTER_PREVIEW_QUERY) && !mediaQueryMatches(REDUCED_MOTION_QUERY);
   }
 
-  const menu = !(showPlayButton && isMedia && item.locked) && (
+  const menu = !selection && !(showPlayButton && isMedia && item.locked) && (
     <MediaItemCardMenu
       // The actions target this item, not the container its card is headed by.
       title={item.title}
@@ -375,7 +381,18 @@ export function MediaItemCard({
       <Link
         to={path}
         state={showPlayButton ? undefined : linkState()}
-        onClick={showPlayButton ? (event) => activateLink(event, open) : undefined}
+        onClick={
+          selection
+            ? (event) => {
+                event.preventDefault();
+                selection.onToggle();
+              }
+            : showPlayButton
+              ? (event) => activateLink(event, open)
+              : undefined
+        }
+        aria-pressed={selection ? selection.selected : undefined}
+        data-selected={selection?.selected ? "" : undefined}
         aria-label={cardAccessibleName({ ...item, title: labelTitle }, state, rating)}
         onBlur={stopPreview}
         onPointerCancel={stopPreview}
@@ -442,6 +459,14 @@ export function MediaItemCard({
               remainingLabel={state.label}
               progressPercent={state.progressPercent}
             />
+            {selection && (
+              <span
+                aria-hidden="true"
+                className={`bf-card-select${selection.selected ? " bf-card-select-on" : ""}`}
+              >
+                {selection.selected && <Check size={14} strokeWidth={3} />}
+              </span>
+            )}
             {/* The pill names what activating the card does, so it shows only when that plays. */}
             {isMedia && playOnActivate && (
               <span aria-hidden="true" className="bf-card-play">

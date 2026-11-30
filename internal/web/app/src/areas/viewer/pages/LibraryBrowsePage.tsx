@@ -1,4 +1,4 @@
-import { Play, Shuffle } from "lucide-react";
+import { Play, Shuffle, SquareCheck } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -22,6 +22,7 @@ import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryD
 import { LibraryLetterRail } from "../components/LibraryLetterRail";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
+import { PhotoSelectBar } from "../components/PhotoSelectBar";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import { LETTER_RAIL_MIN_ITEMS, useLetterJump } from "../components/useLetterJump";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
@@ -148,6 +149,10 @@ function LibraryBrowse({
   // bar does not change shape as filters reload pages (CORE-2327).
   const [audioOnly, setAudioOnly] = useState<boolean | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  // Select mode (CORE-2992): a manager ticks photos to add or trash together.
+  const { isManager } = useSession();
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
   const applyPage = useCallback((pageIndex: number, page: LibraryItemsPage) => {
     pagesRef.current.set(pageIndex, page.items);
@@ -368,6 +373,20 @@ function LibraryBrowse({
 
   // Titles repeated across the loaded pages show their year (CORE-2320).
   const loadedItems = [...pagesRef.current.values()].flat();
+  const hasPhotos = loadedItems.some((item) => item.mediaClass === "image");
+  const selectable = isManager && hasPhotos;
+  const selectMode = selectable && selecting;
+  function toggleSelected(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+  function endSelect() {
+    setSelecting(false);
+    setSelected(new Set());
+  }
   const repeated = repeatedTitles(loadedItems);
   const cells = [];
   for (let index = start; index < end; index += 1) {
@@ -385,6 +404,11 @@ function LibraryBrowse({
           playOnActivate={viewMode === "list"}
           showYear={showsYear(item, repeated)}
           display={viewMode}
+          selection={
+            selectMode
+              ? { selected: selected.has(item.id), onToggle: () => toggleSelected(item.id) }
+              : undefined
+          }
         />
       ) : (
         <PendingCard key={`pending-${index}`} display={viewMode} square={audioOnly === true} />
@@ -421,6 +445,16 @@ function LibraryBrowse({
                   <Shuffle aria-hidden />
                   {t("libraryBrowseShuffle")}
                 </Button>
+                {selectable && (
+                  <Button
+                    variant="outline"
+                    aria-pressed={selectMode}
+                    onClick={() => (selectMode ? endSelect() : setSelecting(true))}
+                  >
+                    <SquareCheck aria-hidden />
+                    {t("photoSelectStart")}
+                  </Button>
+                )}
                 <SlideshowButton source={{ kind: "all-items", libraryID }} items={loadedItems} />
               </div>
             </>
@@ -468,6 +502,16 @@ function LibraryBrowse({
             <LibraryLetterRail letters={letters} current={currentLetter} onJump={jumpTo} />
           )}
         </div>
+        {selectMode && (
+          <PhotoSelectBar
+            mediaIDs={[...selected]}
+            onDone={endSelect}
+            onTrashed={() => {
+              setSelected(new Set());
+              setRetryTick((tick) => tick + 1);
+            }}
+          />
+        )}
       </div>
     </AppShell>
   );

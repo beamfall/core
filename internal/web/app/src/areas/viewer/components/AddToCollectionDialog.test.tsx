@@ -40,7 +40,7 @@ function collection(id: string, name: string, mediaIDs: string[] = []): Collecti
 function renderDialog() {
   render(
     <I18nProvider initialLocale="en">
-      <AddToCollectionDialog mediaID="m-1" title="Beach" onClose={() => {}} />
+      <AddToCollectionDialog mediaIDs={["m-1"]} title="Beach" onClose={() => {}} />
     </I18nProvider>,
   );
 }
@@ -112,6 +112,22 @@ describe("AddToCollectionDialog (CORE-2992)", () => {
     expect(createCollection).toHaveBeenCalledWith({ libraryID: "lib-p", name: "Sunsets" });
     expect(addCollectionMedia).toHaveBeenCalledWith("c-new", ["m-1"]);
     expect(screen.getByRole("button", { name: /Sunsets/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("adds several items, only those a collection lacks", async () => {
+    vi.mocked(addCollectionMedia).mockResolvedValue(collection("c-trip", "Trip", ["m-1", "m-2"]));
+    render(
+      <I18nProvider initialLocale="en">
+        <AddToCollectionDialog mediaIDs={["m-1", "m-2"]} title="" onClose={() => {}} />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Add 2 items to a collection")).toBeInTheDocument();
+    const trip = await screen.findByRole("button", { name: /Trip/ });
+    expect(trip).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(trip);
+    expect(await screen.findByText("Added to Trip.")).toBeInTheDocument();
+    expect(addCollectionMedia).toHaveBeenCalledWith("c-trip", ["m-2"]);
   });
 
   it("says a failed change failed", async () => {
