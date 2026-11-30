@@ -690,7 +690,13 @@ func (s *Service) EntityArtworkDerivative(ctx context.Context, id store.EntityID
 	if !ValidSlot(slot) {
 		return "", fmt.Errorf("unknown artwork slot %q", slot)
 	}
-	return s.derivative(ctx, storedSlotPath(s.EntityArtworkPath(id, slot)), string(id), slot, bucket)
+	original := storedSlotPath(s.EntityArtworkPath(id, slot))
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(original))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	return s.derivativeLocked(ctx, original, string(id), slot, bucket, s.entityArtworkGuard(ctx, id))
 }
 
 // derivative backs the Media and Entity artwork derivative paths; owner is

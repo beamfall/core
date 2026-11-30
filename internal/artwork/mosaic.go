@@ -72,7 +72,7 @@ func (s *Service) inheritMosaicPoster(ctx context.Context, ref store.EntityRef, 
 		return false, false, nil
 	}
 	dst := s.EntityPosterPath(ref.ID)
-	wrote, err = s.publishInheritedPoster(ctx, dst, data, record)
+	wrote, err = s.publishInheritedPoster(ctx, ref.ID, dst, data, record)
 	if err != nil || !wrote {
 		return false, true, err
 	}

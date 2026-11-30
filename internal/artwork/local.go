@@ -343,12 +343,20 @@ func (s *Service) ImportEntityLocalArtwork(ctx context.Context, id store.EntityI
 		return false, nil
 	}
 	dst := s.EntityArtworkPath(id, slot)
+	guard := s.entityArtworkGuard(ctx, id)
 	if slot != SlotPoster {
-		return s.importLocal(ctx, dst, string(id), slot, root, path, nil, unguardedArtwork)
+		changed, err := s.importLocal(ctx, dst, string(id), slot, root, path, nil, guard)
+		if errors.Is(err, store.ErrArtworkProtected) {
+			return false, nil
+		}
+		return changed, err
 	}
 	s.entityPosterMu.Lock()
 	defer s.entityPosterMu.Unlock()
-	changed, err := s.importLocal(ctx, dst, string(id), slot, root, path, nil, unguardedArtwork)
+	changed, err := s.importLocal(ctx, dst, string(id), slot, root, path, nil, guard)
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return false, nil
+	}
 	if err != nil {
 		return changed, err
 	}

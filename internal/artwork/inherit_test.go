@@ -480,7 +480,7 @@ func TestInheritedPosterChangeWaitsForDerivativeInFlight(t *testing.T) {
 			if !ok {
 				return errors.New("fixture: candidate not usable")
 			}
-			_, err := s.copyInheritedPoster(context.Background(), dst, c, info)
+			_, err := s.copyInheritedPoster(context.Background(), "entity-box", dst, c, info)
 			return err
 		}},
 		{"remove", func(s *Service, dst string, _ posterCandidate) error {
