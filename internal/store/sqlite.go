@@ -126,10 +126,14 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 	if dataDir == "" {
 		return nil, errors.New("data-dir is required")
 	}
+	catalogSet, eventsSet, err := loadEmbeddedMigrations()
+	if err != nil {
+		return nil, err
+	}
 	// SQLite opens a file: URI built from this path, and a relative path there
 	// parses as a URI authority ("invalid uri authority"), so resolve it against
 	// the working directory first (CORE-1599). Absolute paths are unchanged.
-	dataDir, err := filepath.Abs(dataDir)
+	dataDir, err = filepath.Abs(dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve data-dir: %w", err)
 	}
@@ -198,12 +202,12 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		return nil, err
 	}
 
-	catalogApplied, err := migrateCounted(ctx, logger, st.catalogW, catalogPath, "catalog", catalogMigrations, "migrate/catalog", backupDir)
+	catalogApplied, err := catalogSet.migrate(ctx, logger, st.catalogW, catalogPath, "catalog", backupDir, backupDatabase)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	eventsApplied, err := migrateCounted(ctx, logger, st.eventsW, eventsPath, "events", eventsMigrations, "migrate/events", backupDir)
+	eventsApplied, err := eventsSet.migrate(ctx, logger, st.eventsW, eventsPath, "events", backupDir, backupDatabase)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
