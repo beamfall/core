@@ -273,8 +273,10 @@ func (s *Store) ReconcileArtworkCandidatePreviews(ctx context.Context) error {
 
 func (s *Store) reconcileArtworkCandidatePreviewsLocked(ctx context.Context) error {
 	if reconciler, ok := s.encDerivativeReconciler.(interface {
-		DiscardArtworkPublications([]MediaID) error
+		PurgeEncryptedMediaArtwork([]MediaID) error
 	}); ok {
+		// An Encrypted Library keeps no plaintext artwork on the shared plane,
+		// including uploaded originals and their slot files (CORE-3761).
 		ids, err := queryIDs[MediaID](ctx, s.catalogR, `
 			SELECT m.id FROM media m JOIN library l ON l.id = m.library_id WHERE l.encrypted != 0
 		`)
@@ -288,7 +290,7 @@ func (s *Store) reconcileArtworkCandidatePreviewsLocked(ctx context.Context) err
 			}
 			ids = append(ids, private...)
 		}
-		if err := reconciler.DiscardArtworkPublications(ids); err != nil {
+		if err := reconciler.PurgeEncryptedMediaArtwork(ids); err != nil {
 			return err
 		}
 	}
