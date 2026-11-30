@@ -93,3 +93,44 @@ func TestReportPlaybackHistoryGuard(t *testing.T) {
 	_, errs = guardedReport(t, handler, "media-missing", "event-2", "ht-stale", 300)
 	wantReason(t, "unknown media, stale token", errs, ErrorCodeConflict, ErrorReasonHistoryMismatch)
 }
+
+func historyDelete(t *testing.T, handler *Handler, token, pin string) (MyDataDeleteResult, []graphError) {
+	t.Helper()
+	body := fmt.Sprintf(`{"query":"mutation D($scope: String!, $pin: String, $expectedHistoryToken: String){ deleteMyEngagement(scope: $scope, pin: $pin, expectedHistoryToken: $expectedHistoryToken){ scope historyToken } }","variables":{"scope":"all","pin":%q,"expectedHistoryToken":%q}}`, pin, token)
+	data, errs := post(t, handler, body, authorizeViewer)
+	var result MyDataDeleteResult
+	if len(errs) == 0 {
+		mustUnmarshal(t, data["deleteMyEngagement"], &result)
+	}
+	return result, errs
+}
+
+// deleteMyEngagement compares expectedHistoryToken before the PIN: a stale
+// token counts no PIN attempt, and the answer carries the new token (C7).
+func TestDeleteMyEngagementHistoryToken(t *testing.T) {
+	handler := newTestHandler(t)
+	mydataSeedEngagement(t, handler, authorizeViewer)
+	old := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
+	for i := 0; i < myDataDeleteBackoff.FreeAttempts+2; i++ {
+		_, errs := historyDelete(t, handler, "ht-stale", "0000")
+		wantReason(t, "stale-token delete", errs, ErrorCodeConflict, ErrorReasonHistoryMismatch)
+	}
+	if s := mydataReadEngagement(t, handler, authorizeViewer); len(s.PlaybackProgress) != 1 {
+		t.Fatalf("stale-token deletes removed data: %#v", s)
+	}
+	result, errs := historyDelete(t, handler, old, "1234")
+	if len(errs) != 0 {
+		t.Fatalf("current-token delete errors = %#v (a stale token must not count PIN attempts)", errs)
+	}
+	if result.HistoryToken == "" || result.HistoryToken == old {
+		t.Fatalf("delete answer token = %q (old %q)", result.HistoryToken, old)
+	}
+	if now := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken; now != result.HistoryToken {
+		t.Fatalf("offlineOwner after delete = %q, want %q", now, result.HistoryToken)
+	}
+	_, errs = guardedReport(t, handler, "media-alpha", "event-old", old, 300)
+	wantReason(t, "report under the replaced token", errs, ErrorCodeConflict, ErrorReasonHistoryMismatch)
+	if report, errs := guardedReport(t, handler, "media-alpha", "event-new", result.HistoryToken, 300); len(errs) != 0 || report.Duplicate {
+		t.Fatalf("report under the new token = %#v, %#v", report, errs)
+	}
+}
