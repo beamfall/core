@@ -5213,7 +5213,7 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	case errors.Is(err, store.ErrHistoryOwnerGone):
 		return PlaybackReport{}, rejectReport("the Profile's history was deleted")
 	case errors.As(err, &invalid):
-		return PlaybackReport{}, rejectReport(clientError(invalid))
+		return PlaybackReport{}, rejectReport(clientError(invalid.Error()))
 	case errors.Is(err, store.ErrHistoryEventDuplicate):
 		stored, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 		if err != nil {

@@ -176,7 +176,10 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 		return "", err
 	}
 	if !skip {
-		if err := deleteProfileMediaRowsTx(ctx, tx, profileID, mediaID, activity); err != nil {
+		if err := appendActivitySQL(ctx, tx, activity); err != nil {
+			return "", err
+		}
+		if err := deleteProfileMediaRowsTx(ctx, tx, profileID, mediaID); err != nil {
 			return "", err
 		}
 	}
@@ -187,10 +190,7 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 	return token, tx.Commit()
 }
 
-func deleteProfileMediaRowsTx(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID, activity ActivityEntry) error {
-	if err := appendActivitySQL(ctx, tx, activity); err != nil {
-		return err
-	}
+func deleteProfileMediaRowsTx(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID) error {
 	for _, table := range []string{"playback_progress", "media_favorite", "engagement_event", "offline_engagement_event"} {
 		// #nosec G202 -- table is drawn from the closed literal list above.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE profile_id = ? AND media_id = ?`, profileID, mediaID); err != nil {
