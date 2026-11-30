@@ -6895,6 +6895,22 @@
   {
     "field": "deletemyengagement",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "expectedHistoryToken",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "pin",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "scope",
+        "kind": "string"
+      }
+    ],
     "children": [
       {
         "name": "complete",
@@ -48893,6 +48909,72 @@
   {
     "field": "reportplayback",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "ambient",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "durationSeconds",
+        "kind": "int",
+        "optional": true
+      },
+      {
+        "name": "eventID",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "eventTimeMS",
+        "kind": "number",
+        "optional": true
+      },
+      {
+        "name": "expectedHistoryToken",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "finished",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "grantID",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "mediaID",
+        "kind": "string"
+      },
+      {
+        "name": "paused",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "playbackID",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "playedMS",
+        "kind": "int",
+        "optional": true
+      },
+      {
+        "name": "positionSeconds",
+        "kind": "int",
+        "optional": true
+      },
+      {
+        "name": "sequence",
+        "kind": "int",
+        "optional": true
+      }
+    ],
     "children": [
       {
         "name": "duplicate",
