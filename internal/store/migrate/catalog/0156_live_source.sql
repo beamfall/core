@@ -17,6 +17,10 @@ CREATE TABLE live_source (
   artwork_ref TEXT NOT NULL DEFAULT '',
   max_tunes INTEGER NOT NULL DEFAULT 0,
   position INTEGER NOT NULL DEFAULT 0,
+  -- The trash stamp of the ingest that trashed this Live Source for leaving the
+  -- lineup. A return to the lineup restores it only while its Media still
+  -- carries that stamp, so an item someone trashed stays in trash.
+  departed_at_ms INTEGER,
   UNIQUE (library_id, source_key)
 );
 -- Schedule Slots are guide rows, not Media.
