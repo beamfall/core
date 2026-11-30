@@ -1568,3 +1568,59 @@ export async function fetchServerLogs(
   );
   return data.serverLogs;
 }
+
+const REQUEST_ACCESS_MUTATION =
+  "mutation RequestAccess($mediaID: String!) { requestaccess(mediaID: $mediaID) { id profileID mediaID status verdict createdAt ttlExpiresAt responder } }";
+
+/**
+ * requestAccess — a managed Profile asks an adult for one locked item
+ * (ADR-0113 §2.2). Deduplicated server-side: one pending request per
+ * (Profile, Media).
+ */
+export async function requestAccess(
+  mediaID: string,
+  signal?: AbortSignal,
+): Promise<import("./types").AccessRequestInfo> {
+  const data = await graphql<{ requestaccess: import("./types").AccessRequestInfo }>(
+    REQUEST_ACCESS_MUTATION,
+    { mediaID },
+    signal,
+  );
+  return data.requestaccess;
+}
+
+const PENDING_ACCESS_REQUESTS_QUERY =
+  "query PendingAccessRequests { pendingaccessrequests { id profileID mediaID status verdict createdAt ttlExpiresAt responder } }";
+
+/**
+ * pendingAccessRequests — an adult sees every pending request (the approval
+ * inbox); a managed Profile sees its own (the "waiting" state). ADR-0113 §2.2.
+ */
+export async function pendingAccessRequests(
+  signal?: AbortSignal,
+): Promise<import("./types").AccessRequestInfo[]> {
+  const data = await graphql<{
+    pendingaccessrequests: import("./types").AccessRequestInfo[];
+  }>(PENDING_ACCESS_REQUESTS_QUERY, {}, signal);
+  return data.pendingaccessrequests ?? [];
+}
+
+const RESOLVE_ACCESS_REQUEST_MUTATION =
+  "mutation ResolveAccessRequest($id: String!, $verdict: String) { resolveaccessrequest(id: $id, verdict: $verdict) { id profileID mediaID status verdict createdAt ttlExpiresAt responder } }";
+
+/**
+ * resolveAccessRequest — an adult grants or denies a pending request
+ * (ADR-0113 §2.3). First adult to respond wins.
+ */
+export async function resolveAccessRequest(
+  id: string,
+  verdict: "granted" | "denied" | "suppressed",
+  signal?: AbortSignal,
+): Promise<import("./types").AccessRequestInfo> {
+  const data = await graphql<{ resolveaccessrequest: import("./types").AccessRequestInfo }>(
+    RESOLVE_ACCESS_REQUEST_MUTATION,
+    { id, verdict },
+    signal,
+  );
+  return data.resolveaccessrequest;
+}

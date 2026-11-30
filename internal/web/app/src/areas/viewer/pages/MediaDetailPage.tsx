@@ -25,6 +25,7 @@ import {
 } from "@/lib/viewerCache";
 import { ItemActions } from "../actions";
 import { useEngagementEpoch } from "../actions/engagementSync";
+import { AccessRequestControl } from "../components/AccessRequestControl";
 import { CastRow } from "../components/CastRow";
 import { findCachedSectionItem } from "../components/HydratedSection";
 import { MediaChapters } from "../components/MediaChapters";
@@ -688,45 +689,54 @@ export function MediaDetailPage() {
               )}
               <div className="bf-detail-controls">
                 <div className="bf-detail-actions">
-                  {/* The one accent-filled action on the page; Resume carries
+                  {card?.locked && session?.profile !== "adult" ? (
+                    <AccessRequestControl mediaID={mediaId} />
+                  ) : (
+                    <>
+                      {/* The one accent-filled action on the page; Resume carries
                       the progress along its bottom edge (CORE-2930). */}
-                  <span className="bf-detail-resume">
-                    <button
-                      type="button"
-                      className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
-                      aria-label={t(progress ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", {
-                        title,
-                      })}
-                      onClick={() => watch(false)}
-                      onPointerEnter={preloadPlayer}
-                      onFocus={preloadPlayer}
-                    >
-                      <Play aria-hidden />
-                      {progress
-                        ? isAudio
-                          ? t("mediaDetailResumeLeft", {
-                              left: timeLeftLabel(secondsLeft(progress), t),
-                            })
-                          : t("mediaDetailResume")
-                        : t("play")}
-                    </button>
-                    {progress && (
-                      <span
-                        className="bf-detail-progress-track"
-                        role="progressbar"
-                        aria-label={progressText}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={progress.percent}
-                        aria-valuetext={progressText}
-                      >
-                        <span
-                          className="bf-detail-progress-fill"
-                          style={{ width: `${progress.percent}%` }}
-                        />
+                      <span className="bf-detail-resume">
+                        <button
+                          type="button"
+                          className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
+                          aria-label={t(
+                            progress ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel",
+                            {
+                              title,
+                            },
+                          )}
+                          onClick={() => watch(false)}
+                          onPointerEnter={preloadPlayer}
+                          onFocus={preloadPlayer}
+                        >
+                          <Play aria-hidden />
+                          {progress
+                            ? isAudio
+                              ? t("mediaDetailResumeLeft", {
+                                  left: timeLeftLabel(secondsLeft(progress), t),
+                                })
+                              : t("mediaDetailResume")
+                            : t("play")}
+                        </button>
+                        {progress && (
+                          <span
+                            className="bf-detail-progress-track"
+                            role="progressbar"
+                            aria-label={progressText}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={progress.percent}
+                            aria-valuetext={progressText}
+                          >
+                            <span
+                              className="bf-detail-progress-fill"
+                              style={{ width: `${progress.percent}%` }}
+                            />
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
+                    </>
+                  )}
                   {progress && (
                     <button
                       type="button"
