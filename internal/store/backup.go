@@ -550,22 +550,37 @@ func RestoreBackup(ctx context.Context, manifestPath string, dataDir string) err
 	return err
 }
 
+// VerifyMigrationSnapshot checks that the manifest and its payloads are valid
+// for a migration rollback without touching the restore target.
+func VerifyMigrationSnapshot(ctx context.Context, manifestPath string) error {
+	_, err := readVerifiedMigrationSnapshot(ctx, manifestPath)
+	return err
+}
+
+func readVerifiedMigrationSnapshot(ctx context.Context, manifestPath string) (backupSetManifest, error) {
+	if strings.TrimSpace(manifestPath) == "" {
+		return backupSetManifest{}, errors.New("pre-migration manifest is required")
+	}
+	manifest, err := readVerifiedBackupManifest(ctx, manifestPath)
+	if err != nil {
+		return backupSetManifest{}, err
+	}
+	if manifest.Type != migrationSnapshotType || manifest.RestoreInstructionsVersion != migrationSnapshotVersion {
+		return backupSetManifest{}, errors.New("rollback requires a pre-migration manifest v2")
+	}
+	return manifest, nil
+}
+
 // RollbackMigrationSnapshot atomically restores only the live DB tree from a
 // plaintext pre-migration v2 snapshot. Identity and configuration remain
 // untouched, and the replaced DB tree is retained for recovery.
 func RollbackMigrationSnapshot(ctx context.Context, manifestPath, dataDir string) (string, error) {
-	if strings.TrimSpace(manifestPath) == "" {
-		return "", errors.New("pre-migration manifest is required")
-	}
 	if strings.TrimSpace(dataDir) == "" {
 		return "", errors.New("rollback data-dir is required")
 	}
-	manifest, err := readVerifiedBackupManifest(ctx, manifestPath)
+	manifest, err := readVerifiedMigrationSnapshot(ctx, manifestPath)
 	if err != nil {
 		return "", err
-	}
-	if manifest.Type != migrationSnapshotType || manifest.RestoreInstructionsVersion != migrationSnapshotVersion {
-		return "", errors.New("rollback requires a pre-migration manifest v2")
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return "", err

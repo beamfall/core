@@ -570,6 +570,13 @@ func TestResetAdminPasswordDataDirResolution(t *testing.T) {
 	if _, statErr := os.Stat(missing); !os.IsNotExist(statErr) {
 		t.Fatalf("missing data dir was created: %v", statErr)
 	}
+	empty := t.TempDir()
+	if err := resetAdminPassword(context.Background(), []string{"--data-dir", empty, "--password", "pw"}, nil); !errors.Is(err, store.ErrNoDataDir) {
+		t.Fatalf("reset-admin-password for empty directory = %v, want no Beamfall data", err)
+	}
+	if entries, err := os.ReadDir(empty); err != nil || len(entries) != 0 {
+		t.Fatalf("refusal changed empty directory: %v, %v", entries, err)
+	}
 }
 
 func TestResetAdminPasswordRefusesServerLock(t *testing.T) {

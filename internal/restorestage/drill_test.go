@@ -15,6 +15,7 @@ import (
 	"time"
 
 	backupcore "github.com/beamfall/core/internal/backup"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // treeDigest hashes every regular file under dir (path and content), so a
@@ -95,6 +96,32 @@ func TestDrillOnSeededBoxReportsRestoreVerified(t *testing.T) {
 	}
 	if status.LastDrill == nil || !status.LastDrill.Verified || status.LastDrill.Set != report.Set {
 		t.Fatalf("recorded drill = %+v", status.LastDrill)
+	}
+}
+
+func TestDrillRecoversOnlyTheScratchCopy(t *testing.T) {
+	ctx := t.Context()
+	f := newStageFixture(t)
+	storetest.PlantProfileDelete(t, f.dataDir)
+	backup, err := f.store.Backup(ctx, f.backupDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, manifest, err := New(f.dataDir, f.store).open(ctx, backup.Envelope, f.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(work) })
+	scratch := filepath.Join(work, "drill-data")
+	var report DrillReport
+	if err := runDrillAssertions(ctx, manifest, scratch, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Tables == 0 || storetest.ProfileDeletePending(t, scratch) {
+		t.Fatal("drill did not verify and recover the restored copy")
+	}
+	if !storetest.ProfileDeletePending(t, f.dataDir) {
+		t.Fatal("drill recovered the live data directory")
 	}
 }
 

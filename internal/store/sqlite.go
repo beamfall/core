@@ -77,7 +77,7 @@ type Options struct {
 	// RequireExisting refuses to open a data directory that holds no Beamfall
 	// database, and creates nothing there (CORE-1599). Offline commands that
 	// only make sense against an existing server (pairing-code,
-	// reset-admin-password, the capabilities overrides) set it so a mistyped --data-dir is
+	// reset-admin-password) set it so a mistyped --data-dir is
 	// reported instead of silently becoming a new, empty server.
 	RequireExisting bool
 }
@@ -122,7 +122,66 @@ const (
 const AcceptanceSeedVersion = "acceptance-2"
 
 // Open creates or opens the durable Beamfall store under dataDir.
+// It does not run startup recovery.
 func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
+	return open(ctx, dataDir, opts, false)
+}
+
+// OpenCatalogForInspection opens the existing catalog for read queries only.
+// It reads the live WAL and leaves migrations and recovery to the owner.
+func OpenCatalogForInspection(ctx context.Context, dataDir string) (*Store, error) {
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve data-dir: %w", err)
+	}
+	if err := refuseInterruptedRestorePublish(dataDir); err != nil {
+		return nil, err
+	}
+	if err := RequireExistingDataDir(ctx, dataDir); err != nil {
+		return nil, err
+	}
+	if err := guardDataDirPlacement(dataDir, false); err != nil {
+		return nil, err
+	}
+	catalogPath := filepath.Join(dataDir, "db", "catalog.db")
+	dsn := sqliteDSN(catalogPath, []string{"query_only(1)", "busy_timeout(10000)"}, "") + "&mode=ro"
+	catalog, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := catalog.PingContext(ctx); err != nil {
+		_ = catalog.Close()
+		return nil, err
+	}
+	return &Store{catalogR: catalog}, nil
+}
+
+func refuseInterruptedRestorePublish(dataDir string) error {
+	_, err := os.Lstat(filepath.Join(dataDir, restorePublishTransactionName))
+	if err == nil {
+		return errRestorePublishInterrupted
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// OpenOwner opens the store and completes startup recovery. The caller must
+// hold server.lock for the lifetime of the store, or own a private data directory.
+func OpenOwner(ctx context.Context, dataDir string, opts Options) (*Store, error) {
+	st, err := open(ctx, dataDir, opts, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.RecoverStartup(ctx); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store, error) {
 	if dataDir == "" {
 		return nil, errors.New("data-dir is required")
 	}
@@ -138,15 +197,19 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("resolve data-dir: %w", err)
 	}
 	if opts.RequireExisting {
-		if err := requireExistingDataDir(ctx, dataDir); err != nil {
+		if err := RequireExistingDataDir(ctx, dataDir); err != nil {
 			return nil, err
 		}
 	}
 	if err := guardDataDirPlacement(dataDir, opts.AllowNetworkDataDir); err != nil {
 		return nil, err
 	}
-	if err := recoverRestorePublish(dataDir); err != nil {
-		return nil, fmt.Errorf("recover interrupted restore publish: %w", err)
+	if owner {
+		if err := recoverRestorePublish(dataDir); err != nil {
+			return nil, fmt.Errorf("recover interrupted restore publish: %w", err)
+		}
+	} else if err := refuseInterruptedRestorePublish(dataDir); err != nil {
+		return nil, err
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -180,8 +243,10 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	st.allowedRoots = allowedRoots
-	if err := st.sweepBackupIngestPlainScratch(); err != nil {
-		return nil, err
+	if owner {
+		if err := st.sweepBackupIngestPlainScratch(); err != nil {
+			return nil, err
+		}
 	}
 	if err := st.reconcileEncryptedLibraryDBs(ctx); err != nil {
 		return nil, err
@@ -236,32 +301,36 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
-	if err := st.recoverVersionCopyEngagement(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("recover Version merge engagement: %w", err)
-	}
-	if err := st.importIntegrationAuthAttempts(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("import integration auth attempts: %w", err)
-	}
-	if err := st.resumeProfileFootprintDeletes(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("resume profile-footprint deletion: %w", err)
-	}
-	if err := recordSuccessfulMigrationBoot(dataDir); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("record successful migration boot: %w", err)
-	}
 	logger.InfoContext(ctx, "store opened", "dataDir", dataDir)
 	return st, nil
 }
 
-// requireExistingDataDir reports ErrNoDataDir unless dataDir holds a Beamfall
-// catalog database or an interrupted restore publish that Open will recover.
+// RecoverStartup settles pending work after both databases are open. The
+// caller must have exclusive ownership and call this before exposing the store
+// to other callers.
+func (s *Store) RecoverStartup(ctx context.Context) error {
+	if err := s.recoverVersionCopyEngagement(ctx); err != nil {
+		return fmt.Errorf("recover Version merge engagement: %w", err)
+	}
+	if err := s.importIntegrationAuthAttempts(ctx); err != nil {
+		return fmt.Errorf("import integration auth attempts: %w", err)
+	}
+	if err := s.resumeProfileFootprintDeletes(ctx); err != nil {
+		return fmt.Errorf("resume profile-footprint deletion: %w", err)
+	}
+	return nil
+}
+
+// RequireExistingDataDir reports ErrNoDataDir unless dataDir holds a Beamfall
+// catalog database or an interrupted restore publish that its owner can recover.
 // It only reads: a catalog.db that is empty or is not a Beamfall catalog is
 // refused before Open creates or modifies anything (CORE-1599).
-func requireExistingDataDir(ctx context.Context, dataDir string) error {
-	_, err := os.Stat(filepath.Join(dataDir, restorePublishTransactionName)) // #nosec G703 -- the data directory the operator named; fixed file name
+func RequireExistingDataDir(ctx context.Context, dataDir string) error {
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return fmt.Errorf("resolve data-dir: %w", err)
+	}
+	_, err = os.Stat(filepath.Join(dataDir, restorePublishTransactionName)) // #nosec G703 -- the data directory the operator named; fixed file name
 	if err == nil {
 		return nil
 	}

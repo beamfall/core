@@ -43,17 +43,14 @@ func pairingCodeCommand(ctx context.Context, args []string, stdout io.Writer) er
 	if role != string(store.DeviceRoleManager) && role != string(store.DeviceRoleViewer) {
 		return fmt.Errorf("--role must be manager or viewer, not %q", role)
 	}
-	if err := refuseServerLock(cfg.DataDir); err != nil {
-		return err
-	}
 	// Store log lines (migrations, "store opened") go to stderr at WARN and
 	// above only, so the code and its instruction stand alone (CORE-1609).
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	st, err := store.Open(ctx, cfg.DataDir, store.Options{Logger: quiet, RequireExisting: true})
+	st, closeStore, err := openOfflineStore(ctx, cfg.DataDir, store.Options{Logger: quiet, RequireExisting: true})
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeStore()
 	code, err := pairing.NewService(st, nil).CreateOwnerCode(ctx, role)
 	if errors.Is(err, pairing.ErrNoOwner) {
 		return errors.New("no owner profile yet; finish first-run setup instead")

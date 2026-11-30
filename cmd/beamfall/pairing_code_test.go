@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // ownerDataDir returns a data directory whose store has an owner Profile.
@@ -78,6 +80,43 @@ func TestPairingCodeHonoursDataDirEnv(t *testing.T) {
 	if out.Len() == 0 {
 		t.Fatal("no code printed")
 	}
+}
+
+func TestPairingCodeRecoversUnderLockBeforeMinting(t *testing.T) {
+	ctx := t.Context()
+	dataDir, ownerID := ownerDataDir(t)
+	storetest.PlantProfileDelete(t, dataDir)
+	printed := false
+	out := checkedOutput(func() {
+		printed = true
+		if err := refuseServerLock(dataDir); !errors.Is(err, errOfflineServerRunning) {
+			t.Errorf("pairing-code did not retain the lock through output: %v", err)
+		}
+		if storetest.ProfileDeletePending(t, dataDir) {
+			t.Error("pairing-code minted a grant without finishing startup recovery")
+		}
+	})
+	if err := pairingCodeCommand(ctx, []string{"--data-dir", dataDir}, out); err != nil {
+		t.Fatal(err)
+	}
+	if !printed {
+		t.Fatal("pairing-code skipped printing the grant")
+	}
+	st, err := store.Open(ctx, dataDir, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	activity, err := st.ActivityEntries(ctx, store.ActivityQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range activity {
+		if entry.Action == store.ActivityPairingCode && entry.TargetID == string(ownerID) {
+			return
+		}
+	}
+	t.Fatal("pairing-code did not append the owner's activity entry")
 }
 
 // TestPairingCodeOutput asserts the printed steps: a real URL for the

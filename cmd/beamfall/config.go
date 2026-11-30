@@ -140,7 +140,7 @@ type configBackend interface {
 
 // configModeFlags registers the shared mode flags and returns a function that
 // opens the chosen backend (and a close func) after parsing.
-func configModeFlags(fs *flag.FlagSet) func(ctx context.Context) (configBackend, func(), error) {
+func configModeFlags(fs *flag.FlagSet, write bool) func(ctx context.Context) (configBackend, func(), error) {
 	var opts cliHTTPOptions
 	var dataDir string
 	addHTTPFlags(fs, &opts)
@@ -149,10 +149,20 @@ func configModeFlags(fs *flag.FlagSet) func(ctx context.Context) (configBackend,
 		if dataDir == "" {
 			return httpConfigBackend{opts: opts}, func() {}, nil
 		}
+		if write {
+			st, closeStore, err := openOfflineStore(ctx, dataDir, store.Options{})
+			if err != nil {
+				return nil, nil, err
+			}
+			return &storeConfigBackend{st: st, bundles: firstPartyBundles()}, closeStore, nil
+		}
 		if err := refuseServerLock(dataDir); err != nil {
 			return nil, nil, err
 		}
-		st, err := store.Open(ctx, dataDir, store.Options{})
+		if err := refuseInterruptedRestore(dataDir); err != nil {
+			return nil, nil, err
+		}
+		st, err := store.OpenCatalogForInspection(ctx, dataDir)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -195,7 +205,7 @@ func setConfigUsage(fs *flag.FlagSet, summary string) {
 func exportConfig(ctx context.Context, args []string, stdout io.Writer) error {
 	fs := commandFlagSet("beamfall export-config", stdout)
 	setConfigUsage(fs, "Export the seedable console config (workers, plugins, libraries).")
-	open := configModeFlags(fs)
+	open := configModeFlags(fs, false)
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err
 	}
@@ -230,7 +240,7 @@ func applyConfig(ctx context.Context, args []string, stdin io.Reader, stdout io.
 	var file string
 	fs := commandFlagSet("beamfall apply-config", stdout)
 	setConfigUsage(fs, "Apply a console config document idempotently (additive for libraries).")
-	open := configModeFlags(fs)
+	open := configModeFlags(fs, true)
 	fs.StringVar(&file, "file", "", "configuration document to apply (default: stdin)")
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err

@@ -285,6 +285,7 @@ func renderNodeReports(nodes []ffmpeg.RenderNode) []config.RenderNodeReport {
 
 // New wires the server capabilities. A nil logger defaults to slog.Default();
 // bundles are the executable-owned plugin set — invalid bundles fail boot.
+// The caller must hold the server lock or own a private data directory.
 // The optional Hooks value carries compiled plugin-module behavior from the
 // executable composition root; callers that need only declarative bundles may
 // omit it. More than one Hooks value is invalid.
@@ -318,7 +319,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if len(cfg.StreamTokenKey) == 0 {
 		return nil, errors.New("stream token key is required")
 	}
-	st, err := store.Open(ctx, cfg.DataDir, store.Options{
+	st, err := store.OpenOwner(ctx, cfg.DataDir, store.Options{
 		SeedDevelopmentData:               cfg.SeedDevelopmentData,
 		SeedProfile:                       store.SeedProfile(cfg.SeedProfile),
 		AllowNetworkDataDir:               cfg.AllowNetworkDataDir,
@@ -2265,6 +2266,11 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	if err != nil {
 		a.logger.Error("http server failed", "error", err)
 		return err
+	}
+	if ctx.Err() == nil {
+		if err := a.store.RecordSuccessfulServerBoot(); err != nil {
+			a.logger.Error("record successful migration boot", "error", err)
+		}
 	}
 	a.addrMu.Lock()
 	a.addr = listener.Addr().String()

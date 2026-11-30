@@ -222,6 +222,11 @@ func runDrillAssertions(ctx context.Context, manifest, scratchData string, repor
 		return err
 	}
 	report.Tables = layer1.Tables
+	// Compare the restored snapshot before recovery can legitimately change
+	// its rows, then verify that the private copy can complete startup.
+	if err := restored.RecoverStartup(ctx); err != nil {
+		return err
+	}
 	libraries, err := restored.Libraries(ctx, store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
 		return err
