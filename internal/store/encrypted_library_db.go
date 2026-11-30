@@ -366,10 +366,15 @@ func migrateEncryptedLibrary(ctx context.Context, logger *slog.Logger, db *sql.D
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return migrateWithBackup(ctx, logger, db, workingPath, encryptedLibraryDBLabel, encryptedLibraryMigrations, "migrate/encrypted_library", backupDir,
+	set, err := loadEncryptedLibraryMigrations()
+	if err != nil {
+		return err
+	}
+	_, err = set.migrate(ctx, logger, db, workingPath, encryptedLibraryDBLabel, backupDir,
 		func(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, backupDir string) error {
 			return backupEncryptedLibraryCiphertext(ctx, logger, ciphertextPath, name, backupDir)
 		})
+	return err
 }
 
 func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, ciphertextPath, name, backupDir string) error {

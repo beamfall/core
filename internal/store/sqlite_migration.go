@@ -13,30 +13,48 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
-func validateEmbeddedMigrationOrdinals() error {
-	sets := []struct {
-		migrations fs.FS
-		dir        string
-	}{
-		{catalogMigrations, "migrate/catalog"},
-		{eventsMigrations, "migrate/events"},
-		{encryptedLibraryMigrations, "migrate/encrypted_library"},
-	}
-	for _, set := range sets {
-		if _, err := loadMigrationFiles(set.migrations, set.dir); err != nil {
-			return err
-		}
-	}
-	return nil
+type migrationSet struct {
+	fsys  fs.FS
+	dir   string
+	files []fs.DirEntry
 }
 
-func loadMigrationFiles(migrations fs.FS, dir string) ([]fs.DirEntry, error) {
-	entries, err := fs.ReadDir(migrations, dir)
+var (
+	loadCatalogMigrations          = cachedMigrationSet(catalogMigrations, "migrate/catalog")
+	loadEventsMigrations           = cachedMigrationSet(eventsMigrations, "migrate/events")
+	loadEncryptedLibraryMigrations = cachedMigrationSet(encryptedLibraryMigrations, "migrate/encrypted_library")
+)
+
+// cachedMigrationSet is for immutable embedded filesystems.
+func cachedMigrationSet(fsys fs.FS, dir string) func() (migrationSet, error) {
+	return sync.OnceValues(func() (migrationSet, error) {
+		return loadMigrationSet(fsys, dir)
+	})
+}
+
+// loadEmbeddedMigrations validates all three sets before Open touches the data
+// directory. The encrypted-library runner retrieves its set when it unseals.
+func loadEmbeddedMigrations() (migrationSet, migrationSet, error) {
+	catalog, err := loadCatalogMigrations()
 	if err != nil {
-		return nil, err
+		return migrationSet{}, migrationSet{}, err
+	}
+	events, err := loadEventsMigrations()
+	if err != nil {
+		return migrationSet{}, migrationSet{}, err
+	}
+	_, err = loadEncryptedLibraryMigrations()
+	return catalog, events, err
+}
+
+func loadMigrationSet(fsys fs.FS, dir string) (migrationSet, error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return migrationSet{}, err
 	}
 	files := make([]fs.DirEntry, 0, len(entries))
 	seen := make(map[string]string, len(entries))
@@ -45,40 +63,24 @@ func loadMigrationFiles(migrations fs.FS, dir string) ([]fs.DirEntry, error) {
 			continue
 		}
 		name := entry.Name()
-		prefix, _, ok := strings.Cut(name, "_")
-		if ok && prefix != "" && strings.Trim(prefix, "0123456789") == "" {
-			ordinal := strings.TrimLeft(prefix, "0")
-			if previous, exists := seen[ordinal]; exists {
-				return nil, fmt.Errorf("duplicate migration ordinal %s in %s: %q and %q", prefix, dir, previous, name)
-			}
-			seen[ordinal] = name
+		base, sqlFile := strings.CutSuffix(name, ".sql")
+		prefix, label, hasSeparator := strings.Cut(base, "_")
+		if !sqlFile || !hasSeparator || prefix == "" || label == "" || strings.Trim(prefix, "0123456789") != "" {
+			return migrationSet{}, fmt.Errorf("malformed migration filename %q in %s: expected <ordinal>_<name>.sql", name, dir)
 		}
+		ordinal := strings.TrimLeft(prefix, "0")
+		if previous, exists := seen[ordinal]; exists {
+			return migrationSet{}, fmt.Errorf("duplicate migration ordinal %s in %s: %q and %q", prefix, dir, previous, name)
+		}
+		seen[ordinal] = name
 		files = append(files, entry)
 	}
-	return files, nil
+	return migrationSet{fsys: fsys, dir: dir, files: files}, nil
 }
 
-func migrate(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, migrations fs.FS, dir string, backupDir string) error {
-	_, err := migrateCounted(ctx, logger, db, dbPath, name, migrations, dir, backupDir)
-	return err
-}
-
-// migrateCounted is migrate that also reports how many migrations it applied,
-// so Open can log one summary line instead of one line per migration (CORE-1603).
-func migrateCounted(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, migrations fs.FS, dir string, backupDir string) (int, error) {
-	return migrateWithBackupCounted(ctx, logger, db, dbPath, name, migrations, dir, backupDir, backupDatabase)
-}
-
-func migrateWithBackup(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, migrations fs.FS, dir string, backupDir string, backup func(context.Context, *slog.Logger, *sql.DB, string, string, string) error) error {
-	_, err := migrateWithBackupCounted(ctx, logger, db, dbPath, name, migrations, dir, backupDir, backup)
-	return err
-}
-
-func migrateWithBackupCounted(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, migrations fs.FS, dir string, backupDir string, backup func(context.Context, *slog.Logger, *sql.DB, string, string, string) error) (int, error) {
-	files, err := loadMigrationFiles(migrations, dir)
-	if err != nil {
-		return 0, err
-	}
+// migrate reports how many migrations it applied for the Open summary (CORE-1603).
+func (set migrationSet) migrate(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, backupDir string, backup func(context.Context, *slog.Logger, *sql.DB, string, string, string) error) (int, error) {
+	files := set.files
 	missing, err := missingRecordedMigration(ctx, db, files)
 	if err != nil {
 		return 0, err
@@ -129,8 +131,8 @@ func migrateWithBackupCounted(ctx context.Context, logger *slog.Logger, db *sql.
 		return 0, err
 	}
 	for _, entry := range files {
-		path := filepath.Join(dir, entry.Name())
-		sqlText, err := fs.ReadFile(migrations, path)
+		path := filepath.Join(set.dir, entry.Name())
+		sqlText, err := fs.ReadFile(set.fsys, path)
 		if err != nil {
 			return 0, err
 		}
