@@ -757,7 +757,7 @@ function AccessRequestList({
           key={request.id}
           className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
         >
-          <span className="truncate font-mono text-xs">{request.mediaID}</span>
+          <span className="break-all font-mono text-xs">{request.mediaID}</span>
           <span className="flex gap-2">
             <Button
               size="sm"
