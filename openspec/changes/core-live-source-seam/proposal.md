@@ -13,11 +13,12 @@ ordered, non-overlapping model before anything is stored or served.
 ## What Changes
 
 - New stdlib-only leaf package `internal/livesource`:
-  - `NormalizeLineup` validates Live Source keys, trims text, rejects duplicate keys, caps the
-    lineup size and sorts by display number in natural order, then title.
+  - `NormalizeLineup` validates Live Source keys and opaque locators (no origin URL or
+    credential), trims text, rejects duplicate keys, caps the lineup size and sorts by display
+    number in natural order, then title.
   - `NormalizeSchedule` drops slots with no duration or an unknown Live Source, clips slots to a
-    window of at most 14 days, sorts per source, repairs overlaps so a later start truncates the
-    earlier slot, drops slots that share a start, and caps the slot count per source.
+    window of at most 14 days 6 hours (`RollingWindow`: 6 hours back, 14 days ahead), sorts per
+    source, repairs overlaps so a later start truncates the earlier slot, drops slots that share a start, and caps the slot count per source.
   - `NowNext` returns the airing and the following slot for a Live Source at an instant.
 - `internal/conformance/arch_test.go` whitelists the package as a leaf.
 - `testing/features.yaml` gains the `live-tv` feature row with one ticket per surface.
