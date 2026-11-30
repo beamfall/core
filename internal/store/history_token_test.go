@@ -189,3 +189,84 @@ func TestHistoryTokenEveryDeletionReplacesItOnce(t *testing.T) {
 		t.Fatalf("report after deletions: %v", err)
 	}
 }
+
+// A deletion resumed after its events transaction committed must not replace
+// the token again or remove a report made under the new token: its ID is
+// recorded as erased in that transaction.
+func TestHistoryTokenResumedDeletionSkipsErasedEventsStep(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	owner, t0 := historyOwner(t, st, "profile-default")
+	if _, err := st.catalogW.ExecContext(ctx, `
+		CREATE TEMP TRIGGER fail_history_catalog_delete
+		BEFORE DELETE ON saved_filter
+		BEGIN
+		  SELECT RAISE(ABORT, 'injected catalog delete failure');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateSavedFilter(ctx, SavedFilter{
+		ProfileID: "profile-default", LibraryID: "library-local", Name: "Delete me", FilterJSON: `{}`,
+	}, time.Unix(100, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-resume", MyDataDeleteAll), &t0); err == nil {
+		t.Fatal("injected catalog failure did not fail the delete")
+	}
+	t1 := historyCurrent(t, st, owner)
+	if t1 == "" || t1 == t0 {
+		t.Fatalf("events step token = %q (old %q)", t1, t0)
+	}
+	if err := historyReport(t, st, "profile-default", owner, "device-a", "event-after", t1, 400); err != nil {
+		t.Fatal(err)
+	}
+	// Rewind the saved phase as if the crash came before the phase write.
+	if _, err := st.catalogW.ExecContext(ctx, `UPDATE server_config SET value = replace(value, '"phase":"events-deleted"', '"phase":"audit-durable"') WHERE key = ?`, profileDeleteIntentKey("profile-default")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `DROP TRIGGER fail_history_catalog_delete`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-resume-2", MyDataDeleteAll), nil); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if got := historyCurrent(t, st, owner); got != t1 {
+		t.Fatalf("resume replaced the token again: %q, want %q", got, t1)
+	}
+	if pos, ok := historyPosition(t, st, "profile-default"); !ok || pos != 400 {
+		t.Fatalf("resume removed the new report: %d, %v", pos, ok)
+	}
+	if filters, err := st.SavedFilters(ctx, "profile-default", "library-local"); err != nil || len(filters) != 0 {
+		t.Fatalf("resume left the catalog step undone: %d, %v", len(filters), err)
+	}
+}
+
+func TestHistoryTokenProfileDeletionTombstones(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	p, err := st.CreateProfile(ctx, "Gone", ProfileAdult, LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, token := historyOwner(t, st, p.ID)
+	if err := historyReport(t, st, p.ID, owner, "device-a", "event-1", token, 300); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteProfile(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := historyCurrent(t, st, owner); got != "" {
+		t.Fatalf("token after Profile deletion = %q", got)
+	}
+	if ok, err := st.HistoryTokenMatches(ctx, owner, token); err != nil || ok {
+		t.Fatalf("tombstoned token matched: %v, %v", ok, err)
+	}
+	if _, err := st.OfflineOwner(ctx, p.ID, owner); !errors.Is(err, ErrHistoryOwnerGone) {
+		t.Fatalf("offlineOwner after deletion err = %v", err)
+	}
+	var ledger int
+	if err := st.eventsW.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_event_ledger WHERE owner_id = ?`, string(owner)).Scan(&ledger); err != nil || ledger != 0 {
+		t.Fatalf("ledger rows after deletion = %d, err=%v", ledger, err)
+	}
+}
