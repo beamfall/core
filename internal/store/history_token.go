@@ -254,6 +254,12 @@ func (s *Store) historyWriteAllowedTx(ctx context.Context, tx *sql.Tx, owner Pro
 		}
 		return s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID))
 	}
+	return historyOwnerLiveTx(ctx, tx, owner)
+}
+
+// historyOwnerLiveTx refuses any write for an owner whose token is
+// tombstoned (Profile deletion's first step, C5).
+func historyOwnerLiveTx(ctx context.Context, tx *sql.Tx, owner ProfileOwnerID) error {
 	if owner == "" {
 		return nil
 	}
@@ -385,15 +391,26 @@ func (s *Store) tombstoneHistoryToken(ctx context.Context, owner ProfileOwnerID)
 	return tx.Commit()
 }
 
-// profileOwnerIDRead is profileOwnerIDLocked on the catalog read pool, for a
-// write path that must not wait on the catalog writer.
-func (s *Store) profileOwnerIDRead(ctx context.Context, profileID ProfileID) (ProfileOwnerID, error) {
+// historyWriteOwnerRead reads a playback write's Profile owner ID from the
+// catalog read pool, for a write path that must not wait on the catalog
+// writer. A deleted (retired) Profile answers ErrHistoryOwnerGone, so a legacy
+// report that arrives after Profile deletion completed cannot recreate its
+// history (C5). A Profile ID that never existed answers "" with no error.
+func (s *Store) historyWriteOwnerRead(ctx context.Context, profileID ProfileID) (ProfileOwnerID, error) {
 	var owner string
 	err := s.catalogR.QueryRowContext(ctx, `SELECT owner_id FROM profile WHERE id = ?`, profileID).Scan(&owner)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return ProfileOwnerID(owner), err
+	}
+	var one int
+	err = s.catalogR.QueryRowContext(ctx, `SELECT 1 FROM retired_profile_id WHERE profile_id = ?`, profileID).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
-	return ProfileOwnerID(owner), err
+	if err != nil {
+		return "", err
+	}
+	return "", ErrHistoryOwnerGone
 }
 
 // profileOwnerIDLocked reads a Profile's owner ID from the catalog. A missing

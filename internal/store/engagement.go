@@ -229,7 +229,7 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	// The owner ID never changes for a Profile, so it is read from the catalog
 	// read pool before the events transaction (catalog before events, and no
 	// wait on the catalog writer).
-	owner, err := s.profileOwnerIDRead(ctx, progress.ProfileID)
+	owner, err := s.historyWriteOwnerRead(ctx, progress.ProfileID)
 	if err != nil {
 		return err
 	}

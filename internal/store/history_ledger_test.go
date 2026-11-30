@@ -114,3 +114,24 @@ func TestHistoryUnguardedReportCannotBypassATombstone(t *testing.T) {
 		t.Fatalf("guarded report after the tombstone err = %v, want mismatch", err)
 	}
 }
+
+// TestHistoryLegacyReportAfterProfileDeletionCompletes pins C5 once the
+// catalog row is gone: the owner lookup finds a retired Profile ID, and a
+// legacy report is refused instead of recreating the deleted history.
+func TestHistoryLegacyReportAfterProfileDeletionCompletes(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	p, err := st.CreateProfile(ctx, "Gone", ProfileAdult, LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteProfile(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := historyReport(t, st, p.ID, "", "device-a", "", "", 300); !errors.Is(err, ErrHistoryOwnerGone) {
+		t.Fatalf("legacy report after Profile deletion err = %v, want owner gone", err)
+	}
+	if _, ok := historyPosition(t, st, p.ID); ok {
+		t.Fatal("a legacy report recreated a deleted Profile's history")
+	}
+}
