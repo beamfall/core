@@ -730,6 +730,7 @@ describe("Plugins", () => {
     );
   });
 
+  // feature:plugin-entity-lifecycle (ADR-0104: deactivate keeps data, uninstall purges after confirm)
   it("purges plugin data through uninstallPluginData after confirmation", async () => {
     const user = userEvent.setup();
     renderPanel();

@@ -107,6 +107,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+// feature:device-access-admin (ADR-0086: promote, demote and revoke devices behind confirms)
 describe("Devices (ADR-0081 administration)", () => {
   it("lists devices with roles and marks this device — never offering to revoke it", async () => {
     renderDevices();

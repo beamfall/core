@@ -1,3 +1,4 @@
+// feature:focus-state (ADR-0008/0023: transport controls show a visible keyboard focus ring)
 import { blockAutoplay, routeSyntheticAlbum, TEST_TRACKS } from "./lib/synthetic-audio";
 import { expect, type Locator, type Page, test } from "./lib/test";
 
@@ -81,4 +82,43 @@ test("audio keeps playing in the mini player while browsing to search and back",
   const back = await position(video);
   expect(back).toBeGreaterThan(onSearch);
   await expect.poll(() => position(video), { timeout: 10_000 }).toBeGreaterThan(back + 0.3);
+});
+
+test("transport controls show a visible keyboard focus ring and move focus with Tab", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await startTrackOne(page);
+
+  const pause = page.getByRole("button", { name: "Pause", exact: true });
+  // Keyboard focus (focus-visible) on a transport control draws a real outline.
+  await pause.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(pause).toBeFocused();
+  const ring = await pause.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return {
+      outlineStyle: cs.outlineStyle,
+      outlineWidth: Number.parseFloat(cs.outlineWidth),
+      shadow: cs.boxShadow,
+    };
+  });
+  expect(
+    (ring.outlineStyle !== "none" && ring.outlineWidth >= 2) || ring.shadow !== "none",
+    JSON.stringify(ring),
+  ).toBe(true);
+
+  // Moving focus to the next control moves the ring: the previous one loses it.
+  await page.keyboard.press("Tab");
+  await expect(pause).not.toBeFocused();
+  const focused = page.locator(":focus");
+  await expect(focused).toHaveCount(1);
+  const next = await focused.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return cs.outlineStyle !== "none" && Number.parseFloat(cs.outlineWidth) >= 2;
+  });
+  expect(next).toBe(true);
+  const old = await pause.evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(old).toBe("none");
 });

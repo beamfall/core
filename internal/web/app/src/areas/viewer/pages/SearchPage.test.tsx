@@ -69,6 +69,7 @@ function renderPage(entry = "/search") {
   );
 }
 
+// feature:web-browse-search-nav (ADR-0083: search, paging and in-flight states)
 describe("SearchPage mode exposure", () => {
   it("hides the mode toggle when only keyword is available", async () => {
     renderPage();
