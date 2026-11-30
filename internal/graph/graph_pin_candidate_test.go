@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,13 +53,97 @@ func (revokingArtworkScaler) ScaleArtwork(_ context.Context, src string, _ int, 
 	return os.ReadFile(src) // #nosec G304 -- the real importer creates this test fixture path.
 }
 
+// artworkScopeChanges are the live-scope and Library changes CORE-3748
+// requires a pin to recheck after its unlocked normalization.
+var artworkScopeChanges = map[string]struct {
+	setup  func(context.Context, *store.Store) error
+	change func(context.Context, *store.Store, auth.Scope) error
+	want   error
+	// hidesRecord: an encrypted Library's plaintext Unmatched Record is
+	// unreadable by design, so the reservation cannot be read back.
+	hidesRecord bool
+}{
+	"revoked": {
+		change: func(ctx context.Context, st *store.Store, scope auth.Scope) error {
+			return st.RevokeDevice(ctx, scope.DeviceID)
+		},
+		want: store.ErrDeviceRevoked,
+	},
+	"manager demoted": {
+		change: func(ctx context.Context, st *store.Store, scope auth.Scope) error {
+			_, err := st.SetDeviceRole(ctx, scope.DeviceID, store.DeviceRoleViewer)
+			return err
+		},
+	},
+	"reveal lost": {
+		setup: revealRestrictedLibrary,
+		change: func(ctx context.Context, st *store.Store, _ auth.Scope) error {
+			return st.SetSessionRevealed(ctx, "session-manager", false)
+		},
+	},
+	"profile no longer adult": {
+		setup: revealRestrictedLibrary,
+		change: func(ctx context.Context, st *store.Store, scope auth.Scope) error {
+			kind := store.ProfileManaged
+			_, err := st.UpdateProfileSettings(ctx, scope.ProfileID, store.ProfileSettings{Kind: &kind})
+			return err
+		},
+	},
+	"library encrypted": {
+		change: func(ctx context.Context, st *store.Store, _ auth.Scope) error {
+			return st.SetLibraryBacking(ctx, "library-local", false, true)
+		},
+		hidesRecord: true,
+	},
+}
+
+func revealRestrictedLibrary(ctx context.Context, st *store.Store) error {
+	if err := st.UpdateLibraryRestricted(ctx, "library-local", true); err != nil {
+		return err
+	}
+	return st.SetSessionRevealed(ctx, "session-manager", true)
+}
+
+// runBounded runs a change from inside normalization. A change that waits on
+// a lock the pin holds fails the test instead of hanging it.
+func runBounded(ctx context.Context, change func(context.Context) error) error {
+	done := make(chan error, 1)
+	go func() { done <- change(context.WithoutCancel(ctx)) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		return errors.New("change blocked: normalization ran under a lock")
+	}
+}
+
+// A pin, unmatched upload or multipart upload whose scope or Library changes
+// while it normalizes is refused and leaves files and catalog unchanged
+// (CORE-2794, CORE-3748).
 func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
-	for _, operation := range []string{"candidate", "upload"} {
-		t.Run(operation, func(t *testing.T) {
+	for _, operation := range []string{"candidate", "upload", "multipart"} {
+		for changeName, change := range artworkScopeChanges {
+			t.Run(operation+"/"+changeName, func(t *testing.T) {
+				testRefusedArtworkPinPreservesImageAndMarkers(t, operation, change.setup, change.change, change.want, change.hidesRecord)
+			})
+		}
+	}
+}
+
+func testRefusedArtworkPinPreservesImageAndMarkers(t *testing.T, operation string, setup func(context.Context, *store.Store) error, change func(context.Context, *store.Store, auth.Scope) error, want error, hidesRecord bool) {
+	{
+		{
 			handler, st := newIdentifyTestHandler(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
+			if setup != nil {
+				if err := setup(ctx, st); err != nil {
+					t.Fatal(err)
+				}
+			}
 			scope := artworkManagerScope(t, handler)
+			// The change can narrow the caller's own scope; read back wide.
+			auditFilter := store.LibraryFilter{AllLibraries: true, Revealed: true}
 			const slot = artwork.SlotPoster
 			const previousSource = "https://img.example.test/previous.jpg"
 			const nextSource = "https://img.example.test/next.jpg"
@@ -119,22 +204,34 @@ func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
 			var scaled bool
 			importer := artwork.NewService(st, revokingArtworkScaler{beforeWrite: func(ctx context.Context) error {
 				scaled = true
-				return st.RevokeDevice(ctx, scope.DeviceID)
+				return runBounded(ctx, func(ctx context.Context) error { return change(ctx, st, scope) })
 			}}, dir)
 			handler.SetArtworkCandidateServices(&fakeArtworkCandidateFetcher{data: next}, importer)
-			if operation == "candidate" {
+			switch operation {
+			case "candidate":
 				_, err = handler.pinArtworkCandidate(ctx, scope, request{Variables: map[string]any{
 					"mediaID": string(mediaID), "slot": slot, "candidateID": store.ArtworkCandidateID(mediaID, slot, nextSource),
 				}})
-			} else {
+			case "multipart":
+				// The route in internal/server prepares at request time
+				// and applies afterwards.
+				var apply store.ArtworkCandidateApply
+				apply, err = handler.PrepareUploadedArtwork(ctx, scope, mediaID, slot, next)
+				if err == nil {
+					err = st.ApplyArtworkCandidate(ctx, apply)
+				}
+			default:
 				_, err = handler.CreateMediaFromUnmatchedArtwork(ctx, scope, recordID, "library-local", title, 0, next)
-				record, readErr := st.UnmatchedRecordByID(ctx, recordID, scope.LibraryFilter())
+				record, readErr := st.UnmatchedRecordByID(ctx, recordID, auditFilter)
+				if hidesRecord && errors.Is(readErr, store.ErrUnmatchedRecordNotFound) {
+					break
+				}
 				if readErr != nil || record.Resolved() || record.MediaID != mediaID {
 					t.Fatalf("upload reservation after refusal = %+v, %v", record, readErr)
 				}
 			}
-			if !scaled || !errors.Is(err, store.ErrDeviceRevoked) {
-				t.Fatalf("scaled=%t, mutation error = %v, want revoked device refusal", scaled, err)
+			if !scaled || err == nil || (want != nil && !errors.Is(err, want)) || strings.Contains(err.Error(), "change blocked") {
+				t.Fatalf("scaled=%t, mutation error = %v, want refusal %v", scaled, err, want)
 			}
 
 			// Read the persisted slot with a fresh service, without any cached version.
@@ -164,7 +261,7 @@ func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
 			if err != nil || len(files) != len(markers) {
 				t.Errorf("slot directory after refusal = %v, %v", entries, err)
 			}
-			candidates, err := st.ArtworkCandidates(ctx, mediaID, slot, scope.LibraryFilter())
+			candidates, err := st.ArtworkCandidates(ctx, mediaID, slot, auditFilter)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -184,13 +281,13 @@ func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
 			if !slotLocked(t, st, mediaID, slot) {
 				t.Error("previous candidate lost its lock")
 			}
-		})
+		}
 	}
 }
 
 func slotLocked(t *testing.T, st *store.Store, mediaID store.MediaID, slot string) bool {
 	t.Helper()
-	locks, err := st.MediaFieldLocks(context.Background(), mediaID, store.LibraryFilter{AllLibraries: true})
+	locks, err := st.MediaFieldLocks(context.Background(), mediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
 		t.Fatal(err)
 	}
