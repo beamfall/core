@@ -629,6 +629,12 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		return err
 	}
 	activity.OperationID = operationID
+	// Every file callback runs only under a live write scope. A published
+	// apply rechecks it on each guard that writes; a bare callback is opaque
+	// to the Store, so this reservation is its last check.
+	if err := s.checkArtworkApplyScope(ctx, mediaID, activity.LibraryID, apply.WriteFilter); err != nil {
+		return err
+	}
 	rollbackArtwork, err := apply.ApplyArtwork()
 	if err != nil {
 		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
@@ -709,6 +715,29 @@ func (s *Store) publishArtworkCandidate(ctx context.Context, mediaID MediaID, sl
 		return false, errors.Join(err, restoreErr)
 	}
 	return true, nil
+}
+
+// checkArtworkApplyScope resolves filter live, with its deadline, on the
+// Media's own catalog plane.
+func (s *Store) checkArtworkApplyScope(ctx context.Context, mediaID MediaID, owner LibraryID, filter LibraryFilter) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	if err != nil {
+		return err
+	}
+	_, live, release, err := s.beginArtworkOwnerWrite(ctx, plane, mediaID, owner, filter)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if live.writeScope.session != "" {
+		return live.writeScope.checkDeadline(s.serverNow())
+	}
+	return nil
 }
 
 func newArtworkCandidateApplyOperationID() (string, error) {
