@@ -1,0 +1,7 @@
+- [ ] 1.1 Events migration `0037_history_token.sql`: `history_token`, `history_deletion_erased`, `history_event_ledger`; schema freeze count bumped (C5, C6)
+- [ ] 1.2 Token lifecycle: replace in every deletion's events transaction with erased-ID skip on resume; tombstone before `DeleteProfile`'s catalog transaction (C5)
+- [ ] 1.3 `reportPlayback` `eventID` and `expectedHistoryToken`: token compared first and in the writing transaction, ledger per owner and Device, duplicate answer, late report counts toward the same play, `REPORT_REJECTED` refusals (C6, C10)
+- [ ] 1.4 `deleteMyEngagement` `expectedHistoryToken` before the PIN check and in the replacing transaction; answer carries `historyToken` (C7)
+- [ ] 1.5 `offlineOwner` query and `protocol: 2`; additive `client-core-wire` `3.12.0` artifact and goldens (registry pin moves after consumer repins) (C4, C8)
+- [ ] Focused Go tests for every CORE-3619 acceptance item and conformance/wire checks green
+- [ ] Run `make gate` on the landing head and archive with `openspec archive core-3619-offline-ownership-c2`
