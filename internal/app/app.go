@@ -1152,6 +1152,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// fails the unseal closed (Library stays Sealed),
 	// never serving a plane with unaccounted derivatives.
 	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(artworkService, assetService, mediaHTTP, hlsSessions, precomputeCacheRoot))
+	if err := artworkService.ClearImportStaging(); err != nil {
+		return nil, fmt.Errorf("clearing artwork import staging: %w", err)
+	}
+	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		return nil, fmt.Errorf("reconciling artwork candidate previews: %w", err)
+	}
+	// Entity inheritance reads poster files directly, so settle committed
+	// replacements before workers can copy an older poster.
+	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {
+		return nil, fmt.Errorf("recovering artwork publications: %w", err)
+	}
 	// Auto-unseal at boot: each auto-mode encrypted Library is
 	// unsealed via its KEK; passphrase-mode Libraries stay Sealed until the
 	// operator unseals them (absent from search/Sources, like Reveal-filtering).

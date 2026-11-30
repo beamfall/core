@@ -42,6 +42,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"AppendSessionControlEventWithActivity": {},
 	"ApplyOfflineEngagementEvent":           {}, // offline engagement replay, Profile-scoped (CORE-3182)
 	"ArtworkCandidate":                      {},
+	"ArtworkCandidateWithOwner":             {},
 	"ArtworkCandidates":                     {},
 	"AssignTag":                             {},
 	"AssociateImportUnmatchedRecord":        {},
@@ -304,6 +305,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetMatchPinned":                          {},
 	"SetMediaFavorite":                        {},
 	"ItemStateFor":                            {},
+	"RevertArtworkFieldLock":                  {},
 	"SetItemRating":                           {},
 	"SetItemWatched":                          {},
 	"SetItemWatchlisted":                      {},
@@ -382,4 +384,5 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"VerifyBackupSet":              {},
 	"VerifyRevealPIN":              {},
 	"VisibleMediaBatch":            {},
+	"WithPlaintextMediaArtwork":    {},
 }

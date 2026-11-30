@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,11 +18,13 @@ import (
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/genassets"
 	"github.com/beamfall/core/internal/mediahttp"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/sessiontest"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 	"github.com/beamfall/core/internal/streamtoken"
 )
 
@@ -111,20 +114,19 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 				}
 				loaded := make(chan error, 1)
 				go func() {
-					_, err := art.CandidatePreview(ctx, candidate, artwork.BucketOriginal, func() ([]byte, error) {
-						// Hold bytes from a cache miss across the real unseal and purge.
-						data, err := art.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
-						loaded <- err
-						if err != nil {
-							return nil, err
-						}
-						select {
-						case <-ctx.Done():
-							return nil, ctx.Err()
-						case <-resumePreview:
-							return data, nil
-						}
-					})
+					// Hold bytes from a cache miss across the real unseal and purge.
+					data, err := art.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+					loaded <- err
+					if err != nil {
+						previewDone <- err
+						return
+					}
+					select {
+					case <-ctx.Done():
+						err = ctx.Err()
+					case <-resumePreview:
+						err = art.ImportCandidateArtwork(ctx, candidate.MediaID, libraryID, candidate.ID, data)
+					}
 					previewDone <- err
 				}()
 				select {
@@ -184,6 +186,170 @@ func TestEncryptedLibraryUnsealPurgesUploadedArtworkPreviews(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEncryptLibraryPurgesArtworkCandidatePreviews(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	art := artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	addPreview := func(mediaID store.MediaID, owner store.LibraryID, url string) string {
+		t.Helper()
+		if err := st.UpsertArtworkCandidate(ctx, mediaID, artwork.SlotPoster, url, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		id := store.ArtworkCandidateID(mediaID, artwork.SlotPoster, url)
+		if err := art.ImportCandidateArtwork(ctx, mediaID, owner, id, []byte("preview")); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Dir(art.PosterPath(artwork.CandidateCacheID(id)))
+	}
+	first := addPreview("media-alpha", "library-local", "https://img.example.test/first.jpg")
+	second := addPreview("media-alpha", "library-local", "https://img.example.test/second.jpg")
+	other := addPreview("media-archive", "library-archive", "https://img.example.test/other.jpg")
+	storetest.BackdateTrashedMedia(t, dataDir, "media-alpha", time.Now().UTC())
+
+	if err := st.SetLibraryBacking(ctx, "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	mustBeGone(t, "first candidate cache", first)
+	mustBeGone(t, "second candidate cache", second)
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("candidate cache from another Library: %v", err)
+	}
+
+	// Model a crash after the durable backing change and before its purge.
+	writeFile(t, filepath.Join(first, "poster.jpg"))
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	art = artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustBeGone(t, "candidate cache from interrupted encryption", first)
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("candidate cache from another Library after restart: %v", err)
+	}
+
+	writeFile(t, filepath.Join(first, "poster.jpg"))
+	if err := st.SetLibraryBacking(ctx, "library-local", false, false); err != nil {
+		t.Fatal(err)
+	}
+	mustBeGone(t, "candidate cache after backing rollback", first)
+}
+
+func TestEncryptLibraryFinishesCommittedArtworkBeforeBackingChange(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	art := artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const slot = artwork.SlotPoster
+	const source = "https://img.example.test/pin.jpg"
+	if err := art.ImportArtwork(ctx, id, slot, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop after catalog commit")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: slot, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return art.WithArtworkPublication(ctx, id, owner, slot, source, []byte("selected"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return stop }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, stop) {
+		t.Fatalf("fixture did not interrupt publication after catalog commit: %v", err)
+	}
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("active poster before encryption = %q, %v", got, err)
+	}
+	if err := st.SetLibraryBacking(ctx, owner, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	art = artwork.NewService(st, nil, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, owner, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := art.WithArtworkDerivative(ctx, id, id, owner, false, slot, artwork.BucketOriginal, func(_, path string) error {
+		got, err := os.ReadFile(path) // #nosec G304 -- artwork fixture path is inside the test directory.
+		if err != nil || string(got) != "selected" {
+			t.Fatalf("active poster after backing rollback = %q, %v", got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEncryptLibraryWaitsForDeferredLegacyUploadRepair(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	art := artwork.NewService(st, nil, dataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	original := []byte("committed legacy upload")
+	if err := art.KeepUploadedCandidate(ctx, id, original); err != nil {
+		t.Fatal(err)
+	}
+	source := artwork.UploadedSourceURL(original)
+	if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		ApplyArtwork: func() (func() error, error) {
+			return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dst := art.PosterPath(id)
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := exec.LookPath("ffmpeg"); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("FFmpeg lookup = %v, want executable not found", err)
+	}
+	art = artwork.NewService(st, ffmpeg.New(), dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := art.RecoverArtworkPublications(ctx); err != nil {
+		t.Fatalf("startup artwork recovery: %v", err)
+	}
+	if err := st.SetLibraryBacking(ctx, owner, false, true); !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("backing change during deferred repair = %v, want FFmpeg unavailable", err)
+	}
+	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, nil); err != nil {
+		t.Fatalf("Library backing changed before repair: %v", err)
+	}
+
+	art = artwork.NewService(st, copyArtworkTools{}, dataDir)
+	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(art, nil, nil, nil, ""))
+	if err := st.SetLibraryBacking(ctx, owner, false, true); err != nil {
+		t.Fatalf("retrying backing change: %v", err)
+	}
+	if err := st.WithPlaintextMediaArtwork(ctx, id, owner, nil); !errors.Is(err, store.ErrArtworkProtected) {
+		t.Fatalf("artwork after backing change = %v, want protected", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != string(original) { // #nosec G304 -- fixture path is inside the test directory.
+		t.Fatalf("poster after backing change = %q, %v, want %q", got, err, original)
 	}
 }
 

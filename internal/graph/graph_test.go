@@ -4525,15 +4525,32 @@ type fakeManualArtworkImporter struct {
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
-	return commit(func() error {
-		f.manual++
-		return f.ImportArtwork(ctx, mediaID, slot, data)
+func (f *fakeManualArtworkImporter) WithArtworkPublication(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, source string, data []byte, manual bool, apply func(store.ArtworkFilePublication) error) error {
+	return f.fakeArtworkImporter.WithArtworkPublication(ctx, id, owner, slot, source, data, manual, func(publication store.ArtworkFilePublication) error {
+		finish := publication.Finish
+		publication.Finish = func() error {
+			if manual {
+				f.manual++
+			}
+			return finish()
+		}
+		return apply(publication)
 	})
 }
 
-func (f *fakeArtworkImporter) StageManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte, commit store.ArtworkCommit) error {
-	return commit(func() error { return f.ImportArtwork(ctx, mediaID, slot, data) })
+func (f *fakeArtworkImporter) WithArtworkPublication(ctx context.Context, id store.MediaID, _ store.LibraryID, slot, _ string, data []byte, _ bool, apply func(store.ArtworkFilePublication) error) error {
+	return apply(store.ArtworkFilePublication{
+		Stage:  func() (func() error, error) { return func() error { return nil }, nil },
+		Finish: func() error { return f.ImportArtwork(ctx, id, slot, data) },
+	})
+}
+
+func (*fakeArtworkImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, _ string, clear func(context.Context) error) error {
+	return clear(ctx)
+}
+
+func (*fakeArtworkImporter) WithMediaArtworkMutation(ctx context.Context, _ store.MediaID, use func(context.Context) error) error {
+	return use(ctx)
 }
 
 func (f *fakeArtworkImporter) ImportArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) error {
@@ -4727,15 +4744,19 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareUploadedArtwork: %v", err)
 	}
-	rollback, err := apply.ApplyArtwork()
-	if err != nil {
-		t.Fatalf("ApplyArtwork: %v", err)
-	}
-	if _, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil {
-		t.Fatalf("applied upload kept no original: %v", err)
-	}
-	if err := rollback(); err != nil {
-		t.Fatalf("rollback: %v", err)
+	if err := apply.WithPublication(ctx, func(publication store.ArtworkFilePublication) error {
+		abort, err := publication.Stage()
+		if err != nil {
+			return err
+		}
+		// The original is kept only after an authorized catalog commit, so a
+		// staged publication that aborts leaves none behind.
+		if _, err := svc.UploadedCandidate("media-alpha", sourceURL); !errors.Is(err, artwork.ErrUploadedCandidateMissing) {
+			t.Fatalf("staged upload kept an original before commit: %v", err)
+		}
+		return abort()
+	}); err != nil {
+		t.Fatalf("aborting staged publication: %v", err)
 	}
 	if _, err := os.Stat(svc.ArtworkPath("media-alpha", artwork.SlotPoster)); !os.IsNotExist(err) {
 		t.Fatalf("rolled-back upload left the poster in place: %v", err)

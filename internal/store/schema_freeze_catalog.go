@@ -174,4 +174,6 @@ package store
 // rows whose derived data may be missing, off the entity-query hot path.
 // CORE-2965 adds 0153_marker_source_identity for feed chapter overrides,
 // off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 149
+// CORE-2794 adds 0154_artwork_action_owner to bind pending artwork actions to
+// the Library that queued them, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 150

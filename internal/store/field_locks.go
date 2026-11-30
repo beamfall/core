@@ -113,6 +113,15 @@ func (s *Store) MediaFieldLocks(ctx context.Context, id MediaID, filter LibraryF
 // record so the next of those fills the field again. An unknown field or a
 // hidden/unknown Media is rejected before any write.
 func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter) ([]MediaFieldLock, error) {
+	return s.setMediaFieldLock(ctx, id, field, locked, filter, "")
+}
+
+// RevertArtworkFieldLock clears the lock and applied selection together.
+func (s *Store) RevertArtworkFieldLock(ctx context.Context, id MediaID, slot string, filter LibraryFilter) ([]MediaFieldLock, error) {
+	return s.setMediaFieldLock(ctx, id, ArtworkLockField(slot), false, filter, slot)
+}
+
+func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter, revertSlot string) ([]MediaFieldLock, error) {
 	if id == "" {
 		return nil, ValidationError("media ID is required")
 	}
@@ -144,8 +153,20 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 	if _, ok := visible[id]; !ok {
 		return nil, errPlaneMediaNotFound
 	}
+	if owner := ExpectedArtworkOwner(ctx); owner != "" {
+		if err := checkArtworkOwnerLive(ctx, catalog, tx, plane, id, owner); err != nil {
+			return nil, err
+		}
+	}
 	if err := setMediaFieldLockTx(ctx, tx, id, field, locked, false); err != nil {
 		return nil, err
+	}
+	if revertSlot != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?
+		`, id, revertSlot); err != nil {
+			return nil, err
+		}
 	}
 	if hook := s.libraryWriteCommitHook; hook != nil {
 		hook()

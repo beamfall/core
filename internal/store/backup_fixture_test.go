@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -328,7 +329,7 @@ func TestBackupFixtureCorpusDrill(t *testing.T) {
 		schemaFreezeCatalogMigrations, schemaFreezeEventsMigrations, schemaFreezeEncryptedLibraryMigrations)
 	var historicalQueue []fixtureQueueRow
 	if !currentSchema {
-		historicalQueue, expected.columns, err = verifyHistoricalFixture(ctx, restoreDir, descriptor.EncryptedLibraryIDs, expected)
+		historicalQueue, expected.columns, err = verifyHistoricalFixture(ctx, restoreDir, descriptor.EncryptedLibraryIDs, &expected)
 		if err != nil {
 			t.Fatalf("verify restored snapshot before migration: %v", err)
 		}
@@ -355,7 +356,7 @@ func TestBackupFixtureCorpusDrill(t *testing.T) {
 	}
 }
 
-func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedIDs []string, expected fixtureExpectations) ([]fixtureQueueRow, map[string][]fixtureSelectedColumn, error) {
+func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedIDs []string, expected *fixtureExpectations) ([]fixtureQueueRow, map[string][]fixtureSelectedColumn, error) {
 	dbDir := filepath.Join(restoreDir, "db")
 	paths := map[string]string{
 		"catalog": filepath.Join(dbDir, "catalog.db"),
@@ -385,7 +386,7 @@ func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedID
 		encryptedVersion = max(encryptedVersion, actual.SchemaVersions["encrypted:"+id])
 	}
 	actual.SchemaFingerprint = fixtureSchemaFingerprint(actual.SchemaVersions["catalog"], actual.SchemaVersions["events"], encryptedVersion)
-	if err := compareFixtureExpectations(ctx, databases, actual, expected); err != nil {
+	if err := compareFixtureExpectations(ctx, databases, actual, *expected); err != nil {
 		return nil, nil, err
 	}
 	columns := map[string][]fixtureSelectedColumn{}
@@ -399,7 +400,19 @@ func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedID
 			if err != nil {
 				return nil, nil, err
 			}
-			columns[label+"."+table] = names
+			key := label + "." + table
+			columns[key] = names
+			if table == "media_artwork_action" && !slices.Contains(names, fixtureSelectedColumn{name: "owner_library_id"}) {
+				// The owner migration supersedes pending actions that cannot be
+				// attributed to a Library. Hash the old rows with only that change.
+				const projection = `media_id, revision, slot, source_url, plugin_id, scraper_id,
+					CASE WHEN state = 'pending' THEN 'superseded' ELSE state END, outcome, created_at_ms, completed_at_ms`
+				migrated, err := fixtureTableChecksum(ctx, db, table, projection, []string{"media_id", "revision", "slot"})
+				if err != nil {
+					return nil, nil, fmt.Errorf("%s expected owner migration: %w", key, err)
+				}
+				expected.Tables[key] = migrated
+			}
 		}
 	}
 	var queue []fixtureQueueRow

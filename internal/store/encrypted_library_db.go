@@ -171,7 +171,11 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	// so the Library stays Sealed until an explicit lifecycle repair succeeds,
 	// rather than serving a plane whose derivatives are unaccounted for.
 	if reconciler != nil {
-		keys, err := s.snapshotEncryptedLibraryMediaLocked(ctx, s.encryptedDBs[libraryID])
+		err := s.reconcileArtworkCandidatePreviewsLocked(ctx)
+		var keys []MediaDerivativeKey
+		if err == nil {
+			keys, err = s.snapshotEncryptedLibraryMediaLocked(ctx, s.encryptedDBs[libraryID])
+		}
 		if err == nil {
 			err = reconciler.ReconcileEncryptedDerivatives(ctx, libraryID, keys)
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 // actionStore is a fakeStore whose identification commit records the
@@ -35,7 +36,7 @@ func (a *actionStore) ApplyMediaIdentification(ctx context.Context, id store.Med
 	defer a.mu.Unlock()
 	a.revision++
 	for slot, url := range metadata.Artwork {
-		a.pending[slot] = store.ArtworkAction{MediaID: id, Revision: a.revision, Slot: slot, SourceURL: url,
+		a.pending[slot] = store.ArtworkAction{MediaID: id, LibraryID: "library-local", Revision: a.revision, Slot: slot, SourceURL: url,
 			PluginID: provenance.PluginID, ScraperID: provenance.ScraperID}
 	}
 	return nil
@@ -197,5 +198,41 @@ func TestReplayArtworkActionsSkipsSupersededBeforeLock(t *testing.T) {
 	// (no stale fetch for 42.jpg!).
 	if replayed != 0 || fetcher.calls != 0 || len(art.imports) != 0 {
 		t.Fatalf("replayed=%d fetches=%d imports=%d, want 0/0/0 (stale rev 1 must not run)", replayed, fetcher.calls, len(art.imports))
+	}
+}
+
+func TestArtworkReplayKeepsItsQueuedLibraryAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	const id = store.MediaID("media-alpha")
+	const source = "https://img.example.test/queued.jpg"
+	title := "Queued artwork"
+	_, err := st.CommitMediaIdentification(ctx, id, store.IdentificationCommit{
+		Metadata:   store.MediaMetadata{Title: &title, Artwork: map[string]string{artwork.SlotPoster: source}},
+		Provenance: store.MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.PendingArtworkActionsForMedia(ctx, id)
+	if err != nil || len(pending) != 1 || pending[0].LibraryID != "library-local" {
+		t.Fatalf("pending actions = %+v, %v", pending, err)
+	}
+	storetest.MoveMediaToLibrary(t, dataDir, id, "library-archive")
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st = storetest.OpenAt(t, dataDir)
+	fetcher := &fakeFetcher{data: []byte("queued cover")}
+	art := artwork.NewService(st, nil, dataDir)
+	svc := identify.NewService(&fakeEngine{}, demoBundles(plugin.ScraperSpec{ID: "lookup"}), st)
+	svc.SetArtwork(fetcher, art)
+	if done, err := svc.ReplayArtworkActions(ctx); err != nil || done != 1 {
+		t.Fatalf("replay = %d, %v, want one completed stale action", done, err)
+	}
+	if fetcher.calls != 0 || art.HasPoster(id) {
+		t.Fatalf("stale replay fetched=%d published=%t", fetcher.calls, art.HasPoster(id))
 	}
 }

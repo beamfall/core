@@ -1470,28 +1470,60 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 	// with no stored file serves its fallback (poster) so clients never
 	// re-implement the chain. The served slot also keys the derivative + the
 	// content-addressed version below, so the ?v token matches the bytes sent.
-	served, ok := h.artwork.ResolveSlot(store.MediaID(mediaID), slot)
-	if !ok {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
-	// A revalidation is answered before any derivative work, which may spawn
-	// the scaler.
-	version, versionOK := h.artwork.ArtworkVersion(store.MediaID(mediaID), served)
-	if artworkNotModified(w, r, version, versionOK) {
-		return
-	}
-	path, err := h.artwork.ArtworkDerivative(r.Context(), store.MediaID(mediaID), served, bucket)
-	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
 	library, err := h.mediaLibrary(r.Context(), artMedia.LibraryID, scope.PlaybackFilter())
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	h.serveArtworkFile(w, r, library, path, "artwork/media/"+mediaID+"/"+served+"/"+bucket)
+	var opened openedArtwork
+	var encryptedObjectID string
+	var version string
+	var versionOK bool
+	if validators := r.Header.Values("If-None-Match"); !library.Encrypted && len(validators) != 0 && r.URL.Query().Get("v") != "" {
+		err := h.artwork.WithMediaArtworkMutation(store.WithArtworkOwner(r.Context(), library.ID), artMedia.ID, func(ctx context.Context) error {
+			return h.store.WithPlaintextMediaArtwork(ctx, artMedia.ID, library.ID, func() error {
+				if served, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
+					version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
+				}
+				return nil
+			})
+		})
+		if err == nil && versionOK && r.URL.Query().Get("v") == version {
+			_, etag := versionedCacheHeaders(r.Context(), version, true)
+			if etag != "" && ifNoneMatchMatches(validators, etag) {
+				artworkNotModified(w, r, version, true)
+				return
+			}
+		}
+	}
+	err = h.artwork.WithArtworkDerivative(r.Context(), artMedia.ID, artMedia.ID, library.ID, library.Encrypted, slot, bucket, func(served, path string) error {
+		version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
+		var err error
+		encryptedObjectID = "artwork/media/" + mediaID + "/" + served + "/" + bucket
+		opened, err = openArtwork(path)
+		return err
+	})
+	if err != nil {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	defer opened.file.Close()
+	if library.Encrypted {
+		decryptor, ok := h.encryptedBytes.(EncryptedFileDecryptor)
+		if !ok {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		plain, err := decryptor.DecryptFileBytes(library.ID, opened.file, encryptedClassGeneratedAsset, encryptedObjectID)
+		if err != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		opened.reader = bytes.NewReader(plain)
+	}
+	if !artworkNotModified(w, r, version, versionOK) {
+		opened.serve(w, r)
+	}
 }
 
 // EntityArtwork serves an artwork derivative for a visible Entity, mirroring
@@ -1573,43 +1605,87 @@ func (h *Handler) ArtworkCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, scope.PlaybackFilter())
+	if err != nil || library.Encrypted {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	candidate, owner, err := h.store.ArtworkCandidateWithOwner(r.Context(), candidateID, scope.LibraryFilter())
+	if err != nil || candidate.MediaID != grant.MediaID || owner != library.ID {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	ctx := r.Context()
+	cacheID := artwork.CandidateCacheID(candidate.ID)
+	var opened openedArtwork
+	open := func() error {
+		return h.artwork.WithArtworkDerivative(ctx, media.ID, cacheID, owner, false, artwork.SlotPoster, bucket, func(_ string, path string) error {
+			var err error
+			opened, err = openArtwork(path)
+			return err
+		})
+	}
+	err = open()
+	if errors.Is(err, os.ErrNotExist) {
+		if err = h.fillArtworkCandidatePreview(ctx, candidate, owner); err == nil {
+			err = open()
+		}
+	}
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	candidate, err := h.store.ArtworkCandidate(r.Context(), candidateID, scope.LibraryFilter())
-	if err != nil || candidate.MediaID != grant.MediaID {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
+	defer opened.file.Close()
+	opened.serve(w, r)
+}
+
+var errArtworkPreviewCacheMiss = errors.New("artwork candidate preview cache miss")
+
+func (h *Handler) fillArtworkCandidatePreview(ctx context.Context, candidate store.ArtworkCandidate, owner store.LibraryID) error {
+	var data []byte
+	var err error
+	switch {
+	case artwork.IsUploadedSource(candidate.SourceURL):
+		err = h.store.WithPlaintextMediaArtwork(ctx, candidate.MediaID, owner, func() error {
+			data, err = h.artwork.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+			return err
+		})
+	case h.artworkCandidateFetch != nil:
+		data, err = h.artworkCandidateFetch.FetchResource(ctx, candidate.SourceURL)
+	default:
+		return errArtworkPreviewCacheMiss
 	}
-	path, err := h.artworkCandidatePreviewPath(r.Context(), candidate, bucket)
 	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
+		return err
 	}
-	h.serveArtworkFile(w, r, library, path, "artwork-candidate/"+candidate.ID+"/"+bucket)
+	return h.artwork.ImportCandidateArtwork(ctx, candidate.MediaID, owner, candidate.ID, data)
 }
 
-func (h *Handler) artworkCandidatePreviewPath(ctx context.Context, candidate store.ArtworkCandidate, bucket string) (string, error) {
-	source := h.artwork.PosterPath(artwork.CandidateCacheID(candidate.ID))
-	if regularFileExists(source) {
-		return h.artwork.CandidatePreview(ctx, candidate, bucket, nil)
-	}
-	return h.artwork.CandidatePreview(ctx, candidate, bucket, func() ([]byte, error) {
-		return h.artworkCandidateSource(ctx, candidate)
-	})
+type openedArtwork struct {
+	path   string
+	file   *os.File
+	info   fs.FileInfo
+	reader io.ReadSeeker
 }
 
-// artworkCandidateSource returns a candidate's image: an upload's kept bytes
-// (CORE-2937), or the fetched SourceURL for a scraped candidate.
-func (h *Handler) artworkCandidateSource(ctx context.Context, candidate store.ArtworkCandidate) ([]byte, error) {
-	if artwork.IsUploadedSource(candidate.SourceURL) {
-		return h.artwork.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+func openArtwork(path string) (openedArtwork, error) {
+	file, info, err := openRooted(rootedFile(path))
+	if err != nil {
+		return openedArtwork{}, err
 	}
-	if h.artworkCandidateFetch == nil {
-		return nil, errors.New("artwork candidate fetcher unavailable")
+	return openedArtwork{path: path, file: file, info: info, reader: file}, nil
+}
+
+func (art openedArtwork) serve(w http.ResponseWriter, r *http.Request) {
+	contentType := "image/jpeg"
+	if filepath.Ext(art.path) == ".png" {
+		contentType = "image/png"
 	}
-	return h.artworkCandidateFetch.FetchResource(ctx, candidate.SourceURL)
+	w.Header().Set("Content-Type", contentType)
+	modTime := art.info.ModTime()
+	if _, _, _, bound := CompatBindingFromContext(r.Context()); bound {
+		modTime = time.Unix(0, 0)
+	}
+	http.ServeContent(w, r, filepath.Base(art.path), modTime, art.reader)
 }
 
 // artworkNotModified applies the content-addressed cache contract for an

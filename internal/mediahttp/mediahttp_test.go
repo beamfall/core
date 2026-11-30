@@ -1103,12 +1103,16 @@ func TestArtworkRejectsUnknownSlot(t *testing.T) {
 }
 
 type fakeCandidatePreviewFetcher struct {
-	seen []string
-	data []byte
+	seen    []string
+	data    []byte
+	onFetch func()
 }
 
 func (f *fakeCandidatePreviewFetcher) FetchResource(_ context.Context, rawURL string) ([]byte, error) {
 	f.seen = append(f.seen, rawURL)
+	if f.onFetch != nil {
+		f.onFetch()
+	}
 	return f.data, nil
 }
 
@@ -1138,7 +1142,8 @@ func TestArtworkCandidatePreviewServesTokenGatedCachedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetcher := &fakeCandidatePreviewFetcher{data: []byte("preview bytes")}
-	handler := NewHandler(st, authService, tokens, artwork.NewService(st, nil, t.TempDir()), sessiontest.New(t, nil, t.TempDir(), nil))
+	art := artwork.NewService(st, nil, t.TempDir())
+	handler := NewHandler(st, authService, tokens, art, sessiontest.New(t, nil, t.TempDir(), nil))
 	handler.SetArtworkCandidateFetcher(fetcher)
 	req := httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+token+"/"+candidateID, nil)
 
@@ -1186,6 +1191,33 @@ func TestArtworkCandidatePreviewServesTokenGatedCachedBytes(t *testing.T) {
 	handler.ArtworkCandidate(unknownRec, httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+hiddenToken+"/"+strings.Repeat("0", 64), nil))
 	if hiddenRec.Code != http.StatusNotFound || unknownRec.Code != http.StatusNotFound || hiddenRec.Body.String() != unknownRec.Body.String() {
 		t.Fatalf("hidden status/body = %d/%q, unknown = %d/%q", hiddenRec.Code, hiddenRec.Body.String(), unknownRec.Code, unknownRec.Body.String())
+	}
+
+	racingURL := "https://img.example.test/transition.jpg"
+	if err := st.UpsertArtworkCandidate(t.Context(), "media-alpha", artwork.SlotPoster, racingURL, "demo", "lookup"); err != nil {
+		t.Fatal(err)
+	}
+	racingID := store.ArtworkCandidateID("media-alpha", artwork.SlotPoster, racingURL)
+	fetcher.onFetch = func() {
+		if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	racingRec := httptest.NewRecorder()
+	handler.ArtworkCandidate(racingRec, httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+token+"/"+racingID, nil))
+	if len(fetcher.seen) != 2 || fetcher.seen[1] != racingURL {
+		t.Fatalf("fetcher saw %#v, want the transition during fetch", fetcher.seen)
+	}
+	if racingRec.Code != http.StatusNotFound || racingRec.Body.String() != unknownRec.Body.String() {
+		t.Errorf("racing response = %d %q, want the same 404 as an unknown candidate", racingRec.Code, racingRec.Body.String())
+	}
+	if _, err := os.Stat(art.PosterPath(artwork.CandidateCacheID(racingID))); !os.IsNotExist(err) {
+		t.Errorf("new cache stat = %v, want no plaintext preview", err)
+	}
+	rec = httptest.NewRecorder()
+	handler.ArtworkCandidate(rec, req)
+	if rec.Code != http.StatusNotFound || rec.Body.String() != unknownRec.Body.String() {
+		t.Fatalf("old cache response = %d %q, want the same 404 as an unknown candidate", rec.Code, rec.Body.String())
 	}
 }
 
@@ -2246,15 +2278,19 @@ type fakeArtworkScaler struct {
 	scaleErr error
 }
 
-func (fakeArtworkScaler) FrameGrab(_ context.Context, _ string, _ float64, _ int, _ string) error {
-	return nil
+func (fakeArtworkScaler) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, nil
 }
 
-func (f fakeArtworkScaler) ScaleImage(_ context.Context, _ string, _ int, dst string) error {
-	if f.scaleErr != nil {
-		return f.scaleErr
+func (s fakeArtworkScaler) ScaleArtwork(ctx context.Context, _ string, width int, png bool) ([]byte, error) {
+	return s.NormalizeArtwork(ctx, nil, width, png)
+}
+
+func (s fakeArtworkScaler) NormalizeArtwork(_ context.Context, _ []byte, _ int, _ bool) ([]byte, error) {
+	if s.scaleErr != nil {
+		return nil, s.scaleErr
 	}
-	return os.WriteFile(dst, []byte("scaled jpeg bytes"), 0o600)
+	return []byte("scaled jpeg bytes"), nil
 }
 
 func newArtworkScalerTestHandler(t *testing.T, scaleErr error) (*Handler, *artwork.Service) {

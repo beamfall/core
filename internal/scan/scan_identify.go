@@ -53,10 +53,11 @@ func credentialLabel(identifier Identifier, ref string) string {
 // Library would hit it, so it is noted once per scan (CORE-1101) and the file
 // continues unidentified. Any other error is logged per file as before.
 func (s *scanWalkState) autoIdentify(path string, mediaID store.MediaID, fingerprint string, parsed ParsedMedia, failure string) {
+	ctx := store.WithArtworkOwner(s.ctx, s.req.LibraryID)
 	var err error
 	if outcomes, ok := s.identifier.(OutcomeIdentifier); ok {
 		var outcome IdentifyOutcome
-		outcome, err = outcomes.AutoIdentifyOutcome(s.ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
+		outcome, err = outcomes.AutoIdentifyOutcome(ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
 		if err == nil && outcome.Reason != "" {
 			identifyTallyFrom(s.ctx).note(IdentifyGroup{
 				Plugin:  s.libraryPluginID,
@@ -67,7 +68,7 @@ func (s *scanWalkState) autoIdentify(path string, mediaID store.MediaID, fingerp
 			})
 		}
 	} else {
-		err = s.identifier.AutoIdentify(s.ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
+		err = s.identifier.AutoIdentify(ctx, mediaID, s.libraryPluginID, fingerprint, parsed)
 	}
 	if err == nil {
 		s.noteUnmatched(path, mediaID)

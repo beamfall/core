@@ -37,19 +37,19 @@ type revokingArtworkScaler struct {
 	beforeWrite func(context.Context) error
 }
 
-func (revokingArtworkScaler) FrameGrab(context.Context, string, float64, int, string) error {
-	return errors.New("unexpected frame grab")
+func (revokingArtworkScaler) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, errors.New("unexpected frame grab")
 }
 
-func (s revokingArtworkScaler) ScaleImage(ctx context.Context, src string, _ int, dst string) error {
-	data, err := os.ReadFile(src) // #nosec G304 -- the real importer creates this test fixture path.
-	if err != nil {
-		return err
-	}
+func (s revokingArtworkScaler) NormalizeArtwork(ctx context.Context, data []byte, _ int, _ bool) ([]byte, error) {
 	if err := s.beforeWrite(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(dst, data, 0o600) // #nosec G703 -- the importer owns this path beneath t.TempDir.
+	return data, nil
+}
+
+func (revokingArtworkScaler) ScaleArtwork(_ context.Context, src string, _ int, _ bool) ([]byte, error) {
+	return os.ReadFile(src) // #nosec G304 -- the real importer creates this test fixture path.
 }
 
 func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
@@ -148,7 +148,20 @@ func TestRefusedArtworkPinPreservesImageAndMarkers(t *testing.T) {
 				}
 			}
 			entries, err := os.ReadDir(filepath.Dir(path))
-			if err != nil || len(entries) != len(markers) {
+			files := entries[:0:0]
+			for _, entry := range entries {
+				// The durable selection journal's directory may remain, but a
+				// refused pin must leave no selection record inside it.
+				if entry.IsDir() && entry.Name() == ".artwork-selections" {
+					journal, readErr := os.ReadDir(filepath.Join(filepath.Dir(path), entry.Name()))
+					if readErr != nil || len(journal) != 0 {
+						t.Errorf("selection journal after refusal = %v, %v", journal, readErr)
+					}
+					continue
+				}
+				files = append(files, entry)
+			}
+			if err != nil || len(files) != len(markers) {
 				t.Errorf("slot directory after refusal = %v, %v", entries, err)
 			}
 			candidates, err := st.ArtworkCandidates(ctx, mediaID, slot, scope.LibraryFilter())
@@ -190,6 +203,42 @@ func slotLocked(t *testing.T, st *store.Store, mediaID store.MediaID, slot strin
 	return false
 }
 
+type movingArtworkFetcher struct {
+	move func()
+}
+
+func (f movingArtworkFetcher) FetchResource(context.Context, string) ([]byte, error) {
+	f.move()
+	return []byte("old Library artwork"), nil
+}
+
+func TestPinArtworkCandidateRejectsLibraryMoveBeforeImport(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	const mediaID, slot, source = "media-alpha", artwork.SlotPoster, "https://img.example.test/race.jpg"
+	if err := st.UpsertArtworkCandidate(t.Context(), mediaID, slot, source, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	id := store.ArtworkCandidateID(mediaID, slot, source)
+	importer := &fakeManualArtworkImporter{}
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(movingArtworkFetcher{move: func() {
+		storetest.MoveMediaToLibrary(t, dataDir, mediaID, "library-archive")
+	}}, importer)
+
+	_, err := pinCandidateForTest(t, handler, mediaID, slot, id)
+	if err != clientError("unknown artwork candidate") {
+		t.Errorf("pin error = %v, want unknown artwork candidate", err)
+	}
+	if len(importer.imports) != 0 {
+		t.Errorf("imports = %#v, want none after Library move", importer.imports)
+	}
+	candidate, err := st.ArtworkCandidate(t.Context(), id, store.LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil || candidate.Applied {
+		t.Fatalf("candidate applied = %v, error = %v", candidate.Applied, err)
+	}
+}
+
 // Every known slot is pinnable and lockable: a pin never changes the image
 // and then fails on an unknown lock field (CORE-2905).
 func TestPinArtworkCandidateLocksEveryKnownSlot(t *testing.T) {
@@ -220,7 +269,10 @@ type revertRecordingImporter struct {
 	reverted []string
 }
 
-func (r *revertRecordingImporter) RevertManualArtwork(_ context.Context, _ store.MediaID, slot string) error {
+func (r *revertRecordingImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, slot string, clear func(context.Context) error) error {
+	if err := clear(ctx); err != nil {
+		return err
+	}
 	r.reverted = append(r.reverted, slot)
 	return nil
 }

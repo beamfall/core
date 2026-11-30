@@ -27,20 +27,20 @@ type fakeGrabber struct {
 	embeddedCalls []string
 }
 
-func (f *fakeGrabber) FrameGrab(_ context.Context, src string, _ float64, _ int, dst string) error {
+func (f *fakeGrabber) FrameArtwork(_ context.Context, src string, _ float64, _ int) ([]byte, error) {
 	f.calls = append(f.calls, src)
 	if f.err != nil {
-		return f.err
+		return nil, f.err
 	}
-	return os.WriteFile(dst, []byte("jpeg"), 0o600)
+	return []byte("jpeg"), nil
 }
 
-func (f *fakeGrabber) ExtractEmbeddedArtwork(_ context.Context, src string, _ int, dst string) (bool, error) {
+func (f *fakeGrabber) EmbeddedArtwork(_ context.Context, src string, _ int) ([]byte, error) {
 	f.embeddedCalls = append(f.embeddedCalls, src)
 	if f.embeddedErr != nil || !f.embedded {
-		return false, f.embeddedErr
+		return nil, f.embeddedErr
 	}
-	return true, os.WriteFile(dst, []byte("embedded jpeg"), 0o600)
+	return []byte("embedded jpeg"), nil
 }
 
 func setPrimaryFile(t *testing.T, st *store.Store, id store.MediaID) string {
@@ -332,12 +332,16 @@ type fakeScaler struct {
 	scaleErr   error
 }
 
-func (f *fakeScaler) ScaleImage(_ context.Context, _ string, width int, dst string) error {
+func (f *fakeScaler) ScaleArtwork(ctx context.Context, _ string, width int, png bool) ([]byte, error) {
+	return f.NormalizeArtwork(ctx, nil, width, png)
+}
+
+func (f *fakeScaler) NormalizeArtwork(_ context.Context, _ []byte, width int, _ bool) ([]byte, error) {
 	f.scaleCalls = append(f.scaleCalls, width)
 	if f.scaleErr != nil {
-		return f.scaleErr
+		return nil, f.scaleErr
 	}
-	return os.WriteFile(dst, []byte("scaled jpeg"), 0o600)
+	return []byte("scaled jpeg"), nil
 }
 
 func writePoster(t *testing.T, svc *Service, id store.MediaID) {
@@ -485,18 +489,20 @@ type transitionScaler struct {
 	onScale func(int)
 }
 
-func (s *transitionScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
+func (s *transitionScaler) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
+	if err != nil {
+		return nil, err
+	}
+	return s.NormalizeArtwork(ctx, data, width, png)
+}
+
+func (s *transitionScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
 	s.calls++
 	if s.onScale != nil {
 		s.onScale(s.calls)
 	}
-	// #nosec G304 -- src is a test-owned temporary image path.
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	// #nosec G703 -- dst is a test-owned temporary derivative path.
-	return os.WriteFile(dst, data, 0o600)
+	return data, nil
 }
 
 type gatedScaler struct {
@@ -509,7 +515,15 @@ type gatedScaler struct {
 	peak     atomic.Int64
 }
 
-func (s *gatedScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
+func (s *gatedScaler) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
+	if err != nil {
+		return nil, err
+	}
+	return s.NormalizeArtwork(ctx, data, width, png)
+}
+
+func (s *gatedScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
 	s.calls.Add(1)
 	n := s.inFlight.Add(1)
 	defer s.inFlight.Add(-1)
@@ -517,36 +531,35 @@ func (s *gatedScaler) ScaleImage(_ context.Context, src string, _ int, dst strin
 	}
 	s.once.Do(func() { close(s.started) })
 	<-s.release
-	// #nosec G304 -- src is a test-owned temporary image path.
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	// #nosec G703 -- dst is a test-owned temporary derivative path.
-	return os.WriteFile(dst, data, 0o600)
+	return data, nil
 }
 
-func (c *copyScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	c.calls++
-	data, err := os.ReadFile(src)
+func (c *copyScaler) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return os.WriteFile(dst, data, 0o600)
+	return c.NormalizeArtwork(ctx, data, width, png)
+}
+
+func (c *copyScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	c.calls++
+	return data, nil
 }
 
 func TestDeriveImageIsFingerprintResumableAndRegeneratesChangedSource(t *testing.T) {
 	st := storetest.Open(t)
 	id, path := importImageFile(t, st, "photo", "jpg")
+	fp := store.HashMediaFilePath(path)
 	scaler := &copyScaler{}
 	svc := NewService(st, scaler, t.TempDir())
-	if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+	if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 		t.Fatal(err)
 	}
 	if scaler.calls != 3 {
 		t.Fatalf("initial scale calls = %d, want poster + two buckets", scaler.calls)
 	}
-	if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+	if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 		t.Fatal(err)
 	}
 	if scaler.calls != 3 {
@@ -555,7 +568,14 @@ func TestDeriveImageIsFingerprintResumableAndRegeneratesChangedSource(t *testing
 	if err := os.WriteFile(path, []byte("changed image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-2"); err != nil {
+	if err := st.SetPrimaryMediaFile(t.Context(), id, path); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := store.HashMediaFileContent(path)
+	if err != nil || changed == fp {
+		t.Fatalf("changed fingerprint = %q, %v", changed, err)
+	}
+	if err := svc.DeriveImage(context.Background(), id, path, changed); err != nil {
 		t.Fatal(err)
 	}
 	if scaler.calls != 6 {
@@ -575,17 +595,18 @@ func TestDeriveImageIsFingerprintResumableAndRegeneratesChangedSource(t *testing
 func TestDeriveImageRegeneratesDerivativesFromAnOlderScaler(t *testing.T) {
 	st := storetest.Open(t)
 	id, path := importImageFile(t, st, "still", "jpg")
+	fp := store.HashMediaFilePath(path)
 	scaler := &copyScaler{}
 	svc := NewService(st, scaler, t.TempDir())
-	if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+	if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 		t.Fatal(err)
 	}
 	// A marker written before imageDerivativeVersion held the bare fingerprint.
-	if err := os.WriteFile(svc.PosterPath(id)+".source-fingerprint", []byte("fingerprint-1\n"), 0o600); err != nil {
+	if err := os.WriteFile(svc.PosterPath(id)+".source-fingerprint", []byte(fp+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+		if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -611,7 +632,7 @@ func TestDeriveImageVersionBumpKeepsAnImportedPoster(t *testing.T) {
 			id, path := importImageFile(t, st, "still", "jpg")
 			scaler := &copyScaler{}
 			svc := NewService(st, scaler, t.TempDir())
-			if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+			if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 				t.Fatal(err)
 			}
 			// Importing removes the buckets.
@@ -619,7 +640,7 @@ func TestDeriveImageVersionBumpKeepsAnImportedPoster(t *testing.T) {
 				t.Fatal(err)
 			}
 			marker := svc.PosterPath(id) + ".source-fingerprint"
-			if err := os.WriteFile(marker, []byte(c.marker+"\n"), 0o600); err != nil {
+			if err := os.WriteFile(marker, []byte(strings.ReplaceAll(c.marker, "fingerprint-1", store.HashMediaFilePath(path))+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			dir := filepath.Dir(svc.PosterPath(id))
@@ -633,7 +654,7 @@ func TestDeriveImageVersionBumpKeepsAnImportedPoster(t *testing.T) {
 				}
 			}
 			before := scaler.calls
-			if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+			if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 				t.Fatal(err)
 			}
 			if scaler.calls != before+c.scales {
@@ -646,12 +667,12 @@ func TestDeriveImageVersionBumpKeepsAnImportedPoster(t *testing.T) {
 				}
 			}
 			// #nosec G304 -- the path is under the test-owned artwork root.
-			if data, err := os.ReadFile(marker); err != nil || string(data) != imageDerivativeVersion+":fingerprint-1\n" {
+			if data, err := os.ReadFile(marker); err != nil || string(data) != imageDerivativeVersion+":"+store.HashMediaFilePath(path)+"\n" {
 				t.Fatalf("marker = %q, %v; want the current stamp", data, err)
 			}
 			// The rebuilt buckets carry the current stamp: the next scan is a no-op.
 			before = scaler.calls
-			if err := svc.DeriveImage(context.Background(), id, path, "fingerprint-1"); err != nil {
+			if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 				t.Fatal(err)
 			}
 			if scaler.calls != before {
@@ -675,7 +696,7 @@ func TestDeriveImageWritesNothingForProtectedLibrary(t *testing.T) {
 			scaler := &fakeScaler{}
 			svc := NewService(st, scaler, t.TempDir())
 			tc.configure(svc)
-			if err := svc.DeriveImage(context.Background(), id, path, "fingerprint"); err != nil {
+			if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 				t.Fatal(err)
 			}
 			if len(scaler.scaleCalls) != 0 || svc.HasPoster(id) {
@@ -696,7 +717,7 @@ func TestDeriveImagePurgesOutputsWhenLibraryBecomesProtectedMidDerive(t *testing
 	}}
 	svc := NewService(st, scaler, t.TempDir())
 	svc.SetSealed(func(store.LibraryID) bool { return protected.Load() })
-	if err := svc.DeriveImage(context.Background(), id, path, "fingerprint"); err != nil {
+	if err := svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Dir(svc.PosterPath(id))); !os.IsNotExist(err) {
@@ -704,18 +725,26 @@ func TestDeriveImagePurgesOutputsWhenLibraryBecomesProtectedMidDerive(t *testing
 	}
 }
 
-func TestDeriveImagePurgesOutputWhenProtectionChangesAfterRename(t *testing.T) {
+func TestDeriveImageDoesNotDiscardEarlierArtworkOnBackingChange(t *testing.T) {
 	st := storetest.Open(t)
 	id, path := importImageFile(t, st, "photo", "jpg")
-	scaler := &copyScaler{}
+	scaler := &transitionScaler{onScale: func(call int) {
+		if call == 3 {
+			if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}}
 	svc := NewService(st, scaler, t.TempDir())
-	var checks atomic.Int64
-	svc.SetSealed(func(store.LibraryID) bool { return checks.Add(1) >= 3 })
-	if err := svc.DeriveImage(context.Background(), id, path, "fingerprint"); err != nil {
-		t.Fatal(err)
+	writeAged(t, svc.PosterPath(id), "previous artwork", time.Hour)
+	if err := svc.DeriveImage(t.Context(), id, path, store.HashMediaFilePath(path)); !errors.Is(err, store.ErrArtworkProtected) {
+		t.Fatalf("derive = %v, want protected publication rejection", err)
 	}
-	if _, err := os.Stat(filepath.Dir(svc.PosterPath(id))); !os.IsNotExist(err) {
-		t.Fatalf("post-rename protection transition left plaintext artwork set: %v", err)
+	if got, err := os.ReadFile(svc.PosterPath(id)); err != nil || string(got) != "previous artwork" {
+		t.Fatalf("existing poster = %q, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(svc.PosterPath(id)), "poster.w400.jpg")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("new bucket stat = %v, want absent", err)
 	}
 }
 
@@ -732,7 +761,7 @@ func TestDeriveImageAndLazyDerivativeShareMediaLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	deriveDone := make(chan error, 1)
-	go func() { deriveDone <- svc.DeriveImage(context.Background(), id, path, "fingerprint") }()
+	go func() { deriveDone <- svc.DeriveImage(context.Background(), id, path, store.HashMediaFilePath(path)) }()
 	<-scaler.started
 	lazyDone := make(chan error, 1)
 	go func() {
@@ -1055,6 +1084,24 @@ func TestImportPosterWithoutScalerStoresRawBytes(t *testing.T) {
 	}
 }
 
+func TestImportArtworkCannotPublishAfterLibraryMove(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	scaler := &transitionScaler{onScale: func(int) {
+		storetest.MoveMediaToLibrary(t, dataDir, "media-alpha", "library-archive")
+	}}
+	svc := NewService(st, scaler, dataDir)
+	if err := svc.ImportPoster(t.Context(), "media-alpha", []byte("old Library artwork")); err == nil {
+		t.Error("import succeeded after the Media moved during normalization")
+	}
+	if scaler.calls != 1 {
+		t.Fatalf("normalization calls = %d, want 1", scaler.calls)
+	}
+	if _, err := os.Stat(svc.PosterPath("media-alpha")); !os.IsNotExist(err) {
+		t.Fatalf("poster stat = %v, want no published artwork", err)
+	}
+}
+
 func TestImportPosterRejectsEmptyData(t *testing.T) {
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
 	if err := svc.ImportPoster(context.Background(), "media-alpha", nil); err == nil {
@@ -1205,33 +1252,20 @@ func TestEncryptedUnsealedLibrarySkipsPosterGenerationAndImport(t *testing.T) {
 	}
 }
 
-// The remote artwork preview cache uses a synthetic ID (ENCPRIV-10b-LIVE).
-// The HTTP handler enforces the owning Media's Sealed state.
-func TestArtworkCandidateRemotePreviewBypassesMediaSealedGate(t *testing.T) {
+func TestImportCandidateArtworkChecksOwningMedia(t *testing.T) {
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
-	// Seal *everything*: even under a maximally paranoid predicate the synthetic
-	// candidate cache must still import, since it is not a Media derivative.
-	svc.SetSealed(func(store.LibraryID) bool { return true })
-
-	candidate := store.ArtworkCandidate{ID: "cand-123", SourceURL: "https://images.example.test/art.jpg"}
-	cacheID := CandidateCacheID(candidate.ID)
-	if _, err := svc.CandidatePreview(t.Context(), candidate, BucketOriginal, func() ([]byte, error) {
-		return []byte("remote-jpeg"), nil
-	}); err != nil {
-		t.Fatalf("CandidatePreview returned error: %v", err)
+	svc.SetSealed(func(id store.LibraryID) bool { return id == "library-archive" })
+	if err := svc.ImportCandidateArtwork(t.Context(), "media-alpha", "library-local", "cand-123", []byte("remote-jpeg")); err != nil {
+		t.Fatalf("ImportCandidateArtwork returned error: %v", err)
 	}
-	if !svc.HasPoster(cacheID) {
+	if !svc.HasPoster(CandidateCacheID("cand-123")) {
 		t.Fatal("candidate preview did not cache under its synthetic ID")
 	}
-	// Regression proof: routing the same synthetic ID through the Media-gated
-	// ImportArtwork *is* fail-closed (the bug's old code path), so the two paths
-	// are genuinely different — only the candidate path is exempt.
-	other := CandidateCacheID("cand-456")
-	if err := svc.ImportArtwork(context.Background(), other, SlotPoster, []byte("remote-jpeg")); err != nil {
-		t.Fatalf("ImportArtwork returned error: %v", err)
+	if err := svc.ImportCandidateArtwork(t.Context(), "media-archive", "library-archive", "cand-456", []byte("remote-jpeg")); !errors.Is(err, store.ErrArtworkProtected) {
+		t.Fatalf("ImportCandidateArtwork for sealed owner = %v", err)
 	}
-	if svc.HasPoster(other) {
-		t.Fatal("Media-gated ImportArtwork wrote a poster for an unresolvable synthetic ID; sealed gate not fail-closed")
+	if svc.HasPoster(CandidateCacheID("cand-456")) {
+		t.Fatal("candidate preview cached for a sealed owner")
 	}
 }
 
@@ -1243,8 +1277,9 @@ func TestUploadedCandidatePreviewTakesDerivativeLockBeforeStoreLock(t *testing.T
 	scaler := &transitionScaler{}
 	svc := NewService(storetest.Open(t), scaler, t.TempDir())
 	data := []byte("uploaded-jpeg")
-	candidate := store.ArtworkCandidate{ID: "cand-upload", MediaID: "media-alpha", SourceURL: UploadedSourceURL(data)}
-	lock := svc.derivativeLockFor(filepath.Dir(svc.PosterPath(CandidateCacheID(candidate.ID))))
+	const candidateID = "cand-upload"
+	cacheID := CandidateCacheID(candidateID)
+	lock := svc.derivativeLockFor(filepath.Dir(svc.PosterPath(cacheID)))
 	var unheld []int
 	scaler.onScale = func(call int) {
 		select {
@@ -1254,10 +1289,13 @@ func TestUploadedCandidatePreviewTakesDerivativeLockBeforeStoreLock(t *testing.T
 		default:
 		}
 	}
-	if _, err := svc.CandidatePreview(t.Context(), candidate, "w400", func() ([]byte, error) {
-		return data, nil
+	if err := svc.ImportCandidateArtwork(t.Context(), "media-alpha", "library-local", candidateID, data); err != nil {
+		t.Fatalf("ImportCandidateArtwork returned error: %v", err)
+	}
+	if err := svc.WithArtworkDerivative(t.Context(), "media-alpha", cacheID, "library-local", false, SlotPoster, "w400", func(string, string) error {
+		return nil
 	}); err != nil {
-		t.Fatalf("CandidatePreview returned error: %v", err)
+		t.Fatalf("WithArtworkDerivative returned error: %v", err)
 	}
 	if scaler.calls < 2 {
 		t.Fatalf("scaler calls = %d, want import and bucket generation", scaler.calls)
@@ -1403,7 +1441,7 @@ func writeJPEG(t *testing.T, path string, w int) {
 
 func TestDerivativeSkipsBucketsAtOrAboveSourceWidth(t *testing.T) {
 	scaler := &fakeScaler{}
-	svc := NewService(storetest.Open(t), scaler, t.TempDir())
+	svc := NewService(nil, scaler, t.TempDir())
 	writePoster(t, svc, "media-narrow")
 	orig := svc.PosterPath("media-narrow")
 	writeJPEG(t, orig, 500)
@@ -1428,7 +1466,7 @@ func TestDerivativeSkipsBucketsAtOrAboveSourceWidth(t *testing.T) {
 }
 
 func TestDerivativeKeepsWiderMediaDerivedBucket(t *testing.T) {
-	svc := NewService(storetest.Open(t), &fakeScaler{}, t.TempDir())
+	svc := NewService(nil, &fakeScaler{}, t.TempDir())
 	writePoster(t, svc, "media-photo")
 	orig := svc.PosterPath("media-photo")
 	writeJPEG(t, orig, 500)
@@ -1502,10 +1540,10 @@ type perPathEmbeddedGrabber struct {
 	embeddedPaths map[string]bool
 }
 
-func (p *perPathEmbeddedGrabber) ExtractEmbeddedArtwork(_ context.Context, src string, _ int, dst string) (bool, error) {
+func (p *perPathEmbeddedGrabber) EmbeddedArtwork(_ context.Context, src string, _ int) ([]byte, error) {
 	p.embeddedCalls = append(p.embeddedCalls, src)
 	if !p.embeddedPaths[src] {
-		return false, nil
+		return nil, nil
 	}
-	return true, os.WriteFile(dst, []byte("embedded jpeg"), 0o600)
+	return []byte("embedded jpeg"), nil
 }

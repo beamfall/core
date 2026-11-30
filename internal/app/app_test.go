@@ -27,6 +27,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -3366,6 +3367,165 @@ func TestRemoteAccessEndpointsOmitRelayWhenDisconnected(t *testing.T) {
 	_, _ = rc.Connect(context.Background())
 	if eps := provider.Endpoints(context.Background()); len(eps) != 0 {
 		t.Fatalf("error-state relay advertised endpoints = %+v, want none", eps)
+	}
+}
+
+func TestStartupWithLegacyUploadAndNoFFmpeg(t *testing.T) {
+	for _, state := range []string{"intact", "unverified"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfig(t)
+			cfg.SeedDevelopmentData = true
+			st := storetest.OpenAt(t, cfg.DataDir)
+			art := artwork.NewService(st, nil, cfg.DataDir)
+			const id = store.MediaID("media-alpha")
+			const owner = store.LibraryID("library-local")
+			original := []byte("legacy upload")
+			source := artwork.UploadedSourceURL(original)
+			if err := art.KeepUploadedCandidate(ctx, id, original); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+				MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+				Activity: store.ActivityEntry{LibraryID: owner},
+				ApplyArtwork: func() (func() error, error) {
+					return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			candidateID := store.ArtworkCandidateID(id, artwork.SlotPoster, source)
+			if candidate, err := st.ArtworkCandidate(ctx, candidateID, store.LibraryFilter{AllLibraries: true}); err != nil || !candidate.Applied {
+				t.Fatalf("legacy candidate = %+v, %v", candidate, err)
+			}
+			dst := art.PosterPath(id)
+			if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, original) { // #nosec G304 -- artwork fixture is inside the test directory.
+				t.Fatalf("legacy poster before startup = %q, %v", got, err)
+			}
+			if state == "intact" {
+				marker := fmt.Sprintf("%s:%x", candidateID, sha256.Sum256(original))
+				if err := os.WriteFile(dst+".selection", []byte(marker), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Simulate a replacement interrupted before updating provenance.
+				old := time.Now().Add(-time.Hour)
+				for _, marker := range []string{dst + ".manual", dst + ".imported"} {
+					if err := os.Chtimes(marker, old, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(dst, []byte("interrupted fallback"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", t.TempDir())
+			if _, err := exec.LookPath("ffmpeg"); !errors.Is(err, exec.ErrNotFound) {
+				t.Fatalf("FFmpeg lookup = %v, want executable not found", err)
+			}
+			app, err := New(ctx, cfg, discardLogger(), nil)
+			if err != nil {
+				t.Fatalf("startup without FFmpeg: %v", err)
+			}
+			t.Cleanup(func() { _ = app.Close() })
+			if state == "unverified" {
+				// Serving and Entity inheritance must have no active poster to read.
+				if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unverified poster after startup: %v, want absent", err)
+				}
+				worker := artwork.NewService(app.store, copyArtworkTools{}, cfg.DataDir)
+				now := time.Now()
+				job, err := artwork.NewSelectedSweepJob([]store.MediaID{id}, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := app.store.EnqueueJob(ctx, job); err != nil {
+					t.Fatal(err)
+				}
+				registry := jobs.NewRegistry(app.store, "artwork-retry")
+				registry.Register(artwork.SweepJobKind, artwork.SweepHandler(worker))
+				if _, err := registry.RunOne(ctx, []store.JobClass{store.JobClassBackground}, now); err != nil {
+					t.Fatalf("retrying artwork repair: %v", err)
+				}
+			}
+			if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, original) { // #nosec G304 -- artwork fixture is inside the test directory.
+				t.Fatalf("active poster = %q, %v, want %q", got, err, original)
+			}
+		})
+	}
+}
+
+func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfig(t)
+	cfg.SeedDevelopmentData = true
+	st := storetest.OpenAt(t, cfg.DataDir)
+	art := artwork.NewService(st, nil, cfg.DataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/replacement.jpg"
+	if err := art.ImportArtwork(ctx, id, artwork.SlotPoster, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("fixture interrupted publication after committing")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		MediaID: id, Slot: artwork.SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return art.WithArtworkPublication(ctx, id, owner, artwork.SlotPoster, source, []byte("replacement"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return interrupted }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("staging replacement = %v, want post-commit interruption", err)
+	}
+	candidateID := store.ArtworkCandidateID(id, artwork.SlotPoster, source)
+	if candidate, err := st.ArtworkCandidate(ctx, candidateID, store.LibraryFilter{AllLibraries: true}); err != nil || !candidate.Applied {
+		t.Fatalf("committed candidate = %+v, %v", candidate, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journalDir := filepath.Join(filepath.Dir(art.PosterPath(id)), ".artwork-selections")
+	entries, err := os.ReadDir(journalDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("publication journal = %v, %v", entries, err)
+	}
+	journal := filepath.Join(journalDir, entries[0].Name())
+	raw, err := os.ReadFile(journal) // #nosec G304 -- journal is inside the test data directory.
+	if err != nil || !json.Valid(raw) {
+		t.Fatalf("staged journal did not encode successfully: %v", err)
+	}
+	if err := os.WriteFile(journal, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(ctx, cfg, discardLogger(), nil)
+	if app != nil {
+		_ = app.Close()
+		t.Fatal("startup exposed the application with a failed publication")
+	}
+	var invalidJournal *json.SyntaxError
+	if !errors.As(err, &invalidJournal) || !strings.Contains(err.Error(), "recovering artwork publications") {
+		t.Fatalf("startup error = %v, want the recovery failure", err)
+	}
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("poster after failed startup = %q, %v", got, err)
+	}
+	if err := os.WriteFile(journal, raw, 0o600); err != nil { // #nosec G703 -- journal is inside the test data directory.
+		t.Fatal(err)
+	}
+	app, err = New(ctx, cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatalf("startup with a repaired journal: %v", err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "replacement" {
+		t.Fatalf("poster before workers start = %q, %v", got, err)
 	}
 }
 

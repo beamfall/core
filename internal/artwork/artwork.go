@@ -98,32 +98,30 @@ func ValidSlot(name string) bool {
 
 // FrameGrabber is artwork's slice of the FFmpeg seam (interface at the consumer).
 type FrameGrabber interface {
-	FrameGrab(ctx context.Context, src string, atSeconds float64, width int, dst string) error
+	FrameArtwork(ctx context.Context, src string, atSeconds float64, width int) ([]byte, error)
 }
 
 // ImageScaler is artwork's slice of the FFmpeg seam for derivative resizing.
 // The real *ffmpeg.Runner implements both; NewService discovers the scaler on
 // the grabber so existing constructor call sites keep working unchanged.
 type ImageScaler interface {
-	ScaleImage(ctx context.Context, src string, width int, dst string) error
+	ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error)
+	NormalizeArtwork(ctx context.Context, data []byte, width int, png bool) ([]byte, error)
 }
 
 // EmbeddedArtworkExtractor is the optional FFmpeg seam for attached pictures.
 type EmbeddedArtworkExtractor interface {
-	ExtractEmbeddedArtwork(ctx context.Context, src string, width int, dst string) (bool, error)
+	EmbeddedArtwork(ctx context.Context, src string, width int) ([]byte, error)
 }
 
 // Service generates and locates artwork files under dataDir/artwork.
 type Service struct {
-	store    *store.Store
-	grabber  FrameGrabber
-	scaler   ImageScaler
-	embedded EmbeddedArtworkExtractor
-	dir      string
-	sealed   SealedPredicate
-	// uploadsMu serializes keeping uploaded originals, so two keeps of the
-	// same bytes never race on one file.
-	uploadsMu sync.Mutex
+	store     *store.Store
+	grabber   FrameGrabber
+	scaler    ImageScaler
+	embedded  EmbeddedArtworkExtractor
+	dir       string
+	sealed    SealedPredicate
 	encrypted EncryptedPredicate
 	deriveMu  [64]derivativeLock
 	// entityRules declares which Entity kinds inherit a poster (inherit.go);
@@ -176,35 +174,6 @@ func (s *Service) SetSealed(sealed SealedPredicate) {
 // SetEncrypted wires the Encrypted Library predicate. Nil disables it.
 func (s *Service) SetEncrypted(encrypted EncryptedPredicate) {
 	s.encrypted = encrypted
-}
-
-// isSealed reports whether the Media's Library is currently Sealed. A lookup
-// failure fails closed (treated as sealed): artwork must never write plaintext
-// for a Library it cannot prove is unsealed.
-func (s *Service) isSealed(ctx context.Context, id store.MediaID) bool {
-	if s.sealed == nil {
-		return false
-	}
-	libraryID, err := s.store.MediaLibraryID(ctx, id)
-	if err != nil {
-		return true
-	}
-	return s.sealed(libraryID)
-}
-
-// isEncrypted reports whether the Media's Library is Encrypted (provisioned),
-// Sealed or Unsealed. A lookup failure fails closed (treated as encrypted):
-// artwork must never write a plaintext derivative for a Library it cannot prove
-// is unencrypted.
-func (s *Service) isEncrypted(ctx context.Context, id store.MediaID) bool {
-	if s.encrypted == nil {
-		return false
-	}
-	libraryID, err := s.store.MediaLibraryID(ctx, id)
-	if err != nil {
-		return true
-	}
-	return s.encrypted(libraryID)
 }
 
 // PosterPath returns where a Media item's poster lives (whether or not it
@@ -520,42 +489,28 @@ func (s *Service) KeepUploadedCandidate(ctx context.Context, id store.MediaID, d
 	if len(data) == 0 {
 		return errors.New("artwork data is empty")
 	}
-	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+	libraryID, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	sourceURL := UploadedSourceURL(data)
-	s.uploadsMu.Lock()
-	defer s.uploadsMu.Unlock()
-	if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
-		return nil
-	}
-	dst := s.uploadedCandidatePath(id, sourceURL)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
-	}
-	// Checked on both sides of the rename, as ImportArtwork does, so a Library
-	// encrypted meanwhile keeps no plaintext original. The guard fails closed
-	// (a canceled request reads as protected), so a protected result only
-	// skips this original: the Media's other artwork is left to the
-	// encrypted-Library reconciler.
-	guard := func() error {
-		if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
-			return errProtectedArtwork
-		}
-		return nil
-	}
-	if err := writeAtomicFile(dst, data, guard); err != nil {
-		if errors.Is(err, errProtectedArtwork) {
-			// writeAtomicFile tried to remove anything it published; make
-			// sure no plaintext original survived that.
-			if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				return rmErr
-			}
+	err = s.store.WithPlaintextMediaArtwork(ctx, id, libraryID, func() error {
+		if _, err := s.UploadedCandidate(id, sourceURL); err == nil {
 			return nil
 		}
-		return err
+		dst := s.uploadedCandidatePath(id, sourceURL)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		return writeAtomicFile(dst, data)
+	})
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return nil
 	}
-	return nil
+	return err
 }
 
 // UploadedCandidate returns the kept original of an uploaded candidate. It
@@ -656,7 +611,72 @@ func (s *Service) ArtworkDerivative(ctx context.Context, id store.MediaID, slot,
 	if !ValidSlot(slot) {
 		return "", fmt.Errorf("unknown artwork slot %q", slot)
 	}
+	if s.store != nil {
+		owner, err := s.importOwner(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		var path string
+		err = s.WithArtworkDerivative(ctx, id, id, owner, false, slot, bucket, func(_ string, derivative string) error {
+			path = derivative
+			return nil
+		})
+		return path, err
+	}
 	return s.derivative(ctx, storedSlotPath(s.ArtworkPath(id, slot)), string(id), slot, bucket)
+}
+
+// WithArtworkDerivative resolves and acquires a Media artwork member under
+// the authorized owner's catalog guard. cacheID is the Media ID for a live
+// slot and the synthetic artwork directory ID for a candidate preview.
+func (s *Service) WithArtworkDerivative(ctx context.Context, id, cacheID store.MediaID, owner store.LibraryID, encrypted bool, slot, bucket string, use func(slot, path string) error) error {
+	if !ValidSlot(slot) || !ValidBucket(bucket) {
+		return os.ErrNotExist
+	}
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(s.ArtworkPath(cacheID, slot)))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if cacheID == id && !encrypted {
+		if err := s.recoverArtworkSelections(store.WithArtworkOwner(ctx, owner), id); err != nil && !errors.Is(err, errArtworkRepairDeferred) {
+			return err
+		}
+	}
+	guard := func(use func() error) error {
+		return s.store.WithMediaArtwork(ctx, id, owner, encrypted, use)
+	}
+	var original string
+	err = guard(func() error {
+		if cacheID == id {
+			resolved, ok := s.ResolveSlot(id, slot)
+			if !ok {
+				return os.ErrNotExist
+			}
+			slot = resolved
+		}
+		original = storedSlotPath(s.ArtworkPath(cacheID, slot))
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if encrypted {
+		return guard(func() error {
+			if bucket != "" && bucket != BucketOriginal {
+				path := filepath.Join(filepath.Dir(original), slot+"."+bucket+filepath.Ext(original))
+				if regularFileExists(path) {
+					return use(slot, path)
+				}
+			}
+			return use(slot, original)
+		})
+	}
+	path, err := s.derivativeLocked(ctx, original, string(cacheID), slot, bucket, guard)
+	if err != nil {
+		return err
+	}
+	return guard(func() error { return use(slot, path) })
 }
 
 // EntityPosterDerivative is PosterDerivative for an Entity's poster: the same
@@ -676,12 +696,15 @@ func (s *Service) EntityArtworkDerivative(ctx context.Context, id store.EntityID
 // derivative backs the Media and Entity artwork derivative paths; owner is
 // the ID logged when generation falls back.
 func (s *Service) derivative(ctx context.Context, original, owner, slot, bucket string) (string, error) {
-	return s.derivativeWith(ctx, s.lockDerivative, original, owner, slot, bucket)
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(original))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	return s.derivativeLocked(ctx, original, owner, slot, bucket, unguardedArtwork)
 }
 
-// derivativeWith is derivative with the directory lock supplied, so a caller
-// that already holds it can pass heldDerivativeLock.
-func (s *Service) derivativeWith(ctx context.Context, lock derivativeLocker, original, owner, slot, bucket string) (string, error) {
+func (s *Service) derivativeLocked(ctx context.Context, original, owner, slot, bucket string, guard func(func() error) error) (string, error) {
 	if bucket == "" || bucket == BucketOriginal {
 		return original, nil
 	}
@@ -700,8 +723,12 @@ func (s *Service) derivativeWith(ctx context.Context, lock derivativeLocker, ori
 	// earlier version wrote (CORE-3528). A stored bucket wider than the
 	// source was built from the media file (DeriveImage), so it stays.
 	if w, ok := sourceWidth(original); ok && width >= w {
-		redundant, err := s.dropRedundantDerivative(ctx, lock, original, dst, width)
-		if err != nil {
+		var redundant bool
+		if err := guard(func() error {
+			var err error
+			redundant, err = dropRedundantDerivative(original, dst, width)
+			return err
+		}); err != nil {
 			return original, err
 		}
 		if redundant {
@@ -718,18 +745,8 @@ func (s *Service) derivativeWith(ctx context.Context, lock derivativeLocker, ori
 	if s.scaler == nil || s.failed.failed(failureKey) {
 		return original, nil
 	}
-	unlock, err := lock(ctx, filepath.Dir(original))
+	data, err := s.scaler.ScaleArtwork(ctx, original, width, filepath.Ext(dst) == ".png")
 	if err != nil {
-		return original, err
-	}
-	defer unlock()
-	if derivativeFresh(dst, origInfo.ModTime()) {
-		return dst, nil
-	}
-	if s.failed.failed(failureKey) {
-		return original, nil
-	}
-	if err := s.scaleImageAtomic(ctx, original, width, dst, nil); err != nil {
 		// A cancelled request says nothing about the original; anything else
 		// is remembered for this exact file version so the scaler is not
 		// respawned on every request for an undecodable original.
@@ -739,7 +756,10 @@ func (s *Service) derivativeWith(ctx context.Context, lock derivativeLocker, ori
 		}
 		return original, nil
 	}
-	return dst, nil
+	err = guard(func() error {
+		return writeAtomicFile(dst, data)
+	})
+	return dst, err
 }
 
 // imageDerivativeVersion is stamped into the DeriveImage fingerprint marker.
@@ -755,14 +775,22 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 	if id == "" || path == "" || fingerprint == "" {
 		return errors.New("image derivative requires media ID, path, and fingerprint")
 	}
-	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+	owner, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
 		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ctx = store.WithArtworkOwner(ctx, owner)
+	if err := s.store.WithMediaArtworkSource(ctx, id, owner, path, fingerprint, nil); err != nil {
+		return err
 	}
 	if s.scaler == nil {
 		return errors.New("no image scaler configured")
 	}
 	poster := s.PosterPath(id)
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(poster))
+	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -791,65 +819,72 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 			return nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(poster), 0o700); err != nil {
-		return err
+	type imageOutput struct {
+		path string
+		data []byte
 	}
-	guard := func() error {
-		// Check both sides of every atomic rename below. The encrypted-library
-		// lifecycle reconciler remains the backstop for a transition after the
-		// post-rename check has completed.
-		if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
-			return errProtectedArtwork
-		}
-		return nil
-	}
-	if current && imported {
-		// The user's poster for this source stays: rebuild only the buckets
-		// that importing it removed, from the poster itself.
-		return s.deriveBucketsFrom(ctx, id, poster, missing, marker, stamp, guard)
-	}
-	err = s.scaleImageAtomic(ctx, path, posterWidth, poster, guard)
-	s.versions.forget(poster)
+	var outputs []imageOutput
+	bucketSource := path
+	manual, err := s.store.ArtworkSlotManual(ctx, id, SlotPoster)
 	if err != nil {
-		if errors.Is(err, errProtectedArtwork) {
-			return s.PurgeMediaArtwork(id)
-		}
-		_ = s.store.UpsertMediaFields(ctx, id, []store.MediaField{{Name: PreviewUnavailableField, Type: store.EntityFieldFlag, Flag: true}})
-		return fmt.Errorf("decoding image preview for %s: %w", id, err)
-	}
-	if err := writeAtomicFile(generatedMarkerPath(poster), nil, guard); err != nil {
-		if errors.Is(err, errProtectedArtwork) {
-			return s.PurgeMediaArtwork(id)
-		}
 		return err
 	}
-	return s.deriveBucketsFrom(ctx, id, path, buckets, marker, stamp, guard)
-}
-
-// deriveBucketsFrom scales src into the poster's named width buckets, then
-// records stamp as the derivatives' source fingerprint.
-func (s *Service) deriveBucketsFrom(ctx context.Context, id store.MediaID, src string, buckets []string, marker, stamp string, guard func() error) error {
-	dir := filepath.Dir(marker)
+	keepPoster := current && imported || (manual || s.localPosterLocked(id)) && nonEmptyRegularFile(poster)
+	if keepPoster {
+		bucketSource = poster
+		if current {
+			buckets = missing
+		}
+	} else {
+		data, err := s.scaler.ScaleArtwork(ctx, path, posterWidth, false)
+		if err != nil {
+			_ = s.setPreviewUnavailable(ctx, id, true)
+			return fmt.Errorf("decoding image preview for %s: %w", id, err)
+		}
+		outputs = append(outputs, imageOutput{poster, data}, imageOutput{generatedMarkerPath(poster), nil})
+	}
 	for _, bucket := range buckets {
-		dst := filepath.Join(dir, SlotPoster+"."+bucket+".jpg")
-		if err := s.scaleImageAtomic(ctx, src, bucketWidths[bucket], dst, guard); err != nil {
-			if errors.Is(err, errProtectedArtwork) {
-				return s.PurgeMediaArtwork(id)
-			}
-			_ = s.store.UpsertMediaFields(ctx, id, []store.MediaField{{Name: PreviewUnavailableField, Type: store.EntityFieldFlag, Flag: true}})
+		data, err := s.scaler.ScaleArtwork(ctx, bucketSource, bucketWidths[bucket], false)
+		if err != nil {
+			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("generating image derivative %s for %s: %w", bucket, id, err)
 		}
+		outputs = append(outputs, imageOutput{filepath.Join(filepath.Dir(poster), SlotPoster+"."+bucket+".jpg"), data})
 	}
-	if err := writeAtomicFile(marker, []byte(stamp+"\n"), guard); err != nil {
-		if errors.Is(err, errProtectedArtwork) {
-			return s.PurgeMediaArtwork(id)
+	if _, err := s.importOwner(ctx, id); err != nil {
+		if errors.Is(err, store.ErrArtworkProtected) {
+			return nil
 		}
 		return err
 	}
-	return s.store.UpsertMediaFields(ctx, id, []store.MediaField{{Name: PreviewUnavailableField, Type: store.EntityFieldFlag, Flag: false}})
+	err = s.store.WithMediaArtworkSource(ctx, id, owner, path, fingerprint, func() error {
+		if err := os.MkdirAll(filepath.Dir(poster), 0o700); err != nil {
+			return err
+		}
+		for _, output := range outputs {
+			if err := writeAtomicFile(output.path, output.data); err != nil {
+				return err
+			}
+		}
+		s.versions.forget(poster)
+		return writeAtomicFile(marker, []byte(stamp+"\n"))
+	})
+	if err != nil {
+		return err
+	}
+	return s.setPreviewUnavailable(ctx, id, false)
+}
+
+func (s *Service) setPreviewUnavailable(ctx context.Context, id store.MediaID, unavailable bool) error {
+	return s.store.UpsertMediaFields(ctx, id, []store.MediaField{{
+		Name: PreviewUnavailableField, Type: store.EntityFieldFlag, Flag: unavailable,
+	}})
 }
 
 func (s *Service) lockDerivative(ctx context.Context, path string) (func(), error) {
+	if ctx.Value(artworkDirectoryKey{s}) == path {
+		return func() {}, nil
+	}
 	lock := s.derivativeLockFor(path)
 	select {
 	case <-ctx.Done():
@@ -870,52 +905,7 @@ func (s *Service) derivativeLockFor(path string) *derivativeLock {
 	return lock
 }
 
-// derivativeLocker acquires a derivative directory lock.
-type derivativeLocker func(ctx context.Context, path string) (func(), error)
-
-// heldDerivativeLock is the derivativeLocker for a caller that already holds
-// the directory lock.
-func heldDerivativeLock(context.Context, string) (func(), error) { return func() {}, nil }
-
-var errProtectedArtwork = errors.New("library became protected during artwork generation")
-
-func (s *Service) scaleImageAtomic(ctx context.Context, src string, width int, dst string, beforePublish func() error) error {
-	// The scaler picks the output format from the extension, so the temp file
-	// carries dst's.
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".image-derive-*"+filepath.Ext(dst))
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	defer os.Remove(tmpName)
-	if err := s.scaler.ScaleImage(ctx, src, width, tmpName); err != nil {
-		return err
-	}
-	if err := syncFile(tmpName); err != nil {
-		return err
-	}
-	if beforePublish != nil {
-		if err := beforePublish(); err != nil {
-			return err
-		}
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	if beforePublish != nil {
-		if err := beforePublish(); err != nil {
-			_ = os.Remove(dst)
-			_ = syncDir(filepath.Dir(dst))
-			return err
-		}
-	}
-	return syncDir(filepath.Dir(dst))
-}
-
-func writeAtomicFile(path string, data []byte, beforePublish func() error) error {
+func writeAtomicFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".image-fingerprint-*.tmp")
 	if err != nil {
 		return err
@@ -937,32 +927,10 @@ func writeAtomicFile(path string, data []byte, beforePublish func() error) error
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if beforePublish != nil {
-		if err := beforePublish(); err != nil {
-			return err
-		}
-	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
 	}
-	if beforePublish != nil {
-		if err := beforePublish(); err != nil {
-			_ = os.Remove(path)
-			_ = syncDir(filepath.Dir(path))
-			return err
-		}
-	}
 	return syncDir(filepath.Dir(path))
-}
-
-func syncFile(path string) error {
-	// #nosec G304 -- path is a server-created temporary file under the artwork root.
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	return file.Sync()
 }
 
 func syncDir(path string) error {
@@ -993,10 +961,7 @@ func (s *Service) GenerateDerivatives(ctx context.Context, id store.MediaID) {
 // locked by local artwork is kept: no embedded cover is extracted and no frame
 // is grabbed.
 func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
-	if s.grabber == nil {
-		return errors.New("no frame grabber configured")
-	}
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(s.PosterPath(id)))
+	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -1009,16 +974,24 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 	if err != nil {
 		return fmt.Errorf("loading media %s: %w", id, err)
 	}
-	// Sealed Libraries get no plaintext poster (ADR-0098 area 2): skip generation
-	// entirely — no frame is grabbed and no file is written.
-	if s.sealed != nil && s.sealed(media.LibraryID) {
-		return nil
+	if expected := store.ExpectedArtworkOwner(ctx); expected != "" && expected != media.LibraryID {
+		return store.ValidationError("media not found")
 	}
-	// Encrypted Libraries fail closed the same way even while Unsealed (ADR-0045
-	// §2.3): a grabbed poster is a plaintext derivative with no encrypted-plane
-	// write path yet, so refuse rather than write it to the shared plane.
-	if s.encrypted != nil && s.encrypted(media.LibraryID) {
-		return nil
+	if _, err := s.importOwner(ctx, id); err != nil {
+		if errors.Is(err, store.ErrArtworkProtected) {
+			return nil
+		}
+		return err
+	}
+	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
+	// Taking the directory lock reconciles the selected bytes after eviction.
+	// A manual selection without retained bytes still owns the slot.
+	manual, err := s.store.ArtworkSlotManual(ctx, id, SlotPoster)
+	if err != nil || manual {
+		return err
+	}
+	if s.grabber == nil {
+		return errors.New("no frame grabber configured")
 	}
 	file, err := s.store.PrimaryMediaFile(ctx, id, serverFilter)
 	if err != nil {
@@ -1036,48 +1009,37 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 	if media.Class == store.MediaClassAudio {
 		return nil
 	}
-	dst := s.PosterPath(id)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	if err := s.store.WithMediaArtworkSource(ctx, id, media.LibraryID, file.Path, file.ContentFingerprint, nil); err != nil {
 		return err
 	}
-	marker := generatedMarkerPath(dst)
-	if err := os.WriteFile(marker, nil, 0o600); err != nil {
-		return err
-	}
-	generated := false
-	defer func() {
-		s.versions.forget(dst)
-		if !generated {
-			_ = os.Remove(marker)
-		}
-	}()
+	var data []byte
 	if media.Class == store.MediaClassImage {
 		if s.scaler == nil {
 			return errors.New("no image scaler configured")
 		}
-		err := s.scaler.ScaleImage(ctx, file.Path, posterWidth, dst)
-		_ = s.store.UpsertMediaFields(ctx, id, []store.MediaField{{
-			Name: PreviewUnavailableField,
-			Type: store.EntityFieldFlag,
-			Flag: err != nil,
-		}})
+		data, err = s.scaler.ScaleArtwork(ctx, file.Path, posterWidth, false)
+		_ = s.setPreviewUnavailable(ctx, id, err != nil)
 		if err != nil {
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)
 		}
-		generated = true
-		return nil
+	} else {
+		// A tenth of the way in skips title cards without a long seek.
+		atSeconds := float64(media.DurationSeconds) / 10
+		if atSeconds < 1 {
+			atSeconds = 0
+		}
+		data, err = s.grabber.FrameArtwork(ctx, file.Path, atSeconds, posterWidth)
+		if err != nil {
+			return err
+		}
 	}
-	// A tenth of the way in skips title cards without seeking deep into long
-	// files; very short or unprobed media grabs near the start.
-	atSeconds := float64(media.DurationSeconds) / 10
-	if atSeconds < 1 {
-		atSeconds = 0
-	}
-	if err := s.grabber.FrameGrab(ctx, file.Path, atSeconds, posterWidth, dst); err != nil {
-		return err
-	}
-	generated = true
-	return nil
+	dst := s.PosterPath(id)
+	return s.store.WithMediaArtworkSource(ctx, id, media.LibraryID, file.Path, file.ContentFingerprint, func() error {
+		if err := s.publishArtwork(data, dst, SlotPoster); err != nil {
+			return err
+		}
+		return writeAtomicFile(generatedMarkerPath(dst), nil)
+	})
 }
 
 // ImportEmbeddedPoster extracts an attached picture from the primary media
@@ -1087,14 +1049,22 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 // checked under the directory lock, so it never replaces artwork another
 // import stored first.
 func (s *Service) ImportEmbeddedPoster(ctx context.Context, id store.MediaID) (bool, error) {
-	if s.embedded == nil || s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+	if s.embedded == nil {
 		return false, nil
 	}
+	owner, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ctx = store.WithArtworkOwner(ctx, owner)
 	file, err := s.store.PrimaryMediaFile(ctx, id, store.LibraryFilter{Revealed: true, AllLibraries: true})
 	if err != nil {
 		return false, err
 	}
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(s.PosterPath(id)))
+	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -1109,14 +1079,19 @@ func (s *Service) ImportEmbeddedPoster(ctx context.Context, id store.MediaID) (b
 // found no sidecar. A formerly local poster stays in place until an embedded
 // replacement is published. If there is no replacement, release only its lock.
 func (s *Service) RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, observedAt time.Time) error {
-	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+	owner, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	ctx = store.WithArtworkOwner(ctx, owner)
 	if s.embedded == nil {
 		return s.ReleaseLocalArtwork(ctx, id, SlotPoster, observedAt)
 	}
 	dst := s.PosterPath(id)
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -1143,7 +1118,7 @@ func (s *Service) RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, o
 		}
 	}
 	if locked {
-		return removeLocalLock(dst)
+		return s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error { return removeLocalLock(dst) })
 	}
 	return nil
 }
@@ -1174,31 +1149,29 @@ func (s *Service) importEmbeddedPoster(ctx context.Context, id store.MediaID, fi
 // writeEmbeddedPoster runs under the poster directory lock. The caller decides
 // whether a local lock may be replaced.
 func (s *Service) writeEmbeddedPoster(ctx context.Context, id store.MediaID, file store.MediaFile) (bool, error) {
+	owner := store.ExpectedArtworkOwner(ctx)
+	if err := s.store.WithMediaArtworkSource(ctx, id, owner, file.Path, file.ContentFingerprint, nil); err != nil {
+		return false, err
+	}
+	data, err := s.embedded.EmbeddedArtwork(ctx, file.Path, posterWidth)
+	if err != nil || len(data) == 0 {
+		return false, err
+	}
 	dst := s.PosterPath(id)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return false, err
-	}
-	found, err := s.embedded.ExtractEmbeddedArtwork(ctx, file.Path, posterWidth, dst)
-	s.versions.forget(dst)
-	if err != nil || !found {
-		return false, err
-	}
-	if err := syncFile(dst); err != nil {
-		return false, err
-	}
-	for _, marker := range []string{generatedMarkerPath(dst), importedMarkerPath(dst)} {
-		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
+	err = s.store.WithMediaArtworkSource(ctx, id, owner, file.Path, file.ContentFingerprint, func() error {
+		if err := s.publishArtwork(data, dst, SlotPoster); err != nil {
+			return err
 		}
-	}
-	s.recordDominantColor(dst, SlotPoster)
-	s.clearImportedAudioThumbLocked(ctx, id)
-	for bucket := range bucketWidths {
-		_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotPoster+"."+bucket+".jpg"))
-	}
-	if err := writeAtomicFile(embeddedMarkerPath(dst), []byte(file.ContentFingerprint), nil); err != nil {
+		if err := removeProvenanceMarkers(dst); err != nil {
+			return err
+		}
+		s.recordDominantColor(dst, SlotPoster)
+		return writeAtomicFile(embeddedMarkerPath(dst), []byte(file.ContentFingerprint))
+	})
+	if err != nil {
 		return false, err
 	}
+	s.clearImportedAudioThumbLocked(ctx, id)
 	return true, nil
 }
 
@@ -1304,18 +1277,26 @@ func SweepHandler(service *Service) jobs.Handler {
 			if ctx.Err() != nil {
 				break
 			}
-			generated := false
+			hadPoster := service.HasPoster(id)
 			failed := false
-			if !service.HasPoster(id) {
-				if err := service.GeneratePoster(ctx, id); err != nil {
-					failed = true
-				} else if service.HasPoster(id) {
-					generated = true
+			// Settle the selected poster before accepting any existing
+			// file for derivatives or Entity inheritance.
+			err := service.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+				if !service.HasPoster(id) {
+					failed = service.GeneratePoster(ctx, id) != nil
 				}
+				return nil
+			})
+			if ctx.Err() != nil {
+				break
+			}
+			if err != nil && !deferArtworkRecovery(err) {
+				return jobs.Result{}, err
 			}
 			// Steady state matches ADR-0014: the sweep owns derivative
 			// generation; cache hits make this a stat on later passes.
-			if service.HasPoster(id) {
+			hasPoster := err == nil && service.HasPoster(id)
+			if hasPoster {
 				if service.IsEmbeddedArtwork(id, SlotPoster) || service.IsArtworkLocked(id, SlotPoster) {
 					service.ClearImportedAudioThumb(ctx, id)
 				}
@@ -1329,7 +1310,7 @@ func SweepHandler(service *Service) jobs.Handler {
 			}
 			if failed {
 				checkpoint.Failed++
-			} else if generated {
+			} else if !hadPoster && hasPoster {
 				checkpoint.Generated++
 			}
 			checkpoint.LastID = string(id)
@@ -1393,55 +1374,89 @@ func (s *Service) ImportArtworkIf(ctx context.Context, id store.MediaID, slot st
 	return s.importMediaArtwork(ctx, id, slot, data, true, ok)
 }
 
+func (s *Service) importOwner(ctx context.Context, id store.MediaID) (store.LibraryID, error) {
+	if s.store == nil {
+		return "", store.ValidationError("media not found")
+	}
+	libraryID, err := s.store.MediaLibrary(ctx, id)
+	expected := store.ExpectedArtworkOwner(ctx)
+	if expected != "" && (err != nil || libraryID != expected) {
+		return "", store.ValidationError("media not found")
+	}
+	if err != nil {
+		if s.sealed != nil || s.encrypted != nil {
+			return "", store.ErrArtworkProtected
+		}
+		return "", err
+	}
+	if (s.sealed != nil && s.sealed(libraryID)) || (s.encrypted != nil && s.encrypted(libraryID)) {
+		return "", store.ErrArtworkProtected
+	}
+	return libraryID, nil
+}
+
 func (s *Service) importMediaArtwork(ctx context.Context, id store.MediaID, slot string, data []byte, honourLock bool, ok func() bool) (bool, error) {
 	if !ValidSlot(slot) {
 		return false, fmt.Errorf("unknown artwork slot %q", slot)
 	}
-	// Sealed Libraries get no plaintext poster on disk (ADR-0098 area 2): skip the
-	// import fail-closed so no plaintext artwork file is written.
-	if s.isSealed(ctx, id) {
+	libraryID, err := s.importOwner(ctx, id)
+	if honourLock && errors.Is(err, store.ErrArtworkProtected) {
 		return false, nil
 	}
-	// Encrypted Libraries fail closed even while Unsealed: the
-	// imported slot is a plaintext artwork derivative of the user's Media with no
-	// encrypted-plane write path yet, so refuse rather than write it to disk.
-	if s.isEncrypted(ctx, id) {
-		return false, nil
+	if err != nil {
+		return false, err
 	}
 	dst := s.ArtworkPath(id, slot)
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
-	if lock, locked := readSlotLock(dst); honourLock && locked {
-		return false, &SlotLockedError{Slot: slot, Source: lock.Source}
+	checkLock := func(manual bool) error {
+		if lock, locked := readSlotLock(dst); honourLock && locked {
+			return &SlotLockedError{Slot: slot, Source: lock.Source}
+		}
+		if honourLock && manual {
+			return ErrSlotLocked
+		}
+		return nil
+	}
+	err = s.store.WithPlaintextArtworkSlot(ctx, id, libraryID, slot, checkLock)
+	if honourLock && errors.Is(err, store.ErrArtworkProtected) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
 	}
 	if ok != nil && !ok() {
 		return false, nil
 	}
-	if err := s.importArtwork(ctx, dst, string(id), slot, data); err != nil {
-		return false, err
-	}
-	s.recordDominantColor(dst, slot)
-	// The marker follows the bytes: an interruption before it leaves the new
-	// image looking replaceable, so a later scrape fetches again, rather than
-	// leaving the old embedded cover or frame grab looking imported for good.
-	if err := removeProvenanceMarkers(dst); err != nil {
-		return false, err
-	}
-	if !honourLock {
-		if err := os.WriteFile(manualMarkerPath(dst), nil, 0o600); err != nil {
-			return false, err
-		}
-	}
-	return true, os.WriteFile(importedMarkerPath(dst), nil, 0o600)
+	err = s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
+		return s.store.WithPlaintextArtworkSlot(ctx, id, libraryID, slot, func(manual bool) error {
+			if err := checkLock(manual); err != nil {
+				return err
+			}
+			if err := s.publishArtwork(staged, dst, slot); err != nil {
+				return err
+			}
+			s.recordDominantColor(dst, slot)
+			if err := removeProvenanceMarkers(dst); err != nil {
+				return err
+			}
+			if !honourLock {
+				if err := os.WriteFile(manualMarkerPath(dst), nil, 0o600); err != nil {
+					return err
+				}
+			}
+			return os.WriteFile(importedMarkerPath(dst), nil, 0o600)
+		})
+	})
+	return err == nil, err
 }
 
-// removeProvenanceMarkers drops the generated, embedded, imported and manual
-// markers once new artwork replaces or removes the slot file.
+// removeProvenanceMarkers drops the previous slot file's provenance markers.
 func removeProvenanceMarkers(dst string) error {
-	for _, marker := range []string{generatedMarkerPath(dst), embeddedMarkerPath(dst), importedMarkerPath(dst), manualMarkerPath(dst)} {
+	for _, marker := range []string{generatedMarkerPath(dst), embeddedMarkerPath(dst), importedMarkerPath(dst), manualMarkerPath(dst), selectionMarkerPath(dst)} {
 		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -1449,50 +1464,28 @@ func removeProvenanceMarkers(dst string) error {
 	return nil
 }
 
-// CandidatePreview returns a candidate's preview for the requested bucket.
-// On a cache miss, load supplies the original bytes before publication.
-func (s *Service) CandidatePreview(ctx context.Context, candidate store.ArtworkCandidate, bucket string, load func() ([]byte, error)) (string, error) {
-	var data []byte
-	if load != nil {
-		var err error
-		data, err = load()
-		if err != nil {
-			return "", err
-		}
-	}
-	id := CandidateCacheID(candidate.ID)
-	poster := s.ArtworkPath(id, SlotPoster)
-	lock := s.lockDerivative
-	var path string
-	publish := func() error {
-		if load != nil {
-			if err := s.importArtwork(ctx, poster, string(id), SlotPoster, data); err != nil {
-				return err
-			}
-		}
-		var err error
-		path, err = s.derivativeWith(ctx, lock, storedSlotPath(poster), string(id), SlotPoster, bucket)
+// ImportCandidateArtwork stores a preview under its synthetic cache ID after
+// checking the owning Media, whose Library must still allow plaintext.
+func (s *Service) ImportCandidateArtwork(ctx context.Context, mediaID store.MediaID, libraryID store.LibraryID, candidateID string, data []byte) error {
+	ctx = store.WithArtworkOwner(ctx, libraryID)
+	if _, err := s.importOwner(ctx, mediaID); err != nil {
 		return err
 	}
-	if IsUploadedSource(candidate.SourceURL) {
-		// Both import and lazy bucket generation write plaintext from the
-		// upload, even when the request found a cached original. Take the
-		// derivative lock before the Store lock, the order every other
-		// generation path uses: waiting for a derivative lock while holding
-		// the Store lock deadlocks against a holder that writes the Store.
-		unlock, err := s.lockDerivative(ctx, filepath.Dir(poster))
-		if err != nil {
-			return "", err
-		}
-		defer unlock()
-		lock = heldDerivativeLock
-		err = s.store.WithPlaintextArtworkCandidatePreview(ctx, candidate.MediaID, publish)
-		return path, err
+	id := CandidateCacheID(candidateID)
+	dst := s.ArtworkPath(id, SlotPoster)
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	if err != nil {
+		return err
 	}
-	// Scraped candidates contain remote artwork, so their preview cache
-	// keeps its existing policy. The handler already checks Sealed state.
-	err := publish()
-	return path, err
+	defer unlock()
+	if err := s.store.WithPlaintextMediaArtwork(ctx, mediaID, libraryID, nil); err != nil {
+		return err
+	}
+	return s.stageArtwork(ctx, dst, string(id), data, func(staged []byte) error {
+		return s.store.WithPlaintextMediaArtwork(ctx, mediaID, libraryID, func() error {
+			return s.publishArtwork(staged, dst, SlotPoster)
+		})
+	})
 }
 
 // ImportEntityPoster stores fetched artwork bytes as the Entity's poster —
@@ -1561,37 +1554,40 @@ func (s *Service) ImportEntityArtwork(ctx context.Context, id store.EntityID, sl
 // importArtwork backs the Media and Entity artwork import paths; owner is the
 // ID reported when normalization fails.
 func (s *Service) importArtwork(ctx context.Context, dst, owner, slot string, data []byte) error {
-	if err := s.writeArtworkImage(ctx, dst, owner, data); err != nil {
-		s.versions.forget(dst)
-		return err
-	}
-	s.invalidateImportedArtwork(dst, slot)
-	return nil
+	return s.stageArtwork(ctx, dst, owner, data, func(staged []byte) error {
+		return s.publishArtwork(staged, dst, slot)
+	})
 }
 
-// writeArtworkImage normalizes bytes without updating slot markers or derivatives.
-func (s *Service) writeArtworkImage(ctx context.Context, dst, owner string, data []byte) error {
+// stageArtwork keeps both the input and normalized result in memory until
+// the caller can publish under its owner guard.
+func (s *Service) stageArtwork(ctx context.Context, dst, owner string, data []byte, publish func([]byte) error) error {
 	if len(data) == 0 {
 		return errors.New("artwork data is empty")
 	}
+	if s.scaler != nil {
+		normalized, err := s.scaler.NormalizeArtwork(ctx, data, posterWidth, filepath.Ext(dst) == ".png")
+		if err != nil {
+			return fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
+		}
+		data = normalized
+	}
+	return publish(data)
+}
+
+// ClearImportStaging removes scratch files left by interrupted imports.
+// Call it at startup before the artwork service is used.
+func (s *Service) ClearImportStaging() error {
+	return os.RemoveAll(filepath.Join(s.dir, ".imports"))
+}
+
+func (s *Service) publishArtwork(staged []byte, dst, slot string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	tmp := dst + ".import.tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeAtomicFile(dst, staged); err != nil {
 		return err
 	}
-	defer os.Remove(tmp)
-	if s.scaler != nil {
-		if err := s.scaler.ScaleImage(ctx, tmp, posterWidth, dst); err != nil {
-			return fmt.Errorf("normalizing imported artwork for %s: %w", owner, err)
-		}
-		return nil
-	}
-	return os.Rename(tmp, dst)
-}
-
-func (s *Service) invalidateImportedArtwork(dst, slot string) {
 	s.versions.forget(dst)
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), slot+"."+bucket+filepath.Ext(dst)))
@@ -1599,6 +1595,7 @@ func (s *Service) invalidateImportedArtwork(dst, slot string) {
 	if legacy := legacyOverlayPath(dst); legacy != "" {
 		s.removeLegacyOverlay(dst, legacy, slot)
 	}
+	return nil
 }
 
 // removeLegacyOverlay drops the JPEG an overlay slot was stored as before
@@ -1637,15 +1634,10 @@ func sourceWidth(path string) (int, bool) {
 // dropRedundantDerivative reports whether the bucket at dst adds nothing over
 // original, removing a stored same-size copy. It decides under the directory
 // lock, so a concurrent import or generation cannot lose a valid derivative.
-func (s *Service) dropRedundantDerivative(ctx context.Context, lock derivativeLocker, original, dst string, width int) (bool, error) {
+func dropRedundantDerivative(original, dst string, width int) (bool, error) {
 	if _, err := os.Lstat(dst); err != nil {
 		return true, nil
 	}
-	unlock, err := lock(ctx, filepath.Dir(original))
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
 	srcW, ok := sourceWidth(original)
 	if !ok || width < srcW {
 		return false, nil

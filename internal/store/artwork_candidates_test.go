@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-func TestWithPlaintextArtworkCandidatePreviewChecksAndHoldsProtectionLock(t *testing.T) {
+func TestWithPlaintextMediaArtworkChecksAndHoldsProtectionLock(t *testing.T) {
 	st := openSeeded(t)
 	published := false
-	err := st.WithPlaintextArtworkCandidatePreview(t.Context(), "media-alpha", func() error {
+	err := st.WithPlaintextMediaArtwork(t.Context(), "media-alpha", "library-local", func() error {
 		// Unseal needs the write lock. A check that releases the lock
 		// before this callback would leave publication open to the purge.
 		if st.mu.TryLock() {
@@ -27,11 +27,11 @@ func TestWithPlaintextArtworkCandidatePreviewChecksAndHoldsProtectionLock(t *tes
 	if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.WithPlaintextArtworkCandidatePreview(t.Context(), "media-alpha", func() error {
+	if err := st.WithPlaintextMediaArtwork(t.Context(), "media-alpha", "library-local", func() error {
 		t.Error("preview publication ran for an encrypted Library")
 		return nil
-	}); err == nil {
-		t.Fatal("encrypted Library did not refuse preview publication")
+	}); !errors.Is(err, ErrArtworkProtected) {
+		t.Fatalf("encrypted Library preview publication = %v, want protected", err)
 	}
 }
 
