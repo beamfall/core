@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -268,5 +270,51 @@ func TestHistoryTokenProfileDeletionTombstones(t *testing.T) {
 	var ledger int
 	if err := st.eventsW.QueryRowContext(ctx, `SELECT COUNT(*) FROM history_event_ledger WHERE owner_id = ?`, string(owner)).Scan(&ledger); err != nil || ledger != 0 {
 		t.Fatalf("ledger rows after deletion = %d, err=%v", ledger, err)
+	}
+}
+
+// keyedProgress inserts a report under playbackID, received at arrived and
+// observed at observed, with playedMS of real play so far.
+func keyedProgress(t *testing.T, st *Store, arrived, observed time.Time, position int, played time.Duration, watched bool) {
+	t.Helper()
+	eventTime := timeToMillis(observed)
+	playedMS := played.Milliseconds()
+	paused := false
+	payload, err := json.Marshal(playbackProjectionEvent{
+		Operation: playbackProjectionOperationProgress, ProfileID: "profile-default", MediaID: "media-alpha",
+		PositionSeconds: position, DurationSeconds: 3600, Watched: watched, UpdatedAtMS: timeToMillis(arrived),
+		EventTimeMS: &eventTime, PlaybackID: "playback-late", Paused: &paused, PlayedMS: &playedMS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.eventsW.Exec(`
+		INSERT INTO engagement_event(id, profile_id, media_id, kind, payload, occurred_at_ms, created_at_ms)
+		VALUES (?, 'profile-default', 'media-alpha', ?, ?, ?, ?)`,
+		fmt.Sprintf("keyed-%d", arrived.UnixNano()), playbackProjectionEventKind, string(payload), timeToMillis(arrived), timeToMillis(arrived)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An offline Device's last report for a play may arrive a day later; it
+// counts toward the same play (CORE-3619, C6).
+func TestHistoryLateKeyedReportJoinsItsPlay(t *testing.T) {
+	st := openSeeded(t)
+	played := time.Date(2026, 11, 10, 20, 0, 0, 0, time.UTC)
+	for i := 0; i <= 20; i++ {
+		at := played.Add(time.Duration(i) * time.Minute)
+		keyedProgress(t, st, at, at, 2400+i*60, time.Duration(i)*time.Minute, false)
+	}
+	end := played.Add(21 * time.Minute)
+	keyedProgress(t, st, end.Add(24*time.Hour), end, 3660, 21*time.Minute, true)
+	plays, err := st.PlayHistory(context.Background(), LibraryFilter{AllLibraries: true}, PlayHistoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plays) != 1 {
+		t.Fatalf("plays = %d, want 1: %#v", len(plays), plays)
+	}
+	if !plays[0].StartedAt.Equal(played) || !plays[0].Finished {
+		t.Fatalf("play = %#v, want one finished play starting when it was played", plays[0])
 	}
 }
