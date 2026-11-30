@@ -355,3 +355,23 @@ func TestOpenAPIProgressRequestMatchesHandler(t *testing.T) {
 		t.Fatalf("OpenAPI ProgressRequest required = %v, handler requires %v", schema.Required, required)
 	}
 }
+
+// TestV1ReportProgressRefusesAHistoryGuard pins CORE-3619 C6 on /v1: the
+// offline history guard is GraphQL-only, so a /v1 report naming eventID or
+// expectedHistoryToken is refused and writes nothing.
+func TestV1ReportProgressRefusesAHistoryGuard(t *testing.T) {
+	srv, st := newTestServerWithStore(t)
+	for _, body := range []string{
+		`{"positionSeconds":42,"eventID":"event-1","expectedHistoryToken":"ht-x"}`,
+		`{"positionSeconds":42,"eventID":"event-1"}`,
+		`{"positionSeconds":42,"expectedHistoryToken":"ht-x"}`,
+	} {
+		rec := v1DeviceRequest(t, srv, http.MethodPut, "/v1/media/media-alpha/progress", body, "", authorizeViewer)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "only by GraphQL reportPlayback") {
+			t.Fatalf("%s: status = %d body %s, want 400 refusal", body, rec.Code, rec.Body.String())
+		}
+	}
+	if _, ok, err := st.PlaybackProgressFor(context.Background(), "profile-default", "media-alpha"); err != nil || ok {
+		t.Fatalf("refused reports wrote progress: ok=%v err=%v", ok, err)
+	}
+}

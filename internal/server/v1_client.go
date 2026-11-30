@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -246,6 +248,10 @@ func (s *Server) v1PlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// v1HistoryGuardRefusal answers a /v1 progress report that names an
+// eventID or expectedHistoryToken (CORE-3619).
+const v1HistoryGuardRefusal = "eventID and expectedHistoryToken are accepted only by GraphQL reportPlayback"
+
 type v1ProgressRequest struct {
 	// PositionSeconds is required: a pointer tells a missing or null value
 	// from 0, so an empty report cannot reset the resume point.
@@ -298,9 +304,24 @@ func (s *Server) v1ReportProgress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "mediaID is required")
 		return
 	}
-	var req v1ProgressRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
 		writeDecodeError(w, r, err)
+		return
+	}
+	var req v1ProgressRequest
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); err != nil {
+		writeDecodeError(w, r, err)
+		return
+	}
+	// An offline report's history guard (CORE-3619 C6) is GraphQL-only. A
+	// client that sends it here is refused rather than written unguarded.
+	var guard struct {
+		EventID              string `json:"eventID"`
+		ExpectedHistoryToken string `json:"expectedHistoryToken"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&guard); err == nil && (guard.EventID != "" || guard.ExpectedHistoryToken != "") {
+		writeError(w, r, http.StatusBadRequest, v1HistoryGuardRefusal)
 		return
 	}
 	if req.PositionSeconds == nil {
@@ -330,6 +351,10 @@ func (s *Server) v1ReportProgress(w http.ResponseWriter, r *http.Request) {
 		Paused:          req.Paused,
 		PlayedMS:        req.PlayedMS,
 	}, req.Finished)
+	if errors.Is(err, store.ErrHistoryOwnerGone) {
+		writeError(w, r, http.StatusConflict, "the Profile's history was deleted")
+		return
+	}
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "progress unavailable", err)
 		return
