@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -394,5 +395,37 @@ func TestHistoryTokenFreshDeletionRunsAsItsOwnOperation(t *testing.T) {
 	}
 	if _, err := st.profileDeleteStateLocked(ctx, profileDeleteIntentKey("profile-default")); err == nil {
 		t.Fatal("an intent survived both deletions")
+	}
+}
+
+// Concurrent one-Media deletions each answer the token their own events
+// transaction generated, never another deletion's (C5).
+func TestHistoryTokenMediaDeletionsAnswerTheirOwnToken(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	historyOwner(t, st, "profile-default")
+	const n = 16
+	tokens := make([]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tokens[i], errs[i] = st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteMedia, "media-alpha", filter,
+				historyDeleteEntry(fmt.Sprintf("op-media-%d", i), MyDataDeleteMedia), nil)
+		}()
+	}
+	wg.Wait()
+	seen := map[string]bool{}
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if tokens[i] == "" || seen[tokens[i]] {
+			t.Fatalf("deletion %d answered token %q, already answered by another deletion", i, tokens[i])
+		}
+		seen[tokens[i]] = true
 	}
 }

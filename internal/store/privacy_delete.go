@@ -76,10 +76,7 @@ func (s *Store) DeleteMyEngagementAudited(ctx context.Context, profileID Profile
 		if err != nil {
 			return "", err
 		}
-		if err := s.deleteProfileMediaAuditedLocked(ctx, profileID, owner, mediaID, entry, expectedHistoryToken); err != nil {
-			return "", err
-		}
-		return currentHistoryToken(ctx, s.eventsW, owner)
+		return s.deleteProfileMediaAuditedLocked(ctx, profileID, owner, mediaID, entry, expectedHistoryToken)
 	}
 	// Every ordinary store operation holds the shared side of this barrier.
 	// Full-Profile erasure takes it exclusively so no engagement write can land
@@ -165,16 +162,32 @@ func newPrivacyDeleteOperationID() (string, error) {
 	return "privacy-delete-" + hex.EncodeToString(raw[:]), nil
 }
 
-func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID ProfileID, owner ProfileOwnerID, mediaID MediaID, activity ActivityEntry, expectedHistoryToken *string) error {
+// deleteProfileMediaAuditedLocked erases one Media's engagement and answers
+// the owner's token as of its own events transaction, so a concurrent
+// deletion committing after it can never hand this caller its token.
+func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID ProfileID, owner ProfileOwnerID, mediaID MediaID, activity ActivityEntry, expectedHistoryToken *string) (string, error) {
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback()
 	skip, err := s.beginHistoryDeletionTx(ctx, tx, activity.OperationID, owner, expectedHistoryToken)
-	if err != nil || skip {
-		return err
+	if err != nil {
+		return "", err
 	}
+	if !skip {
+		if err := deleteProfileMediaRowsTx(ctx, tx, profileID, mediaID, activity); err != nil {
+			return "", err
+		}
+	}
+	token, err := currentHistoryToken(ctx, tx, owner)
+	if err != nil {
+		return "", err
+	}
+	return token, tx.Commit()
+}
+
+func deleteProfileMediaRowsTx(ctx context.Context, tx *sql.Tx, profileID ProfileID, mediaID MediaID, activity ActivityEntry) error {
 	if err := appendActivitySQL(ctx, tx, activity); err != nil {
 		return err
 	}
@@ -194,10 +207,7 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 			return err
 		}
 	}
-	if err := deleteMyQueueMedia(ctx, tx, profileID, mediaID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return deleteMyQueueMedia(ctx, tx, profileID, mediaID)
 }
 
 // startOrResumeProfileDeleteLocked runs one full deletion. A retry of the same
