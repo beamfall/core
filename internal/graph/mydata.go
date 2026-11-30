@@ -604,7 +604,11 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	defer ownerLock.(*sync.Mutex).Unlock()
 	var expectedToken *string
 	if raw, ok := req.Variables["expectedHistoryToken"]; ok && raw != nil {
-		token := stringVar(req, "expectedHistoryToken")
+		// A present but malformed token is refused, never read as omitted.
+		token, isString := raw.(string)
+		if !isString {
+			return MyDataDeleteResult{}, clientError("expectedHistoryToken must be a string")
+		}
 		expectedToken = &token
 		matches, err := h.store.HistoryTokenMatches(ctx, scope.OwnerID, token)
 		if err != nil {

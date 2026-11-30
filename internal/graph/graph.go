@@ -5236,19 +5236,22 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 }
 
 // reportHistoryGuard reads reportPlayback's eventID and expectedHistoryToken.
-// Neither sent: no guard. Otherwise both are required, a player-bound session
-// cannot name them (it has no owner history), and the token must be the
-// owner's current one.
+// Neither present (absent or null): no guard. A present field, even an empty
+// or non-string one, makes the report guarded, so a malformed guard is
+// refused rather than written unguarded. A guarded report needs both as
+// non-empty strings, a player-bound session cannot name them (it has no owner
+// history), and the token must be the owner's current one.
 func (h *Handler) reportHistoryGuard(ctx context.Context, scope auth.Scope, req request) (store.HistoryGuard, error) {
-	eventID := stringVar(req, "eventID")
-	expected := stringVar(req, "expectedHistoryToken")
-	if eventID == "" && expected == "" {
+	rawEvent, rawExpected := req.Variables["eventID"], req.Variables["expectedHistoryToken"]
+	if rawEvent == nil && rawExpected == nil {
 		return store.HistoryGuard{}, nil
 	}
 	if scope.IsPlayerBound() {
 		return store.HistoryGuard{}, rejectReport("a player-bound report cannot name a history token")
 	}
-	if eventID == "" || expected == "" {
+	eventID, eventOK := rawEvent.(string)
+	expected, expectedOK := rawExpected.(string)
+	if !eventOK || !expectedOK || eventID == "" || expected == "" {
 		return store.HistoryGuard{}, rejectReport("eventID and expectedHistoryToken must be sent together")
 	}
 	ok, err := h.store.HistoryTokenMatches(ctx, scope.OwnerID, expected)

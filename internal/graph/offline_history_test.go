@@ -248,3 +248,36 @@ func TestDeleteMyEngagementSerializesTokenRotationWithThePIN(t *testing.T) {
 	lock.(*sync.Mutex).Unlock()
 	wantReason(t, "delete racing a rotation", <-done, ErrorCodeConflict, ErrorReasonHistoryMismatch)
 }
+
+// TestReportHistoryGuardRefusesAMalformedField pins P2-a: a present guard
+// field, even empty or not a string, makes the report guarded and is refused
+// with REPORT_REJECTED; only absent or null fields mean no guard.
+func TestReportHistoryGuardRefusesAMalformedField(t *testing.T) {
+	handler := newTestHandler(t)
+	ctx := context.Background()
+	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
+	profile, err := handler.store.Profile(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := auth.Scope{SessionID: "session-default", ProfileID: "profile-default", OwnerID: profile.OwnerID}
+	for _, vars := range []map[string]any{
+		{"eventID": "", "expectedHistoryToken": token, "eventTimeMS": float64(1000)},
+		{"eventID": float64(7), "expectedHistoryToken": token, "eventTimeMS": float64(1000)},
+		{"eventID": "event-1", "expectedHistoryToken": "", "eventTimeMS": float64(1000)},
+		{"eventID": "event-1", "expectedHistoryToken": true, "eventTimeMS": float64(1000)},
+		{"eventID": ""},
+	} {
+		if _, err := handler.reportHistoryGuard(ctx, viewer, request{Variables: vars}); !isReportRejected(err) {
+			t.Fatalf("guard %v err = %v, want REPORT_REJECTED", vars, err)
+		}
+	}
+	guard, err := handler.reportHistoryGuard(ctx, viewer, request{Variables: map[string]any{"eventID": nil, "expectedHistoryToken": nil}})
+	if err != nil || guard.Active() {
+		t.Fatalf("null guard fields = %+v, %v; want no guard", guard, err)
+	}
+	body := `{"query":"mutation D($t: Int){ deleteMyEngagement(scope: \"all\", pin: \"1234\", expectedHistoryToken: $t){ scope } }","variables":{"t":5}}`
+	if _, errs := post(t, handler, body, authorizeViewer); len(errs) == 0 {
+		t.Fatal("non-string deletion token was accepted")
+	}
+}

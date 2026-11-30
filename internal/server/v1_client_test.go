@@ -365,6 +365,10 @@ func TestV1ReportProgressRefusesAHistoryGuard(t *testing.T) {
 		`{"positionSeconds":42,"eventID":"event-1","expectedHistoryToken":"ht-x"}`,
 		`{"positionSeconds":42,"eventID":"event-1"}`,
 		`{"positionSeconds":42,"expectedHistoryToken":"ht-x"}`,
+		// A malformed field is still present, so it is refused, not ignored.
+		`{"positionSeconds":42,"eventID":7}`,
+		`{"positionSeconds":42,"eventID":""}`,
+		`{"positionSeconds":42,"expectedHistoryToken":["ht-x"]}`,
 	} {
 		rec := v1DeviceRequest(t, srv, http.MethodPut, "/v1/media/media-alpha/progress", body, "", authorizeViewer)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "only by GraphQL reportPlayback") {
@@ -373,5 +377,9 @@ func TestV1ReportProgressRefusesAHistoryGuard(t *testing.T) {
 	}
 	if _, ok, err := st.PlaybackProgressFor(context.Background(), "profile-default", "media-alpha"); err != nil || ok {
 		t.Fatalf("refused reports wrote progress: ok=%v err=%v", ok, err)
+	}
+	rec := v1DeviceRequest(t, srv, http.MethodPut, "/v1/media/media-alpha/progress", `{"positionSeconds":42,"eventID":null}`, "", authorizeViewer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("null eventID: status = %d body %s, want 200 (null is omission)", rec.Code, rec.Body.String())
 	}
 }
