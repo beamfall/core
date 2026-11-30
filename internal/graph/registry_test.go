@@ -198,6 +198,7 @@ var originalScopedFields = []string{
 	"libraryitems",    // CORE-1190: full library browse read
 	"livesessions",
 	"managedlivesessions", // ADR-0242 §2.3: adult-Profile read of managed-Profile live sessions
+	"offlineowner",        // CORE-3619 C8: session Profile's owner ID and history token
 	"hostmetrics",
 	"playhistory",
 	"playstats",

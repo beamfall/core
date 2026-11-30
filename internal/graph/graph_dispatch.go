@@ -5156,7 +5156,8 @@ func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
 
 // dispatchFieldBlock163 resolves the offline owner and history token (CORE-3619, C8).
 func dispatchFieldBlock163(dispatch *fieldDispatchContext) response {
-	if dispatch.fields["offlineowner"] {
+	fields := dispatch.fields
+	if fields["offlineowner"] {
 		info, err := dispatch.handler.offlineOwner(dispatch.ctx, dispatch.scope)
 		return resolveField(dispatch, "offlineowner", info, err)
 	}
