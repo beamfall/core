@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change core-live-source-seam. Update Purpose after archive.
+Defines how Core stores provider-supplied live channels as Live Sources: file-less live Media with a rolling window of Schedule Slots, validated opaque locators, and departures routed through the trash (ADR-0244).
 
 ## Requirements
 
