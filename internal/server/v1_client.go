@@ -317,14 +317,18 @@ func (s *Server) v1ReportProgress(w http.ResponseWriter, r *http.Request) {
 	// An offline report's history guard (CORE-3619 C6) is GraphQL-only. A
 	// client that sends it here is refused rather than written unguarded. A
 	// present field is refused whatever its value (an empty string or a
-	// number too); only an absent or null one passes.
+	// number too); only an absent or null one passes. Keys match case-
+	// insensitively, as encoding/json matches them, so "EventId" is a guard.
 	var guard map[string]json.RawMessage
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&guard); err != nil {
 		writeError(w, r, http.StatusBadRequest, "invalid progress body")
 		return
 	}
-	for _, field := range []string{"eventID", "expectedHistoryToken"} {
-		if raw, ok := guard[field]; ok && string(bytes.TrimSpace(raw)) != "null" {
+	for key, raw := range guard {
+		if !strings.EqualFold(key, "eventID") && !strings.EqualFold(key, "expectedHistoryToken") {
+			continue
+		}
+		if string(bytes.TrimSpace(raw)) != "null" {
 			writeError(w, r, http.StatusBadRequest, v1HistoryGuardRefusal)
 			return
 		}
