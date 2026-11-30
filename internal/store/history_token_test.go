@@ -6,9 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// historyEventClock stamps the helpers' guarded reports with increasing
+// event times, as an offline client does, so each later report wins.
+var historyEventClock atomic.Int64
+
+func nextHistoryEventTime() int64 {
+	return 1_700_000_000_000 + historyEventClock.Add(1)
+}
 
 // historyReport sends one guarded report for profile-default's Media.
 func historyReport(t *testing.T, st *Store, profile ProfileID, owner ProfileOwnerID, device DeviceID, eventID, token string, position int) error {
@@ -19,6 +28,7 @@ func historyReport(t *testing.T, st *Store, profile ProfileID, owner ProfileOwne
 		PositionSeconds: position,
 		DurationSeconds: 3600,
 		DeviceID:        device,
+		EventTimeMS:     nextHistoryEventTime(),
 		History:         HistoryGuard{OwnerID: owner, EventID: eventID, ExpectedToken: token},
 	}, false, ResumePolicy{Class: MediaClassVideo})
 }

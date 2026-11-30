@@ -15,6 +15,7 @@ func historySessionReport(t *testing.T, st *Store, owner ProfileOwnerID, device 
 		PositionSeconds: 120,
 		DurationSeconds: 3600,
 		DeviceID:        device,
+		EventTimeMS:     nextHistoryEventTime(),
 		History:         HistoryGuard{OwnerID: owner, EventID: eventID, ExpectedToken: token, SessionID: session},
 	}, false, ResumePolicy{Class: MediaClassVideo})
 }
@@ -151,5 +152,59 @@ func TestHistoryImportedPlaysRefuseATombstonedOwner(t *testing.T) {
 	}
 	if _, ok := historyPosition(t, st, "profile-default"); ok {
 		t.Fatal("an imported play wrote history for a tombstoned owner")
+	}
+}
+
+// TestHistoryLedgerAnswersTheOldestEntryAsADuplicateAtTheCap pins the order:
+// a retry of the oldest entry a full ledger still holds is a duplicate, not
+// evicted by the prune and then applied again.
+func TestHistoryLedgerAnswersTheOldestEntryAsADuplicateAtTheCap(t *testing.T) {
+	oldCap := historyLedgerCap
+	historyLedgerCap = 3
+	t.Cleanup(func() { historyLedgerCap = oldCap })
+	st := openSeeded(t)
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	st.now = func() time.Time { return now }
+	owner, token := historyOwner(t, st, "profile-default")
+	for _, id := range []string{"e1", "e2", "e3"} {
+		now = now.Add(time.Minute)
+		if err := historySessionReport(t, st, owner, "device-a", "", id, token); err != nil {
+			t.Fatalf("report %s: %v", id, err)
+		}
+	}
+	now = now.Add(time.Minute)
+	if err := historySessionReport(t, st, owner, "device-a", "", "e1", token); !errors.Is(err, ErrHistoryEventDuplicate) {
+		t.Fatalf("oldest held event replay err = %v, want duplicate", err)
+	}
+	if got := historyLedgerRows(t, st, owner); got != 3 {
+		t.Fatalf("ledger rows = %d, want cap 3", got)
+	}
+}
+
+// TestHistoryGuardedReportIsOrderedByEventTime pins the replay rule past the
+// ledger horizon: a guarded report must carry eventTimeMS, and a replay whose
+// event time is older than the stored position's never regresses it.
+func TestHistoryGuardedReportIsOrderedByEventTime(t *testing.T) {
+	st := openSeeded(t)
+	owner, token := historyOwner(t, st, "profile-default")
+	report := func(eventID string, eventTime int64, position int) error {
+		return st.UpsertPlaybackProgress(context.Background(), PlaybackProgress{
+			ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: position,
+			DurationSeconds: 3600, DeviceID: "device-a", EventTimeMS: eventTime,
+			History: HistoryGuard{OwnerID: owner, EventID: eventID, ExpectedToken: token},
+		}, false, ResumePolicy{Class: MediaClassVideo})
+	}
+	var validation ValidationError
+	if err := report("untimed", 0, 900); !errors.As(err, &validation) {
+		t.Fatalf("untimed guarded report err = %v, want a validation error", err)
+	}
+	if err := report("newer", 2_000_000, 1200); err != nil {
+		t.Fatal(err)
+	}
+	if err := report("pruned-replay", 1_000_000, 300); err != nil {
+		t.Fatal(err)
+	}
+	if position, _ := historyPosition(t, st, "profile-default"); position != 1200 {
+		t.Fatalf("position after an older replay = %d, want 1200", position)
 	}
 }

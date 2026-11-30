@@ -51,9 +51,14 @@ type HistoryGuard struct {
 // historyLedgerRetention and historyLedgerCap bound the report ledger. Every
 // guarded write prunes the owner's entries older than the retention and keeps
 // at most the cap newest for its ledger key. A replay of a pruned event ID
-// applies again; positions are last-writer upserts and a late play joins its
-// run, so an over-old replay costs at most one repeated history row.
+// applies again, so a guarded report must carry eventTimeMS: the position
+// upsert then orders it by event time, and a replay older than the stored
+// position's event time never regresses it. A late play joins its run, so an
+// over-old replay costs at most one repeated history row.
 // Variables so tests can shrink them.
+// errGuardedReportUntimed refuses a guarded report without eventTimeMS.
+const errGuardedReportUntimed = "a report naming eventID must send eventTimeMS"
+
 var (
 	historyLedgerRetention = 180 * 24 * time.Hour
 	historyLedgerCap       = 4096
@@ -205,7 +210,7 @@ func (s *Store) beginHistoryDeletionTx(ctx context.Context, tx *sql.Tx, operatio
 // owner's ledger for the Device. A token mismatch answers ErrHistoryMismatch
 // before the ledger is consulted (core checks the token first); a recorded
 // event ID answers ErrHistoryEventDuplicate. Either way the caller rolls back.
-func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard HistoryGuard, deviceID string) error {
+func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard HistoryGuard, deviceID string, eventTimeMS int64) error {
 	ok, err := historyTokenMatches(ctx, tx, guard.OwnerID, guard.ExpectedToken)
 	if err != nil {
 		return err
@@ -216,14 +221,16 @@ func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard Hist
 	if err := ValidateHistoryEventID(guard.EventID); err != nil {
 		return err
 	}
+	if eventTimeMS <= 0 {
+		return ValidationError(errGuardedReportUntimed)
+	}
 	key, err := historyLedgerKey(deviceID, guard.SessionID)
 	if err != nil {
 		return err
 	}
+	// The duplicate check runs before any pruning, so an event at the cap's
+	// edge is still answered as a duplicate rather than evicted and reapplied.
 	now := s.serverNow().UTC()
-	if err := pruneHistoryLedgerTx(ctx, tx, guard.OwnerID, key, now); err != nil {
-		return err
-	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO history_event_ledger(owner_id, device_id, event_id, applied_at_ms) VALUES (?, ?, ?, ?)
 		ON CONFLICT(owner_id, device_id, event_id) DO NOTHING`,
@@ -238,7 +245,7 @@ func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard Hist
 	if n == 0 {
 		return ErrHistoryEventDuplicate
 	}
-	return nil
+	return pruneHistoryLedgerTx(ctx, tx, guard.OwnerID, key, guard.EventID, now)
 }
 
 // historyWriteAllowedTx runs in every playback write's events transaction
@@ -252,7 +259,7 @@ func (s *Store) historyWriteAllowedTx(ctx context.Context, tx *sql.Tx, owner Pro
 		if owner == "" || progress.History.OwnerID != owner {
 			return ErrHistoryMismatch
 		}
-		return s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID))
+		return s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID), progress.EventTimeMS)
 	}
 	return historyOwnerLiveTx(ctx, tx, owner)
 }
@@ -279,18 +286,19 @@ func historyOwnerLiveTx(ctx context.Context, tx *sql.Tx, owner ProfileOwnerID) e
 
 // pruneHistoryLedgerTx drops the owner's ledger entries older than the
 // retention under every key (so a Device that goes quiet does not keep its
-// entries forever), then this key's all but the newest historyLedgerCap-1 so the insert that
-// follows keeps the count at the cap.
-func pruneHistoryLedgerTx(ctx context.Context, tx *sql.Tx, owner ProfileOwnerID, key string, now time.Time) error {
+// entries forever), then this key's entries other than the just-recorded
+// eventID beyond the newest historyLedgerCap-1, so the count stays at the cap
+// and the new entry is never its own eviction.
+func pruneHistoryLedgerTx(ctx context.Context, tx *sql.Tx, owner ProfileOwnerID, key, eventID string, now time.Time) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM history_event_ledger WHERE owner_id = ? AND applied_at_ms < ?`,
 		string(owner), timeToMillis(now.Add(-historyLedgerRetention))); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `
 		DELETE FROM history_event_ledger WHERE owner_id = ? AND device_id = ? AND event_id IN (
-			SELECT event_id FROM history_event_ledger WHERE owner_id = ? AND device_id = ?
+			SELECT event_id FROM history_event_ledger WHERE owner_id = ? AND device_id = ? AND event_id <> ?
 			ORDER BY applied_at_ms DESC, event_id DESC LIMIT -1 OFFSET ?)`,
-		string(owner), key, string(owner), key, historyLedgerCap-1)
+		string(owner), key, string(owner), key, eventID, historyLedgerCap-1)
 	return err
 }
 

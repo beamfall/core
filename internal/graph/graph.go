@@ -5246,6 +5246,9 @@ func (h *Handler) reportHistoryGuard(ctx context.Context, scope auth.Scope, req 
 	if err := store.ValidateHistoryEventID(eventID); err != nil {
 		return store.HistoryGuard{}, rejectReport(clientError(err.Error()))
 	}
+	if int64Var(req, "eventTimeMS") <= 0 {
+		return store.HistoryGuard{}, rejectReport("a report naming eventID must send eventTimeMS")
+	}
 	return store.HistoryGuard{OwnerID: scope.OwnerID, EventID: eventID, ExpectedToken: expected, SessionID: scope.SessionID}, nil
 }
 

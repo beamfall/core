@@ -92,7 +92,13 @@ issue answer SHALL report `protocol: 2`.
 
 The report ledger SHALL be keyed by owner and Device, or by owner and session when the session has
 no Device. A guarded report with neither SHALL be refused with `REPORT_REJECTED`. Each guarded write
-SHALL drop the owner's entries older than 180 days and keep at most 4096 entries per key.
+SHALL drop the owner's entries older than 180 days and keep at most 4096 entries per key. The
+duplicate check SHALL run before that pruning, so a held entry is never evicted by its own retry.
+
+#### Scenario: A retry at the cap is still a duplicate
+
+- **WHEN** a key's ledger is full and its oldest held `eventID` is sent again
+- **THEN** the report is a duplicate and the ledger stays at the cap
 
 #### Scenario: Two Device-less sessions do not share entries
 
@@ -103,6 +109,23 @@ SHALL drop the owner's entries older than 180 days and keep at most 4096 entries
 
 - **WHEN** a guarded report is written after an owner's ledger entries pass the retention
 - **THEN** those entries, under every key, are removed in the same transaction
+
+### Requirement: Guarded reports are ordered by event time
+
+A pruned event ID applies again, and event IDs are opaque, so core cannot tell a replay older than
+the ledger horizon from a new event. A guarded report SHALL therefore carry `eventTimeMS` (refused
+with `REPORT_REJECTED` when absent), and the position upsert SHALL order it by event time.
+
+#### Scenario: A guarded report without eventTimeMS is refused
+
+- **WHEN** a report names `eventID` and `expectedHistoryToken` but no `eventTimeMS`
+- **THEN** it is refused with `REPORT_REJECTED` and writes nothing
+
+#### Scenario: A replay past the horizon does not regress the position
+
+- **WHEN** a guarded report whose `eventID` was pruned arrives with an `eventTimeMS` older than the
+  stored position's
+- **THEN** the stored position is unchanged
 
 ### Requirement: Every report path honours the tombstone
 

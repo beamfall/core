@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/beamfall/core/internal/auth"
@@ -25,13 +26,18 @@ func offlineOwnerFor(t *testing.T, handler *Handler, authorize func(*http.Reques
 	return info
 }
 
+// guardEventClock stamps guarded reports with increasing event times, as an
+// offline client does.
+var guardEventClock atomic.Int64
+
 // guardedReport posts reportPlayback with the given optional guard values;
-// an empty value is left out.
+// an empty value is left out. A report naming eventID carries eventTimeMS.
 func guardedReport(t *testing.T, handler *Handler, mediaID, eventID, token string, position int) (PlaybackReport, []graphError) {
 	t.Helper()
 	vars := map[string]any{"mediaID": mediaID, "positionSeconds": position, "durationSeconds": 3600}
 	if eventID != "" {
 		vars["eventID"] = eventID
+		vars["eventTimeMS"] = 1_000_000 + guardEventClock.Add(1)
 	}
 	if token != "" {
 		vars["expectedHistoryToken"] = token
@@ -40,7 +46,7 @@ func guardedReport(t *testing.T, handler *Handler, mediaID, eventID, token strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $eventID: String, $expectedHistoryToken: String) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, eventID: $eventID, expectedHistoryToken: $expectedHistoryToken) { mediaID positionSeconds watched duplicate } }","variables":%s}`, raw)
+	body := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $eventTimeMS: Int, $eventID: String, $expectedHistoryToken: String) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, eventTimeMS: $eventTimeMS, eventID: $eventID, expectedHistoryToken: $expectedHistoryToken) { mediaID positionSeconds watched duplicate } }","variables":%s}`, raw)
 	data, errs := post(t, handler, body, authorizeViewer)
 	var report PlaybackReport
 	if len(errs) == 0 {
@@ -170,8 +176,16 @@ func TestReportHistoryGuardRefusesPlayerBoundScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewer := auth.Scope{SessionID: "session-default", ProfileID: "profile-default", OwnerID: profile.OwnerID}
-	guard, err := handler.reportHistoryGuard(ctx, viewer, request{Variables: map[string]any{"eventID": "event-1", "expectedHistoryToken": token}})
+	if _, err := handler.reportHistoryGuard(ctx, viewer, request{Variables: map[string]any{"eventID": "event-1", "expectedHistoryToken": token}}); !isReportRejected(err) {
+		t.Fatalf("guarded report without eventTimeMS err = %v, want REPORT_REJECTED", err)
+	}
+	guard, err := handler.reportHistoryGuard(ctx, viewer, request{Variables: map[string]any{"eventID": "event-1", "expectedHistoryToken": token, "eventTimeMS": float64(1000)}})
 	if err != nil || guard.SessionID != "session-default" || guard.OwnerID != profile.OwnerID {
 		t.Fatalf("viewer guard = %+v, %v; want the session and owner", guard, err)
 	}
+}
+
+func isReportRejected(err error) bool {
+	var reasoned reasonedClientError
+	return errors.As(err, &reasoned) && reasoned.reason == ErrorReasonReportRejected
 }
