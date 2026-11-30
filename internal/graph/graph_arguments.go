@@ -340,6 +340,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "markerID", Kind: "string"},
 	},
 	"deletemyengagement": {
+		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
 		{Name: "pin", Kind: "string", Optional: true},
 		{Name: "scope", Kind: "string"},
 	},
@@ -525,6 +526,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"livesessions":        {},
 	"managedlivesessions": {},
+	"offlineowner":        {},
 	"manifest":            fieldArguments["manifest"],
 	"markers": {
 		{Name: "mediaID", Kind: "string"},
@@ -818,7 +820,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"reportplayback": {
 		{Name: "ambient", Kind: "boolean", Optional: true},
 		{Name: "durationSeconds", Kind: "int", Optional: true},
+		{Name: "eventID", Kind: "string", Optional: true},
 		{Name: "eventTimeMS", Kind: "number", Optional: true},
+		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
 		{Name: "finished", Kind: "boolean", Optional: true},
 		{Name: "grantID", Kind: "string", Optional: true},
 		{Name: "mediaID", Kind: "string"},

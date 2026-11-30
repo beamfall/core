@@ -7500,6 +7500,7 @@ var queryFields = map[string]bool{
 	"transcodeconfig":        true,
 	"livesessions":           true,
 	"managedlivesessions":    true,
+	"offlineowner":           true,
 	"hostmetrics":            true,
 	"playhistory":            true,
 	"playstats":              true,

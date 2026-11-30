@@ -178,6 +178,7 @@ var resultTypes = map[string]any{
 	"transcodeconfig":        TranscodeConfigInfo{},
 	"livesessions":           LiveSessionInfo{},
 	"managedlivesessions":    LiveSessionInfo{},
+	"offlineowner":           OfflineOwnerInfo{},
 	"hostmetrics":            HostMetricsInfo{},
 	"playhistory":            PlayInfo{},
 	"playstats":              PlayStatsInfo{},
