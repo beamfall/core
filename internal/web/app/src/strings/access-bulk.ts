@@ -1,5 +1,8 @@
+import { extensionRequestStrings } from "./extension-request";
+
 export const accessBulkStrings = {
   en: {
+    ...extensionRequestStrings.en,
     accessSchedulesHeading: "Access schedules",
     accessSchedulesLead:
       "Server-enforced weekly time windows for a managed profile. An empty schedule means always allowed.",
@@ -73,6 +76,7 @@ export const accessBulkStrings = {
     bulkOpsUnavailable: "Could not complete the operation.",
   },
   fr: {
+    ...extensionRequestStrings.fr,
     accessSchedulesHeading: "Plages d'accès",
     accessSchedulesLead:
       "Plages horaires hebdomadaires imposées par le serveur pour un profil géré. Une planification vide signifie toujours autorisé.",
@@ -146,6 +150,7 @@ export const accessBulkStrings = {
     bulkOpsUnavailable: "Impossible de terminer l'opération.",
   },
   de: {
+    ...extensionRequestStrings.de,
     accessSchedulesHeading: "Zugriffszeiten",
     accessSchedulesLead:
       "Vom Server erzwungene wöchentliche Zeitfenster für ein verwaltetes Profil. Ein leerer Zeitplan bedeutet immer erlaubt.",
@@ -219,6 +224,7 @@ export const accessBulkStrings = {
     bulkOpsUnavailable: "Vorgang konnte nicht abgeschlossen werden.",
   },
   es: {
+    ...extensionRequestStrings.es,
     accessSchedulesHeading: "Horarios de acceso",
     accessSchedulesLead:
       "Franjas horarias semanales impuestas por el servidor para un perfil gestionado. Un horario vacío significa siempre permitido.",
@@ -291,6 +297,7 @@ export const accessBulkStrings = {
     bulkOpsUnavailable: "No se pudo completar la operación.",
   },
   pt: {
+    ...extensionRequestStrings.pt,
     accessSchedulesHeading: "Horários de acesso",
     accessSchedulesLead:
       "Janelas de tempo semanais impostas pelo servidor para um perfil gerenciado. Um agendamento vazio significa sempre permitido.",

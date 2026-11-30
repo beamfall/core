@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
+import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import {
   fetchNotification,
   fetchSubscriptionNotificationSettings,
@@ -37,6 +37,7 @@ vi.mock("../player/watchPartyStore", () => ({
 vi.mock("@/lib/graphql", () => ({
   fetchNotifications: vi.fn(),
   markNotificationRead: vi.fn(),
+  respondExtension: vi.fn(),
 }));
 
 vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
@@ -171,6 +172,39 @@ describe("NotificationsPage", () => {
     expect(screen.getByText("Extension request")).toBeVisible();
     expect(screen.getByText("1 unread")).toBeVisible();
     expect(fetchNotifications).toHaveBeenCalledWith({ limit: 100 });
+  });
+
+  // feature:access-request-grant
+  it("approves a more-time request with the chosen grant", async () => {
+    const user = userEvent.setup();
+    vi.mocked(respondExtension).mockResolvedValue({
+      id: "request-1",
+      profileID: "p2",
+      triggerSource: "schedule",
+      status: "approved",
+      grantMinutes: 30,
+      createdAt: "2026-06-17T12:00:00Z",
+      expiresAt: "2026-06-17T12:05:00Z",
+      responder: "p1",
+    });
+    renderNotificationsPage();
+
+    await user.click(await screen.findByRole("button", { name: "Approve +30 min" }));
+    expect(respondExtension).toHaveBeenCalledWith("request-1", true, "+30");
+    expect(await screen.findByText("Approved")).toBeVisible();
+  });
+
+  // feature:access-request-grant
+  it("denies a more-time request and reports a lost race", async () => {
+    const user = userEvent.setup();
+    vi.mocked(respondExtension).mockRejectedValue(new Error("already resolved"));
+    renderNotificationsPage();
+
+    await user.click(await screen.findByRole("button", { name: "Deny" }));
+    expect(respondExtension).toHaveBeenCalledWith("request-1", false, undefined);
+    expect(
+      await screen.findByText("This request was already answered or has expired."),
+    ).toBeVisible();
   });
 
   it("marks an unread notification read in place", async () => {

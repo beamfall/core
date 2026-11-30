@@ -22,6 +22,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { ExtensionRequestControl } from "../components/ExtensionRequestControl";
 import { RadioTuning } from "../components/StartRadio";
 import { mediaPath } from "../lib/mediaAddress";
 import {
@@ -2112,6 +2113,11 @@ function FeaturePlayer({
                     {t("playbackServerReason", { reason: state.detail })}
                   </p>
                 </details>
+              ) : null}
+              {state.terminal && session?.profile === "managed" ? (
+                <div className="mt-3">
+                  <ExtensionRequestControl onGranted={() => retry()} />
+                </div>
               ) : null}
               <div className="mt-3">
                 {queueReadFailed ? (

@@ -4,7 +4,8 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
-import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
+import type { ExtensionGrant } from "@/lib/graphql";
+import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
 import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
 import type { NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
@@ -294,6 +295,12 @@ function NotificationRow({
             {t("notificationOpenAccessRequest")}
           </Link>
         )}
+        {notification.kind === "extension-request" && notification.ref && (
+          <ExtensionResponse
+            requestRef={notification.ref}
+            onAnswered={() => onMarkRead(notification.id)}
+          />
+        )}
         {joinable && (
           <Button size="sm" disabled={joining} onClick={() => onJoinParty(notification)}>
             {t(joining ? "watchPartyJoining" : joinLabel)}
@@ -352,4 +359,65 @@ function formatDateTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleString();
+}
+
+// An adult's answer to a "more time" request (ADR-0039 §2.3): approve for a
+// chosen window or deny. The notification ref is the server's approval token.
+// First responder wins, so a lost race reads as already answered.
+const EXTENSION_OPTIONS = [
+  ["+15", "extensionApprove15"],
+  ["+30", "extensionApprove30"],
+  ["+60", "extensionApprove60"],
+  ["finish-item", "extensionApproveFinish"],
+] as const;
+
+function ExtensionResponse({
+  requestRef,
+  onAnswered,
+}: {
+  requestRef: string;
+  onAnswered: () => void;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<"" | "approved" | "denied" | "failed">("");
+
+  async function answer(approve: boolean, grant?: ExtensionGrant) {
+    setBusy(true);
+    try {
+      await respondExtension(requestRef, approve, grant);
+      setOutcome(approve ? "approved" : "denied");
+    } catch {
+      setOutcome("failed");
+    } finally {
+      setBusy(false);
+    }
+    onAnswered();
+  }
+
+  if (outcome !== "") {
+    const key =
+      outcome === "approved"
+        ? "extensionApprovedDone"
+        : outcome === "denied"
+          ? "extensionDeniedDone"
+          : "extensionResolveFailed";
+    return (
+      <span role="status" className="text-sm text-[var(--text-secondary)]">
+        {t(key)}
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      {EXTENSION_OPTIONS.map(([grant, label]) => (
+        <Button key={grant} size="sm" disabled={busy} onClick={() => void answer(true, grant)}>
+          {t(label)}
+        </Button>
+      ))}
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void answer(false)}>
+        {t("extensionDeny")}
+      </Button>
+    </div>
+  );
 }

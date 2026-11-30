@@ -2628,6 +2628,19 @@ export interface HomeShelfPreviewInfo {
   items: SourceItem[];
 }
 
+/** One "more time" request (graph.ExtensionRequestInfo, ADR-0039 §2). */
+export interface ExtensionRequestInfo {
+  id: string;
+  profileID: string;
+  triggerSource: string;
+  /** pending | approved | denied | expired */
+  status: string;
+  grantMinutes: number;
+  createdAt: string;
+  expiresAt: string;
+  responder: string;
+}
+
 /** One per-title access request (graph.AccessRequestInfo, ADR-0113 §2.2). */
 export interface AccessRequestInfo {
   id: string;

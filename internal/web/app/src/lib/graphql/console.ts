@@ -1624,3 +1624,56 @@ export async function resolveAccessRequest(
   );
   return data.resolveaccessrequest;
 }
+
+const EXTENSION_FIELDS =
+  "id profileID triggerSource status grantMinutes createdAt expiresAt responder";
+
+/** Approval options the server accepts (graph extensionGrantMinutes). */
+export type ExtensionGrant = "finish-item" | "+15" | "+30" | "+60";
+
+/**
+ * requestExtension — a managed Profile asks an adult for more time when a
+ * schedule, cap or budget ends playback (ADR-0039 §2.1).
+ */
+export async function requestExtension(
+  triggerSource?: "schedule" | "cap" | "budget",
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ requestextension: import("./types").ExtensionRequestInfo }>(
+    `mutation RequestExtension($triggerSource: String) { requestextension(triggerSource: $triggerSource) { ${EXTENSION_FIELDS} } }`,
+    { triggerSource: triggerSource ?? null },
+    signal,
+  );
+  return data.requestextension;
+}
+
+/** extensionRequest — read one request's current status (requester or adult). */
+export async function fetchExtensionRequest(
+  id: string,
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ extensionrequest: import("./types").ExtensionRequestInfo }>(
+    `query ExtensionRequest($id: String!) { extensionrequest(id: $id) { ${EXTENSION_FIELDS} } }`,
+    { id },
+    signal,
+  );
+  return data.extensionrequest;
+}
+
+/**
+ * respondExtension — an adult approves (with a grant) or denies a pending
+ * request. First responder wins (ADR-0039 §2.3). `id` is the notification ref.
+ */
+export async function respondExtension(
+  id: string,
+  approve: boolean,
+  grant?: ExtensionGrant,
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ respondextension: import("./types").ExtensionRequestInfo }>(
+    `mutation RespondExtension($id: String!, $approve: Boolean, $grant: String) { respondextension(id: $id, approve: $approve, grant: $grant) { ${EXTENSION_FIELDS} } }`,
+    { id, approve, grant: grant ?? null },
+    signal,
+  );
+  return data.respondextension;
+}
