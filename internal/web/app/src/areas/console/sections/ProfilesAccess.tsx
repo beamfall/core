@@ -25,6 +25,8 @@ import {
   fetchAccessSchedule,
   fetchEnforcedFilters,
   fetchLibraries,
+  pendingAccessRequests,
+  resolveAccessRequest,
   revokeAccessGrant,
   setAccessSchedule,
   setCertificationCeiling,
@@ -35,6 +37,7 @@ import {
 } from "@/lib/graphql";
 import type {
   AccessGrantInfo,
+  AccessRequestInfo,
   AccessWindowInput,
   EnforcedFilterPlugin,
   LibraryInfo,
@@ -620,6 +623,7 @@ function ManagedPolicyControls({
         )}
       </Advanced>
 
+      {managed && <AccessRequestList profileID={profileID} />}
       {managed && <AccessGrantList profileID={profileID} />}
     </div>
   );
@@ -681,6 +685,84 @@ function AccessGrantList({ profileID }: { profileID: string }) {
             </ConfirmButton>
           </div>
         ))}
+    </div>
+  );
+}
+
+// AccessRequestList is the adult's pending-request inbox for one managed Profile
+// (ADR-0113 §2.2): each row is granted or denied; the first adult to answer wins.
+function AccessRequestList({ profileID }: { profileID: string }) {
+  const t = useT();
+  const { data, failed, refresh } = useAsync(
+    (signal) => pendingAccessRequests(signal),
+    [profileID],
+  );
+  const [resolving, setResolving] = useState<string | null>(null);
+  const [resolveFailed, setResolveFailed] = useState(false);
+  const rows = (data ?? []).filter(
+    (request) => request.profileID === profileID && request.status === "pending",
+  );
+
+  async function resolve(request: AccessRequestInfo, verdict: "granted" | "denied") {
+    setResolving(request.id);
+    setResolveFailed(false);
+    try {
+      await resolveAccessRequest(request.id, verdict);
+    } catch {
+      setResolveFailed(true);
+    } finally {
+      setResolving(null);
+    }
+    await refresh();
+  }
+
+  if (failed) {
+    return (
+      <div className="border-t border-[var(--border-subtle)] pt-4">
+        <p className="text-xs text-muted-foreground">{t("accessRequestsUnavailable")}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2">
+      <div className="space-y-1">
+        <Label className="text-xs">{t("accessRequestsHeading")}</Label>
+        <p className="text-xs text-muted-foreground">{t("accessRequestsHint")}</p>
+      </div>
+      {data && rows.length === 0 && (
+        <p className="text-xs text-muted-foreground">{t("accessRequestsEmpty")}</p>
+      )}
+      {resolveFailed && (
+        <p role="alert" className="text-xs text-destructive">
+          {t("accessRequestsUnavailable")}
+        </p>
+      )}
+      {rows.map((request) => (
+        <div
+          key={request.id}
+          className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
+        >
+          <span className="truncate font-mono text-xs">{request.mediaID}</span>
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={resolving === request.id}
+              onClick={() => resolve(request, "granted")}
+            >
+              {resolving === request.id ? t("accessRequestResolving") : t("accessRequestGrant")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={resolving === request.id}
+              onClick={() => resolve(request, "denied")}
+            >
+              {t("accessRequestDeny")}
+            </Button>
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

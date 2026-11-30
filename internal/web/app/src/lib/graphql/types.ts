@@ -2617,3 +2617,17 @@ export interface HomeShelfPreviewInfo {
   totalCount: number;
   items: SourceItem[];
 }
+
+/** One per-title access request (graph.AccessRequestInfo, ADR-0113 §2.2). */
+export interface AccessRequestInfo {
+  id: string;
+  profileID: string;
+  mediaID: string;
+  /** pending | resolved */
+  status: string;
+  /** Once resolved: granted | denied | suppressed. */
+  verdict: string;
+  createdAt: string;
+  ttlExpiresAt: string;
+  responder: string;
+}
