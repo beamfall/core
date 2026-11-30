@@ -306,16 +306,10 @@ func (s *Store) UpsertArtworkCandidate(ctx context.Context, mediaID MediaID, slo
 // MarkArtworkCandidateApplied marks one candidate as the materialized image
 // for its Media/slot pair and clears every sibling in the same transaction.
 func (s *Store) MarkArtworkCandidateApplied(ctx context.Context, candidateID string) error {
-	return s.markArtworkCandidateApplied(ctx, candidateID, ExpectedArtworkOwner(ctx), false)
+	return s.markArtworkCandidateApplied(ctx, candidateID, ExpectedArtworkOwner(ctx))
 }
 
-// PinArtworkCandidate checks the expected Library in the same transaction that
-// records the pin and manual slot lock.
-func (s *Store) PinArtworkCandidate(ctx context.Context, candidateID string, libraryID LibraryID) error {
-	return s.markArtworkCandidateApplied(ctx, candidateID, libraryID, true)
-}
-
-func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID string, libraryID LibraryID, pin bool) error {
+func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID string, libraryID LibraryID) error {
 	if strings.TrimSpace(candidateID) == "" {
 		return ValidationError("artwork candidate ID is required")
 	}
@@ -342,11 +336,6 @@ func (s *Store) markArtworkCandidateApplied(ctx context.Context, candidateID str
 	defer tx.Rollback()
 	if libraryID != "" {
 		if err := checkArtworkOwnerOnPlane(ctx, tx, plane, candidate.MediaID, libraryID); err != nil {
-			return err
-		}
-	}
-	if pin {
-		if err := recordFieldProvenanceTx(ctx, tx, candidate.MediaID, ArtworkLockField(candidate.Slot), MutationSourceManual); err != nil {
 			return err
 		}
 	}

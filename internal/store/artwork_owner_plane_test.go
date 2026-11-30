@@ -26,7 +26,7 @@ func TestArtworkSelectionRejectsTrashedLibraryOnBothPlanes(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := ArtworkCandidateID(media.ID, slot, source)
-			if err := st.PinArtworkCandidate(owner, id, media.LibraryID); !errors.Is(err, errPlaneMediaNotFound) {
+			if err := st.MarkArtworkCandidateApplied(owner, id); !errors.Is(err, errPlaneMediaNotFound) {
 				t.Fatalf("pin in trashed Library = %v, want hidden Media", err)
 			}
 			if err := st.RestoreLibrary(ctx, media.LibraryID); err != nil {
