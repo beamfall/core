@@ -6934,6 +6934,10 @@
         "optional": true
       },
       {
+        "name": "historyToken",
+        "kind": "scalar"
+      },
+      {
         "name": "scope",
         "kind": "scalar"
       },
@@ -22183,6 +22187,20 @@
       },
       {
         "name": "title",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "offlineowner",
+    "kind": "object",
+    "children": [
+      {
+        "name": "historyToken",
+        "kind": "scalar"
+      },
+      {
+        "name": "ownerID",
         "kind": "scalar"
       }
     ]
@@ -48876,6 +48894,10 @@
     "field": "reportplayback",
     "kind": "object",
     "children": [
+      {
+        "name": "duplicate",
+        "kind": "scalar"
+      },
       {
         "name": "mediaID",
         "kind": "scalar"

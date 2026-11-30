@@ -903,6 +903,11 @@
       "tier": "session"
     },
     {
+      "field": "offlineowner",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "offlinepacks",
       "effect": "read",
       "tier": "session"
@@ -9097,6 +9102,10 @@
           "name": "exclusionMessage",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "historyToken",
+          "kind": "scalar"
         },
         {
           "name": "scope",
@@ -24348,6 +24357,20 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "offlineowner",
+      "kind": "object",
+      "children": [
+        {
+          "name": "historyToken",
+          "kind": "scalar"
+        },
+        {
+          "name": "ownerID",
           "kind": "scalar"
         }
       ]
@@ -51042,6 +51065,10 @@
       "kind": "object",
       "children": [
         {
+          "name": "duplicate",
+          "kind": "scalar"
+        },
+        {
           "name": "mediaID",
           "kind": "scalar"
         },
@@ -76282,14 +76309,14 @@
         "code": "THROTTLED"
       }
     ],
-    "protocol": 1,
+    "protocol": 2,
     "notes": [
       "The route is authenticated by the Device ID and Device secret headers alone, the same check web session renewal uses; it needs no session. The body is optional: an empty body issues a new session for the Profile of the Device's current session.",
       "Each successful call deletes every session the Device holds and inserts one new session with a new ID, fixed to its Profile, with Reveal locked and no admin window. It never hands back an earlier session. The replaced sessions' transcodes end.",
       "replaces, when present, must be the Device's current session ID, or the call is refused with SESSION_REPLACED before any PIN check, so a refused call counts no PIN attempt. enter requires replaces; enter.profileID names the target Profile and enter.pin is its entry PIN, checked by the switchProfile rule and attempt throttle (PROFILE_PIN_REQUIRED when the PIN is empty, PROFILE_PIN_INCORRECT when wrong, PROFILE_PIN_THROTTLED when the per-Profile, per-Device lane is backing off).",
       "A fixed session never changes Profile: switchProfile refuses it with FORBIDDEN \"fixed session cannot switch profiles\". A Device whose session is fixed enters another Profile through this route instead. Sessions made by enrolment are not fixed and keep switching in place.",
       "ownerID names the Profile on this server. It is random, set when the Profile is created, never changes and is never used again; a deleted Profile's ID is never given to another Profile, so a target that does not exist, including a deleted one, is PROFILE_NOT_FOUND.",
-      "protocol is the offline-ownership level of the binary that made the session: 1 is this route and fixed sessions. Levels are cumulative. A server without the route answers 404.",
+      "protocol is the offline-ownership level of the binary that made the session: 1 is this route and fixed sessions; 2 adds the history token, reportPlayback eventID and expectedHistoryToken, and offlineOwner. Levels are cumulative. A server without the route answers 404.",
       "A refusal answers the status and code listed for its reason, with the body {error, code, reason}. reason is the closed vocabulary listed here; growing it is a wire-contract change, and a client treats an unknown reason as a refusal with no finer meaning."
     ]
   },
@@ -76353,7 +76380,9 @@
       "ACCESS_SCHEDULE_ENDED",
       "UPDATE_REQUIRED",
       "DISPLAY_OFFLINE",
-      "DISPLAY_IN_PARTY"
+      "DISPLAY_IN_PARTY",
+      "HISTORY_MISMATCH",
+      "REPORT_REJECTED"
     ],
     "notes": [
       "Every entry in a GraphQL response's errors array carries extensions.code from the closed vocabulary in codes. Clients branch on the code, never on the message text; growing the vocabulary is a deliberate wire-contract change.",
