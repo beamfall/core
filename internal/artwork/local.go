@@ -3,12 +3,14 @@ package artwork
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -449,7 +451,7 @@ func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root,
 	}
 	if bind {
 		err = s.stageArtwork(ctx, dst, owner, data, func(staged []byte) error {
-			return guard(func() error { return bindSlotLockDigest(dst, want, artworkDigest(staged)) })
+			return guard(func() error { return bindSlotLockDigest(dst, slot, want, artworkDigest(staged)) })
 		})
 		return false, err
 	}
@@ -499,27 +501,70 @@ func (s *Service) releaseLocal(ctx context.Context, dst string, observedAt time.
 	})
 }
 
-// bindSlotLockDigest records digest in a pre-digest marker for want when the
-// active poster has exactly that digest. Any other poster or marker is left
-// alone, so an unrelated upload's journal keeps its claim. The marker keeps
+// bindSlotLockDigest gives a pre-digest marker for want a digest, so it
+// either verifies the active poster or never speaks for it, and later
+// discovery passes skip the unchanged sidecar instead of re-normalizing it
+// (CORE-3764). digest is the sidecar's normalized image.
+//
+//   - The poster has that digest: the marker verifies it.
+//   - A pick holds the poster (a manual marker, or a selection journal for
+//     the slot with exactly the poster's bytes): the marker records the
+//     sidecar's digest and so retires, and the pick's journal keeps its claim.
+//   - Otherwise the sidecar is unchanged (size and mtime match) and nothing
+//     else claims the poster, so it is this sidecar under an older
+//     normalizer: the marker binds to the poster's digest. It stays
+//     protected and is released when the sidecar goes away.
+//
+// An unreadable poster or any other marker is left alone. The marker keeps
 // its mtime, which dates the import for release checks.
-func bindSlotLockDigest(dst string, want slotLock, digest string) error {
+func bindSlotLockDigest(dst, slot string, want slotLock, digest string) error {
 	current, ok := readSlotLock(dst)
 	if !ok || current != want || regularFileExists(generatedMarkerPath(dst)) {
 		return nil
 	}
-	if active, err := fileDigest(dst); err != nil || active != digest {
+	active, err := fileDigest(dst)
+	if err != nil {
 		return nil
 	}
 	info, err := os.Stat(slotLockMarker(dst))
 	if err != nil {
 		return err
 	}
-	want.Digest = digest
+	want.Digest = active
+	if active != digest && posterHeldByPick(dst, slot, active) {
+		want.Digest = digest
+	}
 	if err := writeSlotLock(dst, want); err != nil {
 		return err
 	}
 	return os.Chtimes(slotLockMarker(dst), info.ModTime(), info.ModTime())
+}
+
+// posterHeldByPick reports positive evidence that a pick, not a sidecar,
+// published the active poster: its manual marker, or a pending or retained
+// selection journal for slot whose bytes are exactly the poster's.
+func posterHeldByPick(dst, slot, active string) bool {
+	if regularFileExists(manualMarkerPath(dst)) {
+		return true
+	}
+	dir := filepath.Join(filepath.Dir(dst), selectionDir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), appliedSelectionSuffix)
+		owner, ok := strings.CutPrefix(name, slot+"-")
+		if !ok || len(owner) != sha256.Size*2 || !entry.Type().IsRegular() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, entry.Name())) // #nosec G304 -- slot journal is under the server-owned artwork directory.
+		var record artworkSelection
+		if err == nil && json.Unmarshal(raw, &record) == nil && !record.Revert && artworkDigest(record.Data) == active {
+			return true
+		}
+	}
+	return false
 }
 
 func localLockPredates(dst string, observedAt time.Time) bool {
