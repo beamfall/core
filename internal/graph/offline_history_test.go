@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,5 +317,36 @@ func TestOperatorDeleteHoldsTheOwnersHistoryDeleteLock(t *testing.T) {
 	}
 	if got := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken; got == old {
 		t.Fatal("operator delete did not replace the token")
+	}
+}
+
+// TestGuardedReportAnswersAGoneOwnerAsAMismatch pins round-2 P2: a guarded
+// report whose Profile is deleted after its session resolved answers
+// HISTORY_MISMATCH, as the token precheck would, never REPORT_REJECTED, so the
+// client recovers the same way whichever side of the deletion it hit.
+func TestGuardedReportAnswersAGoneOwnerAsAMismatch(t *testing.T) {
+	handler := newTestHandler(t)
+	ctx := context.Background()
+	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
+	r := httptest.NewRequest(http.MethodPost, "/graphql", nil)
+	authorizeViewer(r)
+	scope, err := handler.auth.ScopeFromRequest(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The precheck passed for this owner; the Profile is then deleted before
+	// the write reads it. Retiring another Profile and pointing the resolved
+	// scope at it reproduces that window deterministically.
+	if err := handler.store.DeleteProfile(ctx, "profile-managed"); err != nil {
+		t.Fatal(err)
+	}
+	scope.ProfileID = "profile-managed"
+	_, err = handler.reportPlayback(ctx, scope, request{Variables: map[string]any{
+		"mediaID": "media-alpha", "positionSeconds": float64(30),
+		"eventID": "event-gone", "expectedHistoryToken": token, "eventTimeMS": float64(1000),
+	}})
+	var reasoned reasonedClientError
+	if !errors.As(err, &reasoned) || reasoned.reason != ErrorReasonHistoryMismatch {
+		t.Fatalf("report after Profile deletion = %#v, want HISTORY_MISMATCH", err)
 	}
 }

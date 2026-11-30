@@ -5210,6 +5210,10 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		return PlaybackReport{}, historyMismatch()
 	case errors.Is(err, store.ErrHistoryLedgerUnkeyed):
 		return PlaybackReport{}, rejectReport("offline report has no Device or session")
+	case errors.Is(err, store.ErrHistoryOwnerGone) && history.EventID != "":
+		// A guarded report answers a gone owner as the precheck does, so the
+		// client recovers the same way whichever side of the deletion it hit.
+		return PlaybackReport{}, historyMismatch()
 	case errors.Is(err, store.ErrHistoryOwnerGone):
 		return PlaybackReport{}, rejectReport("the Profile's history was deleted")
 	case errors.As(err, &invalid):
