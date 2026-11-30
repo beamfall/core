@@ -261,6 +261,16 @@ const playedAtMS = `CASE
 		THEN json_extract(payload, '$.eventTimeMs')
 		ELSE occurred_at_ms END`
 
+// playRunStarts says a report starts a new run (play). Reports without a
+// playback ID start one after a silence longer than playGap in observed time.
+// Reports with a playback ID are taken in receipt order and start one only
+// when both the receipt gap and the gap between their observed times exceed
+// playGap, so a report the client sent late (offline outbox, CORE-3619 C6)
+// still counts toward the play its event time belongs to. A client clock
+// ahead of the server is dated by arrival (playedAtMS), so it cannot join a
+// play by claiming a time it was not observed at.
+const playRunStarts = `prev_ord IS NULL OR (ord_ms - prev_ord > ? AND (part = '' OR ABS(at_ms - prev_ms) > ?))`
+
 // playedStepMS is how much one report adds to its run's watched time.
 //
 // Within a playback ID whose client reports how long it has played
@@ -307,7 +317,7 @@ const playedStepMS = `CASE
 // playback ID (older clients and every report written before CORE-1703) group
 // as they always did: all of a Profile's reports for the Media, in
 // observed-time order. Either kind of run also ends at a silence longer than
-// playGap.
+// playGap (playRunStarts).
 //
 // A play's method is the one that covered most of its watched time, each step
 // credited to the method recorded on the report that ends it (ties go to the
@@ -371,8 +381,8 @@ func (s *Store) derivedPlaysLocked(ctx context.Context, f PlayFilter, since, unt
 			FROM raw
 			WINDOW w AS (PARTITION BY profile_id, media_id, part ORDER BY ord_ms, seq)
 		), run AS (
-			SELECT *, CASE WHEN prev_ord IS NULL OR ord_ms - prev_ord > ? THEN 1 ELSE 0 END AS starts,
-			       SUM(CASE WHEN prev_ord IS NULL OR ord_ms - prev_ord > ? THEN 1 ELSE 0 END)
+			SELECT *, CASE WHEN ` + playRunStarts + ` THEN 1 ELSE 0 END AS starts,
+			       SUM(CASE WHEN ` + playRunStarts + ` THEN 1 ELSE 0 END)
 			           OVER (PARTITION BY profile_id, media_id, part ORDER BY ord_ms, seq
 			                 ROWS UNBOUNDED PRECEDING) AS run_no
 			FROM ev
@@ -404,7 +414,7 @@ func (s *Store) derivedPlaysLocked(ctx context.Context, f PlayFilter, since, unt
 		       first_pos, last_pos, played_ms, keyed
 		FROM result
 		WHERE 1 = 1`
-	args = append(args, playGap.Milliseconds(), playGap.Milliseconds(),
+	args = append(args, playGap.Milliseconds(), playGap.Milliseconds(), playGap.Milliseconds(), playGap.Milliseconds(),
 		playReportGapCap.Milliseconds(), playReportGapCap.Milliseconds())
 	if f.DeviceID != "" {
 		// After grouping, so a play is listed under its own Device.
