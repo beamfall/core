@@ -5195,6 +5195,10 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	switch {
 	case errors.Is(err, store.ErrHistoryMismatch):
 		return PlaybackReport{}, historyMismatch()
+	case errors.Is(err, store.ErrHistoryLedgerUnkeyed):
+		return PlaybackReport{}, rejectReport("offline report has no Device or session")
+	case errors.Is(err, store.ErrHistoryOwnerGone):
+		return PlaybackReport{}, rejectReport("the Profile's history was deleted")
 	case errors.Is(err, store.ErrHistoryEventDuplicate):
 		stored, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 		if err != nil {
@@ -5242,7 +5246,7 @@ func (h *Handler) reportHistoryGuard(ctx context.Context, scope auth.Scope, req 
 	if err := store.ValidateHistoryEventID(eventID); err != nil {
 		return store.HistoryGuard{}, rejectReport(clientError(err.Error()))
 	}
-	return store.HistoryGuard{OwnerID: scope.OwnerID, EventID: eventID, ExpectedToken: expected}, nil
+	return store.HistoryGuard{OwnerID: scope.OwnerID, EventID: eventID, ExpectedToken: expected, SessionID: scope.SessionID}, nil
 }
 
 // RecordPlaybackProgress records a playback position reported through the

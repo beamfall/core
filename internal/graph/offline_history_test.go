@@ -1,10 +1,15 @@
 package graph
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+
+	"github.com/beamfall/core/internal/auth"
 )
 
 const offlineOwnerQuery = `{"query":"{ offlineOwner { ownerID historyToken } }"}`
@@ -132,5 +137,41 @@ func TestDeleteMyEngagementHistoryToken(t *testing.T) {
 	wantReason(t, "report under the replaced token", errs, ErrorCodeConflict, ErrorReasonHistoryMismatch)
 	if report, errs := guardedReport(t, handler, "media-alpha", "event-new", result.HistoryToken, 300); len(errs) != 0 || report.Duplicate {
 		t.Fatalf("report under the new token = %#v, %#v", report, errs)
+	}
+}
+
+// TestReportHistoryGuardRefusesPlayerBoundScopes pins C6 for player-bound
+// sessions: a report naming eventID or expectedHistoryToken is refused with
+// REPORT_REJECTED before any token read, and an unguarded one passes on to the
+// store, which still refuses a tombstoned owner. A Profile session's guard
+// carries its session ID so a Device-less ledger entry is keyed by it.
+func TestReportHistoryGuardRefusesPlayerBoundScopes(t *testing.T) {
+	handler := newTestHandler(t)
+	ctx := context.Background()
+	player := auth.Scope{SessionID: "session-display", ProfileID: "profile-player", PlayerProfileID: "profile-player", OwnerID: "owner-player"}
+	for _, vars := range []map[string]any{
+		{"eventID": "event-1", "expectedHistoryToken": "ht-x"},
+		{"eventID": "event-1"},
+		{"expectedHistoryToken": "ht-x"},
+	} {
+		_, err := handler.reportHistoryGuard(ctx, player, request{Variables: vars})
+		var reasoned reasonedClientError
+		if !errors.As(err, &reasoned) || reasoned.reason != ErrorReasonReportRejected || !strings.Contains(err.Error(), "player-bound") {
+			t.Fatalf("player-bound guard %v err = %v, want REPORT_REJECTED", vars, err)
+		}
+	}
+	if guard, err := handler.reportHistoryGuard(ctx, player, request{Variables: map[string]any{}}); err != nil || guard.Active() {
+		t.Fatalf("unguarded player-bound report = %+v, %v; want no guard", guard, err)
+	}
+
+	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
+	profile, err := handler.store.Profile(ctx, "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer := auth.Scope{SessionID: "session-default", ProfileID: "profile-default", OwnerID: profile.OwnerID}
+	guard, err := handler.reportHistoryGuard(ctx, viewer, request{Variables: map[string]any{"eventID": "event-1", "expectedHistoryToken": token}})
+	if err != nil || guard.SessionID != "session-default" || guard.OwnerID != profile.OwnerID {
+		t.Fatalf("viewer guard = %+v, %v; want the session and owner", guard, err)
 	}
 }

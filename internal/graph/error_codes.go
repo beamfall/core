@@ -355,6 +355,8 @@ var clientErrorCodes = map[string]ErrorCode{
 	"offline owner not found":                                                              ErrorCodeNotFound,  // CORE-3619
 	"offline ownership needs a Profile session":                                            ErrorCodeForbidden, // CORE-3619
 	"history token does not match":                                                         ErrorCodeConflict,  // CORE-3619
+	"offline report has no Device or session":                                              ErrorCodeInvalid,   // CORE-3619
+	"the Profile's history was deleted":                                                    ErrorCodeConflict,  // CORE-3619
 	"the session is bound to another profile":                                              ErrorCodeConflict,
 	"session has no active playback":                                                       ErrorCodeConflict,
 	"scan preview token was already used":                                                  ErrorCodeConflict,
