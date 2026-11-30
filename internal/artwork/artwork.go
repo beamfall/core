@@ -1098,9 +1098,10 @@ func (s *Service) RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, o
 	defer unlock()
 
 	// Only a marker that still verifies the active poster speaks for the
-	// sidecar; a stale one fails closed and leaves the poster alone.
-	_, locked := readSlotLock(dst)
-	if locked && (!sidecarSupersedes(dst) || !localLockPredates(dst, observedAt)) {
+	// sidecar; a stale one fails closed and leaves the poster alone. A
+	// pre-digest marker whose sidecar is gone locks nothing.
+	marker, locked := readSlotLock(dst)
+	if locked && !legacySidecarGone(marker) && (!sidecarSupersedes(dst) || !localLockPredates(dst, observedAt)) {
 		return nil
 	}
 	manual, err := s.store.ArtworkSlotManual(ctx, id, SlotPoster)

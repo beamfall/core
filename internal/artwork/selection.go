@@ -322,22 +322,67 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 // sidecarSupersedes reports whether the active poster is the completed local
 // sidecar its lock marker records: the marker names the digest of the poster
 // that is active now, and the file verifies against it. A marker that a
-// rename stripped, that predates digests, or that survived a later pick
-// never matches, so the journal or applied candidate wins.
+// rename stripped or that survived a later pick never matches, so the journal
+// or applied candidate wins. A marker written before digests existed is
+// trusted once, while its sidecar still exists, and is then bound to the
+// active poster's digest.
 func sidecarSupersedes(dst string) bool {
 	lock, ok := readSlotLock(dst)
-	if !ok || lock.Source != SourceLocal || lock.Digest == "" ||
-		!nonEmptyRegularFile(dst) || regularFileExists(generatedMarkerPath(dst)) {
+	if !ok || lock.Source != SourceLocal || !nonEmptyRegularFile(dst) || regularFileExists(generatedMarkerPath(dst)) {
 		return false
 	}
-	file, err := os.Open(dst) // #nosec G304 -- slot is under the server-owned artwork directory.
+	digest, err := fileDigest(dst)
 	if err != nil {
 		return false
 	}
+	if lock.Digest != "" {
+		return lock.Digest == digest
+	}
+	if legacySidecarGone(lock) {
+		return false
+	}
+	backfillSlotLockDigest(dst, lock, digest)
+	return true
+}
+
+// legacySidecarGone reports whether lock predates digests and its sidecar no
+// longer exists, so it no longer speaks for any poster.
+func legacySidecarGone(lock slotLock) bool {
+	if lock.Source != SourceLocal || lock.Digest != "" {
+		return false
+	}
+	if lock.Size <= 0 || lock.Path == "" {
+		return true
+	}
+	info, err := os.Lstat(lock.Path)
+	return err != nil || !info.Mode().IsRegular()
+}
+
+// backfillSlotLockDigest binds a pre-digest marker to the active poster. It
+// keeps the marker's mtime, which dates the import for release checks; a
+// failed write leaves the legacy marker to be bound on a later read.
+func backfillSlotLockDigest(dst string, lock slotLock, digest string) {
+	info, err := os.Stat(lockMarkerPath(dst))
+	if err != nil {
+		return
+	}
+	lock.Digest = digest
+	if writeSlotLock(dst, lock) == nil {
+		_ = os.Chtimes(lockMarkerPath(dst), info.ModTime(), info.ModTime())
+	}
+}
+
+func fileDigest(path string) (string, error) {
+	file, err := os.Open(path) // #nosec G304 -- slot is under the server-owned artwork directory.
+	if err != nil {
+		return "", err
+	}
 	defer file.Close()
 	hash := sha256.New()
-	_, err = io.Copy(hash, file)
-	return err == nil && lock.Digest == hex.EncodeToString(hash.Sum(nil))
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func holdUnverifiedPoster(dst string) error {
