@@ -100,6 +100,16 @@ const (
 	// ErrorReasonDisplayInParty: a controller sent a non-stop D4 command to a
 	// player display that is currently joined to a party session (ADR-0240 D10).
 	ErrorReasonDisplayInParty ErrorReason = "DISPLAY_IN_PARTY"
+	// ErrorReasonHistoryMismatch: reportPlayback or deleteMyEngagement named,
+	// in expectedHistoryToken, a history token that is not the owner's current
+	// one: a deletion replaced it, or the Profile was deleted (CORE-3619, C6,
+	// C7). Nothing was written; the client drops the events it names.
+	ErrorReasonHistoryMismatch ErrorReason = "HISTORY_MISMATCH"
+	// ErrorReasonReportRejected: reportPlayback was refused for a reason a
+	// retry cannot change (unknown or hidden Media, an invalid argument). It
+	// keeps the refusal's code; the client removes the one event it answers
+	// (CORE-3619, C10).
+	ErrorReasonReportRejected ErrorReason = "REPORT_REJECTED"
 )
 
 // ErrorReasons returns the closed reason vocabulary in its documented order.
@@ -113,6 +123,8 @@ func ErrorReasons() []ErrorReason {
 		ErrorReasonUpdateRequired,
 		ErrorReasonDisplayOffline,
 		ErrorReasonDisplayInParty,
+		ErrorReasonHistoryMismatch,
+		ErrorReasonReportRejected,
 	}
 }
 
@@ -336,6 +348,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"another offline pack build for the same selection is running; retry when it finishes": ErrorCodeConflict,
 	"the previous offline pack build is still finishing; retry shortly":                    ErrorCodeConflict,
 	"queue has items; pass confirmReplace to replace it":                                   ErrorCodeConflict,
+	"history token does not match":                                                         ErrorCodeConflict, // CORE-3619
 	"the session is bound to another profile":                                              ErrorCodeConflict,
 	"session has no active playback":                                                       ErrorCodeConflict,
 	"scan preview token was already used":                                                  ErrorCodeConflict,
