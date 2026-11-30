@@ -552,7 +552,7 @@ func (s *scanWalkState) applyMediaArtworkSlot(key localArtSlot, sidecar string) 
 	}
 	root, abs, err := s.importPaths(sidecar)
 	if err == nil {
-		_, err = s.localArtwork.ImportLocalArtwork(s.ctx, key.media, key.slot, root, abs)
+		_, err = s.localArtwork.ImportLocalArtwork(store.WithArtworkOwner(s.ctx, s.req.LibraryID), key.media, key.slot, root, abs)
 	}
 	if err != nil {
 		slog.Warn("importing local artwork failed", "media", key.media, "slot", key.slot, "error", err.Error())
@@ -695,14 +695,14 @@ func (s *scanWalkState) applyDeferredArtwork() {
 		}
 		if embedded, ok := s.localArtwork.(embeddedPosterRefresher); ok && s.folderPosters && key.slot == "poster" {
 			ctx, cancel := context.WithTimeout(s.ctx, probeTimeout)
-			err := embedded.RefreshEmbeddedPoster(ctx, key.media, s.startedAt)
+			err := embedded.RefreshEmbeddedPoster(store.WithArtworkOwner(ctx, s.req.LibraryID), key.media, s.startedAt)
 			cancel()
 			if err != nil {
 				slog.Warn("refreshing embedded poster failed", "media", key.media, "error", err)
 			}
 			continue
 		}
-		if err := s.localArtwork.ReleaseLocalArtwork(s.ctx, key.media, key.slot, s.startedAt); err != nil {
+		if err := s.localArtwork.ReleaseLocalArtwork(store.WithArtworkOwner(s.ctx, s.req.LibraryID), key.media, key.slot, s.startedAt); err != nil {
 			slog.Warn("releasing local artwork failed", "media", key.media, "slot", key.slot, "error", err.Error())
 		}
 	}

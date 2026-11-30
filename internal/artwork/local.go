@@ -134,29 +134,72 @@ func (s *Service) RevertManualArtwork(ctx context.Context, id store.MediaID, slo
 	if !ValidSlot(slot) {
 		return fmt.Errorf("unknown artwork slot %q", slot)
 	}
+	owner, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	unlock, err := s.lockMediaArtwork(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.revertManualArtworkLocked(ctx, id, owner, slot)
+}
+
+func (s *Service) revertManualArtworkLocked(ctx context.Context, id store.MediaID, owner store.LibraryID, slot string) error {
 	dst := s.ArtworkPath(id, slot)
-	if lock, locked := readSlotLock(dst); locked && lock.Source == SourceLocal && lock.Path != "" {
-		if root := s.sidecarRoot(ctx, id, lock.Path); root != "" {
-			// Removing only the slot file keeps the marker, so importLocal
-			// sees a missing slot and imports the sidecar again.
-			if err := s.removeSlotFiles(ctx, dst, false); err != nil {
-				return err
-			}
-			if _, err := s.ImportLocalArtwork(ctx, id, slot, root, lock.Path); err == nil {
+	guard := func(use func() error) error {
+		return s.store.WithPlaintextMediaArtwork(ctx, id, owner, use)
+	}
+	var lock slotLock
+	if err := guard(func() error {
+		lock, _ = readSlotLock(dst)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if lock.Source == SourceLocal && lock.Path != "" {
+		if root := s.sidecarRoot(ctx, owner, lock.Path); root != "" {
+			if changed, err := s.importLocalLocked(ctx, dst, string(id), slot, root, lock.Path, nil, guard, true); err == nil && changed {
 				return nil
 			}
 		}
 	}
-	return s.removeSlotFiles(ctx, dst, true)
+	return guard(func() error {
+		for _, path := range []string{dst, legacyOverlayPath(dst)} {
+			if path == "" {
+				continue
+			}
+			for _, member := range []string{path, lockMarkerPath(path), dominantColorPath(path), path + ".source-fingerprint"} {
+				if err := os.Remove(member); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+			if err := removeProvenanceMarkers(path); err != nil {
+				return err
+			}
+			for bucket := range bucketWidths {
+				member := filepath.Join(filepath.Dir(path), slot+"."+bucket+filepath.Ext(path))
+				if err := os.Remove(member); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+			s.versions.forget(path)
+		}
+		err := syncDir(filepath.Dir(dst))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
 }
 
 // sidecarRoot returns the Media's Library root that contains path, or "".
-func (s *Service) sidecarRoot(ctx context.Context, id store.MediaID, path string) string {
+func (s *Service) sidecarRoot(ctx context.Context, libraryID store.LibraryID, path string) string {
 	if s.store == nil || !filepath.IsAbs(path) {
-		return ""
-	}
-	libraryID, err := s.store.MediaLibraryID(ctx, id)
-	if err != nil {
 		return ""
 	}
 	roots, err := s.store.LibraryRoots(ctx, libraryID)
@@ -169,26 +212,6 @@ func (s *Service) sidecarRoot(ctx context.Context, id store.MediaID, path string
 		}
 	}
 	return ""
-}
-
-// removeSlotFiles removes a slot file and its generated marker and, when
-// markers is set, its lock markers too.
-func (s *Service) removeSlotFiles(ctx context.Context, dst string, markers bool) error {
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	paths := []string{dst}
-	if markers {
-		paths = append(paths, slotLockMarker(dst), lockMarkerPath(dst))
-	}
-	for _, path := range paths {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return removeProvenanceMarkers(dst)
 }
 
 // ImportLocalArtwork imports a curated sidecar image file into a Media slot
@@ -204,14 +227,27 @@ func (s *Service) ImportLocalArtwork(ctx context.Context, id store.MediaID, slot
 	if !ValidSlot(slot) {
 		return false, fmt.Errorf("unknown artwork slot %q", slot)
 	}
-	if s.isSealed(ctx, id) || s.isEncrypted(ctx, id) {
+	owner, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	ctx = store.WithArtworkOwner(ctx, owner)
+	guard := func(use func() error) error {
+		return s.store.WithPlaintextMediaArtwork(ctx, id, owner, use)
 	}
 	var operatorOwned func() (bool, error)
 	if s.store != nil {
 		operatorOwned = func() (bool, error) { return s.store.ArtworkSlotManual(ctx, id, slot) }
 	}
-	changed, err := s.importLocal(ctx, s.ArtworkPath(id, slot), string(id), slot, root, path, operatorOwned)
+	var changed bool
+	err = s.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		var err error
+		changed, err = s.importLocalLocked(ctx, s.ArtworkPath(id, slot), string(id), slot, root, path, operatorOwned, guard, false)
+		return err
+	})
 	if err == nil && slot == SlotPoster {
 		s.ClearImportedAudioThumb(ctx, id)
 	}
@@ -226,8 +262,7 @@ func (s *Service) ClearImportedAudioThumb(ctx context.Context, id store.MediaID)
 	if s.store == nil || !s.IsImportedArtwork(id, SlotThumb) {
 		return
 	}
-	dst := s.ArtworkPath(id, SlotThumb)
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	unlock, err := s.lockMediaArtwork(ctx, id)
 	if err != nil {
 		return
 	}
@@ -252,12 +287,19 @@ func (s *Service) clearImportedAudioThumbLocked(ctx context.Context, id store.Me
 	if err != nil || manual {
 		return
 	}
-	_ = os.Remove(dst)
-	_ = removeProvenanceMarkers(dst)
-	for bucket := range bucketWidths {
-		_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotThumb+"."+bucket+filepath.Ext(dst)))
+	owner := store.ExpectedArtworkOwner(ctx)
+	if owner == "" {
+		owner = media.LibraryID
 	}
-	s.versions.forget(dst)
+	_ = s.store.WithPlaintextMediaArtwork(ctx, id, owner, func() error {
+		_ = os.Remove(dst)
+		_ = removeProvenanceMarkers(dst)
+		for bucket := range bucketWidths {
+			_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotThumb+"."+bucket+filepath.Ext(dst)))
+		}
+		s.versions.forget(dst)
+		return nil
+	})
 }
 
 // ReleaseLocalArtwork removes a Media slot's local lock when no sidecar
@@ -269,7 +311,19 @@ func (s *Service) ReleaseLocalArtwork(ctx context.Context, id store.MediaID, slo
 	if !ValidSlot(slot) {
 		return fmt.Errorf("unknown artwork slot %q", slot)
 	}
-	return s.releaseLocal(ctx, s.ArtworkPath(id, slot), observedAt)
+	owner, err := s.importOwner(ctx, id)
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ctx = store.WithArtworkOwner(ctx, owner)
+	return s.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		return s.releaseLocal(ctx, s.ArtworkPath(id, slot), observedAt, func(use func() error) error {
+			return s.store.WithPlaintextMediaArtwork(ctx, id, owner, use)
+		})
+	})
 }
 
 // ImportEntityLocalArtwork is ImportLocalArtwork for an Entity slot, used for
@@ -286,11 +340,11 @@ func (s *Service) ImportEntityLocalArtwork(ctx context.Context, id store.EntityI
 	}
 	dst := s.EntityArtworkPath(id, slot)
 	if slot != SlotPoster {
-		return s.importLocal(ctx, dst, string(id), slot, root, path, nil)
+		return s.importLocal(ctx, dst, string(id), slot, root, path, nil, unguardedArtwork)
 	}
 	s.entityPosterMu.Lock()
 	defer s.entityPosterMu.Unlock()
-	changed, err := s.importLocal(ctx, dst, string(id), slot, root, path, nil)
+	changed, err := s.importLocal(ctx, dst, string(id), slot, root, path, nil, unguardedArtwork)
 	if err != nil {
 		return changed, err
 	}
@@ -305,7 +359,7 @@ func (s *Service) ReleaseEntityLocalArtwork(ctx context.Context, id store.Entity
 	if !ValidSlot(slot) {
 		return fmt.Errorf("unknown artwork slot %q", slot)
 	}
-	return s.releaseLocal(ctx, s.EntityArtworkPath(id, slot), observedAt)
+	return s.releaseLocal(ctx, s.EntityArtworkPath(id, slot), observedAt, unguardedArtwork)
 }
 
 // entityProtected reports whether the Entity's Library is Sealed or Encrypted,
@@ -326,7 +380,18 @@ func (s *Service) entityProtected(ctx context.Context, id store.EntityID) bool {
 // operatorOwned, when set, is asked before a changed sidecar is imported: an
 // operator pick (store.ArtworkSlotManual) outranks a sidecar until the
 // operator reverts it, so the slot is left alone.
-func (s *Service) importLocal(ctx context.Context, dst, owner, slot, root, src string, operatorOwned func() (bool, error)) (bool, error) {
+func unguardedArtwork(use func() error) error { return use() }
+
+func (s *Service) importLocal(ctx context.Context, dst, owner, slot, root, src string, operatorOwned func() (bool, error), guard func(func() error) error) (bool, error) {
+	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	return s.importLocalLocked(ctx, dst, owner, slot, root, src, operatorOwned, guard, false)
+}
+
+func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root, src string, operatorOwned func() (bool, error), guard func(func() error) error, force bool) (bool, error) {
 	if !filepath.IsAbs(root) || !filepath.IsAbs(src) {
 		return false, fmt.Errorf("local artwork path %q or root %q is not absolute", src, root)
 	}
@@ -334,63 +399,60 @@ func (s *Service) importLocal(ctx context.Context, dst, owner, slot, root, src s
 	if err != nil || !filepath.IsLocal(rel) {
 		return false, fmt.Errorf("local artwork %q is outside the library root", src)
 	}
-	libraryRoot, err := os.OpenRoot(root)
-	if err != nil {
-		return false, err
-	}
-	defer libraryRoot.Close()
-	info, err := libraryRoot.Lstat(rel)
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("local artwork %q is not a regular file", src)
-	}
-	if info.Size() == 0 || info.Size() > maxLocalArtworkBytes {
-		return false, fmt.Errorf("local artwork %q has unsupported size %d", src, info.Size())
-	}
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
-	want := slotLock{Source: SourceLocal, Path: src, Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()}
-	current, hadLock := readSlotLock(dst)
-	if hadLock && current == want && nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
-		return false, nil
-	}
 	if operatorOwned != nil {
 		if owned, err := operatorOwned(); err != nil || owned {
 			return false, err
 		}
 	}
-	data, err := readLocalImage(libraryRoot, rel, src, info)
-	if err != nil {
-		return false, err
-	}
-	// Lock before publishing: a pending marker (no size or time, so it never
-	// matches a sidecar) protects the slot if the import is interrupted, and
-	// the next rescan retries it.
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return false, err
-	}
-	if err := writeSlotLock(dst, slotLock{Source: SourceLocal, Path: src}); err != nil {
-		return false, err
-	}
-	if err := s.importArtwork(ctx, dst, owner, slot, data); err != nil {
-		if !hadLock {
-			_ = os.Remove(lockMarkerPath(dst))
+	var want slotLock
+	var data []byte
+	err = guard(func() error {
+		libraryRoot, err := os.OpenRoot(root)
+		if err != nil {
+			return err
 		}
+		defer libraryRoot.Close()
+		info, err := libraryRoot.Lstat(rel)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("local artwork %q is not a regular file", src)
+		}
+		if info.Size() == 0 || info.Size() > maxLocalArtworkBytes {
+			return fmt.Errorf("local artwork %q has unsupported size %d", src, info.Size())
+		}
+		want = slotLock{Source: SourceLocal, Path: src, Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()}
+		current, hadLock := readSlotLock(dst)
+		if !force && hadLock && current == want && nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
+			return nil
+		}
+		data, err = readLocalImage(libraryRoot, rel, src, info)
+		return err
+	})
+	if err != nil || len(data) == 0 {
 		return false, err
 	}
-	s.recordDominantColor(dst, slot)
-	if err := removeProvenanceMarkers(dst); err != nil {
-		return false, err
-	}
-	if err := writeSlotLock(dst, want); err != nil {
-		return false, err
-	}
-	return true, nil
+	err = s.stageArtwork(ctx, dst, owner, data, func(staged []byte) error {
+		return guard(func() error {
+			// A pending marker protects the slot if publication is interrupted.
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				return err
+			}
+			if err := writeSlotLock(dst, slotLock{Source: SourceLocal, Path: src}); err != nil {
+				return err
+			}
+			if err := s.publishArtwork(staged, dst, slot); err != nil {
+				return err
+			}
+			s.recordDominantColor(dst, slot)
+			if err := removeProvenanceMarkers(dst); err != nil {
+				return err
+			}
+			return writeSlotLock(dst, want)
+		})
+	})
+	return err == nil, err
 }
 
 func writeSlotLock(dst string, lock slotLock) error {
@@ -398,20 +460,22 @@ func writeSlotLock(dst string, lock slotLock) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomicFile(lockMarkerPath(dst), marker, nil)
+	return writeAtomicFile(lockMarkerPath(dst), marker)
 }
 
-func (s *Service) releaseLocal(ctx context.Context, dst string, observedAt time.Time) error {
+func (s *Service) releaseLocal(ctx context.Context, dst string, observedAt time.Time, guard func(func() error) error) error {
 	unlock, err := s.lockDerivative(ctx, filepath.Dir(dst))
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	current, ok := readSlotLock(dst)
-	if !ok || current.Source != SourceLocal || !localLockPredates(dst, observedAt) {
-		return nil
-	}
-	return removeLocalLock(dst)
+	return guard(func() error {
+		current, ok := readSlotLock(dst)
+		if !ok || current.Source != SourceLocal || !localLockPredates(dst, observedAt) {
+			return nil
+		}
+		return removeLocalLock(dst)
+	})
 }
 
 func localLockPredates(dst string, observedAt time.Time) bool {

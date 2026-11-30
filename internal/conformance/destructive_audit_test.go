@@ -38,6 +38,7 @@ func storeAudit(action string, functions ...string) destructiveAuditRequirement 
 // non-destructive Store calls live in knownNonSeamGraphStoreMethods; destructive
 // names must never be hidden there.
 var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
+	"ApplyArtworkCandidate":         storeAudit("ActivityArtworkPin", "publishArtworkCandidate"),
 	"SetOperatorMediaRelation":      storeAudit("ActivitySetMediaRelation", "publishMediaRelationActivityLocked"),
 	"RemoveOperatorMediaRelation":   storeAudit("ActivityRemoveMediaRelation", "publishMediaRelationActivityLocked"),
 	"BatchRenameManagedPaths":       graphAudit("ActivityManagedFileMove"),
@@ -67,7 +68,6 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"RestoreMedia":                  graphAudit("ActivityMediaRestore"),
 	"TrashCollection":               graphAudit("ActivityCollectionTrash"),
 	"TrashMedia":                    graphAudit("ActivityMediaTrash"),
-	"UpsertArtworkCandidate":        graphAudit("ActivityArtworkPin"),
 }
 
 type destructiveAuditFinding struct {

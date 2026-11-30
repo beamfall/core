@@ -603,7 +603,7 @@ func (e *Emitter) withArtwork(ctx context.Context, n Notification, targets []End
 	}
 	for _, ep := range targets {
 		if f := ep.format(); f == FormatDiscord || f == FormatNtfy {
-			art, err := e.artwork.Artwork(ctx, store.MediaID(n.MediaID))
+			art, err := e.artwork.Artwork(store.WithArtworkOwner(ctx, store.LibraryID(n.artworkLibraryID)), store.MediaID(n.MediaID))
 			if err == nil && art != nil && len(art.Data) > 0 && len(art.Data) <= maxArtworkBytes {
 				n.artwork = art
 			}

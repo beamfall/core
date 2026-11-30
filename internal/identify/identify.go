@@ -817,6 +817,17 @@ func (s *Service) applyCommit(ctx context.Context, mediaID store.MediaID, plugin
 	if strings.TrimSpace(candidateID) == "" {
 		return errors.New("identify: candidate ID is required")
 	}
+	if store.ExpectedArtworkOwner(ctx) == "" {
+		if owners, ok := s.store.(interface {
+			MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
+		}); ok {
+			owner, err := owners.MediaLibrary(ctx, mediaID)
+			if err != nil {
+				return err
+			}
+			ctx = store.WithArtworkOwner(ctx, owner)
+		}
+	}
 	bundle, spec, result, err := s.lookup(ctx, pluginID, scraperID, candidateID, mediaID, edit.OperatorOrdinal, edit.ClearOrdinal)
 	if err != nil {
 		return err
@@ -1525,12 +1536,18 @@ func artworkActionStillPending(ctx context.Context, actions ArtworkActionStore, 
 		return false, err
 	}
 	return slices.ContainsFunc(current, func(action store.ArtworkAction) bool {
-		return action.Revision == target.Revision && action.Slot == target.Slot
+		return action.Revision == target.Revision && action.Slot == target.Slot && action.LibraryID == target.LibraryID
 	}), nil
 }
 
 func (s *Service) completeArtworkAction(ctx context.Context, actions ArtworkActionStore, action store.ArtworkAction) bool {
-	outcome := s.applyArtworkSlot(ctx, action.MediaID, action.PluginID, action.ScraperID, action.Slot, action.SourceURL)
+	if owner := store.ExpectedArtworkOwner(ctx); owner != "" && owner != action.LibraryID {
+		return false
+	}
+	outcome := "import-failed"
+	if action.LibraryID != "" {
+		outcome = s.applyArtworkSlot(store.WithArtworkOwner(ctx, action.LibraryID), action.MediaID, action.PluginID, action.ScraperID, action.Slot, action.SourceURL)
+	}
 	done, err := actions.CompleteArtworkAction(ctx, action, outcome)
 	if err != nil {
 		slog.Debug("identify: artwork action completion failed", "slot", action.Slot, "error", err.Error())
@@ -1571,6 +1588,15 @@ func (s *Service) ReplayArtworkActions(ctx context.Context) (int, error) {
 // applyArtworkSlot fetches and imports one slot's provider artwork and
 // reports the outcome recorded on its artwork action.
 func (s *Service) applyArtworkSlot(ctx context.Context, mediaID store.MediaID, pluginID, scraperID, slot, rawURL string) string {
+	if owners, ok := s.store.(interface {
+		MediaLibrary(context.Context, store.MediaID) (store.LibraryID, error)
+	}); ok {
+		libraryID, err := owners.MediaLibrary(ctx, mediaID)
+		if expected := store.ExpectedArtworkOwner(ctx); err != nil || (expected != "" && libraryID != expected) {
+			return "import-failed"
+		}
+		ctx = store.WithArtworkOwner(ctx, libraryID)
+	}
 	if s.candidates != nil {
 		if err := s.candidates.UpsertArtworkCandidate(ctx, mediaID, slot, rawURL, pluginID, scraperID); err != nil {
 			slog.Debug("identify: artwork candidate upsert failed", "slot", slot, "error", err.Error())
@@ -1611,20 +1637,34 @@ func (s *Service) applyArtworkSlot(ctx context.Context, mediaID store.MediaID, p
 		}
 		return true
 	}
-	imported, err := s.importArtworkIf(ctx, mediaID, slot, data, stillWanted)
-	if err != nil {
-		slog.Debug("identify: artwork import failed", "slot", slot, "error", err.Error())
+	var imported bool
+	publish := func(ctx context.Context) error {
+		var err error
+		imported, err = s.importArtworkIf(ctx, mediaID, slot, data, stillWanted)
+		if err != nil || !imported || s.candidates == nil {
+			return err
+		}
+		id := store.ArtworkCandidateID(mediaID, slot, rawURL)
+		if err := s.candidates.MarkArtworkCandidateApplied(ctx, id); err != nil {
+			slog.Debug("identify: artwork candidate apply mark failed", "slot", slot, "error", err.Error())
+		}
+		return nil
+	}
+	var errImport error
+	if mutations, ok := s.artwork.(interface {
+		WithMediaArtworkMutation(context.Context, store.MediaID, func(context.Context) error) error
+	}); ok {
+		errImport = mutations.WithMediaArtworkMutation(ctx, mediaID, publish)
+	} else {
+		errImport = publish(ctx)
+	}
+	if errImport != nil {
+		slog.Debug("identify: artwork import failed", "slot", slot, "error", errImport.Error())
 		s.embeddedPosterFallback(ctx, mediaID, video)
 		return "import-failed"
 	}
 	if !imported {
 		return "kept"
-	}
-	if s.candidates != nil {
-		id := store.ArtworkCandidateID(mediaID, slot, rawURL)
-		if err := s.candidates.MarkArtworkCandidateApplied(ctx, id); err != nil {
-			slog.Debug("identify: artwork candidate apply mark failed", "slot", slot, "error", err.Error())
-		}
 	}
 	return "imported"
 }

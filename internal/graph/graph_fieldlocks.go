@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
@@ -48,11 +49,6 @@ func (h *Handler) mediaFieldLocks(ctx context.Context, scope auth.Scope, req req
 	return fieldLockInfos(locks), nil
 }
 
-// manualArtworkReverter gives an artwork slot back from an operator pick.
-type manualArtworkReverter interface {
-	RevertManualArtwork(ctx context.Context, id store.MediaID, slot string) error
-}
-
 // artworkSlotForLockField returns the artwork slot whose lock field is field.
 func artworkSlotForLockField(field string) (string, bool) {
 	for _, slot := range artwork.KnownSlots {
@@ -84,26 +80,39 @@ func (h *Handler) setMediaFieldLock(ctx context.Context, scope auth.Scope, req r
 		return nil, clientError("locked is required")
 	}
 	revert, _ := newVars(req).Bool("revert")
-	locks, err := h.store.SetMediaFieldLock(ctx, store.MediaID(mediaID), field, locked, scope.LibraryFilter())
+	id := store.MediaID(mediaID)
+	media, err := h.store.Media(ctx, id, scope.LibraryFilter())
 	if err != nil {
 		return nil, err
 	}
+	ctx = store.WithArtworkOwner(ctx, media.LibraryID)
 	slot, isArtwork := artworkSlotForLockField(field)
 	revertArtwork := revert && !locked && isArtwork
-	if revertArtwork {
-		if err := h.store.ClearArtworkSlotApplied(ctx, store.MediaID(mediaID), slot); err != nil {
-			return nil, err
+	var locks []store.MediaFieldLock
+	var changed bool
+	update := func(ctx context.Context) error {
+		var err error
+		if revertArtwork {
+			locks, err = h.store.RevertArtworkFieldLock(ctx, id, slot, scope.LibraryFilter())
+		} else {
+			locks, err = h.store.SetMediaFieldLock(ctx, id, field, locked, scope.LibraryFilter())
 		}
+		changed = err == nil
+		return err
 	}
-	// A failed Library lookup still logs the decision, without the Library.
-	library, _ := h.store.MediaLibrary(ctx, store.MediaID(mediaID))
-	if err := h.logActivity(ctx, scope, store.ActivityMediaFieldLock, "media", mediaID, library); err != nil {
+	switch {
+	case h.candidateImport != nil && revertArtwork:
+		err = h.candidateImport.WithArtworkRevert(ctx, id, media.LibraryID, slot, update)
+	case h.candidateImport != nil && isArtwork:
+		err = h.candidateImport.WithMediaArtworkMutation(ctx, id, update)
+	default:
+		err = update(ctx)
+	}
+	if changed {
+		err = errors.Join(err, h.logActivity(ctx, scope, store.ActivityMediaFieldLock, "media", mediaID, media.LibraryID))
+	}
+	if err != nil {
 		return nil, err
-	}
-	if reverter, ok := h.candidateImport.(manualArtworkReverter); ok && revertArtwork {
-		if err := reverter.RevertManualArtwork(ctx, store.MediaID(mediaID), slot); err != nil {
-			return nil, err
-		}
 	}
 	return fieldLockInfos(locks), nil
 }

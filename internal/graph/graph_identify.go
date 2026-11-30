@@ -186,7 +186,7 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	}
 	// The identification, match pin, Unmatched-queue resolution and the
 	// fix-match audit revision commit together on the Media's own plane.
-	if err := h.identify.ApplyFixMatchRequest(ctx, identify.FixMatchRequest{
+	if err := h.identify.ApplyFixMatchRequest(store.WithArtworkOwner(ctx, media.LibraryID), identify.FixMatchRequest{
 		MediaID: media.ID, PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID,
 		ClearLocks: clearLocks, Ordinal: ordinal, Actor: scope.ProfileID, Filter: filter,
 	}); err != nil {

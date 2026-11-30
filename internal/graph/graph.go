@@ -299,22 +299,9 @@ type ArtworkCandidateFetcher interface {
 }
 
 type ArtworkCandidateImporter interface {
-	ImportArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error
-}
-
-// manualArtworkImporter is the optional importer capability for an operator
-// pick: a manual pick outranks every lock, sidecar locks included (ADR-0072).
-type manualArtworkImporter interface {
-	ImportManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error
-}
-
-// importPickedArtwork stores artwork an admin chose (a pinned candidate or an
-// upload) as a manual pick when the importer supports it.
-func importPickedArtwork(ctx context.Context, importer ArtworkCandidateImporter, id store.MediaID, slot string, data []byte) error {
-	if manual, ok := importer.(manualArtworkImporter); ok {
-		return manual.ImportManualArtwork(ctx, id, slot, data)
-	}
-	return importer.ImportArtwork(ctx, id, slot, data)
+	WithArtworkPublication(context.Context, store.MediaID, store.LibraryID, string, string, []byte, bool, func(store.ArtworkFilePublication) error) error
+	WithArtworkRevert(context.Context, store.MediaID, store.LibraryID, string, func(context.Context) error) error
+	WithMediaArtworkMutation(context.Context, store.MediaID, func(context.Context) error) error
 }
 
 // ScanObserver receives the Library/root pair after a scan enqueue succeeds.
@@ -6155,13 +6142,14 @@ func (h *Handler) identifyApply(ctx context.Context, scope auth.Scope, req reque
 	if mediaID == "" || pluginID == "" || scraperID == "" || candidateID == "" {
 		return MediaInfo{}, clientError("mediaID, pluginID, scraperID, and candidateID are required")
 	}
-	if _, err := h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter()); err != nil {
+	media, err := h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
+	if err != nil {
 		return MediaInfo{}, clientError("unknown media")
 	}
-	if err := h.identify.Apply(ctx, store.MediaID(mediaID), pluginID, scraperID, candidateID); err != nil {
+	if err := h.identify.Apply(store.WithArtworkOwner(ctx, media.LibraryID), store.MediaID(mediaID), pluginID, scraperID, candidateID); err != nil {
 		return MediaInfo{}, err
 	}
-	media, err := h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
+	media, err = h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
 	if err != nil {
 		return MediaInfo{}, clientError("unknown media")
 	}
@@ -6614,29 +6602,23 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 	if h.candidateImport == nil {
 		return ArtworkCandidateInfo{}, clientError("artwork candidate pin unavailable")
 	}
-	candidate, err := h.store.ArtworkCandidate(ctx, candidateID, scope.LibraryFilter())
+	candidate, libraryID, err := h.store.ArtworkCandidateWithOwner(ctx, candidateID, scope.LibraryFilter())
 	if err != nil || candidate.MediaID != mediaID || candidate.Slot != slot {
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
-	media, err := h.store.Media(ctx, candidate.MediaID, scope.LibraryFilter())
+	data, err := h.artworkCandidateBytes(ctx, candidate, libraryID)
 	if err != nil {
+		return ArtworkCandidateInfo{}, err
+	}
+	current, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
+	if err != nil || current.LibraryID != libraryID {
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
-	data, err := h.artworkCandidateBytes(ctx, candidate)
-	if err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := importPickedArtwork(ctx, h.candidateImport, candidate.MediaID, candidate.Slot, data); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidate.ID); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	// A pin is a manual edit: lock the slot so a refresh or rescan keeps it.
-	if _, err := h.store.SetMediaFieldLock(ctx, candidate.MediaID, store.ArtworkLockField(candidate.Slot), true, scope.LibraryFilter()); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), media.LibraryID); err != nil {
+	apply := h.artworkCandidateApply(scope, current, slot, candidate.SourceURL, data, true)
+	if err := h.store.ApplyArtworkCandidate(ctx, apply); err != nil {
+		if errors.Is(err, store.ErrArtworkProtected) {
+			return ArtworkCandidateInfo{}, clientError("artwork candidate pin unavailable")
+		}
 		return ArtworkCandidateInfo{}, err
 	}
 	candidate.Applied = true

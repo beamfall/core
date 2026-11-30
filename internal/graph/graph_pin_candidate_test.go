@@ -31,6 +31,42 @@ func slotLocked(t *testing.T, st *store.Store, mediaID store.MediaID, slot strin
 	return false
 }
 
+type movingArtworkFetcher struct {
+	move func()
+}
+
+func (f movingArtworkFetcher) FetchResource(context.Context, string) ([]byte, error) {
+	f.move()
+	return []byte("old Library artwork"), nil
+}
+
+func TestPinArtworkCandidateRejectsLibraryMoveBeforeImport(t *testing.T) {
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	const mediaID, slot, source = "media-alpha", artwork.SlotPoster, "https://img.example.test/race.jpg"
+	if err := st.UpsertArtworkCandidate(t.Context(), mediaID, slot, source, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	id := store.ArtworkCandidateID(mediaID, slot, source)
+	importer := &fakeManualArtworkImporter{}
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(movingArtworkFetcher{move: func() {
+		storetest.MoveMediaToLibrary(t, dataDir, mediaID, "library-archive")
+	}}, importer)
+
+	_, err := pinCandidateForTest(t, handler, mediaID, slot, id)
+	if err != clientError("unknown artwork candidate") {
+		t.Errorf("pin error = %v, want unknown artwork candidate", err)
+	}
+	if len(importer.imports) != 0 {
+		t.Errorf("imports = %#v, want none after Library move", importer.imports)
+	}
+	candidate, err := st.ArtworkCandidate(t.Context(), id, store.LibraryFilter{Revealed: true, AllLibraries: true})
+	if err != nil || candidate.Applied {
+		t.Fatalf("candidate applied = %v, error = %v", candidate.Applied, err)
+	}
+}
+
 // Every known slot is pinnable and lockable: a pin never changes the image
 // and then fails on an unknown lock field (CORE-2905).
 func TestPinArtworkCandidateLocksEveryKnownSlot(t *testing.T) {
@@ -61,7 +97,10 @@ type revertRecordingImporter struct {
 	reverted []string
 }
 
-func (r *revertRecordingImporter) RevertManualArtwork(_ context.Context, _ store.MediaID, slot string) error {
+func (r *revertRecordingImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, slot string, clear func(context.Context) error) error {
+	if err := clear(ctx); err != nil {
+		return err
+	}
 	r.reverted = append(r.reverted, slot)
 	return nil
 }

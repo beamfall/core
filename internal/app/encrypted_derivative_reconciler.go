@@ -78,6 +78,28 @@ func newEncryptedDerivativeReconciler(art *artwork.Service, assets *genassets.Se
 	}
 }
 
+func (r *encryptedDerivativeReconciler) ReconcileArtworkCandidatePreviews(plaintextIDs []string) error {
+	if r.artwork == nil {
+		return nil
+	}
+	_, err := r.artwork.SweepCandidatePreviewCache(plaintextIDs)
+	return err
+}
+
+func (r *encryptedDerivativeReconciler) FinishLibraryArtworkPublications(ctx context.Context, owner store.LibraryID, ids []store.MediaID) error {
+	if r.artwork == nil {
+		return nil
+	}
+	return r.artwork.FinishLibraryArtworkPublications(ctx, owner, ids)
+}
+
+func (r *encryptedDerivativeReconciler) DiscardArtworkPublications(ids []store.MediaID) error {
+	if r.artwork == nil {
+		return nil
+	}
+	return r.artwork.DiscardArtworkPublications(ids)
+}
+
 // ReconcileEncryptedTranscodeScratch runs before Store registers the plane.
 func (r *encryptedDerivativeReconciler) ReconcileEncryptedTranscodeScratch(_ context.Context, libraryID store.LibraryID) error {
 	if r.sessions != nil {

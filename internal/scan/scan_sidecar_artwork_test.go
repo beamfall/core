@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,28 +22,19 @@ type copyingArtworkTools struct {
 	grabs int
 }
 
-func (c *copyingArtworkTools) FrameGrab(_ context.Context, _ string, _ float64, _ int, dst string) error {
+func (c *copyingArtworkTools) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
 	c.mu.Lock()
 	c.grabs++
 	c.mu.Unlock()
-	return os.WriteFile(dst, []byte("grabbed frame"), 0o600)
+	return []byte("grabbed frame"), nil
 }
 
-func (c *copyingArtworkTools) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	in, err := os.Open(src) // #nosec G304 -- fake ScaleImage reads the scanner's test-owned source image.
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304 -- fake ScaleImage writes the scanner's test-owned destination.
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
+func (*copyingArtworkTools) ScaleArtwork(_ context.Context, src string, _ int, _ bool) ([]byte, error) {
+	return os.ReadFile(src) // #nosec G304 -- fixture source.
+}
+
+func (*copyingArtworkTools) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	return data, nil
 }
 
 func jpegBytes(label string) []byte {

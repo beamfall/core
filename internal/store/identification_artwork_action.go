@@ -11,6 +11,7 @@ import (
 // revision: fetch SourceURL into Slot of MediaID.
 type ArtworkAction struct {
 	MediaID   MediaID
+	LibraryID LibraryID
 	Revision  int64
 	Slot      string
 	SourceURL string
@@ -43,9 +44,9 @@ func enqueueArtworkActionsTx(ctx context.Context, tx *sql.Tx, id MediaID, revisi
 	sort.Strings(slots)
 	for _, slot := range slots {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO media_artwork_action(media_id, revision, slot, source_url, plugin_id, scraper_id, created_at_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			id, revision, slot, commit.Metadata.Artwork[slot], commit.Provenance.PluginID, commit.Provenance.ScraperID, ms); err != nil {
+			INSERT INTO media_artwork_action(media_id, revision, slot, source_url, plugin_id, scraper_id, created_at_ms, owner_library_id)
+			SELECT id, ?, ?, ?, ?, ?, ?, library_id FROM media WHERE id = ?`,
+			revision, slot, commit.Metadata.Artwork[slot], commit.Provenance.PluginID, commit.Provenance.ScraperID, ms, id); err != nil {
 			return err
 		}
 	}
@@ -73,7 +74,7 @@ func (s *Store) PendingArtworkActions(ctx context.Context, limit int) ([]Artwork
 	var out []ArtworkAction
 	for _, reader := range readers {
 		rows, err := reader.QueryContext(ctx, `
-			SELECT media_id, revision, slot, source_url, plugin_id, scraper_id
+			SELECT media_id, owner_library_id, revision, slot, source_url, plugin_id, scraper_id
 			FROM media_artwork_action WHERE state = 'pending'
 			ORDER BY created_at_ms, media_id, slot LIMIT ?`, limit-len(out))
 		if err != nil {
@@ -81,7 +82,7 @@ func (s *Store) PendingArtworkActions(ctx context.Context, limit int) ([]Artwork
 		}
 		for rows.Next() {
 			var action ArtworkAction
-			if err := rows.Scan(&action.MediaID, &action.Revision, &action.Slot, &action.SourceURL, &action.PluginID, &action.ScraperID); err != nil {
+			if err := rows.Scan(&action.MediaID, &action.LibraryID, &action.Revision, &action.Slot, &action.SourceURL, &action.PluginID, &action.ScraperID); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
@@ -115,8 +116,8 @@ func (s *Store) CompleteArtworkAction(ctx context.Context, action ArtworkAction,
 	}
 	res, err := plane.writer.ExecContext(ctx, `
 		UPDATE media_artwork_action SET state = 'done', outcome = ?, completed_at_ms = ?
-		WHERE media_id = ? AND revision = ? AND slot = ? AND state = 'pending'`,
-		outcome, s.serverNow().UTC().UnixMilli(), action.MediaID, action.Revision, action.Slot)
+		WHERE media_id = ? AND owner_library_id = ? AND revision = ? AND slot = ? AND state = 'pending'`,
+		outcome, s.serverNow().UTC().UnixMilli(), action.MediaID, action.LibraryID, action.Revision, action.Slot)
 	if err != nil {
 		return false, err
 	}
@@ -137,7 +138,7 @@ func (s *Store) PendingArtworkActionsForMedia(ctx context.Context, id MediaID) (
 		return nil, err
 	}
 	rows, err := plane.reader.QueryContext(ctx, `
-		SELECT media_id, revision, slot, source_url, plugin_id, scraper_id
+		SELECT media_id, owner_library_id, revision, slot, source_url, plugin_id, scraper_id
 		FROM media_artwork_action WHERE media_id = ? AND state = 'pending' ORDER BY slot`, id)
 	if err != nil {
 		return nil, err
@@ -146,7 +147,7 @@ func (s *Store) PendingArtworkActionsForMedia(ctx context.Context, id MediaID) (
 	var out []ArtworkAction
 	for rows.Next() {
 		var action ArtworkAction
-		if err := rows.Scan(&action.MediaID, &action.Revision, &action.Slot, &action.SourceURL, &action.PluginID, &action.ScraperID); err != nil {
+		if err := rows.Scan(&action.MediaID, &action.LibraryID, &action.Revision, &action.Slot, &action.SourceURL, &action.PluginID, &action.ScraperID); err != nil {
 			return nil, err
 		}
 		out = append(out, action)

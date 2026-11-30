@@ -123,12 +123,14 @@ func TestManualArtworkBypassesLocalLock(t *testing.T) {
 }
 
 func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
 	sidecar := writeSidecar(t, t.TempDir(), "fanart.webp", testWEBP)
 	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotBackdrop, filepath.Dir(sidecar), sidecar); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	// A stale release, from a caller that looked before the import, keeps the
 	// lock.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotBackdrop, time.Now().Add(-time.Hour)); err != nil {
@@ -137,8 +139,10 @@ func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
 	if !svc.IsArtworkLocked("media-alpha", SlotBackdrop) {
 		t.Fatal("stale release unlocked a slot a newer import locked")
 	}
-	// A current release removes the lock even though the recorded sidecar
-	// still exists: the caller found no sidecar matching the slot.
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	// A scan that sees the sidecar has disappeared removes its lock.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotBackdrop, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +158,29 @@ func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
 	// Releasing a slot that was never locked is a no-op.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotThumb, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReleaseRemovedPosterInsideMediaArtworkMutation(t *testing.T) {
+	ctx := t.Context()
+	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+	const id = store.MediaID("media-alpha")
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+		t.Fatalf("import sidecar = %v, %v", changed, err)
+	}
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := svc.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		return svc.ReleaseLocalArtwork(ctx, id, SlotPoster, time.Now().Add(time.Second))
+	}); err != nil {
+		t.Fatalf("release removed sidecar under directory lock: %v", err)
+	}
+	if svc.IsArtworkLocked(id, SlotPoster) || readSlot(t, svc.PosterPath(id)) != string(testJPEG) {
+		t.Fatal("release should remove the lock and leave the poster")
 	}
 }
 
@@ -431,14 +458,16 @@ func TestImportLocalPosterClearsProviderImportedThumbForAudioOnly(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetMediaFieldLock(ctx, manualAudio.ID, store.ArtworkLockField(SlotThumb), true, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
-		t.Fatal(err)
-	}
 	cover := writeSidecar(t, libraryDir, "cover.jpg", testJPEG)
 	svc := NewService(st, &fakeGrabber{}, t.TempDir())
 	for _, id := range []store.MediaID{audio.ID, manualAudio.ID, video.ID} {
 		if err := svc.ImportArtwork(ctx, id, SlotThumb, []byte("caa-thumb")); err != nil {
 			t.Fatal(err)
+		}
+		if id == manualAudio.ID {
+			if _, err := st.SetMediaFieldLock(ctx, manualAudio.ID, store.ArtworkLockField(SlotThumb), true, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, libraryDir, cover); err != nil {
 			t.Fatal(err)

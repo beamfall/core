@@ -264,15 +264,15 @@ func (s *Service) publishInheritedPoster(ctx context.Context, dst string, data [
 		if current, err := os.ReadFile(dst); err == nil && bytes.Equal(current, data) {
 			// Same picture from a new or rewritten source: keep the poster
 			// and its derivatives, and re-point the mark.
-			return false, writeAtomicFile(marker, record, nil)
+			return false, writeAtomicFile(marker, record)
 		}
 	}
 	if !marked {
-		if err := writeAtomicFile(marker, nil, nil); err != nil {
+		if err := writeAtomicFile(marker, nil); err != nil {
 			return false, err
 		}
 	}
-	if err := writeAtomicFile(dst, data, nil); err != nil {
+	if err := writeAtomicFile(dst, data); err != nil {
 		if !hasPoster {
 			_ = os.Remove(marker)
 		}
@@ -281,7 +281,7 @@ func (s *Service) publishInheritedPoster(ctx context.Context, dst string, data [
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotPoster+"."+bucket+".jpg"))
 	}
-	return true, writeAtomicFile(marker, record, nil)
+	return true, writeAtomicFile(marker, record)
 }
 
 // removeInheritedPoster drops an inherited poster whose sources no longer

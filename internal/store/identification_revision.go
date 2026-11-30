@@ -163,11 +163,25 @@ func (s *Store) commitIdentification(ctx context.Context, id MediaID, commit Ide
 			return IdentificationReceipt{}, err
 		}
 	}
+	owner := ExpectedArtworkOwner(ctx)
+	if owner == "" && len(commit.Metadata.Artwork) != 0 {
+		owner = plane.libraryID
+	}
+	release, err := s.holdArtworkLibraryLive(ctx, plane, owner)
+	if err != nil {
+		return IdentificationReceipt{}, err
+	}
+	defer release()
 	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return IdentificationReceipt{}, err
 	}
 	defer tx.Rollback()
+	if owner != "" {
+		if err := checkArtworkOwnerOnPlane(ctx, tx, plane, id, owner); err != nil {
+			return IdentificationReceipt{}, err
+		}
+	}
 	receipt, done, err := identificationReceiptTx(ctx, tx, id, commit.RequestID, digest)
 	if err != nil || done {
 		return receipt, err
