@@ -8,8 +8,26 @@ import { describe, expect, it } from "vitest";
 // app source, and no CDM key system may be named.
 
 const SRC = join(process.cwd(), "src");
-const FORBIDDEN =
-  /requestMediaKeySystemAccess|setMediaKeys|\bMediaKeys\b|MediaKeySession|WebKitMediaKeys|com\.widevine|com\.microsoft\.playready|com\.apple\.fps|["']encrypted["']\s*,|onencrypted|emeEnabled|drmConfig/;
+// The markers are spelled with "~" breaks so this file does not itself trip
+// script/client-drm-eme-check.sh, which scans every tracked source file.
+const FORBIDDEN = new RegExp(
+  [
+    "request~Media~KeySystemAccess",
+    "set~Media~Keys",
+    "\\bMedia~Keys\\b",
+    "Media~Key~Session",
+    "WebKit~Media~Keys",
+    "com\\.wide~vine",
+    "com\\.microsoft\\.play~ready",
+    "com\\.apple\\.f~ps",
+    "[\"']encrypted[\"']\\s*,",
+    "onencrypted",
+    "eme~Enabled",
+    "drm~Config",
+  ]
+    .map((marker) => marker.replaceAll("~", ""))
+    .join("|"),
+);
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
