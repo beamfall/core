@@ -5103,6 +5103,31 @@ describe("PlayerPage autoskip.ad and container skip interval", () => {
     });
   });
 
+  // CORE-3012: a book (resumable audio) keeps its own speed per Media, so a
+  // speed chosen here roams to the Profile's other clients for that book only.
+  it("stores a speed chosen on resumable audio under the item's own Media key", async () => {
+    vi.mocked(fetchClientPrefs).mockResolvedValue([
+      { key: "playback.speed-default", value: "1.2" },
+    ]);
+    const info = { mediaClass: "audio", timeline: { resumableAudio: true } };
+    renderPlayer(playerState({ phase: "playing", info: info as PlayerState["info"] }));
+    type Controls = { speed: number; onSpeed: (speed: number) => void };
+    const controls = () =>
+      (
+        vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.listening?.({ current: null }, "left") as
+          | { props: Controls }
+          | undefined
+      )?.props;
+
+    await waitFor(() => expect(controls()?.speed).toBe(1.2));
+    await act(async () => controls()?.onSpeed(1.75));
+    await waitFor(() =>
+      expect(setClientPref).toHaveBeenCalledWith("playback.speed.media.media-alpha", "1.75"),
+    );
+    expect(setClientPref).not.toHaveBeenCalledWith("playback.speed-default", expect.anything());
+    expect(controls()?.speed).toBe(1.75);
+  });
+
   it("shows no history title for an item the read finds unavailable", async () => {
     viewer.revealed = false;
     const readMedia = deferred<Awaited<ReturnType<typeof fetchMedia>>>();
