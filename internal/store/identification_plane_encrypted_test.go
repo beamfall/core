@@ -52,11 +52,11 @@ func TestEncryptedIdentificationStateStaysOnPrivatePlane(t *testing.T) {
 		t.Fatalf("AllArtworkCandidateIDs = %#v, %v", allIDs, err)
 	}
 	if err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-		WriteFilter:  LibraryFilter{AllLibraries: true, Revealed: true},
-		MediaID:      media.ID,
-		Slot:         "backdrop",
-		SourceURL:    "upload://backdrop",
-		ApplyArtwork: func() (func() error, error) { return func() error { return nil }, nil },
+		WriteFilter:     LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:         media.ID,
+		Slot:            "backdrop",
+		SourceURL:       "upload://backdrop",
+		WithPublication: stagedPublication(func() (func() error, error) { return func() error { return nil }, nil }),
 	}); err != nil {
 		t.Fatalf("ApplyArtworkCandidate: %v", err)
 	}

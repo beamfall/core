@@ -411,3 +411,11 @@ func OpenDataDirDB(t testing.TB, dataDir, file string) *sql.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
+
+// StagedPublication wraps a bare stage callback as an artwork publication for
+// tests that do not exercise the plaintext publication guard.
+func StagedPublication(stage func() (func() error, error)) func(context.Context, func(store.ArtworkFilePublication) error) error {
+	return func(_ context.Context, commit func(store.ArtworkFilePublication) error) error {
+		return commit(store.ArtworkFilePublication{Stage: stage})
+	}
+}

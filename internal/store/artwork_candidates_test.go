@@ -8,6 +8,14 @@ import (
 	"time"
 )
 
+// stagedPublication runs stage as a publication with no Finish, the shape of
+// a plain file swap.
+func stagedPublication(stage func() (func() error, error)) func(context.Context, func(ArtworkFilePublication) error) error {
+	return func(_ context.Context, commit func(ArtworkFilePublication) error) error {
+		return commit(ArtworkFilePublication{Stage: stage})
+	}
+}
+
 func TestWithPlaintextMediaArtworkChecksAndHoldsProtectionLock(t *testing.T) {
 	st := openSeeded(t)
 	published := false
@@ -138,13 +146,13 @@ func TestApplyArtworkCandidateRetryConverges(t *testing.T) {
 			Slot:        "poster",
 			SourceURL:   sourceURL,
 			Activity:    activity,
-			ApplyArtwork: func() (func() error, error) {
+			WithPublication: stagedPublication(func() (func() error, error) {
 				imports++
 				return func() error {
 					rollbacks++
 					return nil
 				}, nil
-			},
+			}),
 		}); err != nil {
 			t.Fatalf("ApplyArtworkCandidate: %v", err)
 		}
@@ -195,10 +203,10 @@ func TestApplyArtworkCandidateReapplyRecordsEachRealTransition(t *testing.T) {
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
 			},
-			ApplyArtwork: func() (func() error, error) {
+			WithPublication: stagedPublication(func() (func() error, error) {
 				imports++
 				return func() error { return nil }, nil
-			},
+			}),
 		}); err != nil {
 			t.Fatalf("ApplyArtworkCandidate(%q): %v", sourceURL, err)
 		}
@@ -249,13 +257,13 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 			TargetID:   "media-alpha",
 			LibraryID:  "library-local",
 		},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: stagedPublication(func() (func() error, error) {
 			fileChanged = true
 			return func() error {
 				fileChanged = false
 				return nil
 			}, injected
-		},
+		}),
 	})
 	if !errors.Is(err, injected) {
 		t.Fatalf("ApplyArtworkCandidate error = %v, want injected failure", err)
@@ -313,13 +321,13 @@ func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
 			TargetID:   "media-alpha",
 			LibraryID:  "library-local",
 		},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: stagedPublication(func() (func() error, error) {
 			fileState = "new"
 			return func() error {
 				fileState = "prior"
 				return nil
 			}, nil
-		},
+		}),
 	})
 	if err == nil || !strings.Contains(err.Error(), "injected artwork activity failure") {
 		t.Fatalf("ApplyArtworkCandidate error = %v, want injected activity failure", err)
@@ -351,9 +359,9 @@ func TestApplyArtworkCandidateRelocksAfterRevert(t *testing.T) {
 		Slot:        "poster",
 		SourceURL:   "beamfall-upload://sha256/relock",
 		Activity:    ActivityEntry{OccurredAt: time.Unix(100, 0).UTC(), LibraryID: "library-local"},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: stagedPublication(func() (func() error, error) {
 			return func() error { return nil }, nil
-		},
+		}),
 	}
 	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
 		t.Fatal(err)
@@ -403,7 +411,7 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
 			},
-			ApplyArtwork: func() (func() error, error) {
+			WithPublication: stagedPublication(func() (func() error, error) {
 				close(importStarted)
 				<-finishImport
 				fileState = "new"
@@ -411,7 +419,7 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 					fileState = "prior"
 					return nil
 				}, nil
-			},
+			}),
 		})
 	}()
 	<-importStarted

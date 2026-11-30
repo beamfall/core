@@ -3389,9 +3389,9 @@ func TestStartupWithLegacyUploadAndNoFFmpeg(t *testing.T) {
 				WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
 				MediaID:     id, Slot: artwork.SlotPoster, SourceURL: source,
 				Activity: store.ActivityEntry{LibraryID: owner},
-				ApplyArtwork: func() (func() error, error) {
+				WithPublication: storetest.StagedPublication(func() (func() error, error) {
 					return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
-				},
+				}),
 			}); err != nil {
 				t.Fatal(err)
 			}

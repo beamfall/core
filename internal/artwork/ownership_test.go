@@ -455,9 +455,9 @@ func TestArtworkSweepRestoresLegacyUploadedPoster(t *testing.T) {
 		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
 		MediaID:     id, Slot: SlotPoster, SourceURL: sourceURL,
 		Activity: store.ActivityEntry{LibraryID: owner},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: storetest.StagedPublication(func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
-		},
+		}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -543,9 +543,9 @@ func TestArtworkStartupRepairsUnmarkedLegacyUploadedPoster(t *testing.T) {
 		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
 		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: storetest.StagedPublication(func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
-		},
+		}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -604,9 +604,9 @@ func TestArtworkStartupRepairsLegacyUploadWithUncommittedReplacement(t *testing.
 		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
 		MediaID:     id, Slot: SlotPoster, SourceURL: source,
 		Activity: store.ActivityEntry{LibraryID: owner},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: storetest.StagedPublication(func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
-		},
+		}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -811,9 +811,9 @@ func legacyUploadPin(t *testing.T, st *store.Store, svc *Service, id store.Media
 		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
 		MediaID:     id, Slot: SlotPoster, SourceURL: UploadedSourceURL(original),
 		Activity: store.ActivityEntry{LibraryID: owner},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: storetest.StagedPublication(func() (func() error, error) {
 			return func() error { return nil }, svc.ImportManualArtwork(ctx, id, SlotPoster, original)
-		},
+		}),
 	}); err != nil {
 		t.Fatal(err)
 	}

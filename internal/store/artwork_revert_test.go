@@ -72,8 +72,9 @@ func TestArtworkRevertSkipsJournalAfterBackingFlip(t *testing.T) {
 	}
 }
 
-// An apply whose bound scope is already revoked must not reach its file
-// callback, even without a publication guard: the callback writes files.
+// An apply with no publication guard is refused before anything runs: only
+// the guards a publication holds re-resolve the write scope where the file is
+// written, so the revoked scope below is never even consulted.
 func TestArtworkUploadRefusedScopeStagesNothing(t *testing.T) {
 	ctx := t.Context()
 	st, _ := seededEncryptedMedia(t, "upload-revoked")
@@ -84,22 +85,18 @@ func TestArtworkUploadRefusedScopeStagesNothing(t *testing.T) {
 		timeToMillis(now.Add(-time.Minute)), "session-manager")
 	filter := LibraryFilter{AllLibraries: true, Revealed: true}.
 		WithWriteScope("profile-default", "session-manager", LibraryWriteManager)
-	staged := false
 	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
 		WriteFilter: filter,
 		MediaID:     "media-archive",
 		Slot:        "poster",
 		SourceURL:   "beamfall-upload://sha256/revoked",
 		Activity:    ActivityEntry{OccurredAt: now, LibraryID: "library-archive"},
-		ApplyArtwork: func() (func() error, error) {
-			staged = true
-			return func() error { return nil }, nil
-		},
 	})
-	if err == nil {
-		t.Fatal("upload under a revoked scope succeeded")
+	var invalid ValidationError
+	if !errors.As(err, &invalid) {
+		t.Fatalf("bare artwork apply = %v; want a ValidationError", err)
 	}
-	if staged {
-		t.Fatalf("upload under a revoked scope staged artwork (err %v)", err)
+	if applied, _, err := st.artworkCandidateApplied(ctx, "media-archive", ArtworkCandidateID("media-archive", "poster", "beamfall-upload://sha256/revoked"), "library-archive"); err != nil || applied {
+		t.Fatalf("bare artwork apply recorded the candidate: applied=%v err=%v", applied, err)
 	}
 }
