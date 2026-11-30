@@ -2,10 +2,10 @@
 
 ## 1. Slice 1: normalization package
 
-- [ ] 1.1 `internal/livesource`: Source, Slot, Window types; NormalizeLineup, NormalizeSchedule, NowNext
-- [ ] 1.2 Unit tests: key rules, duplicates, caps, natural order, clipping, overlap repair, now/next
-- [ ] 1.3 Arch whitelist entry as a stdlib-only leaf
-- [ ] 1.4 `live-tv` row in testing/features.yaml
+- [x] 1.1 `internal/livesource`: Source, Slot, Window types; NormalizeLineup, NormalizeSchedule, NowNext
+- [x] 1.2 Unit tests: key rules, duplicates, caps, natural order, clipping, overlap repair, now/next
+- [x] 1.3 Arch whitelist entry as a stdlib-only leaf
+- [x] 1.4 `live-tv` row in testing/features.yaml
 
 ## 2. Slice 2: store (not in this branch yet)
 

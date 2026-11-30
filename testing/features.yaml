@@ -1862,6 +1862,27 @@ features:
       web: "1.0"
       ipad: "1.0"
       androidmobile: "1.0"
+  - id: live-tv
+    area: playback
+    summary: Live TV guide and tune over plugin-supplied Live Sources (lineup, schedule window, now/next, server-proxied live HLS); no DVR in 1.0.
+    adr: ["0244", "0158"]
+    applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    status: planned
+    tickets:
+      web: CORE-3778
+      tvos: CORE-3781
+      androidtv: CORE-3783
+      iphone: CORE-3780
+      ipad: CORE-3780
+      androidmobile: CORE-3782
+      macos: CORE-3779
+      windows: CORE-3784
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: podcast-client
     area: plugin
     summary: "Podcast client: follow, play and keep episodes offline."
