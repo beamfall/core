@@ -479,6 +479,29 @@ var resultTypes = map[string]any{
 }
 
 var fieldArguments = map[string][]NestedArgument{
+	// CORE-3619: the offline history guard (eventID, eventTimeMS,
+	// expectedHistoryToken) is wire contract, so these two fields publish
+	// their whole agent-catalog argument list.
+	"deletemyengagement": {
+		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
+		{Name: "pin", Kind: "string", Optional: true},
+		{Name: "scope", Kind: "string"},
+	},
+	"reportplayback": {
+		{Name: "ambient", Kind: "boolean", Optional: true},
+		{Name: "durationSeconds", Kind: "int", Optional: true},
+		{Name: "eventID", Kind: "string", Optional: true},
+		{Name: "eventTimeMS", Kind: "number", Optional: true},
+		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
+		{Name: "finished", Kind: "boolean", Optional: true},
+		{Name: "grantID", Kind: "string", Optional: true},
+		{Name: "mediaID", Kind: "string"},
+		{Name: "paused", Kind: "boolean", Optional: true},
+		{Name: "playbackID", Kind: "string", Optional: true},
+		{Name: "playedMS", Kind: "int", Optional: true},
+		{Name: "positionSeconds", Kind: "int", Optional: true},
+		{Name: "sequence", Kind: "int", Optional: true},
+	},
 	"issueofflinepackdownloadgrant": {
 		{Name: "id", Kind: "string"},
 		{Name: "mediaID", Kind: "string"},
