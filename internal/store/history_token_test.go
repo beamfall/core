@@ -318,3 +318,46 @@ func TestHistoryLateKeyedReportJoinsItsPlay(t *testing.T) {
 		t.Fatalf("play = %#v, want one finished play starting when it was played", plays[0])
 	}
 }
+
+// A stranded full deletion keeps its request's token in the intent. When the
+// token has moved on before the resume, the resume abandons the intent rather
+// than erase history written under the newer token (C7).
+func TestHistoryTokenResumeEnforcesTheIntentsToken(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	owner, t0 := historyOwner(t, st, "profile-default")
+	if _, err := st.eventsW.ExecContext(ctx, `
+		CREATE TEMP TRIGGER fail_history_events_step
+		BEFORE INSERT ON history_deletion_erased WHEN NEW.operation_id = 'op-stale'
+		BEGIN
+		  SELECT RAISE(ABORT, 'injected events step failure');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteAll, "", filter, historyDeleteEntry("op-stale", MyDataDeleteAll), &t0); err == nil {
+		t.Fatal("injected events failure did not fail the delete")
+	}
+	if _, err := st.eventsW.ExecContext(ctx, `DROP TRIGGER fail_history_events_step`); err != nil {
+		t.Fatal(err)
+	}
+	t1, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteMedia, "media-alpha", filter, historyDeleteEntry("op-media", MyDataDeleteMedia), &t0)
+	if err != nil || t1 == "" || t1 == t0 {
+		t.Fatalf("media delete token = %q, %v (old %q)", t1, err, t0)
+	}
+	if err := historyReport(t, st, "profile-default", owner, "device-a", "event-newer", t1, 400); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.resumeProfileFootprintDeletes(ctx); err != nil {
+		t.Fatalf("boot resume: %v", err)
+	}
+	if pos, ok := historyPosition(t, st, "profile-default"); !ok || pos != 400 {
+		t.Fatalf("resume erased history written under the newer token: %d, %v", pos, ok)
+	}
+	if got := historyCurrent(t, st, owner); got != t1 {
+		t.Fatalf("token after the abandoned resume = %q, want %q", got, t1)
+	}
+	if _, err := st.profileDeleteStateLocked(ctx, profileDeleteIntentKey("profile-default")); err == nil {
+		t.Fatal("the stale intent was not abandoned")
+	}
+}

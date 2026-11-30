@@ -30,7 +30,12 @@ type profileDeleteState struct {
 	// the right history token (CORE-3619, C5). Empty in intents written
 	// before C5; the events step then reads it from the catalog.
 	OwnerID ProfileOwnerID `json:"ownerID,omitempty"`
+	// ExpectedHistoryToken is the request's C7 token, kept so every resume
+	// enforces it before the events step commits: a resume never erases
+	// history written under a newer token. Nil for an unguarded deletion.
+	ExpectedHistoryToken *string `json:"expectedHistoryToken,omitempty"`
 }
+
 
 // DeleteMyEngagementAudited performs the ADR-0036 audit-before-delete order.
 // A one-Media erase is one events transaction. A full Profile erase uses the
@@ -209,18 +214,20 @@ func (s *Store) deleteProfileMediaAuditedLocked(ctx context.Context, profileID P
 }
 
 func (s *Store) startOrResumeProfileDeleteLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry, expectedHistoryToken *string) error {
-	state, err := s.loadOrCreateProfileDeleteStateLocked(ctx, profileID, activity)
+	state, err := s.loadOrCreateProfileDeleteStateLocked(ctx, profileID, activity, expectedHistoryToken)
 	if err != nil {
 		return err
 	}
-	return s.resumeProfileDeleteStateLocked(ctx, state, expectedHistoryToken)
+	return s.resumeProfileDeleteStateLocked(ctx, state)
 }
+
 
 func profileDeleteIntentKey(profileID ProfileID) string {
 	return profileDeleteIntentPrefix + string(profileID)
 }
 
-func (s *Store) loadOrCreateProfileDeleteStateLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry) (profileDeleteState, error) {
+func (s *Store) loadOrCreateProfileDeleteStateLocked(ctx context.Context, profileID ProfileID, activity ActivityEntry, expectedHistoryToken *string) (profileDeleteState, error) {
+
 	key := profileDeleteIntentKey(profileID)
 	state, err := s.profileDeleteStateLocked(ctx, key)
 	if err == nil {
@@ -233,7 +240,9 @@ func (s *Store) loadOrCreateProfileDeleteStateLocked(ctx context.Context, profil
 	if err != nil {
 		return profileDeleteState{}, err
 	}
-	state = profileDeleteState{OperationID: activity.OperationID, ProfileID: profileID, Phase: profileDeleteIntent, Activity: activity, OwnerID: owner}
+	state = profileDeleteState{OperationID: activity.OperationID, ProfileID: profileID, Phase: profileDeleteIntent, Activity: activity, OwnerID: owner,
+		ExpectedHistoryToken: expectedHistoryToken}
+
 	raw, err := json.Marshal(state)
 	if err != nil {
 		return profileDeleteState{}, err
@@ -276,9 +285,11 @@ func validateProfileDeleteState(key string, state profileDeleteState) error {
 }
 
 // resumeProfileDeleteStateLocked drives a full-Profile deletion to completion.
-// expectedHistoryToken is the live request's C7 token (nil at boot resume and
-// for operator deletions).
-func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profileDeleteState, expectedHistoryToken *string) error {
+// The events step enforces the intent's stored C7 token on every run (live
+// request, retry or boot resume). A mismatch abandons the intent before
+// anything in events.db is erased and answers ErrHistoryMismatch.
+func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profileDeleteState) error {
+
 	for {
 		switch state.Phase {
 		case profileDeleteIntent:
@@ -290,9 +301,16 @@ func (s *Store) resumeProfileDeleteStateLocked(ctx context.Context, state profil
 				return err
 			}
 		case profileDeleteAuditDurable:
-			if err := s.deleteProfileEventsLocked(ctx, state, expectedHistoryToken); err != nil {
+			err := s.deleteProfileEventsLocked(ctx, state)
+			if errors.Is(err, ErrHistoryMismatch) {
+				if _, derr := s.catalogW.ExecContext(ctx, `DELETE FROM server_config WHERE key = ?`, profileDeleteIntentKey(state.ProfileID)); derr != nil {
+					return derr
+				}
+			}
+			if err != nil {
 				return err
 			}
+
 			state.Phase = profileDeleteEventsDeleted
 			if err := s.saveProfileDeleteStateLocked(ctx, state); err != nil {
 				return err
@@ -339,7 +357,8 @@ func (s *Store) saveProfileDeleteStateLocked(ctx context.Context, state profileD
 // operation ID as erased and removes the history. When a crash lands between
 // this commit and the saved events-deleted phase, the resume finds the ID
 // erased and skips the step, so a report written under the new token survives.
-func (s *Store) deleteProfileEventsLocked(ctx context.Context, state profileDeleteState, expectedHistoryToken *string) error {
+func (s *Store) deleteProfileEventsLocked(ctx context.Context, state profileDeleteState) error {
+
 	profileID := state.ProfileID
 	owner := state.OwnerID
 	if owner == "" {
@@ -353,7 +372,8 @@ func (s *Store) deleteProfileEventsLocked(ctx context.Context, state profileDele
 		return err
 	}
 	defer tx.Rollback()
-	skip, err := s.beginHistoryDeletionTx(ctx, tx, state.OperationID, owner, expectedHistoryToken)
+	skip, err := s.beginHistoryDeletionTx(ctx, tx, state.OperationID, owner, state.ExpectedHistoryToken)
+
 	if err != nil || skip {
 		return err
 	}
@@ -466,9 +486,12 @@ func (s *Store) resumeProfileFootprintDeletes(ctx context.Context) error {
 		return err
 	}
 	for _, state := range states {
-		if err := s.resumeProfileDeleteStateLocked(ctx, state, nil); err != nil {
+		// A mismatch has already abandoned the intent: the token moved after
+		// the deletion was requested, so nothing is erased (C7).
+		if err := s.resumeProfileDeleteStateLocked(ctx, state); err != nil && !errors.Is(err, ErrHistoryMismatch) {
 			return err
 		}
+
 	}
 	return nil
 }
