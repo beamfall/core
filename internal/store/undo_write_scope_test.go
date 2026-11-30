@@ -3,6 +3,8 @@ package store
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -202,6 +204,58 @@ func TestUndoWriteScopeSkipsMissingTargets(t *testing.T) {
 			}
 			if undoScopeUndoneAt(t, f.st, batchID) == 0 {
 				t.Fatal("undo with a purged target left the journal pending")
+			}
+		})
+	}
+}
+
+// TestUndoBatchConcurrentUndoReplaysOnce covers CORE-3749: two undos of one
+// pending batch race, and exactly one claims and replays it. The loser gets
+// the already-undone refusal and reverts nothing.
+func TestUndoBatchConcurrentUndoReplaysOnce(t *testing.T) {
+	for _, family := range []string{"bulk edit", "entity merge", "version merge"} {
+		t.Run(family, func(t *testing.T) {
+			ctx := t.Context()
+			f := newUndoScopeFixture(t, "")
+			batchID := f.write(t, family)
+
+			const racers = 2
+			var ready, done sync.WaitGroup
+			start := make(chan struct{})
+			ready.Add(racers)
+			done.Add(racers)
+			results := make([]BulkOpBatch, racers)
+			errs := make([]error, racers)
+			for i := range racers {
+				go func() {
+					defer done.Done()
+					ready.Done()
+					<-start
+					results[i], errs[i] = f.st.UndoBatch(ctx, batchID, f.filter, f.now.Add(time.Minute))
+				}()
+			}
+			ready.Wait()
+			close(start)
+			done.Wait()
+
+			wins, affected := 0, 0
+			for i, err := range errs {
+				switch {
+				case err == nil:
+					wins++
+					affected += results[i].Affected
+				case !strings.Contains(err.Error(), "batch already undone"):
+					t.Errorf("racer %d: %v, want nil or batch already undone", i, err)
+				}
+			}
+			if wins != 1 {
+				t.Fatalf("%d undos succeeded, want exactly one (errs %v)", wins, errs)
+			}
+			if affected != 1 {
+				t.Fatalf("replay reverted %d items in total, want 1", affected)
+			}
+			if undoScopeUndoneAt(t, f.st, batchID) == 0 {
+				t.Fatal("winning undo left the journal pending")
 			}
 		})
 	}
