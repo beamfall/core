@@ -132,7 +132,7 @@ func (s *Service) WithArtworkPublication(ctx context.Context, id store.MediaID, 
 // clearing the catalog and removing or replacing the active artwork. clear
 // must call journal only once the write is authorized, inside the catalog
 // transaction that clears the selection.
-func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner store.LibraryID, slot string, clear func(ctx context.Context, journal func() error) error) error {
+func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner store.LibraryID, slot string, clear func(ctx context.Context, journal func() (string, error)) error) error {
 	if !ValidSlot(slot) {
 		return store.ValidationError("unknown artwork slot")
 	}
@@ -142,9 +142,13 @@ func (s *Service) WithArtworkRevert(ctx context.Context, id store.MediaID, owner
 	return s.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
 		path := artworkSelectionPath(filepath.Dir(s.ArtworkPath(id, slot)), slot, owner)
 		var journaled bool
-		err := clear(ctx, func() error {
+		err := clear(ctx, func() (string, error) {
+			revertID, err := newPublicationID()
+			if err != nil {
+				return "", err
+			}
 			journaled = true
-			return writeArtworkSelection(path, artworkSelection{Revert: true})
+			return revertID, writeArtworkSelection(path, artworkSelection{Publication: revertID, Revert: true})
 		})
 		if !journaled {
 			// Refused, or an encrypted Library with no plaintext file.
@@ -260,9 +264,9 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		return nil
 	}
 	var selectedID, selectedSource, selectedPublication string
-	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL, publication string, manual bool) error {
-		if candidateID != "" && IsUploadedSource(sourceURL) && (manual || !sidecarSupersedes(dst)) {
-			selectedID, selectedSource, selectedPublication = candidateID, sourceURL, publication
+	err := s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(sel store.ArtworkSlotSelection) error {
+		if sel.CandidateID != "" && IsUploadedSource(sel.SourceURL) && (sel.Manual || !sidecarSupersedes(dst)) {
+			selectedID, selectedSource, selectedPublication = sel.CandidateID, sel.SourceURL, sel.Publication
 		}
 		return nil
 	})
@@ -275,8 +279,8 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 		return nil
 	}
 	ifStillSelected := func(use func() error) error {
-		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(candidateID, sourceURL, publication string, _ bool) error {
-			if candidateID != selectedID || sourceURL != selectedSource || publication != selectedPublication {
+		return s.store.WithArtworkSelection(ctx, id, owner, SlotPoster, func(sel store.ArtworkSlotSelection) error {
+			if sel.CandidateID != selectedID || sel.SourceURL != selectedSource || sel.Publication != selectedPublication {
 				return nil
 			}
 			return use()
@@ -371,14 +375,18 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 	}
 
 	var revert bool
-	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(candidateID, sourceURL, publication string, manual bool) error {
+	err := s.store.WithArtworkSelection(ctx, id, owner, slot, func(sel store.ArtworkSlotSelection) error {
+		candidateID, publication, manual := sel.CandidateID, sel.Publication, sel.Manual
 		if errors.Is(readErr, os.ErrNotExist) {
 			return nil
 		}
 		if readErr != nil {
 			return readErr
 		}
-		if !applied && record.Revert && candidateID == "" && !manual {
+		// Only a revert the catalog committed may remove the active file: a
+		// refused commit rolls back the identity its journal names.
+		if !applied && record.Revert && record.Publication != "" && sel.Revert == record.Publication &&
+			candidateID == "" && !manual {
 			if err := discardArtworkSelection(path + appliedSelectionSuffix); err != nil {
 				return err
 			}
@@ -386,7 +394,7 @@ func (s *Service) recoverArtworkSelection(ctx context.Context, id store.MediaID,
 			return nil
 		}
 		// An applied upload remains the poster after a plain unlock.
-		uploadedPoster := slot == SlotPoster && IsUploadedSource(sourceURL)
+		uploadedPoster := slot == SlotPoster && IsUploadedSource(sel.SourceURL)
 		// A local sidecar imported after the unlock replaced the upload. The
 		// retained copy must not be republished over it. A manual lock or a
 		// verified active selection means the sidecar lock is stale.

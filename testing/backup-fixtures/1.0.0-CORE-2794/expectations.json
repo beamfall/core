@@ -21,6 +21,10 @@
       "rows": 1,
       "checksum": "666d2fc3b580adf550ca2273103082fc03af3ca9257a21e0543b120b12e00346"
     },
+    "catalog.artwork_revert": {
+      "rows": 1,
+      "checksum": "4389dbb21816056da848ce5bee4737a9a32bbc7967559605e6fefd9d1c1ed05c"
+    },
     "catalog.auth_attempt": {
       "rows": 1,
       "checksum": "f97c4a8484bee4ad456ecc032560d67e8cbde1791096d0d28f0af98f23eccc34"
@@ -355,7 +359,7 @@
     },
     "catalog.profile": {
       "rows": 2,
-      "checksum": "b14bb21ebd1389c3ce4385d5a72c825a4b3f080c74d063eed940a57ee9d7abcb"
+      "checksum": "f4519df5fa42ad35951f8a4b165800a584f7ed8c3d0ccf5baf5a7446ea473efb"
     },
     "catalog.profile_access_schedules": {
       "rows": 1,
@@ -395,7 +399,7 @@
     },
     "catalog.schema_migrations": {
       "rows": 150,
-      "checksum": "ad24c0d85e192b6c01695675edfd869873c4712ed03fde2098f4a632c0ab36d8"
+      "checksum": "fa8cd15168a5a69c70211d57b628f161c24821c0aa5646a38d5a057aa4e3f640"
     },
     "catalog.scoped_api_key": {
       "rows": 1,
@@ -415,7 +419,7 @@
     },
     "catalog.server_config": {
       "rows": 1,
-      "checksum": "d228889e065512248e58c005c2824128e75f86fb9ea2e47f3d2ad4e1dd0e78f9"
+      "checksum": "87fc5eb91001c160dbf34d41decf2b8c9c143de484e0c57a79f37adeb0d130bb"
     },
     "catalog.smart_collection": {
       "rows": 1,
@@ -563,7 +567,7 @@
     },
     "encrypted:library-acc-archive.media_file": {
       "rows": 1,
-      "checksum": "ed5f224af851df637fda6ce25393f4b68fe6d6e5b6e9e02db12c0814ac6fafd3"
+      "checksum": "617be924a6f44798d46f07dd084da259eeaea6c02ff01891865365d106360885"
     },
     "encrypted:library-acc-archive.media_file_font_attachment": {
       "rows": 1,
@@ -615,7 +619,7 @@
     },
     "encrypted:library-acc-archive.schema_migrations": {
       "rows": 22,
-      "checksum": "dcb89400c2695c51b79f0464d07bd5ef8d0e57b25c2349bea21dd6133b1bac9a"
+      "checksum": "d2f7fad509bcb2c1233630744b4cc8b4cf12f9b9fcae1f3ff5c676b9abf40acd"
     },
     "encrypted:library-acc-archive.smart_collection": {
       "rows": 1,
@@ -667,7 +671,7 @@
     },
     "events.engagement_event": {
       "rows": 3,
-      "checksum": "13ece43ca66554aff9c75f241b5c43f84bf6c2c4b16072cc16f4791d4c0248d2"
+      "checksum": "266d209b2eb1c622d6dce44b9045e2a0ff38c5f0b4447369f397a34a962cd6b4"
     },
     "events.event_outbox": {
       "rows": 1,
@@ -767,7 +771,7 @@
     },
     "events.schema_migrations": {
       "rows": 36,
-      "checksum": "04644bd0cb453b2cfc663e98b0da871e543a32893862dce6624f87bcd710bc16"
+      "checksum": "58df1209484112536ee792ea46932badb5701d3a7bb12b1e9af26e64a38b96a7"
     },
     "events.stream_token_ledger": {
       "rows": 1,

@@ -510,7 +510,7 @@ func purgeMediaRowsTx(ctx context.Context, tx *sql.Tx, selection string, args ..
 	// artwork_candidate and media_field_provenance carry no foreign key, and a
 	// re-import regenerates the same Media id, so a row left behind would attach
 	// itself to the re-imported Media.
-	for _, table := range []string{"media_file", "media_external_id", "artwork_candidate", "media_field_provenance"} {
+	for _, table := range []string{"media_file", "media_external_id", "artwork_candidate", "artwork_revert", "media_field_provenance"} {
 		//nolint:gosec // G202: table comes from a fixed list and selection is an internal SQL fragment.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE media_id IN (`+selection+`)`, args...); err != nil {
 			return 0, err

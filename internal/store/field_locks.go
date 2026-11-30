@@ -118,13 +118,14 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 
 // RevertArtworkFieldLock clears the lock and applied selection together.
 // journal, when set, runs only after the write is authorized and only for a
-// plaintext Library, so a refused revert never leaves a file operation for
-// recovery to replay. It must not call back into the Store.
-func (s *Store) RevertArtworkFieldLock(ctx context.Context, id MediaID, slot string, filter LibraryFilter, journal func() error) ([]MediaFieldLock, error) {
+// plaintext Library. It returns the revert's identity, which the same
+// transaction records, so recovery replays a journal only for a revert the
+// catalog committed. It must not call back into the Store.
+func (s *Store) RevertArtworkFieldLock(ctx context.Context, id MediaID, slot string, filter LibraryFilter, journal func() (string, error)) ([]MediaFieldLock, error) {
 	return s.setMediaFieldLock(ctx, id, ArtworkLockField(slot), false, filter, slot, journal)
 }
 
-func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter, revertSlot string, journal func() error) ([]MediaFieldLock, error) {
+func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter, revertSlot string, journal func() (string, error)) ([]MediaFieldLock, error) {
 	if id == "" {
 		return nil, ValidationError("media ID is required")
 	}
@@ -171,8 +172,8 @@ func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string,
 			return nil, err
 		}
 	}
-	if journal != nil && !plane.encrypted {
-		if err := journal(); err != nil {
+	if journal != nil {
+		if err := journalArtworkRevert(ctx, catalog, tx, plane, id, revertSlot, journal); err != nil {
 			return nil, err
 		}
 	}
@@ -183,6 +184,28 @@ func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string,
 		return nil, err
 	}
 	return mediaFieldLocksFrom(ctx, plane.reader, id)
+}
+
+// journalArtworkRevert journals a revert only when the Library's flag, read
+// under the catalog writer, still says plaintext, and records the journal's
+// identity in the transaction that commits the clear.
+func journalArtworkRevert(ctx context.Context, catalog, tx *sql.Tx, plane catalogPlane, id MediaID, slot string, journal func() (string, error)) error {
+	var encrypted bool
+	if err := catalog.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", plane.libraryID).Scan(&encrypted); err != nil {
+		return err
+	}
+	if plane.encrypted || encrypted {
+		return nil
+	}
+	revertID, err := journal()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO artwork_revert (media_id, slot, revert_id) VALUES (?, ?, ?)
+		ON CONFLICT (media_id, slot) DO UPDATE SET revert_id = excluded.revert_id
+	`, id, slot, revertID)
+	return err
 }
 
 func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field string, locked, onlyManual bool) error {

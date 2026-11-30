@@ -134,23 +134,37 @@ func (s *Store) WithPlaintextArtworkSlot(ctx context.Context, id MediaID, owner 
 // WithArtworkSelection reads the durable slot decision under the owner guard.
 // The applied candidate can be absent independently of the manual lock.
 // Backing changes drain selections for trashed Media too.
-// publication is the identity the committing publication recorded, or ""
-// when the applied candidate was selected without a journaled file.
-func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(candidateID, sourceURL, publication string, manual bool) error) error {
-	var candidateID, sourceURL, publication string
-	var manual bool
+func (s *Store) WithArtworkSelection(ctx context.Context, id MediaID, owner LibraryID, slot string, use func(sel ArtworkSlotSelection) error) error {
+	var sel ArtworkSlotSelection
 	return s.withMediaArtwork(ctx, id, owner, false, true, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
 			SELECT id, source_url, publication_id FROM artwork_candidate
 			WHERE media_id = ? AND slot = ? AND applied = 1
-		`, id, slot).Scan(&candidateID, &sourceURL, &publication)
+		`, id, slot).Scan(&sel.CandidateID, &sel.SourceURL, &sel.Publication)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `
+			SELECT revert_id FROM artwork_revert WHERE media_id = ? AND slot = ?
+		`, id, slot).Scan(&sel.Revert)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		return tx.QueryRowContext(ctx, `
 			SELECT EXISTS (SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ? AND source = ?)
-		`, id, ArtworkLockField(slot), MutationSourceManual).Scan(&manual)
-	}, func() error { return use(candidateID, sourceURL, publication, manual) })
+		`, id, ArtworkLockField(slot), MutationSourceManual).Scan(&sel.Manual)
+	}, func() error { return use(sel) })
+}
+
+// ArtworkSlotSelection is a slot's committed artwork decision.
+type ArtworkSlotSelection struct {
+	CandidateID, SourceURL string
+	// Publication is the identity the committing publication recorded, or ""
+	// when the applied candidate was selected without a journaled file.
+	Publication string
+	// Revert is the identity of the last committed revert of the slot.
+	Revert string
+	Manual bool
 }
 
 // HoldArtworkPublication keeps a journaled mutation ahead of any backing

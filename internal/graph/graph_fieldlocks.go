@@ -91,7 +91,7 @@ func (h *Handler) setMediaFieldLock(ctx context.Context, scope auth.Scope, req r
 	var locks []store.MediaFieldLock
 	var changed bool
 	writeFilter := scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
-	update := func(ctx context.Context, journal func() error) error {
+	update := func(ctx context.Context, journal func() (string, error)) error {
 		var err error
 		if revertArtwork {
 			locks, err = h.store.RevertArtworkFieldLock(ctx, id, slot, writeFilter, journal)
