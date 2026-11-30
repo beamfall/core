@@ -29,6 +29,15 @@ func ExpectedArtworkOwner(ctx context.Context) LibraryID {
 	return libraryID
 }
 
+type unrevealedArtworkKey struct{}
+
+// WithUnrevealedArtwork marks artwork read for a reader with no Reveal, such
+// as a webhook attachment leaving the server. The owner guard then refuses a
+// restricted Library under the same reservation that opens the file.
+func WithUnrevealedArtwork(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unrevealedArtworkKey{}, true)
+}
+
 // ErrArtworkProtected is returned when plaintext artwork is disabled for the
 // current owner, including a Library that is flagged before it is provisioned.
 var ErrArtworkProtected = errors.New("library is protected")
@@ -82,13 +91,16 @@ func (s *Store) withMediaArtwork(ctx context.Context, mediaID MediaID, libraryID
 		return err
 	}
 	defer tx.Rollback()
-	var protected int
-	err = tx.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&protected)
+	var protected, restricted int
+	err = tx.QueryRowContext(ctx, "SELECT encrypted, is_restricted FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&protected, &restricted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errPlaneMediaNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if unrevealed, _ := ctx.Value(unrevealedArtworkKey{}).(bool); unrevealed && restricted != 0 {
+		return errPlaneMediaNotFound
 	}
 	if (protected != 0) != encrypted {
 		return ErrArtworkProtected

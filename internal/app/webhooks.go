@@ -62,6 +62,9 @@ const webhookArtworkLimit = 8 << 20
 type webhookArtwork struct {
 	store   *store.Store
 	artwork *artwork.Service
+	// visibleHook runs between the visibility read and the attachment
+	// open. Tests only.
+	visibleHook func()
 }
 
 func (w webhookArtwork) Artwork(ctx context.Context, id store.MediaID) (*webhook.Artwork, error) {
@@ -74,6 +77,12 @@ func (w webhookArtwork) Artwork(ctx context.Context, id store.MediaID) (*webhook
 	if _, err := w.store.Media(ctx, id, store.LibraryFilter{AllLibraries: true}); err != nil {
 		return nil, err
 	}
+	if w.visibleHook != nil {
+		w.visibleHook()
+	}
+	// The read above is only a fast path: the owner guard that opens the
+	// file refuses a restricted Library under its own reservation.
+	ctx = store.WithUnrevealedArtwork(ctx)
 	// Read through an os.Root so a link swapped into the artwork tree cannot
 	// point the read outside its directory.
 	var file *os.File
