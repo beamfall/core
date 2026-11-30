@@ -28,7 +28,7 @@ words, so the vocabulary firewall holds.
 
 ## Non-goals
 
-- Catalog tables, the Media projection, ingest replacement and pruning: slice 2 of CORE-3772.
+- Graph fields and managed-profile slot withholding: CORE-3774.
 - Provider wiring and refresh (CORE-3773), graph reads (CORE-3774), tune (CORE-3775).
 - DVR and timeshift (ADR-0244 D8, CORE-3785).
 
