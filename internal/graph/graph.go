@@ -5082,7 +5082,7 @@ func rejectReport(message clientError) error {
 // historyMismatch is the HISTORY_MISMATCH refusal: the named history token is
 // not the owner's current one (CORE-3619, C6, C7).
 func historyMismatch() error {
-	return reasonedClientError{message: clientError(store.ErrHistoryMismatch.Error()), reason: ErrorReasonHistoryMismatch}
+	return reasonedClientError{message: clientError("history token does not match"), reason: ErrorReasonHistoryMismatch}
 }
 
 // reportPlayback records the session Profile's playback position for a Media
