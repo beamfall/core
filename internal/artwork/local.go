@@ -531,8 +531,16 @@ func bindSlotLockDigest(dst, slot string, want slotLock, digest string) error {
 		return err
 	}
 	want.Digest = active
-	if active != digest && posterHeldByPick(dst, slot, active) {
-		want.Digest = digest
+	if active != digest {
+		// Unreadable pick evidence leaves the marker unbound, which holds
+		// any journal, rather than binding it over a pick.
+		held, err := posterHeldByPick(dst, slot, active)
+		if err != nil {
+			return err
+		}
+		if held {
+			want.Digest = digest
+		}
 	}
 	if err := writeSlotLock(dst, want); err != nil {
 		return err
@@ -542,15 +550,20 @@ func bindSlotLockDigest(dst, slot string, want slotLock, digest string) error {
 
 // posterHeldByPick reports positive evidence that a pick, not a sidecar,
 // published the active poster: its manual marker, or a pending or retained
-// selection journal for slot whose bytes are exactly the poster's.
-func posterHeldByPick(dst, slot, active string) bool {
+// selection journal for slot whose bytes are exactly the poster's. Only a
+// missing journal directory or file counts as no evidence; any other read
+// error is returned.
+func posterHeldByPick(dst, slot, active string) (bool, error) {
 	if regularFileExists(manualMarkerPath(dst)) {
-		return true
+		return true, nil
 	}
 	dir := filepath.Join(filepath.Dir(dst), selectionDir)
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, err
 	}
 	for _, entry := range entries {
 		name := strings.TrimSuffix(entry.Name(), appliedSelectionSuffix)
@@ -559,12 +572,19 @@ func posterHeldByPick(dst, slot, active string) bool {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, entry.Name())) // #nosec G304 -- slot journal is under the server-owned artwork directory.
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		// Recovery discards an unparseable journal, so it is no evidence.
 		var record artworkSelection
-		if err == nil && json.Unmarshal(raw, &record) == nil && !record.Revert && artworkDigest(record.Data) == active {
-			return true
+		if json.Unmarshal(raw, &record) == nil && !record.Revert && artworkDigest(record.Data) == active {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 func localLockPredates(dst string, observedAt time.Time) bool {

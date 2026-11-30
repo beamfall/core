@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -1291,6 +1292,76 @@ func TestArtworkLegacyMarkerBindsAcrossNormalizerDrift(t *testing.T) {
 	}
 	if regularFileExists(lockMarkerPath(dst)) || len(scaler.embeddedCalls) != 1 {
 		t.Fatalf("lock kept after the sidecar was removed (embedded calls %v)", scaler.embeddedCalls)
+	}
+}
+
+// A manual marker is positive evidence that a pick holds the poster, even
+// when no journal has its bytes: the pre-digest marker retires to the
+// sidecar's digest instead of binding over the pick (CORE-3764).
+func TestArtworkLegacyMarkerRetiredUnderManualMarker(t *testing.T) {
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	_, svc, sidecar, scaler, _ := legacySidecarOverJournaledUpload(t, id, owner)
+	dst := svc.PosterPath(id)
+	if err := os.WriteFile(dst, []byte("operator pick"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicFile(manualMarkerPath(dst), nil); err != nil {
+		t.Fatal(err)
+	}
+	scaler.version = "v2:"
+	reimportUnchangedSidecar(t, svc, scaler, id, sidecar)
+	if lock, ok := readSlotLock(dst); !ok || lock.Digest != artworkDigest(append([]byte("v2:"), testJPEG...)) {
+		t.Fatalf("legacy marker = %+v, %v; want retired to the sidecar's digest", lock, ok)
+	}
+	if sidecarState(dst) != sidecarNone {
+		t.Fatal("retired marker still speaks for the picked poster")
+	}
+}
+
+// Unreadable journals are no proof that nothing holds the poster: binding
+// fails and leaves the marker unbound, so recovery keeps holding the
+// upload's journal (CORE-3764). Discovery runs recovery first, which reads
+// the same journals, so bind is exercised directly.
+func TestArtworkLegacyMarkerStaysUnboundWhenJournalsUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads mode-0 files")
+	}
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	for _, tc := range []struct {
+		name       string
+		unreadable func(dst string) string
+	}{
+		{"directory", func(dst string) string { return filepath.Join(filepath.Dir(dst), selectionDir) }},
+		{"journal", func(dst string) string {
+			return artworkSelectionPath(filepath.Dir(dst), SlotPoster, owner) + appliedSelectionSuffix
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, svc, _, _, _ := legacySidecarOverJournaledUpload(t, id, owner)
+			dst := svc.PosterPath(id)
+			want, ok := readSlotLock(dst)
+			if !ok || want.Digest != "" {
+				t.Fatalf("fixture marker = %+v, %v; want pre-digest", want, ok)
+			}
+			path := tc.unreadable(dst)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(path, info.Mode().Perm()) })
+			drifted := artworkDigest(append([]byte("v2:"), testJPEG...))
+			if err := bindSlotLockDigest(dst, SlotPoster, want, drifted); !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("bind = %v; want the journal read error", err)
+			}
+			if lock, ok := readSlotLock(dst); !ok || lock.Digest != "" {
+				t.Fatalf("legacy marker = %+v, %v; want it left unbound", lock, ok)
+			}
+		})
 	}
 }
 
