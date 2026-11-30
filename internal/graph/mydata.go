@@ -749,10 +749,16 @@ func (h *Handler) operatorDeleteProfileData(ctx context.Context, scope auth.Scop
 	}
 	// The erasure replaces the target owner's history token, so it holds that
 	// owner's deletion lock: no self-deletion compares its token and PIN while
-	// this rotation runs. An unknown Profile is refused by the store below.
-	if profile, err := h.store.Profile(ctx, store.ProfileID(target)); err == nil {
-		defer h.lockHistoryDeletes(profile.OwnerID)()
+	// this rotation runs. An unknown Profile has no owner yet, so the lock is
+	// keyed by the requested ID and the store below refuses it.
+	profile, err := h.store.Profile(ctx, store.ProfileID(target))
+	owner := profile.OwnerID
+	if errors.Is(err, store.ValidationError("profile not found")) {
+		owner = store.ProfileOwnerID(target)
+	} else if err != nil {
+		return OperatorDeleteProfileDataResult{}, err
 	}
+	defer h.lockHistoryDeletes(owner)()
 	// Operator audit trail: who (scope.ProfileID, via logActivity) deleted whose
 	// data (target Profile id in TargetID). Unlike the self-delete activity, this
 	// names the target — it is GDPR/offboarding evidence, not the subject's view.

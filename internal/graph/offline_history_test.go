@@ -320,6 +320,32 @@ func TestOperatorDeleteHoldsTheOwnersHistoryDeleteLock(t *testing.T) {
 	}
 }
 
+// TestOperatorDeleteOfAnUnknownProfileStillTakesTheLock pins round-3 P3: an
+// erasure whose Profile does not resolve still serializes on a lock keyed by
+// the requested ID before the store refuses it, rather than skipping the lock.
+func TestOperatorDeleteOfAnUnknownProfileStillTakesTheLock(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	openManagerAdminSession(t, st)
+	lock, _ := handler.historyDeleteLocks.LoadOrStore(store.ProfileOwnerID("profile-missing"), &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	done := make(chan []graphError, 1)
+	go func() {
+		_, errs := post(t, handler, `{"query":"mutation D($profileID: String!){ operatorDeleteProfileData(profileID: $profileID){ profileID } }","variables":{"profileID":"profile-missing"}}`, authorizeManager)
+		done <- errs
+	}()
+	select {
+	case errs := <-done:
+		lock.(*sync.Mutex).Unlock()
+		t.Fatalf("operator delete of an unknown Profile ran without the lock: %#v", errs)
+	case <-time.After(100 * time.Millisecond):
+	}
+	lock.(*sync.Mutex).Unlock()
+	if errs := <-done; len(errs) == 0 || errs[0].Message != "profile not found" {
+		t.Fatalf("operator delete errors = %#v, want profile not found", errs)
+	}
+}
+
 // TestGuardedReportAnswersAGoneOwnerAsAMismatch pins round-2 P2: a guarded
 // report whose Profile is deleted after its session resolved answers
 // HISTORY_MISMATCH, as the token precheck would, never REPORT_REJECTED, so the
