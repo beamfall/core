@@ -676,6 +676,12 @@ func (s *Service) EntityArtworkDerivative(ctx context.Context, id store.EntityID
 // derivative backs the Media and Entity artwork derivative paths; owner is
 // the ID logged when generation falls back.
 func (s *Service) derivative(ctx context.Context, original, owner, slot, bucket string) (string, error) {
+	return s.derivativeWith(ctx, s.lockDerivative, original, owner, slot, bucket)
+}
+
+// derivativeWith is derivative with the directory lock supplied, so a caller
+// that already holds it can pass heldDerivativeLock.
+func (s *Service) derivativeWith(ctx context.Context, lock derivativeLocker, original, owner, slot, bucket string) (string, error) {
 	if bucket == "" || bucket == BucketOriginal {
 		return original, nil
 	}
@@ -694,7 +700,7 @@ func (s *Service) derivative(ctx context.Context, original, owner, slot, bucket 
 	// earlier version wrote (CORE-3528). A stored bucket wider than the
 	// source was built from the media file (DeriveImage), so it stays.
 	if w, ok := sourceWidth(original); ok && width >= w {
-		redundant, err := s.dropRedundantDerivative(ctx, original, dst, width)
+		redundant, err := s.dropRedundantDerivative(ctx, lock, original, dst, width)
 		if err != nil {
 			return original, err
 		}
@@ -712,7 +718,7 @@ func (s *Service) derivative(ctx context.Context, original, owner, slot, bucket 
 	if s.scaler == nil || s.failed.failed(failureKey) {
 		return original, nil
 	}
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(original))
+	unlock, err := lock(ctx, filepath.Dir(original))
 	if err != nil {
 		return original, err
 	}
@@ -844,12 +850,7 @@ func (s *Service) deriveBucketsFrom(ctx context.Context, id store.MediaID, src s
 }
 
 func (s *Service) lockDerivative(ctx context.Context, path string) (func(), error) {
-	sum := sha256.Sum256([]byte(path))
-	lock := &s.deriveMu[binary.LittleEndian.Uint64(sum[:8])%uint64(len(s.deriveMu))]
-	lock.once.Do(func() {
-		lock.ch = make(chan struct{}, 1)
-		lock.ch <- struct{}{}
-	})
+	lock := s.derivativeLockFor(path)
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -857,6 +858,24 @@ func (s *Service) lockDerivative(ctx context.Context, path string) (func(), erro
 		return func() { lock.ch <- struct{}{} }, nil
 	}
 }
+
+// derivativeLockFor returns the striped lock guarding the directory path.
+func (s *Service) derivativeLockFor(path string) *derivativeLock {
+	sum := sha256.Sum256([]byte(path))
+	lock := &s.deriveMu[binary.LittleEndian.Uint64(sum[:8])%uint64(len(s.deriveMu))]
+	lock.once.Do(func() {
+		lock.ch = make(chan struct{}, 1)
+		lock.ch <- struct{}{}
+	})
+	return lock
+}
+
+// derivativeLocker acquires a derivative directory lock.
+type derivativeLocker func(ctx context.Context, path string) (func(), error)
+
+// heldDerivativeLock is the derivativeLocker for a caller that already holds
+// the directory lock.
+func heldDerivativeLock(context.Context, string) (func(), error) { return func() {}, nil }
 
 var errProtectedArtwork = errors.New("library became protected during artwork generation")
 
@@ -1442,21 +1461,32 @@ func (s *Service) CandidatePreview(ctx context.Context, candidate store.ArtworkC
 		}
 	}
 	id := CandidateCacheID(candidate.ID)
+	poster := s.ArtworkPath(id, SlotPoster)
+	lock := s.lockDerivative
 	var path string
 	publish := func() error {
 		if load != nil {
-			if err := s.importArtwork(ctx, s.ArtworkPath(id, SlotPoster), string(id), SlotPoster, data); err != nil {
+			if err := s.importArtwork(ctx, poster, string(id), SlotPoster, data); err != nil {
 				return err
 			}
 		}
 		var err error
-		path, err = s.ArtworkDerivative(ctx, id, SlotPoster, bucket)
+		path, err = s.derivativeWith(ctx, lock, storedSlotPath(poster), string(id), SlotPoster, bucket)
 		return err
 	}
 	if IsUploadedSource(candidate.SourceURL) {
 		// Both import and lazy bucket generation write plaintext from the
-		// upload, even when the request found a cached original.
-		err := s.store.WithPlaintextArtworkCandidatePreview(ctx, candidate.MediaID, publish)
+		// upload, even when the request found a cached original. Take the
+		// derivative lock before the Store lock, the order every other
+		// generation path uses: waiting for a derivative lock while holding
+		// the Store lock deadlocks against a holder that writes the Store.
+		unlock, err := s.lockDerivative(ctx, filepath.Dir(poster))
+		if err != nil {
+			return "", err
+		}
+		defer unlock()
+		lock = heldDerivativeLock
+		err = s.store.WithPlaintextArtworkCandidatePreview(ctx, candidate.MediaID, publish)
 		return path, err
 	}
 	// Scraped candidates contain remote artwork, so their preview cache
@@ -1595,11 +1625,11 @@ func sourceWidth(path string) (int, bool) {
 // dropRedundantDerivative reports whether the bucket at dst adds nothing over
 // original, removing a stored same-size copy. It decides under the directory
 // lock, so a concurrent import or generation cannot lose a valid derivative.
-func (s *Service) dropRedundantDerivative(ctx context.Context, original, dst string, width int) (bool, error) {
+func (s *Service) dropRedundantDerivative(ctx context.Context, lock derivativeLocker, original, dst string, width int) (bool, error) {
 	if _, err := os.Lstat(dst); err != nil {
 		return true, nil
 	}
-	unlock, err := s.lockDerivative(ctx, filepath.Dir(original))
+	unlock, err := lock(ctx, filepath.Dir(original))
 	if err != nil {
 		return false, err
 	}

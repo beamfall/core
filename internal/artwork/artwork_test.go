@@ -1235,6 +1235,38 @@ func TestArtworkCandidateRemotePreviewBypassesMediaSealedGate(t *testing.T) {
 	}
 }
 
+// An uploaded preview holds the Store read lock while it writes. It must take
+// the derivative directory lock first, as every other generation path does:
+// waiting for that lock under the Store lock deadlocks against a holder (for
+// example DeriveImage on a colliding stripe) that then writes the Store.
+func TestUploadedCandidatePreviewTakesDerivativeLockBeforeStoreLock(t *testing.T) {
+	scaler := &transitionScaler{}
+	svc := NewService(storetest.Open(t), scaler, t.TempDir())
+	data := []byte("uploaded-jpeg")
+	candidate := store.ArtworkCandidate{ID: "cand-upload", MediaID: "media-alpha", SourceURL: UploadedSourceURL(data)}
+	lock := svc.derivativeLockFor(filepath.Dir(svc.PosterPath(CandidateCacheID(candidate.ID))))
+	var unheld []int
+	scaler.onScale = func(call int) {
+		select {
+		case <-lock.ch:
+			lock.ch <- struct{}{}
+			unheld = append(unheld, call)
+		default:
+		}
+	}
+	if _, err := svc.CandidatePreview(t.Context(), candidate, "w400", func() ([]byte, error) {
+		return data, nil
+	}); err != nil {
+		t.Fatalf("CandidatePreview returned error: %v", err)
+	}
+	if scaler.calls < 2 {
+		t.Fatalf("scaler calls = %d, want import and bucket generation", scaler.calls)
+	}
+	if len(unheld) > 0 {
+		t.Fatalf("scaler calls %v ran under the Store lock without the derivative lock", unheld)
+	}
+}
+
 // TestImportArtworkClearsEmbeddedProvenance (CORE-2901): fetched artwork over
 // an embedded cover is no longer marked embedded, so identify keeps it.
 func TestImportArtworkClearsEmbeddedProvenance(t *testing.T) {
