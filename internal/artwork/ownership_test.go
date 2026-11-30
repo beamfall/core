@@ -981,7 +981,16 @@ func TestHoldUnverifiedPosterKeepsFirstCopyAndSkipsGeneratedFallbacks(t *testing
 
 // A sidecar lock left from before a manual upload pin is stale: the pin
 // keeps its retained copy and comes back after eviction.
+// A sidecar lock marker that survived a later manual upload no longer names
+// the active poster, so it never outranks the upload's journal: an evicted or
+// overwritten poster is republished from the upload.
 func TestArtworkStaleSidecarLockKeepsManualUploadJournal(t *testing.T) {
+	for _, damage := range []string{"evicted", "overwritten"} {
+		t.Run(damage, func(t *testing.T) { staleSidecarLockKeepsUploadJournal(t, damage == "evicted") })
+	}
+}
+
+func staleSidecarLockKeepsUploadJournal(t *testing.T, evict bool) {
 	const id = store.MediaID("media-alpha")
 	const owner = store.LibraryID("library-local")
 	ctx := store.WithArtworkOwner(t.Context(), owner)
@@ -1022,12 +1031,16 @@ func TestArtworkStaleSidecarLockKeepsManualUploadJournal(t *testing.T) {
 	if !regularFileExists(journal) {
 		t.Fatal("stale sidecar lock discarded the manual upload journal")
 	}
-	if err := os.Remove(dst); err != nil {
+	if evict {
+		if err := os.Remove(dst); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.WriteFile(dst, []byte("unrelated bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settle()
 	if !hasArtworkSelection(dst, store.ArtworkCandidateID(id, SlotPoster, source), "") {
-		t.Fatal("evicted manual upload was not republished")
+		t.Fatal("damaged manual upload was not republished")
 	}
 }
 

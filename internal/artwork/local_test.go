@@ -255,6 +255,31 @@ func TestGeneratePosterKeepsLocalPoster(t *testing.T) {
 	}
 }
 
+// A sidecar lock marker that outlived its poster (a later write replaced the
+// bytes) no longer speaks for the slot, so an embedded refresh fails closed
+// instead of overwriting the poster and dropping the marker.
+func TestRefreshEmbeddedPosterKeepsPosterUnderStaleSidecarLock(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	setPrimaryFile(t, st, "media-alpha")
+	grabber := &fakeGrabber{embedded: true}
+	svc := NewService(st, grabber, t.TempDir())
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath("media-alpha")
+	if err := os.WriteFile(dst, []byte("later pick"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshEmbeddedPoster(ctx, "media-alpha", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSlot(t, dst); got != "later pick" || len(grabber.embeddedCalls) != 0 || !regularFileExists(lockMarkerPath(dst)) {
+		t.Fatalf("poster = %q, embedded = %v; want the later pick kept under its marker", got, grabber.embeddedCalls)
+	}
+}
+
 func TestEntityLocalArtworkLocksEntityPoster(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
