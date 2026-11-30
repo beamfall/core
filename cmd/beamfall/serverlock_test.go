@@ -15,6 +15,12 @@ import (
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
+// acquireServerLock takes a raw lock for tests that simulate an owner.
+func acquireServerLock(dataDir string) (func(), error) {
+	release, _, err := takeServerLock(dataDir, true, true)
+	return release, err
+}
+
 // holdServerLockForTest holds dataDir's server lock until the test ends, the
 // way a running `serve` does.
 func holdServerLockForTest(t *testing.T, dataDir string) {

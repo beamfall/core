@@ -204,13 +204,23 @@ func restore(ctx context.Context, args []string, stdout io.Writer) error {
 	cfg.DataDir = filepath.Clean(cfg.DataDir)
 	release, err := lockOfflineDataDir(cfg.DataDir, false)
 	newTarget := errors.Is(err, os.ErrNotExist)
-	if err != nil && (!newTarget || rollbackManifest != "") {
+	if err != nil && !newTarget {
 		return err
 	}
 	if release != nil {
 		defer release()
 	}
 	if rollbackManifest != "" {
+		if newTarget {
+			if err := store.VerifyMigrationSnapshot(ctx, rollbackManifest); err != nil {
+				return err
+			}
+			release, err = lockOfflineDataDir(cfg.DataDir, true)
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
 		previous, err := store.RollbackMigrationSnapshot(ctx, rollbackManifest, cfg.DataDir)
 		if err != nil {
 			return err

@@ -110,13 +110,12 @@ func replaceRestoreDataDir(ctx context.Context, manifest, dataDir string) (strin
 
 // handoffRestoreLock protects the restored directory before clearing its journal.
 func handoffRestoreLock(dataDir string) (func(), error) {
-	restored, _, lockErr := takeServerLock(dataDir, false)
+	restored, _, lockErr := takeServerLock(dataDir, false, true)
 	if lockErr != nil && !errors.Is(lockErr, errServerLockHeld) {
 		return nil, fmt.Errorf("%w: the restored data directory could not be locked: %w", errStagedRestoreUnsafe, lockErr)
 	}
-	// A contender can briefly hold the new lock while checking the journal.
-	// The replacement is already durable, so that contender can proceed safely
-	// once the journal clears, and this caller must stop if it missed the lock.
+	// The replacement is already durable. If another process holds the new
+	// lock, clear the journal and stop this caller.
 	if err := restorestage.ClearJournal(dataDir); err != nil {
 		if restored != nil {
 			restored()
@@ -147,10 +146,18 @@ func settleFailedRestore(dataDir, snapshot string, failure error) error {
 	return failure
 }
 
-// refuseInterruptedRestore stops a start while a restore journal
-// exists: another start is replacing the data directory, or one stopped
-// partway and the original data may be only in the rollback copy.
+// refuseInterruptedRestore checks the journal beside the directory that a
+// restore can rename. A symlink at that path would put the journal beside
+// the link while the lock follows the link to the target.
 func refuseInterruptedRestore(dataDir string) error {
+	dataDir = filepath.Clean(dataDir)
+	info, err := os.Lstat(dataDir) // #nosec G703 -- operator-chosen data directory; metadata only
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("data directory %s is a symlink; use its target path", dataDir)
+	}
 	journal, ok, err := restorestage.ReadJournal(dataDir)
 	if !ok {
 		return nil

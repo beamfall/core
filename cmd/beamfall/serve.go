@@ -16,7 +16,7 @@ import (
 )
 
 func serve(ctx context.Context, args []string) error {
-	cfg, err := config.LoadWithOutput(args, nil, os.Stdout)
+	cfg, err := config.Parse(args, nil, os.Stdout)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -57,6 +57,10 @@ func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), erro
 	}
 	release, err = applyStagedRestore(ctx, cfg.DataDir, slog.Default(), release)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := cfg.PrepareDataDir(); err != nil {
+		release()
 		return nil, nil, err
 	}
 	beamfall, err := app.New(ctx, cfg, slog.Default(), firstPartyBundles(), firstPartyHooks())

@@ -387,6 +387,18 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 
 // LoadWithOutput resolves configuration and writes flag help to output.
 func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output io.Writer) (Config, error) {
+	cfg, err := Parse(args, lookupEnv, output)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := cfg.PrepareDataDir(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Parse resolves configuration without creating any files or directories.
+func Parse(args []string, lookupEnv func(string) (string, bool), output io.Writer) (Config, error) {
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
 	}
@@ -697,15 +709,27 @@ func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output
 	if err != nil {
 		return Config{}, err
 	}
-	if len(cfg.StreamTokenKey) == 0 {
-		key, err := loadOrCreateStreamTokenKey(cfg.DataDir)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.StreamTokenKey = key
-	}
 	cfg.RemoteAccess = cfg.RemoteAccess.normalize(cfg.DataDir)
 	return cfg, nil
+}
+
+// PrepareDataDir checks the explicit scratch directory and loads or creates
+// the stream token key. Serve calls it while holding the final directory lock.
+func (cfg *Config) PrepareDataDir() error {
+	if cfg.TranscodeScratchDirExplicit {
+		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
+			return err
+		}
+	}
+	if len(cfg.StreamTokenKey) != 0 {
+		return nil
+	}
+	key, err := loadOrCreateStreamTokenKey(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	cfg.StreamTokenKey = key
+	return nil
 }
 
 // normalize resolves the relative defaults that depend on DataDir: the ACME
@@ -781,9 +805,6 @@ func validate(cfg Config) (Config, error) {
 				return Config{}, fmt.Errorf("invalid transcode scratch dir %q: %w", cfg.TranscodeScratchDir, err)
 			}
 			cfg.TranscodeScratchDir = resolved
-		}
-		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
-			return Config{}, err
 		}
 	} else {
 		cfg.TranscodeScratchDir = filepath.Join(cfg.DataDir, "transcode")

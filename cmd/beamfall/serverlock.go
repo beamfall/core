@@ -21,22 +21,16 @@ const serverLockName = "server.lock"
 // server lock.
 var errServerLockHeld = errors.New("server lock held by another process")
 
-// acquireServerLock creates <dataDir>/server.lock (0600) and takes an
-// exclusive, non-blocking lock on it. The caller must call release once it no
-// longer needs exclusive ownership of the data directory.
+// takeServerLock creates <dataDir>/server.lock (0600) and takes an
+// exclusive, non-blocking lock on it. It also returns current, which reports
+// whether the data directory's lock file is still the one held.
 //
 // A staged restore renames the data directory, and the lock file with it,
 // while holding the lock, so a lock taken on a descriptor opened before the
-// rename would guard the rollback copy instead. After locking it checks that
-// the path still names the locked file and tries again when it does not.
-func acquireServerLock(dataDir string) (release func(), err error) {
-	release, _, err = takeServerLock(dataDir, true)
-	return release, err
-}
-
-// takeServerLock is acquireServerLock that also returns current, which
-// reports whether the data directory's lock file is still the one held.
-func takeServerLock(dataDir string, createDir bool) (release func(), current func() bool, err error) {
+// rename would guard the rollback copy instead. Only the owner handing off
+// the restore lock may skip the journal check.
+func takeServerLock(dataDir string, createDir, allowRestore bool) (release func(), current func() bool, err error) {
+	dataDir = filepath.Clean(dataDir)
 	if createDir {
 		if err := os.MkdirAll(dataDir, 0o700); err != nil { // #nosec G703 -- operator-chosen data directory (flag or env)
 			return nil, nil, err
@@ -44,7 +38,21 @@ func takeServerLock(dataDir string, createDir bool) (release func(), current fun
 	}
 	path := filepath.Join(dataDir, serverLockName)
 	for attempt := 0; attempt < 3; attempt++ {
-		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) // #nosec G304 G703 -- operator-chosen data directory; fixed file name
+		root, err := os.OpenRoot(dataDir)
+		if err != nil {
+			return nil, nil, err
+		}
+		// Pin the directory before rechecking the journal. A restore that
+		// starts after this check can move the directory, but this open will
+		// still address the original lock, leaving the replacement empty.
+		if !allowRestore {
+			if err := refuseInterruptedRestore(dataDir); err != nil {
+				_ = root.Close()
+				return nil, nil, err
+			}
+		}
+		f, err := root.OpenFile(serverLockName, os.O_RDWR|os.O_CREATE, 0o600)
+		_ = root.Close()
 		if err != nil {
 			return nil, nil, err
 		}
@@ -76,11 +84,8 @@ func lockStillAt(f *os.File, path string) bool {
 }
 
 // lockServeDataDir takes the server lock for `serve`, naming the data
-// directory when another server already owns it. It refuses while a staged
-// restore journal exists, both before locking (so it does not create a data
-// directory a restore has renamed away) and after (a restore that renamed the
-// directory after the first check moved its lock with it, so only the journal
-// shows it is running).
+// directory when another server already owns it. It checks for the restore
+// journal before trying to take ownership and before using the directory.
 func lockServeDataDir(dataDir string) (release func(), err error) {
 	release, err = lockDataDir(dataDir, true)
 	if errors.Is(err, errServerLockHeld) {
@@ -101,7 +106,7 @@ func lockDataDir(dataDir string, createDir bool) (func(), error) {
 		if err := refuseInterruptedRestore(dataDir); err != nil {
 			return nil, err
 		}
-		release, current, err := takeServerLock(dataDir, createDir)
+		release, current, err := takeServerLock(dataDir, createDir, false)
 		if err != nil {
 			return nil, err
 		}

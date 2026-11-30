@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	backupcore "github.com/beamfall/core/internal/backup"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/restorestage"
 	storecore "github.com/beamfall/core/internal/store"
@@ -221,6 +225,12 @@ func (check checkedOutput) Write(p []byte) (int, error) {
 }
 
 func TestRestoreKeepsOwnershipAcrossReplacement(t *testing.T) {
+	t.Setenv("BEAMFALL_STREAM_TOKEN_KEY", "")
+	logger := slog.Default()
+	t.Cleanup(func() {
+		slog.SetDefault(logger)
+		ffmpeg.SetProbeHardeningShim("")
+	})
 	for _, rollback := range []bool{false, true} {
 		name := "publish"
 		if rollback {
@@ -228,6 +238,7 @@ func TestRestoreKeepsOwnershipAcrossReplacement(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			manifest, dataDir, key := restoreFailureFixture(t)
+			manifest = legacyRestoreManifest(t, manifest, key)
 			ctx := t.Context()
 			oldRestore, oldRename := restoreBackupFn, renameRestoreDataDir
 			t.Cleanup(func() { restoreBackupFn, renameRestoreDataDir = oldRestore, oldRename })
@@ -259,12 +270,26 @@ func TestRestoreKeepsOwnershipAcrossReplacement(t *testing.T) {
 				} else if err := refuseServerLock(journal.Snapshot); !errors.Is(err, errOfflineServerRunning) {
 					t.Errorf("moved original lock: %v", err)
 				}
-				if release, err := lockServeDataDir(dir); err == nil {
-					release()
-					t.Error("serve acquired ownership in the restore gap")
+				serveCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				err = runWithOutput(serveCtx, []string{"serve", "--data-dir", dir, "--addr", "127.0.0.1:0", "--discovery-enabled=false"}, io.Discard)
+				cancel()
+				if err == nil || !strings.Contains(err.Error(), "a restore is running or was interrupted") {
+					t.Errorf("serve in the restore gap: %v", err)
+				}
+				if _, err := os.Lstat(dataDir); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("serve recreated the target during restore: %v", err)
 				}
 				if err := tokenCreate(ctx, []string{"--data-dir", dir, "--name", "competing"}, io.Discard); err == nil || !strings.Contains(err.Error(), "a restore is running or was interrupted") {
 					t.Errorf("token create in the restore gap: %v", err)
+				}
+				// Simulate a contender that passed the first journal check
+				// before the rename. Even then it must leave the target empty.
+				if release, _, err := takeServerLock(dir, true, false); err == nil {
+					release()
+					t.Error("late contender took the replacement lock")
+				}
+				if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+					t.Errorf("late contender left entries in the replacement: %v, %v", entries, err)
 				}
 				if rollback {
 					return partialThenFailingRestore(failure)(ctx, manifest, dir)
@@ -277,7 +302,7 @@ func TestRestoreKeepsOwnershipAcrossReplacement(t *testing.T) {
 					t.Errorf("restored lock after handoff: %v", err)
 				}
 			})
-			err := restore(ctx, []string{"--manifest", manifest, "--data-dir", dataDir, "--key", key}, out)
+			err := restore(ctx, []string{"--manifest", manifest, "--data-dir", dataDir}, out)
 			if (rollback && !errors.Is(err, failure)) || (!rollback && err != nil) {
 				t.Fatalf("restore returned %v", err)
 			}
@@ -291,6 +316,131 @@ func TestRestoreKeepsOwnershipAcrossReplacement(t *testing.T) {
 			release()
 		})
 	}
+}
+
+func TestRestoreRejectsSymlinkedDataDirectoryOwners(t *testing.T) {
+	manifest, dataDir, key := restoreFailureFixture(t)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dataDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	restoreArgs := []string{"restore", "--manifest", manifest, "--key", key, "--data-dir"}
+
+	oldRestore := restoreBackupFn
+	t.Cleanup(func() { restoreBackupFn = oldRestore })
+	restoreBackupFn = func(ctx context.Context, manifest, dir string) error {
+		tokenArgs := []string{"token", "create", "--data-dir", alias + string(filepath.Separator), "--name", "competing"}
+		if err := runWithOutput(ctx, tokenArgs, io.Discard); err == nil || !strings.Contains(err.Error(), "is a symlink") {
+			t.Errorf("token create through dangling alias: %v", err)
+		}
+		if err := oldRestore(ctx, manifest, dir); err != nil {
+			return err
+		}
+		if err := runWithOutput(ctx, tokenArgs, io.Discard); err == nil || !strings.Contains(err.Error(), "is a symlink") {
+			t.Errorf("token create through alias before restore handoff: %v", err)
+		}
+		return nil
+	}
+	if err := runWithOutput(ctx, append(restoreArgs, dataDir), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	restoreBackupFn = oldRestore
+	if err := runWithOutput(ctx, append(restoreArgs, alias), io.Discard); err == nil || !strings.Contains(err.Error(), "is a symlink") {
+		t.Errorf("restore through alias: %v", err)
+	}
+}
+
+func TestRollbackMigrationCommandVerifiesBeforeCreatingMissingTarget(t *testing.T) {
+	ctx := t.Context()
+	sourceDir := t.TempDir()
+	source, err := storecore.Open(ctx, sourceDir, storecore.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manifests, err := filepath.Glob(filepath.Join(sourceDir, "backups", "pre-migration", "session-*", "manifest.json"))
+	if err != nil || len(manifests) != 1 {
+		t.Fatalf("migration manifests = %v, err = %v", manifests, err)
+	}
+	manifest := manifests[0]
+	dataDir := filepath.Join(t.TempDir(), "missing", "data")
+	args := []string{"restore", "--data-dir", dataDir, "--rollback-manifest"}
+	catalog := filepath.Join(filepath.Dir(manifest), "catalog.db")
+	if err := os.Rename(catalog, catalog+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWithOutput(ctx, append(args, manifest), io.Discard); err == nil || !strings.Contains(err.Error(), "backup manifest entry catalog") {
+		t.Errorf("migration manifest with missing catalog payload: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(dataDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed verification created the target's parent: %v", err)
+	}
+	if err := os.Rename(catalog+".saved", catalog); err != nil {
+		t.Fatal(err)
+	}
+	printed := false
+	out := checkedOutput(func() {
+		printed = true
+		if err := refuseServerLock(dataDir); !errors.Is(err, errOfflineServerRunning) {
+			t.Errorf("migration rollback lost its lock before reporting success: %v", err)
+		}
+	})
+	if err := runWithOutput(ctx, append(args, manifest), out); err != nil {
+		t.Fatal(err)
+	}
+	if !printed {
+		t.Fatal("migration rollback did not report success")
+	}
+	for _, name := range []string{"catalog.db", "events.db"} {
+		//nolint:gosec // both directories belong to this test and names are fixed.
+		want, err := os.ReadFile(filepath.Join(filepath.Dir(manifest), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		//nolint:gosec // both directories belong to this test and names are fixed.
+		got, err := os.ReadFile(filepath.Join(dataDir, "db", name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("restored %s differs from migration snapshot: %v", name, err)
+		}
+	}
+}
+
+func legacyRestoreManifest(t *testing.T, envelope, keyText string) string {
+	t.Helper()
+	key, err := backupcore.ParseBackupKey(keyText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "legacy")
+	if _, err := backupcore.OpenDirectory(t.Context(), key, envelope, dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "manifest.json")
+	//nolint:gosec // path is confined to this test's temporary directory.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest["restoreInstructionsVersion"] = json.RawMessage("1")
+	delete(manifest, "operationalFiles")
+	raw, err = json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := storecore.VerifyBackupManifest(t.Context(), path); err != nil {
+		t.Fatalf("verify legacy fixture: %v", err)
+	}
+	return path
 }
 
 func TestRestoreCommandCreatesMissingTarget(t *testing.T) {
