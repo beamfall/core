@@ -49,7 +49,15 @@ func (s *Service) AdoptEntityArtwork(ctx context.Context, survivor, merged store
 		if !adopt {
 			continue
 		}
-		if err := s.copyAdoptedSlot(src, filepath.Join(filepath.Dir(own), filepath.Base(src)), slot); err != nil {
+		err = s.entityArtworkGuard(ctx, survivor)(func() error {
+			return s.copyAdoptedSlot(src, filepath.Join(filepath.Dir(own), filepath.Base(src)), slot)
+		})
+		if errors.Is(err, store.ErrArtworkProtected) {
+			// The survivor is exclusive to an Encrypted Library; its
+			// shared-plane artwork is purged, not adopted into.
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 	}
