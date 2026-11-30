@@ -402,7 +402,7 @@ func TestRollbackMigrationCommandVerifiesBeforeCreatingMissingTarget(t *testing.
 		}
 		//nolint:gosec // both directories belong to this test and names are fixed.
 		got, err := os.ReadFile(filepath.Join(dataDir, "db", name))
-		if err != nil || !bytes.Equal(got, want) {
+		if err != nil || !sqliteFilesEqualIgnoringJournalHeader(got, want) {
 			t.Errorf("restored %s differs from migration snapshot: %v", name, err)
 		}
 	}
@@ -794,4 +794,22 @@ func (b *inspectMemoryBucket) List(_ context.Context, prefix string) ([]string, 
 		}
 	}
 	return keys, nil
+}
+
+// sqliteFilesEqualIgnoringJournalHeader compares two SQLite files byte for
+// byte except the header fields a WAL-mode open rewrites: the file format
+// versions (offsets 18-19), the change counter (24-27) and the
+// version-valid-for number (92-95).
+func sqliteFilesEqualIgnoringJournalHeader(got, want []byte) bool {
+	if len(got) != len(want) || len(got) < 100 {
+		return bytes.Equal(got, want)
+	}
+	masked := func(b []byte) []byte {
+		c := bytes.Clone(b)
+		for _, r := range [][2]int{{18, 20}, {24, 28}, {92, 96}} {
+			clear(c[r[0]:r[1]])
+		}
+		return c
+	}
+	return bytes.Equal(masked(got), masked(want))
 }
