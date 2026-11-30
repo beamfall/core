@@ -124,6 +124,7 @@ afterEach(() => {
   mockSession.mockReset();
 });
 
+// feature:web-browse-search-nav (ADR-0083: node navigation, readable addresses, redirects)
 describe("BrowsePage node resolution", () => {
   it("offers Edit home on Home only and swaps the layout for the editor (CORE-1972)", () => {
     const refresh = vi.fn();

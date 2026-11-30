@@ -447,6 +447,7 @@ test.describe("UI state inventory in-page states", () => {
     coverUiStates(testInfo, "/entity/:entityId#error:not-found");
   });
 
+  // feature:web-browse-search-nav (browse sort, filters and the failed-load state)
   test("library browse sort, filters and load failure", async ({ page }, testInfo) => {
     await gotoScreen(page, "/n/:nodeId/all");
     await page.getByRole("button", { name: /^Sort by / }).click();

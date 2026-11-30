@@ -96,6 +96,7 @@ describe("UpdateAwareness channel", () => {
 // indistinguishable on the wire from a current server (same empty latest
 // version, same updateAvailable=false). These cases pin the three outcomes to
 // three different renderings.
+// feature:update-awareness (ADR-0079: update check states, failed checks never read as current)
 describe("UpdateAwareness update-check state", () => {
   it("renders a failed check distinctly from an up-to-date one", async () => {
     vi.mocked(fetchUpdateStatus).mockResolvedValue({

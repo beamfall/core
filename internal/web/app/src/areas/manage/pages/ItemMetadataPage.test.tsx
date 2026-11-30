@@ -258,6 +258,7 @@ describe("ItemMetadataPage", () => {
     expect(await screen.findByRole("button", { name: "Unlock Poster" })).toBeVisible();
   });
 
+  // feature:metadata-overwrite-protection (ADR-0072: a provider refresh must not overwrite locked fields)
   it("refresh re-runs the provider and keeps locked fields", async () => {
     vi.mocked(fetchMediaMetadata).mockResolvedValue(
       info({ title: "Admin Title", locks: locks(["title"]) }),

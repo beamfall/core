@@ -93,6 +93,7 @@ beforeEach(() => {
   );
 });
 
+// feature:my-data-delete (ADR-0036: hard-delete asks for the Reveal PIN, then retries)
 describe("MyDataPage delete", () => {
   it("retries deleteMyEngagement with the masked Reveal PIN dialog and never calls window.prompt", async () => {
     vi.mocked(deleteMyEngagement)
@@ -119,6 +120,7 @@ describe("MyDataPage delete", () => {
   });
 });
 
+// feature:my-data-export (ADR-0036: export builds and downloads the viewer's own data)
 describe("MyDataPage export and local date bounds", () => {
   it("attaches the export anchor before click and revokes the blob URL asynchronously after click", async () => {
     let anchorConnectedAtClick = false;
