@@ -571,6 +571,11 @@ func (s *Store) applyArtworkCandidate(ctx context.Context, apply ArtworkCandidat
 		return err
 	}
 	activity.OperationID = operationID
+	// Staging writes a durable file. Refuse a scope that no longer admits the
+	// write first; publishArtworkCandidate repeats the check at commit.
+	if err := s.checkArtworkOwnerWriteLive(ctx, mediaID, activity.LibraryID, apply.WriteFilter); err != nil {
+		return err
+	}
 	rollbackArtwork, err := apply.ApplyArtwork()
 	if err != nil {
 		return errors.Join(err, rollbackArtworkCandidate(rollbackArtwork))
@@ -849,6 +854,29 @@ func (s *Store) lockArtworkSlot(ctx context.Context, mediaID MediaID, slot strin
 		return err
 	}
 	return s.commitLibraryWrite(tx, live)
+}
+
+// checkArtworkOwnerWriteLive resolves the caller's bound write scope on the
+// catalog reservation and checks its deadline without writing anything.
+func (s *Store) checkArtworkOwnerWriteLive(ctx context.Context, mediaID MediaID, owner LibraryID, filter LibraryFilter) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	if err != nil {
+		return err
+	}
+	_, live, release, err := s.beginArtworkOwnerWrite(ctx, plane, mediaID, owner, filter)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if live.writeScope.session != "" {
+		return live.writeScope.checkDeadline(s.serverNow())
+	}
+	return nil
 }
 
 // beginArtworkOwnerWrite reserves the catalog writer ahead of the Media's
