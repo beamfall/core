@@ -499,16 +499,20 @@ func (s *Service) releaseLocal(ctx context.Context, dst string, observedAt time.
 	})
 }
 
-// bindSlotLockDigest records digest in a pre-digest marker for want when the
-// active poster has exactly that digest. Any other poster or marker is left
-// alone, so an unrelated upload's journal keeps its claim. The marker keeps
-// its mtime, which dates the import for release checks.
+// bindSlotLockDigest records digest, the sidecar's normalized image, in a
+// pre-digest marker for want. When the active poster has exactly that digest
+// the marker now verifies it. When the poster is readable and differs, the
+// marker is stale: recording the sidecar's digest retires it, so it never
+// speaks for the poster (an unrelated upload's journal keeps its claim) and
+// later discovery passes skip the unchanged sidecar instead of re-normalizing
+// it (CORE-3764). An unreadable poster or any other marker is left alone. The
+// marker keeps its mtime, which dates the import for release checks.
 func bindSlotLockDigest(dst string, want slotLock, digest string) error {
 	current, ok := readSlotLock(dst)
 	if !ok || current != want || regularFileExists(generatedMarkerPath(dst)) {
 		return nil
 	}
-	if active, err := fileDigest(dst); err != nil || active != digest {
+	if _, err := fileDigest(dst); err != nil {
 		return nil
 	}
 	info, err := os.Stat(slotLockMarker(dst))

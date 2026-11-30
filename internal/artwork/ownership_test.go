@@ -1150,6 +1150,59 @@ func sidecarSupersedesAppliedUpload(t *testing.T, legacy bool) {
 	check("restart", svc)
 }
 
+// A pre-digest marker whose sidecar is not the active poster is retired on
+// the first re-import that sees the mismatch (CORE-3764): later discovery
+// passes skip re-normalizing the unchanged sidecar, and the applied upload
+// the replaced poster belonged to is republished again.
+func TestArtworkUnbindableLegacyMarkerIsRetired(t *testing.T) {
+	ctx := t.Context()
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	filter := store.LibraryFilter{AllLibraries: true}
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	scaler := &fakeScaler{}
+	svc := NewService(st, scaler, dataDir)
+	original := []byte("committed upload")
+	legacyUploadPin(t, st, svc, id, owner, original)
+	if err := svc.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		_, err := st.SetMediaFieldLock(ctx, id, store.ArtworkLockField(SlotPoster), false, filter)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+		t.Fatalf("ImportLocalArtwork = %v, %v; want true, nil", changed, err)
+	}
+	dst := svc.PosterPath(id)
+	stripSlotLockDigest(t, dst)
+	// The active poster is no longer the sidecar's normalized image.
+	if err := os.WriteFile(dst, []byte("unrelated bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for pass := range 3 {
+		scaler.scaleCalls = nil
+		if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || changed {
+			t.Fatalf("pass %d: re-import = %v, %v; want false, nil", pass, changed, err)
+		}
+		if pass > 0 && len(scaler.scaleCalls) != 0 {
+			t.Fatalf("pass %d re-normalized the unchanged sidecar: %v", pass, scaler.scaleCalls)
+		}
+	}
+	if lock, ok := readSlotLock(dst); !ok || lock.Digest == "" {
+		t.Fatalf("legacy marker = %+v, %v; want a retired digest marker", lock, ok)
+	}
+	if err := svc.WithArtworkDerivative(ctx, id, id, owner, false, SlotPoster, BucketOriginal, func(_, _ string) error {
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !hasArtworkSelection(dst, store.ArtworkCandidateID(id, SlotPoster, UploadedSourceURL(original)), "") {
+		t.Fatal("replaced upload was not republished after the stale legacy marker was retired")
+	}
+}
+
 // Re-locking the slot after a sidecar replaced an unlocked upload pins the
 // sidecar. The lock must not be read as evidence for the older upload.
 func TestArtworkRelockedSidecarKeepsReplacedUploadOut(t *testing.T) {
