@@ -319,12 +319,25 @@ func (s *Service) restoreUploadedPoster(ctx context.Context, id store.MediaID, o
 	})
 }
 
-// sidecarSupersedes reports whether the active poster is a completed local
-// sidecar import, which replaces any applied upload.
+// sidecarSupersedes reports whether the active poster is the completed local
+// sidecar its lock marker records: the marker names the digest of the poster
+// that is active now, and the file verifies against it. A marker that a
+// rename stripped, that predates digests, or that survived a later pick
+// never matches, so the journal or applied candidate wins.
 func sidecarSupersedes(dst string) bool {
 	lock, ok := readSlotLock(dst)
-	return ok && lock.Source == SourceLocal && lock.Size > 0 &&
-		nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst))
+	if !ok || lock.Source != SourceLocal || lock.Digest == "" ||
+		!nonEmptyRegularFile(dst) || regularFileExists(generatedMarkerPath(dst)) {
+		return false
+	}
+	file, err := os.Open(dst) // #nosec G304 -- slot is under the server-owned artwork directory.
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	return err == nil && lock.Digest == hex.EncodeToString(hash.Sum(nil))
 }
 
 func holdUnverifiedPoster(dst string) error {

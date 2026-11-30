@@ -48,6 +48,10 @@ type slotLock struct {
 	Path      string `json:"path,omitempty"`
 	Size      int64  `json:"size,omitempty"`
 	ModTimeNS int64  `json:"mtime_ns,omitempty"`
+	// Digest is the SHA-256 of the poster this sidecar published. The marker
+	// speaks for the active poster only while the poster still verifies
+	// against it.
+	Digest string `json:"digest,omitempty"`
 }
 
 func lockMarkerPath(slotPath string) string { return slotPath + ".lock" }
@@ -423,8 +427,9 @@ func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root,
 			return fmt.Errorf("local artwork %q has unsupported size %d", src, info.Size())
 		}
 		want = slotLock{Source: SourceLocal, Path: src, Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()}
-		current, hadLock := readSlotLock(dst)
-		if !force && hadLock && current == want && nonEmptyRegularFile(dst) && !regularFileExists(generatedMarkerPath(dst)) {
+		current, _ := readSlotLock(dst)
+		current.Digest = ""
+		if !force && current == want && sidecarSupersedes(dst) {
 			return nil
 		}
 		data, err = readLocalImage(libraryRoot, rel, src, info)
@@ -449,6 +454,7 @@ func (s *Service) importLocalLocked(ctx context.Context, dst, owner, slot, root,
 			if err := removeProvenanceMarkers(dst); err != nil {
 				return err
 			}
+			want.Digest = artworkDigest(staged)
 			return writeSlotLock(dst, want)
 		})
 	})
