@@ -176,4 +176,6 @@ package store
 // off the entity-query hot path.
 // CORE-2794 adds 0154_artwork_action_owner to bind pending artwork actions to
 // the Library that queued them, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 150
+// CORE-3772 adds 0156_live_source: the media.live flag, the live_lineup window,
+// live_source rows holding opaque locators and rolling schedule_slot rows.
+const schemaFreezeCatalogMigrations = 151
