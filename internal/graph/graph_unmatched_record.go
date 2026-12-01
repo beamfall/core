@@ -403,8 +403,8 @@ func candidateIDFromSuppressionKey(recordID, key string) string {
 // suppressUnmatched records ONE scoped suppression. The scope is always stated
 // by the caller (ADR-0068: never inferred from a generic "Ignore"), and the key
 // is derived per scope so a candidate suppression can never be mistaken for a
-// whole-record one. Manager-gated; a record-bearing scope must name a record the
-// caller can see.
+// whole-record one. Manager-gated; every scope, the file scope included, must
+// name a record the caller can see.
 func (h *Handler) suppressUnmatched(ctx context.Context, scope auth.Scope, req request) (bool, error) {
 	suppression, err := h.suppressionTarget(ctx, scope, req)
 	if err != nil {
@@ -421,11 +421,21 @@ func (h *Handler) suppressUnmatched(ctx context.Context, scope auth.Scope, req r
 // resetUnmatchedSuppression lifts exactly one scoped suppression and reports
 // whether one was active. Resetting one scope leaves both siblings suppressed.
 func (h *Handler) resetUnmatchedSuppression(ctx context.Context, scope auth.Scope, req request) (bool, error) {
+	// A legacy file suppression written before suppressions were plane-routed
+	// carries no record; it lives only in the shared catalog and is reset by
+	// its fingerprint alone. Every other reset names a visible record.
+	if trimmedVariable(req, "scope") == store.SuppressionScopeFile && trimmedVariable(req, "recordID") == "" {
+		fingerprint := trimmedVariable(req, "fingerprint")
+		if fingerprint == "" {
+			return false, clientError("fingerprint is required for the file scope")
+		}
+		return h.store.ResetUnmatchedSuppression(ctx, store.SuppressionScopeFile, fingerprint, "")
+	}
 	suppression, err := h.suppressionTarget(ctx, scope, req)
 	if err != nil {
 		return false, err
 	}
-	return h.store.ResetUnmatchedSuppression(ctx, suppression.Scope, suppression.Key)
+	return h.store.ResetUnmatchedSuppression(ctx, suppression.Scope, suppression.Key, suppression.RecordID)
 }
 
 // suppressionTarget resolves the (scope, key) pair plus its provenance from the
@@ -449,9 +459,16 @@ func (h *Handler) suppressionTarget(ctx context.Context, scope auth.Scope, req r
 		if fingerprint == "" {
 			return store.UnmatchedSuppression{}, clientError("fingerprint is required for the file scope")
 		}
+		// The file scope is stored beside its record so an Encrypted
+		// Library's fingerprint never reaches the shared catalog; the source
+		// handle comes from the record, never from the client.
+		record, err := h.visibleUnmatchedRecord(ctx, scope, recordID)
+		if err != nil {
+			return store.UnmatchedSuppression{}, err
+		}
 		return store.UnmatchedSuppression{
 			Scope: suppressionScope, Key: fingerprint,
-			SourceHandle: trimmedVariable(req, "sourceHandle"),
+			RecordID: record.ID, SourceHandle: record.SourceHandle,
 		}, nil
 	case store.SuppressionScopeCandidate:
 		candidateID := trimmedVariable(req, "candidateID")
