@@ -272,6 +272,11 @@ var v1PublicLine = []string{
 	"POST /v1/scans",
 	"GET /v1/backups/{libraryID}/status",
 	"POST /v1/backups/media",
+	"POST /v1/backups/{libraryID}/uploads",
+	"GET /v1/backups/{libraryID}/uploads/{uploadID}",
+	"PUT /v1/backups/{libraryID}/uploads/{uploadID}",
+	"POST /v1/backups/{libraryID}/uploads/{uploadID}/finalize",
+	"DELETE /v1/backups/{libraryID}/uploads/{uploadID}",
 	"GET /v1/events",
 }
 

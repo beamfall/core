@@ -123,6 +123,11 @@ var v1RouteContracts = []V1RouteContract{
 		V1FormField{Name: "container", Type: "string"},
 		V1FormField{Name: "codec", Type: "string"},
 	), Response: jsonMessage[v1BackupMediaResponse]()},
+	{OperationID: "createBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadCreateRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
+	{OperationID: "getBackupUpload", Method: http.MethodGet, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Response: jsonMessage[v1BackupUploadResponse]()},
+	{OperationID: "putBackupUploadChunk", Method: http.MethodPut, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: binaryMessage(), Response: jsonMessage[v1BackupUploadResponse]()},
+	{OperationID: "finalizeBackupUpload", Method: http.MethodPost, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}/finalize", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON, Request: jsonMessage[v1BackupUploadFinalizeRequest](), Response: jsonMessage[v1BackupUploadResponse]()},
+	{OperationID: "cancelBackupUpload", Method: http.MethodDelete, Pattern: "/v1/backups/{libraryID}/uploads/{uploadID}", Scope: store.ScopeBackup, Credentials: v1KeyOnly, RevealClass: reveal.ContentJSON},
 	{OperationID: "subscribeEvents", Method: http.MethodGet, Pattern: "/v1/events", Scope: store.ScopeEventsSubscribe, Credentials: v1KeyOnly, RevealClass: reveal.EventFanout},
 }
 
@@ -163,6 +168,11 @@ func jsonMessage[T any]() *V1MessageContract {
 
 func multipartMessage(fields ...V1FormField) *V1MessageContract {
 	return &V1MessageContract{ContentType: "multipart/form-data", Shape: V1Shape{Type: "form"}, Fields: fields}
+}
+
+// binaryMessage is a raw octet-stream body, such as one resumable-upload chunk.
+func binaryMessage() *V1MessageContract {
+	return &V1MessageContract{ContentType: "application/octet-stream", Shape: V1Shape{Type: "bytes"}}
 }
 
 func shapeOf(t reflect.Type) V1Shape {
