@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -123,6 +124,19 @@ func validateUploadSegment(name string) error {
 		return ValidationError("name must be a safe path segment")
 	}
 	return nil
+}
+
+// uploadLibraryEncryptedLocked reports whether a staged session's Library is
+// now Encrypted. A Library can turn Encrypted while a session is open, and its
+// staged bytes are plaintext (CORE-3813). A missing Library reports false so
+// the visibility check answers for it.
+func (s *Store) uploadLibraryEncryptedLocked(ctx context.Context, libraryID LibraryID) (bool, error) {
+	var encrypted bool
+	err := s.catalogR.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, libraryID).Scan(&encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return encrypted, err
 }
 
 // rejectEncryptedUploadLibraryLocked refuses an Encrypted Library: staging and
@@ -268,6 +282,54 @@ func (s *Store) SweepMediaUploads(now time.Time) error {
 		return err
 	}
 	_, _, err = sweepMediaUploads(staging, now)
+	return errors.Join(err, s.discardEncryptedLibraryMediaUploadsLocked(context.Background(), staging))
+}
+
+// discardEncryptedMediaUploadStagingLocked runs the discard below on the
+// staging dir, if one exists. Callers hold s.mu.
+func (s *Store) discardEncryptedMediaUploadStagingLocked(ctx context.Context) error {
+	if s.dataDir == "" {
+		return nil
+	}
+	staging := filepath.Join(s.dataDir, mediaUploadStagingDirName)
+	if _, err := os.Lstat(staging); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return s.discardEncryptedLibraryMediaUploadsLocked(ctx, staging)
+}
+
+// discardEncryptedLibraryMediaUploadsLocked removes every staged session whose
+// Library is now Encrypted. SetLibraryBacking calls it once the change commits
+// and the periodic sweep repeats it, so plaintext staged before the change does
+// not wait out MediaUploadTTL. Callers hold s.mu.
+func (s *Store) discardEncryptedLibraryMediaUploadsLocked(ctx context.Context, staging string) error {
+	entries, err := os.ReadDir(staging)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || validateMediaUploadID(id) != nil {
+			continue
+		}
+		upload, readErr := readMediaUpload(staging, id)
+		if readErr != nil {
+			continue // the TTL sweep owns unreadable sessions
+		}
+		encrypted, queryErr := s.uploadLibraryEncryptedLocked(ctx, upload.LibraryID)
+		if queryErr != nil {
+			err = errors.Join(err, queryErr)
+			continue
+		}
+		if !encrypted {
+			continue
+		}
+		for _, name := range []string{id + ".part", id + ".json"} {
+			if removeErr := os.Remove(filepath.Join(staging, name)); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, removeErr)
+			}
+		}
+	}
 	return err
 }
 
@@ -357,6 +419,16 @@ func (s *Store) mediaUploadLocked(ctx context.Context, id string, filter Library
 		return "", MediaUpload{}, err
 	}
 	if now.Sub(upload.lastActive) > MediaUploadTTL {
+		removeMediaUploadFiles(staging, id)
+		return "", MediaUpload{}, ErrMediaUploadNotFound
+	}
+	encrypted, err := s.uploadLibraryEncryptedLocked(ctx, upload.LibraryID)
+	if err != nil {
+		return "", MediaUpload{}, err
+	}
+	if encrypted {
+		// Bytes staged before the Library turned Encrypted are plaintext: drop
+		// them rather than append to or place them.
 		removeMediaUploadFiles(staging, id)
 		return "", MediaUpload{}, ErrMediaUploadNotFound
 	}
