@@ -1,0 +1,112 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchLiveSources, type LiveSource } from "@/lib/graphql/live";
+import { I18nProvider } from "@/lib/i18n";
+import { usePlayerHost } from "../player/PlayerHost";
+import { LivePlayerPage } from "./LivePlayerPage";
+import { LiveTuneError, releaseLiveTune, requestLiveTune } from "./liveTune";
+
+vi.mock("@/lib/graphql/live", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/graphql/live")>()),
+  fetchLiveSources: vi.fn(),
+}));
+vi.mock("./liveTune", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./liveTune")>()),
+  requestLiveTune: vi.fn(),
+  releaseLiveTune: vi.fn(),
+}));
+vi.mock("./liveEngine", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./liveEngine")>()),
+  liveEngineFor: () => "native",
+}));
+vi.mock("../player/PlayerHost", () => ({ usePlayerHost: vi.fn() }));
+vi.mock("@/lib/session", () => ({ useSession: () => ({ manifest: null }) }));
+
+const NOW = Date.parse("2026-11-30T20:10:00Z");
+const source: LiveSource = {
+  id: "ch1",
+  libraryID: "tv",
+  number: "1",
+  title: "One",
+  now: {
+    liveSourceID: "ch1",
+    start: "2026-11-30T20:00:00Z",
+    end: "2026-11-30T20:30:00Z",
+    title: "Evening News",
+  },
+};
+const stop = vi.fn();
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  stop.mockReset();
+  vi.mocked(usePlayerHost).mockReturnValue({ attach: vi.fn(), detach: vi.fn(), stop });
+  vi.mocked(fetchLiveSources).mockReset().mockResolvedValue([source]);
+  vi.mocked(requestLiveTune)
+    .mockReset()
+    .mockResolvedValue({ liveSourceID: "ch1", url: "/live/ch1.m3u8" });
+  vi.mocked(releaseLiveTune).mockReset();
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function renderPlayer() {
+  return render(
+    <I18nProvider initialLocale="en">
+      <MemoryRouter initialEntries={["/live/tv/ch1"]}>
+        <Routes>
+          <Route path="/live/:libraryId/:sourceId" element={<LivePlayerPage />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nProvider>,
+  );
+}
+
+describe("LivePlayerPage", () => {
+  it("stops the docked player, tunes the source and plays its live window", async () => {
+    const { container } = renderPlayer();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("heading", { name: "One" })).toBeInTheDocument();
+    expect(await screen.findByText("Evening News")).toBeInTheDocument();
+    expect(requestLiveTune).toHaveBeenCalledWith("ch1", expect.any(AbortSignal));
+    const video = container.querySelector("video");
+    await vi.waitFor(() => expect(video?.getAttribute("src")).toBe("/live/ch1.m3u8"));
+    expect(screen.getByText("Live")).toBeInTheDocument();
+    // No seek bar: the only slider is volume.
+    expect(screen.getAllByRole("slider").map((el) => el.getAttribute("aria-label"))).toEqual([
+      "Volume",
+    ]);
+  });
+
+  it("names a busy refusal and tunes again on Try again", async () => {
+    vi.mocked(requestLiveTune).mockRejectedValueOnce(new LiveTuneError("busy"));
+    renderPlayer();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Every tuner is in use");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(requestLiveTune).toHaveBeenCalledTimes(2));
+    expect(releaseLiveTune).toHaveBeenCalledWith("ch1");
+  });
+
+  it("offers no retry for a locked source", async () => {
+    vi.mocked(requestLiveTune).mockRejectedValueOnce(new LiveTuneError("locked"));
+    renderPlayer();
+    expect(await screen.findByRole("alert")).toHaveTextContent("locked for this profile");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("releases the tune when the player closes", async () => {
+    const view = renderPlayer();
+    await screen.findByRole("heading", { name: "One" });
+    view.unmount();
+    expect(releaseLiveTune).toHaveBeenCalledWith("ch1");
+  });
+});
