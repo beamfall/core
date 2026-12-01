@@ -697,6 +697,7 @@
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",
+        "stripPhotoMetadata",
         "updateCheckChannel",
         "updateCheckEnabled",
         "viewerPairingCodesDisabled"
@@ -4708,6 +4709,7 @@
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",
+        "stripPhotoMetadata",
         "updateCheckChannel",
         "updateCheckEnabled",
         "viewerPairingCodesDisabled"
@@ -5095,6 +5097,7 @@
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",
+        "stripPhotoMetadata",
         "updateCheckChannel",
         "updateCheckEnabled",
         "viewerPairingCodesDisabled"
@@ -5113,6 +5116,7 @@
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",
+        "stripPhotoMetadata",
         "updateCheckChannel",
         "updateCheckEnabled",
         "viewerPairingCodesDisabled"
@@ -5953,6 +5957,7 @@
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",
+        "stripPhotoMetadata",
         "updateCheckChannel",
         "updateCheckEnabled",
         "viewerPairingCodesDisabled"

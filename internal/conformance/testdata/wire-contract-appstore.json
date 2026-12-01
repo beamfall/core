@@ -7213,6 +7213,10 @@
           "kind": "scalar"
         },
         {
+          "name": "stripPhotoMetadata",
+          "kind": "scalar"
+        },
+        {
           "name": "updateCheckChannel",
           "kind": "scalar"
         },
@@ -58479,6 +58483,10 @@
           "kind": "scalar"
         },
         {
+          "name": "stripPhotoMetadata",
+          "kind": "scalar"
+        },
+        {
           "name": "updateCheckChannel",
           "kind": "scalar"
         },
@@ -62203,6 +62211,10 @@
           "kind": "scalar"
         },
         {
+          "name": "stripPhotoMetadata",
+          "kind": "scalar"
+        },
+        {
           "name": "updateCheckChannel",
           "kind": "scalar"
         },
@@ -64096,6 +64108,10 @@
         },
         {
           "name": "sessionLifetimeDays",
+          "kind": "scalar"
+        },
+        {
+          "name": "stripPhotoMetadata",
           "kind": "scalar"
         },
         {
@@ -69470,6 +69486,10 @@
         },
         {
           "name": "sessionLifetimeDays",
+          "kind": "scalar"
+        },
+        {
+          "name": "stripPhotoMetadata",
           "kind": "scalar"
         },
         {
