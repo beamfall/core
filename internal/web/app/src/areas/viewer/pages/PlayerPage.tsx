@@ -105,11 +105,7 @@ import {
 import { readWatchPartyIntent } from "../lib/watchTogether";
 import { AudioStage } from "../player/AudioStage";
 import { KaraokeControls } from "../player/KaraokeControls";
-import {
-  ListeningControls,
-  type SleepChoice,
-  SleepTimerMenu,
-} from "../player/ListeningControls";
+import { ListeningControls, type SleepChoice, SleepTimerMenu } from "../player/ListeningControls";
 import { LyricsPanel } from "../player/LyricsPanel";
 import {
   chapterSleep,
