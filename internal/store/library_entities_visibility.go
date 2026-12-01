@@ -41,22 +41,27 @@ func (v *entityMediaVisibility) clause(children []string) (string, []any) {
 	var ownerArgs []any
 	if len(children) > 0 {
 		in := sqlPlaceholders(len(children))
-		owners = `(vr.from_entity_id = e.id OR vr.from_entity_id IN (
+		owners = `vr.from_entity_id IN (SELECT e.id
+				UNION
 				SELECT vc.id FROM entity_relation vl JOIN entity vc ON vc.id = vl.to_entity_id
 				WHERE vl.from_entity_id = e.id AND vc.id <> e.id AND vc.library_id = e.library_id
 					AND vc.trashed_at_ms IS NULL AND vc.kind IN (` + in + `)
 				UNION
 				SELECT vc.id FROM entity_relation vl JOIN entity vc ON vc.id = vl.from_entity_id
 				WHERE vl.to_entity_id = e.id AND vc.id <> e.id AND vc.library_id = e.library_id
-					AND vc.trashed_at_ms IS NULL AND vc.kind IN (` + in + `)))`
+					AND vc.trashed_at_ms IS NULL AND vc.kind IN (` + in + `))`
 		for range 2 {
 			for _, kind := range children {
 				ownerArgs = append(ownerArgs, kind)
 			}
 		}
 	}
-	reached := `SELECT 1 FROM entity_relation vr JOIN media m ON m.id = vr.to_media_id
-			WHERE ` + owners + ` AND m.library_id = e.library_id AND m.trashed_at_ms IS NULL`
+	// One IN over the owners and CROSS JOIN keep the read driven by e's own
+	// relations (entity_relation_media_uq): with no ANALYZE statistics an OR
+	// or a plain JOIN lets SQLite scan every Media in the Library per Entity.
+	reached := `SELECT 1 FROM entity_relation vr CROSS JOIN media m ON m.id = vr.to_media_id
+			WHERE ` + owners + ` AND vr.to_media_id IS NOT NULL
+				AND m.library_id = e.library_id AND m.trashed_at_ms IS NULL`
 	args := slices.Concat(ownerArgs, ownerArgs, v.certArgs)
 	return `(NOT EXISTS (` + reached + `) OR EXISTS (` + reached + v.certClause + `))`, args
 }
