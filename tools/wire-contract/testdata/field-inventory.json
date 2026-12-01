@@ -3379,6 +3379,7 @@
         "certificationScale",
         "displayName",
         "id",
+        "libraryDefaults",
         "mediaClassLabels",
         "mediaClasses",
         "mediaLabel",
