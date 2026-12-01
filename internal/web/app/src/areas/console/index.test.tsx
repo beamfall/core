@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import {
@@ -19,11 +19,16 @@ import { I18nProvider } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
 import { MENU_PAGES } from "@/lib/settingsIndex";
-import { CONSOLE_IA_PLACEMENTS, CONSOLE_NAV_GROUPS, ConsoleArea } from ".";
+import { CONSOLE_IA_PLACEMENTS, CONSOLE_NAV_GROUPS, ConsoleArea, ROUTE_ALIASES } from ".";
 import { fetchConsoleJobs } from "./lib/jobQueue";
 
 vi.mock("@/components/chrome/AppShell", () => ({
-  AppShell: ({ children }: { children: ReactNode }) => <>{children}</>,
+  AppShell: ({ children, actions }: { children: ReactNode; actions?: ReactNode }) => (
+    <>
+      <header aria-label="top bar">{actions}</header>
+      {children}
+    </>
+  ),
 }));
 vi.mock("@/lib/register", () => ({ useRegister: vi.fn() }));
 vi.mock("@/lib/session", () => ({ useSession: vi.fn() }));
@@ -44,10 +49,19 @@ vi.mock("./lib/jobQueue", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./lib/jobQueue")>()),
   fetchConsoleJobs: vi.fn().mockResolvedValue([]),
 }));
+// The unlocked gate's expiry; null renders the gate locked (no children).
+const gateState = vi.hoisted(() => ({ expiresAt: undefined as string | undefined | null }));
 vi.mock("./AdminGate", () => ({
-  AdminGate: ({ children }: { children: ReactNode | ((lock: () => void) => ReactNode) }) => (
-    <>{typeof children === "function" ? children(() => {}) : children}</>
-  ),
+  AdminGate: ({
+    children,
+  }: {
+    children: ReactNode | ((lock: () => void, expiresAt: string | undefined) => ReactNode);
+  }) =>
+    gateState.expiresAt === null ? (
+      <p>locked-card</p>
+    ) : (
+      <>{typeof children === "function" ? children(() => {}, gateState.expiresAt) : children}</>
+    ),
 }));
 
 vi.mock("./sections/SetupChecklist", async (importOriginal) => ({
@@ -154,6 +168,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  gateState.expiresAt = undefined;
   delete window.beamfallHost;
   localStorage.clear();
   setAdvancedSettings(false);
@@ -529,5 +544,140 @@ describe("Console settings search pages", () => {
       label,
     }));
     expect(indexed).toEqual(nav);
+  });
+});
+
+// Route fidelity (CORE-0059): each destination is its own surface.
+const ROUTE_PANELS: Record<string, string> = {
+  operations: "operations-controls-panel",
+  sessions: "live-sessions-panel",
+  history: "play-history-panel",
+  health: "health-panel",
+  activity: "activity-panel",
+  libraries: "libraries-panel",
+  plugins: "plugins-panel",
+  access: "access-panel",
+  remote: "remote-status",
+  schedules: "schedule-panel",
+  api: "api-panel",
+  "jellyfin-compat": "jellyfin-compat-panel",
+  backups: "backup-export-panel",
+  retention: "retention-panel",
+  migrate: "migration-panel",
+  updates: "update-awareness-panel",
+  config: "config-panel",
+};
+
+function BackForward() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => navigate(-1)}>
+        back
+      </button>
+      <button type="button" onClick={() => navigate(1)}>
+        forward
+      </button>
+    </>
+  );
+}
+
+describe("Console route fidelity (CORE-0059)", () => {
+  const items = CONSOLE_NAV_GROUPS.flatMap((g) => g.items);
+
+  it("gives every route its own path, label, placement and component", () => {
+    const unique = <T,>(values: T[]) => new Set(values).size === values.length;
+    expect(unique(items.map((i) => i.path))).toBe(true);
+    expect(unique(items.map((i) => i.label))).toBe(true);
+    expect(unique(items.map((i) => i.element.type))).toBe(true);
+    // Live Sessions and Layout & Navigation are destinations, not aliases.
+    const paths = new Set(items.map((i) => i.path));
+    expect(paths.has("sessions")).toBe(true);
+    expect(paths.has("layout")).toBe(true);
+    for (const alias of ROUTE_ALIASES) {
+      expect(paths.has(alias.path), alias.path).toBe(false);
+      expect(paths.has(alias.to.replace("/console/", "")), alias.to).toBe(true);
+    }
+    expect(ROUTE_ALIASES.map((a) => a.path)).not.toContain("layout");
+  });
+
+  it.each(Object.entries(ROUTE_PANELS))(
+    "renders /console/%s with its own panel and heading",
+    async (path, panel) => {
+      renderConsole(`/console/${path}`);
+      expect(await screen.findByText(panel)).toBeVisible();
+      const item = items.find((i) => i.path === path);
+      expect(item).toBeDefined();
+      const heading = screen.getByRole("heading", { level: 1 });
+      for (const other of Object.values(ROUTE_PANELS)) {
+        if (other !== panel) expect(screen.queryByText(other), other).toBeNull();
+      }
+      expect(heading.textContent).not.toBe("");
+    },
+  );
+
+  it("renders Layout & navigation as its own honest unavailable state", async () => {
+    renderConsole("/console/layout");
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "Layout & navigation" }),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Layout & navigation");
+    expect(screen.getByText(/can’t edit layouts and navigation yet/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open profile access" })).toHaveAttribute(
+      "href",
+      "/console/schedules",
+    );
+    expect(screen.queryByText("Optional features")).toBeNull();
+  });
+
+  it("keeps route identity across back and forward", async () => {
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/console/sessions", "/console/updates"]} initialIndex={1}>
+          <BackForward />
+          <Routes>
+            <Route path="/console/*" element={<ConsoleArea />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("update-awareness-panel")).toBeVisible();
+    const updatesTitle = screen.getByRole("heading", { level: 1 }).textContent;
+
+    await user.click(screen.getByRole("button", { name: "back" }));
+    expect(await screen.findByText("live-sessions-panel")).toBeVisible();
+    expect(screen.queryByText("update-awareness-panel")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).not.toBe(updatesTitle);
+
+    await user.click(screen.getByRole("button", { name: "forward" }));
+    expect(await screen.findByText("update-awareness-panel")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(updatesTitle);
+  });
+
+  it("shows the Admin Session's remaining time in the top bar while unlocked", async () => {
+    gateState.expiresAt = new Date(Date.now() + 10 * 60_000 + 500).toISOString();
+    renderConsole("/console/sessions");
+    const topBar = screen.getByRole("banner", { name: "top bar" });
+    expect(await within(topBar).findByText("Admin session: 11 min left")).toBeVisible();
+  });
+
+  it("takes the session time out of the top bar when the gate relocks", async () => {
+    gateState.expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
+    const { rerender } = renderConsole("/console/sessions");
+    expect(await screen.findByText(/Admin session: \d+ min left/)).toBeVisible();
+    gateState.expiresAt = null;
+    rerender(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/console/sessions"]}>
+          <Routes>
+            <Route path="/console/*" element={<ConsoleArea />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("locked-card")).toBeVisible();
+    expect(screen.queryByText(/Admin session:/)).toBeNull();
+    expect(screen.queryByText("live-sessions-panel")).toBeNull();
   });
 });

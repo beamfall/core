@@ -29,6 +29,8 @@ class ResizeObserverStub {
 }
 globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
 
+// The cache panel has its own tests; here it only has to be on the page.
+vi.mock("./PlaybackCache", () => ({ PlaybackCache: () => <div>playback-cache-panel</div> }));
 vi.mock("@/lib/graphql", () => ({
   fetchOperationsGovernor: vi.fn(),
   fetchConsoleConfig: vi.fn(),

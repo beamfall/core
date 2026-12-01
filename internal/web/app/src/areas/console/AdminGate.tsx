@@ -54,9 +54,10 @@ export function AdminGate({
   children,
   copy,
 }: {
-  /** The unlocked surface; a function receives the lock action so the area
-   * can place the session status inside its own layout. */
-  children: ReactNode | ((lock: () => void) => ReactNode);
+  /** The unlocked surface; a function receives the lock action and the
+   * session's expiry so the area can place the session status inside its own
+   * layout. */
+  children: ReactNode | ((lock: () => void, expiresAt: string | undefined) => ReactNode);
   /** Replaces the Console wording; the unlock flow itself is unchanged. */
   copy?: AdminGateCopy;
 }) {
@@ -301,7 +302,7 @@ export function AdminGate({
     );
   }
 
-  return <>{typeof children === "function" ? children(lock) : children}</>;
+  return <>{typeof children === "function" ? children(lock, expiresAt) : children}</>;
 }
 
 // The reason-coded locked surface. A managed Profile sees the not-adult reason

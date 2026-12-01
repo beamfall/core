@@ -52,6 +52,7 @@ import {
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 import { useEventRefresh } from "./Dashboard";
+import { PlaybackCache } from "./PlaybackCache";
 
 function statusTone(status: string): StatusTone {
   const state = jobStatusState(status);
@@ -641,6 +642,8 @@ export function OperationsControls() {
     <div className="space-y-8">
       <JobQueue />
       <GovernorSettings />
+      {/* The /console/playback-cache alias lands here, so the cache lives here (CORE-0059). */}
+      <PlaybackCache />
       <Advanced>
         <GovernorStatus />
       </Advanced>

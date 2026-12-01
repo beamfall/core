@@ -10,6 +10,7 @@ import {
   Home,
   KeyRound,
   Layers,
+  LayoutTemplate,
   Lock,
   type LucideProps,
   Network,
@@ -22,7 +23,7 @@ import {
   Users,
   Webhook,
 } from "lucide-react";
-import { type ComponentType, type ReactElement, useEffect } from "react";
+import { type ComponentType, type ReactElement, useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Route, Routes, useLocation } from "react-router";
 import {
   fetchLibraryRootProblems,
@@ -46,6 +47,7 @@ import { cn } from "@/lib/utils";
 import type { StringKey } from "@/strings";
 import { BackupExportPage } from "../manage/pages/BackupExportPage";
 import { AdminGate } from "./AdminGate";
+import { AdminSessionExpiry } from "./AdminSessionExpiry";
 import { fetchConsoleJobs, redactJobLogPayload, unresolvedFailedJobs } from "./lib/jobQueue";
 import { healthAttention, libraryFoldersLink } from "./lib/overviewAttention";
 import { PairingRequestsProvider } from "./lib/pairingRequests";
@@ -60,6 +62,7 @@ import { Config } from "./sections/Config";
 import { HostGraphs, LiveSessionCount, LiveSessions } from "./sections/Dashboard";
 import { Health } from "./sections/Health";
 import { JellyfinCompat } from "./sections/JellyfinCompat";
+import { LayoutNavigation } from "./sections/LayoutNavigation";
 import { Libraries } from "./sections/Libraries";
 import { UpdateAwareness } from "./sections/Operations";
 import { OperationsControls } from "./sections/OperationsControls";
@@ -357,6 +360,14 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
         element: <Plugins />,
         placement: "Library/Plugins",
       },
+      {
+        path: "layout",
+        advanced: true,
+        label: "navLayoutNavigation",
+        icon: LayoutTemplate,
+        element: <LayoutNavigation />,
+        placement: "Library/Layout & Navigation",
+      },
     ],
   },
   {
@@ -460,10 +471,10 @@ export const CONSOLE_NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-const ROUTE_ALIASES = [
+// Old URLs of a page that moved, never a route for a different feature: each
+// alias targets the page that now owns the same purpose (CORE-0059).
+export const ROUTE_ALIASES = [
   { path: "capabilities", to: "/console/identification" },
-  // Layout & Navigation was a second rail entry for the same page (CORE-2445).
-  { path: "layout", to: "/console/identification" },
   { path: "operations-controls", to: "/console/operations" },
   { path: "playback-cache", to: "/console/operations" },
 ];
@@ -504,6 +515,22 @@ function SessionBar({ onLock }: { onLock: () => void }) {
       </Button>
     </div>
   );
+}
+
+// Hands the unlocked gate's session expiry up to the top bar, and takes it back
+// when the gate relocks (expiry, lock, Profile switch) and unmounts its children.
+function PublishAdminExpiry({
+  expiresAt,
+  onChange,
+}: {
+  expiresAt: string | undefined;
+  onChange: (expiresAt: string | undefined) => void;
+}) {
+  useEffect(() => {
+    onChange(expiresAt);
+    return () => onChange(undefined);
+  }, [expiresAt, onChange]);
+  return null;
 }
 
 // The Normal view leaves out Advanced destinations, except the page the operator
@@ -578,6 +605,9 @@ export function ConsoleArea() {
       : location.pathname === `/console/${item.path}`,
   )?.label;
 
+  // The Admin Session's expiry while the gate is unlocked, shown in the top bar.
+  const [adminExpiresAt, setAdminExpiresAt] = useState<string | undefined>(undefined);
+
   useEffect(() => setRegister("manage"), [setRegister]);
 
   if (loading) {
@@ -597,13 +627,18 @@ export function ConsoleArea() {
   }
 
   return (
-    <AppShell>
+    <AppShell
+      actions={
+        adminExpiresAt && <AdminSessionExpiry key={adminExpiresAt} expiresAt={adminExpiresAt} />
+      }
+    >
       <div className="console-area">
         {/* The route's one h1 (also while the AdminGate is locked); each Section title is an h2. */}
         <h1 className="sr-only">{t(routeTitle ?? "consoleHeading")}</h1>
         <AdminGate>
-          {(lock) => (
+          {(lock, expiresAt) => (
             <PairingRequestsProvider>
+              <PublishAdminExpiry expiresAt={expiresAt} onChange={setAdminExpiresAt} />
               <div className="console-layout">
                 <SectionMenu
                   label={t("consoleHeading")}
