@@ -32,6 +32,8 @@ import {
 } from "@/components/ui/select";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
+  batchEditApply,
+  batchEditPreview,
   bulkEditApply,
   bulkEditPreview,
   fetchLibraries,
@@ -40,6 +42,8 @@ import {
   undoBatch,
 } from "@/lib/graphql";
 import type {
+  BatchEditChangeInfo,
+  BatchEditInput,
   BatchResultInfo,
   BulkEditChangeInfo,
   FileChangeInfo,
@@ -109,9 +113,19 @@ export function BulkOpsPage() {
       )}
 
       <BulkEditSection onApplied={onApplied} />
+      <BatchEditSection onApplied={onApplied} />
       <OrganizeSection onApplied={onApplied} />
     </div>
   );
+}
+
+// The picker holds Media ids or pasted Media addresses; addresses resolve to
+// their Media id.
+function pickedMediaIDs(ids: string[]): string[] {
+  return ids.map((id) => {
+    const address = id.split(/[?#]/, 1)[0];
+    return /(?:^|[-/])sample1\.[0-9a-f]{17}\/?$/.test(address) ? mediaAddressIDs(address)[0] : id;
+  });
 }
 
 const COMMON_BULK_FIELDS = ["title", "sortTitle", "year", "summary", "studio", "edition"];
@@ -129,11 +143,7 @@ function BulkEditSection({ onApplied }: { onApplied: (result: BatchResultInfo) =
   // the form still matches them, so the confirmed count is the real diff.
   const [previewKey, setPreviewKey] = useState("");
 
-  const mediaIDs = () =>
-    ids.map((id) => {
-      const address = id.split(/[?#]/, 1)[0];
-      return /(?:^|[-/])sample1\.[0-9a-f]{17}\/?$/.test(address) ? mediaAddressIDs(address)[0] : id;
-    });
+  const mediaIDs = () => pickedMediaIDs(ids);
 
   const fields = (): MediaFieldInput[] => {
     const name = fieldName.trim();
@@ -261,6 +271,217 @@ function BulkEditSection({ onApplied }: { onApplied: (result: BatchResultInfo) =
                   </TableCell>
                   <TableCell className="manage-cell-num break-all">
                     {fieldSummary(change.old)} → {fieldSummary(change.new)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </ManageTable>
+        ))}
+    </ManageSection>
+  );
+}
+
+const BATCH_FIELD_SUGGESTIONS = ["title", "artist", "album", "language"];
+
+const BATCH_PROBLEM_LABELS: Record<string, string> = {
+  "unknown-media": "batchEditProblemUnknownMedia",
+  encrypted: "batchEditProblemEncrypted",
+  "invalid-value": "batchEditProblemInvalidValue",
+  "unknown-field": "batchEditProblemUnknownField",
+  "duplicate-field": "batchEditProblemDuplicateField",
+};
+
+// Per-item batch edit (CORE-3135): one row per picked Media, one column per
+// field, a value per cell. Preview shows each row's diff or why it is skipped;
+// apply writes the admissible rows as manual (locked) edits in one undoable
+// batch. Like the one-value edit, apply needs a preview of the current cells.
+function BatchEditSection({ onApplied }: { onApplied: (result: BatchResultInfo) => void }) {
+  const t = useT();
+  const [ids, setIds] = useState<string[]>([]);
+  const [columns, setColumns] = useState<string[]>(["title"]);
+  const [newField, setNewField] = useState("");
+  const [cells, setCells] = useState<Record<string, Record<string, string>>>({});
+  const [changes, setChanges] = useState<BatchEditChangeInfo[] | null>(null);
+  const [previewKey, setPreviewKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const mediaIDs = pickedMediaIDs(ids);
+  const titles = new Map((changes ?? []).map((c) => [c.mediaID, c.title]));
+  const edits: BatchEditInput[] = mediaIDs.flatMap((mediaID) =>
+    columns.flatMap((field) => {
+      const value = (cells[mediaID]?.[field] ?? "").trim();
+      return value ? [{ mediaID, field, value }] : [];
+    }),
+  );
+  const editsKey = JSON.stringify(edits);
+  const previewCurrent = changes !== null && previewKey === editsKey;
+  const ready = previewCurrent ? changes.filter((c) => !c.problem).length : 0;
+
+  const setCell = (mediaID: string, field: string, value: string) =>
+    setCells((prev) => ({ ...prev, [mediaID]: { ...prev[mediaID], [field]: value } }));
+
+  const addColumn = () => {
+    const name = newField.trim();
+    if (name && !columns.includes(name)) setColumns([...columns, name]);
+    setNewField("");
+  };
+
+  const run = async (apply: boolean) => {
+    if (edits.length === 0 || busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      if (apply) {
+        const result = await batchEditApply(edits);
+        onApplied(result);
+        setChanges(result.items);
+        setPreviewKey("");
+      } else {
+        setChanges(await batchEditPreview(edits));
+        setPreviewKey(editsKey);
+      }
+    } catch {
+      setError(t("bulkOpsUnavailable"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ManageSection title={t("batchEditHeading")} lead={t("batchEditLead")}>
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(false);
+        }}
+      >
+        <div className="space-y-1">
+          <Label htmlFor="batch-edit-ids">{t("batchEditMedia")}</Label>
+          <EntityMultiPicker id="batch-edit-ids" value={ids} onChange={setIds} />
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1">
+            <Label htmlFor="batch-edit-new-field">{t("batchEditFieldName")}</Label>
+            <Input
+              id="batch-edit-new-field"
+              list="batch-edit-field-suggestions"
+              value={newField}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setNewField(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addColumn();
+                }
+              }}
+            />
+            <datalist id="batch-edit-field-suggestions">
+              {BATCH_FIELD_SUGGESTIONS.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </div>
+          <Button type="button" variant="outline" disabled={!newField.trim()} onClick={addColumn}>
+            {t("batchEditAddField")}
+          </Button>
+        </div>
+
+        {mediaIDs.length > 0 && columns.length > 0 && (
+          <>
+            <ManageTable>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("batchEditItem")}</TableHead>
+                  {columns.map((field) => (
+                    <TableHead key={field}>
+                      <span className="inline-flex items-center gap-1">
+                        {field}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`${t("batchEditRemoveField")}: ${field}`}
+                          onClick={() => setColumns(columns.filter((c) => c !== field))}
+                        >
+                          ×
+                        </Button>
+                      </span>
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {mediaIDs.map((mediaID) => {
+                  const label = titles.get(mediaID) || mediaID;
+                  return (
+                    <TableRow key={mediaID}>
+                      <TableCell className="manage-cell-primary">{label}</TableCell>
+                      {columns.map((field) => (
+                        <TableCell key={field}>
+                          <Input
+                            aria-label={`${field}: ${label}`}
+                            value={cells[mediaID]?.[field] ?? ""}
+                            onChange={(e) => setCell(mediaID, field, e.target.value)}
+                          />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </ManageTable>
+            <p className="text-sm text-muted-foreground">{t("batchEditBlankHint")}</p>
+          </>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="outline" disabled={busy || edits.length === 0}>
+            {t("batchEditPreview")}
+          </Button>
+          <ConfirmApply
+            label={t("batchEditApply")}
+            disabled={busy || !previewCurrent || ready === 0}
+            count={ready}
+            onConfirm={() => void run(true)}
+          />
+        </div>
+      </form>
+      <ErrorLine message={error} />
+
+      {changes !== null &&
+        (changes.length === 0 ? (
+          <p className="mt-3 text-sm text-muted-foreground">{t("batchEditNoEdits")}</p>
+        ) : (
+          <ManageTable className="mt-3">
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("batchEditItem")}</TableHead>
+                <TableHead>{t("batchEditChange")}</TableHead>
+                <TableHead>{t("batchEditStatus")}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {changes.map((change) => (
+                <TableRow key={change.mediaID}>
+                  <TableCell className="manage-cell-primary">
+                    {change.title || change.mediaID}
+                  </TableCell>
+                  <TableCell className="manage-cell-num break-all">
+                    {change.problem
+                      ? ""
+                      : `${fieldSummary(change.old)} → ${fieldSummary(change.new)}`}
+                  </TableCell>
+                  <TableCell>
+                    {change.problem ? (
+                      <StatusBadge state="amber">
+                        {t(BATCH_PROBLEM_LABELS[change.problem] ?? "batchEditProblemOther")}
+                      </StatusBadge>
+                    ) : (
+                      <StatusBadge>{t("batchEditReady")}</StatusBadge>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

@@ -6,6 +6,6 @@
 
 ## 2. Web
 
-- [ ] 2.1 Manage client and types
-- [ ] 2.2 Per-item edit section on the bulk operations page with preview, apply and undo
-- [ ] 2.3 Strings in every shipped locale; vitest
+- [x] 2.1 Manage client and types
+- [x] 2.2 Per-item edit section on the bulk operations page with preview, apply and undo
+- [x] 2.3 Strings in every shipped locale; vitest
