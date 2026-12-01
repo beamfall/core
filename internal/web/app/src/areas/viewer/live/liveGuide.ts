@@ -167,9 +167,11 @@ export function moveGuideFocus(
   const current = row[cell.index];
   if (!current) return null;
   if (move === "left") return cell.index > 0 ? { ...cell, index: cell.index - 1 } : null;
-  if (move === "right") return cell.index < row.length - 1 ? { ...cell, index: cell.index + 1 } : null;
+  if (move === "right")
+    return cell.index < row.length - 1 ? { ...cell, index: cell.index + 1 } : null;
   if (move === "home") return cell.index > 0 ? { ...cell, index: 0 } : null;
-  if (move === "end") return cell.index < row.length - 1 ? { ...cell, index: row.length - 1 } : null;
+  if (move === "end")
+    return cell.index < row.length - 1 ? { ...cell, index: row.length - 1 } : null;
   const anchor = (slotStart(current) + slotEnd(current)) / 2;
   const delta = move === "up" ? -1 : 1;
   for (let at = order.indexOf(cell.sourceID) + delta; at >= 0 && at < order.length; at += delta) {
@@ -192,4 +194,9 @@ export function nearestSlot(row: readonly ScheduleSlot[], at: number): number {
     }
   }
   return best;
+}
+
+/** The full-screen live player's address for one Live Source. */
+export function livePlayerPath(libraryID: string, liveSourceID: string): string {
+  return `/live/${encodeURIComponent(libraryID)}/${encodeURIComponent(liveSourceID)}`;
 }
