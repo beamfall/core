@@ -52,7 +52,10 @@ func (p StorePolicy) Evaluate(ctx context.Context, action PolicyAction) (PolicyD
 		return PolicyDecision{}, ErrPolicyDenied
 	}
 	windows, err := p.Store.ProfileAccessWindows(ctx, profile.ID)
-	if err != nil || !store.AllowedAt(windows, action.OwnerNow) {
+	// Access windows are server-local wall-clock times: AllowedAt reads the
+	// weekday and minute in the instant's own location, so the owner clock
+	// (UTC for token times) is converted first, as every other caller does.
+	if err != nil || !store.AllowedAt(windows, action.OwnerNow.Local()) {
 		return PolicyDecision{}, ErrPolicyDenied
 	}
 	switch action.Operation {
