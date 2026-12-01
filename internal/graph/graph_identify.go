@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -170,6 +171,10 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	if mediaID == "" || pluginID == "" || scraperID == "" || candidateID == "" {
 		return MediaInfo{}, clientError("mediaID, pluginID, scraperID, and candidateID are required")
 	}
+	requestID, err := fixMatchRequestID(req)
+	if err != nil {
+		return MediaInfo{}, err
+	}
 	ordinal, err := fixMatchOrdinal(req)
 	if err != nil {
 		return MediaInfo{}, err
@@ -187,7 +192,7 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 	// The identification, match pin, Unmatched-queue resolution and the
 	// fix-match audit revision commit together on the Media's own plane.
 	if err := h.identify.ApplyFixMatchRequest(store.WithArtworkOwner(ctx, media.LibraryID), identify.FixMatchRequest{
-		MediaID: media.ID, PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID,
+		RequestID: requestID, MediaID: media.ID, PluginID: pluginID, ScraperID: scraperID, CandidateID: candidateID,
 		ClearLocks: clearLocks, Ordinal: ordinal, Actor: scope.ProfileID, Filter: filter,
 	}); err != nil {
 		if errors.Is(err, store.ValidationError("unknown lockable field")) {
@@ -205,6 +210,26 @@ func (h *Handler) fixMatch(ctx context.Context, scope auth.Scope, req request) (
 		return MediaInfo{}, clientError("unknown media")
 	}
 	return h.mediaInfo(ctx, scope, media)
+}
+
+// fixMatchRequestIDPattern bounds a client's Fix Match idempotency key.
+var fixMatchRequestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,128}$`)
+
+// fixMatchRequestID returns the store request ID for a client's optional
+// requestID. A retry that sends the same requestID replays the committed
+// Fix Match instead of applying it twice, and one reused for a different
+// intent is refused. The "client-" prefix keeps client keys apart from the
+// IDs the store generates when none is sent (CORE-3511).
+func fixMatchRequestID(req request) (string, error) {
+	raw, ok := req.Variables["requestID"]
+	if !ok || raw == nil {
+		return "", nil
+	}
+	requestID, isString := raw.(string)
+	if !isString || !fixMatchRequestIDPattern.MatchString(requestID) {
+		return "", clientError("requestID must be 8 to 128 letters, digits, '-' or '_'")
+	}
+	return "client-" + requestID, nil
 }
 
 func fixMatchOrdinal(req request) (*store.MediaOrdinal, error) {

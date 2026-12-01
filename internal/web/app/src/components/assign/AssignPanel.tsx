@@ -10,6 +10,7 @@ import {
   fixMatchLockedFields,
   fixMatchPreview,
   identifyLookup,
+  newFixMatchRequestID,
 } from "@/lib/graphql";
 import type {
   FixMatchChildInfo,
@@ -165,6 +166,9 @@ export function AssignPanel({
   const selection = useRef(0);
   const childRequest = useRef(0);
   const live = useRef(true);
+  // One requestID per write intent, kept across retries so a resent Fix Match
+  // replays the committed one instead of applying it twice (CORE-3511).
+  const requestIDs = useRef(new Map<string, string>());
   const preview = approval?.rows;
 
   const multi = items.length > 1 && !unmatched;
@@ -447,7 +451,16 @@ export function AssignPanel({
       setProgress(t("unmatchedMatching", { done: index + 1, total: writes.length }));
       const row = unmatched ? undefined : preview?.[index];
       try {
-        await fixMatch({ mediaID, ...candidate, ...ordinalVars(row) }, epoch);
+        const vars = { mediaID, ...candidate, ...ordinalVars(row) };
+        const intent = JSON.stringify(vars);
+        let requestID = requestIDs.current.get(intent);
+        if (!requestID) {
+          requestID = newFixMatchRequestID();
+          requestIDs.current.set(intent, requestID);
+        }
+        await fixMatch({ ...vars, requestID }, epoch);
+        // Confirmed: a later Apply of the same intent is a new Fix Match.
+        requestIDs.current.delete(intent);
         next.push({ mediaID });
         // Invalidate cached viewer documents as each write is confirmed, whether
         // or not the panel is still mounted (Back during a write unmounts it).
