@@ -1137,6 +1137,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return libEncryptManager.LiveRevocation(string(libraryID))
 	})
 	mediaHTTP.SetEncryptedBytes(appLibEncryptDBCipher{manager: libEncryptManager})
+	subscriptionPoller.SetEnclosureCipher(appLibEncryptDBCipher{manager: libEncryptManager})
 	mediaHTTP.SetEncryptedSubtitles(encryptedSubtitleExtractor{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}, appLibEncryptDBCipher{manager: libEncryptManager})
 	assetService.SetSealed(sealedPredicate)
 	assetService.SetEncrypted(encryptedPredicate)

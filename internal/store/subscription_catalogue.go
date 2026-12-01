@@ -24,11 +24,6 @@ import (
 // import binding in importMediaFileSQL now attaches a downloaded file to its
 // entry's Media, so downloads share the same grouping as file-less entries.
 
-// ErrSubscriptionCatalogUnsupported means the Subscription's Library keeps its
-// Media on the Encrypted-Library plane, where the catalogue (a catalog-plane
-// table referencing media) cannot bind entries.
-var ErrSubscriptionCatalogUnsupported = errors.New("subscription catalogue is unavailable for encrypted libraries")
-
 // DownloadPolicy decides which catalogued feed entries the poller downloads.
 type DownloadPolicy string
 
