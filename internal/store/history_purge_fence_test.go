@@ -29,7 +29,7 @@ func purgeAndReimportAlpha(t *testing.T, st *Store) {
 func fenceRows(t *testing.T, st *Store) int {
 	t.Helper()
 	var n int
-	if err := st.eventsW.QueryRow(`SELECT COUNT(*) FROM history_deletion_erased WHERE operation_id LIKE 'media-purge:%'`).Scan(&n); err != nil {
+	if err := st.eventsW.QueryRow(`SELECT COUNT(*) FROM history_deletion_erased WHERE operation_id >= 'media-purge:' AND operation_id < 'media-purge;'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -169,6 +169,57 @@ func TestPurgeFenceHoldsWhenTheServerClockStepsBack(t *testing.T) {
 	}
 	if err := historyReport(t, st, "profile-default", owner, "device-phone", "ev-new", after, 300); err != nil {
 		t.Fatalf("report under the replacement token while the clock is behind: %v", err)
+	}
+}
+
+// Every token issued while the server clock is behind a purge fence is still
+// stamped after it: a deletion's replacement token and a new owner's first
+// token admit their first report for the purged Media instead of being
+// refused and replaced (CORE-3628).
+func TestHistoryTokensIssuedBehindAFenceClearIt(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	base := time.Now().UTC()
+	st.now = func() time.Time { return base }
+	owner, t0 := historyOwner(t, st, "profile-default")
+	purgeAndReimportAlpha(t, st)
+	st.now = func() time.Time { return base.Add(-24 * time.Hour) }
+
+	filter := LibraryFilter{Revealed: true, AllLibraries: true}
+	t1, err := st.DeleteMyEngagementAudited(ctx, "profile-default", MyDataDeleteMedia, "media-alpha", filter, historyDeleteEntry("op-behind", MyDataDeleteMedia), &t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := historyReport(t, st, "profile-default", owner, "device-phone", "ev-after-delete", t1, 300); err != nil {
+		t.Fatalf("report under the deletion's token: %v", err)
+	}
+	if historyCurrent(t, st, owner) != t1 {
+		t.Fatal("the fence refused the deletion's token")
+	}
+
+	p, err := st.CreateProfile(ctx, "Late", ProfileAdult, LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := st.OfflineOwner(ctx, p.ID, p.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := historyReport(t, st, p.ID, p.OwnerID, "device-late", "ev-first", first, 120); err != nil {
+		t.Fatalf("report under a first token issued behind the fence: %v", err)
+	}
+
+	var below int
+	if err := st.eventsW.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM history_token AS token, history_deletion_erased AS fence
+		WHERE token.tombstoned = 0 AND fence.owner_id = ''
+		  AND fence.operation_id >= ? AND fence.operation_id < ?
+		  AND token.updated_at_ms <= fence.erased_at_ms`,
+		mediaPurgeFencePrefix, mediaPurgeFenceEnd).Scan(&below); err != nil {
+		t.Fatal(err)
+	}
+	if below != 0 {
+		t.Fatalf("%d live tokens are stamped at or before a fence", below)
 	}
 }
 

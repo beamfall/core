@@ -25,6 +25,13 @@ unaffected. The purge records SHALL stay bounded.
 - **WHEN** the server clock is earlier at the purge than when the owner's token was issued
 - **THEN** a report naming that token for the purged Media is still refused
 
+#### Scenario: A token is issued while the clock is behind the fence
+
+- **WHEN** the server clock is earlier than a purge fence and an owner's token is issued or
+  replaced
+- **THEN** the token is stamped after the fence and a report naming it for the re-imported Media
+  is applied
+
 ### Requirement: A restored database serves fresh history tokens
 
 A backup restore or rollback SHALL replace every live history token before the restored database

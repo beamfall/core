@@ -158,11 +158,15 @@ func (s *Store) replaceHistoryTokenTx(ctx context.Context, tx *sql.Tx, owner Pro
 	if err != nil {
 		return err
 	}
+	issued, err := historyTokenIssueMSTx(ctx, tx, timeToMillis(s.serverNow().UTC()))
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO history_token(owner_id, token, tombstoned, updated_at_ms) VALUES (?, ?, 0, ?)
 		ON CONFLICT(owner_id) DO UPDATE SET token = excluded.token, updated_at_ms = excluded.updated_at_ms
 		WHERE history_token.tombstoned = 0`,
-		string(owner), token, timeToMillis(s.serverNow().UTC()))
+		string(owner), token, issued)
 	return err
 }
 
@@ -363,11 +367,15 @@ func (s *Store) OfflineOwner(ctx context.Context, profileID ProfileID, owner Pro
 		return "", err
 	}
 	defer tx.Rollback()
+	issued, err := historyTokenIssueMSTx(ctx, tx, timeToMillis(s.serverNow().UTC()))
+	if err != nil {
+		return "", err
+	}
 	// Insert-if-absent: an existing live token is kept, and a tombstone wins
 	// over a racing first read, so a deleted Profile's history stays dead.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO history_token(owner_id, token, tombstoned, updated_at_ms) VALUES (?, ?, 0, ?)
-		ON CONFLICT(owner_id) DO NOTHING`, string(owner), token, timeToMillis(s.serverNow().UTC())); err != nil {
+		ON CONFLICT(owner_id) DO NOTHING`, string(owner), token, issued); err != nil {
 		return "", err
 	}
 	current, err := currentHistoryToken(ctx, tx, owner)
