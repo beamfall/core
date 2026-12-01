@@ -473,6 +473,7 @@ var originalScopedFields = []string{
 	"resethomeconfig",          // Home Studio: reset session Profile's Home config
 	"savedefaulthometemplate",  // Home Studio: save server-wide default Home template
 	"resetdefaulthometemplate", // Home Studio: clear server-wide default Home template
+	"rotatemedia",              // CORE-2991: non-destructive image rotate (manager, adult Profile)
 }
 
 // TestActionRegistryMatchesDispatch is the self-check for the registry split:

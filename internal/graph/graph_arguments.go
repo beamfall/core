@@ -660,6 +660,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "slot", Kind: "string"},
 	},
 	"playbackrenditioncache": {},
+	"rotatemedia": {
+		{Name: "degrees", Kind: "int"},
+		{Name: "mediaID", Kind: "string"},
+	},
 	"playhistory": {
 		{Name: "deviceID", Kind: "string", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},

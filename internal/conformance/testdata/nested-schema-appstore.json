@@ -1212,6 +1212,11 @@
         "optional": true
       },
       {
+        "name": "rotation",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "selectPlays",
         "kind": "scalar",
         "optional": true
@@ -6089,6 +6094,11 @@
         "optional": true
       },
       {
+        "name": "rotation",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "selectPlays",
         "kind": "scalar",
         "optional": true
@@ -9233,6 +9243,11 @@
             "optional": true
           },
           {
+            "name": "rotation",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "selectPlays",
             "kind": "scalar",
             "optional": true
@@ -9738,6 +9753,11 @@
       },
       {
         "name": "playsAlone",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "rotation",
         "kind": "scalar",
         "optional": true
       },
@@ -11956,6 +11976,11 @@
       },
       {
         "name": "playsAlone",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "rotation",
         "kind": "scalar",
         "optional": true
       },
@@ -17705,6 +17730,11 @@
         "optional": true
       },
       {
+        "name": "rotation",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "selectPlays",
         "kind": "scalar",
         "optional": true
@@ -18501,6 +18531,11 @@
           },
           {
             "name": "playsAlone",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "rotation",
             "kind": "scalar",
             "optional": true
           },
@@ -51534,6 +51569,28 @@
     ]
   },
   {
+    "field": "rotatemedia",
+    "kind": "object",
+    "children": [
+      {
+        "name": "artworkVersion",
+        "kind": "scalar"
+      },
+      {
+        "name": "mediaID",
+        "kind": "scalar"
+      },
+      {
+        "name": "posterURL",
+        "kind": "scalar"
+      },
+      {
+        "name": "rotation",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "runeventscompaction",
     "kind": "object",
     "children": [
@@ -57699,6 +57756,11 @@
       },
       {
         "name": "playsAlone",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "rotation",
         "kind": "scalar",
         "optional": true
       },

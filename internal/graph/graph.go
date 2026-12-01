@@ -5987,6 +5987,10 @@ type MediaInfo struct {
 	// media(id) and mediaRelations reads, omitted when the item carries no
 	// artwork.
 	ArtworkSlots map[string]string `json:"artworkSlots,omitempty"`
+	// Rotation is an image's non-destructive clockwise orientation override
+	// (0, 90, 180 or 270, CORE-2991). Derivatives already carry it; a client
+	// showing the original file applies it. Filled only by the media(id) read.
+	Rotation int `json:"rotation,omitempty"`
 	// Credits lists the Entities linked to this Media item through the owning
 	// plugin's Media-targeted relations, in declaration order; filled only by
 	// the media(id) read.
@@ -6093,6 +6097,12 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.DurationSeconds = media.DurationSeconds
 	info.MediaClass = string(media.Class)
 	info.LibraryID = string(media.LibraryID)
+	if media.Class == store.MediaClassImage {
+		// Visibility is settled above; the override read carries no filter.
+		if rotation, err := h.store.MediaOrientationOverride(ctx, media.ID); err == nil {
+			info.Rotation = rotation
+		}
+	}
 	if live, err := h.store.MediaIsLive(ctx, media.ID); err == nil {
 		info.Live = live
 	}
@@ -7703,6 +7713,7 @@ var mutationFields = map[string]bool{
 	"deletemarker":                       true,
 	"restoremarker":                      true,
 	"pinartworkcandidate":                true,
+	"rotatemedia":                        true, // CORE-2991: non-destructive image rotate
 	"trashmedia":                         true,
 	"restoremedia":                       true,
 	"createtag":                          true,

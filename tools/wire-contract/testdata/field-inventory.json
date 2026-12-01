@@ -176,6 +176,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",
@@ -864,6 +865,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",
@@ -1381,6 +1383,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",
@@ -1607,6 +1610,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",
@@ -2138,6 +2142,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",
@@ -4313,6 +4318,17 @@
       ]
     },
     {
+      "field": "rotatemedia",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "artworkVersion",
+        "mediaID",
+        "posterURL",
+        "rotation"
+      ]
+    },
+    {
       "field": "runeventscompaction",
       "effect": "write",
       "tier": "admin",
@@ -4849,6 +4865,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",

@@ -702,6 +702,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pendingaccessrequests":              newFieldHandler("pendingAccessRequests", "pendingAccessRequests", fieldRead, roleSession, 100),
 	"pendingaitagqueue":                  newFieldHandler("pendingAITagQueue", "pendingAITagQueue", fieldRead, roleSession|roleAdmin, 77),
 	"pinartworkcandidate":                newFieldHandler("pinArtworkCandidate", "pinArtworkCandidate", fieldMutation, roleSession|roleManager|roleAdultProfile, 16),
+	"rotatemedia":                        newFieldHandler("rotateMedia", "rotateMedia", fieldMutation, roleSession|roleManager|roleAdultProfile, 16),
 	"playbackrenditioncache":             newFieldHandler("playbackRenditionCache", "playbackRenditionCache", fieldRead, roleSession|roleAdmin, 75),
 	"playerbinding":                      newFieldHandler("playerBinding", "playerBinding", fieldRead, roleSession, 1),
 	"playercontrollers":                  newFieldHandler("playerControllers", "playerControllers", fieldRead, roleSession|roleAdmin, 38),
@@ -1255,7 +1256,7 @@ func dispatchFieldBlock016(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
-	if fields["artworkcandidates"] || fields["pinartworkcandidate"] {
+	if fields["artworkcandidates"] || fields["pinartworkcandidate"] || fields["rotatemedia"] {
 		if fields["artworkcandidates"] {
 			candidates, err := h.artworkCandidates(ctx, scope, req)
 			if resp := resolveField(dispatch, "artworkcandidates", candidates, err); len(resp.Errors) > 0 {
@@ -1265,6 +1266,12 @@ func dispatchFieldBlock016(dispatch *fieldDispatchContext) response {
 		if fields["pinartworkcandidate"] {
 			candidate, err := h.pinArtworkCandidate(ctx, scope, req)
 			if resp := resolveField(dispatch, "pinartworkcandidate", candidate, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["rotatemedia"] {
+			rotated, err := h.rotateMedia(ctx, scope, req)
+			if resp := resolveField(dispatch, "rotatemedia", rotated, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

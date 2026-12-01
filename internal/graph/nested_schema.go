@@ -309,6 +309,7 @@ var resultTypes = map[string]any{
 	"deletemarker":                       MarkerInfo{},
 	"restoremarker":                      MarkerInfo{},
 	"pinartworkcandidate":                ArtworkCandidateInfo{},
+	"rotatemedia":                        RotateMediaResult{},
 	"trashmedia":                         TrashEntry{},
 	"restoremedia":                       TrashEntry{},
 	"createtag":                          TagInfo{},
