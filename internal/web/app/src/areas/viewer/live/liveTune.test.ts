@@ -52,6 +52,21 @@ describe("requestLiveTune", () => {
     expect(await failureOf(requestLiveTune("src-1"))).toBe("unavailable");
   });
 
+  it("reads the CORE-3775 unavailable verdicts", async () => {
+    vi.mocked(postJSON).mockResolvedValueOnce({
+      verdict: "unavailable",
+      reason: "live-tune-limit",
+      streams: [],
+    });
+    expect(await failureOf(requestLiveTune("src-1"))).toBe("busy");
+    vi.mocked(postJSON).mockResolvedValueOnce({
+      verdict: "unavailable",
+      reason: "live-source-unavailable",
+      streams: [],
+    });
+    expect(await failureOf(requestLiveTune("src-1"))).toBe("unavailable");
+  });
+
   it("names a refusal by its reason first, then by its status", async () => {
     vi.mocked(postJSON).mockRejectedValueOnce(
       new ApiError("busy", 409, { reason: "stream-limit-reached" }),
