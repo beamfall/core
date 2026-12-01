@@ -27,9 +27,12 @@ type OfflineEngagementEvent struct {
 
 // OfflineEngagementOutcome reports what one replayed event did. Duplicate is
 // true when the event was already applied; BecameWatched when this event moved
-// the Media from unwatched to watched (a play was counted).
+// the Media from unwatched to watched (a play was counted). Erased is true
+// when the event was ignored because the history it belongs to was erased at
+// or after the instant it was played (CORE-3838); nothing is recorded for it.
 type OfflineEngagementOutcome struct {
 	Duplicate     bool
+	Erased        bool
 	BecameWatched bool
 }
 
@@ -83,11 +86,29 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
 	}
+	owner, err := s.historyWriteOwnerRead(ctx, progress.ProfileID)
+	if err != nil {
+		return OfflineEngagementOutcome{}, err
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
 	}
 	defer tx.Rollback()
+	if err := historyOwnerLiveTx(ctx, tx, owner); err != nil {
+		return OfflineEngagementOutcome{}, err
+	}
+	// The event carries no history token, so its played-at time is what
+	// fences it: a play observed before the Media was purged or the owner
+	// deleted history must not bring that history back. The ledger row is
+	// not written either; it would itself be a trace of the erased play.
+	erased, err := unguardedReportErasedTx(ctx, tx, owner, progress.MediaID, playedAt)
+	if err != nil {
+		return OfflineEngagementOutcome{}, err
+	}
+	if erased {
+		return OfflineEngagementOutcome{Erased: true}, nil
+	}
 	result, err := tx.ExecContext(ctx, `
 		INSERT INTO offline_engagement_event(profile_id, device_id, event_id, media_id, played_at_ms, applied_at_ms)
 		VALUES (?, ?, ?, ?, ?, ?)
