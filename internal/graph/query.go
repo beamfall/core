@@ -54,6 +54,9 @@ func prepareOperation(req request) (operationPlan, error) {
 		if parsed.Kind == ast.Mutation && handler.kind != fieldMutation {
 			return operationPlan{}, clientError(fmt.Sprintf("field %q is not writable by a mutation operation", occurrence.Canonical))
 		}
+		if err := validateDeclaredOccurrence(occurrence, handler.wireName); err != nil {
+			return operationPlan{}, err
+		}
 		responseKey := handler.dataKey
 		if occurrence.Aliased {
 			responseKey = occurrence.ResponseKey

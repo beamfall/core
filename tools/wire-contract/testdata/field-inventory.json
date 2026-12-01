@@ -6153,6 +6153,7 @@
         "eventsRetentionDays",
         "observabilityEnabled",
         "plugins",
+        "purged",
         "remoteEnrollmentEnabled",
         "remoteMaxBitrate",
         "sessionLifetimeDays",
