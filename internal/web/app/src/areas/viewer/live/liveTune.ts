@@ -46,12 +46,15 @@ const FAILURE_BY_REASON: Record<string, LiveTuneFailure> = {
   "live-source-unavailable": "gone",
   "media-locked": "locked",
   "certification-locked": "locked",
-  "locked": "locked",
+  locked: "locked",
 };
 
 /** The failure a playback-info `reason` token stands for. */
 export function liveTuneFailure(reason: string | undefined): LiveTuneFailure {
-  return (reason && Object.hasOwn(FAILURE_BY_REASON, reason) && FAILURE_BY_REASON[reason]) || "unavailable";
+  return (
+    (reason && Object.hasOwn(FAILURE_BY_REASON, reason) && FAILURE_BY_REASON[reason]) ||
+    "unavailable"
+  );
 }
 
 function failureForStatus(err: ApiError): LiveTuneFailure {
@@ -66,7 +69,10 @@ function failureForStatus(err: ApiError): LiveTuneFailure {
  * with a {@link LiveTuneError}. A network failure rejects with the original
  * error so the caller can wait for the network.
  */
-export async function requestLiveTune(liveSourceID: string, signal?: AbortSignal): Promise<LiveTune> {
+export async function requestLiveTune(
+  liveSourceID: string,
+  signal?: AbortSignal,
+): Promise<LiveTune> {
   const capabilityProfile = withQualityCeiling(await probeCapabilityProfile());
   let info: PlaybackInfo;
   try {
@@ -78,7 +84,9 @@ export async function requestLiveTune(liveSourceID: string, signal?: AbortSignal
   } catch (err) {
     if (err instanceof ApiError) {
       const reason =
-        err.payload && typeof err.payload === "object" ? Reflect.get(err.payload, "reason") : undefined;
+        err.payload && typeof err.payload === "object"
+          ? Reflect.get(err.payload, "reason")
+          : undefined;
       const fromReason = typeof reason === "string" ? liveTuneFailure(reason) : "unavailable";
       throw new LiveTuneError(fromReason !== "unavailable" ? fromReason : failureForStatus(err));
     }
