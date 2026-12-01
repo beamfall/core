@@ -243,6 +243,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "libraryID", Kind: "string"},
 		{Name: "name", Kind: "string"},
 		{Name: "parentID", Kind: "string", Optional: true},
+		{Name: "private", Kind: "boolean", Optional: true},
 		{Name: "sortOrder", Kind: "int", Optional: true},
 	},
 	"createlibrary": {
@@ -1380,6 +1381,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "sourceExpr", Kind: "string", Optional: true},
 	},
 	"updatecollection": {
+		{Name: "coverMediaID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string"},
 		{Name: "name", Kind: "string", Optional: true},
 		{Name: "parentID", Kind: "string", Optional: true},

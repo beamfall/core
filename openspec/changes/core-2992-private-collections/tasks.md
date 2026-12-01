@@ -6,10 +6,10 @@
 
 ## 2. GraphQL
 
-- [ ] 2.1 `private` and `coverMediaID` on `Collection`; `createCollection(private)`, `updateCollection(coverMediaID)`
-- [ ] 2.2 In-handler authority: household needs a manager Device, private needs its owner
-- [ ] 2.3 Privacy tests: other Profile cannot list, read or mutate; hidden Media never surfaces
-- [ ] 2.4 Regenerate wire goldens (no contract publish)
+- [x] 2.1 `private` and `coverMediaID` on `Collection`; `createCollection(private)`, `updateCollection(coverMediaID)`
+- [x] 2.2 In-handler authority: household needs a manager Device, private needs its owner
+- [x] 2.3 Privacy tests: other Profile cannot list, read or mutate; hidden Media never surfaces
+- [x] 2.4 Regenerate wire goldens (no contract publish)
 
 ## 3. Web viewer
 

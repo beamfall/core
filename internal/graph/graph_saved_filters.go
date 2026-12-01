@@ -41,6 +41,12 @@ type CollectionInfo struct {
 	UpdatedAt   string                 `json:"updatedAt,omitempty"`
 	MemberCount int                    `json:"memberCount"`
 	Members     []CollectionMemberInfo `json:"members"`
+	// Private is true for a Collection only its owner Profile sees
+	// (CORE-2992); false is a household Collection.
+	Private bool `json:"private"`
+	// CoverMediaID is the chosen cover member, empty when none is set or the
+	// viewer cannot see it.
+	CoverMediaID string `json:"coverMediaID,omitempty"`
 }
 
 type CollectionMemberInfo struct {
@@ -100,17 +106,23 @@ func collectionInfoWithFilter(ctx context.Context, h *Handler, c store.Collectio
 	if err != nil {
 		return CollectionInfo{}, err
 	}
+	cover, err := h.store.VisibleCollectionCover(ctx, c, filter)
+	if err != nil {
+		return CollectionInfo{}, err
+	}
 	info := CollectionInfo{
-		ID:          string(c.ID),
-		LibraryID:   string(c.LibraryID),
-		ParentID:    string(c.ParentID),
-		Name:        c.Name,
-		SortOrder:   c.SortOrder,
-		TrashedAt:   formatOptionalTimePtr(c.TrashedAt),
-		CreatedAt:   formatOptionalTime(c.CreatedAt),
-		UpdatedAt:   formatOptionalTime(c.UpdatedAt),
-		MemberCount: len(members),
-		Members:     make([]CollectionMemberInfo, len(members)),
+		ID:           string(c.ID),
+		LibraryID:    string(c.LibraryID),
+		ParentID:     string(c.ParentID),
+		Name:         c.Name,
+		SortOrder:    c.SortOrder,
+		TrashedAt:    formatOptionalTimePtr(c.TrashedAt),
+		CreatedAt:    formatOptionalTime(c.CreatedAt),
+		UpdatedAt:    formatOptionalTime(c.UpdatedAt),
+		MemberCount:  len(members),
+		Members:      make([]CollectionMemberInfo, len(members)),
+		Private:      c.Private(),
+		CoverMediaID: string(cover),
 	}
 	for i, member := range members {
 		info.Members[i] = CollectionMemberInfo{
@@ -237,7 +249,9 @@ func (h *Handler) collections(ctx context.Context, scope auth.Scope, req request
 	if !visible {
 		return nil, clientError("unknown library")
 	}
-	collections, err := h.store.Collections(ctx, store.LibraryID(libraryID), boolVar(req, "includeTrashed"))
+	// Household Collections plus the caller's own private ones; another
+	// Profile's private Collection is never listed (CORE-2992).
+	collections, err := h.store.CollectionsForProfile(ctx, store.LibraryID(libraryID), scope.ProfileID, boolVar(req, "includeTrashed"))
 	if err != nil {
 		return nil, err
 	}
@@ -368,12 +382,24 @@ func (h *Handler) createCollection(ctx context.Context, scope auth.Scope, req re
 	if !visible {
 		return CollectionInfo{}, clientError("unknown library")
 	}
+	private := boolVar(req, "private")
+	if err := collectionWriteAuthority(scope, private); err != nil {
+		return CollectionInfo{}, err
+	}
+	var owner store.ProfileID
+	if private {
+		owner = scope.ProfileID
+	}
 	c, err := h.store.CreateCollection(ctx, store.Collection{
-		LibraryID: store.LibraryID(libraryID),
-		ParentID:  store.CollectionID(trimmedVariable(req, "parentID")),
-		Name:      name,
-		SortOrder: intVar(req, "sortOrder"),
+		LibraryID:      store.LibraryID(libraryID),
+		ParentID:       store.CollectionID(trimmedVariable(req, "parentID")),
+		Name:           name,
+		SortOrder:      intVar(req, "sortOrder"),
+		OwnerProfileID: owner,
 	}, time.Now().UTC())
+	if errors.Is(err, store.ErrCollectionNotFound) {
+		return CollectionInfo{}, clientError("unknown collection")
+	}
 	if err != nil {
 		return CollectionInfo{}, err
 	}
@@ -385,16 +411,8 @@ func (h *Handler) updateCollection(ctx context.Context, scope auth.Scope, req re
 	if id == "" {
 		return CollectionInfo{}, clientError("id is required")
 	}
-	current, err := h.store.CollectionByID(ctx, id, true)
-	if err != nil {
-		return CollectionInfo{}, clientError("unknown collection")
-	}
-	visible, err := h.visibleLibrary(ctx, scope, current.LibraryID)
-	if err != nil {
+	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
 		return CollectionInfo{}, err
-	}
-	if !visible {
-		return CollectionInfo{}, clientError("unknown collection")
 	}
 	patch := store.CollectionPatch{IncludeTrash: true}
 	if _, ok := req.Variables["name"]; ok {
@@ -413,7 +431,18 @@ func (h *Handler) updateCollection(ctx context.Context, scope auth.Scope, req re
 		sortOrder := intVar(req, "sortOrder")
 		patch.SortOrder = &sortOrder
 	}
+	if _, ok := req.Variables["coverMediaID"]; ok {
+		cover := store.MediaID(trimmedVariable(req, "coverMediaID"))
+		if cover == "" {
+			patch.ClearCover = true
+		} else {
+			patch.CoverMediaID = &cover
+		}
+	}
 	updated, err := h.store.UpdateCollection(ctx, id, patch, time.Now().UTC())
+	if errors.Is(err, store.ErrCollectionNotFound) {
+		return CollectionInfo{}, clientError("unknown collection")
+	}
 	if err != nil {
 		return CollectionInfo{}, err
 	}
@@ -425,16 +454,8 @@ func (h *Handler) deleteCollection(ctx context.Context, scope auth.Scope, req re
 	if id == "" {
 		return CollectionInfo{}, clientError("id is required")
 	}
-	current, err := h.store.CollectionByID(ctx, id, true)
-	if err != nil {
-		return CollectionInfo{}, clientError("unknown collection")
-	}
-	visible, err := h.visibleLibrary(ctx, scope, current.LibraryID)
-	if err != nil {
+	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
 		return CollectionInfo{}, err
-	}
-	if !visible {
-		return CollectionInfo{}, clientError("unknown collection")
 	}
 	removed, err := h.store.TrashCollection(ctx, id, time.Now().UTC())
 	if err != nil {
@@ -451,16 +472,8 @@ func (h *Handler) restoreCollection(ctx context.Context, scope auth.Scope, req r
 	if id == "" {
 		return CollectionInfo{}, clientError("id is required")
 	}
-	current, err := h.store.CollectionByID(ctx, id, true)
-	if err != nil {
-		return CollectionInfo{}, clientError("unknown collection")
-	}
-	visible, err := h.visibleLibrary(ctx, scope, current.LibraryID)
-	if err != nil {
+	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
 		return CollectionInfo{}, err
-	}
-	if !visible {
-		return CollectionInfo{}, clientError("unknown collection")
 	}
 	restored, err := h.store.RestoreCollection(ctx, id, time.Now().UTC())
 	if err != nil {
@@ -473,6 +486,9 @@ func (h *Handler) addCollectionMedia(ctx context.Context, scope auth.Scope, req 
 	id := store.CollectionID(trimmedVariable(req, "collectionID"))
 	if id == "" {
 		id = store.CollectionID(trimmedVariable(req, "id"))
+	}
+	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
+		return CollectionInfo{}, err
 	}
 	updated, err := h.store.AddCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryFilter(), time.Now().UTC())
 	if err != nil {
@@ -496,6 +512,9 @@ func (h *Handler) removeCollectionMedia(ctx context.Context, scope auth.Scope, r
 	if id == "" {
 		id = store.CollectionID(trimmedVariable(req, "id"))
 	}
+	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
+		return CollectionInfo{}, err
+	}
 	updated, err := h.store.RemoveCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryFilter(), time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, store.ErrCollectionNotFound) {
@@ -518,6 +537,9 @@ func (h *Handler) reorderCollectionMedia(ctx context.Context, scope auth.Scope, 
 	if id == "" {
 		id = store.CollectionID(trimmedVariable(req, "id"))
 	}
+	if _, err := h.collectionForWrite(ctx, scope, id); err != nil {
+		return CollectionInfo{}, err
+	}
 	updated, err := h.store.ReorderCollectionMedia(ctx, id, mediaIDsFromVariables(req, "mediaIDs"), scope.LibraryFilter(), time.Now().UTC())
 	if err != nil {
 		if errors.Is(err, store.ErrCollectionNotFound) {
@@ -533,6 +555,51 @@ func (h *Handler) reorderCollectionMedia(ctx context.Context, scope auth.Scope, 
 		return CollectionInfo{}, clientError("unknown collection")
 	}
 	return collectionInfo(ctx, h, scope, updated)
+}
+
+// collectionForWrite resolves a Collection the caller may edit (CORE-2992).
+// A Collection the caller cannot see, including another Profile's private
+// one, answers "unknown collection" before any authority check, so a refusal
+// never confirms it exists.
+func (h *Handler) collectionForWrite(ctx context.Context, scope auth.Scope, id store.CollectionID) (store.Collection, error) {
+	if id == "" {
+		return store.Collection{}, clientError("id is required")
+	}
+	current, err := h.store.VisibleCollection(ctx, id, true, scope.LibraryFilter())
+	if err != nil {
+		return store.Collection{}, clientError("unknown collection")
+	}
+	visible, err := h.visibleLibrary(ctx, scope, current.LibraryID)
+	if err != nil {
+		return store.Collection{}, err
+	}
+	if !visible {
+		return store.Collection{}, clientError("unknown collection")
+	}
+	if err := collectionWriteAuthority(scope, current.Private()); err != nil {
+		return store.Collection{}, err
+	}
+	return current, nil
+}
+
+// collectionWriteAuthority is the Collection edit gate: a household Collection
+// is Library curation and needs a manager Device; a private Collection needs
+// its owner Profile, which collectionForWrite already proved by seeing it. A
+// bound player display is a receiver and edits neither (ADR-0240).
+func collectionWriteAuthority(scope auth.Scope, private bool) error {
+	if scope.IsPlayerBound() {
+		return clientError("player display cannot run this operation")
+	}
+	if private {
+		if scope.ProfileID == "" {
+			return clientError("a private collection requires a profile")
+		}
+		return nil
+	}
+	if scope.DeviceRole != store.DeviceRoleManager {
+		return clientError("manager role required")
+	}
+	return nil
 }
 
 func mediaIDsFromVariables(req request, name string) []store.MediaID {

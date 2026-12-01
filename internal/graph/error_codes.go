@@ -264,7 +264,11 @@ var clientErrorCodes = map[string]ErrorCode{
 	"sequence must be a string of at most 32 characters": ErrorCodeInvalid,
 	"index must be an integer from 0 to 2147483647":      ErrorCodeInvalid,
 
-	"admin password rejected":                                   ErrorCodeForbidden,
+	"admin password rejected": ErrorCodeForbidden,
+	// CORE-2992: Collection edits check authority in the handler.
+	"manager role required":                                     ErrorCodeForbidden,
+	"player display cannot run this operation":                  ErrorCodeForbidden,
+	"a private collection requires a profile":                   ErrorCodeForbidden,
 	"adult profile required to follow feeds":                    ErrorCodeForbidden,
 	"adult profile required to preview feeds":                   ErrorCodeForbidden,
 	"feed entry not found":                                      ErrorCodeNotFound,

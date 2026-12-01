@@ -33,7 +33,7 @@ type Collection struct {
 	// Collection every Profile with the Library sees.
 	OwnerProfileID ProfileID
 	// CoverMediaID is the member chosen as the cover, or empty. It is raw
-	// storage: readers show it only when the member is visible to them
+	// storage: readers expose it only when the member is visible to them
 	// (VisibleCollectionCover).
 	CoverMediaID MediaID
 }
