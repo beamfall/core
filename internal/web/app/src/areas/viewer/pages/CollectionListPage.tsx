@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
-import { type CollectionInfo, createCollection } from "@/lib/graphql";
+import { type CollectionInfo, createCollection, fetchHouseholdProfiles } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { PosterGlyph } from "../components/PosterGlyph";
@@ -24,7 +24,8 @@ import "./collection-grid.css";
 // the session can see, each opening its own page. Any Profile can start one
 // here; a new Collection is private to that Profile unless a Manager Device
 // shares it with the household (CORE-2992). The caller's private Collections
-// come first, then the household's, grouped by Library. Each Collection is a
+// come first, then those another Profile shared with it (CORE-2988), then the
+// household's, grouped by Library. Each Collection is a
 // poster card (CORE-2438): a collage led by its cover, its name and its item
 // count.
 export function CollectionListPage() {
@@ -79,14 +80,21 @@ export function CollectionListPage() {
 
   const total = groups?.reduce((sum, group) => sum + group.collections.length, 0) ?? 0;
   const showLibrary = libraries.length > 1;
-  const mine = groups?.flatMap((group) => group.collections.filter(isPrivate)) ?? [];
+  const all = groups?.flatMap((group) => group.collections) ?? [];
+  const mine = all.filter((collection) => isPrivate(collection) && !collection.sharedWithMe);
+  const sharedWithMe = all.filter((collection) => collection.sharedWithMe === true);
+  const ownerNames = useOwnerNames(sharedWithMe.length > 0);
   const household =
     groups?.map((group) => ({
       ...group,
       collections: group.collections.filter((collection) => !isPrivate(collection)),
     })) ?? [];
   const householdHeading = (title: string) =>
-    showLibrary ? title : mine.length > 0 ? t("viewerCollectionsHousehold") : "";
+    showLibrary
+      ? title
+      : mine.length > 0 || sharedWithMe.length > 0
+        ? t("viewerCollectionsHousehold")
+        : "";
 
   return (
     <AppShell actions={<ViewerActions />}>
@@ -130,6 +138,19 @@ export function CollectionListPage() {
             <CollectionCards collections={mine} posters={posters} />
           </section>
         )}
+        {sharedWithMe.length > 0 && (
+          <section className="mydata-panel" aria-label={t("viewerCollectionsSharedWithMe")}>
+            <h2 className="mydata-panel-title">{t("viewerCollectionsSharedWithMe")}</h2>
+            <CollectionCards
+              collections={sharedWithMe}
+              posters={posters}
+              caption={(collection) => {
+                const name = ownerNames.get(collection.ownerProfileID ?? "");
+                return name ? t("viewerCollectionSharedBy", { name }) : undefined;
+              }}
+            />
+          </section>
+        )}
         {household
           .filter((group) => group.collections.length > 0)
           .map((group) => {
@@ -154,12 +175,33 @@ function isPrivate(collection: CollectionInfo): boolean {
   return collection.private === true;
 }
 
+// Profile names by id, read once when something is shared with the viewer;
+// a card without its owner's name still shows, so a failed read is quiet.
+function useOwnerNames(wanted: boolean): ReadonlyMap<string, string> {
+  const [names, setNames] = useState<ReadonlyMap<string, string>>(() => new Map());
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    fetchHouseholdProfiles()
+      .then((profiles) => {
+        if (live) setNames(new Map(profiles.map((profile) => [profile.id, profile.name])));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return names;
+}
+
 function CollectionCards({
   collections,
   posters,
+  caption,
 }: {
   collections: readonly CollectionInfo[];
   posters: ReadonlyMap<string, string[]>;
+  caption?: (collection: CollectionInfo) => string | undefined;
 }) {
   const t = useT();
   return (
@@ -176,7 +218,8 @@ function CollectionCards({
             </span>
           </Link>
           <span className="bf-collection-count">
-            {t("viewerCollectionsItemCount", { count: collection.memberCount })}
+            {caption?.(collection) ??
+              t("viewerCollectionsItemCount", { count: collection.memberCount })}
           </span>
         </li>
       ))}

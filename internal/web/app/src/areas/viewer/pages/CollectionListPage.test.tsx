@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCollection, fetchCollections } from "@/lib/graphql";
+import { createCollection, fetchCollections, fetchHouseholdProfiles } from "@/lib/graphql";
 import type { CollectionInfo, LibrarySummary } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { fetchCollectionPosters } from "../lib/collections";
@@ -31,7 +31,12 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("@/lib/graphql", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/graphql")>();
-  return { ...actual, fetchCollections: vi.fn(), createCollection: vi.fn() };
+  return {
+    ...actual,
+    fetchCollections: vi.fn(),
+    createCollection: vi.fn(),
+    fetchHouseholdProfiles: vi.fn(),
+  };
 });
 vi.mock("../lib/collections", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/collections")>();
@@ -206,6 +211,34 @@ describe("CollectionListPage", () => {
     expect(mine).toHaveAttribute("href", "/collections/lib-a/c-mine");
     expect(screen.getByRole("link", { name: "Family set" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Your collections" })).toBeInTheDocument();
+  });
+
+  it("lists collections shared with the viewer apart, naming who shared each", async () => {
+    vi.mocked(fetchHouseholdProfiles).mockResolvedValue([
+      { id: "profile-parent", name: "Alex", kind: "adult" },
+    ]);
+    vi.mocked(fetchCollections).mockImplementation(async (libraryID) =>
+      libraryID === "lib-a"
+        ? [
+            { ...collection("c-mine", "lib-a", "My album", 1), private: true },
+            {
+              ...collection("c-shared", "lib-a", "Beach week", 3),
+              private: true,
+              sharedWithMe: true,
+              ownerProfileID: "profile-parent",
+            },
+          ]
+        : [],
+    );
+
+    renderPage();
+
+    const shared = await screen.findByRole("region", { name: "Shared with you" });
+    expect(within(shared).getByRole("link", { name: "Beach week" })).toBeInTheDocument();
+    expect(within(shared).queryByRole("link", { name: "My album" })).toBeNull();
+    expect(await within(shared).findByText("Shared by Alex")).toBeInTheDocument();
+    const mine = screen.getByRole("region", { name: "Your collections" });
+    expect(within(mine).queryByRole("link", { name: "Beach week" })).toBeNull();
   });
 
   it("reports a failed load and retries", async () => {

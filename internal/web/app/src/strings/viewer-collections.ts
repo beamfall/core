@@ -40,6 +40,21 @@ export const viewerCollectionStrings = {
     viewerCollectionAddNoResults: "No matches in this library.",
     viewerCollectionAddFailed: "Could not add {title}.",
     viewerCollectionAdded: "Added {title}.",
+    // CORE-2988 — sharing private Collections.
+    viewerCollectionsSharedWithMe: "Shared with you",
+    viewerCollectionSharedBy: "Shared by {name}",
+    viewerCollectionShare: "Share",
+    viewerCollectionShareTitle: "Share “{name}”",
+    viewerCollectionShareLead:
+      "People you choose can view this collection. Only you can change it.",
+    viewerCollectionShareProfiles: "Profiles",
+    viewerCollectionShareNoProfiles: "There are no other profiles to share with.",
+    viewerCollectionShareAmbient: "Show on Ambient displays",
+    viewerCollectionShareAmbientHint:
+      "Shared screens, such as a living-room display, may show these photos.",
+    viewerCollectionShareSave: "Save",
+    viewerCollectionShareFailed: "Could not update sharing. Try again.",
+    viewerCollectionShareLoadFailed: "Could not load sharing settings.",
   },
   fr: {
     viewerCollectionsTitle: "Collections",
@@ -83,6 +98,20 @@ export const viewerCollectionStrings = {
     viewerCollectionAddNoResults: "Aucun résultat dans cette bibliothèque.",
     viewerCollectionAddFailed: "Impossible d’ajouter {title}.",
     viewerCollectionAdded: "{title} ajouté.",
+    viewerCollectionsSharedWithMe: "Partagées avec vous",
+    viewerCollectionSharedBy: "Partagée par {name}",
+    viewerCollectionShare: "Partager",
+    viewerCollectionShareTitle: "Partager « {name} »",
+    viewerCollectionShareLead:
+      "Les personnes choisies peuvent voir cette collection. Vous seul pouvez la modifier.",
+    viewerCollectionShareProfiles: "Profils",
+    viewerCollectionShareNoProfiles: "Aucun autre profil avec qui partager.",
+    viewerCollectionShareAmbient: "Afficher sur les écrans Ambient",
+    viewerCollectionShareAmbientHint:
+      "Les écrans partagés, comme celui du salon, peuvent afficher ces photos.",
+    viewerCollectionShareSave: "Enregistrer",
+    viewerCollectionShareFailed: "Impossible de modifier le partage. Réessayez.",
+    viewerCollectionShareLoadFailed: "Impossible de charger les réglages de partage.",
   },
   de: {
     viewerCollectionsTitle: "Sammlungen",
@@ -126,6 +155,20 @@ export const viewerCollectionStrings = {
     viewerCollectionAddNoResults: "Keine Treffer in dieser Bibliothek.",
     viewerCollectionAddFailed: "{title} konnte nicht hinzugefügt werden.",
     viewerCollectionAdded: "{title} hinzugefügt.",
+    viewerCollectionsSharedWithMe: "Mit dir geteilt",
+    viewerCollectionSharedBy: "Geteilt von {name}",
+    viewerCollectionShare: "Teilen",
+    viewerCollectionShareTitle: "„{name}“ teilen",
+    viewerCollectionShareLead:
+      "Ausgewählte Personen können diese Sammlung ansehen. Nur du kannst sie ändern.",
+    viewerCollectionShareProfiles: "Profile",
+    viewerCollectionShareNoProfiles: "Es gibt keine anderen Profile zum Teilen.",
+    viewerCollectionShareAmbient: "Auf Ambient-Displays zeigen",
+    viewerCollectionShareAmbientHint:
+      "Gemeinsame Bildschirme, etwa im Wohnzimmer, dürfen diese Fotos zeigen.",
+    viewerCollectionShareSave: "Sichern",
+    viewerCollectionShareFailed: "Freigabe konnte nicht geändert werden. Versuche es erneut.",
+    viewerCollectionShareLoadFailed: "Freigabe-Einstellungen konnten nicht geladen werden.",
   },
   es: {
     viewerCollectionsTitle: "Colecciones",
@@ -168,6 +211,20 @@ export const viewerCollectionStrings = {
     viewerCollectionAddNoResults: "Sin coincidencias en esta biblioteca.",
     viewerCollectionAddFailed: "No se pudo añadir {title}.",
     viewerCollectionAdded: "{title} añadido.",
+    viewerCollectionsSharedWithMe: "Compartidas contigo",
+    viewerCollectionSharedBy: "Compartida por {name}",
+    viewerCollectionShare: "Compartir",
+    viewerCollectionShareTitle: "Compartir «{name}»",
+    viewerCollectionShareLead:
+      "Las personas que elijas pueden ver esta colección. Solo tú puedes cambiarla.",
+    viewerCollectionShareProfiles: "Perfiles",
+    viewerCollectionShareNoProfiles: "No hay otros perfiles con los que compartir.",
+    viewerCollectionShareAmbient: "Mostrar en pantallas Ambient",
+    viewerCollectionShareAmbientHint:
+      "Las pantallas compartidas, como la del salón, pueden mostrar estas fotos.",
+    viewerCollectionShareSave: "Guardar",
+    viewerCollectionShareFailed: "No se pudo cambiar el uso compartido. Inténtalo de nuevo.",
+    viewerCollectionShareLoadFailed: "No se pudieron cargar los ajustes de uso compartido.",
   },
   pt: {
     viewerCollectionsTitle: "Coleções",
@@ -210,5 +267,19 @@ export const viewerCollectionStrings = {
     viewerCollectionAddNoResults: "Nenhum resultado nesta biblioteca.",
     viewerCollectionAddFailed: "Não foi possível adicionar {title}.",
     viewerCollectionAdded: "{title} adicionado.",
+    viewerCollectionsSharedWithMe: "Compartilhadas com você",
+    viewerCollectionSharedBy: "Compartilhada por {name}",
+    viewerCollectionShare: "Compartilhar",
+    viewerCollectionShareTitle: "Compartilhar “{name}”",
+    viewerCollectionShareLead:
+      "As pessoas que você escolher podem ver esta coleção. Só você pode alterá-la.",
+    viewerCollectionShareProfiles: "Perfis",
+    viewerCollectionShareNoProfiles: "Não há outros perfis para compartilhar.",
+    viewerCollectionShareAmbient: "Mostrar em telas Ambient",
+    viewerCollectionShareAmbientHint:
+      "Telas compartilhadas, como a da sala, podem mostrar estas fotos.",
+    viewerCollectionShareSave: "Salvar",
+    viewerCollectionShareFailed: "Não foi possível alterar o compartilhamento. Tente novamente.",
+    viewerCollectionShareLoadFailed: "Não foi possível carregar as opções de compartilhamento.",
   },
 } as const;

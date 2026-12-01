@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Users,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
@@ -19,6 +20,7 @@ import {
   addCollectionMedia,
   type CollectionInfo,
   deleteCollection,
+  fetchHouseholdProfiles,
   removeCollectionMedia,
   reorderCollectionMedia,
   searchResult,
@@ -28,6 +30,7 @@ import type { SearchResultItem, SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { SlideshowButton } from "../../slideshow/SlideshowButton";
+import { CollectionShareSheet } from "../components/CollectionShareSheet";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
 import { ViewerActions } from "../components/ViewerActions";
@@ -48,7 +51,10 @@ import {
 // auto-advance walk the list. Whoever may edit the Collection can reorder,
 // remove and add entries, pick the cover, rename it and move it to the trash,
 // where Manage can restore it: its owner for a private Collection, a Manager
-// Device for a household one, whose change every Profile sees (CORE-2992). A
+// Device for a household one, whose change every Profile sees (CORE-2992).
+// The owner can share a private Collection with other Profiles and with
+// Ambient displays; a Profile it was shared with views it read-only and sees
+// who shared it (CORE-2988). A
 // long Collection, such as a photo album, renders its grid windowed.
 export function CollectionPage() {
   const t = useT();
@@ -64,7 +70,24 @@ export function CollectionPage() {
   const [saveFailed, setSaveFailed] = useState(false);
   const queue = useMemo(() => playQueueOf(items), [items]);
   const repeated = useMemo(() => repeatedTitles(items), [items]);
-  const canEdit = collection ? collection.private === true || isManager : false;
+  const [sharing, setSharing] = useState(false);
+  const [ownerName, setOwnerName] = useState<string | null>(null);
+  const sharedWithMe = collection?.sharedWithMe === true;
+  const ownsPrivate = collection?.private === true && !sharedWithMe;
+  const canEdit = collection ? ownsPrivate || (collection.private !== true && isManager) : false;
+  const ownerID = sharedWithMe ? collection?.ownerProfileID : undefined;
+  useEffect(() => {
+    if (!ownerID) return;
+    let live = true;
+    fetchHouseholdProfiles()
+      .then((profiles) => {
+        if (live) setOwnerName(profiles.find((profile) => profile.id === ownerID)?.name ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ownerID]);
   const gridRef = useRef<HTMLUListElement | null>(null);
   const gridWindow = useVirtualGrid({
     gridRef,
@@ -229,6 +252,9 @@ export function CollectionPage() {
               <h1 className="bf-page-title">{collection.name}</h1>
               <p className="mydata-muted">
                 {t("viewerCollectionsItemCount", { count: items.length })}
+                {sharedWithMe && ownerName && (
+                  <> · {t("viewerCollectionSharedBy", { name: ownerName })}</>
+                )}
               </p>
             </>
           )}
@@ -253,6 +279,12 @@ export function CollectionPage() {
               >
                 <Pencil aria-hidden />
                 {editing ? t("viewerCollectionDone") : t("viewerCollectionEdit")}
+              </Button>
+            )}
+            {ownsPrivate && (
+              <Button variant="outline" onClick={() => setSharing(true)}>
+                <Users aria-hidden />
+                {t("viewerCollectionShare")}
               </Button>
             )}
           </div>
@@ -364,6 +396,14 @@ export function CollectionPage() {
           )
         )}
       </div>
+      {sharing && collection && ownsPrivate && (
+        <CollectionShareSheet
+          collectionID={collection.id}
+          name={collection.name}
+          ownerProfileID={collection.ownerProfileID}
+          onClose={() => setSharing(false)}
+        />
+      )}
     </AppShell>
   );
 }

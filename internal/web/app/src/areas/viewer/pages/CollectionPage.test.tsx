@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addCollectionMedia,
   deleteCollection,
+  fetchCollectionShares,
+  fetchHouseholdProfiles,
   removeCollectionMedia,
   reorderCollectionMedia,
   searchResult,
+  setCollectionShares,
   updateCollection,
 } from "@/lib/graphql";
 import type { CollectionInfo, SourceItem } from "@/lib/graphql/types";
@@ -28,6 +31,9 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
     ...actual,
     addCollectionMedia: vi.fn(),
     deleteCollection: vi.fn(),
+    fetchCollectionShares: vi.fn(),
+    fetchHouseholdProfiles: vi.fn(),
+    setCollectionShares: vi.fn(),
     removeCollectionMedia: vi.fn(),
     reorderCollectionMedia: vi.fn(),
     searchResult: vi.fn(),
@@ -103,6 +109,7 @@ afterEach(() => {
   vi.mocked(searchResult).mockReset();
   vi.mocked(updateCollection).mockReset();
   vi.mocked(deleteCollection).mockReset();
+  vi.mocked(setCollectionShares).mockReset();
 });
 
 describe("CollectionPage", () => {
@@ -271,6 +278,65 @@ describe("CollectionPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Middle is the cover" }));
     expect(updateCollection).toHaveBeenLastCalledWith({ id: "c1", coverMediaID: "" });
+  });
+
+  it("lets the owner share a private collection with profiles and Ambient displays", async () => {
+    session.isManager = false;
+    vi.mocked(fetchCollection).mockResolvedValue({
+      ...COLLECTION,
+      private: true,
+      ownerProfileID: "profile-me",
+    });
+    vi.mocked(fetchHouseholdProfiles).mockResolvedValue([
+      { id: "profile-me", name: "Me", kind: "adult" },
+      { id: "profile-kid", name: "Robin", kind: "managed" },
+      { id: "profile-room", name: "Karaoke Room", kind: "player" },
+    ]);
+    vi.mocked(fetchCollectionShares).mockResolvedValue({
+      collectionID: "c1",
+      profileIDs: [],
+      ambient: false,
+    });
+    vi.mocked(setCollectionShares).mockResolvedValue({
+      collectionID: "c1",
+      profileIDs: ["profile-kid"],
+      ambient: true,
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Share" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("checkbox", { name: "Robin" }));
+    expect(within(dialog).queryByRole("checkbox", { name: "Me" })).toBeNull();
+    expect(within(dialog).queryByRole("checkbox", { name: "Karaoke Room" })).toBeNull();
+    await user.click(within(dialog).getByRole("switch", { name: /Show on Ambient displays/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(setCollectionShares).toHaveBeenCalledWith({
+      id: "c1",
+      profileIDs: ["profile-kid"],
+      ambient: true,
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows a collection shared with the viewer read-only, naming who shared it", async () => {
+    session.isManager = true;
+    vi.mocked(fetchCollection).mockResolvedValue({
+      ...COLLECTION,
+      private: true,
+      sharedWithMe: true,
+      ownerProfileID: "profile-parent",
+    });
+    vi.mocked(fetchHouseholdProfiles).mockResolvedValue([
+      { id: "profile-parent", name: "Alex", kind: "adult" },
+    ]);
+    renderPage();
+
+    expect(await screen.findByText(/Shared by Alex/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Play all" })).toBeInTheDocument();
   });
 
   it("says when the collection is not visible", async () => {
