@@ -15,6 +15,7 @@ import { enrollReturnPath } from "../enroll/returnTo";
 import { SlideshowPage } from "../slideshow/SlideshowPage";
 import { useScreensaver } from "../slideshow/useScreensaver";
 import { HiddenUndoNotice, useEngagementEvents } from "./actions";
+import { AccessEndedScreen } from "./components/AccessEndedScreen";
 import { SectionSkeleton } from "./components/HydratedSection";
 import { useScrollRestoration } from "./lib/useScrollRestoration";
 import { BrowsePage } from "./pages/BrowsePage";
@@ -117,7 +118,7 @@ function ViewerSessionPending() {
 // session spine, so this area assumes a bound session.
 export function ViewerArea() {
   const { setRegister } = useRegister();
-  const { error, needsEnroll, profiles, refresh, session } = useSession();
+  const { accessEnded, error, needsEnroll, profiles, refresh, session } = useSession();
   const location = useLocation();
   // When the browser is unenrolled (the 401 state), a FRESH server with setup
   // pending must reach the wizard, not the enroll gate (ADR-0007 §2). We probe
@@ -170,6 +171,9 @@ export function ViewerArea() {
   // the old cookie, and a generic session rejection could leave those results
   // mounted indefinitely.
   if (!session) {
+    // A managed Profile outside its access schedule: the session is valid,
+    // so this is not the enroll gate; the viewer may ask for more time.
+    if (accessEnded) return <AccessEndedScreen onGranted={refresh} />;
     if (!error) return <ViewerSessionPending />;
     return (
       <ViewerSessionError error={error} onRetry={refresh} retryDelayRef={sessionRetryDelayRef} />

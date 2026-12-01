@@ -672,7 +672,9 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	// schedule and resolves normally; only a managed Profile with windows that
 	// exclude the current instant is refused. Evaluated in server-local time to
 	// match the Scheduler's server-timezone-at-rest posture.
-	if profile.Kind == store.ProfileManaged {
+	// An operation that only raises or reads the session's own extension
+	// request skips the gate, so an ended window can still ask for more time.
+	if profile.Kind == store.ProfileManaged && !extensionRequestOnly(ctx) {
 		if err := s.enforceProfileAccessSchedule(ctx, profile, session.ID); err != nil {
 			noteCredentialRefusal(ctx, RefusalOutsideSchedule)
 			if errors.Is(err, ErrAccessOutsideSchedule) {

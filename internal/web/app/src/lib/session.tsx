@@ -11,7 +11,9 @@ import {
 import {
   ApiError,
   clientTimeZone,
+  isAccessScheduleEnded,
   isAuthRejection,
+  setAccessEndedHandler,
   setExpectedIdentity,
   setExpectedProfile,
   setIdentityEpochReset,
@@ -63,6 +65,19 @@ async function fetchSessionRenewingOnce(signal: AbortSignal): Promise<SessionInf
   }
 }
 
+// The compatibility handshake answers a session outside its access schedule
+// with the generic 401, so before a refused load sends the browser to enroll,
+// the session read tells the ended schedule (a 403 with its reason) from a
+// credential that is really gone (CORE-3794).
+async function accessScheduleEndedProbe(signal: AbortSignal): Promise<boolean> {
+  try {
+    await fetchCurrentSession(signal);
+    return false;
+  } catch (err) {
+    return isAccessScheduleEnded(err);
+  }
+}
+
 function isUnauthorized(err: unknown): boolean {
   return err instanceof ApiError && err.status === 401;
 }
@@ -100,6 +115,12 @@ export interface SessionState {
   profiles: ProfileSummary[];
   loading: boolean;
   needsEnroll: boolean;
+  /**
+   * The session is valid but its managed Profile is outside its access
+   * schedule: the viewer shows the ended state, from which it may ask for
+   * more time (CORE-3794).
+   */
+  accessEnded: boolean;
   error: string | null;
   /** Convenience: deviceRole is the manager role (store.DeviceRoleManager). */
   isManager: boolean;
@@ -129,6 +150,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [needsEnroll, setNeedsEnroll] = useState(false);
+  const [accessEnded, setAccessEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // One identity epoch per load(): a device-role promotion, Profile switch,
@@ -155,6 +177,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setManifest(null);
     setProfiles([]);
     setNeedsEnroll(false);
+    setAccessEnded(false);
     setError(null);
     setLoading(true);
     return controller.signal;
@@ -169,6 +192,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // refused instead of acting on the Profile the session moved to.
     setExpectedProfile();
     setExpectedIdentity();
+    let sessionRead = false;
     try {
       const { compatibility, renewed } = await handshakeRenewingOnce(signal);
       if (!current()) return;
@@ -180,6 +204,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw new Error(compatibility.messageClass);
       }
       const readSession = renewed ? fetchCurrentSession : fetchSessionRenewingOnce;
+      sessionRead = true;
       let s: SessionInfo;
       try {
         s = await readSession(signal);
@@ -209,13 +234,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         (m.status === "rejected" && isAuthRejection(m.reason)) ||
         (p.status === "rejected" && isAuthRejection(p.reason))
       ) {
+        const ended =
+          (m.status === "rejected" && isAccessScheduleEnded(m.reason)) ||
+          (p.status === "rejected" && isAccessScheduleEnded(p.reason));
         setExpectedProfile();
         setExpectedIdentity();
         clearViewerCache();
         setSession(null);
         setManifest(null);
         setProfiles([]);
-        setNeedsEnroll(true);
+        setNeedsEnroll(!ended);
+        setAccessEnded(ended);
         setError(null);
         return;
       }
@@ -229,8 +258,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const messageClass = Reflect.get(err.payload as object, "messageClass");
         setError(typeof messageClass === "string" ? messageClass : "compat-client-too-old");
       } else if (isAuthRejection(err)) {
+        // The session read already carries the reason; only a refused
+        // handshake needs the probe.
+        const ended =
+          isAccessScheduleEnded(err) || (!sessionRead && (await accessScheduleEndedProbe(signal)));
+        if (!current()) return;
         clearViewerCache();
-        setNeedsEnroll(true);
+        setNeedsEnroll(!ended);
+        setAccessEnded(ended);
         setSession(null);
         setManifest(null);
         setProfiles([]);
@@ -295,6 +330,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setProfileMismatchHandler(() => {
       void load();
     });
+    // A request refused because this Profile's access schedule ended while
+    // the tab was open: read the identity again, which lands on the ended
+    // state. api.ts calls this only for the Profile this tab still shows, and
+    // the reload names none, so it cannot loop.
+    setAccessEndedHandler(() => {
+      void load();
+    });
     void load();
     return () => {
       controllerRef.current?.abort();
@@ -305,6 +347,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setExpectedIdentity();
       setIdentityEpochReset();
       setProfileMismatchHandler();
+      setAccessEndedHandler();
     };
   }, [load]);
 
@@ -481,6 +524,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profiles,
       loading,
       needsEnroll,
+      accessEnded,
       error,
       // The server's canonical value is lowercase "manager"
       // (store.DeviceRoleManager); matching "MANAGER" left the Console
@@ -501,6 +545,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profiles,
       loading,
       needsEnroll,
+      accessEnded,
       error,
       load,
       promote,

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 
 	"github.com/beamfall/core/internal/store"
@@ -62,4 +63,22 @@ func AccessScheduleReasonVisible(err error, bound *SessionBinding) bool {
 		return false
 	}
 	return bound == nil || *bound == refusal.snapshot
+}
+
+type extensionRequestOnlyKey struct{}
+
+// WithExtensionRequestOnly marks ctx as serving an operation that does nothing
+// but raise or read the caller's own extension request (CORE-3794). A managed
+// Profile's session outside its access schedule still resolves for it, so a
+// viewer whose window has ended can ask for more time; nothing else is
+// unlocked, because the caller sets the mark only for an operation made of
+// those fields alone. Scoped keys and derived credentials are unaffected: the
+// mark applies only to the enrolled-session resolution.
+func WithExtensionRequestOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, extensionRequestOnlyKey{}, true)
+}
+
+func extensionRequestOnly(ctx context.Context) bool {
+	only, _ := ctx.Value(extensionRequestOnlyKey{}).(bool)
+	return only
 }

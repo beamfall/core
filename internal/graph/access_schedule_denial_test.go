@@ -147,3 +147,59 @@ func TestAccessScheduleEndedAfterMutationKeepsForbiddenStatus(t *testing.T) {
 		t.Fatalf("switch then relock outside schedule: status = %d errors = %#v, want 403 FORBIDDEN ACCESS_SCHEDULE_ENDED", status, resp.Errors)
 	}
 }
+
+// TestExtensionRequestAllowedAfterScheduleEnded is CORE-3794: a managed
+// session outside its access schedule may still raise and read its own
+// extension request, and nothing else: any other field in the same operation
+// keeps the whole operation behind the schedule.
+// feature:access-schedules
+func TestExtensionRequestAllowedAfterScheduleEnded(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	closeManagedSchedule(t, st)
+
+	status, resp := postGraphStatus(t, handler,
+		`{"query":"mutation { requestExtension(triggerSource:\"schedule\"){ id status triggerSource } }"}`, authorizeManaged)
+	if status != http.StatusOK || len(resp.Errors) != 0 {
+		t.Fatalf("requestExtension outside schedule: status = %d errors = %#v, want 200 and none", status, resp.Errors)
+	}
+	var created struct {
+		RequestExtension ExtensionRequestInfo `json:"requestExtension"`
+	}
+	raw, err := json.Marshal(resp.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.RequestExtension.ID == "" || created.RequestExtension.Status != "pending" || created.RequestExtension.ProfileID != "profile-managed" {
+		t.Fatalf("requestExtension = %#v, want a pending request for profile-managed", created.RequestExtension)
+	}
+
+	read := fmt.Sprintf(`{"query":"query { extensionRequest(id:\"%s\"){ id status } }"}`, created.RequestExtension.ID)
+	if status, resp := postGraphStatus(t, handler, read, authorizeManaged); status != http.StatusOK || len(resp.Errors) != 0 {
+		t.Fatalf("extensionRequest outside schedule: status = %d errors = %#v, want 200 and none", status, resp.Errors)
+	}
+
+	for name, body := range map[string]string{
+		"read beside the extension read": fmt.Sprintf(`{"query":"query { extensionRequest(id:\"%s\"){ id } profiles { id } }"}`, created.RequestExtension.ID),
+		"mutation beside the request":    `{"query":"mutation { requestExtension(triggerSource:\"schedule\"){ id } queueClear { id } }"}`,
+		"any other field":                `{"query":"query { profileSessions { sessionID } }"}`,
+	} {
+		status, resp := postGraphStatus(t, handler, body, authorizeManaged)
+		if status != http.StatusForbidden || len(resp.Errors) != 1 ||
+			resp.Errors[0].Extensions.Code != ErrorCodeForbidden || resp.Errors[0].Extensions.Reason != ErrorReasonAccessScheduleEnded {
+			t.Fatalf("%s outside schedule: status = %d errors = %#v, want 403 FORBIDDEN ACCESS_SCHEDULE_ENDED", name, status, resp.Errors)
+		}
+	}
+
+	// The other credential failures keep their refusal on the exempt fields.
+	status, resp = postGraphStatus(t, handler, `{"query":"mutation { requestExtension(triggerSource:\"schedule\"){ id } }"}`, func(req *http.Request) {
+		authorizeManaged(req)
+		req.Header.Set("X-Beamfall-Device-Secret", "wrong-secret")
+	})
+	if status != http.StatusUnauthorized || len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeUnauthenticated {
+		t.Fatalf("wrong device secret: status = %d errors = %#v, want 401 UNAUTHENTICATED", status, resp.Errors)
+	}
+}
