@@ -1977,6 +1977,7 @@ func (r Rendition) videoArgs() []string {
 		if r.VideoCodec == "hevc" {
 			args = append(args, "-tag:v", "hvc1")
 		}
+		args = append(args, captionDropArgs(encoder)...)
 	} else {
 		args = []string{
 			"-c:v", "libx264",
@@ -1985,6 +1986,7 @@ func (r Rendition) videoArgs() []string {
 			"-sc_threshold", "0",
 			"-pix_fmt", "yuv420p",
 		}
+		args = append(args, captionDropArgs("libx264")...)
 	}
 	if r.needsToneMap() {
 		args = append(args,
@@ -1995,6 +1997,20 @@ func (r Rendition) videoArgs() []string {
 		)
 	}
 	return args
+}
+
+// captionDropArgs stops a re-encode from carrying the source's A53
+// (CEA-608/708) caption side data into the output, so the master playlist's
+// CLOSED-CAPTIONS=NONE holds (CORE-1959). Beamfall serves subtitles out of
+// band. Only encoders known to take -a53cc get it; an unknown option would fail
+// the encode, so the rest are left as they are.
+func captionDropArgs(encoder string) []string {
+	switch encoder {
+	case "libx264", "h264_videotoolbox":
+		return []string{"-a53cc", "0"}
+	default:
+		return nil
+	}
 }
 
 // softwareCRF is libx264's constant-rate factor for the Console quality.
