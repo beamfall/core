@@ -55,7 +55,10 @@ type stillSource struct {
 	// FFmpeg's autorotation off; 0 leaves orientation to FFmpeg (HEIF/AVIF
 	// transforms, formats without orientation, unparsed sources).
 	orientation int
-	colour      stillColour
+	// rotation is the Media's clockwise orientation override in degrees
+	// (CORE-2991), applied after the source's own orientation; 0 is none.
+	rotation int
+	colour   stillColour
 }
 
 func bytesReaderAt(b []byte) io.ReaderAt { return bytes.NewReader(b) }
@@ -703,6 +706,20 @@ func orientationFilter(orientation int) string {
 	case 7:
 		return "transpose=clock_flip"
 	case 8:
+		return "transpose=cclock"
+	}
+	return ""
+}
+
+// rotationFilter returns the filter that turns an upright image clockwise by
+// a Media's orientation override (CORE-2991); any other angle is no filter.
+func rotationFilter(degrees int) string {
+	switch degrees {
+	case 90:
+		return "transpose=clock"
+	case 180:
+		return "hflip,vflip"
+	case 270:
 		return "transpose=cclock"
 	}
 	return ""

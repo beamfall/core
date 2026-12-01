@@ -24,6 +24,14 @@ func (r *Runner) NormalizeArtwork(ctx context.Context, data []byte, width int, p
 // ScaleArtwork renders an artwork derivative in memory for an owner-checked
 // publication. Only the source directory is readable by the child.
 func (r *Runner) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	return r.ScaleArtworkRotated(ctx, src, width, png, 0)
+}
+
+// ScaleArtworkRotated is ScaleArtwork with a Media's clockwise orientation
+// override (CORE-2991) applied after the source's own orientation, so a
+// rotated photo's derivatives are rendered turned while its file is untouched.
+// degrees other than 90, 180 or 270 leave the image as ScaleArtwork does.
+func (r *Runner) ScaleArtworkRotated(ctx context.Context, src string, width int, png bool, degrees int) ([]byte, error) {
 	if err := checkPath(src); err != nil {
 		return nil, err
 	}
@@ -31,6 +39,7 @@ func (r *Runner) ScaleArtwork(ctx context.Context, src string, width int, png bo
 	if err != nil {
 		return nil, err
 	}
+	still.rotation = degrees
 	if still.preview != nil {
 		return r.scaleArtwork(ctx, "pipe:0", "pipe", bytes.NewReader(still.preview), confinement{}, still, width, png)
 	}

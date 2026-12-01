@@ -176,7 +176,9 @@ package store
 // and cover columns, read only by Collection reads.
 // Encrypted-library 0025 (CORE-2988) mirrors catalog 0160's Collection shares,
 // read only by Collection visibility checks.
+// Encrypted-library 0026 (CORE-2991) mirrors catalog 0161's media rotation in
+// the owning Library plane.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 25
+	schemaFreezeEncryptedLibraryMigrations = 26
 )

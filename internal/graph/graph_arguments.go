@@ -1102,6 +1102,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string"},
 		{Name: "revert", Kind: "boolean", Optional: true},
 	},
+	"setmediarotation": {
+		{Name: "mediaID", Kind: "string"},
+		{Name: "rotation", Kind: "int"},
+	},
 	"setmute": {
 		{Name: "includeDescendants", Kind: "boolean", Optional: true},
 		{Name: "kind", Kind: "string"},

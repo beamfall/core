@@ -190,4 +190,7 @@ package store
 // grants read only by the upload routes and the console list.
 // CORE-2988 adds 0160_collection_share, read shares of a private Collection to
 // Profiles and shared screens, read only by Collection visibility checks.
-const schemaFreezeCatalogMigrations = 156
+// CORE-2991 adds 0161_media_rotation, one orientation override row per rotated
+// still image, a primary-key lookup read only when previews are derived and on
+// the media(id) read, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 157

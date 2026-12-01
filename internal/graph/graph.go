@@ -6036,6 +6036,11 @@ type MediaInfo struct {
 	ClassLabel  plugin.LocaleString `json:"classLabel,omitempty"`
 	VideoWidth  int                 `json:"videoWidth,omitempty"`
 	VideoHeight int                 `json:"videoHeight,omitempty"`
+	// Rotation is a photo's non-destructive orientation override, a
+	// clockwise quarter turn (90, 180 or 270) on top of the file's EXIF
+	// orientation (CORE-2991); filled by the media(id) read for an image and
+	// by setMediaRotation, omitted when the photo is shown as stored.
+	Rotation int `json:"rotation,omitempty"`
 	// Locked is as on SourceItem: the caller's certification ceiling blocks
 	// this item in locked mode, so playback is refused. Filled only by the
 	// media(id) read, so a direct link can offer "Ask a parent" without a
@@ -6115,6 +6120,11 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 		}
 	}
 	info.VideoWidth, info.VideoHeight = media.VideoWidth, media.VideoHeight
+	if media.Class == store.MediaClassImage {
+		if degrees, err := h.store.MediaRotation(ctx, media.ID); err == nil {
+			info.Rotation = degrees
+		}
+	}
 	flags := h.librarySelectFlags(ctx, media.LibraryID)
 	info.PlaysAlone, info.SelectPlays = flags.playsAlone, flags.selectPlays
 	info.PlaceholderIcon = h.libraryPlaceholderIcon(ctx, media.LibraryID)
@@ -7727,6 +7737,7 @@ var mutationFields = map[string]bool{
 	"bulkassigntags":                     true,
 	"purgetrash":                         true,
 	"setmediafieldlock":                  true,
+	"setmediarotation":                   true, // CORE-2991: photo orientation override
 	"editmediametadata":                  true,
 	"refreshmediametadata":               true,
 	"bulkeditapply":                      true,

@@ -395,6 +395,7 @@ var originalScopedFields = []string{
 	"setlibraryrestricted",
 	"setlibraryroots",
 	"setmediafieldlock",
+	"setmediarotation",       // CORE-2991
 	"setmediarelation",       // CORE-3131: operator relation write, locked against rehydration
 	"removemediarelation",    // CORE-3131: operator relation removal
 	"editmediametadata",      // CORE-1715: per-item manual metadata edit (locks edited fields)

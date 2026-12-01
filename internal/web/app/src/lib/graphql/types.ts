@@ -381,6 +381,12 @@ export interface GenericMediaInfo {
   videoWidth?: number;
   videoHeight?: number;
   /**
+   * A photo's orientation override, a clockwise quarter turn (90, 180 or
+   * 270) on top of the file's own orientation (CORE-2991); absent when the
+   * photo is shown as stored. media(id) only.
+   */
+  rotation?: number;
+  /**
    * A certification ceiling in locked mode blocks the item for the caller, so
    * playback is refused (CORE-3790); media(id) only, absent when not locked.
    */

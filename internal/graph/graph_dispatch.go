@@ -854,6 +854,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setlibraryroots":                    newFieldHandler("setLibraryRoots", "setLibraryRoots", fieldMutation, roleSession|roleAdmin, 46),
 	"setmediarelation":                   newFieldHandler("setMediaRelation", "setMediaRelation", fieldMutation, roleSession|roleManager, 157),
 	"setmediafieldlock":                  newFieldHandler("setMediaFieldLock", "setMediaFieldLock", fieldMutation, roleSession|roleManager|roleAdultProfile, 108),
+	"setmediarotation":                   newFieldHandler("setMediaRotation", "setMediaRotation", fieldMutation, roleSession|roleManager|roleAdultProfile, 108),
 	"editmediametadata":                  newFieldHandler("editMediaMetadata", "editMediaMetadata", fieldMutation, roleSession|roleManager|roleAdultProfile, 108),
 	"refreshmediametadata":               newFieldHandler("refreshMediaMetadata", "refreshMediaMetadata", fieldMutation, roleSession|roleManager|roleAdultProfile, 108),
 	"setmute":                            newFieldHandler("setMute", "setMute", fieldMutation, roleSession, 123),
@@ -3737,6 +3738,13 @@ func dispatchFieldBlock108(dispatch *fieldDispatchContext) response {
 			if resp := resolveField(dispatch, "setmediafieldlock", locks, err); len(resp.Errors) > 0 {
 				return resp
 			}
+		}
+	}
+	// Photo orientation override (CORE-2991, resolver in graph_rotation.go).
+	if fields["setmediarotation"] {
+		info, err := h.setMediaRotation(ctx, scope, req)
+		if resp := resolveField(dispatch, "setmediarotation", info, err); len(resp.Errors) > 0 {
+			return resp
 		}
 	}
 	// Per-item metadata editor (CORE-1715, resolvers in graph_itemmetadata.go).
