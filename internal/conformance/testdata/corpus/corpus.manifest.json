@@ -1,14 +1,14 @@
 {
   "locked-adult/graph-contract.json": "9e3d2cc6e933b2721956170efdf9f1c24dbc33d4632debaa0664920e70809970",
-  "locked-adult/manifest.json": "e90d529f0051171a328d6e7b8846b8beaa5a0003763882f6b0d5714ca88a6f8c",
+  "locked-adult/manifest.json": "e3f02bd4e24f293f21eec39f1322138baffa962889f12d2e7a0bdfc69c041087",
   "locked-adult/playback-info.json": "fc8a41745c3f602e6101e50e6d26a9743fc55630a684e928a579a9cdc6a9881e",
   "managed-child/graph-contract.json": "3f83972f7e05245616c88232b9840b2c6e21971a8119e9e5ae1e1828408e32fa",
-  "managed-child/manifest.json": "48be890924f19ae929eea529498dff0018fc18cfd8340a8dfc029784914c33a4",
+  "managed-child/manifest.json": "4697002914521748e88bf496021df404dab48c4d8f1f1cf166003c30d6c7f5a0",
   "managed-child/playback-info.json": "aba0c9fce553db45c299c87811f07f7fed3548225ccf830bcaf48ed44a5fd2dd",
   "manager/graph-contract.json": "d139595c609ba9feba9c905a670874bfc41d3bcb078a8c309e7d0a77e2592013",
-  "manager/manifest.json": "e90d529f0051171a328d6e7b8846b8beaa5a0003763882f6b0d5714ca88a6f8c",
+  "manager/manifest.json": "e3f02bd4e24f293f21eec39f1322138baffa962889f12d2e7a0bdfc69c041087",
   "manager/playback-info.json": "4b4a64a1ac26db6a5f8a721a10a8c4665d7b232eb614533c8a0869c561256936",
   "revealed-adult/graph-contract.json": "515bc79ead34ba15afbddab012c7d69d21047b63e03cc89accce5cba55815856",
-  "revealed-adult/manifest.json": "a997142035627f62669331301c1b49a058419958d437220c0bc99bd2af6f2854",
+  "revealed-adult/manifest.json": "88814fa38bd293f90a951a9f012c98e98922c940fbde61e964055c9d8f912a09",
   "revealed-adult/playback-info.json": "bfbb3d8bfaea77f4ebc76c2e7ae6b12b9dd1ae70c131b05df9eb8c38759e7e78"
 }
