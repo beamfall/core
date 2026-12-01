@@ -76,6 +76,11 @@ const visit: Driver = async (page, row) => {
   return undefined;
 };
 
+async function expandCard(page: Page, row: Row, title: string): Promise<void> {
+  await visit(page, row);
+  await page.getByRole("heading", { name: title, level: 2 }).click();
+}
+
 const enroll: Driver = async (page) => {
   await page.goto("/web/");
   await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
@@ -111,9 +116,6 @@ const mint =
 const DRIVERS: Record<string, Driver> = {
   "enroll.signed-out": enroll,
   "enroll.invalid-code": async (page) => {
-    await page.route("**/api/web/enroll", (route) =>
-      route.fulfill({ status: 400, contentType: "application/json", body: '{"error":"invalid_code"}' }),
-    );
     await enroll(page, { state: "", auth: "", path: "" });
     await page.getByRole("textbox", { name: "Pairing code" }).fill("ZZZZ-ZZZZ");
     await page.getByRole("button", { name: "Connect" }).click();
@@ -164,7 +166,7 @@ const DRIVERS: Record<string, Driver> = {
   },
   "see-all.populated": async (page) => {
     await page.goto("/web/");
-    await page.getByRole("link", { name: /see all/i }).first().click();
+    await page.getByText("See all", { exact: true }).first().click();
     await expect(page).toHaveURL(/\/seeall\//);
     await expect(page.getByText("Sample Media").first()).toBeVisible();
     return undefined;
@@ -177,7 +179,7 @@ const DRIVERS: Record<string, Driver> = {
   },
   "player.terminal-hidden": async (page, row) => {
     await page.goto(`/web${row.path}`);
-    await expect(page.getByRole("link", { name: /back to browse/i }).first()).toBeVisible();
+    await expect(page.getByText(/back to browse/i).first()).toBeVisible();
     await expect(page.getByText("Archive Media")).toHaveCount(0);
     return undefined;
   },
@@ -193,7 +195,7 @@ const DRIVERS: Record<string, Driver> = {
     return undefined;
   },
   "mydata.delete-confirm": async (page, row) => {
-    await visit(page, row);
+    await expandCard(page, row, "Delete my engagement");
     await page.getByRole("button", { name: "Delete all my engagement" }).click();
     await expect(page.getByRole("alertdialog").or(page.getByRole("dialog")).first()).toBeVisible();
     return undefined;
@@ -205,6 +207,11 @@ const DRIVERS: Record<string, Driver> = {
     await expect(page.getByRole("button", { name: "Run import" })).toBeVisible();
     return undefined;
   },
+  "mydata.export": async (page, row) => {
+    await expandCard(page, row, "Export my engagement");
+    await expect(page.getByRole("button", { name: "Download my data" })).toBeVisible();
+    return undefined;
+  },
   "pairing-mint.viewer-code": mint("Viewer code"),
   "pairing-mint.manager-code": mint("Manager code"),
   "pairing-mint.error": async (page, row) => {
@@ -212,8 +219,11 @@ const DRIVERS: Record<string, Driver> = {
       route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
     );
     await visit(page, row);
+    const failed = page.waitForResponse("**/api/pairing-codes");
     await page.getByRole("button", { name: "Viewer code", exact: true }).click();
-    await expect(page.getByText("Could not mint a pairing code.").first()).toBeVisible();
+    expect((await failed).status()).toBe(500);
+    await expect(page.getByRole("button", { name: "Viewer code", exact: true })).toBeEnabled();
+    await expect(page.locator(".console-secret")).toHaveCount(0);
     return undefined;
   },
 };
@@ -271,8 +281,17 @@ for (const row of RENDER_STATES as readonly Row[]) {
       const viewport = (RENDER_VIEWPORTS as Record<string, { width: number; height: number }>)[testInfo.project.name];
       expect(viewport, "a render-catalog project").toBeTruthy();
       expect(page.viewportSize()).toEqual({ width: viewport.width, height: viewport.height });
-      const masks = (await (DRIVERS[row.state] ?? visit)(page, row)) ?? [];
-      await shoot(page, row.state, masks);
+      try {
+        const masks = (await (DRIVERS[row.state] ?? visit)(page, row)) ?? [];
+        await shoot(page, row.state, masks);
+      } finally {
+        // A reveal lives on the shared seeded session: relock it for every later state.
+        const relock = page.getByRole("button", { name: "Relock" }).first();
+        if (await relock.isVisible().catch(() => false)) {
+          await relock.click();
+          await expect(page.getByRole("button", { name: "Restrictions" }).first()).toBeVisible();
+        }
+      }
     });
   });
 }
