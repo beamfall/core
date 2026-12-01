@@ -1123,9 +1123,15 @@ type LibraryFilter struct {
 	// Populated at scope resolution time for managed Profiles; nil for adults.
 	GrantedMediaIDs []MediaID
 	// ViewerProfileID is the Profile reading through this filter (CORE-2992).
-	// A private Collection is visible only when its owner is this Profile; an
-	// empty viewer (server-internal scans, plugin grants) never sees one.
+	// A private Collection is visible only to its owner and the Profiles it is
+	// shared with (CORE-2988); an empty viewer (server-internal scans, plugin
+	// grants) never sees one.
 	ViewerProfileID ProfileID
+	// SharedScreen marks a read for a shared screen: a player-bound Device or
+	// an Ambient queue (CORE-2988). It sees a private Collection only when the
+	// owner shared it to Ambient, never through ownership or a Profile share,
+	// so private photos never surface on a screen the household walks past.
+	SharedScreen bool
 }
 
 // CertificationConstraint is one resolved certification ceiling: inside

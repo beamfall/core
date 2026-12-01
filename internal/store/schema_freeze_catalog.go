@@ -201,4 +201,6 @@ package store
 // CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 161
+// CORE-2988 adds 0166_collection_share, read shares of a private Collection to
+// Profiles and shared screens, read only by Collection visibility checks.
+const schemaFreezeCatalogMigrations = 166

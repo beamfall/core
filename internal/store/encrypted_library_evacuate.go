@@ -56,6 +56,13 @@ var encryptedLibraryEvacuations = []encryptedLibraryEvacuationGroup{
 				where:       "collection_id IN (SELECT id FROM collection WHERE library_id = ?)",
 				mediaColumn: "media_id",
 			},
+			{
+				// CORE-2988: shares move with their Collection so it never
+				// turns visible to fewer or more viewers than before.
+				table:   "collection_share",
+				columns: []string{"collection_id", "grantee_kind", "grantee_profile_id", "actor_profile_id", "created_at_ms"},
+				where:   "collection_id IN (SELECT id FROM collection WHERE library_id = ?)",
+			},
 		},
 	},
 	{

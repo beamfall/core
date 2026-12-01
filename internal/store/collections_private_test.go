@@ -49,16 +49,16 @@ func TestPrivateCollectionHiddenFromOtherProfiles(t *testing.T) {
 	if slices.Contains(listIDs(all), private.ID) || !slices.Contains(listIDs(all), household.ID) {
 		t.Fatalf("Collections = %v, want household only", listIDs(all))
 	}
-	mine, err := st.CollectionsForProfile(ctx, "library-local", "profile-owner", false)
+	mine, err := st.CollectionsForViewer(ctx, "library-local", LibraryFilter{ViewerProfileID: "profile-owner"}, false)
 	if err != nil {
-		t.Fatalf("CollectionsForProfile owner: %v", err)
+		t.Fatalf("CollectionsForViewer owner: %v", err)
 	}
 	if !slices.Contains(listIDs(mine), private.ID) || !slices.Contains(listIDs(mine), household.ID) {
 		t.Fatalf("owner list = %v, want both", listIDs(mine))
 	}
-	theirs, err := st.CollectionsForProfile(ctx, "library-local", "profile-other", true)
+	theirs, err := st.CollectionsForViewer(ctx, "library-local", LibraryFilter{ViewerProfileID: "profile-other"}, true)
 	if err != nil {
-		t.Fatalf("CollectionsForProfile other: %v", err)
+		t.Fatalf("CollectionsForViewer other: %v", err)
 	}
 	if slices.Contains(listIDs(theirs), private.ID) {
 		t.Fatalf("other Profile listed a private Collection: %v", listIDs(theirs))
