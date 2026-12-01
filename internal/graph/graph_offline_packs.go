@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -222,24 +223,46 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 	if build.PackGeneration, err = h.currentPackGeneration(ctx, scope, expected); err != nil {
 		return OfflinePackInfo{}, err
 	}
+	return h.buildOfflinePackNow(ctx, scope, build)
+}
+
+// buildOfflinePackNow runs the synchronous build: it queues an interactive
+// job under a result pack ID chosen here, waits for that job, and returns the
+// pack with that ID. A repeat of the same request from the same Device while
+// the job is active joins it and reads the ID from its payload, so a response
+// never carries a pack another request built (CORE-3117).
+func (h *Handler) buildOfflinePackNow(ctx context.Context, scope auth.Scope, build offlinepack.BuildPackRequest) (OfflinePackInfo, error) {
+	var err error
+	build.ResultPackID, err = offlinepack.NewPackID()
+	if err != nil {
+		return OfflinePackInfo{}, err
+	}
 	payload, err := offlinepack.BuildJobPayloadFor(scope, build)
 	if err != nil {
 		return OfflinePackInfo{}, err
 	}
 	started := time.Now().UTC().Truncate(time.Millisecond)
-	if _, err := h.store.EnqueueJob(ctx, store.Job{
+	job, err := h.store.EnqueueJob(ctx, store.Job{
 		Kind:      offlinepack.BuildJobKind,
 		Class:     store.JobClassInteractive,
-		DedupeKey: offlinePackBuildDedupeKey(scope.ProfileID, kind, build.TargetRef) + manifestPartsKey(build.ManifestParts) + manifestPlayerSpecKey(build.ManifestPlayerSpec) + wrapRecipientKey(build),
+		DedupeKey: offlinePackSyncDedupeKey(scope, build),
 		Payload:   payload,
 		CreatedAt: started,
-	}); err != nil {
+	})
+	if err != nil {
 		return OfflinePackInfo{}, err
 	}
-	if _, err := h.jobRunner.RunOne(ctx, []store.JobClass{store.JobClassInteractive}, started); err != nil {
+	var queued offlinepack.BuildJobPayload
+	if err := json.Unmarshal(job.Payload, &queued); err != nil || !offlinepack.ValidPackID(queued.ResultPackID) {
+		return OfflinePackInfo{}, errors.New("offline pack build job carries no result pack ID")
+	}
+	if err := h.awaitOfflinePackJob(ctx, job.ID, started); err != nil {
 		return OfflinePackInfo{}, err
 	}
-	pack, err := h.latestOfflinePack(ctx, scope.ProfileID, kind, build.TargetRef, started)
+	pack, err := h.offlinePacks.Pack(ctx, queued.ResultPackID, scope.ProfileID)
+	if errors.Is(err, store.ErrOfflinePackNotFound) {
+		return OfflinePackInfo{}, clientError("offline pack job did not produce a pack")
+	}
 	if err != nil {
 		return OfflinePackInfo{}, err
 	}
@@ -556,17 +579,57 @@ func offlinePackBuildDedupeKey(profileID store.ProfileID, kind, ref string) stri
 	return string(profileID) + "\x1f" + kind + "\x1f" + ref
 }
 
-func (h *Handler) latestOfflinePack(ctx context.Context, profileID store.ProfileID, kind, ref string, since time.Time) (store.OfflinePack, error) {
-	packs, err := h.offlinePacks.Packs(ctx, profileID)
-	if err != nil {
-		return store.OfflinePack{}, err
-	}
-	for _, pack := range packs {
-		if pack.TargetKind == kind && pack.TargetRef == ref && !pack.CreatedAt.Before(since) {
-			return pack, nil
+// offlinePackSyncDedupeKey keys a synchronous build. Two requests join one
+// job only when the same pack answers both: same Profile, target, Device,
+// device public key, selected versions and manifest shape. The leading "sync"
+// keeps the key apart from every background build's.
+func offlinePackSyncDedupeKey(scope auth.Scope, build offlinepack.BuildPackRequest) string {
+	deviceKey := sha256.Sum256(build.DevicePublicKey)
+	return "sync\x1f" + offlinePackBuildDedupeKey(scope.ProfileID, build.TargetKind, build.TargetRef) +
+		"\x1f" + string(scope.DeviceID) + "\x1f" + hex.EncodeToString(deviceKey[:]) +
+		"\x1f" + selectedVersionsKey(build.SelectedVersions) + manifestPartsKey(build.ManifestParts) +
+		manifestPlayerSpecKey(build.ManifestPlayerSpec) + wrapRecipientKey(build)
+}
+
+// offlinePackJobPoll is how often a synchronous request rereads its job while
+// another worker is running it.
+const offlinePackJobPoll = 25 * time.Millisecond
+
+// awaitOfflinePackJob runs interactive jobs until the job with this ID is
+// terminal. The runner claims the oldest runnable job, which may be another
+// request's, and this request's job may be running on another worker, so one
+// RunOne call does not mean this job finished. A job that failed or was
+// cancelled built no pack.
+func (h *Handler) awaitOfflinePackJob(ctx context.Context, id store.JobID, started time.Time) error {
+	now := started
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		_, runErr := h.jobRunner.RunOne(ctx, []store.JobClass{store.JobClassInteractive}, now)
+		idle := errors.Is(runErr, store.ErrNoRunnableJob)
+		if runErr != nil && !idle {
+			return runErr
+		}
+		job, err := h.store.Job(ctx, id)
+		if err != nil {
+			return err
+		}
+		switch job.Status {
+		case store.JobStatusCompleted:
+			return nil
+		case store.JobStatusFailed, store.JobStatusCanceled:
+			return clientError("offline pack job did not produce a pack")
+		}
+		if idle {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(offlinePackJobPoll):
+			}
+		}
+		now = time.Now().UTC()
 	}
-	return store.OfflinePack{}, clientError("offline pack job did not produce a pack")
 }
 
 // OfflinePackDownloadGrant is the one-use credential for a single content GET.
