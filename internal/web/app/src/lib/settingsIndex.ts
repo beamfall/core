@@ -592,6 +592,7 @@ export const MENU_PAGES: SearchablePage[] = [
       ["logs", "serverLogsHeading"],
       ["libraries", "libraries"],
       ["plugins", "consoleConfigPlugins"],
+      ["layout", "navLayoutNavigation"],
       ["access", "consoleAccessGroup"],
       ["schedules", "navParentalControls"],
       ["remote", "remoteAccessHeading"],

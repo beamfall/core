@@ -498,3 +498,41 @@ describe("AdminGate reason-coded locks", () => {
     });
   });
 });
+
+describe("AdminGate session expiry hand-off (CORE-0059)", () => {
+  function renderWithExpiry() {
+    return render(
+      <I18nProvider>
+        <AdminGate>{(_lock, ends) => <div>UNLOCKED UNTIL {ends}</div>}</AdminGate>
+      </I18nProvider>,
+    );
+  }
+
+  it("hands its expiry to the area and relocks at the exact instant", async () => {
+    vi.useFakeTimers();
+    const expiresAt = new Date(Date.now() + 1_000).toISOString();
+    vi.mocked(fetchAdminSession).mockResolvedValue({ active: true, expiresAt });
+    renderWithExpiry();
+    await act(async () => {});
+    expect(screen.getByText(`UNLOCKED UNTIL ${expiresAt}`)).toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(999));
+    expect(screen.getByText(`UNLOCKED UNTIL ${expiresAt}`)).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.getByText("Admin session expired")).toBeInTheDocument();
+    expect(screen.queryByText(/UNLOCKED UNTIL/)).toBeNull();
+  });
+
+  it("leaves no expiry timer after unmount", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchAdminSession).mockResolvedValue({
+      active: true,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const { unmount } = renderWithExpiry();
+    await act(async () => {});
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
