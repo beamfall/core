@@ -1922,6 +1922,10 @@ func scanYieldsToPlayback(g *governor.Governor, logger *slog.Logger, handler job
 	return yieldsToPlayback(g.BeginScan, logger, handler)
 }
 
+// slowYieldThreshold is how long a preempted job may take to return before the
+// yield is logged as slow.
+var slowYieldThreshold = 5 * time.Second
+
 // yieldsToPlayback is the shared preemption wrapper. Refused admission re-queues
 // without running. Playback or scan preemption yields with the latest checkpoint
 // and a bounded retry delay. A non-nil logger records each mid-run yield.
@@ -1932,7 +1936,10 @@ func yieldsToPlayback(begin func(context.Context) (*governor.GenerationLease, bo
 			return jobs.Result{Checkpoint: job.Checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
 		}
 		defer lease.Release()
+		var preemptedAt atomic.Int64
+		stopWatch := context.AfterFunc(lease.Context(), func() { preemptedAt.Store(time.Now().UnixNano()) })
 		result, err := handler(lease.Context(), job)
+		stopWatch()
 		if cause := context.Cause(lease.Context()); governor.Yielded(cause) {
 			checkpoint := result.Checkpoint
 			if checkpoint == nil {
@@ -1944,6 +1951,14 @@ func yieldsToPlayback(begin func(context.Context) (*governor.GenerationLease, bo
 					message = "background sweep yielded to a library scan"
 				}
 				logger.Info(message, "job", string(job.ID), "kind", string(job.Kind), "retryAfter", generationRetryDelay.String())
+				// A job that keeps working after its preemption holds the
+				// disks playback asked for; name it so the step that ignored
+				// the cancellation can be found (CORE-2430).
+				if at := preemptedAt.Load(); at != 0 {
+					if took := time.Since(time.Unix(0, at)); took >= slowYieldThreshold {
+						logger.Warn("background job was slow to yield", "job", string(job.ID), "kind", string(job.Kind), "yieldSeconds", took.Seconds())
+					}
+				}
 			}
 			return jobs.Result{Checkpoint: checkpoint, RunAfter: time.Now().UTC().Add(generationRetryDelay)}, jobs.ErrYielded
 		}

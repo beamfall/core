@@ -142,6 +142,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		// Only media-named regular files are stat'ed: on a slow share a stat
 		// of every sidecar and folder costs as much as the listing itself.
 		err := filepath.WalkDir(req.Root, func(path string, entry fs.DirEntry, err error) error {
+			// The count lists the whole tree; a preempted scan must not
+			// finish it first (CORE-2430).
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			if err != nil {
 				return nil
 			}
@@ -170,6 +175,13 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		err = runScanPipeline(ctx, req.Root, workers, state.admitEntry, state.fill, state.consumeTask, state.skipOrPropagate)
 	} else {
 		err = filepath.WalkDir(req.Root, func(path string, entry fs.DirEntry, walkErr error) error {
+			// Entries the walk skips (folders, sidecars, files at or before
+			// the resume checkpoint) reach no later context check, and a
+			// resumed scan lists the tree up to its checkpoint before any
+			// new work (CORE-2430).
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			if walkErr == nil {
 				if skipErr := skipExcludedScanDirectory(entry.Name(), entry.IsDir()); skipErr != nil {
 					return skipErr
@@ -196,6 +208,11 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 		if err := state.completeFirst(); err != nil {
 			return state.stopped(err)
 		}
+	}
+	// A walk that ended on skipped entries alone has not seen its
+	// cancellation yet; stop here rather than run the end-of-scan passes.
+	if err := ctx.Err(); err != nil {
+		return state.stopped(err)
 	}
 	state.applyDeferredArtwork()
 	// Walk errors are best-effort, but an unavailable root must fail the scan
