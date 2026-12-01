@@ -63,13 +63,16 @@ gate_signal_group() {
   kill -s "$signal" -- "-$group" 2>/dev/null || true
 }
 
-# GATE-PREFLIGHT-1: the cheap preflight lane (GATE_PREFLIGHT=1, i.e.
-# `make gate-preflight`) runs a strict subset of this gate, so its evidence must
-# never be readable as a full-gate receipt. Every evidence writer keys its kind
-# and its record path off this one name.
+# GATE-PREFLIGHT-1 / CORE-1577: the cheap preflight lane (GATE_PREFLIGHT=1, i.e.
+# `make gate-preflight`) and the Linux pre-validation lane (GATE_LINUX=1, i.e.
+# `make gate-linux`) each run a strict subset of the binding gate, so their
+# evidence must never be readable as a full-gate receipt. Every evidence writer
+# keys its kind and its record path off this one name.
 gate_evidence_kind() {
   if [ "${GATE_PREFLIGHT:-0}" = "1" ]; then
     printf 'make-gate-preflight'
+  elif [ "${GATE_LINUX:-0}" = "1" ]; then
+    printf 'make-gate-linux'
   else
     printf 'make-gate'
   fi
@@ -910,10 +913,11 @@ gate_step_reuse_material() {  # <step> <command> <policy> -> everything the key 
   printf 'bash=%s\n' "$(bash --version 2>/dev/null | head -n 1)"
   printf 'git=%s\n' "$(git --version 2>/dev/null)"
   # Per-run bookkeeping is excluded; an unknown variable only ever costs a miss.
-  # So are the lane (GATE_PREFLIGHT, keyed above for a mode-bound step) and the
-  # variables that say which coordinator lock or machine slot the run holds.
+  # So are the lane flags (GATE_PREFLIGHT, GATE_LINUX; mode-bound steps key
+  # the lane above) and the variables that say which coordinator lock or machine
+  # slot the run holds.
   { env | LC_ALL=C grep -E '^(GO[A-Z0-9_]*|CGO_[A-Z0-9_]*|BEAMFALL_[A-Z0-9_]*|GATE_[A-Z0-9_]*|NODE_[A-Z0-9_]*|PLAYWRIGHT_[A-Z0-9_]*|CI)=' |
-    LC_ALL=C grep -Ev '^(GATE_RUN_ID|GATE_PROCESS_[A-Z0-9_]*|GATE_INHERITED_RSS_FILE|GATE_PARALLEL_RSS_[A-Za-z0-9_]*|GATE_DIFF_(BASE|HEAD)|GATE_LANE_DIR|GATE_LOG_TAIL|GATE_STEP_REUSE[A-Z0-9_]*|GATE_PREFLIGHT|BEAMFALL_GATE_CAPACITY_(FD|HELD)|BEAMFALL_GATE_SLOT_[A-Z0-9_]*)=' |
+    LC_ALL=C grep -Ev '^(GATE_RUN_ID|GATE_PROCESS_[A-Z0-9_]*|GATE_INHERITED_RSS_FILE|GATE_PARALLEL_RSS_[A-Za-z0-9_]*|GATE_DIFF_(BASE|HEAD)|GATE_LANE_DIR|GATE_LOG_TAIL|GATE_STEP_REUSE[A-Z0-9_]*|GATE_PREFLIGHT|GATE_LINUX|BEAMFALL_GATE_CAPACITY_(FD|HELD)|BEAMFALL_GATE_SLOT_[A-Z0-9_]*)=' |
     LC_ALL=C sort; } || true
 }
 
@@ -1189,7 +1193,7 @@ wait_parallel() {
 
 run_support_orchestration_tests() {
   (
-    unset GATE_PREFLIGHT
+    unset GATE_PREFLIGHT GATE_LINUX
     script/check-quarantine_test.sh &&
     python3 script/check_contract_registry_test.py &&
     script/client-drm-eme-check_test.sh &&
@@ -1216,7 +1220,7 @@ run_support_orchestration_tests() {
 
 run_gate_scope_selftest() {
   (
-    unset GATE_PREFLIGHT
+    unset GATE_PREFLIGHT GATE_LINUX
     tools/gate/gate_scope_test.sh
   )
 }
@@ -1510,11 +1514,12 @@ run_docker_step() {
   fi
 }
 
-# CORE-1039: skip contract for steps that can only pass on macOS. The web UI E2E
-# smoke requires every visual-parity state to pass, and its goldens are
-# macOS-rendered (CORE-1112), so on any other host it fails by construction.
-# There it SKIPs with that reason, recorded as a scope skip; release mode runs
-# it anyway and fails closed. The binding gate runs on macOS.
+# CORE-1039 / CORE-1577: skip contract for steps that can only pass on macOS.
+# The web UI E2E smoke requires every visual-parity state to pass, and its
+# goldens are macOS-rendered (CORE-1112), so on any other host — or when the
+# Linux pre-validation lane (`make gate-linux`, GATE_LINUX=1) is requested —
+# it SKIPs naming the skipped step and reason, recorded as a scope skip.
+# Release mode runs it anyway and fails closed. The binding gate runs on macOS.
 macos_host() {
   [ "$(uname -s 2>/dev/null)" = Darwin ]
 }
@@ -1522,7 +1527,7 @@ macos_host() {
 run_macos_step() {
   local name="$1" scope="$2"
   shift 2
-  if macos_host || gate_release_mode; then
+  if { macos_host && [ "${GATE_LINUX:-0}" != "1" ]; } || gate_release_mode; then
     run_scoped_step "$name" "$scope" "$@"
   else
     gate_metric "$name" skip 0 0 "scope:$scope:not-macos"
@@ -1885,4 +1890,8 @@ run_scoped_step "design token drift gate" web node tools/gate/design-token-drift
 run_scoped_step "web app typecheck + tests" web run_web_app test
 
 GATE_EXIT_OK=1
-echo "gate: green"
+if [ "${GATE_LINUX:-0}" = "1" ]; then
+  echo "gate-linux: green"
+else
+  echo "gate: green"
+fi

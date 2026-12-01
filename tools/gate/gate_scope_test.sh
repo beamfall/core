@@ -15,7 +15,8 @@ fail() { echo "gate_scope_test FAIL: $*" >&2; exit 1; }
 
 # Extract the functions under test from gate.sh verbatim.
 FUNCS="$TMP/funcs.sh"
-awk '/^gate_release_mode\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" > "$FUNCS"
+awk '/^gate_evidence_kind\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" > "$FUNCS"
+awk '/^gate_release_mode\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^gate_main_ref\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^changed_paths\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^configure_race_short_scope\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
@@ -26,7 +27,7 @@ awk '/^run_docker_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^macos_host\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^run_macos_step\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
 awk '/^tonemap_docker_precondition\(\)/,/^\}/' "$ROOT/tools/gate/gate.sh" >> "$FUNCS"
-grep -q 'gate_release_mode()' "$FUNCS" && grep -q 'changed_paths()' "$FUNCS" \
+grep -q 'gate_evidence_kind()' "$FUNCS" && grep -q 'gate_release_mode()' "$FUNCS" && grep -q 'changed_paths()' "$FUNCS" \
   && grep -q 'configure_race_short_scope()' "$FUNCS" && grep -q 'scope_matches()' "$FUNCS" \
   && grep -q 'run_scoped_step()' "$FUNCS" && grep -q 'run_docker_step()' "$FUNCS" \
   && grep -q 'macos_host()' "$FUNCS" && grep -q 'run_macos_step()' "$FUNCS" \
@@ -809,7 +810,12 @@ anchor = "\nvalidate_gate_mode\n"
 if anchor not in text:
     raise SystemExit("gate_scope_test: gate.sh lost its validate_gate_mode call site")
 recorders = """
-run_step() { printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"; }
+run_step() {
+  printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"
+  if [ -n "${GATE_DISPATCH_FAIL_STEP:-}" ] && [ "$1" = "$GATE_DISPATCH_FAIL_STEP" ]; then
+    return 1
+  fi
+}
 run_scoped_step() { printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"; }
 start_parallel_step() { local slot="$1"; shift; printf '%s\\n' "$1" >>"$GATE_DISPATCH_LOG"; printf -v "$slot" '%s' 0; }
 wait_parallel() { :; }
@@ -825,7 +831,8 @@ run_dispatch() {  # run_dispatch <logfile> <outfile> [env assignments...]
   local log="$1" out="$2"
   shift 2
   : >"$log"
-  env -u GATE_PREFLIGHT BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
+  env -u GATE_PREFLIGHT -u GATE_LINUX -u GATE_DISPATCH_FAIL_STEP \
+    BEAMFALL_GATE_CAPACITY_HELD=1 GATE_PROCESS_SUPERVISED=1 \
     BEAMFALL_GATE_FIXTURE_GUARDED=1 \
     AGENT_EVIDENCE_DIR="$TMP/dispatch-evidence" GATE_DISPATCH_LOG="$log" \
     "$@" "$DISPATCH_GATE" >"$out" 2>&1
@@ -856,6 +863,84 @@ while IFS= read -r member; do
   grep -Fqx "$member" "$TMP/dispatch-full.log" \
     || fail "preflight member is not executed by the full gate: $member"
 done <"$PREFLIGHT_MANIFEST"
+
+# CORE-1577: `make gate-linux` (GATE_LINUX=1) runs every full-gate step that
+# can run on Linux (including web-ui-e2e-runner-test as its Makefile
+# prerequisite, the App Store-tagged conformance tests, cross-repo wire
+# conformance, coverage ratchet, and FFmpeg tone-map) and skips only the
+# macOS-only steps, naming each skipped step. A planted red in a full-gate-only
+# step must turn GATE_LINUX=1 red.
+grep -Eq '^\.PHONY:.* gate-linux( |$)' "$ROOT/Makefile" \
+  || fail "Makefile .PHONY must include gate-linux"
+python3 - "$ROOT/Makefile" <<'PY'
+from pathlib import Path
+import sys
+
+makefile = Path(sys.argv[1]).read_text(encoding="utf-8")
+if "\ngate-linux:" not in makefile:
+    raise SystemExit("gate_scope_test: Makefile missing gate-linux target")
+block = makefile.split("\ngate-linux:", 1)[1].split("\n\n", 1)[0]
+lines = block.splitlines()
+prereqs = lines[0].split()
+if "web-ui-e2e-runner-test" not in prereqs:
+    raise SystemExit(f"gate_scope_test: gate-linux must require web-ui-e2e-runner-test: {lines[0]!r}")
+recipe = "\n".join(lines[1:])
+if "GATE_LINUX=1" not in recipe or "tools/gate/gate-entry.sh" not in recipe:
+    raise SystemExit(f"gate_scope_test: gate-linux must invoke GATE_LINUX=1 tools/gate/gate-entry.sh: {recipe!r}")
+PY
+
+[ "$( (unset GATE_PREFLIGHT GATE_LINUX; . "$FUNCS"; gate_evidence_kind) )" = "make-gate" ] \
+  || fail "gate_evidence_kind default must be make-gate"
+[ "$( (unset GATE_LINUX; GATE_PREFLIGHT=1; . "$FUNCS"; gate_evidence_kind) )" = "make-gate-preflight" ] \
+  || fail "gate_evidence_kind for GATE_PREFLIGHT=1 must be make-gate-preflight"
+[ "$( (unset GATE_PREFLIGHT; GATE_LINUX=1; . "$FUNCS"; gate_evidence_kind) )" = "make-gate-linux" ] \
+  || fail "gate_evidence_kind for GATE_LINUX=1 must be make-gate-linux"
+
+mkdir -p "$TMP/linux-docker-bin"
+cat >"$TMP/linux-docker-bin/docker" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$TMP/linux-docker-bin/docker"
+
+run_dispatch "$TMP/dispatch-linux.log" "$TMP/dispatch-linux.out" \
+  PATH="$TMP/linux-docker-bin:$PATH" GATE_LINUX=1 \
+  || fail "GATE_LINUX=1 did not complete the Linux gate lane"
+grep -Fqx "gate-linux: green" "$TMP/dispatch-linux.out" \
+  || fail "GATE_LINUX=1 did not report its own green verdict"
+if grep -Fqx "gate: green" "$TMP/dispatch-linux.out"; then
+  fail "GATE_LINUX=1 must not emit the binding gate: green verdict"
+fi
+grep -q '^SKIP web UI E2E smoke (pre-gate) elapsed_s=0 (needs a macOS host: .*CORE-1112' "$TMP/dispatch-linux.out" \
+  || fail "GATE_LINUX=1 did not name the skipped macOS-only web UI E2E smoke step"
+if grep -Fqx "web UI E2E smoke (pre-gate)" "$TMP/dispatch-linux.log"; then
+  fail "GATE_LINUX=1 executed the macOS-only web UI E2E smoke step"
+fi
+for required_linux in \
+  "go test -tags beamfall_appstore conformance capabilities graph" \
+  "ADR-0122 cross-repo wire conformance" \
+  "go test + line-coverage ratchet" \
+  "pinned FFmpeg tone-map conformance" \
+  "race-prove" \
+  "race-short" \
+  "go build" \
+  "go vet"; do
+  grep -Fqx "$required_linux" "$TMP/dispatch-linux.log" \
+    || fail "GATE_LINUX=1 missed full-gate step: $required_linux"
+done
+while IFS= read -r member; do
+  grep -Fqx "$member" "$TMP/dispatch-linux.log" \
+    || fail "preflight member is not executed by GATE_LINUX=1: $member"
+done <"$PREFLIGHT_MANIFEST"
+
+if run_dispatch "$TMP/dispatch-linux-red.log" "$TMP/dispatch-linux-red.out" \
+  PATH="$TMP/linux-docker-bin:$PATH" GATE_LINUX=1 \
+  GATE_DISPATCH_FAIL_STEP="go test -tags beamfall_appstore conformance capabilities graph"; then
+  fail "planted red in App Store-tagged conformance tests did not turn GATE_LINUX=1 red"
+fi
+if grep -Fqx "gate-linux: green" "$TMP/dispatch-linux-red.out"; then
+  fail "planted red in GATE_LINUX=1 still printed gate-linux: green"
+fi
 
 REPO="$TMP/repo"
 mkdir -p "$REPO/script" "$REPO/docs" "$REPO/contracts"
@@ -1060,12 +1145,12 @@ done
 # CORE-1039: the web UI E2E smoke can only pass on macOS (CORE-1112 goldens).
 # On macOS it follows its webe2e scope; elsewhere it SKIPs with that reason as a
 # scope skip, except in release mode, where it runs and fails closed.
-smoke_dispatch() {  # smoke_dispatch <macos:yes|no> <changed path|""> [GATE_MODE]
-  local macos="$1" candidate="$2" mode="${3:-normal}"
+smoke_dispatch() {  # smoke_dispatch <macos:yes|no> <changed path|""> [GATE_MODE] [GATE_LINUX]
+  local macos="$1" candidate="$2" mode="${3:-normal}" linux_mode="${4:-0}"
   (
     cd "$REPO"
     . "$FUNCS"
-    export GATE_MODE="$mode"
+    export GATE_MODE="$mode" GATE_LINUX="$linux_mode"
     changed_paths() { [ -z "$candidate" ] || printf '%s\n' "$candidate"; }
     macos_host() { [ "$macos" = yes ]; }
     run_step() { printf 'RUN\t%s\n' "$1"; }
@@ -1086,8 +1171,16 @@ for candidate in "" docs/note.md internal/web/app/src/main.tsx Makefile; do
     || fail "web smoke off macOS did not state why it skipped: ${candidate:-<no diff>}"
   if grep -q '^RUN' <<<"$output"; then fail "web smoke ran off macOS: ${candidate:-<no diff>}"; fi
 done
+output="$(smoke_dispatch yes internal/web/app/src/main.tsx normal 1)"
+grep -Fqx $'METRIC\t'"$smoke_step"$'\tskip\tscope:webe2e:not-macos' <<<"$output" \
+  || fail "web smoke with GATE_LINUX=1 on macOS did not record scope SKIP evidence"
+grep -q "^SKIP $smoke_step elapsed_s=0 (needs a macOS host: .*CORE-1112" <<<"$output" \
+  || fail "web smoke with GATE_LINUX=1 on macOS did not state why it skipped"
+if grep -q '^RUN' <<<"$output"; then fail "web smoke ran with GATE_LINUX=1 on macOS"; fi
 [ "$(smoke_dispatch no "" release)" = $'RUN\t'"$smoke_step" ] \
   || fail "release mode must run the web smoke off macOS"
+[ "$(smoke_dispatch yes "" release 1)" = $'RUN\t'"$smoke_step" ] \
+  || fail "release mode must run the web smoke even with GATE_LINUX=1"
 
 # Exercise the real daemon and Buildx probes with a stub Docker CLI.
 mkdir -p "$TMP/docker-bin"
