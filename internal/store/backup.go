@@ -159,17 +159,32 @@ func (s *Store) BackupWithOptions(ctx context.Context, destDir string, opts Back
 		return BackupResult{}, err
 	}
 	defer func() { _ = destRoot.Close() }()
-	stagingName, err := mkdirTempBackupDir(destRoot, ".beamfall-backup-staging-")
+	// The plaintext snapshot (databases, secrets, key bundle) is staged under
+	// the server's data directory, never on the destination: only the sealed
+	// envelope and its receipt are written there (CORE-3740, CORE-0736).
+	s.backupStagingMu.Lock()
+	defer s.backupStagingMu.Unlock()
+	stagingBase, stagingRoot, err := s.openBackupStagingLocked()
 	if err != nil {
 		return BackupResult{}, err
 	}
-	stagingRoot := filepath.Join(canonicalDest, stagingName)
-	defer func() { _ = destRoot.RemoveAll(stagingName) }()
-	stagingRoot, err = confinedBackupPath(canonicalDest, stagingRoot)
+	defer func() { _ = stagingRoot.Close() }()
+	if pathWithinRoot(stagingBase, canonicalDest) {
+		return BackupResult{}, ValidationError("backup destination is inside the server's backup staging directory")
+	}
+	if err := sweepDestinationBackupStaging(destRoot); err != nil {
+		return BackupResult{}, err
+	}
+	stagingName, err := mkdirTempBackupDir(stagingRoot, backupStagingPrefix)
 	if err != nil {
 		return BackupResult{}, err
 	}
-	plaintext, err := s.backupPlaintextWithOptions(ctx, stagingRoot, opts)
+	defer func() { _ = stagingRoot.RemoveAll(stagingName) }()
+	stagingDir, err := confinedBackupPath(stagingBase, filepath.Join(stagingBase, stagingName))
+	if err != nil {
+		return BackupResult{}, err
+	}
+	plaintext, err := s.backupPlaintextWithOptions(ctx, stagingDir, opts)
 	if err != nil {
 		return BackupResult{}, err
 	}
@@ -226,7 +241,7 @@ func (s *Store) BackupWithOptions(ctx context.Context, destDir string, opts Back
 	if err := syncDir(partialDir); err != nil {
 		return BackupResult{}, err
 	}
-	if err := destRoot.RemoveAll(stagingName); err != nil {
+	if err := stagingRoot.RemoveAll(stagingName); err != nil {
 		return BackupResult{}, fmt.Errorf("remove plaintext backup staging: %w", err)
 	}
 	if err := syncDir(canonicalDest); err != nil {
@@ -380,6 +395,102 @@ func (s *Store) backupPlaintextWithOptions(ctx context.Context, destDir string, 
 		EncryptedLibraries: encrypted,
 		CreatedAt:          createdAt,
 	}, nil
+}
+
+const (
+	// backupStagingDirName is the data-dir directory that holds the plaintext
+	// snapshot while it is sealed. It only ever contains staging directories.
+	backupStagingDirName = ".backup-staging"
+	// backupStagingPrefix names each staging directory. Releases before
+	// CORE-3740 created these on the backup destination itself.
+	backupStagingPrefix = ".beamfall-backup-staging-"
+)
+
+// openBackupStagingLocked opens the data-dir staging root, creating it 0700,
+// and removes everything a crashed backup left in it. The caller holds
+// backupStagingMu, so no live backup owns an entry being removed.
+func (s *Store) openBackupStagingLocked() (string, *os.Root, error) {
+	if strings.TrimSpace(s.dataDir) == "" {
+		return "", nil, errors.New("backup staging requires a data directory")
+	}
+	dataRoot, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := dataRoot.Mkdir(backupStagingDirName, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		_ = dataRoot.Close()
+		return "", nil, err
+	}
+	if err := dataRoot.Chmod(backupStagingDirName, 0o700); err != nil {
+		_ = dataRoot.Close()
+		return "", nil, err
+	}
+	root, err := dataRoot.OpenRoot(backupStagingDirName)
+	closeErr := dataRoot.Close()
+	if err != nil {
+		return "", nil, err
+	}
+	if closeErr != nil {
+		_ = root.Close()
+		return "", nil, closeErr
+	}
+	base, err := canonicalDestPath(filepath.Join(s.dataDir, backupStagingDirName))
+	if err == nil {
+		err = removeBackupStagingEntries(root, func(string) bool { return true })
+	}
+	if err != nil {
+		_ = root.Close()
+		return "", nil, fmt.Errorf("remove leftover plaintext backup staging: %w", err)
+	}
+	return base, root, nil
+}
+
+// ClearBackupStaging removes plaintext snapshots a crashed backup left in the
+// data-dir staging root. Startup calls it before serving and refuses to start
+// if any staged plaintext cannot be removed.
+func (s *Store) ClearBackupStaging() error {
+	s.backupStagingMu.Lock()
+	defer s.backupStagingMu.Unlock()
+	_, root, err := s.openBackupStagingLocked()
+	if err != nil {
+		return err
+	}
+	return root.Close()
+}
+
+// sweepDestinationBackupStaging removes plaintext staging directories older
+// releases created on the backup destination. Removal goes through the
+// destination's os.Root, so a planted symlink is unlinked, never followed.
+func sweepDestinationBackupStaging(destRoot *os.Root) error {
+	err := removeBackupStagingEntries(destRoot, func(name string) bool {
+		return strings.HasPrefix(name, backupStagingPrefix)
+	})
+	if err != nil {
+		return fmt.Errorf("remove leftover plaintext backup staging from destination: %w", err)
+	}
+	return nil
+}
+
+func removeBackupStagingEntries(root *os.Root, match func(string) bool) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := dir.Readdirnames(-1)
+	closeErr := dir.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	var errs []error
+	for _, name := range names {
+		if match(name) {
+			errs = append(errs, root.RemoveAll(name))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // guardBackupDest confines a backup destination to a sanctioned path allowlist
@@ -1505,6 +1616,9 @@ func (s *Store) PruneBackups(ctx context.Context, destDir string, keep int) (int
 	if err != nil {
 		return 0, err
 	}
+	if err := s.sweepBackupStaging(canonicalDest); err != nil {
+		return 0, err
+	}
 	sets := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() && publishedBackupSetName(entry.Name()) {
@@ -1525,6 +1639,27 @@ func (s *Store) PruneBackups(ctx context.Context, destDir string, keep int) (int
 		pruned++
 	}
 	return pruned, nil
+}
+
+// sweepBackupStaging removes leftover plaintext staging from the data-dir
+// staging root and from an existing destination, waiting for any backup in
+// progress so its live staging is never removed.
+func (s *Store) sweepBackupStaging(canonicalDest string) error {
+	s.backupStagingMu.Lock()
+	defer s.backupStagingMu.Unlock()
+	_, stagingRoot, err := s.openBackupStagingLocked()
+	if err != nil {
+		return err
+	}
+	if err := stagingRoot.Close(); err != nil {
+		return err
+	}
+	destRoot, err := os.OpenRoot(canonicalDest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = destRoot.Close() }()
+	return sweepDestinationBackupStaging(destRoot)
 }
 
 func readVerifiedBackupManifest(ctx context.Context, manifestPath string) (backupSetManifest, error) {

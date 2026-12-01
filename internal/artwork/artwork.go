@@ -1688,10 +1688,15 @@ func (s *Service) normalizeArtwork(ctx context.Context, dst, owner string, data 
 	return normalized, nil
 }
 
-// ClearImportStaging removes scratch files left by interrupted imports.
-// Call it at startup before the artwork service is used.
+// ClearImportStaging removes scratch files left by interrupted imports, which
+// may hold an upload's plaintext source. Call it at startup before the artwork
+// service is used; a failure must stop startup, not be logged and skipped.
 func (s *Service) ClearImportStaging() error {
-	return os.RemoveAll(filepath.Join(s.dir, ".imports"))
+	dir := filepath.Join(s.dir, ".imports")
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("erase artwork import scratch %s: %w", dir, err)
+	}
+	return nil
 }
 
 func (s *Service) publishArtwork(staged []byte, dst, slot string) error {
