@@ -2048,9 +2048,11 @@
       "effect": "read",
       "tier": "session",
       "children": [
+        "dates",
         "facets",
         "items",
         "letters",
+        "offset",
         "total"
       ]
     },

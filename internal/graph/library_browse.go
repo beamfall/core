@@ -21,8 +21,8 @@ const libraryGroupingArchetype = "category"
 const maxLibraryGroupFilters = 8
 
 // libraryFieldSortPrefix opens a sort that names a plugin-declared Sortable
-// text Media field ("field:artist"), so the sort argument stays one string
-// (CORE-3362).
+// text or date Media field ("field:artist", "field:capture-date"), so the sort
+// argument stays one string (CORE-3362, CORE-2984).
 const libraryFieldSortPrefix = "field:"
 
 // LibraryItemsGrouping is one plugin-declared way to group the browsed
@@ -68,6 +68,15 @@ type LibraryItemsLetter struct {
 	Count  int    `json:"count"`
 }
 
+// LibraryItemsDate is one bucket of a date-field browse's histogram: a UTC
+// calendar key ("2019", "2019-06" or "2019-06-12"), where its first item sits
+// in the sorted set, and how many items it holds (CORE-2984).
+type LibraryItemsDate struct {
+	Key    string `json:"key"`
+	Offset int    `json:"offset"`
+	Count  int    `json:"count"`
+}
+
 // LibraryItemsResponse is one page of a Library browse. Total counts every
 // item matching the filters (not just this page), so a client can display the
 // count and size a virtualized list before the remaining pages arrive.
@@ -79,6 +88,13 @@ type LibraryItemsResponse struct {
 	// starts and its item count ("#" for titles that do not open with a
 	// letter); other sorts answer an empty list.
 	Letters []LibraryItemsLetter `json:"letters"`
+	// Dates lists, for a sort by a date Media field, the histogram of the
+	// dated items in browse order, bucketed by dateBucket; other sorts answer
+	// an empty list.
+	Dates []LibraryItemsDate `json:"dates"`
+	// Offset is where this page opens: the requested offset, or where a seek
+	// landed.
+	Offset int `json:"offset"`
 }
 
 func emptyLibraryItems() LibraryItemsResponse {
@@ -86,6 +102,7 @@ func emptyLibraryItems() LibraryItemsResponse {
 		Items:   []SourceItem{},
 		Facets:  LibraryItemsFacets{Groupings: []LibraryItemsGrouping{}, Fields: []LibraryItemsField{}, Decades: []int{}, Qualities: []string{}},
 		Letters: []LibraryItemsLetter{},
+		Dates:   []LibraryItemsDate{},
 	}
 }
 
@@ -178,6 +195,10 @@ func (h *Handler) libraryItems(ctx context.Context, scope auth.Scope, req reques
 	for _, letter := range result.Letters {
 		resp.Letters = append(resp.Letters, LibraryItemsLetter{Letter: letter.Letter, Offset: letter.Offset, Count: letter.Count})
 	}
+	for _, date := range result.Dates {
+		resp.Dates = append(resp.Dates, LibraryItemsDate{Key: date.Key, Offset: date.Offset, Count: date.Count})
+	}
+	resp.Offset = result.Offset
 	return resp, nil
 }
 
@@ -208,7 +229,7 @@ func libraryItemsQuery(scope auth.Scope, req request) (store.LibraryBrowseQuery,
 			return store.LibraryBrowseQuery{}, clientError("sort is not a supported library sort")
 		}
 		sortKey = store.LibraryBrowseSortField
-	} else if sortKey == store.LibraryBrowseSortField || !store.ValidLibraryBrowseSort(sortKey) {
+	} else if sortKey == store.LibraryBrowseSortField || sortKey == store.LibraryBrowseSortFieldDate || !store.ValidLibraryBrowseSort(sortKey) {
 		return store.LibraryBrowseQuery{}, clientError("sort is not a supported library sort")
 	}
 	direction := trimmedVariable(req, "direction")
@@ -274,9 +295,18 @@ func libraryItemsQuery(scope auth.Scope, req request) (store.LibraryBrowseQuery,
 }
 
 // libraryItemsFieldQuery reads libraryItems' text Media field filters and
-// facets (CORE-3369); libraryBrowseMediaFields then checks them against the
-// Library plugin's Filterable text fields.
+// facets (CORE-3369) and its date buckets and seek (CORE-2984);
+// libraryBrowseMediaFields then checks them against the Library plugin's
+// fields.
 func libraryItemsFieldQuery(req request, query *store.LibraryBrowseQuery) error {
+	query.DateBucket = trimmedVariable(req, "dateBucket")
+	if !store.ValidLibraryBrowseDateBucket(query.DateBucket) {
+		return clientError("dateBucket must be year, month or day")
+	}
+	query.Seek = trimmedVariable(req, "seek")
+	if query.Seek != "" && !store.ValidLibraryBrowseDateKey(query.Seek) {
+		return clientError("seek must be a year, month or day key")
+	}
 	// fieldFilters maps a Filterable text Media field to the one value
 	// selected for it, matched exactly as facets report it (CORE-3369). A
 	// malformed argument is refused: dropping it would widen the results.
@@ -375,13 +405,21 @@ func categoryBrowseCounts(facet store.LibraryBrowseEntityFacet, units map[store.
 
 // libraryBrowseMediaFields checks a field sort against the Library plugin's
 // declarations and lets the text filter also match the plugin's Searchable
-// text Media fields. A field the plugin does not declare Sortable text is a
-// client error, never a silent title sort; likewise a field filter or facet
-// on a field it does not declare Filterable text.
+// text Media fields. A field the plugin does not declare Sortable text or
+// date is a client error, never a silent title sort; a Sortable date field
+// turns the sort into a date-field sort with a histogram (CORE-2984).
+// Likewise a field filter or facet on a field it does not declare Filterable
+// text is a client error.
 func libraryBrowseMediaFields(bundle plugin.Bundle, query *store.LibraryBrowseQuery) error {
 	sortable := false
 	filterable := map[string]bool{}
 	for _, field := range bundle.MediaFields {
+		// A date sort answers a histogram of the values, so a Sensitive
+		// date field never sorts.
+		if field.Type == "date" && field.Name == query.SortField && field.Sortable && !field.Sensitive && query.Sort == store.LibraryBrowseSortField {
+			query.Sort, sortable = store.LibraryBrowseSortFieldDate, true
+			continue
+		}
 		if field.Type != "text" {
 			continue
 		}
@@ -395,7 +433,7 @@ func libraryBrowseMediaFields(bundle plugin.Bundle, query *store.LibraryBrowseQu
 			sortable = true
 		}
 	}
-	if query.Sort == store.LibraryBrowseSortField && !sortable {
+	if (query.Sort == store.LibraryBrowseSortField || query.Sort == store.LibraryBrowseSortFieldDate) && !sortable {
 		return clientError("sort is not a supported library sort")
 	}
 	for field := range query.FieldFilters {

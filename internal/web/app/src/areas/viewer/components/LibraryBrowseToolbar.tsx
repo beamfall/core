@@ -57,6 +57,7 @@ const SORT_LABELS: Record<LibrarySort, StringKey> = {
   "release-date": "libraryBrowseSortReleaseDate",
   "audience-score": "libraryBrowseSortAudienceScore",
   plays: "libraryBrowseSortPlays",
+  timeline: "libraryBrowseSortTimeline",
 };
 const DIRECTION_LABELS: Record<LibraryDirection, StringKey> = {
   asc: "libraryBrowseAscending",
@@ -118,6 +119,7 @@ export function LibraryBrowseToolbar({
   audioOnly,
   onUpdate,
   libraryName,
+  timeline,
   leading,
   trailing,
 }: {
@@ -127,6 +129,8 @@ export function LibraryBrowseToolbar({
   onUpdate: (patch: Partial<LibraryBrowseState>) => void;
   /** The Library's name, for the search box's label. */
   libraryName: string;
+  /** Whether the Library has a date to lay a Timeline along (CORE-2985). */
+  timeline?: boolean;
   /** Placed after the search, such as the view switcher. */
   leading?: ReactNode;
   /** Placed at the end of the row, such as the poster size and display toggle. */
@@ -165,7 +169,9 @@ export function LibraryBrowseToolbar({
   const qualities =
     audioOnly && !state.quality ? [] : withSelected(facets.qualities, state.quality);
   const sorts = LIBRARY_SORTS.filter(
-    (sort) => !audioOnly || sort === state.sort || !LIBRARY_WATCHING_SORTS.includes(sort),
+    (sort) =>
+      sort === state.sort ||
+      (sort === "timeline" ? !!timeline : !audioOnly || !LIBRARY_WATCHING_SORTS.includes(sort)),
   );
   const showWatch = !audioOnly || !!state.watch;
 

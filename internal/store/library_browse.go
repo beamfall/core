@@ -37,6 +37,10 @@ const (
 	// LibraryBrowseSortField orders by the text Media field SortField names,
 	// then by title; items without a value sort last (CORE-3362).
 	LibraryBrowseSortField = "field"
+	// LibraryBrowseSortFieldDate orders by the date Media field SortField
+	// names, then by title; items without a date sort last. Its result carries
+	// a date histogram instead of letters (CORE-2984).
+	LibraryBrowseSortFieldDate = "field-date"
 )
 
 // releaseDateField is the core-conventional Media date field a client renders
@@ -62,6 +66,12 @@ type LibraryBrowseQuery struct {
 	// Sortable; the store reads it as stored.
 	SortField  string
 	Descending bool
+	// DateBucket is the calendar unit a "field-date" sort's histogram groups
+	// by, one of the LibraryBrowseDate* units; "" is month.
+	DateBucket string
+	// Seek, for a "field-date" sort, is a year, month or day key the page
+	// opens at instead of Offset (see libraryBrowseSeek).
+	Seek string
 	// Seed keys the "random" sort; the same seed always yields the same order.
 	Seed string
 	// Watch is "", or one of the LibraryBrowseWatch* predicates.
@@ -137,6 +147,12 @@ type LibraryBrowseResult struct {
 	// title sort, or each field-value initial for a field sort; any other
 	// order leaves it empty.
 	Letters []LibraryBrowseLetter
+	// Dates is the date histogram of a "field-date" sort, in browse order;
+	// any other order leaves it empty.
+	Dates []LibraryBrowseDate
+	// Offset is the offset the page opens at: the query's, or where its Seek
+	// landed.
+	Offset int
 }
 
 type libraryBrowseCandidate struct {
@@ -162,6 +178,10 @@ type libraryBrowseCandidate struct {
 	// TextFields values Text also matches.
 	field     string
 	fieldText []string
+	// fieldMS is the date SortField value in Unix milliseconds when
+	// fieldDated is set.
+	fieldMS    int64
+	fieldDated bool
 }
 
 // titleKey is the title a candidate sorts and letter-indexes by: its sort
@@ -179,7 +199,7 @@ func ValidLibraryBrowseSort(sortKey string) bool {
 	case "", LibraryBrowseSortTitle, LibraryBrowseSortYear, LibraryBrowseSortAdded,
 		LibraryBrowseSortDuration, LibraryBrowseSortLastWatched, LibraryBrowseSortRandom,
 		LibraryBrowseSortRating, LibraryBrowseSortReleaseDate, LibraryBrowseSortAudienceScore,
-		LibraryBrowseSortPlays, LibraryBrowseSortField:
+		LibraryBrowseSortPlays, LibraryBrowseSortField, LibraryBrowseSortFieldDate:
 		return true
 	}
 	return false
@@ -206,7 +226,7 @@ func ValidLibraryBrowseQuality(quality string) bool {
 // database from the catalog, so the candidate set is merged, filtered and
 // sorted here rather than in one SQL statement.
 func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query LibraryBrowseQuery) (LibraryBrowseResult, error) {
-	empty := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}}
+	empty := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}, Dates: []LibraryBrowseDate{}}
 	filter, ok := narrowLibraryFilter(filter, query.LibraryID)
 	if !ok {
 		return empty, nil
@@ -236,7 +256,7 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		return empty, err
 	}
 	reader, visible, certify, candidates := set.reader, set.visible, set.certify, set.candidates
-	result := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}}
+	result := LibraryBrowseResult{Items: []SourceItem{}, Letters: []LibraryBrowseLetter{}, Dates: []LibraryBrowseDate{}}
 	result.Facets = libraryBrowseFacets(candidates)
 	for _, kind := range query.FacetEntityKinds {
 		facet, err := libraryBrowseEntityTitles(ctx, reader, kind, visible, candidates, query.FacetMembers)
@@ -251,6 +271,9 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 	}
 
 	if err := libraryBrowseTextFields(ctx, reader, visible, query, candidates); err != nil {
+		return empty, err
+	}
+	if err := libraryBrowseDateField(ctx, reader, visible, query, candidates); err != nil {
 		return empty, err
 	}
 	candidates = filterLibraryBrowseText(candidates, query.Text)
@@ -279,7 +302,15 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		// Items without a value trail the order and open no bucket.
 		valued := candidates[:len(candidates)-countBlankField(candidates)]
 		result.Letters = libraryBrowseLetters(valued, func(c libraryBrowseCandidate) string { return c.field })
+	case LibraryBrowseSortFieldDate:
+		result.Dates = libraryBrowseDates(candidates, query.DateBucket)
+		if query.Seek != "" {
+			if at, ok := libraryBrowseSeek(result.Dates, query.Seek, query.Descending); ok {
+				offset = at
+			}
+		}
 	}
+	result.Offset = offset
 
 	result.Total = len(candidates)
 	if offset < len(candidates) {
@@ -848,6 +879,9 @@ func sortLibraryBrowse(candidates []libraryBrowseCandidate, query LibraryBrowseQ
 		key = func(c libraryBrowseCandidate) int64 { return c.plays }
 	case LibraryBrowseSortField:
 		sortLibraryBrowseField(candidates, query.Descending, byTitle)
+		return
+	case LibraryBrowseSortFieldDate:
+		sortLibraryBrowseFieldDate(candidates, query.Descending, byTitle)
 		return
 	}
 	slices.SortFunc(candidates, func(a, b libraryBrowseCandidate) int {
