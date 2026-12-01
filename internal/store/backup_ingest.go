@@ -23,8 +23,11 @@ var (
 	ErrBackupIngestPaused        = errors.New("backup ingest is paused")
 	ErrBackupIngestQuotaExceeded = errors.New("backup ingest quota exceeded")
 	ErrBackupIngestHeadroom      = errors.New("backup ingest disk headroom exhausted")
-	backupIngestSyncPayload      = syncTree
-	backupIngestSyncParents      = syncCreatedParents
+	// ErrBackupIngestFingerprintMismatch means the ingested bytes did not hash
+	// to the request's ExpectedFingerprint; nothing was encrypted or imported.
+	ErrBackupIngestFingerprintMismatch = errors.New("backup ingest bytes do not match the expected sha256")
+	backupIngestSyncPayload            = syncTree
+	backupIngestSyncParents            = syncCreatedParents
 )
 
 type BackupIngestEncryptor interface {
@@ -60,6 +63,9 @@ type BackupIngestRequest struct {
 	Filter      LibraryFilter
 	Encryptor   BackupIngestEncryptor
 	PlainReader io.Reader
+	// ExpectedFingerprint, when set, is the lowercase hex sha256 the bytes
+	// must hash to before anything is encrypted or imported (CORE-0087).
+	ExpectedFingerprint string
 }
 
 // backupIngestEncryptFile routes one upload write through the identity-bound
@@ -189,6 +195,9 @@ func (s *Store) BackupIngest(ctx context.Context, req BackupIngestRequest) (Back
 	defer wipeAndRemove(tmpPath)
 	if actualSize != req.SizeBytes {
 		return BackupIngestResult{}, ValidationError("backup size does not match bytes")
+	}
+	if req.ExpectedFingerprint != "" && fingerprint != req.ExpectedFingerprint {
+		return BackupIngestResult{}, ErrBackupIngestFingerprintMismatch
 	}
 
 	ciphertextPath := s.backupIngestCiphertextPath(req.LibraryID, fingerprint)

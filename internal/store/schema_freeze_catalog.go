@@ -185,4 +185,6 @@ package store
 // Library read by Library health, off the entity-query hot path.
 // CORE-3807 adds 0158_media_upload_grant, the hashed, revocable device upload
 // grants read only by the upload routes and the console list.
-const schemaFreezeCatalogMigrations = 154
+// CORE-0087 adds 0161_backup_upload_session, the resumable camera-backup
+// upload cursor read only by the v1 backup upload routes and the sweep.
+const schemaFreezeCatalogMigrations = 155
