@@ -5,7 +5,11 @@ package libencrypt
 // (ADR-0045 §2.4: a stolen disk or the whole box carries no usable key material
 // for a passphrase-mode Library).
 //
-//   - Enrolling a PIN needs an Unsealed Library. P = argon2id(PIN, salt) is
+//   - Enrolling a PIN needs an Unsealed passphrase-mode Library and the
+//     passphrase or Recovery Key again, checked by unwrapping the bundle: an
+//     unlocked Library or an admin session alone is not enough. Auto (KEK)
+//     mode is refused, since a disk that holds the KEK would turn the stored
+//     record into an offline PIN oracle. P = argon2id(PIN, salt) is
 //     persisted only wrapped under a key derived from the Library DEK, so the
 //     record is unreadable without the DEK it would unlock.
 //   - The live unlock path is an in-memory "arm": the DEK wrapped under
@@ -17,6 +21,12 @@ package libencrypt
 //     pinMaxAttempts the arm and the enrollment are erased, and only the full
 //     passphrase or Recovery Key can unseal the Library again.
 //   - A Rewrap (passphrase change or key rotation) and Erase drop the PIN.
+//
+// Accepted risk: while armed, the in-memory arm is only PIN-strength against a
+// capture of this process's memory (a core dump or a debugger), because it
+// holds the process secret next to the DEK wrapped under it. The DEK itself is
+// in memory whenever the Library is unlocked, so such a capture already
+// exposes an unlocked Library.
 
 import (
 	"crypto/hkdf"
@@ -57,6 +67,11 @@ var (
 	// ErrPINLockedOut is returned by the attempt that exhausts the limit; the
 	// PIN has been erased.
 	ErrPINLockedOut = errors.New("libencrypt: too many wrong PINs; the PIN was removed, unseal with the passphrase")
+	// ErrPINNeedsPassphraseMode refuses a PIN on an auto (KEK) mode Library.
+	ErrPINNeedsPassphraseMode = errors.New("libencrypt: a PIN needs a passphrase-mode library")
+	// ErrPINCredentialRequired means EnrollPIN got neither a passphrase nor a
+	// Recovery Key.
+	ErrPINCredentialRequired = errors.New("libencrypt: the passphrase or Recovery Key is required to enroll a PIN")
 )
 
 // PINIncorrectError is a wrong PIN that still leaves attempts.
@@ -83,6 +98,23 @@ type pinEnrollment struct {
 	Argon2Threads  uint8  `json:"argon2Threads"`
 	Argon2KeyLen   uint32 `json:"argon2KeyLen"`
 	PINKeyUnderDEK []byte `json:"pinKeyUnderDek"`
+}
+
+// Bounds on the argon2id parameters read back from a stored enrollment, so an
+// edited record cannot make every PIN attempt burn unbounded CPU or memory.
+const (
+	pinMaxArgon2Time    = 10
+	pinMaxArgon2Memory  = 1 << 20 // KiB (1 GiB)
+	pinMaxArgon2Threads = 16
+)
+
+// saneParams reports whether the stored KDF parameters and salt are within the
+// bounds above (the argon2 minimum memory is 8 KiB per thread).
+func (e pinEnrollment) saneParams() bool {
+	return len(e.Salt) == saltLen && e.Argon2KeyLen == dekLen &&
+		e.Argon2Time >= 1 && e.Argon2Time <= pinMaxArgon2Time &&
+		e.Argon2Threads >= 1 && e.Argon2Threads <= pinMaxArgon2Threads &&
+		e.Argon2Memory >= 8*uint32(e.Argon2Threads) && e.Argon2Memory <= pinMaxArgon2Memory
 }
 
 func (e pinEnrollment) params() Argon2Params {
@@ -161,7 +193,7 @@ func (m *Manager) loadPINEnrollment(libraryID string) (pinEnrollment, bool, erro
 		return pinEnrollment{}, false, err
 	}
 	var e pinEnrollment
-	if err := json.Unmarshal([]byte(raw), &e); err != nil || e.Version != pinEnrollmentVersion {
+	if err := json.Unmarshal([]byte(raw), &e); err != nil || e.Version != pinEnrollmentVersion || !e.saneParams() {
 		return pinEnrollment{}, false, ErrCorrupt
 	}
 	return e, true, nil
@@ -192,22 +224,44 @@ func (m *Manager) armPINLocked(libraryID string, e pinEnrollment, p, dek []byte)
 	return nil
 }
 
-// EnrollPIN sets (or replaces) the Library's PIN. The Library must be Unsealed:
-// enrolling proves knowledge of the passphrase or Recovery Key first.
-func (m *Manager) EnrollPIN(libraryID, pin string) error {
+// EnrollPIN sets (or replaces) the Library's PIN. The Library must be an
+// Unsealed passphrase-mode Library, and the caller must present the passphrase
+// or the Recovery Key (a non-empty recoveryKey wins), which must unwrap the
+// active DEK. A wrong credential fails with ErrUnwrap.
+func (m *Manager) EnrollPIN(libraryID, pin, passphrase, recoveryKey string) error {
 	if !validPIN(pin) {
 		return ErrPINInvalid
 	}
+	if passphrase == "" && recoveryKey == "" {
+		return ErrPINCredentialRequired
+	}
 	release := m.acquireLibrary(libraryID)
 	defer release()
-	if _, err := m.loadBundle(libraryID); err != nil {
+	bundle, err := m.loadBundle(libraryID)
+	if err != nil {
 		return err
+	}
+	if bundle.Mode != UnsealModePassphrase {
+		return ErrPINNeedsPassphraseMode
 	}
 	key, err := m.copyActiveKeyLocked(libraryID)
 	if err != nil {
 		return err
 	}
 	defer zero(key.dek)
+	var proof []byte
+	if recoveryKey != "" {
+		proof, err = recoveryDEK(bundle, recoveryKey)
+	} else {
+		proof, err = passphraseDEK(bundle, passphrase)
+	}
+	if err != nil {
+		return err
+	}
+	defer zero(proof)
+	if !constantTimeEqual(proof, key.dek) {
+		return ErrUnwrap
+	}
 	salt, err := randomBytes(saltLen)
 	if err != nil {
 		return err

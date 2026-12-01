@@ -14,7 +14,7 @@ import (
 
 const (
 	pinStatusFields = `{ sealed pinEnrolled pinArmed pinAttemptsRemaining }`
-	enrollPINMut    = `mutation E($libraryID: ID!, $pin: String!) { enrollLibraryPin(libraryID: $libraryID, pin: $pin) ` + pinStatusFields + ` }`
+	enrollPINMut    = `mutation E($libraryID: ID!, $pin: String!, $passphrase: String, $recoveryKey: String) { enrollLibraryPin(libraryID: $libraryID, pin: $pin, passphrase: $passphrase, recoveryKey: $recoveryKey) ` + pinStatusFields + ` }`
 	unlockPINMut    = `mutation U($libraryID: ID!, $pin: String!) { unlockLibraryWithPin(libraryID: $libraryID, pin: $pin) ` + pinStatusFields + ` }`
 	removePINMut    = `mutation R($libraryID: ID!) { removeLibraryPin(libraryID: $libraryID) ` + pinStatusFields + ` }`
 	sealLibMut      = `mutation S($libraryID: ID!) { sealEncryptedLibrary(libraryID: $libraryID) { sealed } }`
@@ -47,6 +47,12 @@ func requireGraphError(t *testing.T, rec *httptest.ResponseRecorder, want string
 // unsealed with an Admin Session open for authorizeManager.
 func newPINTestLibrary(t *testing.T) (*Handler, *libencrypt.Manager, string) {
 	t.Helper()
+	return newPINTestLibraryInMode(t, "passphrase")
+}
+
+// newPINTestLibraryInMode is newPINTestLibrary with the given unseal mode.
+func newPINTestLibraryInMode(t *testing.T, mode string) (*Handler, *libencrypt.Manager, string) {
+	t.Helper()
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
 	mgr := libencrypt.NewManagerWithParams(newMemSecretStore(), libencrypt.TestArgon2Params)
@@ -54,7 +60,7 @@ func newPINTestLibrary(t *testing.T) (*Handler, *libencrypt.Manager, string) {
 	libID := newEncryptedLibrary(t, st)
 	openManagerAdminSession(t, st)
 	provision := `mutation P($libraryID: ID!, $unsealMode: String, $passphrase: String) { provisionEncryptedLibrary(libraryID: $libraryID, unsealMode: $unsealMode, passphrase: $passphrase) { recoveryKey } }`
-	rec := postGraphQL(t, handler, authorizeManager, provision, map[string]any{"libraryID": libID, "unsealMode": "passphrase", "passphrase": pinTestPassphrase})
+	rec := postGraphQL(t, handler, authorizeManager, provision, map[string]any{"libraryID": libID, "unsealMode": mode, "passphrase": pinTestPassphrase})
 	if bytes.Contains(rec.Body.Bytes(), []byte(`"errors"`)) {
 		t.Fatalf("provision: %s", rec.Body.String())
 	}
@@ -69,13 +75,23 @@ func TestLibraryPINLifecycleOverGraphQL(t *testing.T) {
 	handler, mgr, libID := newPINTestLibrary(t)
 	lib := map[string]any{"libraryID": libID}
 	withPIN := func(pin string) map[string]any { return map[string]any{"libraryID": libID, "pin": pin} }
+	enrollVars := func(pin, passphrase string) map[string]any {
+		return map[string]any{"libraryID": libID, "pin": pin, "passphrase": passphrase}
+	}
 
 	postGraphQL(t, handler, authorizeManager, sealLibMut, lib)
-	requireGraphError(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, withPIN("246810")), "unlock the library before enrolling a PIN")
+	requireGraphError(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, enrollVars("246810", pinTestPassphrase)), "unlock the library before enrolling a PIN")
 
 	postGraphQL(t, handler, authorizeManager, unsealLibMut, map[string]any{"libraryID": libID, "passphrase": pinTestPassphrase})
-	requireGraphError(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, withPIN("12ab56")), "pin must be 6 to 12 digits")
-	enrolled := pinStatus(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, withPIN("246810")), "enrollLibraryPin")
+	requireGraphError(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, enrollVars("12ab56", pinTestPassphrase)), "pin must be 6 to 12 digits")
+	// An unlocked library and an admin session are not enough: the passphrase
+	// (or Recovery Key) must be presented again and must be right.
+	requireGraphError(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, withPIN("246810")), "passphrase or recoveryKey is required to enroll a PIN")
+	requireGraphError(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, enrollVars("246810", "not the passphrase")), "incorrect passphrase or recovery key")
+	if status, _ := mgr.PINStatus(libID); status.Enrolled {
+		t.Fatalf("refused enrolls left a PIN: %+v", status)
+	}
+	enrolled := pinStatus(t, postGraphQL(t, handler, authorizeManager, enrollPINMut, enrollVars("246810", pinTestPassphrase)), "enrollLibraryPin")
 	if !enrolled.PinEnrolled || !enrolled.PinArmed || enrolled.PinAttemptsRemaining != 5 {
 		t.Fatalf("after enroll = %+v", enrolled)
 	}
@@ -151,5 +167,18 @@ func TestLibraryPINRefusesHiddenAndOtherProfileLibraries(t *testing.T) {
 		if err := call(managerScope()); err == nil || err.Error() != "library is not provisioned" {
 			t.Errorf("%s with the revealed owner = %v", name, err)
 		}
+	}
+}
+
+// TestLibraryPINRefusesAutoModeLibrary: a KEK (auto) mode library cannot take a
+// PIN, since a disk holding the KEK would make the stored record an offline
+// PIN oracle (CORE-3837).
+func TestLibraryPINRefusesAutoModeLibrary(t *testing.T) {
+	handler, mgr, libID := newPINTestLibraryInMode(t, "auto")
+	rec := postGraphQL(t, handler, authorizeManager, enrollPINMut, map[string]any{"libraryID": libID, "pin": "246810", "passphrase": pinTestPassphrase})
+	requireGraphError(t, rec, "a PIN needs a passphrase-mode library")
+	requireGraphError(t, rec, string(ErrorCodeConflict))
+	if status, _ := mgr.PINStatus(libID); status.Enrolled {
+		t.Fatalf("auto-mode library took a PIN: %+v", status)
 	}
 }
