@@ -696,6 +696,11 @@ func (s *Store) MediaIsLive(ctx context.Context, id MediaID) (bool, error) {
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
+	return s.mediaIsLiveLocked(ctx, id)
+}
+
+// mediaIsLiveLocked is MediaIsLive for a caller that holds s.mu.
+func (s *Store) mediaIsLiveLocked(ctx context.Context, id MediaID) (bool, error) {
 	var live bool
 	err := s.catalogR.QueryRowContext(ctx, "SELECT live FROM media WHERE id = ?", id).Scan(&live)
 	if errors.Is(err, sql.ErrNoRows) {

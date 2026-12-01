@@ -665,6 +665,7 @@ type Service struct {
 	feedStreams    FeedStreamRegistrar
 	feedEntries    feedEntryLookup
 	feedPreviews   FeedPreviewLookup
+	liveTuner      LiveTuner
 	partDurations  partDurationCache
 }
 
@@ -1365,6 +1366,10 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if err != nil || len(files) == 0 {
 		// A catalogued feed entry not yet downloaded streams its origin through
 		// the proxy (ADR-0238); anything else without a file is unavailable.
+		// A Live Source tunes a shared server-proxied live stream (ADR-0244).
+		if live, ok, liveErr := s.liveDecision(ctx, scope, media, suffix, timeline, profile, priority, ov); liveErr != nil || ok {
+			return live, liveErr
+		}
 		if feed, ok, feedErr := s.feedStreamDecision(ctx, scope, media, suffix, timeline, profile, priority, ov); feedErr != nil || ok {
 			return feed, feedErr
 		}
