@@ -297,6 +297,179 @@ Requires the `backup` scope and a Profile-bound key. Returns the caller Profile'
 | 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
 | 500 | Backup status could not be read due to an internal failure. | [Error](#error) |
 
+### POST `/v1/backups/{libraryID}/uploads`
+
+Create or resume a resumable camera-backup upload session.
+
+Accepted credentials: `scopedKey`
+
+Required scope: `backup`
+
+Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. The JSON body declares the whole asset's lowercase hex `sha256`, `size` in bytes (at most 64 GiB) and `contentType`. Creating the same (Library, Profile, sha256, size) again returns the existing session with its committed `offset`, so a client that lost the upload ID can resume. When the asset is already backed up the session is returned `complete` and `deduplicated` with its `mediaID`. Quota and disk headroom are reserved for open sessions; a Profile may hold at most 32 open sessions. Sessions expire 24 hours after their last accepted chunk.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `libraryID` | path | string | yes |  |
+
+**Request body** (`application/json`)
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sha256` | string | yes |  |
+| `size` | integer | yes |  |
+| `contentType` | string | yes |  |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 201 | A new upload session was opened. | [BackupUploadSession](#backupuploadsession) |
+| 200 | An existing session for the same asset was returned, or the asset is already backed up. | [BackupUploadSession](#backupuploadsession) |
+| 400 | Invalid sha256, size, contentType, or a Library that is not a Photo Backup Library. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 413 | The declared size exceeds the backup upload size limit. | [Error](#error) |
+| 423 | Backup ingest is paused and must be surfaced to the user. | [BackupMediaResponse](#backupmediaresponse) |
+| 429 | The Profile already holds the maximum number of open upload sessions. | [Error](#error) |
+| 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
+| 503 | Backup encryption is not configured on this server. | [Error](#error) |
+| 507 | Quota or disk-headroom guard refused the upload. | [Error](#error) |
+
+### GET `/v1/backups/{libraryID}/uploads/{uploadID}`
+
+Read the committed offset of a backup upload session.
+
+Accepted credentials: `scopedKey`
+
+Required scope: `backup`
+
+Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. Returns the session with its committed `offset`; the `Upload-Offset` and `Upload-Length` headers carry the same values, so HEAD resumes without a body. Responses are `Cache-Control: no-store`.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `libraryID` | path | string | yes |  |
+| `uploadID` | path | string | yes |  |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 200 | Upload session state. | [BackupUploadSession](#backupuploadsession) |
+| 400 | libraryID or uploadID malformed. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 404 | Upload session unknown, expired, cancelled, or owned by another Profile. | [Error](#error) |
+| 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
+
+### PUT `/v1/backups/{libraryID}/uploads/{uploadID}`
+
+Append one chunk to a backup upload session.
+
+Accepted credentials: `scopedKey`
+
+Required scope: `backup`
+
+Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. The body is raw bytes (at most 64 MiB). Position it with `Content-Range: bytes first-last/total` (total may be `*`) or with `Upload-Offset` plus `Content-Length`. `Upload-Chunk-SHA256` must carry the lowercase hex SHA-256 of the chunk; the chunk is hashed, fsynced and only then committed. A chunk must start at the committed offset; resending an already committed range with the same hash is accepted unchanged. On 409 the response headers carry the committed offset to resume from.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `libraryID` | path | string | yes |  |
+| `uploadID` | path | string | yes |  |
+| `Upload-Chunk-SHA256` | header | string | yes |  |
+| `Content-Range` | header | string | no |  |
+| `Upload-Offset` | header | integer | no |  |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 200 | The chunk was committed; offset is the new committed offset. | [BackupUploadSession](#backupuploadsession) |
+| 400 | Missing or malformed range, offset or chunk hash, a chunk that does not match Upload-Chunk-SHA256, or a total that differs from the session size. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 404 | Upload session unknown, expired, cancelled, or owned by another Profile. | [Error](#error) |
+| 409 | The chunk does not start at the committed offset, or it conflicts with bytes already committed; Upload-Offset carries the offset to resume from. | [Error](#error) |
+| 411 | Content-Length is required when Content-Range is absent. | [Error](#error) |
+| 413 | The chunk exceeds 64 MiB or runs past the declared size. | [Error](#error) |
+| 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
+
+### DELETE `/v1/backups/{libraryID}/uploads/{uploadID}`
+
+Cancel a backup upload session.
+
+Accepted credentials: `scopedKey`
+
+Required scope: `backup`
+
+Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. Discards the session and its staged bytes and releases its quota reservation. Media from an already finalized session is not deleted.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `libraryID` | path | string | yes |  |
+| `uploadID` | path | string | yes |  |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 204 | The session was cancelled. | — |
+| 400 | libraryID or uploadID malformed. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 404 | Upload session unknown, expired, cancelled, or owned by another Profile. | [Error](#error) |
+| 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
+
+### POST `/v1/backups/{libraryID}/uploads/{uploadID}/finalize`
+
+Finalize a backup upload session into Media.
+
+Accepted credentials: `scopedKey`
+
+Required scope: `backup`
+
+Requires the `backup` scope and a Profile-bound key; the session belongs to the caller Profile and target Library. All declared bytes must be committed. The server rejects hostile image headers for image uploads, verifies the whole-asset SHA-256 against the declared `sha256`, encrypts the bytes before durable storage and registers Media through the target Library catalog plane, then discards the staged bytes. A digest mismatch or hostile image discards the session. Finalizing a complete session again returns it unchanged.
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `libraryID` | path | string | yes |  |
+| `uploadID` | path | string | yes |  |
+
+**Request body** (`application/json`)
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `title` | string | no |  |
+| `fileName` | string | no |  |
+| `class` | string (`video`, `audio`, `image`) | no |  |
+| `container` | string | no |  |
+| `codec` | string | no |  |
+
+**Responses**
+
+| Status | Description | Body |
+| --- | --- | --- |
+| 200 | The asset was verified, encrypted and registered as Media. | [BackupUploadSession](#backupuploadsession) |
+| 400 | Invalid finalize body or hostile image bytes. | [Error](#error) |
+| 401 | No valid credential was presented. | [Error](#error) |
+| 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
+| 404 | Upload session unknown, expired, cancelled, or owned by another Profile. | [Error](#error) |
+| 409 | The session is missing bytes; Upload-Offset carries the committed offset. | [Error](#error) |
+| 422 | The uploaded bytes do not match the declared sha256; the session was discarded. | [Error](#error) |
+| 423 | Backup ingest is paused and must be surfaced to the user. | [BackupMediaResponse](#backupmediaresponse) |
+| 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
+| 503 | Backup encryption is not configured on this server. | [Error](#error) |
+| 507 | Quota or disk-headroom guard refused the upload. | [Error](#error) |
+
 ### POST `/v1/backups/media`
 
 Upload one profile-owned backup Media blob.
@@ -436,6 +609,46 @@ Profile-bound backup ingest status for one Library. Paused is explicit so client
 | `libraryID` | string | yes |  |
 | `paused` | boolean | yes |  |
 | `quotaBytes` | integer | yes |  |
+
+### BackupUploadCreateRequest
+
+Declares one whole asset for a resumable backup upload.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sha256` | string | yes |  |
+| `size` | integer | yes |  |
+| `contentType` | string | yes |  |
+
+### BackupUploadFinalizeRequest
+
+Optional catalog metadata applied when a backup upload is finalized.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `title` | string | no |  |
+| `fileName` | string | no |  |
+| `class` | string (`video`, `audio`, `image`) | no |  |
+| `container` | string | no |  |
+| `codec` | string | no |  |
+
+### BackupUploadSession
+
+State of one resumable backup upload session.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `uploadID` | string | yes |  |
+| `libraryID` | string | yes |  |
+| `sha256` | string | yes |  |
+| `size` | integer | yes |  |
+| `contentType` | string | yes |  |
+| `offset` | integer | yes | Bytes committed so far; the next chunk starts here. |
+| `complete` | boolean | yes |  |
+| `deduplicated` | boolean | yes |  |
+| `mediaID` | string | no |  |
+| `expiresAt` | string | yes |  |
+| `maxChunkBytes` | integer | yes |  |
 
 ### BackupMediaResponse
 
