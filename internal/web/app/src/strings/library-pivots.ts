@@ -1,5 +1,6 @@
 import { feedStrings } from "./feeds";
 import { karaokeLibraryStrings } from "./karaoke-library";
+import { libraryPlacesStrings } from "./library-places";
 
 export const libraryPivotStrings = {
   en: {
@@ -37,6 +38,7 @@ export const libraryPivotStrings = {
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.en,
     ...karaokeLibraryStrings.en,
+    ...libraryPlacesStrings.en,
   },
   fr: {
     libraryPivotsLabel: "Vues de la bibliothèque",
@@ -70,6 +72,7 @@ export const libraryPivotStrings = {
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.fr,
     ...karaokeLibraryStrings.fr,
+    ...libraryPlacesStrings.fr,
   },
   de: {
     libraryPivotsLabel: "Bibliotheksansichten",
@@ -103,6 +106,7 @@ export const libraryPivotStrings = {
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.de,
     ...karaokeLibraryStrings.de,
+    ...libraryPlacesStrings.de,
   },
   es: {
     libraryPivotsLabel: "Vistas de la biblioteca",
@@ -136,6 +140,7 @@ export const libraryPivotStrings = {
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.es,
     ...karaokeLibraryStrings.es,
+    ...libraryPlacesStrings.es,
   },
   pt: {
     libraryPivotsLabel: "Vistas da biblioteca",
@@ -169,5 +174,6 @@ export const libraryPivotStrings = {
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.pt,
     ...karaokeLibraryStrings.pt,
+    ...libraryPlacesStrings.pt,
   },
 } as const;
