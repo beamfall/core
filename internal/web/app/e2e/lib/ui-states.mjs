@@ -36,6 +36,7 @@ export const VIEWER_ROUTES = Object.freeze([
   "/n/:nodeId/categories",
   "/n/:nodeId/feeds",
   "/n/:nodeId/favorites",
+  "/n/:nodeId/hidden",
   "/n/:nodeId/feeds/:subscriptionId",
   "/entity/:entityId",
   "/media/*",
@@ -60,6 +61,7 @@ export const VIEWER_ROUTES = Object.freeze([
   "/party",
   "/party/stage/:sessionID",
   "/watch/*",
+  "/live/:libraryId/:sourceId",
 ]);
 
 // areas/manage/index.tsx, under /manage/*.
