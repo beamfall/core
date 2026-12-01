@@ -11,12 +11,28 @@ import (
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/store/storetest"
 )
 
 type fakeShowStore struct {
 	entities  []store.Entity
 	relations []store.EntityRelation
 	entries   []store.SubscriptionEntry
+	encrypted bool
+	// notFound is the store's own missing-Entity error.
+	notFound error
+}
+
+func (f *fakeShowStore) LibraryEncrypted(context.Context, store.LibraryID) (bool, error) {
+	return f.encrypted, nil
+}
+func (f *fakeShowStore) Entity(_ context.Context, id store.EntityID, _ store.LibraryFilter) (store.Entity, error) {
+	for _, e := range f.entities {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	return store.Entity{}, f.notFound
 }
 
 func (f *fakeShowStore) LibraryPluginID(context.Context, store.LibraryID) (string, error) {
@@ -145,5 +161,46 @@ func TestPublishContainerRetriesItemArtworkInsteadOfKeepingFallback(t *testing.T
 	}
 	if art.posters["m-own"] == "" {
 		t.Fatal("item poster not retried")
+	}
+}
+
+// storeEntityNotFound returns the error a real store reports for a missing
+// Entity, so the fake answers exactly as *store.Store does.
+func storeEntityNotFound(t *testing.T) error {
+	t.Helper()
+	_, err := storetest.Open(t).Entity(context.Background(), "no-such-entity", store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if !store.IsEntityNotFound(err) {
+		t.Fatalf("missing entity error = %v", err)
+	}
+	return err
+}
+
+func TestContainerMissingUntilContainerPublished(t *testing.T) {
+	ctx := context.Background()
+	st := &fakeShowStore{notFound: storeEntityNotFound(t)}
+	art := &fakeShowArtwork{entityPoster: map[store.EntityID]bool{}, posters: map[store.MediaID]string{}, thumbs: map[store.MediaID]bool{}}
+	p := newSubscriptionContainers(st, fakeBundles{feedBundle()}, art, fakeShowFetcher{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sub := store.Subscription{ID: "sub-1", LibraryID: "lib-1"}
+	if missing, err := p.ContainerMissing(ctx, sub); err != nil || !missing {
+		t.Fatalf("before publish: missing=%t err=%v", missing, err)
+	}
+	if err := p.PublishContainer(ctx, sub, scrape.FeedDocument{Title: "Tower"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if missing, err := p.ContainerMissing(ctx, sub); err != nil || missing {
+		t.Fatalf("after publish: missing=%t err=%v", missing, err)
+	}
+}
+
+func TestContainerMissingFalseWithoutContainerKindOrForEncryptedLibrary(t *testing.T) {
+	ctx := context.Background()
+	sub := store.Subscription{ID: "sub-1", LibraryID: "lib-1"}
+	noKind := newSubscriptionContainers(&fakeShowStore{notFound: storeEntityNotFound(t)}, fakeBundles{plugin.Bundle{}}, nil, nil, slog.Default())
+	if missing, err := noKind.ContainerMissing(ctx, sub); err != nil || missing {
+		t.Fatalf("no container kind: missing=%t err=%v", missing, err)
+	}
+	encrypted := newSubscriptionContainers(&fakeShowStore{encrypted: true, notFound: storeEntityNotFound(t)}, fakeBundles{feedBundle()}, nil, nil, slog.Default())
+	if missing, err := encrypted.ContainerMissing(ctx, sub); err != nil || missing {
+		t.Fatalf("encrypted library: missing=%t err=%v", missing, err)
 	}
 }

@@ -1,0 +1,4 @@
+- [x] `internal/ingest`: ask `ContainerMissing` before a conditional fetch and drop validators when missing
+- [x] `internal/app`: `subscriptionContainers.ContainerMissing`
+- [x] Tests: poller refetches while the container is missing and reuses validators after; missing is false without a container kind or for an encrypted Library
+- [ ] Verify read-only on Tower after deploy that existing podcast Subscriptions show containers (lander)
