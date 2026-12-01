@@ -223,21 +223,24 @@ func TestHistoryTokensIssuedBehindAFenceClearIt(t *testing.T) {
 	}
 }
 
-// Fences that no live token can still be refused by are dropped by the next
-// purge, and a purge with no token holder records none.
+// A fence outlives the tokens it refused, because unguarded reports are
+// fenced by their event time: it is kept per Media for the replay window and
+// then folded into the all-Media fence, so the table stays bounded and a
+// report a folded fence ignored stays ignored (CORE-3838).
 func TestPurgeFenceRowsAreBounded(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
-	if err := st.fenceMediaPurge(ctx, []MediaID{"media-a", "media-b"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := fenceRows(t, st); got != 0 {
-		t.Fatalf("fence rows with no token holder = %d, want 0", got)
-	}
-
 	base := time.Now().UTC()
 	st.now = func() time.Time { return base }
-	owner, _ := historyOwner(t, st, "profile-default")
+	erased := func(media MediaID, at time.Time) bool {
+		t.Helper()
+		got, err := unguardedReportErasedTx(ctx, st.eventsW, "", media, at.UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// No owner holds a token yet; unguarded reports still need the fence.
 	if err := st.fenceMediaPurge(ctx, []MediaID{"media-a", "media-b"}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,21 +250,38 @@ func TestPurgeFenceRowsAreBounded(t *testing.T) {
 	if got := fenceRows(t, st); got != 2 {
 		t.Fatalf("fence rows = %d, want 2 (one per Media, re-purge updates in place)", got)
 	}
-
-	// Every live token is now replaced after those fences.
-	st.now = func() time.Time { return base.Add(time.Hour) }
-	if err := st.refreshLiveHistoryTokens(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if historyCurrent(t, st, owner) == "" {
-		t.Fatal("refresh dropped the live token")
-	}
-	st.now = func() time.Time { return base.Add(2 * time.Hour) }
+	historyOwner(t, st, "profile-default")
+	// The live token is issued after those fences, so they refuse no guarded
+	// report any more. Inside the replay window they are kept all the same.
+	st.now = func() time.Time { return base.Add(unguardedReplayWindow - time.Hour) }
 	if err := st.fenceMediaPurge(ctx, []MediaID{"media-c"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := fenceRows(t, st); got != 1 {
-		t.Fatalf("fence rows after the spent ones were dropped = %d, want 1", got)
+	if got := fenceRows(t, st); got != 3 {
+		t.Fatalf("fence rows inside the replay window = %d, want 3", got)
+	}
+	if !erased("media-a", base.Add(-time.Minute)) || erased("media-z", base.Add(-time.Minute)) {
+		t.Fatal("inside the window the fence is per Media")
+	}
+
+	// Past the window the spent fences fold into the all-Media fence.
+	// media-c is newer than the live token, so it still fences by Media.
+	st.now = func() time.Time { return base.Add(unguardedReplayWindow + time.Hour) }
+	if err := st.fenceMediaPurge(ctx, []MediaID{"media-d"}); err != nil {
+		t.Fatal(err)
+	}
+	var folded int64
+	if err := st.eventsW.QueryRow(`SELECT erased_at_ms FROM history_deletion_erased WHERE operation_id = ?`, mediaPurgeFenceAll).Scan(&folded); err != nil {
+		t.Fatalf("all-Media fence: %v", err)
+	}
+	if got := fenceRows(t, st); got != 3 || folded < base.UnixMilli() {
+		t.Fatalf("fence rows = %d, all-Media stamp = %d; want 3 rows (all, media-c, media-d) stamped at %d or later", got, folded, base.UnixMilli())
+	}
+	if !erased("media-a", base.Add(-time.Minute)) || !erased("media-z", base.Add(-time.Minute)) {
+		t.Fatal("a folded fence admitted a report it ignored before")
+	}
+	if erased("media-a", base.Add(time.Hour)) {
+		t.Fatal("the all-Media fence ignored a report made after the folded purges")
 	}
 }
 
