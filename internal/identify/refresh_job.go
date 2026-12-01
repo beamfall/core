@@ -50,6 +50,8 @@ type RefreshJobStore interface {
 	LibraryMediaIDsAfter(ctx context.Context, libraryID store.LibraryID, after store.MediaID, limit int) ([]store.MediaID, error)
 	UpdateJobCheckpoint(ctx context.Context, id store.JobID, leaseOwner string, checkpoint []byte, progress store.JobProgress, now time.Time) error
 	RenewJobLease(ctx context.Context, id store.JobID, leaseOwner string, now time.Time) (time.Time, error)
+	LibraryJobCursor(ctx context.Context, libraryID store.LibraryID, jobID store.JobID) (store.MediaID, bool, error)
+	SetLibraryJobCursor(ctx context.Context, libraryID store.LibraryID, jobID store.JobID, cursor store.MediaID) error
 }
 
 // NewRefreshJob builds the background refresh job for one Library. The dedupe
@@ -101,7 +103,20 @@ func RefreshJobHandler(st RefreshJobStore, service *Service, pace time.Duration)
 			}
 			checkpoint.Total = len(all)
 		}
-		ids, err := st.LibraryMediaIDsAfter(ctx, libraryID, store.MediaID(checkpoint.LastID), refreshJobBatchSize+1)
+		// An Encrypted Library's cursor lives on its own plane (CORE-0706), so
+		// the shared job checkpoint never names one of its Media.
+		cursor := store.MediaID(checkpoint.LastID)
+		planeCursor, private, err := st.LibraryJobCursor(ctx, libraryID, job.ID)
+		if err != nil {
+			return jobs.Result{}, err
+		}
+		if private {
+			if planeCursor != "" {
+				cursor = planeCursor
+			}
+			checkpoint.LastID = ""
+		}
+		ids, err := st.LibraryMediaIDsAfter(ctx, libraryID, cursor, refreshJobBatchSize+1)
 		if err != nil {
 			return jobs.Result{}, err
 		}
@@ -132,8 +147,11 @@ func RefreshJobHandler(st RefreshJobStore, service *Service, pace time.Duration)
 			default:
 				checkpoint.Failed++
 			}
-			checkpoint.LastID = string(id)
+			cursor = id
 			done++
+		}
+		if !private {
+			checkpoint.LastID = string(cursor)
 		}
 		checkpoint.Version = 1
 		if checkpoint.Total < checkpoint.processed() {
@@ -154,7 +172,20 @@ func RefreshJobHandler(st RefreshJobStore, service *Service, pace time.Duration)
 		if err := st.UpdateJobCheckpoint(context.WithoutCancel(ctx), job.ID, job.LeaseOwner, data, progress, time.Now().UTC()); err != nil {
 			return jobs.Result{}, err
 		}
-		if len(ids) > done || ctx.Err() != nil {
+		yielded := len(ids) > done || ctx.Err() != nil
+		if private {
+			// The plane cursor moves only after the checkpoint landed under the
+			// lease, so a crash between them replays the batch rather than
+			// skipping it. A finished walk clears it.
+			next := cursor
+			if !yielded {
+				next = ""
+			}
+			if err := st.SetLibraryJobCursor(context.WithoutCancel(ctx), libraryID, job.ID, next); err != nil {
+				return jobs.Result{}, err
+			}
+		}
+		if yielded {
 			return jobs.Result{Checkpoint: data}, jobs.ErrYielded
 		}
 		return jobs.Result{}, nil
