@@ -600,6 +600,20 @@ func (c OperationCipher) SealDBFile(libraryID, workingPath, ciphertextPath strin
 	return wipeFile(workingPath)
 }
 
+// EncryptFile seals one plaintext file under the operation's candidate key. It
+// writes through a same-directory temp file and renames it into place, so
+// ciphertextPath may equal plaintextPath: a crash leaves either the whole
+// plaintext or the whole ciphertext, never a torn mix (CORE-3761).
+func (c OperationCipher) EncryptFile(libraryID, plaintextPath, ciphertextPath string, obj ObjectContext) error {
+	if libraryID != c.owner || obj.LibraryID != c.owner {
+		return ErrSecretOwnership
+	}
+	if _, err := obj.encode(); err != nil {
+		return err
+	}
+	return encryptFileWithDEK(plaintextPath, ciphertextPath, c.dek, c.format, obj)
+}
+
 func decryptFileIfPresent(ciphertextPath, workingPath string, dek []byte, format int, obj ObjectContext) error {
 	if _, err := os.Stat(ciphertextPath); errors.Is(err, os.ErrNotExist) {
 		return nil
