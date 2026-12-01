@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  CircleDot,
   FolderPlus,
   Heart,
   ImageIcon,
@@ -42,8 +43,10 @@ import {
 } from "../lib/imageViewer";
 import { mediaPath } from "../lib/mediaAddress";
 import { fetchMedia, fetchMediaDetailFields } from "../lib/mediaDetail";
+import { createHold, type HoldGesture, motionPartOf } from "../lib/motionPart";
 import { endPlayback, isRevealTerminalStatus } from "../lib/playback";
 import { useCanonicalMediaAddress, useMediaAddress } from "../lib/useCanonicalMediaAddress";
+import { useMotionPlayback } from "../lib/useMotionPlayback";
 import "./image-viewer.css";
 import { fieldDisplayValue, viewerFacingFields } from "../lib/viewerFields";
 import {
@@ -189,6 +192,14 @@ export function ImageViewerPage() {
   // at /view on its own belongs to the player.
   const clip = !!media && isClipClass(media.mediaClass) && (index >= 0 || trashedHere);
   const viewable = !!media && (isImageClass(media.mediaClass) || clip);
+  // A Live Photo still plays its paired motion clip on a press-and-hold or
+  // from the LIVE badge (CORE-2987).
+  const motionPart = clip ? null : motionPartOf(media);
+  const motion = useMotionPlayback(mediaId ?? undefined, motionPart);
+  const motionRef = useRef(motion);
+  motionRef.current = motion;
+  const hold = useRef<HoldGesture | null>(null);
+  hold.current ??= createHold(() => motionRef.current.play());
 
   useDocumentTitle(revealed ? null : media?.title || "", t("brand"));
   useCanonicalMediaAddress("view", media, viewable);
@@ -528,8 +539,13 @@ export function ImageViewerPage() {
     if ((event.target as HTMLElement | null)?.closest("button")) return;
     drag.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y, moved: false };
     event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (motionPart && scale === 1) {
+      motion.prepare();
+      hold.current?.press(event.clientX, event.clientY);
+    }
   }
   function onPointerMove(event: PointerEvent<HTMLDivElement>) {
+    hold.current?.move(event.clientX, event.clientY);
     const start = drag.current;
     if (!start) return;
     const dx = event.clientX - start.x;
@@ -540,6 +556,11 @@ export function ImageViewerPage() {
   function onPointerUp(event: PointerEvent<HTMLDivElement>) {
     const start = drag.current;
     drag.current = null;
+    // A hold that played the motion clip ends it on release, never a swipe.
+    if (hold.current?.release()) {
+      motion.stop();
+      return;
+    }
     if (!start || scale > 1) return;
     const dx = event.clientX - start.x;
     if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(event.clientY - start.y)) {
@@ -677,11 +698,13 @@ export function ImageViewerPage() {
         <div
           className="bf-image-viewer-stage"
           data-testid="image-viewer-stage"
+          data-live={motionPart ? "" : undefined}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={() => {
             drag.current = null;
+            if (hold.current?.release()) motion.stop();
           }}
           onDoubleClick={() => zoomTo(scale > 1 ? 1 : 2)}
           onWheel={(event) => {
@@ -697,6 +720,22 @@ export function ImageViewerPage() {
           >
             {derivative && !showOriginal && (
               <img key={derivative} src={derivative} alt={title} draggable={false} />
+            )}
+            {motion.playing && motion.url && (
+              <video
+                key={motion.url}
+                className="bf-image-viewer-motion"
+                src={motion.url}
+                aria-hidden
+                muted
+                playsInline
+                autoPlay
+                onPlaying={(event) => {
+                  event.currentTarget.dataset.playing = "";
+                }}
+                onEnded={motion.stop}
+                onError={motion.stop}
+              />
             )}
             {clip && originalHere?.url && originalHere.state !== "failed" && (
               <video
@@ -780,6 +819,18 @@ export function ImageViewerPage() {
                 {t("imageViewerOriginalUnavailable")}
               </p>
             )
+          )}
+          {motionPart && (
+            <button
+              type="button"
+              className="bf-image-viewer-button bf-image-viewer-live"
+              aria-pressed={motion.playing}
+              aria-label={t("imageViewerPlayLive")}
+              onClick={() => (motion.playing ? motion.stop() : motion.play())}
+            >
+              <CircleDot aria-hidden />
+              <span aria-hidden>{t("imageViewerLive")}</span>
+            </button>
           )}
           {previous && (
             <button

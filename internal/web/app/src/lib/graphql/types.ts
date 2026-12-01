@@ -368,6 +368,8 @@ export interface GenericMediaInfo {
   artworkSlots?: Record<string, string>;
   /** Linked Entities in plugin declaration order; only the media(id) read fills it. */
   credits?: MediaCredit[];
+  /** An image's paired motion clip (Live Photo, CORE-2987); only the media(id) read fills it. */
+  motionPart?: { mediaID: string; durationMs: number };
   /** The identifying scraper's declared credit; only the media(id) read fills it. */
   metadataAttribution?: MetadataAttribution;
   /** The stored structural ordinals (CORE-2469); only the media(id) read fills them. */
