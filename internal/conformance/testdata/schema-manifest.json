@@ -1725,6 +1725,11 @@
     "tier": "session"
   },
   {
+    "field": "setmediahidden",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setmediarelation",
     "effect": "write",
     "tier": "session"

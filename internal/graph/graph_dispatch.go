@@ -838,6 +838,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setdevicerole":                      newFieldHandler("setDeviceRole", "setDeviceRole", fieldMutation, roleSession|roleAdmin, 145),
 	"setextensionpreauthorization":       newFieldHandler("setExtensionPreauthorization", "setExtensionPreauthorization", fieldMutation, roleSession|roleAdmin, 96),
 	"setfavorite":                        newFieldHandler("setFavorite", "setFavorite", fieldMutation, roleSession, 34),
+	"setmediahidden":                     newFieldHandler("setMediaHidden", "setMediaHidden", fieldMutation, roleSession, 34),
 	"setfollow":                          newFieldHandler("setFollow", "setFollow", fieldMutation, roleSession, 53),
 	"setfollownewentryroute":             newFieldHandler("setFollowNewEntryRoute", "setFollowNewEntryRoute", fieldMutation, roleSession, 53),
 	"refreshsubscription":                newFieldHandler("refreshSubscription", "refreshSubscription", fieldMutation, roleSession, 53),
@@ -1655,6 +1656,12 @@ func dispatchFieldBlock034(dispatch *fieldDispatchContext) response {
 	if fields["setfavorite"] {
 		media, err := h.setFavorite(ctx, scope, req)
 		if resp := resolveField(dispatch, "setfavorite", media, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["setmediahidden"] {
+		media, err := h.setMediaHidden(ctx, scope, req)
+		if resp := resolveField(dispatch, "setmediahidden", media, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

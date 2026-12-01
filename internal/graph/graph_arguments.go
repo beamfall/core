@@ -1046,6 +1046,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "favorite", Kind: "boolean"},
 		{Name: "mediaID", Kind: "string"},
 	},
+	"setmediahidden": {
+		{Name: "hidden", Kind: "boolean"},
+		{Name: "mediaID", Kind: "string"},
+	},
 	"setfollow": {
 		{Name: "id", Kind: "string", Optional: true},
 		{Name: "on", Kind: "boolean", Optional: true},

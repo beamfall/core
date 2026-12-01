@@ -5970,6 +5970,10 @@ type MediaInfo struct {
 	Summary   string `json:"summary,omitempty"`
 	Year      int    `json:"year,omitempty"`
 	Favorited bool   `json:"favorited"`
+	// Hidden reports that the viewing Profile hid this photo (CORE-3804). It
+	// is only ever true for the owner's revealed session, the one session that
+	// can see a Hidden item at all.
+	Hidden bool `json:"hidden,omitempty"`
 	// DurationSeconds and MediaClass are the stored runtime and playback
 	// class; filled by the media(id) and mediaRelations reads and omitted when
 	// unknown, so a client can render a track-list row or card (CORE-1635,
@@ -6064,12 +6068,17 @@ func (h *Handler) mediaInfo(ctx context.Context, scope auth.Scope, media store.M
 	if err != nil {
 		return MediaInfo{}, err
 	}
+	hidden, err := h.store.MediaHidden(ctx, media.ID, scope.LibraryFilter())
+	if err != nil {
+		return MediaInfo{}, err
+	}
 	return MediaInfo{
 		ID:        string(media.ID),
 		Title:     media.Title,
 		Summary:   media.Summary,
 		Year:      media.Year,
 		Favorited: favorited,
+		Hidden:    hidden,
 	}, nil
 }
 
@@ -6228,6 +6237,37 @@ func (h *Handler) setFavorite(ctx context.Context, scope auth.Scope, req request
 		return MediaInfo{}, clientError("unknown media")
 	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
+	if err != nil {
+		return MediaInfo{}, clientError("unknown media")
+	}
+	return h.mediaInfo(ctx, scope, media)
+}
+
+// setMediaHidden hides a photo from every Profile but the caller, or returns
+// it to the shared Library (CORE-3804). Only the caller's revealed session may
+// change or see the flag; any other caller gets the same "unknown media" a
+// missing item gets, so the mutation is not an oracle for Hidden items.
+func (h *Handler) setMediaHidden(ctx context.Context, scope auth.Scope, req request) (MediaInfo, error) {
+	mediaID := store.MediaID(trimmedVariable(req, "mediaID"))
+	if mediaID == "" {
+		return MediaInfo{}, clientError("mediaID is required")
+	}
+	v := newVars(req)
+	hidden, ok := v.Bool("hidden")
+	if err := v.Err(); err != nil {
+		return MediaInfo{}, err
+	}
+	if !ok {
+		return MediaInfo{}, clientError("hidden is required")
+	}
+	if !scope.Revealed {
+		return MediaInfo{}, clientError("unknown media")
+	}
+	filter := scope.LibraryFilter()
+	if err := h.store.SetMediaHidden(ctx, scope.ProfileID, mediaID, hidden, filter); err != nil {
+		return MediaInfo{}, clientError("unknown media")
+	}
+	media, err := h.store.Media(ctx, mediaID, filter)
 	if err != nil {
 		return MediaInfo{}, clientError("unknown media")
 	}
@@ -7640,6 +7680,7 @@ var mutationFields = map[string]bool{
 	"setrating":                          true,
 	"setcontinuewatchinghidden":          true,
 	"setfavorite":                        true,
+	"setmediahidden":                     true,
 	"partystart":                         true,
 	"partyend":                           true,
 	"partyupdate":                        true,

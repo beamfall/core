@@ -89,7 +89,7 @@ func (s *Store) SetMediaHidden(ctx context.Context, profileID ProfileID, mediaID
 // MediaHidden reports whether mediaID is Hidden by the filter's viewer. It
 // answers false for a Media the viewer cannot see.
 func (s *Store) MediaHidden(ctx context.Context, mediaID MediaID, filter LibraryFilter) (bool, error) {
-	if filter.ViewerProfileID == "" {
+	if filter.ViewerProfileID == "" || !filter.Revealed {
 		return false, nil
 	}
 	s.mu.RLock()
@@ -132,12 +132,11 @@ func (s *Store) hiddenItemsSQL(ctx context.Context, filter LibraryFilter, limit,
 		for rows.Next() {
 			var row hiddenRow
 			if err := rows.Scan(&row.id, &row.at); err != nil {
-				rows.Close()
-				return nil, err
+				return nil, errors.Join(err, rows.Close())
 			}
 			hidden = append(hidden, row)
 		}
-		if err := rows.Close(); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, err
 		}
 	}
