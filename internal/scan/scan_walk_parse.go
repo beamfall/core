@@ -98,6 +98,11 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 	hasMediaSubdirs := false
 	var candidates []string
 	for _, entry := range entries {
+		// Each entry costs a stat, and each subfolder a listing, on what may
+		// be a slow share a starting transcode needs (CORE-2430).
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
+		}
 		if entry.IsDir() {
 			if skipExcludedScanDirectory(entry.Name(), true) == nil && s.dirHasNonImageMedia(filepath.Join(dir, entry.Name())) {
 				hasMediaSubdirs = true
@@ -114,6 +119,12 @@ func (s *scanWalkState) preflightDirectory(path string) (*contextualDirectoryPre
 		}
 	}
 	probes := s.probeSiblings(candidates)
+	// A cancelled scan stops probing and leaves empty probes behind. They
+	// are not evidence: deciding on them would refuse a folder the plugin
+	// accepts once its files are probed.
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
 	nonImageProbes := make(map[string]ParseProbe, len(candidates))
 	nonImageFirst := ""
 	for i, candidate := range candidates {
