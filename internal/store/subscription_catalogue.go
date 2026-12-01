@@ -395,7 +395,11 @@ func (s *Store) SubscriptionBackCatalogue(ctx context.Context, id SubscriptionID
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT guid FROM subscription_seen_entry
 		WHERE subscription_id = ? AND path = '' AND seen_at_ms = 0
 	`, id)
@@ -423,7 +427,11 @@ func (s *Store) RecordInitialSubscriptionDownloads(ctx context.Context, id Subsc
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -580,7 +588,11 @@ func (s *Store) subscriptionEntries(ctx context.Context, id SubscriptionID, incl
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, subscriptionEntryColumns+`
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, subscriptionEntryColumns+`
 		WHERE se.subscription_id = ? AND (? OR m.trashed_at_ms IS NULL)
 		ORDER BY se.feed_position, se.first_seen_at_ms, se.guid`, id, includeTrashed)
 	if err != nil {
@@ -609,7 +621,11 @@ func (s *Store) SubscriptionEntryPollDates(ctx context.Context, id SubscriptionI
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT guid, published_at_ms, first_seen_at_ms
 		FROM subscription_entry
 		WHERE subscription_id = ?
@@ -646,7 +662,14 @@ func (s *Store) SubscriptionEntryForMedia(ctx context.Context, mediaID MediaID) 
 	if err := s.guardLocked(); err != nil {
 		return SubscriptionEntry{}, Subscription{}, false, err
 	}
-	entry, err := scanSubscriptionEntryRow(s.catalogR.QueryRowContext(ctx, subscriptionEntryColumns+`
+	plane, err := s.catalogPlaneForMediaLocked(ctx, mediaID)
+	if errors.Is(err, errPlaneMediaNotFound) {
+		return SubscriptionEntry{}, Subscription{}, false, nil
+	}
+	if err != nil {
+		return SubscriptionEntry{}, Subscription{}, false, err
+	}
+	entry, err := scanSubscriptionEntryRow(plane.reader.QueryRowContext(ctx, subscriptionEntryColumns+`
 		WHERE se.media_id = ? ORDER BY se.first_seen_at_ms, se.subscription_id, se.guid LIMIT 1`, mediaID).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SubscriptionEntry{}, Subscription{}, false, nil
@@ -654,7 +677,8 @@ func (s *Store) SubscriptionEntryForMedia(ctx context.Context, mediaID MediaID) 
 	if err != nil {
 		return SubscriptionEntry{}, Subscription{}, false, err
 	}
-	subscription, err := scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, entry.SubscriptionID))
+	subscription, err := scanSubscription(plane.reader.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, entry.SubscriptionID))
+	subscription.Encrypted = plane.encrypted
 	if err != nil {
 		return SubscriptionEntry{}, Subscription{}, false, err
 	}
@@ -681,7 +705,11 @@ func (s *Store) SetSubscriptionEntryDownload(ctx context.Context, id Subscriptio
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription_entry SET download_state = ?, download_path = ?
 		WHERE subscription_id = ? AND guid = ?
 	`, state, strings.TrimSpace(path), id, guid)
@@ -701,8 +729,12 @@ func (s *Store) SubscriptionDownloadPolicy(ctx context.Context, id SubscriptionI
 	if err := s.guardLocked(); err != nil {
 		return SubscriptionPolicy{}, err
 	}
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return SubscriptionPolicy{}, err
+	}
 	var policy SubscriptionPolicy
-	err := s.catalogR.QueryRowContext(ctx, `
+	err = plane.reader.QueryRowContext(ctx, `
 		SELECT download_policy, download_latest_n FROM subscription WHERE id = ?
 	`, id).Scan(&policy.Policy, &policy.LatestN)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -739,7 +771,11 @@ func (s *Store) SetSubscriptionDownloadPolicy(ctx context.Context, id Subscripti
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx, `
+	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
 		UPDATE subscription
 		SET download_policy = ?, download_latest_n = ?, etag = '', last_modified = '',
 		    next_poll_at_ms = CASE WHEN retired_at_ms = 0 THEN 0 ELSE next_poll_at_ms END
