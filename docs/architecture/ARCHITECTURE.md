@@ -150,6 +150,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `lyrics` | Local lyric reads for audio files: LRC and plain-text same-name sidecars through a rooted, size-bounded open, and ID3v2 SYLT/USLT frames (CORE-1638) | — |
 | `l10n` | Server-text localization: the vendored shared locale declaration, per-locale catalogs, request locale negotiation (profile preference, `Accept-Language`, source locale) | — |
 | `logtail` | Bounded in-memory tail of the most recent operator log lines, redacted before they are kept, for the console server-log read (CORE-1716) | — |
+| `livetune` | Live Source tune sessions: one shared FFmpeg live HLS session per (Live Source, rendition) fed from the egress-gated origin over stdin, idle grace, concurrent-tune limit, and the live stream route handler (CORE-3775) | 0244 D4 |
 | `restorestage` | Staged restore from the console: decrypts a backup into the data directory and leaves a staged marker; the next start applies it under the server lock, and a restore journal left by an interrupted apply blocks later starts (CORE-1720) | 0115 |
 | `identify` | Identify/apply pipeline, confidence thresholds, Unmatched queue, match pinning, and per-field source precedence | 0003 §4, 0009 §8 |
 | `ingest` | Subscription feed poller and enclosure ingest through the hardened scrape/scan path | 0030 §7, 0020 |
@@ -221,6 +222,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `lyrics` | — (leaf; local lyric reads for the `mediaLyrics` graph read; stdlib only, no internal deps) |
 | `l10n` | — (leaf; server-text catalogs and locale negotiation, CORE-2102; stdlib and `golang.org/x/text` only) |
 | `logtail` | redact (in-memory tail of redacted operator log lines for the console server-log read, CORE-1716) |
+| `livetune` | store, auth, ffmpeg, governor, streamtoken, plugin (ADR-0244 D4: resolves the origin through consumer-side Resolver and Opener seams the composition root adapts to the live-source plugin and `scrape`'s SSRF gate; the origin URL is never stored or logged) |
 | `restorestage` | store, backup (staged restore, CORE-1720: `backup` decrypts the set, `store` reads the manifest and checks the restore identity; the apply runs in `cmd/beamfall` under the server lock) |
 | `causation` | — (leaf; ADR-0125 Integration Worker global-chain budget, per-worker action rate, authenticated causation tokens, and bounded/coalesced abort feed; stdlib only) |
 | `apptest` | app, config, plugin, store (in-process E2E test harness, mirrors `store/storetest` but top-level next to `app`: boots the composition root over `httptest` for the I/O E2E track. Test-support only, never imported by production code) |
@@ -260,7 +262,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `remoteart` | — (leaf; CORE-2966: serves only image addresses the graph registered, through a consumer-side egress-guarded `Fetcher` seam that `app` fills with the `scrape` engine; size cap, image-type sniffing, fetch budget and bounded cache) |
 | `identify` | store, artwork, scrape, plugin, jobs (CORE-1136: the Library-wide metadata refresh job handler) |
 | `ingest` | store, jobs, scan, scrape |
-| `playback` | store, auth, ffmpeg, governor, streamtoken, encderiv — CORE-1968: live HLS for an Encrypted Library starts its transcode through the encderiv loopback source, so plaintext never leaves the protected plane |
+| `playback` | store, auth, ffmpeg, governor, streamtoken, encderiv, livetune — CORE-3775: live Media tunes through the shared live session manager; CORE-1968: live HLS for an Encrypted Library starts its transcode through the encderiv loopback source, so plaintext never leaves the protected plane |
 | `mediahttp` | store, artwork, genassets, playback, streamtoken, auth |
 | `proxytee` | store, auth, scrape, streamtoken (ADR-0052 §2.1: Stream-Token'd proxy-tee stream + provisional→archived promotion; origin fetch through `scrape`'s SSRF gate) |
 | `offlinepack` | store, auth, streamtoken, encderiv — ADR-0098 area 6: the **generic, domain-agnostic** Offline Pack substrate. Owns pack rows/items, Pack-subject Stream Token grants (a `Grant.PackID`, not a fake Media subject), per-target validation through a `TargetResolver` plugin registry, manifest building (visible-only), and the `http.HandlerFunc` manifest/key serving with the dual revoke/relock/seal byte-denial check. Carries **no** music vocabulary — the Music target resolvers live in the Music plugin, registered via a core adapter. Mounted into `server` via the `SetProxyTee`-style `http.HandlerFunc` seam, so no `server → offlinepack` edge. |
