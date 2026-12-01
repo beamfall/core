@@ -1,0 +1,6 @@
+- [x] Add `SubscriptionFollowerCount` and `SubscriptionSettings` / `SetSubscriptionSettings` to `internal/store`
+- [x] Add `followerCount`, `subscriptionSettings`, `setSubscriptionSettings`, and `setFeedDirectoryCredentials` to `internal/graph` and `cmd/beamfall`
+- [x] Enforce `viewerFollowAllowed` and household default policy in `followFeed`
+- [x] Regenerate wire contract goldens and verify Go & conformance tests
+- [x] Update web GraphQL client, i18n strings (en, fr, de, es, pt), and `SubscriptionsPage.tsx`
+- [x] Add Vitest unit tests and Playwright E2E spec on the fixture server
