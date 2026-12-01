@@ -1,4 +1,4 @@
-# Duplicate merges recheck live Library visibility at write time
+# Duplicate merges and trash restore recheck live Library visibility at write time
 
 Tickets: CORE-3164 (`queue:core:main`), closing its residual gap CORE-3768.
 
@@ -24,8 +24,11 @@ trash duplicates in a Library it no longer sees.
   journaled.
 - The write commits through the shared deadline check, so a session that expires or loses admin
   elevation before commit refuses the merge.
-- The three GraphQL resolvers pass a bound write filter: `mergeMedia` requires Manager,
-  the two Health merges require admin.
+- `RestoreMedia` (`restoreMedia`, Manager) reads the trashed Media's Library and checks it
+  against both policies inside the write transaction, then commits through the same deadline
+  check. It previously read the trash listing from the catalog reader before the transaction.
+- The GraphQL resolvers pass a bound write filter: `mergeMedia` and `restoreMedia` require
+  Manager, the two Health merges require admin.
 
 ## Non-goals
 
