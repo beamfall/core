@@ -96,14 +96,15 @@ const (
 	// seeks or 10s merged-segment prefetches (CORE-0023).
 	encodeSeekLookahead = 16 * time.Second
 	copySeekLookahead   = 30 * time.Second
-	// Encode-ahead pacing thresholds (CORE-0022): pause the live encoder when
-	// it has produced encodeAheadHighWater segments past the client's playhead
-	// with no waiting requests, and resume when the playhead approaches within
-	// encodeAheadLowWater segments of the produced frontier.
-	encodeAheadHighWater = 16
-	encodeAheadLowWater  = 6
-	sessionIdleTimeout   = 5 * time.Minute
-	fileWaitTimeout      = 15 * time.Second
+	// encodeAheadLead is the encode-ahead pacing lead (CORE-0022), about 32s
+	// of 4s segments: the live encoder is paused once its frontier is more
+	// than encodeAheadLead segments past the viewer's highest requested
+	// segment with no request waiting, and resumed by a request within
+	// encodeAheadLead of the frontier. The ticker that checks it also bounds
+	// how far past the lead a fast encoder gets before it stops.
+	encodeAheadLead    = 8
+	sessionIdleTimeout = 5 * time.Minute
+	fileWaitTimeout    = 15 * time.Second
 	// safetyPollInterval is the coarse re-check cadence in the event-driven
 	// waitForFile: long enough that it is not a busy-poll (the old loop spun at
 	// 100ms), short enough that a missed/coalesced fsnotify event still resolves
@@ -2055,7 +2056,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				if requested > session.requestedFrontier {
 					session.requestedFrontier = requested
 				}
-				if session.run != nil && session.run.paused.Load() && requested+encodeAheadLowWater >= session.frontier {
+				if session.run != nil && session.run.paused.Load() && requested+encodeAheadLead >= session.frontier {
 					resumeRun = session.run
 				}
 			}
@@ -2102,7 +2103,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			if requested == initRequest || session.durationSeconds == 0 ||
 				session.withinSeekLookaheadLocked(rung, session.baseSegment, segment) {
 				shouldResume := old != nil && old.paused.Load() &&
-					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
+					(requested == initRequest || requested+encodeAheadLead >= session.frontier)
 				s.mu.Unlock()
 				if shouldResume {
 					old.resumeIfPaused()
@@ -2129,7 +2130,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			if scanned && s.advanceFrontierLocked(session, advanceFrontier{run: old, rungID: rung.ID, base: base, scanned: frontier}) &&
 				session.withinSeekLookaheadLocked(rung, base, segment) {
 				shouldResume := old != nil && old.paused.Load() &&
-					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
+					(requested == initRequest || requested+encodeAheadLead >= session.frontier)
 				s.mu.Unlock()
 				if shouldResume {
 					old.resumeIfPaused()
@@ -2310,7 +2311,7 @@ func (s *Sessions) observeFrontier(run *encoderRun) {
 }
 
 // maybePauseAhead pauses a live encoder whose cached frontier is
-// encodeAheadHighWater segments past the viewer's highest requested segment
+// more than encodeAheadLead segments past the viewer's highest requested segment
 // while no request is waiting on it (CORE-0022). watchForStall refreshes the
 // frontier first.
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
@@ -2320,7 +2321,7 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	s.mu.Lock()
 	session := run.session
 	ahead := session != nil && session.proc == run.proc && session.run == run && session.state == sessionRunning &&
-		session.frontier-session.requestedFrontier >= encodeAheadHighWater
+		session.frontier-session.requestedFrontier > encodeAheadLead
 	s.mu.Unlock()
 	if !ahead || run.waiting.Load() > 0 {
 		return

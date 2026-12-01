@@ -1,6 +1,6 @@
 # HLS encoder pacing: per-run frontier and ETA-based seek lookahead
 
-Tickets: CORE-0023 (HLS-SEEK-RATE-AWARE-LOOKAHEAD-1, server part) and CORE-0022
+Tickets: CORE-0023 (HLS-SEEK-RATE-AWARE-LOOKAHEAD-1, server and web player) and CORE-0022
 (HLS-ENCODE-AHEAD-PACING-1, acceptance tests and frontier hardening) in `queue:core:main`.
 
 ## Why
@@ -32,8 +32,18 @@ encoder running at 6x realtime was restarted for a seek it would have served in 
 - Pausing stays SIGSTOP/SIGCONT of the encoder's process group (the existing
   `ffmpeg.HLSProcess.Pause`/`Resume`); every waiting reader resumes the encoder before it waits.
 
+- Pacing uses the ticket's single lead of 8 segments (about 32 s): pause once the frontier is more
+  than 8 segments past the highest requested segment, resume on a request within 8 of the frontier.
+  This replaces the 16/6 high/low water marks from 64711fcbb, which let a paused encoder sit 64 s
+  ahead.
+- Web player: hls.js starts on the rung the viewer can sustain (the highest rendition within the
+  remembered quality step's declared bitrate, else the lowest), with its bandwidth estimate seeded
+  to hold that rung and an up-switch factor of 0.5 (hls.js default 0.7), so one fast segment from an
+  encoder that is ahead does not switch rungs and restart the origin. The hint is derived in the
+  client from `playbackInfo`'s advertised renditions and the bitrate the client declared, the same
+  inputs the server would use, so no wire field is added.
+
 ## Non-goals
 
-- The web player half of CORE-0023 (a `startLevel` hint in `playbackInfo` and conservative hls.js
-  up-switch tuning) needs a wire field and is left to a separate change.
-- No dual-rung encoder; no change to the pacing high/low water marks.
+- No dual-rung encoder.
+- No new `playbackInfo` wire field: the start rung is computed from fields the client already has.

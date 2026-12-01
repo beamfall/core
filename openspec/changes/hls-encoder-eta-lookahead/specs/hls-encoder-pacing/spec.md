@@ -14,15 +14,22 @@ toward the frontier.
 
 ### Requirement: Encode-ahead pacing
 
-The server SHALL pause a live HLS encoder whose frontier is at least 16 segments past the highest
-segment the viewer requested while no request waits on it, and SHALL resume the same process, without
-a restart, when a request comes within 6 segments of the frontier or any request waits on it. A
-paused encoder SHALL stay admitted and SHALL be torn down within the normal reap bound.
+The server SHALL pause a live HLS encoder whose frontier is more than 8 segments (the lead) past the
+highest segment the viewer requested while no request waits on it, and SHALL resume the same process,
+without a restart, when a request comes within the lead of the frontier or any request waits on it. A
+paused encoder SHALL stay admitted, keep its admission charge and be torn down within the normal reap
+bound.
 
 #### Scenario: Viewer stops at segment 2
 
-- **WHEN** the viewer stops requesting at segment 2 and the encoder has produced segment 19
-- **THEN** the encoder is paused, and a later request for segment 13 resumes the same process
+- **WHEN** the viewer stops requesting at segment 2 and the encoder produces segments one at a time
+- **THEN** the encoder is paused once its frontier passes segment 10, and a later request for
+  segment 3 resumes the same process
+
+#### Scenario: Request far behind the frontier
+
+- **WHEN** the encoder is paused at frontier 19 and the viewer requests segment 3, already on disk
+- **THEN** the encoder stays paused; a request for segment 13 resumes the same process
 
 ### Requirement: Rate-aware forward-seek lookahead
 
