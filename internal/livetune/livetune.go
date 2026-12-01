@@ -223,7 +223,7 @@ func New(opts Options) (*Manager, error) {
 	base, cancel := context.WithCancel(context.Background())
 	m := &Manager{opts: opts, base: base, cancel: cancel, sessions: map[Key]*session{}}
 	m.wg.Add(1)
-	go m.sweepLoop()
+	go m.sweepLoop(min(max(opts.Grace/6, 100*time.Millisecond), 10*time.Second))
 	return m, nil
 }
 
@@ -426,9 +426,8 @@ func (m *Manager) Sweep() {
 	}
 }
 
-func (m *Manager) sweepLoop() {
+func (m *Manager) sweepLoop(interval time.Duration) {
 	defer m.wg.Done()
-	interval := min(max(m.opts.Grace/6, 100*time.Millisecond), 10*time.Second)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
