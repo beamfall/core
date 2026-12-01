@@ -154,7 +154,7 @@ const DRIVERS: Record<string, Driver> = {
     await visit(page, row);
     await openReveal(page, "0000");
     const dialog = page.getByRole("dialog", { name: "Restrictions" });
-    await expect(dialog.getByRole("alert").first()).toBeVisible();
+    await expect(dialog.getByText("That PIN is not right.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Relock" })).toHaveCount(0);
     return undefined;
   },
@@ -195,9 +195,14 @@ const DRIVERS: Record<string, Driver> = {
     return undefined;
   },
   "mydata.delete-confirm": async (page, row) => {
+    // The first confirm is the browser's native dialog (no DOM to record); the
+    // rendered confirm is the PIN gate the server's refusal opens. The mutation
+    // is answered here, so nothing is deleted.
+    await routeOperation(page, "DeleteMyEngagement", { errors: [{ message: "reveal pin required" }] });
+    page.once("dialog", (dialog) => void dialog.accept());
     await expandCard(page, row, "Delete my engagement");
     await page.getByRole("button", { name: "Delete all my engagement" }).click();
-    await expect(page.getByRole("alertdialog").or(page.getByRole("dialog")).first()).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Delete my engagement" }).getByLabel("PIN")).toBeVisible();
     return undefined;
   },
   "migration-wizard.run-confirm": async (page, row) => {
