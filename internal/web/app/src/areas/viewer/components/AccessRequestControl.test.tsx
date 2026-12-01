@@ -1,10 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pendingAccessRequests, requestAccess } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
-import { AccessRequestControl } from "./AccessRequestControl";
+import { ACCESS_REQUEST_POLL_MS, AccessRequestControl } from "./AccessRequestControl";
 
 vi.mock("@/lib/graphql", () => ({
   pendingAccessRequests: vi.fn(),
@@ -22,10 +23,10 @@ const row = (status: string, verdict = "") => ({
   responder: "",
 });
 
-function mount() {
+function mount(props: Partial<ComponentProps<typeof AccessRequestControl>> = {}) {
   render(
     <I18nProvider>
-      <AccessRequestControl mediaID="m1" />
+      <AccessRequestControl mediaID="m1" {...props} />
     </I18nProvider>,
   );
 }
@@ -77,5 +78,62 @@ describe("AccessRequestControl", () => {
     mount();
     await userEvent.click(screen.getByRole("button", { name: "Ask a parent" }));
     expect(await screen.findByText("Could not send the request.")).toBeInTheDocument();
+  });
+
+  it("starts from the server's denied verdict on a fresh load", async () => {
+    mount({ request: row("resolved", "denied") });
+    expect(await screen.findByText("Not approved right now")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ask a parent" })).toBeEnabled();
+  });
+
+  it("starts withdrawn from a suppressed verdict", async () => {
+    mount({ request: row("resolved", "suppressed") });
+    expect(await screen.findByText(/turned off/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask a parent" })).toBeNull();
+  });
+
+  it("does not poll while nothing is pending", async () => {
+    vi.useFakeTimers();
+    try {
+      const onSettled = vi.fn();
+      mount({ onSettled });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ACCESS_REQUEST_POLL_MS * 3);
+      });
+      expect(pendingAccessRequests).toHaveBeenCalledTimes(1);
+      expect(onSettled).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles when a pending request disappears on the next poll", async () => {
+    vi.useFakeTimers();
+    try {
+      const onSettled = vi.fn();
+      vi.mocked(pendingAccessRequests).mockResolvedValueOnce([row("pending")]);
+      mount({ onSettled });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(onSettled).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ACCESS_REQUEST_POLL_MS + 10);
+      });
+      expect(onSettled).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles when the window regains focus after the request was answered", async () => {
+    const onSettled = vi.fn();
+    vi.mocked(pendingAccessRequests).mockResolvedValueOnce([row("pending")]);
+    mount({ onSettled });
+    await screen.findByText("Requested — waiting for a parent");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(onSettled).toHaveBeenCalled());
   });
 });

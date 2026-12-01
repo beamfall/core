@@ -138,6 +138,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"PartyStage":                              {},
 	"PlayerDevicesInLiveParty":                {},
 	"SessionRestrictedStreamMediaIDs":         {},
+	"LatestAccessRequestForProfileMedia":      {},
 	"LibraryEncrypted":                        {},
 	"MediaOperatorOrdinal":                    {},
 	"PinMediaMatch":                           {},

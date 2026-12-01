@@ -457,6 +457,11 @@ export function MediaDetailPage() {
     resumeProgress(card) ??
     (card?.engagement?.completed ? null : resumeProgress(context.current)) ??
     (finished ? null : resumeProgress(standaloneItem));
+  // The fresh media(id) read decides lock state; a browse card's flag only
+  // stands in until it arrives (CORE-3790). A managed Profile never plays a
+  // locked item, nor starts any other action that would play it.
+  const locked = media ? media.locked === true : card?.locked === true;
+  const askOnly = locked && session?.profile === "managed";
   const summary = media?.summary || card?.summary || "";
   const allFields = current?.fields ?? [];
   // The probed length first (CORE-2314); a card's engagement duration is what
@@ -689,8 +694,12 @@ export function MediaDetailPage() {
               )}
               <div className="bf-detail-controls">
                 <div className="bf-detail-actions">
-                  {card?.locked && session?.profile !== "adult" ? (
-                    <AccessRequestControl mediaID={mediaId} />
+                  {askOnly ? (
+                    <AccessRequestControl
+                      mediaID={mediaId}
+                      request={media?.accessRequest}
+                      onSettled={() => setAttempt((n) => n + 1)}
+                    />
                   ) : (
                     <>
                       {/* The one accent-filled action on the page; Resume carries
@@ -737,7 +746,7 @@ export function MediaDetailPage() {
                       </span>
                     </>
                   )}
-                  {progress && (
+                  {progress && !askOnly && (
                     <button
                       type="button"
                       className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
@@ -748,7 +757,7 @@ export function MediaDetailPage() {
                       {t("mediaDetailStartOver")}
                     </button>
                   )}
-                  {next && (
+                  {next && !askOnly && (
                     <Link
                       to={mediaPath("media", next.id)}
                       state={mediaLinkState(next, identity)}
@@ -762,14 +771,14 @@ export function MediaDetailPage() {
                       <ChevronRight aria-hidden />
                     </Link>
                   )}
-                  {mediaId && (
+                  {mediaId && !askOnly && (
                     <WatchTogetherButton
                       mediaID={mediaId}
                       title={title}
                       positionSeconds={progress?.positionSeconds}
                     />
                   )}
-                  {mediaId && (
+                  {mediaId && !askOnly && (
                     <PlayOnButton
                       mediaID={mediaId}
                       title={title}

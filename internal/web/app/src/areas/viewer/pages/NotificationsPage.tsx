@@ -322,6 +322,14 @@ function NotificationRow({
             {t("notificationOpenMedia")}
           </Link>
         )}
+        {notification.kind === "access-request" && notification.ref && (
+          <Link
+            className="text-sm underline"
+            to={`/console/access?request=${encodeURIComponent(notification.ref)}`}
+          >
+            {t("notificationOpenAccessRequest")}
+          </Link>
+        )}
         {joinable && (
           <Button size="sm" disabled={joining} onClick={() => onJoinParty(notification)}>
             {t(joining ? "watchPartyJoining" : joinLabel)}
@@ -382,6 +390,8 @@ function notificationKindLabel(kind: string, t: TFunction): string {
   switch (kind) {
     case "extension-request":
       return t("notificationKindExtensionRequest");
+    case "access-request":
+      return t("notificationKindAccessRequest");
     case "watch-party-invite":
       return t("notificationKindWatchPartyInvite");
     case "watch-party-request":

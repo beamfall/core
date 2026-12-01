@@ -380,6 +380,16 @@ export interface GenericMediaInfo {
   /** The stored video frame size in pixels (CORE-2469). */
   videoWidth?: number;
   videoHeight?: number;
+  /**
+   * A certification ceiling in locked mode blocks the item for the caller, so
+   * playback is refused (CORE-3790); media(id) only, absent when not locked.
+   */
+  locked?: boolean;
+  /**
+   * The calling managed Profile's own latest access request for the item,
+   * pending or resolved; media(id) only (CORE-3790).
+   */
+  accessRequest?: AccessRequestInfo;
 }
 
 /**

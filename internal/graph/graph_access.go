@@ -63,7 +63,9 @@ func accessRequestInfo(r store.AccessRequest) AccessRequestInfo {
 
 // requestAccess raises a pending access request for a Locked item (ADR-0113
 // §2.2). Only a managed Profile may request — the managed-kind check IS the
-// authorization (an adult has the Reveal path, not an access-request gate).
+// authorization (an adult has the Reveal path, not an access-request gate) —
+// and only for a Media it can see and that is Locked for it; anything else
+// gets errMediaNotRequestable and writes no row.
 // Dedup: a second tap while a request is pending returns the existing row (the
 // store's partial-index idempotent INSERT). On create, every adult Profile's
 // inbox is notified and the push fan-out fires (best-effort).
@@ -300,6 +302,36 @@ func (h *Handler) pendingAccessRequests(ctx context.Context, scope auth.Scope, r
 		out[i] = accessRequestInfo(r)
 	}
 	return out, nil
+}
+
+// annotateMediaAccess fills MediaInfo.Locked and, for a managed Profile,
+// MediaInfo.AccessRequest. Locked reuses the rule browse cards use
+// (LockedMediaIDs); a locked read drops the credits and attribution a card
+// never shows. The request lookup is keyed by the caller's own ProfileID.
+func (h *Handler) annotateMediaAccess(ctx context.Context, scope auth.Scope, info *MediaInfo) error {
+	id := store.MediaID(info.ID)
+	locked, err := h.store.LockedMediaIDs(ctx, scope.LibraryFilter(), []store.MediaID{id})
+	if err != nil {
+		return err
+	}
+	if locked[id] {
+		info.Locked = true
+		info.Credits = nil
+		info.MetadataAttribution = nil
+	}
+	if scope.Profile != store.ProfileManaged || scope.ProfileID == "" {
+		return nil
+	}
+	r, err := h.store.LatestAccessRequestForProfileMedia(ctx, scope.ProfileID, id, time.Now().UTC())
+	if errors.Is(err, store.ErrAccessRequestNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	out := accessRequestInfo(r)
+	info.AccessRequest = &out
+	return nil
 }
 
 // notifyAdultsOfAccessRequest drops an inbox notification for every adult

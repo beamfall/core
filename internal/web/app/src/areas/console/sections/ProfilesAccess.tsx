@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   ErrorState,
@@ -78,6 +78,19 @@ export function ProfilesAccess() {
     (p) => (p.certificationScale?.length ?? 0) > 0,
   );
   const [profileID, setProfileID] = useState("");
+  // A notification deep-links here with ?request=<id>: select that request's profile.
+  const requestParam = new URLSearchParams(window.location.search).get("request");
+  useEffect(() => {
+    if (!requestParam) return;
+    const controller = new AbortController();
+    pendingAccessRequests(controller.signal)
+      .then((rows) => {
+        const match = rows.find((r) => r.id === requestParam);
+        if (match) setProfileID(match.profileID);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [requestParam]);
 
   const selectedProfile = profiles.find((p) => p.id === profileID);
 
@@ -749,7 +762,7 @@ function AccessRequestList({
       )}
       {resolveFailed && (
         <p role="alert" className="text-xs text-destructive">
-          {t("accessRequestsUnavailable")}
+          {t("accessRequestResolveFailed")}
         </p>
       )}
       {rows.map((request) => (
