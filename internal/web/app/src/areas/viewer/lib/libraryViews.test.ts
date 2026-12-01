@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { graphql } from "@/lib/api";
+import { clearViewerCache } from "@/lib/viewerCache";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import { DEFAULT_BROWSE_STATE, parseBrowseState } from "./libraryBrowse";
 import { FOLDER_VIEW } from "./libraryFolders";
@@ -289,6 +290,22 @@ describe("libraryEntities cache (CORE-3064)", () => {
   it("caches nothing from a failed read", async () => {
     vi.mocked(graphql).mockRejectedValue(new Error("offline"));
     await expect(fetchLibraryEntities(request)).rejects.toThrow("offline");
+    expect(cachedLibraryEntities(request)).toBeUndefined();
+  });
+
+  // CORE-2993: the cache is not keyed by identity, so a sign-out or profile
+  // switch drops it, and a read begun before the switch never refills it.
+  it("drops every read when the viewer changes, and a read begun before never lands", async () => {
+    vi.mocked(graphql).mockResolvedValue(served);
+    await fetchLibraryEntities(request);
+    clearViewerCache();
+    expect(cachedLibraryEntities(request)).toBeUndefined();
+    let finish: (value: unknown) => void = () => {};
+    vi.mocked(graphql).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const before = fetchLibraryEntities(request);
+    clearViewerCache();
+    finish(served);
+    await before;
     expect(cachedLibraryEntities(request)).toBeUndefined();
   });
 });

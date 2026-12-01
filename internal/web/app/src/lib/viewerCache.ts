@@ -76,9 +76,24 @@ export function viewerCacheEntries(identity: string | null): Array<[string, unkn
   return out;
 }
 
+const clearListeners = new Set<() => void>();
+
 /** Drops every entry for every identity (identity-epoch transitions, auth rejection). */
 export function clearViewerCache(): void {
   entries.clear();
+  for (const listener of clearListeners) listener();
+}
+
+/**
+ * Runs `listener` whenever the viewer cache is cleared, so a module cache that
+ * is not keyed by identity drops what one profile read before the next one
+ * signs in. Returns the unsubscribe.
+ */
+export function onViewerCacheClear(listener: () => void): () => void {
+  clearListeners.add(listener);
+  return () => {
+    clearListeners.delete(listener);
+  };
 }
 
 /** Test-only view of the retained entry count. */

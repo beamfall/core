@@ -3,6 +3,7 @@ import type { SessionInfo } from "@/lib/graphql/types";
 import {
   clearViewerCache,
   deleteViewerCache,
+  onViewerCacheClear,
   readViewerCache,
   VIEWER_CACHE_MAX_ENTRIES,
   viewerCacheEntries,
@@ -75,5 +76,19 @@ describe("viewerCache", () => {
     clearViewerCache();
     expect(viewerCacheSize()).toBe(0);
     expect(readViewerCache(b, "one")).toBeUndefined();
+  });
+});
+
+describe("viewer cache clear listeners (CORE-2993)", () => {
+  it("runs each listener on a clear until it unsubscribes", () => {
+    let runs = 0;
+    const stop = onViewerCacheClear(() => {
+      runs += 1;
+    });
+    clearViewerCache();
+    expect(runs).toBe(1);
+    stop();
+    clearViewerCache();
+    expect(runs).toBe(1);
   });
 });
