@@ -1012,6 +1012,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "remoteEnrollmentEnabled", Kind: "boolean", Optional: true},
 		{Name: "remoteMaxBitrate", Kind: "number", Optional: true},
 		{Name: "sessionLifetimeDays", Kind: "number", Optional: true},
+		{Name: "stripPhotoMetadata", Kind: "boolean", Optional: true},
 		{Name: "updateCheckChannel", Kind: "string", Optional: true},
 		{Name: "updateCheckEnabled", Kind: "boolean", Optional: true},
 		{Name: "viewerPairingCodesDisabled", Kind: "boolean", Optional: true},

@@ -682,3 +682,41 @@ func TestSessionLifetimeChangeRebasesLiveSessions(t *testing.T) {
 		t.Fatalf("unchanged lifetime moved the session to %v, want %v", got, want)
 	}
 }
+
+func TestStripPhotoMetadataDefaultsOnAndRoundTrips(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	cfg, err := st.ConsoleConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strip, err := st.StripPhotoMetadata(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.StripPhotoMetadata || !strip {
+		t.Fatalf("default StripPhotoMetadata = %v / %v, want true", cfg.StripPhotoMetadata, strip)
+	}
+	for _, want := range []bool{false, true, false} {
+		value := want
+		updated, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{StripPhotoMetadata: &value}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		strip, err := st.StripPhotoMetadata(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated.StripPhotoMetadata != want || strip != want {
+			t.Fatalf("after write %v: config %v, narrow read %v", want, updated.StripPhotoMetadata, strip)
+		}
+	}
+	workers := 3
+	if _, err := st.SetConsoleConfig(ctx, store.ConsoleConfigPatch{BackgroundWorkers: &workers}, now); err != nil {
+		t.Fatal(err)
+	}
+	if strip, err := st.StripPhotoMetadata(ctx); err != nil || strip {
+		t.Fatalf("unrelated patch changed StripPhotoMetadata: %v, %v", strip, err)
+	}
+}
