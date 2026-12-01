@@ -851,7 +851,7 @@ export async function setAccessSchedule(
 // --- Enforced certification filters (ADR-0028 §5) -------------------------
 
 const ENFORCED_FILTERS_QUERY =
-  "query EnforcedFilters { profiles { id name kind libraryIDs remoteMaxBitrate certificationCeilings { pluginID ceiling allowUnrated } } plugins { id displayName certificationScale } }";
+  "query EnforcedFilters { profiles { id name kind remoteMaxBitrate certificationCeilings { pluginID ceiling allowUnrated } } plugins { id displayName certificationScale } }";
 
 /** The enforced-filters Console screen payload (profiles + plugins-with-scale). */
 export interface EnforcedFiltersData {
@@ -1111,7 +1111,7 @@ export async function setProfileSubtitleLanguages(
 }
 
 const PROFILES_ADMIN_QUERY =
-  "query Profiles { profiles { id name kind libraryIDs avatar pictureURL } }";
+  "query Profiles { profiles { id name kind avatar pictureURL } }";
 
 /**
  * fetchProfilesAdmin — the household Profiles for the Console Profiles lane.
