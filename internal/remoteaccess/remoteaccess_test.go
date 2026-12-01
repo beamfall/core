@@ -25,6 +25,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 	"github.com/quic-go/quic-go"
+	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/beamfall/core/internal/config"
 )
@@ -263,6 +264,26 @@ func TestRotateKeyChangesSPKI(t *testing.T) {
 
 	if before == after {
 		t.Fatalf("SPKI unchanged after a deliberate rotation: %q", before)
+	}
+}
+
+// feature:client-cert-pinning — autocert also caches a legacy-client RSA
+// keypair under "<domain>+rsa"; a deliberate rotation must retire it too, or
+// RSA-only clients keep being served the key the operator rotated away from.
+func TestRotateKeyRemovesLegacyRSAEntry(t *testing.T) {
+	cacheDir := filepath.Join(t.TempDir(), "acme")
+	const domain = "media.example.com"
+	d := newEnabledDirectHTTPS(t, domain, cacheDir)
+	seedCache(t, d, domain, genKey(t), big.NewInt(1), time.Now().Add(-time.Hour), time.Now().Add(45*24*time.Hour))
+	seedCache(t, d, domain+"+rsa", genKey(t), big.NewInt(2), time.Now().Add(-time.Hour), time.Now().Add(45*24*time.Hour))
+
+	if err := d.RotateKey(context.Background()); err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	for _, name := range []string{domain, domain + "+rsa"} {
+		if _, err := d.Manager().Cache.Get(context.Background(), name); !errors.Is(err, autocert.ErrCacheMiss) {
+			t.Fatalf("cache entry %q after rotation: err = %v, want ErrCacheMiss", name, err)
+		}
 	}
 }
 
