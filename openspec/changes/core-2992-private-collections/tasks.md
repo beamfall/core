@@ -1,0 +1,18 @@
+## 1. Store
+
+- [ ] 1.1 Catalog migration 0158 and encrypted-library migration 0024: `owner_profile_id`, `cover_media_id`
+- [ ] 1.2 `ViewerProfileID` on `LibraryFilter`; owner check in every filtered Collection read
+- [ ] 1.3 `CollectionsForProfile`, private create, cover set/clear; store tests
+
+## 2. GraphQL
+
+- [ ] 2.1 `private` and `coverMediaID` on `Collection`; `createCollection(private)`, `updateCollection(coverMediaID)`
+- [ ] 2.2 In-handler authority: household needs a manager Device, private needs its owner
+- [ ] 2.3 Privacy tests: other Profile cannot list, read or mutate; hidden Media never surfaces
+- [ ] 2.4 Regenerate wire goldens (no contract publish)
+
+## 3. Web viewer
+
+- [ ] 3.1 Create defaults to private; list separates mine from household
+- [ ] 3.2 "Use as cover" and cover-first collage; photo grid for image Libraries
+- [ ] 3.3 Strings, focused tests and type check
