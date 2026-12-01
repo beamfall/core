@@ -434,18 +434,6 @@ export const SETTINGS_INDEX: SettingsPage[] = [
   },
   {
     area: "manage",
-    path: "convert",
-    page: "convert",
-    settings: [
-      {
-        id: "manage.convert.preset",
-        label: "convertPresetLabel",
-        help: "manageConvertPresetHelp",
-      },
-    ],
-  },
-  {
-    area: "manage",
     path: "rename",
     page: "rename",
     settings: [
