@@ -174,6 +174,31 @@ const config = defineConfig({
         storageState: join(authDir, "viewer.json"),
       },
     },
+    // RENDER CATALOG (CORE-0057): every Core Web catalog state at the two governed
+    // viewports. Each test picks its own storage state; goldens live under
+    // e2e/goldens/render-catalog*/ and script/ui-catalog.sh verify binds them.
+    {
+      name: "render-catalog",
+      testMatch: /render-catalog\.spec\.ts/,
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1440, height: 900 },
+        deviceScaleFactor: 1,
+        colorScheme: "dark",
+        reducedMotion: "reduce",
+      },
+    },
+    {
+      name: "render-catalog-mobile",
+      testMatch: /render-catalog\.spec\.ts/,
+      use: {
+        ...devices["Pixel 7"],
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 1,
+        colorScheme: "dark",
+        reducedMotion: "reduce",
+      },
+    },
     {
       name: "web-compat-firefox",
       testMatch: /browser-compat\.spec\.ts/,
