@@ -1,0 +1,201 @@
+package libencrypt
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	testPIN      = "482916"
+	testPINPass  = "a long operator passphrase"
+	testPINWrong = "000000"
+)
+
+// provisionPINLibrary provisions a passphrase-mode library (left Unsealed) and
+// returns its DEK.
+func provisionPINLibrary(t *testing.T, m *Manager) []byte {
+	t.Helper()
+	if _, err := m.Provision(testLib, UnsealModePassphrase, testPINPass); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	dek, err := m.DEK(testLib)
+	if err != nil {
+		t.Fatalf("DEK: %v", err)
+	}
+	return dek
+}
+
+func TestEnrollPINRequiresUnsealedLibrary(t *testing.T) {
+	m, _ := newTestManager()
+	provisionPINLibrary(t, m)
+	m.Seal(testLib)
+	if err := m.EnrollPIN(testLib, testPIN); !errors.Is(err, ErrSealed) {
+		t.Fatalf("EnrollPIN on a Sealed library = %v, want ErrSealed", err)
+	}
+	if err := m.EnrollPIN("never-provisioned", testPIN); !errors.Is(err, ErrNotProvisioned) {
+		t.Fatalf("EnrollPIN on an unprovisioned library = %v, want ErrNotProvisioned", err)
+	}
+}
+
+func TestEnrollPINRejectsShortOrNonDigitPIN(t *testing.T) {
+	m, _ := newTestManager()
+	provisionPINLibrary(t, m)
+	for _, pin := range []string{"", "12345", "12345a", "1234567890123", " 123456"} {
+		if err := m.EnrollPIN(testLib, pin); !errors.Is(err, ErrPINInvalid) {
+			t.Fatalf("EnrollPIN(%q) = %v, want ErrPINInvalid", pin, err)
+		}
+	}
+}
+
+func TestUnlockWithPINRestoresTheSameDEK(t *testing.T) {
+	m, _ := newTestManager()
+	want := provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	m.Seal(testLib)
+	if err := m.UnlockWithPIN(testLib, testPIN); err != nil {
+		t.Fatalf("UnlockWithPIN: %v", err)
+	}
+	got, err := m.DEK(testLib)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("DEK after PIN unlock = %x, %v; want the provisioned DEK", got, err)
+	}
+	status, err := m.PINStatus(testLib)
+	if err != nil || status != (PINStatus{Enrolled: true, Armed: true, AttemptsRemaining: pinMaxAttempts}) {
+		t.Fatalf("PINStatus = %+v, %v", status, err)
+	}
+}
+
+func TestWrongPINCountsDownThrottlesAndWipesAtTheLimit(t *testing.T) {
+	m, store := newTestManager()
+	provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	now := time.Unix(1_800_000_000, 0)
+	m.pin.now = func() time.Time { return now }
+	m.Seal(testLib)
+	for remaining := pinMaxAttempts - 1; remaining > 0; remaining-- {
+		var incorrect *PINIncorrectError
+		if err := m.UnlockWithPIN(testLib, testPINWrong); !errors.As(err, &incorrect) || incorrect.Remaining != remaining {
+			t.Fatalf("wrong PIN = %v, want %d attempts remaining", err, remaining)
+		}
+		// The correct PIN is refused during the delay and does not reset it.
+		if err := m.UnlockWithPIN(testLib, testPIN); !errors.Is(err, ErrPINThrottled) {
+			t.Fatalf("attempt inside the delay = %v, want ErrPINThrottled", err)
+		}
+		now = now.Add(time.Minute)
+	}
+	if err := m.UnlockWithPIN(testLib, testPINWrong); !errors.Is(err, ErrPINLockedOut) {
+		t.Fatalf("final wrong PIN = %v, want ErrPINLockedOut", err)
+	}
+	if !m.Sealed(testLib) {
+		t.Fatal("library must stay Sealed after wrong PINs")
+	}
+	if err := m.UnlockWithPIN(testLib, testPIN); !errors.Is(err, ErrPINNotEnrolled) {
+		t.Fatalf("correct PIN after lockout = %v, want ErrPINNotEnrolled", err)
+	}
+	if _, err := store.Secret(ownerRef(testLib, secretKindPIN)); err == nil {
+		t.Fatal("lockout must erase the persisted PIN enrollment")
+	}
+	if err := m.PassphraseUnseal(testLib, testPINPass); err != nil {
+		t.Fatalf("passphrase still unseals after a PIN lockout: %v", err)
+	}
+}
+
+func TestPINAttemptWithMalformedInputCounts(t *testing.T) {
+	m, _ := newTestManager()
+	provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	m.Seal(testLib)
+	var incorrect *PINIncorrectError
+	if err := m.UnlockWithPIN(testLib, "abc"); !errors.As(err, &incorrect) || incorrect.Remaining != pinMaxAttempts-1 {
+		t.Fatalf("malformed PIN = %v, want a counted failure", err)
+	}
+}
+
+func TestRewrapInvalidatesPIN(t *testing.T) {
+	m, store := newTestManager()
+	provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	if _, err := m.Rewrap(testLib, UnsealModePassphrase, "a changed operator passphrase", func(RewrapCipher) error { return nil }); err != nil {
+		t.Fatalf("Rewrap: %v", err)
+	}
+	if _, err := store.Secret(ownerRef(testLib, secretKindPIN)); err == nil {
+		t.Fatal("a passphrase change must erase the PIN enrollment")
+	}
+	m.Seal(testLib)
+	if err := m.UnlockWithPIN(testLib, testPIN); !errors.Is(err, ErrPINNotEnrolled) {
+		t.Fatalf("PIN after passphrase change = %v, want ErrPINNotEnrolled", err)
+	}
+}
+
+// TestPINNeedsPassphraseAfterRestart: a fresh process over the same secure
+// store (everything on disk) cannot unlock with the PIN until the passphrase
+// re-arms it, and then the enrolled PIN works without re-enrolling.
+func TestPINNeedsPassphraseAfterRestart(t *testing.T) {
+	m, store := newTestManager()
+	want := provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	raw, err := store.Secret(ownerRef(testLib, secretKindPIN))
+	if err != nil || strings.Contains(raw, testPIN) {
+		t.Fatalf("persisted enrollment = %q, %v; want a record without the PIN", raw, err)
+	}
+	restarted := NewManagerWithParams(store, TestArgon2Params)
+	if status, _ := restarted.PINStatus(testLib); !status.Enrolled || status.Armed {
+		t.Fatalf("PINStatus after restart = %+v, want enrolled and not armed", status)
+	}
+	if err := restarted.UnlockWithPIN(testLib, testPIN); !errors.Is(err, ErrPINNotArmed) {
+		t.Fatalf("PIN after restart = %v, want ErrPINNotArmed", err)
+	}
+	if !restarted.Sealed(testLib) {
+		t.Fatal("restart must leave the passphrase library Sealed")
+	}
+	if err := restarted.PassphraseUnseal(testLib, testPINPass); err != nil {
+		t.Fatalf("PassphraseUnseal: %v", err)
+	}
+	restarted.Seal(testLib)
+	if err := restarted.UnlockWithPIN(testLib, testPIN); err != nil {
+		t.Fatalf("PIN after the passphrase re-armed it: %v", err)
+	}
+	if got, _ := restarted.DEK(testLib); !bytes.Equal(got, want) {
+		t.Fatal("re-armed PIN unlocked a different DEK")
+	}
+}
+
+func TestRemovePINAndEraseDropTheEnrollment(t *testing.T) {
+	m, store := newTestManager()
+	provisionPINLibrary(t, m)
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("EnrollPIN: %v", err)
+	}
+	if err := m.RemovePIN(testLib); err != nil {
+		t.Fatalf("RemovePIN: %v", err)
+	}
+	m.Seal(testLib)
+	if err := m.UnlockWithPIN(testLib, testPIN); !errors.Is(err, ErrPINNotEnrolled) {
+		t.Fatalf("PIN after RemovePIN = %v, want ErrPINNotEnrolled", err)
+	}
+	if err := m.PassphraseUnseal(testLib, testPINPass); err != nil {
+		t.Fatalf("PassphraseUnseal: %v", err)
+	}
+	if err := m.EnrollPIN(testLib, testPIN); err != nil {
+		t.Fatalf("re-EnrollPIN: %v", err)
+	}
+	if err := m.Erase(testLib); err != nil {
+		t.Fatalf("Erase: %v", err)
+	}
+	if _, err := store.Secret(ownerRef(testLib, secretKindPIN)); err == nil {
+		t.Fatal("Erase must remove the PIN enrollment")
+	}
+}
