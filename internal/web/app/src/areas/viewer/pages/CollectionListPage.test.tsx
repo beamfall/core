@@ -9,6 +9,14 @@ import { I18nProvider } from "@/lib/i18n";
 import { fetchCollectionPosters } from "../lib/collections";
 import { CollectionListPage } from "./CollectionListPage";
 
+// jsdom has no ResizeObserver; the Radix Checkbox (via react-use-size) needs one.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
+
 const session = vi.hoisted(() => ({
   isManager: true,
   libraries: [] as LibrarySummary[],
@@ -141,22 +149,63 @@ describe("CollectionListPage", () => {
     await screen.findByText("No collections yet.");
     await user.type(screen.getByLabelText("Name"), "  Road trip ");
     await user.selectOptions(screen.getByLabelText("Library"), "lib-b");
+    await user.click(screen.getByRole("checkbox", { name: "Share with the household" }));
     await user.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() =>
-      expect(createCollection).toHaveBeenCalledWith({ libraryID: "lib-b", name: "Road trip" }),
+      expect(createCollection).toHaveBeenCalledWith({
+        libraryID: "lib-b",
+        name: "Road trip",
+        private: false,
+      }),
     );
     expect(await screen.findByTestId("path")).toHaveTextContent("/collections/lib-b/new-1");
   });
 
-  it("shows no create form on a viewer device", async () => {
+  it("creates a private collection on a viewer device, with no household option", async () => {
     session.isManager = false;
     vi.mocked(fetchCollections).mockResolvedValue([]);
+    vi.mocked(createCollection).mockResolvedValue({
+      ...collection("new-2", "lib-a", "Holiday"),
+      private: true,
+    });
+    const user = userEvent.setup();
 
     renderPage();
 
     await screen.findByText("No collections yet.");
-    expect(screen.queryByRole("form", { name: "New collection" })).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(
+      screen.getByText("New collections are private: only your profile sees them."),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Name"), "Holiday");
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() =>
+      expect(createCollection).toHaveBeenCalledWith({
+        libraryID: "lib-a",
+        name: "Holiday",
+        private: true,
+      }),
+    );
+  });
+
+  it("lists private collections apart from household ones", async () => {
+    vi.mocked(fetchCollections).mockImplementation(async (libraryID) =>
+      libraryID === "lib-a"
+        ? [
+            { ...collection("c-mine", "lib-a", "My album", 1), private: true },
+            collection("c-house", "lib-a", "Family set", 1),
+          ]
+        : [],
+    );
+
+    renderPage();
+
+    const mine = await screen.findByRole("link", { name: "My album" });
+    expect(mine).toHaveAttribute("href", "/collections/lib-a/c-mine");
+    expect(screen.getByRole("link", { name: "Family set" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Your collections" })).toBeInTheDocument();
   });
 
   it("reports a failed load and retries", async () => {

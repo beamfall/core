@@ -250,6 +250,29 @@ describe("CollectionPage", () => {
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
 
+  it("lets its owner edit a private collection and pick its cover on a viewer device", async () => {
+    session.isManager = false;
+    vi.mocked(fetchCollection).mockResolvedValue({ ...COLLECTION, private: true });
+    vi.mocked(updateCollection)
+      .mockResolvedValueOnce({ ...COLLECTION, private: true, coverMediaID: "m2" })
+      .mockResolvedValueOnce({ ...COLLECTION, private: true });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const cover = screen.getByRole("button", { name: "Use Middle as cover" });
+    expect(cover).toHaveAttribute("aria-pressed", "false");
+    await user.click(cover);
+    expect(updateCollection).toHaveBeenCalledWith({ id: "c1", coverMediaID: "m2" });
+    expect(await screen.findByRole("button", { name: "Middle is the cover" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Middle is the cover" }));
+    expect(updateCollection).toHaveBeenLastCalledWith({ id: "c1", coverMediaID: "" });
+  });
+
   it("says when the collection is not visible", async () => {
     vi.mocked(fetchCollection).mockResolvedValue(null);
     renderPage();

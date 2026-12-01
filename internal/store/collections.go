@@ -28,6 +28,24 @@ type Collection struct {
 	// inaccessible/Sealed members (ADR-0098 area 4), use the length of
 	// ResolveCollectionMembers with the caller's LibraryFilter.
 	MemberCount int
+	// OwnerProfileID, when set, makes this a private Collection (CORE-2992):
+	// only that Profile sees, lists or edits it. Empty is the household
+	// Collection every Profile with the Library sees.
+	OwnerProfileID ProfileID
+	// CoverMediaID is the member chosen as the cover, or empty. It is raw
+	// storage: readers expose it only when the member is visible to them
+	// (VisibleCollectionCover).
+	CoverMediaID MediaID
+}
+
+// Private reports whether the Collection belongs to one Profile.
+func (c Collection) Private() bool { return c.OwnerProfileID != "" }
+
+// visibleTo reports whether a viewer may see the Collection at all: household
+// Collections are visible to everyone with the Library, a private one only to
+// its owner. A filter without a viewer never sees a private Collection.
+func (c Collection) visibleTo(filter LibraryFilter) bool {
+	return c.OwnerProfileID == "" || c.OwnerProfileID == filter.ViewerProfileID
 }
 
 type CollectionMember struct {
@@ -43,9 +61,25 @@ type CollectionPatch struct {
 	MoveToRoot   bool
 	SortOrder    *int
 	IncludeTrash bool
+	// CoverMediaID sets the cover to a current member; ClearCover removes it.
+	CoverMediaID *MediaID
+	ClearCover   bool
 }
 
+// Collections lists a Library's household Collections. Private Collections
+// are never listed here; CollectionsForProfile adds the viewer's own.
 func (s *Store) Collections(ctx context.Context, libraryID LibraryID, includeTrashed bool) ([]Collection, error) {
+	return s.collections(ctx, libraryID, "", includeTrashed)
+}
+
+// CollectionsForProfile lists a Library's household Collections plus the
+// private Collections owned by profileID (CORE-2992). Other Profiles' private
+// Collections are never returned.
+func (s *Store) CollectionsForProfile(ctx context.Context, libraryID LibraryID, profileID ProfileID, includeTrashed bool) ([]Collection, error) {
+	return s.collections(ctx, libraryID, profileID, includeTrashed)
+}
+
+func (s *Store) collections(ctx context.Context, libraryID LibraryID, viewer ProfileID, includeTrashed bool) ([]Collection, error) {
 	if libraryID == "" {
 		return nil, ValidationError("library ID is required")
 	}
@@ -63,18 +97,26 @@ func (s *Store) Collections(ctx context.Context, libraryID LibraryID, includeTra
 		return nil, err
 	}
 	where := "WHERE c.library_id = ?"
+	args := []any{libraryID}
+	if viewer == "" {
+		where += " AND c.owner_profile_id IS NULL"
+	} else {
+		where += " AND (c.owner_profile_id IS NULL OR c.owner_profile_id = ?)"
+		args = append(args, viewer)
+	}
 	if !includeTrashed {
 		where += " AND c.trashed_at_ms IS NULL"
 	}
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT c.id, c.library_id, c.parent_id, c.name, c.sort_order, c.trashed_at_ms,
-		       c.created_at_ms, c.updated_at_ms, COUNT(cm.media_id)
+		       c.created_at_ms, c.updated_at_ms, COUNT(cm.media_id),
+		       c.owner_profile_id, c.cover_media_id
 		FROM collection c
 		LEFT JOIN collection_media cm ON cm.collection_id = c.id
 		`+where+`
 		GROUP BY c.id
 		ORDER BY COALESCE(c.parent_id, ''), c.sort_order, c.name COLLATE NOCASE, c.id
-	`, libraryID)
+	`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -137,6 +179,11 @@ func (s *Store) CreateCollection(ctx context.Context, c Collection, now time.Tim
 		if parent.LibraryID != c.LibraryID {
 			return Collection{}, ValidationError("parent collection must be in the same library")
 		}
+		if parent.OwnerProfileID != c.OwnerProfileID {
+			// A private Collection never nests under another owner's tree,
+			// and a household one never under a private parent.
+			return Collection{}, ErrCollectionNotFound
+		}
 	}
 	if c.SortOrder == 0 {
 		order, err := nextCollectionSortOrder(ctx, plane.reader, c.LibraryID, c.ParentID)
@@ -146,9 +193,9 @@ func (s *Store) CreateCollection(ctx context.Context, c Collection, now time.Tim
 		c.SortOrder = order
 	}
 	_, err = plane.writer.ExecContext(ctx, `
-		INSERT INTO collection (id, library_id, parent_id, name, sort_order, created_at_ms, updated_at_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, c.ID, c.LibraryID, nullString(string(c.ParentID)), c.Name, c.SortOrder, c.CreatedAt.UnixMilli(), c.UpdatedAt.UnixMilli())
+		INSERT INTO collection (id, library_id, parent_id, name, sort_order, created_at_ms, updated_at_ms, owner_profile_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, c.ID, c.LibraryID, nullString(string(c.ParentID)), c.Name, c.SortOrder, c.CreatedAt.UnixMilli(), c.UpdatedAt.UnixMilli(), nullString(string(c.OwnerProfileID)))
 	if err != nil {
 		return Collection{}, err
 	}
@@ -368,6 +415,9 @@ func (s *Store) UpdateCollection(ctx context.Context, id CollectionID, patch Col
 		if parentRow.LibraryID != current.LibraryID {
 			return Collection{}, ValidationError("parent collection must be in the same library")
 		}
+		if parentRow.OwnerProfileID != current.OwnerProfileID {
+			return Collection{}, ErrCollectionNotFound
+		}
 		descendant, err := collectionDescendant(ctx, plane.reader, parent, id)
 		if err != nil {
 			return Collection{}, err
@@ -380,12 +430,26 @@ func (s *Store) UpdateCollection(ctx context.Context, id CollectionID, patch Col
 	if patch.SortOrder != nil {
 		sortOrder = *patch.SortOrder
 	}
+	cover := current.CoverMediaID
+	if patch.ClearCover {
+		cover = ""
+	}
+	if patch.CoverMediaID != nil && *patch.CoverMediaID != "" {
+		member, err := collectionHasMember(ctx, plane.reader, id, *patch.CoverMediaID)
+		if err != nil {
+			return Collection{}, err
+		}
+		if !member {
+			return Collection{}, ValidationError("cover must be a collection member")
+		}
+		cover = *patch.CoverMediaID
+	}
 	updated := now.UTC()
 	_, err = plane.writer.ExecContext(ctx, `
 		UPDATE collection
-		SET name = ?, parent_id = ?, sort_order = ?, updated_at_ms = ?
+		SET name = ?, parent_id = ?, sort_order = ?, cover_media_id = ?, updated_at_ms = ?
 		WHERE id = ?
-	`, name, nullString(string(parent)), sortOrder, updated.UnixMilli(), id)
+	`, name, nullString(string(parent)), sortOrder, nullString(string(cover)), updated.UnixMilli(), id)
 	if err != nil {
 		return Collection{}, err
 	}
@@ -453,6 +517,14 @@ func (s *Store) ResolveCollectionMembers(ctx context.Context, collectionID Colle
 	}
 	if err != nil {
 		return nil, err
+	}
+	owner, err := collectionOwner(ctx, plane.reader, collectionID)
+	if err != nil {
+		return nil, err
+	}
+	if owner != "" && owner != filter.ViewerProfileID {
+		// Another Profile's private Collection answers like an unknown one.
+		return []CollectionMember{}, nil
 	}
 	members, err := collectionMembers(ctx, plane.reader, collectionID)
 	if err != nil {
@@ -605,7 +677,15 @@ func (s *Store) RemoveCollectionMedia(ctx context.Context, collectionID Collecti
 			return Collection{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE collection SET updated_at_ms = ? WHERE id = ?`, now.UTC().UnixMilli(), collectionID); err != nil {
+	// A removed cover clears: the cover is always a current member.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE collection
+		SET updated_at_ms = ?,
+		    cover_media_id = CASE WHEN cover_media_id IN (
+		        SELECT media_id FROM collection_media WHERE collection_id = ?
+		    ) THEN cover_media_id ELSE NULL END
+		WHERE id = ?
+	`, now.UTC().UnixMilli(), collectionID, collectionID); err != nil {
 		return Collection{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -720,7 +800,8 @@ func (s *Store) collectionByIDLocked(ctx context.Context, id CollectionID, inclu
 func (s *Store) collectionInPlaneLocked(ctx context.Context, plane catalogPlane, id CollectionID, includeTrash bool) (Collection, error) {
 	query := `
 		SELECT c.id, c.library_id, c.parent_id, c.name, c.sort_order, c.trashed_at_ms,
-		       c.created_at_ms, c.updated_at_ms, COUNT(cm.media_id)
+		       c.created_at_ms, c.updated_at_ms, COUNT(cm.media_id),
+		       c.owner_profile_id, c.cover_media_id
 		FROM collection c
 		LEFT JOIN collection_media cm ON cm.collection_id = c.id
 		WHERE c.id = ?`
@@ -736,7 +817,8 @@ func (s *Store) collectionInPlaneLocked(ctx context.Context, plane catalogPlane,
 }
 
 // collectionVisibleLocked resolves a Collection and its plane, hiding a
-// Collection whose Library the filter cannot see.
+// Collection whose Library the filter cannot see and another Profile's private
+// Collection, both with the unknown-Collection answer.
 func (s *Store) collectionVisibleLocked(ctx context.Context, id CollectionID, includeTrash bool, filter LibraryFilter) (catalogPlane, Collection, error) {
 	plane, err := s.collectionPlaneLocked(ctx, id)
 	if err != nil {
@@ -746,10 +828,71 @@ func (s *Store) collectionVisibleLocked(ctx context.Context, id CollectionID, in
 	if err != nil {
 		return catalogPlane{}, Collection{}, err
 	}
+	if !c.visibleTo(filter) {
+		return catalogPlane{}, Collection{}, ErrCollectionNotFound
+	}
 	if err := s.libraryVisibleSQL(ctx, c.LibraryID, filter); err != nil {
 		return catalogPlane{}, Collection{}, ErrCollectionNotFound
 	}
 	return plane, c, nil
+}
+
+// VisibleCollection returns a Collection only when the filter may see it: its
+// Library is visible and, if private, the viewer owns it. Anything else is
+// ErrCollectionNotFound, the same answer as an unknown id.
+func (s *Store) VisibleCollection(ctx context.Context, id CollectionID, includeTrash bool, filter LibraryFilter) (Collection, error) {
+	if id == "" {
+		return Collection{}, ValidationError("id is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return Collection{}, err
+	}
+	_, c, err := s.collectionVisibleLocked(ctx, id, includeTrash, filter)
+	return c, err
+}
+
+// VisibleCollectionCover returns the Collection's cover when the viewer can
+// see that member Media, else empty: a cover never reveals hidden Media.
+func (s *Store) VisibleCollectionCover(ctx context.Context, c Collection, filter LibraryFilter) (MediaID, error) {
+	if c.CoverMediaID == "" || !c.visibleTo(filter) {
+		return "", nil
+	}
+	visible, err := s.visibleMediaBatchSQL(ctx, []MediaID{c.CoverMediaID}, filter)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := visible[c.CoverMediaID]; !ok {
+		return "", nil
+	}
+	return c.CoverMediaID, nil
+}
+
+func collectionOwner(ctx context.Context, reader rowsQueryer, id CollectionID) (ProfileID, error) {
+	rows, err := reader.QueryContext(ctx, `SELECT owner_profile_id FROM collection WHERE id = ?`, id)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var owner sql.NullString
+	if rows.Next() {
+		if err := rows.Scan(&owner); err != nil {
+			return "", err
+		}
+	}
+	return ProfileID(owner.String), rows.Err()
+}
+
+func collectionHasMember(ctx context.Context, reader *sql.DB, id CollectionID, mediaID MediaID) (bool, error) {
+	var one int
+	err := reader.QueryRowContext(ctx, `
+		SELECT 1 FROM collection_media WHERE collection_id = ? AND media_id = ?
+	`, id, mediaID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func collectionMembers(ctx context.Context, reader rowsQueryer, collectionID CollectionID) ([]CollectionMember, error) {
@@ -831,12 +974,14 @@ type collectionScanner interface {
 
 func scanCollection(scanner collectionScanner) (Collection, error) {
 	var c Collection
-	var parent sql.NullString
+	var parent, owner, cover sql.NullString
 	var trashedAt sql.NullInt64
 	var createdAtMS, updatedAtMS int64
-	if err := scanner.Scan(&c.ID, &c.LibraryID, &parent, &c.Name, &c.SortOrder, &trashedAt, &createdAtMS, &updatedAtMS, &c.MemberCount); err != nil {
+	if err := scanner.Scan(&c.ID, &c.LibraryID, &parent, &c.Name, &c.SortOrder, &trashedAt, &createdAtMS, &updatedAtMS, &c.MemberCount, &owner, &cover); err != nil {
 		return Collection{}, err
 	}
+	c.OwnerProfileID = ProfileID(owner.String)
+	c.CoverMediaID = MediaID(cover.String)
 	if parent.Valid {
 		c.ParentID = CollectionID(parent.String)
 	}

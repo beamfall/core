@@ -149,10 +149,12 @@ export const POSTER_BATCH = 32;
 /** Pages read per Collection at most, so a long muted run cannot read forever. */
 export const POSTER_PAGES = 8;
 
-/** A Collection the collage read covers: its id and how many members it has. */
+/** A Collection the collage read covers: its id, how many members it has and its cover. */
 export interface CollagePosterSource {
   id: string;
   memberCount: number;
+  /** The chosen cover member (CORE-2992); its poster leads the collage when it is read. */
+  coverMediaID?: string;
 }
 
 /**
@@ -164,26 +166,32 @@ export interface CollagePosterSource {
  * page. Because muting drops members after the limit, a short or posterless
  * page does not end the read: it pages on by offset until a Collection has
  * COLLAGE_POSTERS posters, its memberCount is covered, or POSTER_PAGES pages
- * have been read. A Collection whose visible members have no poster maps to
- * an empty list.
+ * have been read. A Collection with a cover member keeps reading until that
+ * member's poster is found too (within the same bounds) and shows it first. A
+ * Collection whose visible members have no poster maps to an empty list.
  */
 export async function fetchCollectionPosters(
   collections: readonly CollagePosterSource[],
   signal?: AbortSignal,
 ): Promise<Map<string, string[]>> {
   const posters = new Map<string, string[]>();
+  const covers = new Map<string, string>();
   for (const collection of collections) posters.set(collection.id, []);
   const batches: CollagePosterSource[][] = [];
   for (let at = 0; at < collections.length; at += POSTER_BATCH) {
     batches.push(collections.slice(at, at + POSTER_BATCH));
   }
-  await Promise.all(batches.map((batch) => readPosterBatch(batch, posters, signal)));
+  await Promise.all(batches.map((batch) => readPosterBatch(batch, posters, covers, signal)));
+  for (const [id, cover] of covers) {
+    posters.set(id, [cover, ...(posters.get(id) ?? [])].slice(0, COLLAGE_POSTERS));
+  }
   return posters;
 }
 
 async function readPosterBatch(
   batch: readonly CollagePosterSource[],
   posters: Map<string, string[]>,
+  covers: Map<string, string>,
   signal?: AbortSignal,
 ): Promise<void> {
   let pending = [...batch];
@@ -203,13 +211,16 @@ async function readPosterBatch(
     const data = await graphql<Record<string, SourceItem[] | null>>(query, variables, signal);
     pending = pending.filter((collection, index) => {
       const found = posters.get(collection.id) ?? [];
+      const cover = collection.coverMediaID;
       for (const item of data[`c${index}`] ?? []) {
-        if (found.length >= COLLAGE_POSTERS) break;
         const url = artworkSlotURL(item, "poster");
-        if (url !== "") found.push(url);
+        if (url === "") continue;
+        if (cover && item.id === cover) covers.set(collection.id, url);
+        else if (found.length < COLLAGE_POSTERS) found.push(url);
       }
       posters.set(collection.id, found);
-      return found.length < COLLAGE_POSTERS && offset + POSTER_WINDOW < collection.memberCount;
+      const wantsMore = found.length < COLLAGE_POSTERS || (!!cover && !covers.has(collection.id));
+      return wantsMore && offset + POSTER_WINDOW < collection.memberCount;
     });
   }
 }

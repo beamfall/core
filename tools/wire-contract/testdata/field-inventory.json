@@ -137,6 +137,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -144,6 +145,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -647,6 +649,7 @@
       "effect": "read",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -654,6 +657,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -765,6 +769,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -772,6 +777,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -1020,6 +1026,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -1027,6 +1034,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -3790,6 +3798,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -3797,6 +3806,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -3869,6 +3879,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -3876,6 +3887,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -4053,6 +4065,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -4060,6 +4073,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -6102,6 +6116,7 @@
       "effect": "write",
       "tier": "session",
       "children": [
+        "coverMediaID",
         "createdAt",
         "id",
         "libraryID",
@@ -6109,6 +6124,7 @@
         "members",
         "name",
         "parentID",
+        "private",
         "sortOrder",
         "trashedAt",
         "updatedAt"

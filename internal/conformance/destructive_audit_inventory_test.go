@@ -69,6 +69,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"ClientPrefs":                           {},
 	"CollectionByID":                        {},
 	"Collections":                           {},
+	"CollectionsForProfile":                 {},
 	"ConsoleConfig":                         {},
 	"ControlRendererSession":                {},
 	"ControlRendererSessionForPlayer":       {},
@@ -390,6 +391,8 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"UpsertScrobbleLink":           {},
 	"VerifyBackupSet":              {},
 	"VerifyRevealPIN":              {},
+	"VisibleCollection":            {},
+	"VisibleCollectionCover":       {},
 	"VisibleMediaBatch":            {},
 	"WithPlaintextMediaArtwork":    {},
 }

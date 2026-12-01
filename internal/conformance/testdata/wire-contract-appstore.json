@@ -2932,6 +2932,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -2994,6 +2999,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -5173,6 +5182,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -5235,6 +5249,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -7606,6 +7624,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -7668,6 +7691,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -8732,6 +8759,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -8794,6 +8826,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -50696,6 +50732,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -50758,6 +50799,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -50964,6 +51009,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -51026,6 +51076,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -52792,6 +52846,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -52854,6 +52913,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",
@@ -70627,6 +70690,11 @@
       "kind": "object",
       "children": [
         {
+          "name": "coverMediaID",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "createdAt",
           "kind": "scalar",
           "optional": true
@@ -70689,6 +70757,10 @@
           "name": "parentID",
           "kind": "scalar",
           "optional": true
+        },
+        {
+          "name": "private",
+          "kind": "scalar"
         },
         {
           "name": "sortOrder",

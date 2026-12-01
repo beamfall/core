@@ -529,7 +529,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"accessschedule":                     newFieldHandler("accessSchedule", "accessSchedule", fieldRead, roleSession|roleAdmin, 41),
 	"activity":                           newFieldHandler("activity", "activity", fieldRead, roleSession, 84),
 	"activitylog":                        newFieldHandler("activityLog", "activityLog", fieldRead, roleSession, 83),
-	"addcollectionmedia":                 newFieldHandler("addCollectionMedia", "addCollectionMedia", fieldMutation, roleSession|roleManager, 57),
+	"addcollectionmedia":                 newFieldHandler("addCollectionMedia", "addCollectionMedia", fieldMutation, roleSession, 57),
 	"addmediaexternalid":                 newFieldHandler("addMediaExternalID", "addMediaExternalID", fieldMutation, roleSession|roleManager, 61),
 	"addpathpickerroot":                  newFieldHandler("addPathPickerRoot", "addPathPickerRoot", fieldMutation, roleSession|roleManager|roleAdmin, 109),
 	"addsubscription":                    newFieldHandler("addSubscription", "addSubscription", fieldMutation, roleSession|roleManager, 54),
@@ -584,7 +584,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"controlsession":                     newFieldHandler("controlSession", "controlSession", fieldMutation, roleSession, 130),
 	"createapikey":                       newFieldHandler("createApiKey", "createApiKey", fieldMutation, roleSession|roleAdmin, 73),
 	"createapitoken":                     newFieldHandler("createApiToken", "createApiToken", fieldMutation, roleSession|roleAdmin, 79),
-	"createcollection":                   newFieldHandler("createCollection", "createCollection", fieldMutation, roleSession|roleManager, 57),
+	"createcollection":                   newFieldHandler("createCollection", "createCollection", fieldMutation, roleSession, 57),
 	"createlibrary":                      newFieldHandler("createLibrary", "createLibrary", fieldMutation, roleSession|roleAdmin, 44),
 	"createmanagedfolder":                newFieldHandler("createManagedFolder", "createManagedFolder", fieldMutation, roleSession|roleManager, 110),
 	"createmarker":                       newFieldHandler("createMarker", "createMarker", fieldMutation, roleSession|roleManager, 14),
@@ -599,7 +599,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"createwatchparty":                   newFieldHandler("createWatchParty", "createWatchParty", fieldMutation, roleSession, 136),
 	"currentsession":                     newFieldHandler("currentSession", "", fieldRead, roleSession, 1),
 	"deletechannel":                      newFieldHandler("deleteChannel", "deleteChannel", fieldMutation, roleSession|roleManager, 57),
-	"deletecollection":                   newFieldHandler("deleteCollection", "deleteCollection", fieldMutation, roleSession|roleManager, 57),
+	"deletecollection":                   newFieldHandler("deleteCollection", "deleteCollection", fieldMutation, roleSession, 57),
 	"deletelibrary":                      newFieldHandler("deleteLibrary", "deleteLibrary", fieldMutation, roleSession|roleAdmin, 51),
 	"deletemanagedpath":                  newFieldHandler("deleteManagedPath", "deleteManagedPath", fieldMutation, roleSession|roleManager, 110),
 	"deletemarker":                       newFieldHandler("deleteMarker", "deleteMarker", fieldMutation, roleSession|roleManager, 14),
@@ -767,12 +767,12 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"remoteaccess":                       newFieldHandler("remoteAccess", "remoteAccess", fieldRead, roleSession|roleAdmin, 103),
 	"setremoteaccessportmapping":         newFieldHandler("setRemoteAccessPortMapping", "setRemoteAccessPortMapping", fieldMutation, roleSession|roleAdmin, 103),
 	"checkremoteaccessreachability":      newFieldHandler("checkRemoteAccessReachability", "checkRemoteAccessReachability", fieldMutation, roleSession|roleAdmin, 103),
-	"removecollectionmedia":              newFieldHandler("removeCollectionMedia", "removeCollectionMedia", fieldMutation, roleSession|roleManager, 57),
+	"removecollectionmedia":              newFieldHandler("removeCollectionMedia", "removeCollectionMedia", fieldMutation, roleSession, 57),
 	"removelastengagement":               newFieldHandler("removeLastEngagement", "removeLastEngagement", fieldMutation, roleSession, 128),
 	"removesubscription":                 newFieldHandler("removeSubscription", "removeSubscription", fieldMutation, roleSession|roleManager, 54),
 	"removemediarelation":                newFieldHandler("removeMediaRelation", "removeMediaRelation", fieldMutation, roleSession|roleManager, 157),
 	"renamemanagedpath":                  newFieldHandler("renameManagedPath", "renameManagedPath", fieldMutation, roleSession|roleManager, 110),
-	"reordercollectionmedia":             newFieldHandler("reorderCollectionMedia", "reorderCollectionMedia", fieldMutation, roleSession|roleManager, 57),
+	"reordercollectionmedia":             newFieldHandler("reorderCollectionMedia", "reorderCollectionMedia", fieldMutation, roleSession, 57),
 	"reportdrift":                        newFieldHandler("reportDrift", "reportDrift", fieldMutation, roleSession, 135),
 	"reportplayback":                     newFieldHandler("reportPlayback", "reportPlayback", fieldMutation, roleSession, 26),
 	"replayofflineengagement":            newFieldHandler("replayOfflineEngagement", "replayOfflineEngagement", fieldMutation, roleSession, 26),
@@ -783,7 +783,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"resetnavoverride":                   newFieldHandler("resetNavOverride", "resetNavOverride", fieldMutation, roleSession|roleManager, 62),
 	"resolveaccessrequest":               newFieldHandler("resolveAccessRequest", "resolveAccessRequest", fieldMutation, roleSession, 98),
 	"respondextension":                   newFieldHandler("respondExtension", "respondExtension", fieldMutation, roleSession, 94),
-	"restorecollection":                  newFieldHandler("restoreCollection", "restoreCollection", fieldMutation, roleSession|roleManager, 57),
+	"restorecollection":                  newFieldHandler("restoreCollection", "restoreCollection", fieldMutation, roleSession, 57),
 	"restoremanagedpath":                 newFieldHandler("restoreManagedPath", "restoreManagedPath", fieldMutation, roleSession|roleManager, 110),
 	"restoremarker":                      newFieldHandler("restoreMarker", "restoreMarker", fieldMutation, roleSession|roleManager, 14),
 	"restoremedia":                       newFieldHandler("restoreMedia", "restoreMedia", fieldMutation, roleSession|roleManager, 35),
@@ -916,7 +916,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"suppressunmatched":                  newFieldHandler("suppressUnmatched", "suppressUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"resetunmatchedsuppression":          newFieldHandler("resetUnmatchedSuppression", "resetUnmatchedSuppression", fieldMutation, roleSession|roleManager, 61),
 	"unsealencryptedlibrary":             newFieldHandler("unsealEncryptedLibrary", "unsealEncryptedLibrary", fieldMutation, roleSession|roleAdmin, 107),
-	"updatecollection":                   newFieldHandler("updateCollection", "updateCollection", fieldMutation, roleSession|roleManager, 57),
+	"updatecollection":                   newFieldHandler("updateCollection", "updateCollection", fieldMutation, roleSession, 57),
 	"updatemarker":                       newFieldHandler("updateMarker", "updateMarker", fieldMutation, roleSession|roleManager, 14),
 	"updatechannel":                      newFieldHandler("updateChannel", "updateChannel", fieldMutation, roleSession|roleManager, 57),
 	"updateprofile":                      newFieldHandler("updateProfile", "updateProfile", fieldMutation, roleSession|roleAdmin, 38),
@@ -2231,7 +2231,9 @@ func dispatchFieldBlock057(dispatch *fieldDispatchContext) response {
 	req := dispatch.req
 	fields := dispatch.fields
 	// Collections and Smart Collections are Library-level curation: reads are
-	// open to any session; edits require the manager role.
+	// open to any session. Smart Collection edits require the manager role;
+	// Collection edits check authority in the handler, since a private
+	// Collection belongs to its owner Profile on any Device (CORE-2992).
 	if fields["collections"] || fields["smartcollections"] || fields["channels"] || fields["createcollection"] || fields["updatecollection"] || fields["deletecollection"] || fields["restorecollection"] || fields["addcollectionmedia"] || fields["removecollectionmedia"] || fields["reordercollectionmedia"] || fields["createsmartcollection"] || fields["updatesmartcollection"] || fields["deletesmartcollection"] || fields["createchannel"] || fields["updatechannel"] || fields["deletechannel"] {
 		if fields["collections"] {
 			collections, err := h.collections(ctx, scope, req)

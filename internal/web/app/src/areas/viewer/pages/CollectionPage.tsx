@@ -1,5 +1,15 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Pencil, Play, Plus, Search, Trash2 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ImageIcon,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
@@ -19,6 +29,7 @@ import { useT } from "@/lib/i18n";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import { SlideshowButton } from "../../slideshow/SlideshowButton";
 import { MediaItemCard } from "../components/MediaItemCard";
+import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
 import { ViewerActions } from "../components/ViewerActions";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
 import { fetchCollection, fetchCollectionItems, memberOrder, moveEntry } from "../lib/collections";
@@ -34,10 +45,11 @@ import {
 // One ordered Collection's own page (/collections/:libraryId/:collectionId,
 // CORE-1684): a playlist or a box set, its entries in curated order. Play all
 // hands the whole order to the player as its queue, so previous/next and
-// auto-advance walk the list. A Manager Device can reorder, remove and add
-// entries, rename the Collection and move it to the trash, where Manage can
-// restore it (CORE-2992); Collections are household-shared, so every Profile
-// sees the change.
+// auto-advance walk the list. Whoever may edit the Collection can reorder,
+// remove and add entries, pick the cover, rename it and move it to the trash,
+// where Manage can restore it: its owner for a private Collection, a Manager
+// Device for a household one, whose change every Profile sees (CORE-2992). A
+// long Collection, such as a photo album, renders its grid windowed.
 export function CollectionPage() {
   const t = useT();
   const navigate = useNavigate();
@@ -52,6 +64,16 @@ export function CollectionPage() {
   const [saveFailed, setSaveFailed] = useState(false);
   const queue = useMemo(() => playQueueOf(items), [items]);
   const repeated = useMemo(() => repeatedTitles(items), [items]);
+  const canEdit = collection ? collection.private === true || isManager : false;
+  const gridRef = useRef<HTMLUListElement | null>(null);
+  const gridWindow = useVirtualGrid({
+    gridRef,
+    itemCount: items.length,
+    enabled: !editing && items.length > VIRTUAL_GRID_MIN_ITEMS,
+    variableRows: items,
+  });
+  const start = gridWindow?.startIndex ?? 0;
+  const end = gridWindow?.endIndex ?? items.length;
 
   const load = useCallback(async () => {
     setFailed(false);
@@ -106,6 +128,13 @@ export function CollectionPage() {
   function remove(id: string) {
     if (!collection) return;
     void save(() => removeCollectionMedia(collection.id, [id]));
+  }
+
+  // The cover button toggles: pressing the current cover clears it.
+  function cover(id: string) {
+    if (!collection) return;
+    const next = collection.coverMediaID === id ? "" : id;
+    void save(() => updateCollection({ id: collection.id, coverMediaID: next }));
   }
 
   function rename(name: string): Promise<boolean> {
@@ -216,7 +245,7 @@ export function CollectionPage() {
                 items={items}
               />
             )}
-            {isManager && (
+            {canEdit && (
               <Button
                 variant="outline"
                 aria-pressed={editing}
@@ -246,7 +275,7 @@ export function CollectionPage() {
             {t("viewerCollectionEntriesEmpty")}
           </p>
         )}
-        {collection && editing && isManager ? (
+        {collection && editing && canEdit ? (
           <>
             <CollectionSettings
               key={collection.id}
@@ -262,6 +291,21 @@ export function CollectionPage() {
                   <span className="min-w-0 flex-1 truncate" title={item.title}>
                     {item.title}
                   </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t(
+                      collection.coverMediaID === item.id
+                        ? "viewerCollectionIsCover"
+                        : "viewerCollectionUseAsCover",
+                      { title: item.title },
+                    )}
+                    aria-pressed={collection.coverMediaID === item.id}
+                    disabled={saving}
+                    onClick={() => cover(item.id)}
+                  >
+                    <ImageIcon aria-hidden />
+                  </Button>
                   <Button
                     variant="ghost"
                     size="icon-sm"
@@ -301,22 +345,37 @@ export function CollectionPage() {
           </>
         ) : (
           items.length > 0 && (
-            <ul className="bf-grid">
-              {items.map((item, index) => (
+            <ul ref={gridRef} className="bf-grid">
+              {gridWindow && gridWindow.topPad > 0 && <GridSpacer height={gridWindow.topPad} />}
+              {items.slice(start, end).map((item, offset) => (
                 <MediaItemCard
                   key={item.id}
                   item={item}
-                  posInSet={index + 1}
+                  posInSet={start + offset + 1}
                   setSize={items.length}
                   queue={queue}
                   showYear={showsYear(item, repeated)}
                 />
               ))}
+              {gridWindow && gridWindow.bottomPad > 0 && (
+                <GridSpacer height={gridWindow.bottomPad} />
+              )}
             </ul>
           )
         )}
       </div>
     </AppShell>
+  );
+}
+
+function GridSpacer({ height }: { height: number }) {
+  return (
+    <li
+      aria-hidden
+      role="presentation"
+      className="bf-grid-spacer"
+      style={{ gridColumn: "1 / -1", height: `${height}px` }}
+    />
   );
 }
 

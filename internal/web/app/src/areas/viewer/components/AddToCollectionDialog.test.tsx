@@ -5,7 +5,7 @@ import {
   addCollectionMedia,
   createCollection,
   fetchCollections,
-  fetchTagAssignments,
+  fetchMediaLibraryID,
   removeCollectionMedia,
 } from "@/lib/graphql";
 import type { CollectionInfo } from "@/lib/graphql/types";
@@ -19,7 +19,7 @@ vi.mock("@/lib/graphql", async (importOriginal) => ({
   addCollectionMedia: vi.fn(),
   createCollection: vi.fn(),
   fetchCollections: vi.fn(),
-  fetchTagAssignments: vi.fn(),
+  fetchMediaLibraryID: vi.fn(),
   removeCollectionMedia: vi.fn(),
 }));
 vi.mock("@/lib/session", () => ({
@@ -47,12 +47,7 @@ function renderDialog() {
 
 beforeEach(() => {
   session.isManager = true;
-  vi.mocked(fetchTagAssignments).mockResolvedValue({
-    targetType: "media",
-    targetID: "m-1",
-    libraryID: "lib-p",
-    tags: [],
-  });
+  vi.mocked(fetchMediaLibraryID).mockResolvedValue("lib-p");
   vi.mocked(fetchCollections).mockResolvedValue([
     collection("c-trip", "Trip", ["m-1"]),
     collection("c-pets", "Pets"),
@@ -63,7 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.mocked(fetchCollections).mockReset();
-  vi.mocked(fetchTagAssignments).mockReset();
+  vi.mocked(fetchMediaLibraryID).mockReset();
   vi.mocked(addCollectionMedia).mockReset();
   vi.mocked(removeCollectionMedia).mockReset();
   vi.mocked(createCollection).mockReset();
@@ -109,7 +104,11 @@ describe("AddToCollectionDialog (CORE-2992)", () => {
     fireEvent.submit(screen.getByRole("form", { name: "New collection" }));
 
     expect(await screen.findByText("Added to Sunsets.")).toBeInTheDocument();
-    expect(createCollection).toHaveBeenCalledWith({ libraryID: "lib-p", name: "Sunsets" });
+    expect(createCollection).toHaveBeenCalledWith({
+      libraryID: "lib-p",
+      name: "Sunsets",
+      private: true,
+    });
     expect(addCollectionMedia).toHaveBeenCalledWith("c-new", ["m-1"]);
     expect(screen.getByRole("button", { name: /Sunsets/ })).toHaveAttribute("aria-pressed", "true");
   });
@@ -123,14 +122,19 @@ describe("AddToCollectionDialog (CORE-2992)", () => {
     expect(screen.getByRole("button", { name: /Pets/ })).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("loads nothing on a device that is not a manager", async () => {
+  it("offers only private collections on a device that is not a manager", async () => {
     session.isManager = false;
+    vi.mocked(fetchCollections).mockResolvedValue([
+      { ...collection("c-mine", "Mine", ["m-1"]), private: true },
+      collection("c-house", "House"),
+    ]);
     renderDialog();
 
-    expect(
-      await screen.findByText("Collections can be changed from a manager device."),
-    ).toBeInTheDocument();
-    expect(fetchTagAssignments).not.toHaveBeenCalled();
-    expect(fetchCollections).not.toHaveBeenCalled();
+    expect(await screen.findByRole("button", { name: /Mine/ })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: /House/ })).toBeNull();
+    expect(fetchMediaLibraryID).toHaveBeenCalledWith("m-1");
   });
 });

@@ -197,6 +197,17 @@ describe("fetchCollectionPosters", () => {
     expect(graphql).toHaveBeenCalledTimes(2);
   });
 
+  it("leads the collage with the chosen cover, paging until it is found", async () => {
+    mutedFeed(POSTER_WINDOW);
+
+    const posters = await fetchCollectionPosters([
+      { id: "c0", memberCount: 100, coverMediaID: "m20" },
+    ]);
+
+    expect(posters.get("c0")).toEqual(["/p/20", "/p/16", "/p/17", "/p/18"]);
+    expect(graphql).toHaveBeenCalledTimes(2);
+  });
+
   it("stops at the member count and at the page cap", async () => {
     mutedFeed(Number.MAX_SAFE_INTEGER);
 
