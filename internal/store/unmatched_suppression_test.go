@@ -44,7 +44,7 @@ func TestSuppressionScopesAreIndependent(t *testing.T) {
 	}
 
 	for _, reset := range all {
-		removed, err := st.ResetUnmatchedSuppression(ctx, reset.scope, reset.key)
+		removed, err := st.ResetUnmatchedSuppression(ctx, reset.scope, reset.key, "urec-1")
 		if err != nil || !removed {
 			t.Fatalf("ResetUnmatchedSuppression(%s) = %v, %v; want a removal", reset.scope, removed, err)
 		}
@@ -117,11 +117,11 @@ func TestSuppressUnmatchedIsIdempotent(t *testing.T) {
 	if got.SourceHandle != "/media/one.mkv" || got.ActorProfileID != "profile-adult" || got.CreatedAt.IsZero() {
 		t.Fatalf("provenance = %#v, want actor, handle, and time", got)
 	}
-	removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1")
+	removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1", "urec-1")
 	if err != nil || !removed {
 		t.Fatalf("reset = %v, %v; want a single removal", removed, err)
 	}
-	if removed, err = st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1"); err != nil || removed {
+	if removed, err = st.ResetUnmatchedSuppression(ctx, SuppressionScopeSourceRecord, "urec-1", "urec-1"); err != nil || removed {
 		t.Fatalf("second reset = %v, %v; want no-op", removed, err)
 	}
 }
@@ -155,5 +155,59 @@ func TestSuppressUnmatchedRefusesUnknownRecord(t *testing.T) {
 	}
 	if suppressed, err := st.UnmatchedSuppressed(ctx, SuppressionScopeSourceRecord, "urec-missing"); err != nil || suppressed {
 		t.Fatalf("UnmatchedSuppressed = %v, %v; want no row written", suppressed, err)
+	}
+}
+
+// TestFileSuppressionMustNameItsRecord is CORE-3511 gap 1: a file suppression
+// with no record cannot be routed to its Library's plane, so it is refused
+// rather than written to the shared catalog, and a reset is confined to the
+// record it names.
+func TestFileSuppressionMustNameItsRecord(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	queueSuppressionRecord(t, st, "urec-1")
+	if err := st.SuppressUnmatched(ctx, UnmatchedSuppression{
+		Scope: SuppressionScopeFile, Key: "sha256:file-1", SourceHandle: "/media/one.mkv",
+	}); err == nil {
+		t.Fatal("SuppressUnmatched accepted a file suppression with no record")
+	}
+	if n := identificationRowCount(t, st.catalogR, `SELECT COUNT(*) FROM unmatched_suppression`); n != 0 {
+		t.Fatalf("catalog unmatched_suppression rows = %d after a refused write, want 0", n)
+	}
+	if err := st.SuppressUnmatched(ctx, UnmatchedSuppression{
+		Scope: SuppressionScopeFile, Key: "sha256:file-1", RecordID: "urec-1",
+	}); err != nil {
+		t.Fatalf("SuppressUnmatched(file): %v", err)
+	}
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, "sha256:file-1", ""); err != nil || removed {
+		t.Fatalf("record-less reset = %v, %v; want it to reach only legacy rows", removed, err)
+	}
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, "sha256:file-1", "urec-missing"); !errors.Is(err, ErrUnmatchedRecordNotFound) || removed {
+		t.Fatalf("reset for an unknown record = %v, %v; want ErrUnmatchedRecordNotFound", removed, err)
+	}
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, "sha256:file-1", "urec-1"); err != nil || !removed {
+		t.Fatalf("reset for its record = %v, %v; want a removal", removed, err)
+	}
+}
+
+// TestResetLiftsLegacyRecordlessSuppression keeps catalog rows written before
+// suppressions were plane-routed resettable from any record naming that key.
+func TestResetLiftsLegacyRecordlessSuppression(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	queueSuppressionRecord(t, st, "urec-1")
+	if _, err := st.catalogW.ExecContext(ctx, `INSERT INTO unmatched_suppression(scope, scope_key, source_handle, created_at_ms) VALUES (?, ?, '', 1)`,
+		SuppressionScopeFile, "sha256:legacy"); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, "sha256:legacy", "urec-1"); err != nil || !removed {
+		t.Fatalf("legacy reset = %v, %v; want a removal", removed, err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, `INSERT INTO unmatched_suppression(scope, scope_key, source_handle, created_at_ms) VALUES (?, ?, '', 1)`,
+		SuppressionScopeFile, "sha256:legacy"); err != nil {
+		t.Fatalf("reseed legacy row: %v", err)
+	}
+	if removed, err := st.ResetUnmatchedSuppression(ctx, SuppressionScopeFile, "sha256:legacy", ""); err != nil || !removed {
+		t.Fatalf("record-less legacy reset = %v, %v; want a removal", removed, err)
 	}
 }

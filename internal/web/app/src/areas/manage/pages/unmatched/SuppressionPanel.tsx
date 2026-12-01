@@ -41,11 +41,7 @@ function suppressionTarget(
   record: UnmatchedRecordInfo,
 ): SuppressionTarget {
   if (scope === "file") {
-    return {
-      scope,
-      fingerprint: record.mediaID || record.id,
-      sourceHandle: record.sourceHandle,
-    };
+    return { scope, recordID: record.id, fingerprint: record.mediaID || record.id };
   }
   if (scope === "candidate") {
     return { scope, recordID: record.id, candidateID: record.candidateID };
@@ -65,8 +61,8 @@ function suppressionResetTarget(
   if (scope === "file") {
     return {
       scope,
+      recordID: active.recordID || record.id,
       fingerprint: active.key || record.mediaID || record.id,
-      sourceHandle: active.sourceHandle || record.sourceHandle,
     };
   }
   if (scope === "candidate") {

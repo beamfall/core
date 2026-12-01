@@ -99,3 +99,31 @@ func TestLibraryVisibleMediaAppliesCertification(t *testing.T) {
 		t.Fatalf("LibraryVisibleMedia under a ceiling = %v, want only %v", got, want)
 	}
 }
+
+// TestMediaMetadataProvenanceBatchReadsEncryptedPlane is CORE-3511 gap 6: a
+// private Media's provenance lives on its own plane, so the batch must read it
+// there while unsealed and return nothing for it once sealed.
+func TestMediaMetadataProvenanceBatchReadsEncryptedPlane(t *testing.T) {
+	ctx := context.Background()
+	st, media := seededEncryptedMedia(t, "encrypted-provenance-batch")
+	defer func() { _ = st.Close() }()
+	if err := st.SetMediaMetadataProvenance(ctx, media.ID, "demo", "lookup", "cand-private"); err != nil {
+		t.Fatalf("SetMediaMetadataProvenance: %v", err)
+	}
+	if n := identificationRowCount(t, st.catalogR, `SELECT COUNT(*) FROM media_metadata_provenance WHERE media_id = ?`, media.ID); n != 0 {
+		t.Fatalf("catalog provenance rows for a private Media = %d, want 0", n)
+	}
+	got, err := st.MediaMetadataProvenanceBatch(ctx, []MediaID{media.ID})
+	if err != nil {
+		t.Fatalf("MediaMetadataProvenanceBatch: %v", err)
+	}
+	if got[media.ID] != (MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "cand-private"}) {
+		t.Fatalf("encrypted provenance batch = %#v", got)
+	}
+	if err := st.SealEncryptedLibraryDB(ctx, media.LibraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if got, err := st.MediaMetadataProvenanceBatch(ctx, []MediaID{media.ID}); err != nil || len(got) != 0 {
+		t.Fatalf("sealed provenance batch = %#v, %v; want none", got, err)
+	}
+}
