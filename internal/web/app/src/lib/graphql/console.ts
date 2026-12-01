@@ -122,7 +122,7 @@ export async function checkRemoteAccessReachability(
 // --- Console config: workers + plugin activation (ADR-0013) ---------------
 
 const CONSOLE_CONFIG_FIELDS =
-  "backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes plugins { id displayName active controlPolicy config { name type label required default value configured options { value label } } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { name type label required default value configured options { value label } } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }";
+  "backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { name type label required default value configured options { value label } } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { name type label required default value configured options { value label } } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }";
 
 const CONSOLE_CONFIG_QUERY = `query ConsoleConfig { consoleConfig { ${CONSOLE_CONFIG_FIELDS} } }`;
 
@@ -240,9 +240,11 @@ export interface ConsoleConfigPatch {
   sessionLifetimeDays?: number;
   /** Admin Session length in minutes; 0 means it never expires (CORE-2303). */
   adminSessionMinutes?: number;
+  /** Serve photos without location and device metadata (CORE-3805). */
+  stripPhotoMetadata?: boolean;
 }
 
-const SET_CONSOLE_CONFIG_MUTATION = `mutation SetConsoleConfig($backgroundWorkers: Int, $updateCheckEnabled: Boolean, $updateCheckChannel: String, $remoteEnrollmentEnabled: Boolean, $remoteMaxBitrate: Int, $viewerPairingCodesDisabled: Boolean, $eventsRetentionDays: Int, $sessionLifetimeDays: Int, $adminSessionMinutes: Int) { setConsoleConfig(backgroundWorkers: $backgroundWorkers, updateCheckEnabled: $updateCheckEnabled, updateCheckChannel: $updateCheckChannel, remoteEnrollmentEnabled: $remoteEnrollmentEnabled, remoteMaxBitrate: $remoteMaxBitrate, viewerPairingCodesDisabled: $viewerPairingCodesDisabled, eventsRetentionDays: $eventsRetentionDays, sessionLifetimeDays: $sessionLifetimeDays, adminSessionMinutes: $adminSessionMinutes) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const SET_CONSOLE_CONFIG_MUTATION = `mutation SetConsoleConfig($backgroundWorkers: Int, $updateCheckEnabled: Boolean, $updateCheckChannel: String, $remoteEnrollmentEnabled: Boolean, $remoteMaxBitrate: Int, $viewerPairingCodesDisabled: Boolean, $eventsRetentionDays: Int, $sessionLifetimeDays: Int, $adminSessionMinutes: Int, $stripPhotoMetadata: Boolean) { setConsoleConfig(backgroundWorkers: $backgroundWorkers, updateCheckEnabled: $updateCheckEnabled, updateCheckChannel: $updateCheckChannel, remoteEnrollmentEnabled: $remoteEnrollmentEnabled, remoteMaxBitrate: $remoteMaxBitrate, viewerPairingCodesDisabled: $viewerPairingCodesDisabled, eventsRetentionDays: $eventsRetentionDays, sessionLifetimeDays: $sessionLifetimeDays, adminSessionMinutes: $adminSessionMinutes, stripPhotoMetadata: $stripPhotoMetadata) { ${CONSOLE_CONFIG_FIELDS} } }`;
 
 /** SetConsoleConfig — partially update Console runtime config. */
 export async function setConsoleConfig(

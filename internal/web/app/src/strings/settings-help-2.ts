@@ -8,6 +8,9 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Detect intros and credits",
     skipDetectionTip:
       "Finds intros and end credits so players can offer Skip buttons. Runs in the background after a scan.",
+    stripPhotoMetadata: "Strip photo metadata",
+    stripPhotoMetadataHelp:
+      "Removes location, camera and other details from photos when they are viewed or downloaded. Files on disk are not changed.",
     // Optional features
     optionalFeaturesLead:
       "Extra tools you can switch on or off for the whole server. Features marked as detected are found automatically and cannot be switched.",
@@ -52,6 +55,9 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Détecter les génériques",
     skipDetectionTip:
       "Repère les génériques de début et de fin pour que les lecteurs proposent un bouton Passer. S’exécute en arrière-plan après une analyse.",
+    stripPhotoMetadata: "Supprimer les métadonnées des photos",
+    stripPhotoMetadataHelp:
+      "Retire la position, l’appareil et d’autres détails des photos lorsqu’elles sont affichées ou téléchargées. Les fichiers sur le disque ne sont pas modifiés.",
     optionalFeaturesLead:
       "Des outils supplémentaires à activer ou désactiver pour tout le serveur. Les fonctions marquées comme détectées sont trouvées automatiquement et ne peuvent pas être modifiées.",
     capabilityConversion: "Conversion de fichiers",
@@ -94,6 +100,9 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Intros und Abspann erkennen",
     skipDetectionTip:
       "Findet Intros und Abspann, damit Player eine Überspringen-Taste anbieten können. Läuft nach einem Scan im Hintergrund.",
+    stripPhotoMetadata: "Foto-Metadaten entfernen",
+    stripPhotoMetadataHelp:
+      "Entfernt Standort, Kamera und weitere Angaben aus Fotos, wenn sie angezeigt oder heruntergeladen werden. Dateien auf dem Datenträger bleiben unverändert.",
     optionalFeaturesLead:
       "Zusätzliche Werkzeuge, die Sie für den ganzen Server ein- oder ausschalten können. Als erkannt markierte Funktionen werden automatisch gefunden und lassen sich nicht umschalten.",
     capabilityConversion: "Dateiumwandlung",
@@ -136,6 +145,9 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Detectar intros y créditos",
     skipDetectionTip:
       "Encuentra las intros y los créditos finales para que los reproductores ofrezcan un botón Saltar. Se ejecuta en segundo plano tras un escaneo.",
+    stripPhotoMetadata: "Quitar metadatos de las fotos",
+    stripPhotoMetadataHelp:
+      "Quita la ubicación, la cámara y otros datos de las fotos al verlas o descargarlas. Los archivos del disco no se modifican.",
     optionalFeaturesLead:
       "Herramientas adicionales que puedes activar o desactivar para todo el servidor. Las funciones marcadas como detectadas se encuentran automáticamente y no se pueden cambiar.",
     capabilityConversion: "Conversión de archivos",
@@ -177,6 +189,9 @@ export const settingsHelp2Strings = {
     skipDetectionLabel: "Detectar aberturas e créditos",
     skipDetectionTip:
       "Encontra aberturas e créditos finais para que os players ofereçam um botão Pular. Roda em segundo plano após uma varredura.",
+    stripPhotoMetadata: "Remover metadados das fotos",
+    stripPhotoMetadataHelp:
+      "Remove a localização, a câmera e outros detalhes das fotos quando são vistas ou baixadas. Os arquivos no disco não são alterados.",
     optionalFeaturesLead:
       "Ferramentas extras que você pode ativar ou desativar para todo o servidor. Recursos marcados como detectados são encontrados automaticamente e não podem ser alterados.",
     capabilityConversion: "Conversão de arquivos",

@@ -82,6 +82,7 @@ import { AddLibrary } from "./AddLibrary";
 import { DeletedLibraries, MutationFailure } from "./DeletedLibraries";
 import { RefreshMetadataButton } from "./LibraryRefreshMetadata";
 import { CARD } from "./libraryStyles";
+import { PhotoMetadataSetting } from "./PhotoMetadataSetting";
 
 function lastSegment(path: string): string {
   const parts = path.split(/[\\/]+/).filter(Boolean);
@@ -725,6 +726,8 @@ export function Libraries() {
           <MutationFailure title={t("restoreLibraryFailed")} reason={undoError} />
         </div>
       )}
+
+      <PhotoMetadataSetting />
 
       <div data-setting="console.libraries.list">
         {firstLoad ? (
