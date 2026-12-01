@@ -244,6 +244,12 @@ func scanFromCheckpoint(ctx context.Context, st *store.Store, prober Prober, gra
 			return state.stopped(err)
 		}
 	}
+	// A still and the short clip beside it read as one Media with a motion
+	// Part (CORE-2987). Pairing is derived and reruns every scan, so a failure
+	// leaves the clip on the grid rather than failing the scan.
+	if _, err := st.PairMotionParts(ctx, req.LibraryID); err != nil {
+		slog.Warn("scan: motion part pairing failed", "library", string(req.LibraryID), "error", err)
+	}
 	state.countUnmatchedVersions()
 	return state.result, nil
 }

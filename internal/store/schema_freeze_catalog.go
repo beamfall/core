@@ -186,4 +186,7 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// CORE-2987 adds 0168_media_motion_part, the still-to-motion Media pairing.
+// Discovery Sources gain one primary-key/unique-index probe through
+// mediaExcludeExtrasClause; no outer query shape or index choice changes.
+const schemaFreezeCatalogMigrations = 155
