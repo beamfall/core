@@ -250,6 +250,15 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 		}
 		return err
 	}
+	if !progress.History.Active() {
+		// An unguarded report observed before its history was erased is
+		// ignored, and answered as a success so the client drops it from its
+		// queue rather than sending it again (CORE-3838).
+		erased, err := unguardedReportErasedTx(ctx, tx, owner, progress.MediaID, progress.EventTimeMS)
+		if err != nil || erased {
+			return err
+		}
+	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
 		return err
 	}

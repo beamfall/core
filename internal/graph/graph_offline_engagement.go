@@ -185,10 +185,15 @@ func (h *Handler) applyOfflineEngagement(ctx context.Context, scope auth.Scope, 
 	switch {
 	case errors.As(err, &invalid):
 		return offlineEngagementRejected, invalid.Error(), nil
+	case errors.Is(err, store.ErrHistoryOwnerGone):
+		return offlineEngagementRejected, "the Profile's history was deleted", nil
 	case err != nil:
 		return "", "", err
 	case outcome.Duplicate:
 		return offlineEngagementDuplicate, "", nil
+	case outcome.Erased:
+		// Terminal like every status: the client drops the event (CORE-3838).
+		return offlineEngagementRejected, "played before this history was erased", nil
 	}
 	if outcome.BecameWatched && h.watchedObserver != nil {
 		// The scrobble carries when the play happened, not when it was
