@@ -17,4 +17,8 @@ place name in `title`. Clients hid those cards; the server still sent the names.
   child on another card.
 - Visibility is the Media browse's: a Locked ceiling and an AccessGrant keep the Entity, as they
   keep its Media. An Entity that reaches no Media at all is unchanged, as are unrestricted reads.
+- The same rule covers Entity search, the Entity detail read (a hidden Entity reads as not
+  found), related Entities, shared-neighbor matches, the operator name picker and the
+  `entity-items` layout source (the home Places grid). These reads have no browse plan, so an
+  Entity reaches its own Media and the Media of Entities that link to it.
 - No wire change: `mediaCount` keeps reporting the visible count.

@@ -25,3 +25,19 @@ be absent from every `total`, `items` and `letters`, and from other cards' paren
 
 - **WHEN** an Entity reaches no Media at all
 - **THEN** it is listed for a managed Profile as before
+
+### Requirement: Other Entity reads omit Entities whose Media the ceiling hides
+
+Entity search, the Entity detail read, related Entities, shared-neighbor matches, the operator
+name picker and the `entity-items` layout source SHALL NOT send an Entity whose own Media, and the
+Media of Entities linked to it, are all hidden from the caller by the certification ceiling.
+
+#### Scenario: Managed Profile searches or opens a hidden place
+
+- **WHEN** a managed Profile searches for, opens or sees the home Places grid of a hidden-only place
+- **THEN** the place is absent from search and the grid, and its detail reads as not found
+
+#### Scenario: Hidden Entity as a neighbor
+
+- **WHEN** a hidden-only Entity is related to, or shared by, Entities the caller can see
+- **THEN** it is listed neither in their related groups nor as a shared-neighbor match or link
