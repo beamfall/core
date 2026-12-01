@@ -1,11 +1,10 @@
-import { type MutableRefObject, Suspense, useEffect, useRef, useState } from "react";
+import { type MutableRefObject, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { profilePickedThisTab } from "@/components/beamfall/profile";
 import { ErrorState } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { ExperienceLensProvider } from "@/components/chrome/experienceLens";
 import { LaunchLensOverlay } from "@/components/chrome/LaunchLensOverlay";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSetupRequired } from "@/lib/api";
 import { useT } from "@/lib/i18n";
@@ -46,7 +45,32 @@ import { SmartPlaylistPage } from "./pages/SmartPlaylistPage";
 import { LazyPlayerPage } from "./player/LazyPlayerPage";
 import { PlayerHost } from "./player/PlayerHost";
 import "./player/player-deferred.css";
+import type { StringKey } from "@/strings";
 import { RemoteMessage, useRemoteReceiver } from "./remote/RemoteReceiver";
+
+// The session spine has to settle within this bound; past it the viewer sees
+// an actionable "taking too long" state instead of an indefinite skeleton.
+export const SESSION_PENDING_TIMEOUT_MS = 20000;
+// The unauthenticated setup probe (enroll vs. first-run wizard) is one small
+// read; past this bound it is aborted and the viewer is offered a retry.
+export const SETUP_PROBE_TIMEOUT_MS = 10000;
+// Sentinel `error` for a session that never settled (not a server message).
+const SESSION_TIMED_OUT = "viewer-session-timed-out";
+
+// Each failure family converges on its own message and recovery action: a
+// stale client reloads, an incompatible server retries without auto-retrying,
+// a timeout retries on request, and a transient failure also retries itself
+// with backoff. Auth loss never lands here: it routes to /enroll.
+function sessionErrorView(error: string): {
+  message: StringKey;
+  retry: "auto" | "manual" | "reload";
+} {
+  if (error === "compat-client-too-old")
+    return { message: "viewerClientOutdated", retry: "reload" };
+  if (error.startsWith("compat-")) return { message: "viewerServerIncompatible", retry: "manual" };
+  if (error === SESSION_TIMED_OUT) return { message: "viewerSessionTimedOut", retry: "manual" };
+  return { message: "couldNotReachServer", retry: "auto" };
+}
 
 function ViewerSessionError({
   error,
@@ -58,7 +82,8 @@ function ViewerSessionError({
   retryDelayRef: MutableRefObject<number>;
 }) {
   const t = useT();
-  const transient = !error.startsWith("compat-");
+  const { message, retry } = sessionErrorView(error);
+  const transient = retry === "auto";
 
   useEffect(() => {
     if (!transient) return;
@@ -78,17 +103,31 @@ function ViewerSessionError({
   return (
     <AppShell>
       <div className="mx-auto max-w-xl space-y-3 py-12">
-        <ErrorState message="couldNotReachServer" />
+        <ErrorState
+          key={message}
+          message={message}
+          onRetry={retry === "reload" ? undefined : () => void onRetry()}
+          focusOnMount
+        />
         {transient && (
           <p role="status" aria-live="polite" className="text-sm text-[var(--text-secondary)]">
             {t("reconnecting")}
           </p>
         )}
-        <Button type="button" variant="outline" onClick={() => void onRetry()}>
-          {t("jobRetryAction")}
-        </Button>
       </div>
     </AppShell>
+  );
+}
+
+// The unauthenticated setup probe's wait: a neutral, announced placeholder
+// rather than the chrome, whose enroll banner is the flash this wait avoids.
+function SetupProbePending() {
+  const t = useT();
+  return (
+    <div aria-busy="true" className="flex min-h-screen items-center justify-center">
+      <span className="sr-only">{t("loading")}</span>
+      <Skeleton className="h-12 w-12 rounded-full" />
+    </div>
   );
 }
 
@@ -126,8 +165,14 @@ export function ViewerArea() {
   // session spine untouched. `null` = not yet known; `true`/`false` decide the
   // hand-off. A failed probe resolves to `false` (fetchSetupRequired), so a
   // normal enrolled server never gets stuck routed at /setup.
-  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const [setupRequired, setSetupRequired] = useState<boolean | "timeout" | null>(null);
+  const [probeAttempt, setProbeAttempt] = useState(0);
   const sessionRetryDelayRef = useRef(2000);
+  // A session read that never settles escalates to an actionable state after
+  // SESSION_PENDING_TIMEOUT_MS; each manual retry restarts the bound.
+  const [pendingTimedOut, setPendingTimedOut] = useState(false);
+  const [pendingAttempt, setPendingAttempt] = useState(0);
+  const sessionPending = !needsEnroll && !session && !accessEnded && !error;
   useScrollRestoration();
 
   useEffect(() => {
@@ -137,15 +182,37 @@ export function ViewerArea() {
   useEffect(() => setRegister("viewer"), [setRegister]);
 
   useEffect(() => {
+    setPendingTimedOut(false);
+    if (!sessionPending) return;
+    const timer = window.setTimeout(() => setPendingTimedOut(true), SESSION_PENDING_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [sessionPending, pendingAttempt]);
+
+  const retryPendingSession = useCallback(async () => {
+    setPendingAttempt((n) => n + 1);
+    await refresh();
+  }, [refresh]);
+
+  useEffect(() => {
     if (!needsEnroll) return;
-    let cancelled = false;
-    void fetchSetupRequired().then((required) => {
-      if (!cancelled) setSetupRequired(required);
+    // The probe is aborted on unmount, on an identity change, and when it
+    // outlives SETUP_PROBE_TIMEOUT_MS; only a live probe may decide the hand-off.
+    const controller = new AbortController();
+    setSetupRequired(null);
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      setSetupRequired("timeout");
+    }, SETUP_PROBE_TIMEOUT_MS);
+    void fetchSetupRequired(controller.signal).then((required) => {
+      if (controller.signal.aborted) return;
+      window.clearTimeout(timer);
+      setSetupRequired(required);
     });
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [needsEnroll]);
+  }, [needsEnroll, probeAttempt]);
 
   // An unenrolled browser cannot browse; decide between the first-run wizard
   // (fresh server) and the enroll gate. Wait for the probe before deciding so
@@ -154,9 +221,18 @@ export function ViewerArea() {
   // enroll banner is exactly the flash this wait avoids.
   if (needsEnroll) {
     if (setupRequired === null) {
+      return <SetupProbePending />;
+    }
+    if (setupRequired === "timeout") {
       return (
-        <div aria-busy="true" className="flex min-h-screen items-center justify-center">
-          <Skeleton className="h-12 w-12 rounded-full" />
+        <div className="flex min-h-screen items-center justify-center px-4">
+          <div className="w-full max-w-md">
+            <ErrorState
+              message="viewerSetupProbeTimedOut"
+              onRetry={() => setProbeAttempt((n) => n + 1)}
+              focusOnMount
+            />
+          </div>
         </div>
       );
     }
@@ -174,7 +250,16 @@ export function ViewerArea() {
     // A managed Profile outside its access schedule: the session is valid,
     // so this is not the enroll gate; the viewer may ask for more time.
     if (accessEnded) return <AccessEndedScreen onGranted={refresh} />;
-    if (!error) return <ViewerSessionPending />;
+    if (!error && !pendingTimedOut) return <ViewerSessionPending />;
+    if (!error) {
+      return (
+        <ViewerSessionError
+          error={SESSION_TIMED_OUT}
+          onRetry={retryPendingSession}
+          retryDelayRef={sessionRetryDelayRef}
+        />
+      );
+    }
     return (
       <ViewerSessionError error={error} onRetry={refresh} retryDelayRef={sessionRetryDelayRef} />
     );

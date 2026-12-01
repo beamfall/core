@@ -597,3 +597,11 @@ button.path-browser-crumb:hover {
     box-shadow: 0 0 0 3px var(--focus-ring);
   }
 }
+
+/* CORE-0060: a shared error is a sentence plus its one recovery action. */
+.bf-error-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}

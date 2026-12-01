@@ -1,5 +1,6 @@
 import { ChevronDown, type LucideProps } from "lucide-react";
-import { type ComponentType, type ReactNode, useEffect, useState } from "react";
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -144,21 +145,85 @@ export function EmptyState({ message }: { message: StringKey }) {
   return <p className="console-empty console-empty-line">{t(message)}</p>;
 }
 
-export function ErrorState({ message }: { message: StringKey }) {
+/**
+ * How a shared error lets the viewer recover (CORE-0060). Every ErrorState
+ * renders one operable action: the consumer's own retry when it has one, a
+ * custom action (reconnect, reauthenticate, return, open settings), or, as
+ * the last resort, a page reload — never a dead-end sentence.
+ */
+export interface ErrorRecovery {
+  /** Re-runs the failed read. Labelled "Try again" unless `actionLabel` says otherwise. */
+  onRetry?: () => void;
+  /** A contextual recovery control that replaces the default button. */
+  action?: ReactNode;
+  actionLabel?: StringKey;
+  /** Move focus to the recovery action once, when the error first appears. */
+  focusOnMount?: boolean;
+}
+
+export function ErrorState({
+  message,
+  onRetry,
+  action,
+  actionLabel,
+  focusOnMount = false,
+}: { message: StringKey } & ErrorRecovery) {
   const t = useT();
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const focusedRef = useRef(false);
+  useEffect(() => {
+    if (!focusOnMount || focusedRef.current) return;
+    focusedRef.current = true;
+    actionRef.current?.focus();
+  }, [focusOnMount]);
+  const recover = onRetry ?? (() => window.location.reload());
+  const label = actionLabel ?? (onRetry ? "tryAgain" : "reloadPage");
   return (
-    <p role="alert" className="console-empty console-empty-line text-[var(--state-danger)]">
-      {t(message)}
-    </p>
+    <div
+      className="bf-error-state"
+      data-recovery={action ? "custom" : onRetry ? "retry" : "reload"}
+    >
+      <p role="alert" className="console-empty console-empty-line text-[var(--state-danger)]">
+        {t(message)}
+      </p>
+      {action ?? (
+        <Button ref={actionRef} type="button" variant="outline" size="sm" onClick={recover}>
+          {t(label)}
+        </Button>
+      )}
+    </div>
   );
 }
 
-export function ErrorLine({ message }: { message: string }) {
+/**
+ * An inline failure beside the control that caused it (a form submit, a row
+ * action). That control is its recovery path; pass `onRetry` when the failed
+ * work is not a user-initiated submit and needs its own retry.
+ */
+export function ErrorLine({
+  message,
+  onRetry,
+  actionLabel = "tryAgain",
+}: {
+  message: string;
+  onRetry?: () => void;
+  actionLabel?: StringKey;
+}) {
+  const t = useT();
   if (!message) return null;
-  return (
-    <p role="alert" className="mt-2 text-sm text-destructive">
+  const line = (
+    <p role="alert" className={cn("text-sm text-destructive", !onRetry && "mt-2")}>
       {message}
     </p>
+  );
+  if (!onRetry) return line;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2">
+      {line}
+      <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={onRetry}>
+        {t(actionLabel)}
+      </Button>
+    </div>
   );
 }
 
