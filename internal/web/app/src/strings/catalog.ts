@@ -6,6 +6,8 @@ import { activityPluginStrings } from "./activity-plugins";
 import { activitySecurityStrings } from "./activity-security";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
+import { assignAudiobookStrings } from "./assign-audiobook";
+import { assignPartsStrings } from "./assign-parts";
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
@@ -141,6 +143,8 @@ export const en = {
   ...migrationStrings.en,
   ...migrationUnmatchedStrings.en,
   ...migrationFixmatchStrings.en,
+  ...assignAudiobookStrings.en,
+  ...assignPartsStrings.en,
   ...migrationCreateStrings.en,
   ...metadataManagementStrings.en,
   ...metadataManagementCurationStrings.en,
@@ -236,6 +240,8 @@ export const fr = {
   ...migrationStrings.fr,
   ...migrationUnmatchedStrings.fr,
   ...migrationFixmatchStrings.fr,
+  ...assignAudiobookStrings.fr,
+  ...assignPartsStrings.fr,
   ...migrationCreateStrings.fr,
   ...metadataManagementStrings.fr,
   ...metadataManagementCurationStrings.fr,
@@ -331,6 +337,8 @@ export const de = {
   ...migrationStrings.de,
   ...migrationUnmatchedStrings.de,
   ...migrationFixmatchStrings.de,
+  ...assignAudiobookStrings.de,
+  ...assignPartsStrings.de,
   ...migrationCreateStrings.de,
   ...metadataManagementStrings.de,
   ...metadataManagementCurationStrings.de,
@@ -426,6 +434,8 @@ export const es = {
   ...migrationStrings.es,
   ...migrationUnmatchedStrings.es,
   ...migrationFixmatchStrings.es,
+  ...assignAudiobookStrings.es,
+  ...assignPartsStrings.es,
   ...migrationCreateStrings.es,
   ...metadataManagementStrings.es,
   ...metadataManagementCurationStrings.es,
@@ -521,6 +531,8 @@ export const pt = {
   ...migrationStrings.pt,
   ...migrationUnmatchedStrings.pt,
   ...migrationFixmatchStrings.pt,
+  ...assignAudiobookStrings.pt,
+  ...assignPartsStrings.pt,
   ...migrationCreateStrings.pt,
   ...metadataManagementStrings.pt,
   ...metadataManagementCurationStrings.pt,
