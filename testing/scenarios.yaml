@@ -541,3 +541,14 @@ scenarios:
       expiresAt: "2027-06-30"
       evidencePath: "testing/scenarios.yaml"
       humanAccepted: true
+
+  - id: client-lan-relay-fallback
+    area: transport
+    summary: "XCONTRACT-2d (CORE-0494): when every direct candidate (lan, direct, overlay) is unreachable the client kit selects the self-hosted relay, then the hosted relay, only after the relay delay, never displaces a reachable LAN endpoint, and dials the relay over HTTPS on its own host (SNI) and default port. Composes with the XCONTRACT-2b real-binary relay-Core E2E (beamfall-relay internal/e2e/relay_core_binary_test.go)."
+    features: [self-hosted-relay]
+    io: []
+    applies: [tvos, iphone, ipad, macos, androidtv, androidmobile]
+    tier: nightly
+    commands: ["beamfall-apple-ui: swift test --filter RelayFallbackSelectionTests", "beamfall-android-ui: ./gradlew :kit:testDebugUnitTest --tests com.beamfall.kit.RelayFallbackSelectionTest", "beamfall-relay: go test ./internal/e2e -run TestRelayCoreRealBinaryE2E"]
+    status: planned
+    blocked: "Proofs carry scenario:client-lan-relay-fallback markers in the kit repos (beamfall-apple-ui Tests/BeamfallKitTests/RelayFallbackSelectionTests.swift, beamfall-android-ui kit RelayFallbackSelectionTest.kt), which scenariocheck does not scan yet."
