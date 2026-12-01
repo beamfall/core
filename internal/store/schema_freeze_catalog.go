@@ -183,4 +183,6 @@ package store
 // live_source rows holding opaque locators and rolling schedule_slot rows.
 // CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
 // Library read by Library health, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 153
+// CORE-3807 adds 0158_media_upload_grant, the hashed, revocable device upload
+// grants read only by the upload routes and the console list.
+const schemaFreezeCatalogMigrations = 154
