@@ -17,10 +17,17 @@ to its still (PHOTOS-LIVE-PAIRING-1).
   motion Part. Discovery Sources hide a clip whose still is untrashed.
 - Trashing the still shows the clip again, restoring it hides the clip, and deleting either
   side drops the pair. No file is moved or rewritten.
+- GraphQL `media(id)` on an image answers `motionPart { mediaID durationMs }` when the still
+  has a paired clip the viewer can see. Both the Parts read and the clip's own Media read run
+  under the viewer's LibraryFilter, so a hidden still reads as unknown media and never leaks
+  its clip. The client streams the clip through the existing direct-stream route.
+- The web image viewer shows a LIVE badge on such an image. Holding the still, or pressing the
+  badge, plays the clip muted inline over the still.
 
 ## Impact
 
-- Core store and scan only. No wire change: clients read the motion Part once the wire carries
-  Parts (a follow-up), along with hold-to-play and the Ambient loop.
+- Core store, scan, GraphQL and the web viewer. Additive wire change: `Media.motionPart`;
+  goldens are regenerated and the wire contract version is not yet published. Native clients
+  and the Ambient loop are follow-ups.
 - Pairing by Apple ContentIdentifier needs the identifier read from MakerNote and QuickTime
   metadata. It is a follow-up. `pairing_key` records the method (`basename`), never a path.

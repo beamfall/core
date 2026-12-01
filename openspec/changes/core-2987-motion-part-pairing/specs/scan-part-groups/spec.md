@@ -32,3 +32,20 @@ rewrite any file.
 
 - **WHEN** a viewer whose filter hides the Library asks for the still's Parts
 - **THEN** the read fails as not found
+
+### Requirement: Media reads expose a still's motion clip to the viewer who can see it
+
+The `media(id)` read of an image Media SHALL carry `motionPart { mediaID durationMs }` naming
+its paired motion clip when the requesting viewer's LibraryFilter shows both the still and the
+clip. A video Media and an unpaired image SHALL carry no `motionPart`, and a still the filter
+hides SHALL read as unknown media.
+
+#### Scenario: A visible pair names its clip
+
+- **WHEN** a viewer reads the paired still with `media(id)`
+- **THEN** `motionPart` names the clip's Media and its duration in milliseconds
+
+#### Scenario: A hidden still leaks nothing
+
+- **WHEN** a viewer whose filter hides the Library reads the paired still
+- **THEN** the read fails as unknown media and no `motionPart` is returned
