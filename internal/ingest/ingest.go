@@ -88,8 +88,16 @@ type Poller struct {
 // artwork (CORE-3524). It is best-effort: an error (including an incomplete
 // artwork pass) is logged and the poller drops the feed validators so the next
 // poll refetches the full feed and retries.
+//
+// ContainerMissing reports whether the Subscription should have a container
+// Entity that does not exist yet. A Subscription polled before containers
+// existed, or whose plugin later gained a container kind, keeps answering 304
+// to its stored validators; the poller then fetches unconditionally so the
+// container is published (CORE-3555). It is false when the plugin declares no
+// container kind or the Library cannot hold one.
 type ContainerPublisher interface {
 	PublishContainer(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, entries []scrape.FeedEntry) error
+	ContainerMissing(ctx context.Context, subscription store.Subscription) (bool, error)
 }
 
 // SetContainerPublisher wires the container publisher. Call before polling starts.
@@ -274,6 +282,17 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 			return published, err
 		}
 		if pending {
+			requestETag, requestLastModified = "", ""
+		}
+	}
+	if p.containers != nil && (requestETag != "" || requestLastModified != "") {
+		// A 304 skips PublishContainer, so a missing container would never
+		// be built while the feed stays unchanged.
+		missing, err := p.containers.ContainerMissing(ctx, subscription)
+		if err != nil {
+			return published, err
+		}
+		if missing {
 			requestETag, requestLastModified = "", ""
 		}
 	}

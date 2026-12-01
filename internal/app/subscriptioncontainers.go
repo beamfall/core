@@ -26,6 +26,8 @@ type containerStore interface {
 	UpsertEntity(ctx context.Context, entity store.Entity) error
 	UpsertHydratedEntityRelation(ctx context.Context, relation store.EntityRelation) error
 	SubscriptionEntries(ctx context.Context, id store.SubscriptionID) ([]store.SubscriptionEntry, error)
+	LibraryEncrypted(ctx context.Context, id store.LibraryID) (bool, error)
+	Entity(ctx context.Context, id store.EntityID, filter store.LibraryFilter) (store.Entity, error)
 }
 
 type containerArtwork interface {
@@ -72,6 +74,35 @@ func feedContainerKind(bundle plugin.Bundle) (kind plugin.EntityKind, relation s
 
 func containerEntityID(library store.LibraryID, kind string, id store.SubscriptionID) store.EntityID {
 	return identify.SubscriptionContainerID(library, kind, id)
+}
+
+// ContainerMissing reports whether the Subscription's plugin declares a
+// container kind and its container Entity does not exist (CORE-3555). An
+// encrypted Library never gets a container (its catalogue is not written by
+// the poller), so it is never reported missing.
+func (p *subscriptionContainers) ContainerMissing(ctx context.Context, subscription store.Subscription) (bool, error) {
+	pluginID, err := p.store.LibraryPluginID(ctx, subscription.LibraryID)
+	if err != nil || pluginID == "" {
+		return false, err
+	}
+	bundle, ok := p.bundles.Bundle(plugin.ID(pluginID))
+	if !ok {
+		return false, nil
+	}
+	kind, _, ok := feedContainerKind(bundle)
+	if !ok {
+		return false, nil
+	}
+	encrypted, err := p.store.LibraryEncrypted(ctx, subscription.LibraryID)
+	if err != nil || encrypted {
+		return false, err
+	}
+	id := containerEntityID(subscription.LibraryID, kind.Name, subscription.ID)
+	_, err = p.store.Entity(ctx, id, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if store.IsEntityNotFound(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (p *subscriptionContainers) PublishContainer(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, _ []scrape.FeedEntry) error {
