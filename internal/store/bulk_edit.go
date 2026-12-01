@@ -311,6 +311,11 @@ func (s *Store) UndoBatch(ctx context.Context, batchID string, filter LibraryFil
 	if kind == opKindMergeVersion {
 		return s.undoVersionMergeBatch(ctx, batchID, filter, now)
 	}
+	// A Part edit (combine, split, reorder) replays its file slots and Media
+	// rows from its own journal (CORE-3137).
+	if kind == opKindCombineMedia || kind == opKindSplitMedia || kind == opKindReorderParts {
+		return s.undoPartEditBatch(ctx, batchID, kind, filter, now)
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return BulkOpBatch{}, err

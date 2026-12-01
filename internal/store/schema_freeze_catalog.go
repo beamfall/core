@@ -183,4 +183,6 @@ package store
 // live_source rows holding opaque locators and rolling schedule_slot rows.
 // CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
 // Library read by Library health, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 153
+// CORE-3137 adds 0164_media_file_part_pin, the media_file.part_pinned flag an
+// operator Part edit sets so a rescan keeps the combined or reordered Parts.
+const schemaFreezeCatalogMigrations = 154
