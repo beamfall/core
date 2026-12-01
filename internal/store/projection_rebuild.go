@@ -17,6 +17,9 @@ const (
 	playbackProjectionOperationMark         = "mark"
 	playbackProjectionOperationVersionMerge = "merge-version"
 	playbackProjectionOperationHideContinue = "hide-continue"
+	// playbackProjectionOperationCombineParts carries a combined source
+	// Media's resume state onto the combined Media's timeline (CORE-3137).
+	playbackProjectionOperationCombineParts = "combine-parts"
 )
 
 type playbackProjectionEvent struct {
@@ -95,6 +98,8 @@ func applyPlaybackProjectionEvent(ctx context.Context, tx *sql.Tx, event playbac
 		return applyImportedPlayProjectionEvent(ctx, tx, event)
 	case playbackProjectionOperationMark:
 		return applyMarkProjectionEvent(ctx, tx, event)
+	case playbackProjectionOperationCombineParts:
+		return applyCombinePartsProjectionEvent(ctx, tx, event)
 	case playbackProjectionOperationVersionMerge:
 		return applyVersionMergeProjectionEvent(ctx, tx, event)
 	case playbackProjectionOperationHideContinue:
@@ -118,6 +123,31 @@ func applyVersionMergeProjectionEvent(ctx context.Context, tx *sql.Tx, event pla
 		  last_played_at_ms = CASE
 		    WHEN playback_progress.last_played_at_ms IS NULL OR excluded.last_played_at_ms > playback_progress.last_played_at_ms
 		    THEN excluded.last_played_at_ms ELSE playback_progress.last_played_at_ms END
+	`, event.ProfileID, event.MediaID, event.PositionSeconds, event.DurationSeconds,
+		boolToInt(event.Watched), event.UpdatedAtMS, event.PlayCount, event.LastPlayedAtMS,
+		event.Provenance, event.OccurredAtMS, nullString(event.ImportRunID), nullString(event.ImportImporterID),
+		nullString(event.ImportMatch), event.EventTimeMS, boolToInt(event.ChannelContext),
+		boolToInt(event.ContinueHidden))
+	return err
+}
+
+// applyCombinePartsProjectionEvent writes the resume state a Part combine
+// computed for the combined Media. The event holds the merged values, so it
+// replaces the row's playback state outright and replays the same way.
+func applyCombinePartsProjectionEvent(ctx context.Context, tx *sql.Tx, event playbackProjectionEvent) error {
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO playback_progress(profile_id, media_id, position_seconds, duration_seconds, watched, updated_at_ms,
+		  play_count, last_played_at_ms, provenance, occurred_at_ms, import_run_id, import_importer_id,
+		  import_match_method, event_time_ms, channel_context, continue_hidden)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(profile_id, media_id) DO UPDATE SET
+		  position_seconds = excluded.position_seconds,
+		  duration_seconds = excluded.duration_seconds,
+		  watched = excluded.watched,
+		  updated_at_ms = excluded.updated_at_ms,
+		  play_count = excluded.play_count,
+		  last_played_at_ms = excluded.last_played_at_ms,
+		  continue_hidden = excluded.continue_hidden
 	`, event.ProfileID, event.MediaID, event.PositionSeconds, event.DurationSeconds,
 		boolToInt(event.Watched), event.UpdatedAtMS, event.PlayCount, event.LastPlayedAtMS,
 		event.Provenance, event.OccurredAtMS, nullString(event.ImportRunID), nullString(event.ImportImporterID),

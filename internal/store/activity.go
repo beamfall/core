@@ -238,6 +238,10 @@ const (
 	ActivityMediaUploadGrantCreate = "media_upload_grant.create"
 	ActivityMediaUploadGrantRevoke = "media_upload_grant.revoke"
 	ActivityMediaUploadGrantUse    = "media_upload_grant.use"
+	// ActivityMediaPartsEdit audits an operator Part edit: combining Media
+	// into one multi-Part Media, splitting Parts back out, or reordering
+	// Parts (CORE-3137). Same batch shape as the Media batch entries above.
+	ActivityMediaPartsEdit = "media.parts_edit"
 	// ActivityEntityMerge audits an Entity merge: the
 	// loser folded into the winner and trashed, as one batch = one undo unit.
 	// TargetID is the op-batch id (the undo handle), TargetType "batch" — same

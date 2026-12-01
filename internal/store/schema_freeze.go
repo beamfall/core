@@ -183,7 +183,8 @@ package store
 // Encrypted-library 0028 (CORE-3511) mirrors catalog 0165: it lets a Profile
 // erasure clear a revision's actor and adds the artwork retry columns, read
 // through a partial due index by the artwork worker only.
+// Encrypted-library 0029 (CORE-3137) mirrors catalog 0166's media_file Part pin.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 28
+	schemaFreezeEncryptedLibraryMigrations = 29
 )
