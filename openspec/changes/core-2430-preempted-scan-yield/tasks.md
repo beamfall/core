@@ -1,0 +1,6 @@
+- [x] Check the scan context at every walk entry in the count pass, single-worker walk and pipeline walker
+- [x] Stop folder preflight on cancellation without deciding on empty probes
+- [x] Return a cancelled walk as stopped before the end-of-scan passes
+- [x] Flush deferred artwork decisions of a stopped scan on a bounded, uncancelled context
+- [x] Warn when a preempted job is slow to yield
+- [x] Cover each stop point and the bounded flush with tests that fail on the previous code
