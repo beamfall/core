@@ -358,7 +358,7 @@ func (s *qtStripper) ilst(b box, handler string, keys []string) error {
 			continue
 		}
 		idx := binary.BigEndian.Uint32([]byte(it.typ))
-		if idx == 0 || idx > uint32(len(keys)) || !sensitiveKey(keys[idx-1]) {
+		if idx == 0 || int64(idx) > int64(len(keys)) || !sensitiveKey(keys[idx-1]) {
 			continue
 		}
 		values, err := s.atoms(it.body, it.end, false)

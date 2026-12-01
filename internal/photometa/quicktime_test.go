@@ -37,7 +37,7 @@ func hdlr(handler string) []byte {
 
 // qtString is a QuickTime user-data text payload: length, language, text.
 func qtString(s string) []byte {
-	b := binary.BigEndian.AppendUint16(nil, uint16(len(s)))
+	b := binary.BigEndian.AppendUint16(nil, uint16(len(s))) // #nosec G115 -- test fixtures are a few bytes long
 	return append(append(b, 0x15, 0xC7), s...)
 }
 
@@ -87,9 +87,9 @@ func movie(o movieOpts) []byte {
 			off := dataOff + int64(len(videoFrame))
 			var chunks []byte
 			if o.co64 {
-				chunks = fullBox("co64", u32(1), binary.BigEndian.AppendUint64(nil, uint64(off)))
+				chunks = fullBox("co64", u32(1), binary.BigEndian.AppendUint64(nil, uint64(off))) // #nosec G115 -- test fixtures are a few bytes long
 			} else {
-				chunks = fullBox("stco", u32(1), u32(uint32(off)))
+				chunks = fullBox("stco", u32(1), u32(uint32(off))) // #nosec G115 -- test fixtures are a few bytes long
 			}
 			stbl := isoBox("stbl", stsd, fullBox("stts", u32(0)), stsc, stsz, chunks)
 			trak := isoBox("trak", fullBox("tkhd", make([]byte, 80)),
