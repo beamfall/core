@@ -258,9 +258,6 @@ func TestRestoreIssuesFreshHistoryTokens(t *testing.T) {
 	if pos, ok := historyPosition(t, restored, "profile-default"); !ok || pos != 100 {
 		t.Fatalf("restored position = %d, %v, want the backup's 100", pos, ok)
 	}
-	if err := historyReport(t, restored, "profile-default", owner, "device-phone", "ev-new", fresh, 300); err != nil {
-		t.Fatalf("report under the restored store's token: %v", err)
-	}
 	var tombstoned bool
 	if err := restored.eventsW.QueryRow(`SELECT tombstoned FROM history_token WHERE owner_id = 'owner-deleted'`).Scan(&tombstoned); err != nil || !tombstoned {
 		t.Fatalf("deleted owner after restore: tombstoned = %v, %v", tombstoned, err)
@@ -272,6 +269,9 @@ func TestRestoreIssuesFreshHistoryTokens(t *testing.T) {
 	}
 	if _, err := restored.VerifyRestoredAgainstBackup(ctx, result.Manifest); err == nil || !strings.Contains(err.Error(), "table history_token") {
 		t.Fatalf("drill on a restore that lost a history token row = %v, want a history_token mismatch", err)
+	}
+	if err := historyReport(t, restored, "profile-default", owner, "device-phone", "ev-new", fresh, 300); err != nil {
+		t.Fatalf("report under the restored store's token: %v", err)
 	}
 }
 
