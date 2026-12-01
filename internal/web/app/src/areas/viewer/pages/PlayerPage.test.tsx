@@ -1436,6 +1436,59 @@ describe("PlayerPage audio items (CORE-1143)", () => {
   });
 });
 
+describe("PlayerPage video sleep timer (CORE-3696)", () => {
+  beforeEach(() => {
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport).mockClear();
+  });
+  afterEach(() => {
+    vi.mocked(PlayerTransport).mockImplementation(() => null);
+  });
+
+  const video = () =>
+    playerState({ phase: "playing", info: { mediaClass: "video" } as PlayerState["info"] });
+
+  it("hands the video settings sheet the sleep timer, not the listening controls", () => {
+    renderPlayer(video());
+    const props = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+    expect(props?.sleepTimer).toBeTypeOf("function");
+    expect(props?.listening).toBeUndefined();
+  });
+
+  it("arms a minutes timer from the video sheet and cancels it with Off", async () => {
+    vi.mocked(PlayerTransport).mockImplementation((props) => (
+      <div>{props.sleepTimer?.({ current: null }, "left")}</div>
+    ));
+    renderPlayer(video());
+
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "15 min" }));
+    expect(
+      await screen.findByRole("button", { name: /^Sleep timer: 1[45]:\d\d left$/ }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Sleep timer: / }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Off" }));
+    expect(await screen.findByRole("button", { name: "Sleep timer" })).toBeInTheDocument();
+  });
+
+  it("arms an end-of-item timer for the video", async () => {
+    vi.mocked(PlayerTransport).mockImplementation((props) => (
+      <div>{props.sleepTimer?.({ current: null }, "left")}</div>
+    ));
+    renderPlayer(video());
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this item ends" }));
+    await waitFor(() =>
+      expect(document.querySelector(".bf-settings-row[data-active]")).not.toBeNull(),
+    );
+    fireEvent.click(document.querySelector(".bf-settings-row") as HTMLElement);
+    expect(
+      await screen.findByRole("menuitemradio", { name: "When this item ends" }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+});
+
 describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
   beforeEach(() => {
     vi.mocked(usePlayer).mockReset();
