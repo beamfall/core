@@ -1,0 +1,45 @@
+## ADDED Requirements
+
+### Requirement: Served photo originals carry no location or device metadata
+
+While the admin setting `stripPhotoMetadata` is on, the direct byte route SHALL serve image-class
+Media without EXIF, XMP and IPTC location and device metadata, keeping orientation and the ICC
+colour profile, and SHALL NOT modify files on disk.
+
+#### Scenario: GPS removed from a JPEG
+
+- **WHEN** the setting is on and a Profile fetches the direct bytes of a JPEG whose EXIF carries
+  GPS coordinates and orientation 6
+- **THEN** the response contains no GPS field and no XMP, and carries an Exif segment whose only
+  tag is Orientation 6, with the original ICC profile
+
+#### Scenario: Range requests stay consistent
+
+- **WHEN** the setting is on and a client requests a byte range of a stripped photo
+- **THEN** the range is taken from the stripped body and `Content-Length` and `Content-Range`
+  describe that body
+
+#### Scenario: Setting off
+
+- **WHEN** an admin turns the setting off
+- **THEN** the direct byte route serves the original bytes unchanged
+
+### Requirement: Unparseable recognised photos are refused while stripping
+
+While `stripPhotoMetadata` is on, a recognised JPEG, PNG, WebP, HEIF/AVIF or TIFF file that cannot
+be parsed SHALL be refused rather than served with its metadata.
+
+#### Scenario: Truncated JPEG header
+
+- **WHEN** the setting is on and a JPEG's segment list is cut off before its first scan
+- **THEN** the direct byte route answers 404 and sends no image bytes
+
+### Requirement: Photo metadata stripping is an admin-only setting
+
+`stripPhotoMetadata` SHALL be readable and writable only through the admin operations that
+already gate server configuration, and an absent stored value SHALL read as on.
+
+#### Scenario: Fresh server
+
+- **WHEN** a new server's configuration is read
+- **THEN** `stripPhotoMetadata` is true
