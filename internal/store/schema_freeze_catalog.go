@@ -186,4 +186,7 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// CORE-2991 adds 0159_media_orientation_override, a defaulted media column read
+// only by image derivation and the rotate write; no indexed or benchmarked
+// query shape changes.
+const schemaFreezeCatalogMigrations = 155

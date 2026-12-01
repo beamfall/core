@@ -693,11 +693,14 @@ func (r *Runner) ScaleImage(ctx context.Context, src string, width int, dst stri
 	return out.publish(dst)
 }
 
-// stillFilters builds the -vf chain: orientation, then the width cap, then (for
+// stillFilters builds the -vf chain: orientation, the user's rotation, then the width cap, then (for
 // a converted JPEG) the conversion to sRGB. With neither it is the plain scale.
 func stillFilters(still stillSource, width int, convert bool) string {
 	var filters []string
 	if f := orientationFilter(still.orientation); f != "" {
+		filters = append(filters, f)
+	}
+	if f := rotationFilter(still.rotation); f != "" {
 		filters = append(filters, f)
 	}
 	if !convert {

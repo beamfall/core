@@ -24,13 +24,24 @@ func (r *Runner) NormalizeArtwork(ctx context.Context, data []byte, width int, p
 // ScaleArtwork renders an artwork derivative in memory for an owner-checked
 // publication. Only the source directory is readable by the child.
 func (r *Runner) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	return r.ScaleArtworkRotated(ctx, src, width, png, 0)
+}
+
+// ScaleArtworkRotated is ScaleArtwork with a user's clockwise orientation
+// override (0, 90, 180 or 270 degrees; CORE-2991) applied after the source's
+// own EXIF orientation. The source is only read, never rewritten.
+func (r *Runner) ScaleArtworkRotated(ctx context.Context, src string, width int, png bool, rotation int) ([]byte, error) {
 	if err := checkPath(src); err != nil {
 		return nil, err
+	}
+	if rotation != 0 && rotationFilter(rotation) == "" {
+		return nil, fmt.Errorf("invalid rotation %d", rotation)
 	}
 	still, err := inspectStillFile(src)
 	if err != nil {
 		return nil, err
 	}
+	still.rotation = rotation
 	if still.preview != nil {
 		return r.scaleArtwork(ctx, "pipe:0", "pipe", bytes.NewReader(still.preview), confinement{}, still, width, png)
 	}

@@ -820,7 +820,8 @@ func (s *Service) derivativeLocked(ctx context.Context, original, owner, slot, b
 // imageDerivativeVersion is stamped into the DeriveImage fingerprint marker.
 // Bump it when the scaler's output for an unchanged source changes, so existing
 // derivatives regenerate once. v2: RAW previews, EXIF orientation and sRGB
-// conversion (CORE-0310).
+// conversion (CORE-0310). A user's rotation (CORE-2991) is a stamp suffix, not
+// a version bump, so unrotated derivatives stay current.
 const imageDerivativeVersion = "v2"
 
 // DeriveImage publishes the still-image poster and the two ADR-0043 buckets.
@@ -851,7 +852,13 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 	}
 	defer unlock()
 	marker := poster + ".source-fingerprint"
-	stamp := imageDerivativeVersion + ":" + fingerprint
+	// The user's rotation (CORE-2991) is part of the stamp, so rotating
+	// regenerates every derivative while the original stays untouched.
+	rotation, err := s.store.MediaOrientationOverride(ctx, id)
+	if err != nil {
+		return err
+	}
+	stamp := imageDerivativeVersion + ":" + fingerprint + rotationStamp(rotation)
 	buckets := []string{"w400", "w1920"}
 	// #nosec G304 -- marker is derived from the server-owned artwork root and validated Media ID.
 	data, err := os.ReadFile(marker)
@@ -885,13 +892,17 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 		return err
 	}
 	keepPoster := current && imported || (manual || s.localPosterLocked(id)) && nonEmptyRegularFile(poster)
+	// A kept poster is the user's own picture, already the way they want it,
+	// so its buckets are scaled unrotated.
+	bucketRotation := rotation
 	if keepPoster {
 		bucketSource = poster
+		bucketRotation = 0
 		if current {
 			buckets = missing
 		}
 	} else {
-		data, err := s.scaler.ScaleArtwork(ctx, path, posterWidth, false)
+		data, err := s.scaleImage(ctx, path, posterWidth, false, rotation)
 		if err != nil {
 			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)
@@ -899,7 +910,7 @@ func (s *Service) DeriveImage(ctx context.Context, id store.MediaID, path, finge
 		outputs = append(outputs, imageOutput{poster, data}, imageOutput{generatedMarkerPath(poster), nil})
 	}
 	for _, bucket := range buckets {
-		data, err := s.scaler.ScaleArtwork(ctx, bucketSource, bucketWidths[bucket], false)
+		data, err := s.scaleImage(ctx, bucketSource, bucketWidths[bucket], false, bucketRotation)
 		if err != nil {
 			_ = s.setPreviewUnavailable(ctx, id, true)
 			return fmt.Errorf("generating image derivative %s for %s: %w", bucket, id, err)
@@ -1072,7 +1083,11 @@ func (s *Service) GeneratePoster(ctx context.Context, id store.MediaID) error {
 		if s.scaler == nil {
 			return errors.New("no image scaler configured")
 		}
-		data, err = s.scaler.ScaleArtwork(ctx, file.Path, posterWidth, false)
+		var rotation int
+		if rotation, err = s.store.MediaOrientationOverride(ctx, id); err != nil {
+			return err
+		}
+		data, err = s.scaleImage(ctx, file.Path, posterWidth, false, rotation)
 		_ = s.setPreviewUnavailable(ctx, id, err != nil)
 		if err != nil {
 			return fmt.Errorf("decoding image preview for %s: %w", id, err)
