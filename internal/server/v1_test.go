@@ -1369,3 +1369,304 @@ func TestV1SessionsRevealSuppressesRestrictedMedia(t *testing.T) {
 		t.Fatalf("unrevealed /v1/sessions leaked restricted media identity: %q/%q/%q", s.MediaID, s.Title, s.LibraryID)
 	}
 }
+
+const testBackupUploadID = "0123456789abcdef0123456789abcdef"
+
+// fakeBackupUploadV1Store serves the resumable backup-upload routes from a
+// canned session so the HTTP surface (auth, range parsing, status and header
+// mapping) is pinned independently of the store's session engine.
+type fakeBackupUploadV1Store struct {
+	*store.Store
+	session   store.BackupUploadSession
+	errs      map[string]error
+	calls     []string
+	create    store.BackupUploadCreate
+	chunk     store.BackupUploadChunk
+	chunkBody []byte
+	fin       store.BackupUploadFinalize
+}
+
+func newFakeBackupUploadStore(st *store.Store) *fakeBackupUploadV1Store {
+	return &fakeBackupUploadV1Store{Store: st, errs: map[string]error{}, session: store.BackupUploadSession{
+		ID: testBackupUploadID, LibraryID: "library-local", ProfileID: "profile-default",
+		SHA256: strings.Repeat("a", 64), SizeBytes: 20, ContentType: "video/mp4", CommittedBytes: 5,
+		ExpiresAt: time.Unix(1_900_000_000, 0).UTC(),
+	}}
+}
+
+func (f *fakeBackupUploadV1Store) result(name string) (store.BackupUploadSession, error) {
+	f.calls = append(f.calls, name)
+	return f.session, f.errs[name]
+}
+
+func (f *fakeBackupUploadV1Store) CreateBackupUpload(_ context.Context, req store.BackupUploadCreate, _ time.Time) (store.BackupUploadSession, error) {
+	f.create = req
+	return f.result("create")
+}
+
+func (f *fakeBackupUploadV1Store) BackupUpload(_ context.Context, _ store.LibraryID, _ store.ProfileID, _ string, _ time.Time) (store.BackupUploadSession, error) {
+	return f.result("get")
+}
+
+func (f *fakeBackupUploadV1Store) AppendBackupUploadChunk(_ context.Context, _ store.LibraryID, _ store.ProfileID, _ string, chunk store.BackupUploadChunk, _ time.Time) (store.BackupUploadSession, error) {
+	f.chunk = chunk
+	body, err := io.ReadAll(chunk.Body)
+	if err != nil {
+		f.calls = append(f.calls, "put")
+		return f.session, err
+	}
+	f.chunkBody = body
+	return f.result("put")
+}
+
+func (f *fakeBackupUploadV1Store) FinalizeBackupUpload(_ context.Context, _ store.LibraryID, _ store.ProfileID, _ string, fin store.BackupUploadFinalize, _ time.Time) (store.BackupUploadSession, error) {
+	f.fin = fin
+	return f.result("finalize")
+}
+
+func (f *fakeBackupUploadV1Store) CancelBackupUpload(_ context.Context, _ store.LibraryID, _ store.ProfileID, _ string) error {
+	_, err := f.result("cancel")
+	return err
+}
+
+func backupUploadServer(t *testing.T) (*Server, *fakeBackupUploadV1Store, string) {
+	t.Helper()
+	srv, st := newTestServerWithStore(t)
+	srv.SetBackupIngestEncryptor(noopBackupEncryptor{})
+	fake := newFakeBackupUploadStore(st)
+	srv.SetV1Store(fake)
+	return srv, fake, mintKey(t, st, "backup-profile", "profile-default", store.ScopeBackup)
+}
+
+func backupUploadRequest(t *testing.T, srv *Server, method, path, key string, body []byte, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := newJSONRequest(method, path, bytes.NewReader(body))
+	if method == http.MethodPut {
+		req.Header.Set("Content-Type", "application/octet-stream")
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	return rec
+}
+
+const (
+	backupUploadsPath = "/v1/backups/library-local/uploads"
+	backupUploadPath  = backupUploadsPath + "/" + testBackupUploadID
+)
+
+func TestV1BackupUploadRequiresProfileBoundBackupScope(t *testing.T) {
+	srv, fake, profileKey := backupUploadServer(t)
+	body := []byte(`{"sha256":"` + strings.Repeat("a", 64) + `","size":20,"contentType":"video/mp4"}`)
+
+	catalogKey := mintKey(t, fake.Store, "catalog", "profile-default", store.ScopeReadCatalog)
+	adminBackupKey := mintKey(t, fake.Store, "backup-admin", "", store.ScopeBackup)
+	for name, key := range map[string]string{"catalog key": catalogKey, "admin backup key": adminBackupKey} {
+		if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, body, nil); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s create = %d, want 403: %s", name, rec.Code, rec.Body.String())
+		}
+		if rec := backupUploadRequest(t, srv, http.MethodGet, backupUploadPath, key, nil, nil); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s get = %d, want 403: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, "", body, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous create = %d, want 401", rec.Code)
+	}
+	if len(fake.calls) != 0 {
+		t.Fatalf("store called for refused credentials: %v", fake.calls)
+	}
+
+	managedKey := mintKey(t, fake.Store, "backup-managed", "profile-managed", store.ScopeBackup)
+	if rec := backupUploadRequest(t, srv, http.MethodPost, "/v1/backups/library-archive/uploads", managedKey, body, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("out-of-scope library create = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+
+	fake.session.Created = true
+	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, profileKey, body, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("profile key create = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	if fake.create.ProfileID != "profile-default" || fake.create.LibraryID != "library-local" || fake.create.SizeBytes != 20 || fake.create.ContentType != "video/mp4" {
+		t.Fatalf("create request = %+v", fake.create)
+	}
+}
+
+func TestV1BackupUploadCreateResumeAndStatusHeaders(t *testing.T) {
+	srv, _, key := backupUploadServer(t)
+	body := []byte(`{"sha256":"` + strings.Repeat("a", 64) + `","size":20,"contentType":"video/mp4"}`)
+
+	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, body, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resumed create = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var got v1BackupUploadResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.UploadID != testBackupUploadID || got.Offset != 5 || got.Size != 20 || got.Complete || got.MaxChunkBytes != store.BackupUploadMaxChunk {
+		t.Fatalf("create body = %+v", got)
+	}
+
+	// HEAD resumes from the headers alone; net/http drops its body on the wire.
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := backupUploadRequest(t, srv, method, backupUploadPath, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200: %s", method, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Upload-Offset") != "5" || rec.Header().Get("Upload-Length") != "20" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s headers = %v", method, rec.Header())
+		}
+	}
+
+	srv.SetBackupIngestEncryptor(nil)
+	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, body, nil); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("create without encryptor = %d, want 503", rec.Code)
+	}
+}
+
+func TestV1BackupUploadChunkRangeParsing(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	tests := []struct {
+		name          string
+		headers       map[string]string
+		body          string
+		unknownLength bool
+		want          int
+		wantChunk     store.BackupUploadChunk
+	}{
+		{name: "content range with total", headers: map[string]string{"Content-Range": "bytes 5-9/20", "Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusOK, wantChunk: store.BackupUploadChunk{Offset: 5, Length: 5, Total: 20, SHA256: sha}},
+		{name: "content range unknown total", headers: map[string]string{"Content-Range": "bytes 0-4/*", "Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusOK, wantChunk: store.BackupUploadChunk{Offset: 0, Length: 5, SHA256: sha}},
+		{name: "upload offset", headers: map[string]string{"Upload-Offset": "3", "Upload-Chunk-SHA256": sha}, body: "abcd", want: http.StatusOK, wantChunk: store.BackupUploadChunk{Offset: 3, Length: 4, SHA256: sha}},
+		{name: "missing chunk sha", headers: map[string]string{"Upload-Offset": "0"}, body: "abcd", want: http.StatusBadRequest},
+		{name: "inverted range", headers: map[string]string{"Content-Range": "bytes 9-5/20", "Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusBadRequest},
+		{name: "total inside range", headers: map[string]string{"Content-Range": "bytes 0-4/4", "Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusBadRequest},
+		{name: "length disagrees with range", headers: map[string]string{"Content-Range": "bytes 0-9/20", "Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusBadRequest},
+		{name: "no position", headers: map[string]string{"Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusBadRequest},
+		{name: "negative offset", headers: map[string]string{"Upload-Offset": "-1", "Upload-Chunk-SHA256": sha}, body: "hello", want: http.StatusBadRequest},
+		{name: "offset without length", headers: map[string]string{"Upload-Offset": "0", "Upload-Chunk-SHA256": sha}, body: "hello", unknownLength: true, want: http.StatusLengthRequired},
+		{name: "oversized chunk", headers: map[string]string{"Content-Range": "bytes 0-67108864/*", "Upload-Chunk-SHA256": sha}, body: "hello", unknownLength: true, want: http.StatusRequestEntityTooLarge},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, fake, key := backupUploadServer(t)
+			req := newJSONRequest(http.MethodPut, backupUploadPath, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.Header.Set("Authorization", "Bearer "+key)
+			for name, value := range tt.headers {
+				req.Header.Set(name, value)
+			}
+			if tt.unknownLength {
+				req.ContentLength = -1
+			}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("PUT = %d, want %d: %s", rec.Code, tt.want, rec.Body.String())
+			}
+			if tt.want != http.StatusOK {
+				if len(fake.calls) != 0 {
+					t.Fatalf("store called for refused chunk: %v", fake.calls)
+				}
+				return
+			}
+			got := fake.chunk
+			got.Body = nil
+			if got != tt.wantChunk {
+				t.Fatalf("chunk = %+v, want %+v", got, tt.wantChunk)
+			}
+			if string(fake.chunkBody) != tt.body {
+				t.Fatalf("chunk body = %q, want %q", fake.chunkBody, tt.body)
+			}
+			if rec.Header().Get("Upload-Offset") != "5" {
+				t.Fatalf("Upload-Offset = %q, want committed 5", rec.Header().Get("Upload-Offset"))
+			}
+		})
+	}
+}
+
+func TestV1BackupUploadErrorMapping(t *testing.T) {
+	sha := strings.Repeat("c", 64)
+	finalizeBody := []byte(`{"fileName":"clip.mp4"}`)
+	tests := []struct {
+		name       string
+		op         string
+		err        error
+		want       int
+		wantOffset bool
+	}{
+		{name: "unknown session", op: "get", err: store.ErrBackupUploadNotFound, want: http.StatusNotFound},
+		{name: "offset conflict", op: "put", err: store.ErrBackupUploadOffsetConflict, want: http.StatusConflict, wantOffset: true},
+		{name: "chunk checksum", op: "put", err: store.ErrBackupUploadChecksumMismatch, want: http.StatusBadRequest, wantOffset: true},
+		{name: "chunk past size", op: "put", err: store.ErrBackupUploadTooLarge, want: http.StatusRequestEntityTooLarge},
+		{name: "incomplete finalize", op: "finalize", err: store.ErrBackupUploadIncomplete, want: http.StatusConflict, wantOffset: true},
+		{name: "digest mismatch", op: "finalize", err: store.ErrBackupUploadDigestMismatch, want: http.StatusUnprocessableEntity},
+		{name: "hostile image", op: "finalize", err: store.ValidationError("image decode rejected upload"), want: http.StatusBadRequest},
+		{name: "too many sessions", op: "create", err: store.ErrBackupUploadTooMany, want: http.StatusTooManyRequests},
+		{name: "paused", op: "create", err: store.ErrBackupIngestPaused, want: http.StatusLocked},
+		{name: "quota", op: "create", err: store.ErrBackupIngestQuotaExceeded, want: http.StatusInsufficientStorage},
+		{name: "headroom", op: "finalize", err: store.ErrBackupIngestHeadroom, want: http.StatusInsufficientStorage},
+		{name: "cancel unknown", op: "cancel", err: store.ErrBackupUploadNotFound, want: http.StatusNotFound},
+		{name: "internal", op: "create", err: errors.New("disk on fire /secret/path"), want: http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, fake, key := backupUploadServer(t)
+			fake.errs[tt.op] = tt.err
+			var rec *httptest.ResponseRecorder
+			switch tt.op {
+			case "get":
+				rec = backupUploadRequest(t, srv, http.MethodGet, backupUploadPath, key, nil, nil)
+			case "put":
+				rec = backupUploadRequest(t, srv, http.MethodPut, backupUploadPath, key, []byte("hello"), map[string]string{"Upload-Offset": "9", "Upload-Chunk-SHA256": sha})
+			case "finalize":
+				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadPath+"/finalize", key, finalizeBody, nil)
+			case "create":
+				rec = backupUploadRequest(t, srv, http.MethodPost, backupUploadsPath, key, []byte(`{"sha256":"`+sha+`","size":20,"contentType":"video/mp4"}`), nil)
+			case "cancel":
+				rec = backupUploadRequest(t, srv, http.MethodDelete, backupUploadPath, key, nil, nil)
+			}
+			if rec.Code != tt.want {
+				t.Fatalf("%s = %d, want %d: %s", tt.op, rec.Code, tt.want, rec.Body.String())
+			}
+			if got := rec.Header().Get("Upload-Offset"); tt.wantOffset && got != "5" {
+				t.Fatalf("Upload-Offset = %q, want committed 5", got)
+			}
+			if strings.Contains(rec.Body.String(), "/secret/path") {
+				t.Fatalf("internal error leaked its cause: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent(t *testing.T) {
+	srv, fake, key := backupUploadServer(t)
+	fake.session.ContentType = "image/jpeg"
+	rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadPath+"/finalize", key, []byte(`{"fileName":"IMG_0001.jpg"}`), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finalize = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if fake.fin.Inspect == nil || fake.fin.Class != store.MediaClassImage || fake.fin.Title != "IMG_0001.jpg" || fake.fin.Encryptor == nil {
+		t.Fatalf("image finalize = %+v", fake.fin)
+	}
+	var validation store.ValidationError
+	if err := fake.fin.Inspect(strings.NewReader("not an image")); !errors.As(err, &validation) {
+		t.Fatalf("Inspect(garbage) = %v, want ValidationError", err)
+	}
+
+	fake.session.ContentType = "video/mp4"
+	if rec := backupUploadRequest(t, srv, http.MethodPost, backupUploadPath+"/finalize", key, []byte(`{"fileName":"clip.mp4"}`), nil); rec.Code != http.StatusOK {
+		t.Fatalf("video finalize = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if fake.fin.Inspect != nil {
+		t.Fatal("video finalize ran the image gate")
+	}
+
+	if rec := backupUploadRequest(t, srv, http.MethodDelete, backupUploadPath, key, nil, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("cancel = %d, want 204: %s", rec.Code, rec.Body.String())
+	}
+}
