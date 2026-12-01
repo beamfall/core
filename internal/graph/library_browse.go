@@ -161,7 +161,7 @@ func (h *Handler) libraryItems(ctx context.Context, scope auth.Scope, req reques
 	var units map[store.MediaID]store.SourceItem
 	var labels map[string]plugin.LocaleString
 	if query.FacetMembers {
-		units, err = h.categoryBrowseUnits(ctx, result.Facets.Entities)
+		units, err = h.categoryBrowseUnits(ctx, scope.LibraryFilter(), result.Facets.Entities)
 		if err != nil {
 			return LibraryItemsResponse{}, err
 		}
@@ -368,7 +368,7 @@ func libraryItemsFieldQuery(req request, query *store.LibraryBrowseQuery) error 
 
 // Resolve each visible member once across all category values. The store's
 // facet membership already excludes hidden, trashed and muted Media.
-func (h *Handler) categoryBrowseUnits(ctx context.Context, facets []store.LibraryBrowseEntityFacet) (map[store.MediaID]store.SourceItem, error) {
+func (h *Handler) categoryBrowseUnits(ctx context.Context, filter store.LibraryFilter, facets []store.LibraryBrowseEntityFacet) (map[store.MediaID]store.SourceItem, error) {
 	positions := map[store.MediaID]bool{}
 	var items []store.SourceItem
 	for _, facet := range facets {
@@ -381,7 +381,7 @@ func (h *Handler) categoryBrowseUnits(ctx context.Context, facets []store.Librar
 			}
 		}
 	}
-	if err := h.annotateContainers(ctx, items); err != nil {
+	if err := h.annotateContainers(ctx, filter, items); err != nil {
 		return nil, err
 	}
 	units := make(map[store.MediaID]store.SourceItem, len(items))

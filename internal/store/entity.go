@@ -1277,6 +1277,14 @@ func (s *Store) visibleEntitySQLFrom(ctx context.Context, db *sql.DB, id EntityI
 	if !libraryVisible(library, filter) {
 		return Entity{}, errVisibleEntityNotFound
 	}
+	// An Entity whose Media the ceiling hides reads as missing (CORE-3832).
+	hidden, err := s.hiddenEntitiesLocked(ctx, filter, []Entity{entity})
+	if err != nil {
+		return Entity{}, err
+	}
+	if hidden[entity.ID] {
+		return Entity{}, errVisibleEntityNotFound
+	}
 	return entity, nil
 }
 

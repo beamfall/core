@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 )
 
@@ -101,6 +102,9 @@ func (s *Store) EntitiesSharingNeighbors(ctx context.Context, libraryID LibraryI
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := dropHiddenSharedNeighborsLocked(ctx, s, filter, matches); err != nil {
+		return nil, err
+	}
 	byAnchor := map[EntityID][]SharedNeighborMatch{}
 	for _, match := range matches {
 		sort.Slice(match.Via, func(i, j int) bool {
@@ -153,4 +157,26 @@ func (s *Store) FollowedSubscriptions(ctx context.Context, profileID ProfileID) 
 		out = append(out, row.subID)
 	}
 	return out, nil
+}
+
+// dropHiddenSharedNeighborsLocked removes candidates and shared neighbors
+// whose Media the ceiling hides, and any match left with no visible neighbor
+// (CORE-3832). Callers hold s.mu.
+func dropHiddenSharedNeighborsLocked[K comparable](ctx context.Context, s *Store, filter LibraryFilter, matches map[K]*SharedNeighborMatch) error {
+	entities := []Entity{}
+	for _, match := range matches {
+		entities = append(entities, match.Candidate)
+		entities = append(entities, match.Via...)
+	}
+	hidden, err := s.hiddenEntitiesLocked(ctx, filter, entities)
+	if err != nil {
+		return err
+	}
+	for key, match := range matches {
+		match.Via = slices.DeleteFunc(match.Via, func(via Entity) bool { return hidden[via.ID] })
+		if hidden[match.Candidate.ID] || len(match.Via) == 0 {
+			delete(matches, key)
+		}
+	}
+	return nil
 }

@@ -19,7 +19,7 @@ func (s *Store) entityItemsSQL(ctx context.Context, filter LibraryFilter, query 
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
-	statement, args, err := s.entityItemsSelection(query, visible, false, "")
+	statement, args, err := s.entityItemsSelection(query, filter, visible, false, "")
 	if err != nil {
 		return nil, err
 	}
@@ -27,7 +27,7 @@ func (s *Store) entityItemsSQL(ctx context.Context, filter LibraryFilter, query 
 		ORDER BY e.title COLLATE NOCASE, e.id LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 }
 
-func (s *Store) entityItemsSelection(query SourceQuery, visible []LibraryID, encrypted bool, pluginID string) (string, []any, error) {
+func (s *Store) entityItemsSelection(query SourceQuery, filter LibraryFilter, visible []LibraryID, encrypted bool, pluginID string) (string, []any, error) {
 	joins, args, err := s.entityFilterJoins(query.EntityKind, query.EntityFieldFilters)
 	if err != nil {
 		return "", nil, err
@@ -55,6 +55,12 @@ func (s *Store) entityItemsSelection(query SourceQuery, visible []LibraryID, enc
 			args = append(args, pluginID)
 			args = append(args, sourceArgs...)
 		}
+	}
+	if visibility := planeEntityVisibility(filter, encrypted, pluginID); visibility != nil {
+		// An Entity whose Media the ceiling hides is not listed (CORE-3832).
+		clause, visibleArgs := visibility.declaredChildrenClause()
+		browse.WriteString(" AND " + clause)
+		args = append(args, visibleArgs...)
 	}
 	return `
 		SELECT e.id, e.title, e.library_id FROM entity e` + joins + `

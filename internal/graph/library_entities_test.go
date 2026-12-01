@@ -263,11 +263,11 @@ func TestLibraryEntitiesListsThePluginsBrowseKinds(t *testing.T) {
 		t.Fatalf("default listing = kind %q total %d %v, want makers Em and Zed", resp.Kind, resp.Total, libraryEntityTitles(resp.Items))
 	}
 	em, zed := resp.Items[0], resp.Items[1]
-	// Em: box Alpha Quill's own p1, p2 and p4 (p1 is also Em's own credit);
-	// p3 sits under a lid, a grandchild, and is not counted.
-	// Zed: both boxes, plus p1 and the clip it is credited on.
-	if em.ChildCount != 1 || em.MediaCount != 3 || zed.ChildCount != 2 || zed.MediaCount != 4 {
-		t.Fatalf("maker counts = Em %d/%d Zed %d/%d, want 1/3 and 2/4", em.ChildCount, em.MediaCount, zed.ChildCount, zed.MediaCount)
+	// Em: box Alpha Quill's own p1, p2 and p4 (p1 is also Em's own credit),
+	// plus p3 under a lid, a grandchild the card's reach counts (CORE-3833).
+	// Zed: both boxes, p3 under the lid, plus p1 and the clip it is credited on.
+	if em.ChildCount != 1 || em.MediaCount != 4 || zed.ChildCount != 2 || zed.MediaCount != 5 {
+		t.Fatalf("maker counts = Em %d/%d Zed %d/%d, want 1/4 and 2/5", em.ChildCount, em.MediaCount, zed.ChildCount, zed.MediaCount)
 	}
 	if em.Kind != "entity" || len(em.Parents) != 0 {
 		t.Fatalf("maker card = %+v, want an entity card with no parents", em)

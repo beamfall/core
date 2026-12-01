@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // maxLibraryEntityParents caps how many parent Entities one listed Entity
@@ -25,6 +28,13 @@ type LibraryEntitiesQuery struct {
 	ParentKinds []string
 	// BrowseSources restricts each named kind to Entities matching any source.
 	BrowseSources map[string][]EntityBrowseSource
+	// ReachKinds names, per kind, the child kinds whose Media an Entity of
+	// that kind reaches: its child kinds that are not also its parents. Under
+	// a certification ceiling an Entity that reaches Media but none the caller
+	// can see is not totalled, listed or linked (CORE-3832); a kind missing
+	// here reaches only its own Media. The listed kind reaches ChildKinds
+	// less ParentKinds, as its Media count does.
+	ReachKinds map[string][]string
 	// Browse sorts and filters the listed kind the way LibraryBrowse sorts and
 	// filters Media (CORE-2440); its LibraryID, FacetEntityKinds, Limit and
 	// Offset are ignored. The zero value lists in title order, unfiltered.
@@ -66,7 +76,9 @@ type LibraryEntitiesResult struct {
 // browse order and filtered as query.Browse asks, with each kind's total. Visibility is the Library browse's: a
 // Library the filter hides, or a sealed Encrypted Library, lists nothing, and
 // trashed Entities are omitted. Media counts honour the certification
-// ceiling, so a count never includes Media the caller cannot see.
+// ceiling, so a count never includes Media the caller cannot see, and an
+// Entity whose reached Media the ceiling hides entirely is omitted from the
+// totals, the page and its links (CORE-3832).
 func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query LibraryEntitiesQuery) (LibraryEntitiesResult, error) {
 	empty := LibraryEntitiesResult{Totals: map[string]int{}, Items: []LibraryEntity{}, Letters: []LibraryBrowseLetter{}}
 	if query.LibraryID == "" {
@@ -106,6 +118,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	var (
 		found      bool
 		restricted bool
+		pluginID   string
 		reader     = s.catalogR
 		certify    = func() (string, []any) {
 			return mediaVisibilitySQL(filter)
@@ -115,6 +128,9 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 		if library.ID != query.LibraryID || !libraryVisible(library, filter) {
 			continue
 		}
+		if library.PluginID != nil {
+			pluginID = *library.PluginID
+		}
 		if library.Encrypted {
 			// A sealed Encrypted Library has no readable plane: it lists nothing.
 			db := s.encryptedDBs[library.ID]
@@ -122,10 +138,6 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 				continue
 			}
 			reader = db.reader
-			pluginID := ""
-			if library.PluginID != nil {
-				pluginID = *library.PluginID
-			}
 			certify = func() (string, []any) {
 				return planeMediaVisibilitySQL(pluginID, filter)
 			}
@@ -137,7 +149,8 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 		return empty, nil
 	}
 
-	totals, err := libraryEntityTotals(ctx, reader, query)
+	visibility := newEntityMediaVisibility(filter, pluginID, query.ReachKinds, certify)
+	totals, err := libraryEntityTotals(ctx, reader, query, visibility)
 	if err != nil {
 		return empty, err
 	}
@@ -145,7 +158,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if query.Kind == "" || (slices.Contains(query.Kinds, query.Kind) && result.Total == 0) {
 		return result, nil
 	}
-	candidates, err := libraryEntityCandidates(ctx, reader, query, restricted)
+	candidates, err := libraryEntityCandidates(ctx, reader, query, restricted, visibility)
 	if err != nil {
 		return empty, err
 	}
@@ -174,18 +187,18 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if len(result.Items) == 0 {
 		return result, nil
 	}
-	children, err := libraryEntityLinks(ctx, reader, query, index, &result)
+	children, err := libraryEntityLinks(ctx, reader, query, visibility, index, &result)
 	if err != nil {
 		return empty, err
 	}
-	if err := libraryEntityMediaCounts(ctx, reader, certify, query.LibraryID, index, children, &result); err != nil {
+	if err := libraryEntityMediaCounts(ctx, reader, certify, query, index, children, &result); err != nil {
 		return empty, err
 	}
 	return result, nil
 }
 
 // libraryEntityTotals counts the Library's eligible untrashed Entities of each kind.
-func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery) (map[string]int, error) {
+func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, visibility *entityMediaVisibility) (map[string]int, error) {
 	totals := map[string]int{}
 	if len(query.Kinds) == 0 {
 		return totals, nil
@@ -203,6 +216,9 @@ func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntit
 			args = append(args, sourceArgs...)
 		}
 	}
+	visible, visibleArgs := visibility.kindsClause(query.Kinds)
+	eligibility += visible
+	args = append(args, visibleArgs...)
 	// #nosec G202 -- interpolated SQL is built from fixed fragments and placeholders.
 	rows, err := reader.QueryContext(ctx, `
 		SELECT kind, COUNT(*) FROM entity e
@@ -228,7 +244,7 @@ func libraryEntityTotals(ctx context.Context, reader *sql.DB, query LibraryEntit
 // the Entities linked to it in either direction, and returns each listed
 // Entity's child Entity ids for the Media count. Parents keep relation sort
 // order, then title.
-func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, index map[EntityID]int, result *LibraryEntitiesResult) (map[EntityID][]EntityID, error) {
+func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, visibility *entityMediaVisibility, index map[EntityID]int, result *LibraryEntitiesResult) (map[EntityID][]EntityID, error) {
 	children := map[EntityID][]EntityID{}
 	kinds := slices.Concat(query.ParentKinds, query.ChildKinds)
 	if len(kinds) == 0 {
@@ -246,7 +262,10 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 	for _, kind := range kinds {
 		args = append(args, kind)
 	}
-	// #nosec G202 -- only generated placeholders are interpolated; ids and kinds are bound args.
+	// A linked Entity the caller may not see names no parent and counts as no child.
+	visible, visibleArgs := visibility.kindsClause(kinds)
+	args = append(args, visibleArgs...)
+	// #nosec G202 -- only generated placeholders and fixed visibility SQL are interpolated; ids and kinds are bound args.
 	rows, err := reader.QueryContext(ctx, `
 		WITH linked(item_id, other_id, sort_order) AS (
 			SELECT from_entity_id, to_entity_id, sort_order FROM entity_relation
@@ -259,7 +278,7 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 		FROM linked
 		JOIN entity e ON e.id = linked.other_id
 		WHERE e.id <> linked.item_id AND e.library_id = ? AND e.trashed_at_ms IS NULL
-			AND e.kind IN (`+sqlPlaceholders(len(kinds))+`)
+			AND e.kind IN (`+sqlPlaceholders(len(kinds))+`)`+visible+`
 		GROUP BY linked.item_id, e.id
 		ORDER BY linked.item_id, (link_order IS NULL), link_order, e.title COLLATE NOCASE, e.id
 	`, args...)
@@ -297,7 +316,11 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 
 // libraryEntityMediaCounts sets each listed Entity's count of distinct visible
 // Media linked to it or to one of its children.
-func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certify func() (string, []any), libraryID LibraryID, index map[EntityID]int, children map[EntityID][]EntityID, result *LibraryEntitiesResult) error {
+func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certify func() (string, []any), query LibraryEntitiesQuery, index map[EntityID]int, children map[EntityID][]EntityID, result *LibraryEntitiesResult) error {
+	libraryID := query.LibraryID
+	if err := libraryEntityDescendants(ctx, reader, query, index, children); err != nil {
+		return err
+	}
 	owners := map[EntityID][]EntityID{}
 	for id := range index {
 		owners[id] = append(owners[id], id)
@@ -348,6 +371,72 @@ func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certify func(
 		result.Items[at].MediaCount = len(media[id])
 	}
 	return nil
+}
+
+// libraryEntityDescendants adds to children the Entities each listed Entity
+// reaches through the kinds' reach, down to maxEntityReachDepth hops, so the
+// card's Media count matches the reach that decides its visibility. Media
+// stay subject to the certification ceiling in the count itself.
+func libraryEntityDescendants(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, index map[EntityID]int, children map[EntityID][]EntityID) error {
+	var pairs []string
+	var args []any
+	for _, parent := range slices.Sorted(maps.Keys(query.ReachKinds)) {
+		for _, child := range query.ReachKinds[parent] {
+			pairs = append(pairs, `(?, ?)`)
+			args = append(args, parent, child)
+		}
+	}
+	if len(pairs) == 0 || len(index) == 0 {
+		return nil
+	}
+	for id := range index {
+		args = append(args, id)
+	}
+	args = append(args, query.LibraryID, query.LibraryID)
+	// #nosec G202 -- only generated placeholders and fixed SQL are interpolated; ids and kinds are bound args.
+	rows, err := reader.QueryContext(ctx, `
+		WITH RECURSIVE vkind(parent, child) AS (VALUES `+strings.Join(pairs, `, `)+`),
+		vreach(root, id, kind, depth) AS (
+			SELECT e.id, e.id, e.kind, 0 FROM entity e WHERE e.id IN (`+sqlPlaceholders(len(index))+`)
+			UNION `+descendantHop(`from_entity_id`, `to_entity_id`)+`
+			UNION `+descendantHop(`to_entity_id`, `from_entity_id`)+`)
+		SELECT DISTINCT root, id FROM vreach WHERE depth > 0
+	`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := map[EntityID]map[EntityID]bool{}
+	for id, kids := range children {
+		seen[id] = map[EntityID]bool{}
+		for _, kid := range kids {
+			seen[id][kid] = true
+		}
+	}
+	for rows.Next() {
+		var root, id EntityID
+		if err := rows.Scan(&root, &id); err != nil {
+			return err
+		}
+		if seen[root] == nil {
+			seen[root] = map[EntityID]bool{}
+		}
+		if !seen[root][id] {
+			seen[root][id] = true
+			children[root] = append(children[root], id)
+		}
+	}
+	return rows.Err()
+}
+
+// descendantHop renders one recursive step of libraryEntityDescendants.
+func descendantHop(near, far string) string {
+	return `SELECT vreach.root, vc.id, vc.kind, vreach.depth + 1 FROM vreach
+			CROSS JOIN entity_relation vl ON vl.` + near + ` = vreach.id
+			CROSS JOIN entity vc ON vc.id = vl.` + far + `
+			JOIN vkind ON vkind.parent = vreach.kind AND vkind.child = vc.kind
+			WHERE vreach.depth < ` + strconv.Itoa(maxEntityReachDepth) + ` AND vc.id <> vreach.root
+				AND vc.library_id = ? AND vc.trashed_at_ms IS NULL`
 }
 
 // libraryEntityMediaCountsSQL selects each owner's visible Media for owners
