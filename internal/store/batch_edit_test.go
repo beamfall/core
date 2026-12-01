@@ -12,7 +12,6 @@ import (
 // value at the manual tier so a rescan keeps it, a refused row fails alone,
 // and the batch undoes as one unit.
 
-
 func TestBatchEditPreviewOfManyRowsWritesNothing(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
