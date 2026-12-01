@@ -200,6 +200,7 @@ var resultTypes = map[string]any{
 	"browseserverfolders":    FolderEntryInfo{},
 	"pathpicker":             PathPickerInfo{},
 	"bulkeditpreview":        BulkEditChangeInfo{},
+	"batcheditpreview":       BatchEditChangeInfo{},
 	"organizepreview":        FileChangeInfo{},
 
 	// Writes (mutationFields).
@@ -323,6 +324,7 @@ var resultTypes = map[string]any{
 	"editmediametadata":                  MediaMetadataInfo{},
 	"refreshmediametadata":               MediaMetadataInfo{},
 	"bulkeditapply":                      BatchResultInfo{},
+	"batcheditapply":                     BatchEditResultInfo{},
 	"registerimportsource":               registerImportSourceResult{},
 	"importmanagedfile":                  ManagedPathInfo{},
 	"createmanagedfolder":                ManagedPathInfo{},
