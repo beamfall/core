@@ -70,6 +70,7 @@ function renderAt(path: string) {
           <Route path="/n/:nodeId/collections" element={<LibraryPivotPage pivot="collections" />} />
           <Route path="/n/:nodeId/categories" element={<LibraryPivotPage pivot="categories" />} />
           <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
+          <Route path="/n/:nodeId/hidden" element={<LibraryPivotPage pivot="hidden" />} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,
@@ -172,6 +173,12 @@ describe("Library Collections pivot (CORE-2437)", () => {
     renderAt("/n/home/collections");
 
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/home$/);
+  });
+
+  it("sends a locked session off the Hidden pivot (CORE-3804)", () => {
+    renderAt("/n/library-films/hidden");
+
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/n\/library-films$/);
   });
 });
 

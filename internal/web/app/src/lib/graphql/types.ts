@@ -351,6 +351,8 @@ export interface GenericMediaInfo {
   summary?: string;
   year?: number;
   favorited: boolean;
+  /** The viewing Profile hid this photo (CORE-3804); only an unlocked owner sees it. */
+  hidden?: boolean;
   /** Probed or hinted runtime in whole seconds; omitted when unknown. */
   durationSeconds?: number;
   /** The Media class ("audio", "video", …); omitted when unknown. */

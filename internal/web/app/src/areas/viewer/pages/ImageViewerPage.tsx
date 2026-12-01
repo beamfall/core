@@ -1,6 +1,7 @@
 import {
   ChevronLeft,
   ChevronRight,
+  EyeOff,
   FolderPlus,
   Heart,
   ImageIcon,
@@ -36,6 +37,7 @@ import {
   isImageClass,
   nextZoom,
   setMediaFavorite,
+  setMediaHidden,
   trashMedia,
   trashStepTarget,
   viewerNeighbours,
@@ -99,6 +101,9 @@ export function ImageViewerPage() {
   // Items whose favourite change is in flight: a second toggle waits for the first.
   const [favoritePending, setFavoritePending] = useState<ReadonlySet<string>>(() => new Set());
   const favoriteInFlight = useRef(new Set<string>());
+  // The unlocked viewer's Hidden flag for the item on screen (CORE-3804).
+  const [hiddenState, setHiddenState] = useState<{ id: string; value: boolean } | null>(null);
+  const [hiddenPending, setHiddenPending] = useState<string | null>(null);
   const [original, setOriginal] = useState<Original | null>(null);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -332,6 +337,22 @@ export function ImageViewerPage() {
         setFavoritePending(new Set(favoriteInFlight.current));
       });
   }, [favorited, media, mediaId]);
+
+  // Hide (CORE-3804): only an unlocked session can hide a photo from every
+  // other Profile or bring it back; the server refuses anyone else. The stored
+  // answer wins; a failed write leaves the shown state as it was.
+  const hiddenHere = hiddenState && hiddenState.id === mediaId ? hiddenState.value : !!media?.hidden;
+  const toggleHidden = useCallback(() => {
+    if (!mediaId || !media || !revealed || hiddenPending) return;
+    const id = mediaId;
+    setHiddenPending(id);
+    setMediaHidden(id, !hiddenHere)
+      .then(
+        (stored) => setHiddenState({ id, value: stored }),
+        () => {},
+      )
+      .finally(() => setHiddenPending(null));
+  }, [hiddenHere, hiddenPending, media, mediaId, revealed]);
 
   // Trash (manager role, as the trashMedia mutation is): move the item to the
   // server trash, step on, and offer Undo.
@@ -650,6 +671,18 @@ export function ImageViewerPage() {
             aria-label={t("imageViewerTrash")}
           >
             <Trash2 aria-hidden />
+          </button>
+        )}
+        {revealed && (
+          <button
+            type="button"
+            className="bf-image-viewer-button"
+            onClick={toggleHidden}
+            disabled={!media || hiddenPending !== null}
+            aria-pressed={hiddenHere}
+            aria-label={t(hiddenHere ? "imageViewerUnhide" : "imageViewerHide")}
+          >
+            <EyeOff aria-hidden />
           </button>
         )}
         <button

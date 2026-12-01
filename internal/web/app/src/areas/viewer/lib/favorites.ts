@@ -9,6 +9,19 @@ import { fetchSourceItems } from "@/lib/graphql";
 const PROBE_LIMIT = 20;
 
 export function useLibraryHasFavorites(libraryID: string | undefined): boolean {
+  return useLibraryHasSourceItems("favorites", libraryID);
+}
+
+/**
+ * Whether the unlocked viewer has hidden photos in a Library (CORE-3804), for
+ * the Hidden pivot. A locked session never probes: the server answers it with
+ * nothing anyway, and the pivot must not appear.
+ */
+export function useLibraryHasHidden(libraryID: string | undefined, revealed: boolean): boolean {
+  return useLibraryHasSourceItems("hidden", revealed ? libraryID : undefined);
+}
+
+function useLibraryHasSourceItems(kind: string, libraryID: string | undefined): boolean {
   const [has, setHas] = useState(false);
   useEffect(() => {
     setHas(false);
@@ -16,7 +29,7 @@ export function useLibraryHasFavorites(libraryID: string | undefined): boolean {
     const controller = new AbortController();
     fetchSourceItems(
       {
-        kind: "favorites",
+        kind,
         entityKind: "",
         libraryID,
         entityID: "",
@@ -32,6 +45,6 @@ export function useLibraryHasFavorites(libraryID: string | undefined): boolean {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [libraryID]);
+  }, [kind, libraryID]);
   return has;
 }

@@ -10,6 +10,8 @@ export const imageViewerStrings = {
     imageViewerRotate: "Rotate",
     imageViewerFavorite: "Add to favourites",
     imageViewerUnfavorite: "Remove from favourites",
+    imageViewerHide: "Hide from other Profiles",
+    imageViewerUnhide: "Show to other Profiles",
     imageViewerInfo: "Info",
     imageViewerPosition: "{position} of {total}",
     imageViewerOriginalUnavailable: "The full-size image can't be shown in this browser.",
@@ -38,6 +40,8 @@ export const imageViewerStrings = {
     imageViewerRotate: "Faire pivoter",
     imageViewerFavorite: "Ajouter aux favoris",
     imageViewerUnfavorite: "Retirer des favoris",
+    imageViewerHide: "Masquer aux autres profils",
+    imageViewerUnhide: "Afficher aux autres profils",
     imageViewerInfo: "Infos",
     imageViewerPosition: "{position} sur {total}",
     imageViewerOriginalUnavailable:
@@ -67,6 +71,8 @@ export const imageViewerStrings = {
     imageViewerRotate: "Drehen",
     imageViewerFavorite: "Zu Favoriten hinzufügen",
     imageViewerUnfavorite: "Aus Favoriten entfernen",
+    imageViewerHide: "Für andere Profile ausblenden",
+    imageViewerUnhide: "Für andere Profile einblenden",
     imageViewerInfo: "Info",
     imageViewerPosition: "{position} von {total}",
     imageViewerOriginalUnavailable:
@@ -97,6 +103,8 @@ export const imageViewerStrings = {
     imageViewerRotate: "Girar",
     imageViewerFavorite: "Añadir a favoritos",
     imageViewerUnfavorite: "Quitar de favoritos",
+    imageViewerHide: "Ocultar a otros perfiles",
+    imageViewerUnhide: "Mostrar a otros perfiles",
     imageViewerInfo: "Información",
     imageViewerPosition: "{position} de {total}",
     imageViewerOriginalUnavailable:
@@ -126,6 +134,8 @@ export const imageViewerStrings = {
     imageViewerRotate: "Rodar",
     imageViewerFavorite: "Adicionar aos favoritos",
     imageViewerUnfavorite: "Remover dos favoritos",
+    imageViewerHide: "Ocultar de outros perfis",
+    imageViewerUnhide: "Mostrar para outros perfis",
     imageViewerInfo: "Informações",
     imageViewerPosition: "{position} de {total}",
     imageViewerOriginalUnavailable:

@@ -5,7 +5,8 @@ import { useT } from "@/lib/i18n";
 import { type LibraryPivotPath, pivotOfPath, writeLibraryPivot } from "@/lib/libraryPivot";
 import { nodePath } from "@/lib/nodePath";
 import type { StringKey } from "@/strings";
-import { useLibraryHasFavorites } from "../lib/favorites";
+import { useSession } from "@/lib/session";
+import { useLibraryHasFavorites, useLibraryHasHidden } from "../lib/favorites";
 import { useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
 
@@ -47,6 +48,14 @@ const FAVORITES_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
   label: "libraryPivotFavorites",
 };
 
+// Hidden (CORE-3804) lists the photos the viewer hid from every other Profile.
+// It exists only for an unlocked session that has hidden something here, so a
+// locked screen shows no sign that Hidden items exist.
+const HIDDEN_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
+  path: "/hidden",
+  label: "libraryPivotHidden",
+};
+
 export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID: string }) {
   const t = useT();
   const { pathname } = useLocation();
@@ -55,9 +64,13 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
   const base = useIsKaraokeLibrary(libraryID) ? KARAOKE_PIVOTS : PIVOTS;
   const hasFavorites = useLibraryHasFavorites(libraryID);
   const onFavorites = pivotOfPath(pathname) === FAVORITES_PIVOT.path;
+  const { revealed } = useSession();
+  const hasHidden = useLibraryHasHidden(libraryID, revealed);
+  const onHidden = pivotOfPath(pathname) === HIDDEN_PIVOT.path;
   const pivots = [
     ...base,
     ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
+    ...(revealed && (hasHidden || onHidden) ? [HIDDEN_PIVOT] : []),
     ...(hasFeeds || onFeeds ? [FEEDS_PIVOT] : []),
   ];
   useEffect(() => {
