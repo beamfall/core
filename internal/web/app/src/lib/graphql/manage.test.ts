@@ -39,6 +39,7 @@ import {
   revealBackupKey,
   runBackup,
   setBackupUpgradeGate,
+  setCollectionShares,
   setLibraryIcon,
   setLibraryShowOnHome,
   stageRestore,
@@ -507,6 +508,20 @@ describe("manage mutation request recording", () => {
       "updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder, coverMediaID: $coverMediaID)",
     );
     expect(recorded[0].variables).toEqual({ id: "col-1", name: "Renamed" });
+  });
+
+  it("setCollectionShares sends SetCollectionShares(id, profileIDs, ambient)", async () => {
+    // feature:collections — CORE-2988
+    await setCollectionShares({ id: "col-1", profileIDs: ["profile-kid"], ambient: true });
+    expect(recorded[0].query).toContain("mutation SetCollectionShares");
+    expect(recorded[0].query).toContain(
+      "setCollectionShares(id: $id, profileIDs: $profileIDs, ambient: $ambient)",
+    );
+    expect(recorded[0].variables).toEqual({
+      id: "col-1",
+      profileIDs: ["profile-kid"],
+      ambient: true,
+    });
   });
 
   it("deleteCollection sends DeleteCollection(id)", async () => {

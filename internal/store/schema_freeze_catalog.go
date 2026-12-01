@@ -188,4 +188,6 @@ package store
 // collection Source, off the entity-query hot path.
 // CORE-3807 adds 0159_media_upload_grant, the hashed, revocable device upload
 // grants read only by the upload routes and the console list.
-const schemaFreezeCatalogMigrations = 155
+// CORE-2988 adds 0160_collection_share, read shares of a private Collection to
+// Profiles and shared screens, read only by Collection visibility checks.
+const schemaFreezeCatalogMigrations = 156

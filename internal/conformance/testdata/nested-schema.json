@@ -886,12 +886,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -3608,12 +3617,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -3629,6 +3647,28 @@
         "name": "updatedAt",
         "kind": "scalar",
         "optional": true
+      }
+    ]
+  },
+  {
+    "field": "collectionshares",
+    "kind": "object",
+    "children": [
+      {
+        "name": "ambient",
+        "kind": "scalar"
+      },
+      {
+        "name": "collectionID",
+        "kind": "scalar"
+      },
+      {
+        "name": "profileIDs",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
       }
     ]
   },
@@ -6050,12 +6090,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -7239,12 +7288,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -49626,12 +49684,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -49903,12 +49970,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -51740,12 +51816,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
@@ -56524,6 +56609,28 @@
       {
         "name": "value",
         "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "setcollectionshares",
+    "kind": "object",
+    "children": [
+      {
+        "name": "ambient",
+        "kind": "scalar"
+      },
+      {
+        "name": "collectionID",
+        "kind": "scalar"
+      },
+      {
+        "name": "profileIDs",
+        "kind": "list",
+        "nullable": true,
+        "elem": {
+          "kind": "scalar"
+        }
       }
     ]
   },
@@ -70145,12 +70252,21 @@
         "kind": "scalar"
       },
       {
+        "name": "ownerProfileID",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "parentID",
         "kind": "scalar",
         "optional": true
       },
       {
         "name": "private",
+        "kind": "scalar"
+      },
+      {
+        "name": "sharedWithMe",
         "kind": "scalar"
       },
       {
