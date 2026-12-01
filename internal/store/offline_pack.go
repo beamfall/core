@@ -56,6 +56,16 @@ type OfflinePack struct {
 	ExpiresAt  *time.Time
 	RevokedAt  *time.Time
 	ItemCount  int
+	// ClientKey is the creating client's key for the build that sealed this
+	// pack (CORE-3620); empty for a legacy create.
+	ClientKey string
+	// OwnerID, when set on a seal, is the owner the build was admitted for;
+	// the seal is refused once the Profile no longer belongs to it.
+	OwnerID ProfileOwnerID
+	// PackGeneration, on a seal, is the generation the build was admitted
+	// under. Empty takes the pending build row's generation, and a seal with
+	// neither is admitted at its own transaction. It is not read back.
+	PackGeneration PackGeneration
 
 	DeviceEnrollmentID  string
 	DeviceKeyThumbprint string
@@ -202,13 +212,18 @@ func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items [
 		}
 		return OfflinePack{}, err
 	}
+	owner, err := sealablePackOwnerTx(ctx, tx, &pack)
+	if err != nil {
+		return OfflinePack{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO offline_pack (id, profile_id, device_id, target_kind, target_ref, state,
 		    manifest_json, bytes_total, bytes_ready, created_at_ms, updated_at_ms, expires_at_ms,
 		    device_enrollment_id, device_key_thumbprint, device_public_key, device_attested,
 		    library_ids_json, manifest_revision, manifest_sha256, grant_seq,
-		    rev_grant, rev_enrollment, rev_profile, rev_library_policy, rev_backup, wrapped_cek)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		    rev_grant, rev_enrollment, rev_profile, rev_library_policy, rev_backup, wrapped_cek,
+		    owner_id, client_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, pack.ID, pack.ProfileID, pack.DeviceID, pack.TargetKind, pack.TargetRef, pack.State,
 		pack.Manifest, pack.BytesTotal, pack.BytesReady,
 		pack.CreatedAt.UnixMilli(), pack.UpdatedAt.UnixMilli(), millisOrNull(pack.ExpiresAt),
@@ -216,7 +231,8 @@ func (s *Store) createOfflinePack(ctx context.Context, pack OfflinePack, items [
 		string(libraryIDsJSON), pack.ManifestRevision, pack.ManifestSHA256, pack.GrantSequence,
 		nonzeroGeneration(pack.RevGrant), nonzeroGeneration(pack.RevEnrollment),
 		nonzeroGeneration(pack.RevProfile), nonzeroGeneration(pack.RevLibraryPolicy),
-		nonzeroGeneration(pack.RevBackup), nonnilBytes(pack.WrappedCEK)); err != nil {
+		nonzeroGeneration(pack.RevBackup), nonnilBytes(pack.WrappedCEK),
+		string(owner), pack.ClientKey); err != nil {
 		return OfflinePack{}, err
 	}
 	// The sealed pack replaces its pending build row (CORE-1743) in the same
@@ -288,7 +304,7 @@ func (s *Store) OfflinePacksForProfile(ctx context.Context, profileID ProfileID)
 		       p.device_enrollment_id, p.device_key_thumbprint, p.device_public_key, p.device_attested,
 		       p.library_ids_json, p.manifest_revision, p.manifest_sha256, p.grant_seq,
 		       p.rev_grant, p.rev_enrollment, p.rev_profile, p.rev_library_policy, p.rev_backup,
-		       p.wrapped_cek
+		       p.wrapped_cek, p.client_key
 		FROM offline_pack p
 		LEFT JOIN offline_pack_item i ON i.pack_id = p.id
 		WHERE p.profile_id = ?
@@ -478,7 +494,8 @@ func (s *Store) BumpOfflinePackGeneration(ctx context.Context, id OfflinePackID,
 
 // RevokeOfflinePack moves a pack to the revoked terminal state (server-side
 // revoke, ADR-0098). The serving layer denies further bytes/key material for a
-// revoked pack. Scoped to the owning Profile.
+// revoked pack. Scoped to the owning Profile. Revoking a pack that is already
+// revoked or expired changes nothing and returns it as it is (CORE-3620).
 func (s *Store) RevokeOfflinePack(ctx context.Context, id OfflinePackID, profileID ProfileID, now time.Time) (OfflinePack, error) {
 	if id == "" {
 		return OfflinePack{}, ValidationError("id is required")
@@ -502,8 +519,8 @@ func (s *Store) RevokeOfflinePack(ctx context.Context, id OfflinePackID, profile
 	if _, err := s.catalogW.ExecContext(ctx, `
 		UPDATE offline_pack
 		SET state = ?, revoked_at_ms = ?, updated_at_ms = ?, rev_grant = rev_grant + 1
-		WHERE id = ?
-	`, OfflinePackRevoked, nowMS, nowMS, id); err != nil {
+		WHERE id = ? AND state NOT IN (?, ?)
+	`, OfflinePackRevoked, nowMS, nowMS, id, OfflinePackRevoked, OfflinePackExpired); err != nil {
 		return OfflinePack{}, err
 	}
 	return s.offlinePackByIDLocked(ctx, id)
@@ -582,7 +599,7 @@ func readOfflinePackByID(ctx context.Context, db interface {
 		       p.device_enrollment_id, p.device_key_thumbprint, p.device_public_key, p.device_attested,
 		       p.library_ids_json, p.manifest_revision, p.manifest_sha256, p.grant_seq,
 		       p.rev_grant, p.rev_enrollment, p.rev_profile, p.rev_library_policy, p.rev_backup,
-		       p.wrapped_cek
+		       p.wrapped_cek, p.client_key
 		FROM offline_pack p
 		LEFT JOIN offline_pack_item i ON i.pack_id = p.id
 		WHERE p.id = ?
@@ -609,7 +626,8 @@ func scanOfflinePack(scanner offlinePackScanner) (OfflinePack, error) {
 		&expiresAt, &revokedAt, &pack.ItemCount, &pack.DeviceEnrollmentID, &pack.DeviceKeyThumbprint,
 		&pack.DevicePublicKey, &deviceAttested, &libraryIDsJSON, &pack.ManifestRevision,
 		&pack.ManifestSHA256, &pack.GrantSequence, &pack.RevGrant, &pack.RevEnrollment,
-		&pack.RevProfile, &pack.RevLibraryPolicy, &pack.RevBackup, &pack.WrappedCEK); err != nil {
+		&pack.RevProfile, &pack.RevLibraryPolicy, &pack.RevBackup, &pack.WrappedCEK,
+		&pack.ClientKey); err != nil {
 		return OfflinePack{}, err
 	}
 	pack.DeviceAttested = deviceAttested != 0

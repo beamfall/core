@@ -223,7 +223,7 @@ func TestGraphQLErrorCodeVocabularyIsClosed(t *testing.T) {
 // declaration, a struct literal, an assignment or a return. No code may convert
 // a value into an ErrorReason either, since a runtime string escapes that check.
 func TestGraphQLErrorReasonVocabularyIsClosed(t *testing.T) {
-	want := []graph.ErrorReason{"REVEAL_PIN_NOT_SET", "REVEAL_PIN_REQUIRED", "REVEAL_PIN_INCORRECT", "PROFILE_MISMATCH", "ACCESS_SCHEDULE_ENDED", "UPDATE_REQUIRED", "DISPLAY_OFFLINE", "DISPLAY_IN_PARTY", "HISTORY_MISMATCH", "REPORT_REJECTED"}
+	want := []graph.ErrorReason{"REVEAL_PIN_NOT_SET", "REVEAL_PIN_REQUIRED", "REVEAL_PIN_INCORRECT", "PROFILE_MISMATCH", "ACCESS_SCHEDULE_ENDED", "UPDATE_REQUIRED", "DISPLAY_OFFLINE", "DISPLAY_IN_PARTY", "HISTORY_MISMATCH", "REPORT_REJECTED", "PACK_GENERATION_MISMATCH", "OFFLINE_PACK_NOT_FOUND"}
 	got := graph.ErrorReasons()
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("ErrorReasons() = %v, want %v", got, want)

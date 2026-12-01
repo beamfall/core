@@ -508,6 +508,22 @@ var fieldArguments = map[string][]NestedArgument{
 	// CORE-3619: the offline history guard (eventID, eventTimeMS,
 	// expectedHistoryToken) is wire contract, so these two fields publish
 	// their whole agent-catalog argument list.
+	// CORE-3620: clientKey and expectedPackGeneration (C9) are wire contract,
+	// so createOfflinePack publishes its whole argument list too.
+	"createofflinepack": {
+		{Name: "clientKey", Kind: "string", Optional: true},
+		{Name: "deviceAttestation", Kind: "string", Optional: true},
+		{Name: "devicePublicKey", Kind: "string", Optional: true},
+		{Name: "expectedPackGeneration", Kind: "string", Optional: true},
+		{Name: "hybridDevicePublicKey", Kind: "string", Optional: true},
+		{Name: "manifestParts", Kind: "boolean", Optional: true},
+		{Name: "manifestPlayerSpec", Kind: "boolean", Optional: true},
+		{Name: "quality", Kind: "string", Optional: true},
+		{Name: "selectedVersions", Kind: "object", Optional: true},
+		{Name: "targetKind", Kind: "string"},
+		{Name: "targetRef", Kind: "string"},
+		{Name: "wrapSuite", Kind: "string", Optional: true},
+	},
 	"deletemyengagement": {
 		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
 		{Name: "pin", Kind: "string", Optional: true},

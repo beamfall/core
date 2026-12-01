@@ -1,0 +1,9 @@
+- [x] 1.1 Catalog migration `0166_offline_pack_owner_generation.sql`: owner and clientKey columns, `offline_pack_owner_generation`, profile-delete trigger; schema freeze count bumped (C9)
+- [x] 1.2 Generation replaced in the footprint deletion's catalog transaction; missing generation matches nothing (C9)
+- [x] 1.3 `createOfflinePack` `clientKey` and `expectedPackGeneration`: `PACK_GENERATION_MISMATCH`, keyed join per Profile and Device, building row recorded before the job (C9)
+- [x] 1.4 Build, restart and seal require the build's generation to be current; legacy jobs take their pending row's generation (C9)
+- [x] 1.5 `offlinePacks` `deviceID` and `clientKey`; `offlineOwner` and `deleteMyEngagement` `packGeneration`; idempotent revoke and `OFFLINE_PACK_NOT_FOUND`
+- [x] 1.6 `deviceSession.protocol` 3 and contract note; wire goldens regenerated
+- [x] Focused Go tests for every CORE-3620 acceptance item
+- [ ] Publish the wire contract version and land consumer repins
+- [ ] Run `make gate` on the landing head and archive with `openspec archive core-3620-offline-ownership-c3`

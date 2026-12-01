@@ -110,6 +110,15 @@ const (
 	// keeps the refusal's code; the client removes the one event it answers
 	// (CORE-3619, C10).
 	ErrorReasonReportRejected ErrorReason = "REPORT_REJECTED"
+	// ErrorReasonPackGenerationMismatch: createOfflinePack named, in
+	// expectedPackGeneration, a pack generation that is not the owner's
+	// current one: a deletion removed the owner's packs and replaced it, or
+	// the Profile was deleted (CORE-3620, C9). Nothing was built.
+	ErrorReasonPackGenerationMismatch ErrorReason = "PACK_GENERATION_MISMATCH"
+	// ErrorReasonOfflinePackNotFound: revokeOfflinePack named a pack or build
+	// the caller does not have (CORE-3620, C9). The answer is final for that
+	// pack.
+	ErrorReasonOfflinePackNotFound ErrorReason = "OFFLINE_PACK_NOT_FOUND"
 )
 
 // ErrorReasons returns the closed reason vocabulary in its documented order.
@@ -125,6 +134,8 @@ func ErrorReasons() []ErrorReason {
 		ErrorReasonDisplayInParty,
 		ErrorReasonHistoryMismatch,
 		ErrorReasonReportRejected,
+		ErrorReasonPackGenerationMismatch,
+		ErrorReasonOfflinePackNotFound,
 	}
 }
 
@@ -387,6 +398,9 @@ var clientErrorCodes = map[string]ErrorCode{
 	"offline owner not found":                                                              ErrorCodeNotFound,  // CORE-3619
 	"offline ownership needs a Profile session":                                            ErrorCodeForbidden, // CORE-3619
 	"history token does not match":                                                         ErrorCodeConflict,  // CORE-3619
+	"pack generation does not match":                                                       ErrorCodeConflict,  // CORE-3620
+	"offline pack not found":                                                               ErrorCodeNotFound,  // CORE-3620
+	"clientKey is too long":                                                                ErrorCodeInvalid,   // CORE-3620
 	"offline report has no Device or session":                                              ErrorCodeInvalid,   // CORE-3619
 	"the Profile's history was deleted":                                                    ErrorCodeConflict,  // CORE-3619
 	"the session is bound to another profile":                                              ErrorCodeConflict,

@@ -800,6 +800,9 @@ func originalRequestWithFinalAuthorizationHook(t *testing.T, fx *encryptedVideoF
 	if err != nil {
 		t.Fatal(err)
 	}
+	if req.PackGeneration, err = fx.st.CurrentPackGeneration(t.Context(), fx.scope.ProfileID); err != nil {
+		t.Fatal(err)
+	}
 	encoded := false
 	fx.svc.encryptItem = func(dst io.Writer, cek, manifestDigest []byte, index uint32, size uint64, digest []byte, src io.Reader) error {
 		err := EncryptPackItemTo(dst, cek, manifestDigest, index, size, digest, src)

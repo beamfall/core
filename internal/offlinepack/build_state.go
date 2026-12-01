@@ -75,6 +75,9 @@ func FailureReason(err error) string {
 // payload, so offlinePacks lists the pack before it seals, and returns that
 // row. Tracking is idempotent. A payload without a pre-assigned pack ID, or
 // one whose pack has already sealed, tracks nothing and returns a zero row.
+// A payload whose pack generation is no longer the owner's current one
+// answers store.ErrPackGenerationMismatch and tracks nothing; a payload whose
+// client key names the Device's building pack returns that pack (CORE-3620).
 func (s *Service) TrackBuild(ctx context.Context, payload []byte) (store.OfflinePackBuild, error) {
 	var job BuildJobPayload
 	if err := json.Unmarshal(payload, &job); err != nil {
@@ -89,6 +92,7 @@ func (s *Service) TrackBuild(ctx context.Context, payload []byte) (store.Offline
 	build, err := s.store.TrackOfflinePackBuild(ctx, store.OfflinePackBuild{
 		PackID: job.PackID, ProfileID: job.ProfileID, DeviceID: job.DeviceID,
 		TargetKind: job.TargetKind, TargetRef: job.TargetRef, Quality: job.Quality,
+		ClientKey: job.ClientKey, PackGeneration: job.PackGeneration,
 		Payload: payload,
 	}, s.now())
 	if errors.Is(err, store.ErrOfflinePackBuildNotFound) {
@@ -137,6 +141,7 @@ func (s *Service) RetryBuild(ctx context.Context, scope auth.Scope, id store.Off
 		WrapSuite: job.WrapSuite, HybridDevicePublicKey: job.HybridDevicePublicKey,
 		SelectedVersions: job.SelectedVersions, Quality: job.Quality, PackID: id,
 		ManifestParts: job.ManifestParts, ManifestPlayerSpec: job.ManifestPlayerSpec,
+		ClientKey: build.ClientKey, PackGeneration: build.PackGeneration,
 	})
 	if err != nil {
 		return store.OfflinePackBuild{}, nil, err
