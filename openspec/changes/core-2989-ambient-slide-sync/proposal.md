@@ -23,9 +23,14 @@ apart within minutes and a late joiner starts at the first slide.
 - An invalid timeline (negative index, interval outside 1 s–1 h, fade not below the interval,
   queue over 512 bytes, empty item) is refused with `invalid slide timeline`.
 
+- `controlSession` gains `join-group` and `leave-group`, carrying `groupID`. The target is a live
+  device session in the caller's own Profile, needs no active playback, and the group must exist.
+  The event carries the group and no Media anchor; the target joins or leaves with its own
+  calibration. `/v1` playback control refuses both (its body has no `groupID`).
+
 No new mutation and no change to any result shape: the wire contract is unchanged.
 
 ## Out of scope
 
-- Remote join/leave from the T7 remote and the relay frame (CORE-2990 and a follow-up).
+- The T7 remote buttons and the relay frame (CORE-2990).
 - Client followers (tvOS, web): they consume the payload in their own repos.

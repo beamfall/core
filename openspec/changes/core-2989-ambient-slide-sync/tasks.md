@@ -10,8 +10,14 @@
 - [x] 2.2 `joinGroup` re-sends the current slide anchor
 - [x] 2.3 Test: outbox payload, rejoin re-send, `invalid slide timeline`
 
-## 3. Verify and close
+## 3. Remote join and leave
 
-- [x] 3.1 `go test ./internal/conductor/ ./internal/graph/ -run 'Slide|Group'`
-- [ ] 3.2 Landing gate on the stack head
-- [ ] 3.3 Run `openspec archive core-2989-ambient-slide-sync` after landing
+- [x] 3.1 `join-group`/`leave-group` in the closed vocabulary with a `groupID` argument
+- [x] 3.2 `controlSession` gate: same Profile, live device session, existing group, no anchor
+- [x] 3.3 Tests: graph outbox payload and refusals; `/v1` refuses both verbs
+
+## 4. Verify and close
+
+- [x] 4.1 `go test ./internal/conductor/ ./internal/graph/ -run 'Slide|Group'`
+- [ ] 4.2 Landing gate on the stack head
+- [ ] 4.3 Run `openspec archive core-2989-ambient-slide-sync` after landing

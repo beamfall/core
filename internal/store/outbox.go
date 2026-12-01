@@ -385,6 +385,8 @@ const (
 	SessionCommandSelectSubtitleTrack = "select-subtitle-track"
 	SessionCommandPlayMedia           = "play-media"
 	SessionCommandDisplayMessage      = "display-message"
+	SessionCommandJoinGroup           = "join-group"
+	SessionCommandLeaveGroup          = "leave-group"
 )
 
 // Skip directions carried by skip-media and skip-track.
@@ -398,6 +400,7 @@ const (
 	SessionControlMaxVolume      = 100
 	SessionControlMaxTrackIDLen  = 128
 	SessionControlMaxMessageRune = 256
+	SessionControlMaxGroupIDLen  = 128
 	// SessionControlMaxPositionMs bounds seek/play-media positions at 7 days,
 	// far past any real Media and well inside int64 and JSON number precision.
 	SessionControlMaxPositionMs = int64(7 * 24 * time.Hour / time.Millisecond)
@@ -417,6 +420,8 @@ var sessionControlCommands = map[string]bool{
 	SessionCommandSelectSubtitleTrack: true,
 	SessionCommandPlayMedia:           true,
 	SessionCommandDisplayMessage:      true,
+	SessionCommandJoinGroup:           true,
+	SessionCommandLeaveGroup:          true,
 }
 
 // SessionControlCommandValid reports whether command is a member of the closed
@@ -447,6 +452,8 @@ type SessionControlArgs struct {
 	TrackID    *string
 	MediaID    MediaID
 	Text       string
+	// GroupID names the ambient group join-group and leave-group act on.
+	GroupID string
 }
 
 // ValidateSessionControlArgs checks a command and its arguments against the
@@ -458,7 +465,7 @@ func ValidateSessionControlArgs(command string, args SessionControlArgs) (Sessio
 	if !sessionControlCommands[command] {
 		return SessionControlArgs{}, ValidationError("unknown transport command")
 	}
-	var allowed struct{ direction, position, volume, track, media, text bool }
+	var allowed struct{ direction, position, volume, track, media, text, group bool }
 	switch command {
 	case SessionCommandSkipMedia, SessionCommandSkipTrack:
 		allowed.direction = true
@@ -511,6 +518,14 @@ func ValidateSessionControlArgs(command string, args SessionControlArgs) (Sessio
 				return SessionControlArgs{}, ValidationError("text must not contain control characters")
 			}
 		}
+	case SessionCommandJoinGroup, SessionCommandLeaveGroup:
+		allowed.group = true
+		if args.GroupID == "" {
+			return SessionControlArgs{}, ValidationError(command + " requires groupID")
+		}
+		if len(args.GroupID) > SessionControlMaxGroupIDLen || strings.TrimSpace(args.GroupID) != args.GroupID {
+			return SessionControlArgs{}, ValidationError("groupID is invalid")
+		}
 	}
 	if args.PositionMs != nil && (*args.PositionMs < 0 || *args.PositionMs > SessionControlMaxPositionMs) {
 		return SessionControlArgs{}, ValidationError("positionMs is out of range")
@@ -523,7 +538,8 @@ func ValidateSessionControlArgs(command string, args SessionControlArgs) (Sessio
 		(args.Volume != nil && !allowed.volume) ||
 		(args.TrackID != nil && !allowed.track) ||
 		(args.MediaID != "" && !allowed.media) ||
-		(args.Text != "" && !allowed.text) {
+		(args.Text != "" && !allowed.text) ||
+		(args.GroupID != "" && !allowed.group) {
 		return SessionControlArgs{}, ValidationError(command + " does not take that argument")
 	}
 	return args, nil
@@ -566,6 +582,7 @@ type SessionControlPayload struct {
 	Volume          *int      `json:"volume,omitempty"`
 	TrackID         *string   `json:"trackID,omitempty"`
 	Text            string    `json:"text,omitempty"`
+	GroupID         string    `json:"groupID,omitempty"`
 }
 
 // NewSessionControlPayload validates command and args and builds the outbox
@@ -589,6 +606,7 @@ func NewSessionControlPayload(command string, args SessionControlArgs, from Devi
 		Volume:     normalized.Volume,
 		TrackID:    normalized.TrackID,
 		Text:       normalized.Text,
+		GroupID:    normalized.GroupID,
 	}, nil
 }
 
@@ -599,6 +617,7 @@ func (p SessionControlPayload) args() SessionControlArgs {
 		Volume:     p.Volume,
 		TrackID:    p.TrackID,
 		Text:       p.Text,
+		GroupID:    p.GroupID,
 	}
 	if p.Command == SessionCommandPlayMedia {
 		args.MediaID = p.MediaID
