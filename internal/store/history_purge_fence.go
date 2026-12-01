@@ -22,11 +22,21 @@ import (
 // issued at or before that stamp: such a token cannot prove the report was
 // observed after the purge. The refusal replaces the owner's token, so
 // reports recorded from then on pass and the fence never refuses twice.
-// Unguarded reports are observed when they arrive and are not fenced.
+//
+// The fence covers guarded reports only. An unguarded report, such as an
+// offline engagement event replayed through ApplyOfflineEngagementEvent or a
+// playback report with an old event time and no token, is not fenced even when
+// it was observed before the purge: fencing backdated unguarded replay is a
+// known gap tracked separately.
 
 // mediaPurgeFencePrefix namespaces a fence row among deletion operation IDs.
 // Deletion operation IDs are random and never carry a colon-separated prefix.
 const mediaPurgeFencePrefix = "media-purge:"
+
+// mediaPurgeFenceEnd is the first operation ID after every fence row (';'
+// follows ':'), so fence rows are the range [mediaPurgeFencePrefix,
+// mediaPurgeFenceEnd), which an index can answer, unlike a LIKE prefix.
+const mediaPurgeFenceEnd = "media-purge;"
 
 // errHistoryMediaFenced is ErrHistoryMismatch for a report the purge fence
 // refused; the caller replaces the owner's token after its rollback.
@@ -60,7 +70,7 @@ func (s *Store) fenceMediaPurge(ctx context.Context, ids []MediaID) error {
 	if !newest.Valid {
 		// No owner holds a token, so no offline report can name one: there is
 		// nothing to fence, and every earlier fence is spent.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM history_deletion_erased WHERE operation_id LIKE ?`, mediaPurgeFencePrefix+"%"); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM history_deletion_erased WHERE operation_id >= ? AND operation_id < ?`, mediaPurgeFencePrefix, mediaPurgeFenceEnd); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -77,9 +87,9 @@ func (s *Store) fenceMediaPurge(ctx context.Context, ids []MediaID) error {
 	// A fence older than every live token can refuse nothing any more.
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM history_deletion_erased
-		WHERE operation_id LIKE ? AND owner_id = ''
+		WHERE operation_id >= ? AND operation_id < ? AND owner_id = ''
 		  AND erased_at_ms < (SELECT MIN(updated_at_ms) FROM history_token WHERE tombstoned = 0)`,
-		mediaPurgeFencePrefix+"%"); err != nil {
+		mediaPurgeFencePrefix, mediaPurgeFenceEnd); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -118,7 +128,7 @@ func (s *Store) replaceFencedHistoryToken(ctx context.Context, guard HistoryGuar
 	if err != nil || !matches {
 		return err
 	}
-	stamp, fenced, err := mediaPurgeFenceStampTx(ctx, tx, guard.OwnerID, mediaID)
+	_, fenced, err := mediaPurgeFenceStampTx(ctx, tx, guard.OwnerID, mediaID)
 	if err != nil || !fenced {
 		return err
 	}
@@ -126,7 +136,10 @@ func (s *Store) replaceFencedHistoryToken(ctx context.Context, guard HistoryGuar
 	if err != nil {
 		return err
 	}
-	issued := max(timeToMillis(s.serverNow().UTC()), stamp+1)
+	issued, err := historyTokenIssueMSTx(ctx, tx, timeToMillis(s.serverNow().UTC()))
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE history_token SET token = ?, updated_at_ms = ?
 		WHERE owner_id = ? AND tombstoned = 0`, token, issued, string(guard.OwnerID)); err != nil {
@@ -140,15 +153,9 @@ func (s *Store) replaceFencedHistoryToken(ctx context.Context, guard HistoryGuar
 // that went without naming its Media: a restored database, and the purge of
 // a sealed Encrypted Library. It answers how many tokens it replaced.
 func refreshLiveHistoryTokensTx(ctx context.Context, tx *sql.Tx, nowMS int64) (int, error) {
-	var newestFence sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `
-		SELECT MAX(erased_at_ms) FROM history_deletion_erased
-		WHERE operation_id LIKE ? AND owner_id = ''`, mediaPurgeFencePrefix+"%").Scan(&newestFence); err != nil {
+	issued, err := historyTokenIssueMSTx(ctx, tx, nowMS)
+	if err != nil {
 		return 0, err
-	}
-	issued := nowMS
-	if newestFence.Valid {
-		issued = max(issued, newestFence.Int64+1)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT owner_id FROM history_token WHERE tombstoned = 0 ORDER BY owner_id`)
 	if err != nil {
@@ -190,4 +197,22 @@ func (s *Store) refreshLiveHistoryTokens(ctx context.Context) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// historyTokenIssueMSTx answers the updated_at_ms stamp for a token issued at
+// nowMS: never earlier than one millisecond after the newest purge fence. A
+// server clock that stepped back would otherwise issue a token the fence still
+// refuses, and each refusal would replace it with another such token.
+func historyTokenIssueMSTx(ctx context.Context, q sqlQueryer, nowMS int64) (int64, error) {
+	var newest sql.NullInt64
+	if err := q.QueryRowContext(ctx, `
+		SELECT MAX(erased_at_ms) FROM history_deletion_erased
+		WHERE operation_id >= ? AND operation_id < ? AND owner_id = ''`,
+		mediaPurgeFencePrefix, mediaPurgeFenceEnd).Scan(&newest); err != nil {
+		return 0, err
+	}
+	if newest.Valid {
+		nowMS = max(nowMS, newest.Int64+1)
+	}
+	return nowMS, nil
 }
