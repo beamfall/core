@@ -45,6 +45,10 @@ type feedDirectorySearcher struct {
 	lookup func(context.Context, *url.URL) (results []graph.FeedSearchResult, matched bool, err error)
 	// trending is the trending-shows cache, nil when the hook does not offer it.
 	trending *trendingState
+	// pluginID owns the searcher; Manager notices name it (CORE-3005).
+	pluginID string
+	// index parks a Podcast Index pair the index refused or rate-limited.
+	index indexHealth
 
 	mu       sync.Mutex
 	cache    map[string]cachedFeedSearch
