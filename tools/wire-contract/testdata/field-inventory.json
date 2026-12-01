@@ -144,8 +144,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -670,11 +672,23 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
+      ]
+    },
+    {
+      "field": "collectionshares",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "ambient",
+        "collectionID",
+        "profileIDs"
       ]
     },
     {
@@ -790,8 +804,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -1047,8 +1063,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -4039,8 +4057,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -4135,8 +4155,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -4321,8 +4343,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"
@@ -5025,6 +5049,16 @@
         "key",
         "updatedAt",
         "value"
+      ]
+    },
+    {
+      "field": "setcollectionshares",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "ambient",
+        "collectionID",
+        "profileIDs"
       ]
     },
     {
@@ -6472,8 +6506,10 @@
         "memberCount",
         "members",
         "name",
+        "ownerProfileID",
         "parentID",
         "private",
+        "sharedWithMe",
         "sortOrder",
         "trashedAt",
         "updatedAt"

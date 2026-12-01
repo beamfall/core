@@ -47,6 +47,21 @@ type CollectionInfo struct {
 	// CoverMediaID is the chosen cover member, empty when none is set or the
 	// viewer cannot see it.
 	CoverMediaID string `json:"coverMediaID,omitempty"`
+	// SharedWithMe is true for another Profile's private Collection the
+	// viewer reads through a share (CORE-2988); it is read-only to them.
+	SharedWithMe bool `json:"sharedWithMe"`
+	// OwnerProfileID names the sharing Profile, set only when SharedWithMe.
+	OwnerProfileID string `json:"ownerProfileID,omitempty"`
+}
+
+// CollectionSharesInfo is the read-share set of a private Collection, shown
+// only to its owner (CORE-2988).
+type CollectionSharesInfo struct {
+	CollectionID string   `json:"collectionID"`
+	ProfileIDs   []string `json:"profileIDs"`
+	// Ambient lets shared screens (player-bound Devices, Ambient queues)
+	// show the Collection.
+	Ambient bool `json:"ambient"`
 }
 
 type CollectionMemberInfo struct {
@@ -123,6 +138,10 @@ func collectionInfoWithFilter(ctx context.Context, h *Handler, c store.Collectio
 		Members:      make([]CollectionMemberInfo, len(members)),
 		Private:      c.Private(),
 		CoverMediaID: string(cover),
+	}
+	if collectionSharedWithViewer(c, filter) {
+		info.SharedWithMe = true
+		info.OwnerProfileID = string(c.OwnerProfileID)
 	}
 	for i, member := range members {
 		info.Members[i] = CollectionMemberInfo{
@@ -249,23 +268,28 @@ func (h *Handler) collections(ctx context.Context, scope auth.Scope, req request
 	if !visible {
 		return nil, clientError("unknown library")
 	}
-	// Household Collections plus the caller's own private ones; another
-	// Profile's private Collection is never listed (CORE-2992).
-	collections, err := h.store.CollectionsForProfile(ctx, store.LibraryID(libraryID), scope.ProfileID, boolVar(req, "includeTrashed"))
-	if err != nil {
-		return nil, err
-	}
+	// Household Collections, the caller's own private ones and those shared
+	// with it; any other private Collection is never listed (CORE-2992,
+	// CORE-2988).
 	filter, err := h.sealedFilter(ctx, scope.LibraryFilter())
 	if err != nil {
 		return nil, err
 	}
-	infos := make([]CollectionInfo, len(collections))
-	for i, c := range collections {
+	collections, err := h.store.CollectionsForViewer(ctx, store.LibraryID(libraryID), filter, boolVar(req, "includeTrashed"))
+	if err != nil {
+		return nil, err
+	}
+	infos := make([]CollectionInfo, 0, len(collections))
+	for _, c := range collections {
+		if c.TrashedAt != nil && collectionSharedWithViewer(c, filter) {
+			// The owner's trash is theirs alone.
+			continue
+		}
 		info, err := collectionInfoWithFilter(ctx, h, c, filter)
 		if err != nil {
 			return nil, err
 		}
-		infos[i] = info
+		infos = append(infos, info)
 	}
 	return infos, nil
 }
@@ -495,6 +519,9 @@ func (h *Handler) addCollectionMedia(ctx context.Context, scope auth.Scope, req 
 		if errors.Is(err, store.ErrCollectionNotFound) {
 			return CollectionInfo{}, clientError("unknown collection")
 		}
+		if errors.Is(err, store.ErrCollectionReadOnly) {
+			return CollectionInfo{}, clientError("collection is shared read-only")
+		}
 		return CollectionInfo{}, err
 	}
 	visible, err := h.visibleLibrary(ctx, scope, updated.LibraryID)
@@ -519,6 +546,9 @@ func (h *Handler) removeCollectionMedia(ctx context.Context, scope auth.Scope, r
 	if err != nil {
 		if errors.Is(err, store.ErrCollectionNotFound) {
 			return CollectionInfo{}, clientError("unknown collection")
+		}
+		if errors.Is(err, store.ErrCollectionReadOnly) {
+			return CollectionInfo{}, clientError("collection is shared read-only")
 		}
 		return CollectionInfo{}, err
 	}
@@ -545,6 +575,9 @@ func (h *Handler) reorderCollectionMedia(ctx context.Context, scope auth.Scope, 
 		if errors.Is(err, store.ErrCollectionNotFound) {
 			return CollectionInfo{}, clientError("unknown collection")
 		}
+		if errors.Is(err, store.ErrCollectionReadOnly) {
+			return CollectionInfo{}, clientError("collection is shared read-only")
+		}
 		return CollectionInfo{}, err
 	}
 	visible, err := h.visibleLibrary(ctx, scope, updated.LibraryID)
@@ -569,6 +602,14 @@ func (h *Handler) collectionForWrite(ctx context.Context, scope auth.Scope, id s
 	if err != nil {
 		return store.Collection{}, clientError("unknown collection")
 	}
+	if current.TrashedAt != nil && collectionSharedWithViewer(current, scope.LibraryFilter()) {
+		// A grantee never sees the owner's trash, so it is unknown to them.
+		return store.Collection{}, clientError("unknown collection")
+	}
+	if current.Private() && current.OwnerProfileID != scope.ProfileID {
+		// Seen only through a share: shares grant reads, never edits.
+		return store.Collection{}, clientError("collection is shared read-only")
+	}
 	visible, err := h.visibleLibrary(ctx, scope, current.LibraryID)
 	if err != nil {
 		return store.Collection{}, err
@@ -584,7 +625,8 @@ func (h *Handler) collectionForWrite(ctx context.Context, scope auth.Scope, id s
 
 // collectionWriteAuthority is the Collection edit gate: a household Collection
 // is Library curation and needs a manager Device; a private Collection needs
-// its owner Profile, which collectionForWrite already proved by seeing it. A
+// its owner Profile, which collectionForWrite checks explicitly since a share
+// also makes a private Collection visible (CORE-2988). A
 // bound player display is a receiver and edits neither (ADR-0240).
 func collectionWriteAuthority(scope auth.Scope, private bool) error {
 	if scope.IsPlayerBound() {
@@ -609,4 +651,98 @@ func mediaIDsFromVariables(req request, name string) []store.MediaID {
 		ids = append(ids, store.MediaID(value))
 	}
 	return ids
+}
+
+// collectionSharedWithViewer reports a private Collection the viewer sees
+// through a share rather than as its owner (CORE-2988).
+func collectionSharedWithViewer(c store.Collection, filter store.LibraryFilter) bool {
+	return c.Private() && (filter.SharedScreen || c.OwnerProfileID != filter.ViewerProfileID)
+}
+
+// collectionShares returns a private Collection's share set to its owner.
+// Anyone else, including a grantee, gets "unknown collection" or a read-only
+// refusal; a shared screen never manages shares (CORE-2988).
+func (h *Handler) collectionShares(ctx context.Context, scope auth.Scope, req request) (CollectionSharesInfo, error) {
+	id := store.CollectionID(trimmedVariable(req, "id"))
+	if id == "" {
+		id = store.CollectionID(trimmedVariable(req, "collectionID"))
+	}
+	if err := collectionShareAuthority(scope); err != nil {
+		return CollectionSharesInfo{}, err
+	}
+	shares, err := h.store.CollectionSharesFor(ctx, id, scope.LibraryFilter())
+	if err != nil {
+		return CollectionSharesInfo{}, collectionShareError(err)
+	}
+	return collectionSharesInfo(id, shares), nil
+}
+
+// setCollectionShares replaces a private Collection's share set. Only the
+// owner Profile may call it, and every grantee must be an enabled, non-Player
+// Profile; the change applies to the next read (CORE-2988).
+func (h *Handler) setCollectionShares(ctx context.Context, scope auth.Scope, req request) (CollectionSharesInfo, error) {
+	id := store.CollectionID(trimmedVariable(req, "id"))
+	if id == "" {
+		id = store.CollectionID(trimmedVariable(req, "collectionID"))
+	}
+	if err := collectionShareAuthority(scope); err != nil {
+		return CollectionSharesInfo{}, err
+	}
+	requested := stringSliceVar(req, "profileIDs")
+	grantees := make([]store.ProfileID, 0, len(requested))
+	if len(requested) > 0 {
+		profiles, err := h.store.Profiles(ctx)
+		if err != nil {
+			return CollectionSharesInfo{}, err
+		}
+		eligible := make(map[store.ProfileID]bool, len(profiles))
+		for _, p := range profiles {
+			if !p.Disabled && p.Kind != store.ProfilePlayer {
+				eligible[p.ID] = true
+			}
+		}
+		for _, raw := range requested {
+			pid := store.ProfileID(raw)
+			if !eligible[pid] {
+				return CollectionSharesInfo{}, clientError("unknown profile")
+			}
+			grantees = append(grantees, pid)
+		}
+	}
+	shares, err := h.store.SetCollectionShares(ctx, id, store.CollectionShares{ProfileIDs: grantees, Ambient: boolVar(req, "ambient")}, scope.LibraryFilter(), time.Now().UTC())
+	if err != nil {
+		return CollectionSharesInfo{}, collectionShareError(err)
+	}
+	return collectionSharesInfo(id, shares), nil
+}
+
+func collectionShareAuthority(scope auth.Scope) error {
+	if scope.IsPlayerBound() || scope.AmbientPosture {
+		return clientError("player display cannot run this operation")
+	}
+	if scope.ProfileID == "" {
+		return clientError("a private collection requires a profile")
+	}
+	return nil
+}
+
+func collectionShareError(err error) error {
+	var validation store.ValidationError
+	switch {
+	case errors.Is(err, store.ErrCollectionNotFound):
+		return clientError("unknown collection")
+	case errors.Is(err, store.ErrCollectionReadOnly):
+		return clientError("collection is shared read-only")
+	case errors.As(err, &validation):
+		return clientError(validation.Error())
+	}
+	return err
+}
+
+func collectionSharesInfo(id store.CollectionID, shares store.CollectionShares) CollectionSharesInfo {
+	info := CollectionSharesInfo{CollectionID: string(id), ProfileIDs: make([]string, len(shares.ProfileIDs)), Ambient: shares.Ambient}
+	for i, pid := range shares.ProfileIDs {
+		info.ProfileIDs[i] = string(pid)
+	}
+	return info
 }

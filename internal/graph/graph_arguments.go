@@ -199,6 +199,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "includeTrashed", Kind: "boolean", Optional: true},
 		{Name: "libraryID", Kind: "string"},
 	},
+	"collectionshares": {
+		{Name: "collectionID", Kind: "string", Optional: true},
+		{Name: "id", Kind: "string", Optional: true},
+	},
 	"commitscanpreview": {
 		{Name: "previewToken", Kind: "string"},
 	},
@@ -1107,6 +1111,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "updateCheckChannel", Kind: "string", Optional: true},
 		{Name: "updateCheckEnabled", Kind: "boolean", Optional: true},
 		{Name: "viewerPairingCodesDisabled", Kind: "boolean", Optional: true},
+	},
+	"setcollectionshares": {
+		{Name: "ambient", Kind: "boolean", Optional: true},
+		{Name: "collectionID", Kind: "string", Optional: true},
+		{Name: "id", Kind: "string", Optional: true},
+		{Name: "profileIDs", Kind: "list", Optional: true},
 	},
 	"setdeviceplayerbinding": {
 		{Name: "deviceID", Kind: "string"},

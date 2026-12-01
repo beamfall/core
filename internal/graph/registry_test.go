@@ -476,6 +476,8 @@ var originalScopedFields = []string{
 	"assigntag",
 	"unassigntag",
 	"addcollectionmedia",
+	"collectionshares",    // CORE-2988: owner-only share set of a private Collection
+	"setcollectionshares", // CORE-2988: share a private Collection to Profiles / Ambient screens
 	// ADR-0113 §2.2: per-title access request (managed "Ask a parent" flow).
 	"accessrequest",         // read one request by id (requester or any adult)
 	"pendingaccessrequests", // adult inbox or managed self-view
