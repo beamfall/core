@@ -22,7 +22,8 @@ import (
 const photoGPSMarker = "GPS-37.7749N-122.4194W"
 
 func jpegSeg(marker byte, body string) []byte {
-	return append([]byte{0xFF, marker, byte((len(body) + 2) >> 8), byte(len(body) + 2)}, body...)
+	n := uint16(len(body) + 2) // #nosec G115 -- test segments are tiny
+	return append([]byte{0xFF, marker, byte(n >> 8), byte(n & 0xFF)}, body...)
 }
 
 // gpsJPEG is a structurally valid JPEG whose Exif segment carries a GPS
