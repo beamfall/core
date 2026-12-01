@@ -377,10 +377,6 @@ type Variables struct {
 	// non-positive Index is unknown.
 	Sequence string
 	Index    int
-	// Parent is the operator-picked parent row key ({parent}): the key of
-	// the child row that listed the picked last-level row. Empty when
-	// unknown.
-	Parent string
 	// Hints are the item's named search hints (ParsedMedia.Hints, filled
 	// from mapped embedded tags), substituted for a SearchTemplate's
 	// {hint.<key>} placeholders in the URL query. A missing or empty hint
@@ -440,64 +436,16 @@ func (v Variables) indexValue() string {
 	return strconv.Itoa(v.Index)
 }
 
-// parentValue is the {parent} substitution in a URL template; empty when
-// unknown.
-func (v Variables) parentValue() string {
-	return strings.TrimSpace(v.Parent)
-}
-
-// parentPathValue is the {parent} substitution in a JSON path: empty when
-// unknown or when the key holds path syntax, so a source-supplied key can
-// never reshape the path it is substituted into.
-func (v Variables) parentPathValue() string {
-	parent := v.parentValue()
-	if strings.ContainsAny(parent, `[]=,.|{}?$\`+" \t\r\n") {
-		return ""
-	}
-	return parent
-}
-
-// namesUnknownOrdinal reports whether a URL template names {sequence},
-// {index} or {parent} while that value is unknown, so a caller can skip it
-// rather than resolve it blank.
+// namesUnknownOrdinal reports whether text names {sequence} or {index} while
+// that value is unknown, so a caller can skip it rather than resolve it blank.
 func (v Variables) namesUnknownOrdinal(text string) bool {
 	return (strings.Contains(text, "{sequence}") && v.sequenceValue() == "") ||
-		(strings.Contains(text, "{index}") && v.indexValue() == "") ||
-		(strings.Contains(text, "{parent}") && v.parentValue() == "")
+		(strings.Contains(text, "{index}") && v.indexValue() == "")
 }
 
-// namesUnknownPathOrdinal is namesUnknownOrdinal for a JSON path, where a
-// {parent} key that holds path syntax also counts as unknown.
-func (v Variables) namesUnknownPathOrdinal(path string) bool {
-	return v.namesUnknownOrdinal(path) || (strings.Contains(path, "{parent}") && v.parentPathValue() == "")
-}
-
-// substituteOrdinals replaces {sequence}, {index} and {parent} in a JSON path.
+// substituteOrdinals replaces {sequence} and {index} in an entity map path.
 func (v Variables) substituteOrdinals(path string) string {
-	return strings.NewReplacer("{sequence}", v.sequenceValue(), "{index}", v.indexValue(), "{parent}", v.parentPathValue()).Replace(path)
-}
-
-// parentArtworkMap substitutes {parent} in every artwork path alternative,
-// dropping the alternatives that name it while it is unknown and the slots
-// left with none. Without {parent} the map is returned unchanged.
-func (v Variables) parentArtworkMap(artworkMap map[string]string) map[string]string {
-	out := make(map[string]string, len(artworkMap))
-	for slot, path := range artworkMap {
-		if !strings.Contains(path, "{parent}") {
-			out[slot] = path
-			continue
-		}
-		var kept []string
-		for _, alternative := range pathAlternatives(path) {
-			if !v.namesUnknownPathOrdinal(alternative) {
-				kept = append(kept, strings.ReplaceAll(alternative, "{parent}", v.parentPathValue()))
-			}
-		}
-		if len(kept) > 0 {
-			out[slot] = strings.Join(kept, " || ")
-		}
-	}
-	return out
+	return strings.NewReplacer("{sequence}", v.sequenceValue(), "{index}", v.indexValue()).Replace(path)
 }
 
 // substitutions lists the placeholder→value pairs the fingerprint variables
@@ -515,7 +463,7 @@ func (v Variables) substitutions(page int) [][2]string {
 	if v.Year > 0 {
 		year = strconv.Itoa(v.Year)
 	}
-	return [][2]string{{"{oshash}", v.OSHash}, {"{phash}", v.PHash}, {"{duration}", duration}, {"{page}", pageValue}, {"{year}", year}, {"{sequence}", v.sequenceValue()}, {"{index}", v.indexValue()}, {"{parent}", v.parentValue()}}
+	return [][2]string{{"{oshash}", v.OSHash}, {"{phash}", v.PHash}, {"{duration}", duration}, {"{page}", pageValue}, {"{year}", year}, {"{sequence}", v.sequenceValue()}, {"{index}", v.indexValue()}}
 }
 
 // dropUnknownYear removes query parameters whose whole value is {year} when
@@ -637,7 +585,7 @@ func (e *Engine) lookupDocument(ctx context.Context, spec plugin.ScraperSpec, te
 	if err != nil {
 		return Result{}, err
 	}
-	fieldMap, artworkMap := e.referenceMaps(ctx, spec, config, spec.FieldMap), e.referenceMaps(ctx, spec, config, v.parentArtworkMap(spec.ArtworkMap))
+	fieldMap, artworkMap := e.referenceMaps(ctx, spec, config, spec.FieldMap), e.referenceMaps(ctx, spec, config, spec.ArtworkMap)
 	result := mapJSON(spec, fieldMap, artworkMap, root, config)
 	result.Entities, result.SkippedEntityMaps, err = e.resolveEntityMaps(ctx, spec, root, v, config)
 	if err != nil {
@@ -677,7 +625,7 @@ func (e *Engine) overlayItemLookup(ctx context.Context, spec plugin.ScraperSpec,
 		slog.Debug("scrape: item lookup failed, keeping the record mapping", "scraper", spec.ID, "error", err.Error())
 		return nil
 	}
-	item := mapJSON(spec, e.referenceMaps(ctx, spec, config, spec.ItemFieldMap), e.referenceMaps(ctx, spec, config, v.parentArtworkMap(spec.ItemArtworkMap)), root, config)
+	item := mapJSON(spec, e.referenceMaps(ctx, spec, config, spec.ItemFieldMap), e.referenceMaps(ctx, spec, config, spec.ItemArtworkMap), root, config)
 	for field, value := range item.Fields {
 		result.Fields[field] = value
 	}
@@ -999,14 +947,12 @@ func logSkippedField(spec plugin.ScraperSpec, field, fieldType, value string) {
 // Unresolved paths and blank values are omitted, never errors — the FieldMap
 // posture. Validation already keeps EntityMaps off rss specs, whose documents
 // are not JSON. It also returns the indices of the maps it skipped because
-// their Path names an unknown ordinal or their LookupTemplate an unknown
-// {parent}.
+// their Path names an unknown ordinal.
 func (e *Engine) resolveEntityMaps(ctx context.Context, spec plugin.ScraperSpec, root any, vars Variables, config map[string]string) ([]EntityResult, []int, error) {
 	var entities []EntityResult
 	var skipped []int
 	for mapIndex, entityMap := range spec.EntityMaps {
-		if vars.namesUnknownPathOrdinal(entityMap.Path) ||
-			(strings.Contains(entityMap.LookupTemplate, "{parent}") && vars.parentValue() == "") {
+		if vars.namesUnknownOrdinal(entityMap.Path) {
 			skipped = append(skipped, mapIndex)
 			continue
 		}

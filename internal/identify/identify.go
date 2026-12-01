@@ -472,7 +472,7 @@ func (s *Service) lookup(ctx context.Context, pluginID, scraperID, candidateID s
 	}
 	vars.PluginID = pluginID
 	if ordinal != nil {
-		vars.Sequence, vars.Index, vars.Parent = ordinal.Sequence, ordinal.Index, ordinal.ParentKey
+		vars.Sequence, vars.Index = ordinal.Sequence, ordinal.Index
 	} else {
 		s.applyOrdinal(ctx, mediaID, pluginID, &vars, clearOrdinal)
 	}
@@ -531,7 +531,7 @@ func (s *Service) applyOrdinal(ctx context.Context, mediaID store.MediaID, plugi
 			return
 		}
 		if ordinal != nil {
-			vars.Sequence, vars.Index, vars.Parent = ordinal.Sequence, ordinal.Index, ordinal.ParentKey
+			vars.Sequence, vars.Index = ordinal.Sequence, ordinal.Index
 			return
 		}
 	}

@@ -12,10 +12,6 @@ const MediaOrdinalLockField = "ordinal"
 type MediaOrdinal struct {
 	Sequence string
 	Index    int
-	// ParentKey is the key of the child row that listed the picked
-	// last-level row ({parent}); empty when none was picked. Omitted from
-	// JSON when empty so earlier fix-match intent digests stay stable.
-	ParentKey string `json:",omitempty"`
 }
 
 // MediaOperatorOrdinal reads the manual tier on the plane that owns the Media.
@@ -35,8 +31,8 @@ func (s *Store) MediaOperatorOrdinal(ctx context.Context, id MediaID) (*MediaOrd
 	}
 	var ordinal MediaOrdinal
 	err = plane.reader.QueryRowContext(ctx,
-		`SELECT sequence, ordinal_index, parent_key FROM media_operator_ordinal WHERE media_id = ?`, id).
-		Scan(&ordinal.Sequence, &ordinal.Index, &ordinal.ParentKey)
+		`SELECT sequence, ordinal_index FROM media_operator_ordinal WHERE media_id = ?`, id).
+		Scan(&ordinal.Sequence, &ordinal.Index)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

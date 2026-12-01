@@ -1,6 +1,6 @@
 ## 1. Plane storage
 
-- [x] 1.1 Add `encrypted_library` `0032_subscription_plane.sql` (indexes, `subscription_poll_state`, cascade trigger) and bump the plane schema freeze
+- [x] 1.1 Add `encrypted_library` `0031_subscription_plane.sql` (indexes, `subscription_poll_state`, cascade trigger) and bump the plane schema freeze
 - [x] 1.2 Route Subscription, back-catalogue, policy, poll state, health and receipt reads and writes to the owning plane; refuse sealed planes; read legacy catalog rows as not found
 
 ## 2. Downloads and retention

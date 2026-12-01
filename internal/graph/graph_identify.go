@@ -12,8 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	sdk "github.com/beamfall/plugin-sdk"
-
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/l10n"
@@ -250,24 +248,11 @@ func fixMatchOrdinal(req request) (*store.MediaOrdinal, error) {
 			Err: clientError("index must be an integer from 0 to 2147483647"),
 		}
 	}
-	// parentKey is the key of the child row that listed the picked row; it
-	// qualifies an ordinal and never stands alone.
-	parentKey, hasParent := v.String("parentKey")
-	if v.Err() != nil || (hasParent && parentKey != "" && (len(parentKey) > maxFixMatchParentKeyBytes ||
-		!sdk.ValidChildKeySegment(parentKey) || (!hasSequence && !hasIndex))) {
-		return nil, &l10n.Error{
-			Key: l10n.FixMatchInvalidParent,
-			Err: clientError("parentKey must be a child row key of at most 255 bytes given with a sequence or index"),
-		}
-	}
 	if !hasSequence && !hasIndex {
 		return nil, nil
 	}
-	return &store.MediaOrdinal{Sequence: sequence, Index: int(index), ParentKey: parentKey}, nil
+	return &store.MediaOrdinal{Sequence: sequence, Index: int(index)}, nil
 }
-
-// maxFixMatchParentKeyBytes matches media_operator_ordinal.parent_key's CHECK.
-const maxFixMatchParentKeyBytes = 255
 
 func (h *Handler) clearMediaOrdinal(ctx context.Context, scope auth.Scope, req request) (bool, error) {
 	media, err := h.fixMatchMedia(ctx, scope, store.MediaID(trimmedVariable(req, "mediaID")))

@@ -11,7 +11,7 @@ downloads would be plaintext files on disk.
 
 ## What Changes
 
-- `encrypted_library` migration `0032_subscription_plane.sql` adds the plane's Subscription
+- `encrypted_library` migration `0031_subscription_plane.sql` adds the plane's Subscription
   indexes, a `subscription_poll_state` table and a cascade trigger that removes every entry,
   receipt, collision, item-state import and poll state row of a removed Subscription.
 - Subscription, back-catalogue, download policy, poll state, health, receipt and retention reads

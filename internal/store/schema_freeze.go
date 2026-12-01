@@ -185,12 +185,10 @@ package store
 // through a partial due index by the artwork worker only.
 // Encrypted-library 0029 (CORE-3137) mirrors catalog 0166's media_file Part pin.
 // Encrypted-library 0030 (CORE-2987) mirrors catalog 0167's motion Part pairing.
-// Encrypted-library 0031 (CORE-3814) mirrors catalog 0168's ordinal parent key,
-// read with the manual ordinal by its Media ID point lookup.
-// Encrypted-library 0032 (CORE-3811) keeps an Encrypted Library's Subscription
+// Encrypted-library 0031 (CORE-3811) keeps an Encrypted Library's Subscription
 // poll state on its plane, cascades unsubscribe there, and indexes the entry
 // lookups its downloads and retention use.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 32
+	schemaFreezeEncryptedLibraryMigrations = 31
 )

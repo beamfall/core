@@ -131,7 +131,7 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 	// resolve to a visible Media here.
 	mediaRows, err := s.catalogR.QueryContext(ctx, `
 		SELECT id, library_id, title, summary, year, duration_seconds, container, codec, media_class,
-		       video_width, video_height, COALESCE(mutated_by, ''), o.sequence, o.ordinal_index, o.parent_key
+		       video_width, video_height, COALESCE(mutated_by, ''), o.sequence, o.ordinal_index
 		FROM media
 		LEFT JOIN media_operator_ordinal o ON o.media_id = media.id
 		WHERE library_id IN `+inList+` AND trashed_at_ms IS NULL
@@ -146,10 +146,10 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		var m Media
 		var summary sql.NullString
 		var year, ordinalIndex sql.NullInt64
-		var sequence, parentKey sql.NullString
+		var sequence sql.NullString
 		if err := mediaRows.Scan(&m.ID, &m.LibraryID, &m.Title, &summary, &year,
 			&m.DurationSeconds, &m.Container, &m.Codec, &m.Class,
-			&m.VideoWidth, &m.VideoHeight, &m.MutatedBy, &sequence, &ordinalIndex, &parentKey); err != nil {
+			&m.VideoWidth, &m.VideoHeight, &m.MutatedBy, &sequence, &ordinalIndex); err != nil {
 			mediaRows.Close()
 			return CatalogExport{}, err
 		}
@@ -158,7 +158,7 @@ func (s *Store) ExportCatalog(ctx context.Context, filter LibraryFilter) (Catalo
 		mediaSet[m.ID] = true
 		row := ExportedMedia{Media: m}
 		if sequence.Valid {
-			row.OperatorOrdinal = &MediaOrdinal{Sequence: sequence.String, Index: int(ordinalIndex.Int64), ParentKey: parentKey.String}
+			row.OperatorOrdinal = &MediaOrdinal{Sequence: sequence.String, Index: int(ordinalIndex.Int64)}
 		}
 		ordered = append(ordered, row)
 		mediaIDs = append(mediaIDs, m.ID)

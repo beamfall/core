@@ -72,7 +72,7 @@ func TestApplyMediaIdentificationRollsBackAfterMetadataWrite(t *testing.T) {
 	original := MediaMetadataProvenance{PluginID: "demo", ScraperID: "lookup", CandidateID: "original"}
 	originalFields := []MediaField{{Name: "providerCode", Type: EntityFieldText, Text: "original"}}
 	originalTitle := "Original match title"
-	originalOrdinal := MediaOrdinal{Sequence: "2", Index: 5, ParentKey: "release-a"}
+	originalOrdinal := MediaOrdinal{Sequence: "2", Index: 5}
 	if err := st.ApplyMediaIdentification(ctx, id, MediaMetadata{Title: &originalTitle, OperatorOrdinal: &originalOrdinal, OrdinalActor: "profile-default"}, original, originalFields); err != nil {
 		t.Fatal(err)
 	}
