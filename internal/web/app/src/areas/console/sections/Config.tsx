@@ -108,7 +108,7 @@ function StatusNote({ children }: { children: string }) {
 
 function TranscodeConfig() {
   const t = useT();
-  const { data, failed, setData } = useAsync(fetchTranscodeConfig);
+  const { data, failed, refresh, setData } = useAsync(fetchTranscodeConfig);
   const [form, setForm] = useState<TranscodeConfigInfo>(EMPTY_TRANSCODE_CONFIG);
   const [cap, setCap] = useState(0);
   const [saveError, setSaveError] = useState("");
@@ -192,7 +192,7 @@ function TranscodeConfig() {
     }
   }
 
-  if (failed) return <ErrorState message="transcodeConfigUnavailable" />;
+  if (failed) return <ErrorState message="transcodeConfigUnavailable" onRetry={refresh} />;
 
   return (
     <form onSubmit={onSave} className="space-y-3">
@@ -412,14 +412,14 @@ function TranscodeConfig() {
 // tech only.
 function ViewerAccessConfig() {
   const t = useT();
-  const { data, failed, setData } = useAsync(fetchConsoleConfig);
+  const { data, failed, refresh, setData } = useAsync(fetchConsoleConfig);
 
   async function onToggle(disabled: boolean) {
     const next = await setConsoleConfig({ viewerPairingCodesDisabled: disabled });
     setData(next);
   }
 
-  if (failed) return <ErrorState message="consoleConfigUnavailable" />;
+  if (failed) return <ErrorState message="consoleConfigUnavailable" onRetry={refresh} />;
 
   return (
     <Fieldset title="consoleConfigHeading" hideTitle>
@@ -459,7 +459,7 @@ function withSaved(choices: number[], saved: number): number[] {
 // long the Console stays unlocked. Saved on change; both offer Never expire.
 function SessionsConfig() {
   const t = useT();
-  const { data, failed, setData } = useAsync(fetchConsoleConfig);
+  const { data, failed, refresh, setData } = useAsync(fetchConsoleConfig);
   const [saveFailed, setSaveFailed] = useState(false);
 
   async function save(patch: { sessionLifetimeDays?: number; adminSessionMinutes?: number }) {
@@ -477,7 +477,7 @@ function SessionsConfig() {
     return t("sessionLengthMinutes", { count: minutes });
   }
 
-  if (failed) return <ErrorState message="consoleConfigUnavailable" />;
+  if (failed) return <ErrorState message="consoleConfigUnavailable" onRetry={refresh} />;
 
   const days = data?.sessionLifetimeDays ?? 30;
   const minutes = data?.adminSessionMinutes ?? 15;
@@ -542,7 +542,7 @@ type Clip = Pick<PrePlayItem, "mediaID" | "title">;
 // Save, which replaces the whole list.
 function PrePlayClipsConfig() {
   const t = useT();
-  const { data, failed, setData } = useAsync(fetchPrePlayClips);
+  const { data, failed, refresh, setData } = useAsync(fetchPrePlayClips);
   const [clips, setClips] = useState<Clip[]>([]);
   const [term, setTerm] = useState("");
   const [results, setResults] = useState<SourceItem[]>([]);
@@ -583,7 +583,7 @@ function PrePlayClipsConfig() {
     }
   }
 
-  if (failed) return <ErrorState message="prePlayClipsUnavailable" />;
+  if (failed) return <ErrorState message="prePlayClipsUnavailable" onRetry={refresh} />;
 
   const chosen = new Set(clips.map((clip) => clip.mediaID));
   const full = clips.length >= MAX_PRE_PLAY_CLIPS;

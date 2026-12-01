@@ -196,7 +196,7 @@ function HistoryTable({ filters, days }: { filters: PlayFilters; days: WindowDay
   // The window reaches the table only under a To day alone; otherwise a new
   // window would refetch the same rows.
   const windowDays = !filters.from && dayStart(filters.to) ? days : 0;
-  const { data, loading, failed } = useAsync(
+  const { data, loading, failed, refresh } = useAsync(
     (signal) => fetchPlayHistory(filterVariables(filters, days), signal),
     [filters, windowDays],
   );
@@ -207,7 +207,7 @@ function HistoryTable({ filters, days }: { filters: PlayFilters; days: WindowDay
       {loading ? (
         <Skeleton className="h-40 w-full" />
       ) : failed ? (
-        <ErrorState message="playHistoryUnavailable" />
+        <ErrorState message="playHistoryUnavailable" onRetry={refresh} />
       ) : plays.length === 0 ? (
         <EmptyState message="playHistoryEmpty" />
       ) : (
@@ -313,7 +313,7 @@ function Rankings({
   // A chosen From day overrides the quick window; a To day alone ends it.
   const ranged = filters.from !== "" || filters.to !== "";
   const fromSet = filters.from !== "";
-  const { data, loading, failed } = useAsync(
+  const { data, loading, failed, refresh } = useAsync(
     (signal) => {
       const { since, until, ...rest } = filterVariables(filters, days);
       return fetchPlayStats(
@@ -380,7 +380,7 @@ function Rankings({
       {loading ? (
         <Skeleton className="h-40 w-full" />
       ) : failed ? (
-        <ErrorState message="playStatsUnavailable" />
+        <ErrorState message="playStatsUnavailable" onRetry={refresh} />
       ) : !data || data.totalPlays === 0 ? (
         <EmptyState message="playStatsEmpty" />
       ) : (

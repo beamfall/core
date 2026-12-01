@@ -175,7 +175,7 @@ export function Retention() {
         </form>
       )}
       {loading && <Skeleton className="h-32 w-full" />}
-      {failed && <ErrorState message="retentionRulesLoadError" />}
+      {failed && <ErrorState message="retentionRulesLoadError" onRetry={refresh} />}
       {!loading && !failed && data && data.length === 0 && (
         <EmptyState message="retentionRulesEmpty" />
       )}

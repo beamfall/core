@@ -82,7 +82,7 @@ export function PlaybackCache() {
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed ? (
-        <ErrorState message="playbackCacheUnavailable" />
+        <ErrorState message="playbackCacheUnavailable" onRetry={refresh} />
       ) : !data?.configured ? (
         <div className="space-y-1">
           <EmptyState message="playbackCacheUnconfigured" />

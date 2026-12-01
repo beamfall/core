@@ -440,7 +440,7 @@ export function Devices() {
         {devices.loading ? (
           <Skeleton className="h-40 w-full" />
         ) : devices.failed ? (
-          <ErrorState message="devicesUnavailable" />
+          <ErrorState message="devicesUnavailable" onRetry={devices.refresh} />
         ) : list.length === 0 ? (
           <EmptyState message="devicesEmpty" />
         ) : (
@@ -493,7 +493,7 @@ export function Devices() {
           {config.loading ? (
             <Skeleton className="h-10 w-full" />
           ) : config.failed || !config.data ? (
-            <ErrorState message="devicesUnavailable" />
+            <ErrorState message="devicesUnavailable" onRetry={config.refresh} />
           ) : (
             <div
               className="flex items-start justify-between gap-4 console-card console-card-pad"

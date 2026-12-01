@@ -340,7 +340,7 @@ export function UpdateAwareness() {
       {config.loading ? (
         <Skeleton className="h-32 w-full" />
       ) : config.failed ? (
-        <ErrorState message="updateAwarenessUnavailable" />
+        <ErrorState message="updateAwarenessUnavailable" onRetry={config.refresh} />
       ) : (
         <form onSubmit={onSave} className="space-y-3">
           <Fieldset title="updateAwarenessHeading" help="updateAwarenessHelp">

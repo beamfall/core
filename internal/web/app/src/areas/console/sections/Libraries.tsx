@@ -730,7 +730,7 @@ export function Libraries() {
         {firstLoad ? (
           <Skeleton className="h-40 w-full" />
         ) : libs.failed ? (
-          <ErrorState message="consoleConfigUnavailable" />
+          <ErrorState message="consoleConfigUnavailable" onRetry={libs.refresh} />
         ) : empty ? (
           <EmptyState message="libraryEmptyLead" />
         ) : (

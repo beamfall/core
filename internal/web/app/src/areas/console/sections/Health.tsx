@@ -196,6 +196,7 @@ function HealthDrillPanel({
     data: plainItems,
     loading: plainLoading,
     failed: plainFailed,
+    refresh: plainRefresh,
   } = useAsync(
     (signal?: AbortSignal) =>
       isDuplicate
@@ -207,6 +208,7 @@ function HealthDrillPanel({
     data: dupGroups,
     loading: dupLoading,
     failed: dupFailed,
+    refresh: dupRefresh,
   } = useAsync(
     (signal?: AbortSignal) =>
       isDuplicate
@@ -285,7 +287,10 @@ function HealthDrillPanel({
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed ? (
-        <ErrorState message="healthDrillUnavailable" />
+        <ErrorState
+          message="healthDrillUnavailable"
+          onRetry={isDuplicate ? dupRefresh : plainRefresh}
+        />
       ) : items.length === 0 ? (
         <EmptyState message="healthDrillEmpty" />
       ) : (
@@ -455,7 +460,7 @@ export function Health() {
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed ? (
-        <ErrorState message="libraryHealthUnavailable" />
+        <ErrorState message="libraryHealthUnavailable" onRetry={refresh} />
       ) : rows.length === 0 ? (
         <EmptyState message="libraryHealthEmpty" />
       ) : (

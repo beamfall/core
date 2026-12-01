@@ -39,7 +39,7 @@ function CapabilityName({ id }: { id: string }) {
 
 export function Capabilities() {
   const t = useT();
-  const { data, loading, failed, setData } = useAsync(fetchCapabilityStates);
+  const { data, loading, failed, refresh, setData } = useAsync(fetchCapabilityStates);
   const [busy, setBusy] = useState<string | null>(null);
 
   async function toggle(id: string, enabled: boolean) {
@@ -62,7 +62,7 @@ export function Capabilities() {
       {loading ? (
         <Skeleton className="h-32 w-full" />
       ) : failed ? (
-        <ErrorState message="capabilitiesUnavailable" />
+        <ErrorState message="capabilitiesUnavailable" onRetry={refresh} />
       ) : states.length === 0 ? (
         <EmptyState message="capabilitiesEmpty" />
       ) : (

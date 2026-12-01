@@ -167,7 +167,7 @@ function IntegrationKeys({
       {loading ? (
         <Skeleton className="h-24 w-full" />
       ) : failed || !data ? (
-        <ErrorState message="jellyfinCompatKeysUnavailable" />
+        <ErrorState message="jellyfinCompatKeysUnavailable" onRetry={refresh} />
       ) : data.length === 0 ? (
         <EmptyState message="jellyfinCompatKeysEmpty" />
       ) : (
@@ -208,7 +208,7 @@ function IntegrationKeys({
 
 export function JellyfinCompat() {
   const t = useT();
-  const { data, loading, failed, setData } = useAsync(fetchJellyfinCompat);
+  const { data, loading, failed, refresh, setData } = useAsync(fetchJellyfinCompat);
   const [allowed, setAllowed] = useState("");
   const [proxies, setProxies] = useState("");
   const [formLoaded, setFormLoaded] = useState(false);
@@ -296,7 +296,7 @@ export function JellyfinCompat() {
       {loading ? (
         <Skeleton className="h-32 w-full" />
       ) : failed || !data ? (
-        <ErrorState message="jellyfinCompatUnavailable" />
+        <ErrorState message="jellyfinCompatUnavailable" onRetry={refresh} />
       ) : (
         <div className="space-y-4">
           <div className="console-card console-card-pad">

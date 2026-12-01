@@ -213,7 +213,7 @@ export function ActivityLog() {
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed ? (
-        <ErrorState message="activityLogUnavailable" />
+        <ErrorState message="activityLogUnavailable" onRetry={refresh} />
       ) : rows.length === 0 ? (
         <EmptyState message="activityLogEmpty" />
       ) : (

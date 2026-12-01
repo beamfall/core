@@ -1,5 +1,8 @@
+import { recoveryStateStrings } from "./recovery-states";
+
 export const sharedStateStrings = {
   en: {
+    ...recoveryStateStrings.en,
     shellErrorTitle: "Something went wrong.",
     shellErrorLead: "This part of Beamfall could not be loaded. Reloading usually fixes it.",
     reloadPage: "Reload",
@@ -57,6 +60,7 @@ export const sharedStateStrings = {
     connectionLost: "Connection lost. Showing the last rendered view until the server responds.",
   },
   fr: {
+    ...recoveryStateStrings.fr,
     shellErrorTitle: "Un problème est survenu.",
     shellErrorLead:
       "Cette partie de Beamfall n’a pas pu être chargée. Recharger la page règle généralement le problème.",
@@ -115,6 +119,7 @@ export const sharedStateStrings = {
       "Connexion perdue. Affichage de la dernière vue rendue jusqu’à ce que le serveur réponde.",
   },
   de: {
+    ...recoveryStateStrings.de,
     shellErrorTitle: "Etwas ist schiefgelaufen.",
     shellErrorLead:
       "Dieser Teil von Beamfall konnte nicht geladen werden. Ein Neuladen behebt das meist.",
@@ -175,6 +180,7 @@ export const sharedStateStrings = {
       "Verbindung verloren. Die zuletzt gerenderte Ansicht wird angezeigt, bis der Server antwortet.",
   },
   es: {
+    ...recoveryStateStrings.es,
     shellErrorTitle: "Algo salió mal.",
     shellErrorLead: "Esta parte de Beamfall no se pudo cargar. Recargar suele solucionarlo.",
     reloadPage: "Recargar",
@@ -231,6 +237,7 @@ export const sharedStateStrings = {
       "Se perdió la conexión. Se muestra la última vista renderizada hasta que el servidor responda.",
   },
   pt: {
+    ...recoveryStateStrings.pt,
     shellErrorTitle: "Algo deu errado.",
     shellErrorLead:
       "Esta parte do Beamfall não pôde ser carregada. Recarregar normalmente resolve.",
