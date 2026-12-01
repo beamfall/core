@@ -114,7 +114,7 @@ func (l mediaUploadLibrary) parse(path string) *server.MediaUploadParse {
 // within reports whether a canonical root holds path.
 func (l mediaUploadLibrary) within(path string) bool {
 	for _, root := range l.roots {
-		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+		if underDir(path, root) {
 			return true
 		}
 	}
@@ -291,13 +291,20 @@ func allSame(dirs []string) bool {
 	return true
 }
 
+// underDir reports whether path is dir or lies beneath it. A filesystem or
+// drive root ("/" or `D:\`) already ends in a separator, which is not doubled.
+func underDir(path, dir string) bool {
+	sep := string(filepath.Separator)
+	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, sep)+sep)
+}
+
 func commonMediaUploadDir(dirs []string) string {
 	if len(dirs) == 0 {
 		return ""
 	}
 	common := dirs[0]
 	for _, dir := range dirs[1:] {
-		for common != dir && !strings.HasPrefix(dir, common+string(filepath.Separator)) {
+		for !underDir(dir, common) {
 			parent := filepath.Dir(common)
 			if parent == common {
 				return ""
