@@ -11,9 +11,9 @@ import (
 // halves live in the secure store under these refs; the graph only writes
 // them and reports whether they are present.
 const (
-	indexCredentialKeyRef    = "podcast-index-key"
-	indexCredentialSecretRef = "podcast-index-secret"
-	indexCredentialProvider  = "Podcast Index"
+	indexCredentialKeyRef    = "podcast-index-key"    // #nosec G101 -- a secure-store ref or display name, not a credential.
+	indexCredentialSecretRef = "podcast-index-secret" // #nosec G101 -- a secure-store ref or display name, not a credential.
+	indexCredentialProvider  = "Podcast Index"        // #nosec G101 -- a secure-store ref or display name, not a credential.
 )
 
 var _ graph.FeedDirectoryCredentials = (*feedDirectorySearcher)(nil)
