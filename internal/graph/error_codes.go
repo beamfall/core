@@ -325,6 +325,8 @@ var clientErrorCodes = map[string]ErrorCode{
 	"no PIN is enrolled for this library":                            ErrorCodeConflict,
 	"unlock with the passphrase once before using the PIN":           ErrorCodeConflict,
 	"unlock the library before enrolling a PIN":                      ErrorCodeConflict,
+	"a PIN needs a passphrase-mode library":                          ErrorCodeConflict,
+	"passphrase or recoveryKey is required to enroll a PIN":          ErrorCodeInvalid,
 	"incorrect PIN; the PIN was removed, unlock with the passphrase": ErrorCodeForbidden,
 	"managed profiles require guardian or operator data delete":      ErrorCodeForbidden,
 	"This item is locked.":                                           ErrorCodeForbidden,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/libencrypt"
@@ -17,7 +18,7 @@ import (
 // free of usable key material). Detected by type assertion so managers
 // without PIN support keep working.
 type pinLibEncryptManager interface {
-	EnrollPIN(libraryID, pin string) error
+	EnrollPIN(libraryID, pin, passphrase, recoveryKey string) error
 	UnlockWithPINPrepared(libraryID, pin string, prepare func(libencrypt.OperationCipher) error) error
 	RemovePIN(libraryID string) error
 	PINStatus(libraryID string) (libencrypt.PINStatus, error)
@@ -81,8 +82,9 @@ func pinVariable(req request) (string, error) {
 	return pin, nil
 }
 
-// enrollLibraryPin sets or replaces the PIN of an unlocked library.
-// Admin-Session-gated like unsealEncryptedLibrary.
+// enrollLibraryPin sets or replaces the PIN of an unlocked passphrase-mode
+// library. Admin-Session-gated like unsealEncryptedLibrary, and it needs the
+// passphrase or Recovery Key again: an unlocked library alone is not enough.
 func (h *Handler) enrollLibraryPIN(ctx context.Context, scope auth.Scope, req request) (EncryptedLibraryStatusInfo, error) {
 	m, libraryID, err := h.pinLibrary(ctx, scope, req)
 	if err != nil {
@@ -92,10 +94,20 @@ func (h *Handler) enrollLibraryPIN(ctx context.Context, scope auth.Scope, req re
 	if err != nil {
 		return EncryptedLibraryStatusInfo{}, err
 	}
+	v := newVars(req)
+	passphrase, _ := v.String("passphrase")
+	recoveryKey, _ := v.String("recoveryKey")
+	if err := v.Err(); err != nil {
+		return EncryptedLibraryStatusInfo{}, err
+	}
+	recoveryKey = strings.TrimSpace(recoveryKey)
+	if passphrase == "" && recoveryKey == "" {
+		return EncryptedLibraryStatusInfo{}, clientError("passphrase or recoveryKey is required to enroll a PIN")
+	}
 	if h.encryptedLibraryStatus(libraryID).Sealed {
 		return EncryptedLibraryStatusInfo{}, clientError("unlock the library before enrolling a PIN")
 	}
-	if err := m.EnrollPIN(libraryID, pin); err != nil {
+	if err := m.EnrollPIN(libraryID, pin, passphrase, recoveryKey); err != nil {
 		return EncryptedLibraryStatusInfo{}, pinClientError(err)
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityConfigUpdate, "encrypted-library-pin-enroll", "", store.LibraryID(libraryID)); err != nil {
@@ -178,6 +190,10 @@ func pinClientError(err error) error {
 		return clientError("unlock with the passphrase once before using the PIN")
 	case errors.Is(err, libencrypt.ErrPINInvalid):
 		return clientError("pin must be 6 to 12 digits")
+	case errors.Is(err, libencrypt.ErrPINNeedsPassphraseMode):
+		return clientError("a PIN needs a passphrase-mode library")
+	case errors.Is(err, libencrypt.ErrPINCredentialRequired):
+		return clientError("passphrase or recoveryKey is required to enroll a PIN")
 	case errors.Is(err, libencrypt.ErrSealed):
 		return clientError("unlock the library before enrolling a PIN")
 	}

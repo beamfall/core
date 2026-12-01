@@ -391,7 +391,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"enrolllibrarypin": {
 		{Name: "libraryID", Kind: "string"},
+		{Name: "passphrase", Kind: "string", Optional: true},
 		{Name: "pin", Kind: "string"},
+		{Name: "recoveryKey", Kind: "string", Optional: true},
 	},
 	"endadminsession": {},
 	"engagementcounter": {

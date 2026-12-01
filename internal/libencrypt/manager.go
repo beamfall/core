@@ -458,8 +458,20 @@ func (m *Manager) passphraseUnsealLocked(libraryID, passphrase string) error {
 	if err != nil {
 		return err
 	}
+	dek, err := passphraseDEK(bundle, passphrase)
+	if err != nil {
+		return err
+	}
+	m.storeDEK(libraryID, dek, bundle.atRestFormat())
+	m.rearmPINLocked(libraryID)
+	return nil
+}
+
+// passphraseDEK unwraps the bundle's DEK with the operator passphrase. A wrong
+// passphrase fails with ErrUnwrap.
+func passphraseDEK(bundle keyBundle, passphrase string) ([]byte, error) {
 	if len(bundle.DEKUnderPassphrase) == 0 || len(bundle.PassphraseSalt) == 0 {
-		return errors.New("libencrypt: library has no passphrase wrap")
+		return nil, errors.New("libencrypt: library has no passphrase wrap")
 	}
 	params := Argon2Params{
 		Time:    bundle.Argon2Time,
@@ -468,13 +480,23 @@ func (m *Manager) passphraseUnsealLocked(libraryID, passphrase string) error {
 		KeyLen:  bundle.Argon2KeyLen,
 	}
 	ppKey := derivePassphraseKey(passphrase, bundle.PassphraseSalt, params)
-	dek, err := aeadUnwrap(ppKey, bundle.DEKUnderPassphrase)
+	defer zero(ppKey)
+	return aeadUnwrap(ppKey, bundle.DEKUnderPassphrase)
+}
+
+// recoveryDEK unwraps the bundle's DEK with the Recovery Key. A wrong Recovery
+// Key fails with ErrUnwrap.
+func recoveryDEK(bundle keyBundle, recoveryKey string) ([]byte, error) {
+	rk, err := ParseRecoveryKey(recoveryKey)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	m.storeDEK(libraryID, dek, bundle.atRestFormat())
-	m.rearmPINLocked(libraryID)
-	return nil
+	rkAES, err := recoveryKeyAESKey(rk.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	defer zero(rkAES)
+	return aeadUnwrap(rkAES, bundle.DEKUnderRecovery)
 }
 
 // RecoveryUnseal unseals a library via the user-held Recovery Key — the path that
@@ -488,15 +510,7 @@ func (m *Manager) recoveryUnsealLocked(libraryID, recoveryKey string) error {
 	if err != nil {
 		return err
 	}
-	rk, err := ParseRecoveryKey(recoveryKey)
-	if err != nil {
-		return err
-	}
-	rkAES, err := recoveryKeyAESKey(rk.Bytes())
-	if err != nil {
-		return err
-	}
-	dek, err := aeadUnwrap(rkAES, bundle.DEKUnderRecovery)
+	dek, err := recoveryDEK(bundle, recoveryKey)
 	if err != nil {
 		return err
 	}
