@@ -14,4 +14,4 @@
 
 ## 4. Relay
 
-- [x] 4.1 Ambient frame leg in beamfall-relay's real-binary E2E
+- [x] 4.1 Ambient frame leg in beamfall-relay's real-binary E2E (`ambient_remote_over_relay`, relay branch claude/cl-2990); it passes only with the harness's pre-existing direct-byte 404 skipped (CORE-3818)
