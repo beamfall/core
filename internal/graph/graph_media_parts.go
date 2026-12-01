@@ -26,7 +26,17 @@ func (h *Handler) combineMedia(ctx context.Context, scope auth.Scope, req reques
 		sources[i] = store.MediaID(id)
 	}
 	batch, err := h.store.CombineMedia(ctx, target, sources, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
-	return h.partEditResult(ctx, scope, target, batch, err)
+	if err != nil {
+		return BatchResultInfo{}, err
+	}
+	libraryID, err := h.store.MediaLibrary(ctx, target)
+	if err != nil {
+		return BatchResultInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityMediaPartsEdit, "batch", batch.ID, libraryID); err != nil {
+		return BatchResultInfo{}, err
+	}
+	return batchResultInfo(batch), nil
 }
 
 // splitMedia moves partIDs out of mediaID into a Media of their own.
@@ -37,7 +47,17 @@ func (h *Handler) splitMedia(ctx context.Context, scope auth.Scope, req request)
 		return BatchResultInfo{}, clientError("mediaID and partIDs are required")
 	}
 	batch, err := h.store.SplitMedia(ctx, mediaID, partIDs, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
-	return h.partEditResult(ctx, scope, mediaID, batch, err)
+	if err != nil {
+		return BatchResultInfo{}, err
+	}
+	libraryID, err := h.store.MediaLibrary(ctx, mediaID)
+	if err != nil {
+		return BatchResultInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityMediaPartsEdit, "batch", batch.ID, libraryID); err != nil {
+		return BatchResultInfo{}, err
+	}
+	return batchResultInfo(batch), nil
 }
 
 // reorderParts sets mediaID's Part playback order to partIDs.
@@ -48,10 +68,6 @@ func (h *Handler) reorderParts(ctx context.Context, scope auth.Scope, req reques
 		return BatchResultInfo{}, clientError("mediaID and partIDs are required")
 	}
 	batch, err := h.store.ReorderParts(ctx, mediaID, partIDs, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
-	return h.partEditResult(ctx, scope, mediaID, batch, err)
-}
-
-func (h *Handler) partEditResult(ctx context.Context, scope auth.Scope, mediaID store.MediaID, batch store.BulkOpBatch, err error) (BatchResultInfo, error) {
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
