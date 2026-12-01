@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"slices"
 	"strings"
 )
@@ -24,7 +25,7 @@ import (
 //   - in a timed metadata track (sample entry mebx) the values of samples'
 //     location and device keys are zeroed where they sit in mdat.
 //
-// A container that does not parse, a compressed movie header (cmov) and a
+// A container that does not parse, a compressed moov box (cmov) and a
 // fragmented file whose timed metadata carries location are refused.
 
 // maxSamples bounds the sample and chunk tables read for one timed metadata
@@ -41,7 +42,7 @@ var sensitiveAtoms = map[string]bool{
 }
 
 // isQuickTime matches an ISO BMFF file that is not a HEIF image or a CR3 RAW,
-// or a classic QuickTime movie that starts without ftyp.
+// or a classic QuickTime file that starts without ftyp.
 func isQuickTime(head []byte) bool {
 	if len(head) < 12 {
 		return false
@@ -135,7 +136,7 @@ func stripQuickTime(src io.ReaderAt, size int64) (*plan, error) {
 	return editPlan(size, s.edits), nil
 }
 
-// atoms lists the boxes in [off,end). Inside the movie header a run of fewer
+// atoms lists the boxes in [off,end). Inside the moov box a run of fewer
 // than eight zero bytes may close a list (the QuickTime user-data
 // terminator); at the top level a box of size zero runs to the end.
 func (s *qtStripper) atoms(off, end int64, top bool) ([]box, error) {
@@ -172,7 +173,11 @@ func (s *qtStripper) atoms(off, end int64, top bool) ([]box, error) {
 			if err != nil {
 				return nil, err
 			}
-			n = int64(binary.BigEndian.Uint64(l))
+			large := binary.BigEndian.Uint64(l)
+			if large > math.MaxInt64 {
+				return nil, malformed("quicktime atom size")
+			}
+			n = int64(large) // #nosec G115 -- at most MaxInt64, checked above
 			hdr = 16
 		}
 		if n < hdr || n > end-off {
@@ -209,7 +214,7 @@ func (s *qtStripper) visit(kids []box, depth int) error {
 		var err error
 		switch {
 		case k.typ == "cmov":
-			return malformed("quicktime compressed movie header")
+			return malformed("quicktime compressed moov box")
 		case k.typ == "trak":
 			err = s.trak(k, depth)
 		case k.typ == "moov" || k.typ == "mdia" || k.typ == "minf" || k.typ == "udta":

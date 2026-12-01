@@ -610,6 +610,8 @@ const PLAYER_PROFILES_QUERY = `query PlayerProfiles { playerProfiles { id name k
 
 /** A Player Profile as the Console lists it, with its controllers (D1, D4, D7). */
 export type PlayerProfileAdminInfo = ProfileAdminInfo & {
+  /** `playerProfiles` serves the grants that `profiles` leaves out. */
+  libraryIDs: string[];
   playerControllers?: PlayerControllersInfo | null;
 };
 

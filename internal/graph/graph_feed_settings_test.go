@@ -37,7 +37,7 @@ const setFeedSettingsMutation = `mutation Set($viewerFollowAllowed: Boolean, $de
   }
 }`
 
-const setFeedCredentialMutation = `mutation Cred($key: String, $secret: String) {
+const setFeedDirectoryAccessMutation = `mutation Cred($key: String, $secret: String) {
   setFeedDirectoryCredential(key: $key, secret: $secret) { directoryCredentialConfigured directoryProvider }
 }`
 
@@ -103,20 +103,20 @@ func TestSetFeedDirectoryCredentialIsWriteOnly(t *testing.T) {
 	fx.handler.SetFeedSearcher(searcher)
 	const secret = "pi-secret-value-never-returned" // #nosec G101 -- test fixture, not a credential
 
-	_, resp := rawGraph(t, fx.handler, authorizeViewer, setFeedCredentialMutation, map[string]any{"key": "k", "secret": secret})
+	_, resp := rawGraph(t, fx.handler, authorizeViewer, setFeedDirectoryAccessMutation, map[string]any{"key": "k", "secret": secret})
 	if len(resp.Errors) == 0 || searcher.secret != "" {
 		t.Fatal("viewer stored a directory credential")
 	}
-	_, resp = rawGraph(t, fx.handler, authorizeManager, setFeedCredentialMutation, map[string]any{"key": "k"})
+	_, resp = rawGraph(t, fx.handler, authorizeManager, setFeedDirectoryAccessMutation, map[string]any{"key": "k"})
 	if len(resp.Errors) == 0 {
 		t.Fatal("half a credential was accepted")
 	}
 
-	body, resp := rawGraph(t, fx.handler, authorizeManager, setFeedCredentialMutation, map[string]any{"key": "key-123", "secret": secret})
+	body, resp := rawGraph(t, fx.handler, authorizeManager, setFeedDirectoryAccessMutation, map[string]any{"key": "key-123", "secret": secret})
 	if len(resp.Errors) > 0 || searcher.key != "key-123" || searcher.secret != secret {
 		t.Fatalf("set credential: errors=%v stored=%q/%q", resp.Errors, searcher.key, searcher.secret)
 	}
-	for _, q := range []string{setFeedCredentialMutation, feedSettingsQuery} {
+	for _, q := range []string{setFeedDirectoryAccessMutation, feedSettingsQuery} {
 		if q == feedSettingsQuery {
 			body, _ = rawGraph(t, fx.handler, authorizeManager, q, nil)
 		}
@@ -129,7 +129,7 @@ func TestSetFeedDirectoryCredentialIsWriteOnly(t *testing.T) {
 	}
 
 	var cleared FeedSettingsInfo
-	execGraph(t, fx.handler, authorizeManager, setFeedCredentialMutation, map[string]any{"key": "", "secret": ""}, "setFeedDirectoryCredential", &cleared)
+	execGraph(t, fx.handler, authorizeManager, setFeedDirectoryAccessMutation, map[string]any{"key": "", "secret": ""}, "setFeedDirectoryCredential", &cleared)
 	if cleared.DirectoryCredentialConfigured || searcher.key != "" {
 		t.Fatalf("clear left the credential: %+v", cleared)
 	}

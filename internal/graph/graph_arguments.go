@@ -873,7 +873,6 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "fingerprint", Kind: "string", Optional: true},
 		{Name: "recordID", Kind: "string", Optional: true},
 		{Name: "scope", Kind: "string"},
-		{Name: "sourceHandle", Kind: "string", Optional: true},
 	},
 	"resolveaccessrequest": {
 		{Name: "grant", Kind: "boolean", Optional: true},
@@ -1335,7 +1334,6 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "fingerprint", Kind: "string", Optional: true},
 		{Name: "recordID", Kind: "string", Optional: true},
 		{Name: "scope", Kind: "string"},
-		{Name: "sourceHandle", Kind: "string", Optional: true},
 	},
 	"switchprofile": {
 		{Name: "pin", Kind: "string", Optional: true},

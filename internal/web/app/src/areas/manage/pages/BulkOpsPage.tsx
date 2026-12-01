@@ -52,6 +52,7 @@ import type {
 } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import type { StringKey } from "@/strings";
 
 function fieldSummary(fields: MediaFieldInput[]): string {
   return fields.map((f) => `${f.name}=${f.value}`).join(", ");
@@ -283,7 +284,7 @@ function BulkEditSection({ onApplied }: { onApplied: (result: BatchResultInfo) =
 
 const BATCH_FIELD_SUGGESTIONS = ["title", "artist", "album", "language"];
 
-const BATCH_PROBLEM_LABELS: Record<string, string> = {
+const BATCH_PROBLEM_LABELS: Record<string, StringKey> = {
   "unknown-media": "batchEditProblemUnknownMedia",
   encrypted: "batchEditProblemEncrypted",
   "invalid-value": "batchEditProblemInvalidValue",

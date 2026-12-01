@@ -67,7 +67,7 @@ var archWhitelist = map[string][]string{
 	"auth":              {"store"},
 	"beam":              {"store", "auth"},
 	"pairing":           {"store", "auth"},
-	"artwork":           {"store", "jobs"},
+	"artwork":           {"store", "jobs", "libencrypt"}, // libencrypt: seal artwork at the encrypt transition (CORE-3761)
 	"genassets":         {"store", "jobs"},
 	"skipdetect":        {"store", "jobs", "ffmpeg"}, // skip-segment detector (ENR-7 / ADR-0048): byte-level intro/recap/credits detection over the generic relation graph; imports store (markers + sibling walk), jobs (the sweep handler), ffmpeg (the hardened chapter/fingerprint seam)
 	"scan":              {"store", "jobs", "ffmpeg"},

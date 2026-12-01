@@ -2,7 +2,7 @@
 // Source through core and plays core's sliding HLS window: a Live badge at
 // the edge, Go to live when paused behind it, and no seek bar, since the
 // window is all there is. The tune is released when the player closes.
-import type Hls from "hls.js";
+import Hls from "hls.js";
 import { ArrowLeft, Maximize, Minimize, Pause, Play, Volume2, VolumeX } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
@@ -140,9 +140,9 @@ function LiveVideo({ url, onFatal }: { url: string; onFatal: () => void }) {
       hls = createLiveHls();
       hlsRef.current = hls;
       let recovered = false;
-      hls.on("hlsError", (_event, data) => {
+      hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal) return;
-        if (data.type === "mediaError" && !recovered) {
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
           recovered = true;
           hls?.recoverMediaError();
           return;

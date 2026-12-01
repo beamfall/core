@@ -237,7 +237,7 @@ describe("Hidden pivot (CORE-3804)", () => {
     window.localStorage.clear();
   });
 
-  const hiddenFeed = async (vars: { kind: string; libraryID: string }) =>
+  const hiddenFeed: typeof fetchSourceItems = async (vars) =>
     vars.kind === "hidden" && vars.libraryID === NODE.libraryID
       ? [{ id: "m1", kind: "media", title: "Secret Cove" }]
       : [];

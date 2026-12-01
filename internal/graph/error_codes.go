@@ -241,11 +241,16 @@ var clientErrorCodes = map[string]ErrorCode{
 	"no profile with that display name":                                ErrorCodeNotFound,
 	// Also returned by the store as a ValidationError for a Library the
 	// caller's filter hides or that does not exist.
-	"unknown library":                              ErrorCodeNotFound,
-	"unknown profile":                              ErrorCodeNotFound,
-	"collection is shared read-only":               ErrorCodeForbidden,
-	"only a private collection can be shared":      ErrorCodeInvalid,
-	"a collection cannot be shared with its owner": ErrorCodeInvalid,
+	"unknown library":                                                ErrorCodeNotFound,
+	"unknown profile":                                                ErrorCodeNotFound,
+	"collection is shared read-only":                                 ErrorCodeForbidden,
+	"only a private collection can be shared":                        ErrorCodeInvalid,
+	"only photos can be rotated":                                     ErrorCodeInvalid,
+	"batch edit is limited to 5000 edits":                            ErrorCodeInvalid,
+	"batch edit is limited to 500 items":                             ErrorCodeInvalid,
+	"the feed directory takes no credential on this server":          ErrorCodeInvalid,
+	"key and secret are both required, or both empty to remove them": ErrorCodeInvalid,
+	"a collection cannot be shared with its owner":                   ErrorCodeInvalid,
 	// An uploaded artwork candidate whose original bytes were never kept or
 	// were purged (CORE-2937): the client must upload the image again.
 	"uploaded artwork is no longer available; upload it again": ErrorCodeNotFound,
@@ -446,6 +451,8 @@ var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeForbidden, prefix: "an enrolled device session "},
 	{code: ErrorCodeForbidden, prefix: "reveal required to "},
 	{code: ErrorCodeForbidden, prefix: "reveal PIN required to "},
+	// Household feed follow gate, built from its action (CORE-2962).
+	{code: ErrorCodeForbidden, prefix: "adult profile required to "},
 	{code: ErrorCodeForbidden, prefix: "permission ", suffix: " is not approved"},
 	// A Library health dimension the Library's plugin cannot check (CORE-2383).
 	{code: ErrorCodeConflict, suffix: " is not applicable to this library"},

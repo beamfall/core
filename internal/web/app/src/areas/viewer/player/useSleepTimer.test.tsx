@@ -39,7 +39,7 @@ function render(video: HTMLVideoElement, durationSeconds?: number) {
   return renderHook(() => useSleepTimer(ref, "m1", true, durationSeconds));
 }
 
-function startMinutes(hook: ReturnType<typeof render>, minutes: number) {
+function startMinutes(hook: { result: { current: ReturnType<typeof useSleepTimer> } }, minutes: number) {
   act(() =>
     hook.result.current.setTimer({
       kind: "minutes",

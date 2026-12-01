@@ -705,6 +705,16 @@
       ]
     },
     {
+      "field": "combinemedia",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
+      ]
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write",
       "tier": "admin",
@@ -3974,6 +3984,16 @@
       ]
     },
     {
+      "field": "reorderparts",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
+      ]
+    },
+    {
       "field": "reorderprofiles",
       "effect": "write",
       "tier": "admin",
@@ -5216,6 +5236,7 @@
         "metadataAttribution",
         "placeholderIcon",
         "playsAlone",
+        "rotation",
         "selectPlays",
         "sequence",
         "summary",
@@ -5251,6 +5272,7 @@
         "durationSeconds",
         "favorited",
         "headline",
+        "hidden",
         "id",
         "index",
         "libraryID",
@@ -5787,6 +5809,16 @@
         "summary",
         "title",
         "year"
+      ]
+    },
+    {
+      "field": "splitmedia",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "affected",
+        "batchID",
+        "kind"
       ]
     },
     {

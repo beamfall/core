@@ -61,7 +61,7 @@ type CollectionSharesInfo struct {
 	CollectionID string   `json:"collectionID"`
 	ProfileIDs   []string `json:"profileIDs"`
 	// Ambient lets shared screens (player-bound Devices, Ambient queues)
-	// show the Collection.
+	// display the Collection.
 	Ambient bool `json:"ambient"`
 }
 

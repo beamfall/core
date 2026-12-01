@@ -268,6 +268,11 @@
       "tier": "session"
     },
     {
+      "field": "combinemedia",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "commitscanpreview",
       "effect": "write",
       "tier": "admin"
@@ -1308,6 +1313,11 @@
       "tier": "session"
     },
     {
+      "field": "reorderparts",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "reorderprofiles",
       "effect": "write",
       "tier": "admin"
@@ -1875,6 +1885,11 @@
     {
       "field": "sourceitems",
       "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "splitmedia",
+      "effect": "write",
       "tier": "session"
     },
     {
@@ -5666,6 +5681,37 @@
           "elem": {
             "kind": "scalar"
           }
+        }
+      ]
+    },
+    {
+      "field": "combinemedia",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "sourceMediaIDs",
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        },
+        {
+          "name": "targetMediaID",
+          "kind": "string"
+        }
+      ],
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
         }
       ]
     },
@@ -51768,6 +51814,37 @@
       ]
     },
     {
+      "field": "reorderparts",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "partIDs",
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        }
+      ],
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "reorderprofiles",
       "kind": "object",
       "children": [
@@ -61929,6 +62006,11 @@
           "optional": true
         },
         {
+          "name": "rotation",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "selectPlays",
           "kind": "scalar",
           "optional": true
@@ -62257,6 +62339,11 @@
           "elem": {
             "kind": "scalar"
           }
+        },
+        {
+          "name": "hidden",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "id",
@@ -68301,6 +68388,37 @@
           "name": "year",
           "kind": "scalar",
           "optional": true
+        }
+      ]
+    },
+    {
+      "field": "splitmedia",
+      "kind": "object",
+      "arguments": [
+        {
+          "name": "mediaID",
+          "kind": "string"
+        },
+        {
+          "name": "partIDs",
+          "kind": "list",
+          "elem": {
+            "kind": "string"
+          }
+        }
+      ],
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
         }
       ]
     },

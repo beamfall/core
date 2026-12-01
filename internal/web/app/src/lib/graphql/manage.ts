@@ -2230,11 +2230,10 @@ export interface SuppressionTarget {
   recordID?: string;
   fingerprint?: string;
   candidateID?: string;
-  sourceHandle?: string;
 }
 
 const SUPPRESS_UNMATCHED_MUTATION =
-  "mutation SuppressUnmatched($scope: String!, $recordID: String, $fingerprint: String, $candidateID: String, $sourceHandle: String) { suppressUnmatched(scope: $scope, recordID: $recordID, fingerprint: $fingerprint, candidateID: $candidateID, sourceHandle: $sourceHandle) }";
+  "mutation SuppressUnmatched($scope: String!, $recordID: String, $fingerprint: String, $candidateID: String) { suppressUnmatched(scope: $scope, recordID: $recordID, fingerprint: $fingerprint, candidateID: $candidateID) }";
 
 /** SuppressUnmatched — suppress exactly one stated scope. */
 export async function suppressUnmatched(target: SuppressionTarget): Promise<boolean> {

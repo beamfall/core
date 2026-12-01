@@ -14,7 +14,7 @@ const (
 
 // CollectionShares is the full read-share set of a private Collection: the
 // household Profiles it is shared with and whether shared (Ambient) screens
-// may show it. Shares grant reads only; members stay filtered by each
+// may display it. Shares grant reads only; members stay filtered by each
 // viewer's own Library access, Reveal and Sealed state.
 type CollectionShares struct {
 	ProfileIDs []ProfileID

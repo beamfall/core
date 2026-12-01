@@ -47,7 +47,7 @@ func dataAtom(value string) []byte {
 
 func mebxSample() []byte {
 	item := func(id uint32, v string) []byte {
-		return append(append(u32(uint32(8+len(v))), u32(id)...), v...)
+		return append(append(u32(uint32(8+len(v))), u32(id)...), v...) // #nosec G115 -- test fixture sizes are tiny
 	}
 	return append(item(1, "+37.3318-122.0312+010.000/GPS"), item(2, stillKey)...)
 }
@@ -67,7 +67,7 @@ func movie(o movieOpts) []byte {
 		moovKids = append(moovKids, fullBox("mvhd", make([]byte, 96)))
 		if o.mdtaKeys {
 			key := func(name string) []byte {
-				return append(append(u32(uint32(8+len(name))), "mdta"...), name...)
+				return append(append(u32(uint32(8+len(name))), "mdta"...), name...) // #nosec G115 -- test fixture sizes are tiny
 			}
 			keys := fullBox("keys", u32(2), key("com.apple.quicktime.location.ISO6709"), key("com.apple.quicktime.creationdate"))
 			ilst := isoBox("ilst",
@@ -82,7 +82,7 @@ func movie(o movieOpts) []byte {
 			entry := isoBox("mebx", make([]byte, 6), []byte{0, 1},
 				isoBox("keys", keyDecl(1, "com.apple.quicktime.location.ISO6709"), keyDecl(2, "com.apple.quicktime.still-image-time")))
 			stsd := fullBox("stsd", u32(1), entry)
-			stsz := fullBox("stsz", u32(0), u32(2), u32(uint32(len(mebxSample()))), u32(uint32(len(mebxSample()))))
+			stsz := fullBox("stsz", u32(0), u32(2), u32(uint32(len(mebxSample()))), u32(uint32(len(mebxSample())))) // #nosec G115 -- test fixture sizes are tiny
 			stsc := fullBox("stsc", u32(1), u32(1), u32(2), u32(1))
 			off := dataOff + int64(len(videoFrame))
 			var chunks []byte

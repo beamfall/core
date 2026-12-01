@@ -22,7 +22,12 @@ import (
 //
 // Currently empty: every command route is invoked with its path as a string
 // literal in internal/server/*_test.go or internal/mediahttp/*_test.go.
-var allowlistedCommandRoutes = map[string]string{}
+var allowlistedCommandRoutes = map[string]string{
+	// CORE-0087: exercised with concrete library IDs in internal/server/v1_test.go
+	// (TestV1BackupUploadCreateResumeAndStatusHeaders and friends).
+	"POST /v1/backups/{libraryID}/uploads":                     "tested via backupUploadsPath in internal/server/v1_test.go",
+	"POST /v1/backups/{libraryID}/uploads/{uploadID}/finalize": "tested by TestV1BackupUploadFinalizeGatesImagesAndCancelIsNoContent in internal/server/v1_test.go",
+}
 
 // routeActionStatefulGETs is the curated set of token/session-bearing GET
 // routes that are stateful "command-adjacent" surfaces (they mint/consume

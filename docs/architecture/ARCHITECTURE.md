@@ -255,7 +255,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `beam` | store, auth |
 | `pairing` | store, auth |
 | `moderation` | store, jsonstate |
-| `artwork` | store, jobs |
+| `artwork` | store, jobs, libencrypt (seals active artwork and kept uploads at the encrypt transition, CORE-3761) |
 | `genassets` | store, jobs |
 | `skipdetect` | store, jobs, ffmpeg (skip-segment detector, ENR-7 / ADR-0048: byte-level intro/recap/credits detection over the generic relation graph — markers + ordered-sibling walk in store, the sweep handler in jobs, chapter/fingerprint via the hardened ffmpeg seam) |
 | `scan` | store, jobs, ffmpeg |
