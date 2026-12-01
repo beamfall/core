@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -213,35 +214,45 @@ func mergedAsVersion(ctx context.Context, q queryRower, id MediaID) (bool, error
 
 // RestoreMedia returns a trashed Media item to its Library. The restore is
 // reveal-gated the same way the trash listing is: the target Library must be
-// visible to the caller. A Media a live version merge trashed is refused with
-// ErrRestoreMergedVersion.
+// visible to the caller. Visibility is read inside the write transaction
+// against both the request filter and the caller's live policy (CORE-3164),
+// so a Reveal exit or grant revocation that commits first refuses it. A Media
+// a live version merge trashed is refused with ErrRestoreMergedVersion.
 func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilter) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	entries, err := s.trashedMediaSQL(ctx, filter)
-	if err != nil {
-		return err
-	}
-	known := false
-	for _, entry := range entries {
-		if entry.ID == id {
-			known = true
-			break
-		}
-	}
-	if !known {
-		return errors.New("media not found")
-	}
-	// The merge check and the restore share one write transaction, so a
-	// version merge cannot land between them.
+	// The visibility and merge checks and the restore share one write
+	// transaction, so neither a policy change nor a version merge can land
+	// between them.
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return err
+	}
+	var libraryID LibraryID
+	err = tx.QueryRowContext(ctx, `SELECT library_id FROM media WHERE id = ? AND trashed_at_ms IS NOT NULL`, id).Scan(&libraryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("media not found")
+	}
+	if err != nil {
+		return err
+	}
+	libraries, err := loadLibraries(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(libraries, func(library Library) bool {
+		return library.ID == libraryID && libraryVisible(library, live)
+	}) {
+		return errors.New("media not found")
+	}
 	merged, err := mergedAsVersion(ctx, tx, id)
 	if err != nil {
 		return err
@@ -254,7 +265,7 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 	if err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return err
 	}
 	if !restored {
