@@ -289,6 +289,10 @@ type Group struct {
 	joinCodeHash      [32]byte
 	hasJoinCode       bool
 	joinCodeExpiresAt time.Time
+
+	// slides is the group's slide timeline (CORE-2989), independent of the
+	// audio position above. Nil until a member starts one.
+	slides *SlideAnchor
 }
 
 // Members returns a snapshot copy of the group's members (ADR-0035 §8: the
@@ -320,4 +324,7 @@ type Transition struct {
 	// Lead marks a lead party's transition: the receiver follows the lead and
 	// plays no audio unless it is the lead.
 	Lead bool
+	// Slide is set on a slide-timeline transition (CORE-2989): Item and
+	// PresentAt are its anchor slide, and Paused holds it.
+	Slide *SlideAnchor
 }

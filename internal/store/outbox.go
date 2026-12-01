@@ -794,7 +794,8 @@ var groupSyncSignals = map[string]bool{
 //
 //   - transition: Item, Position(ms), PresentAt(server NTP, ms) — every member
 //     converts PresentAt via its own clock offset and releases at
-//     PresentAt − own_render_latency.
+//     PresentAt − own_render_latency. With Slides set it moves the slide
+//     timeline instead (see Slides below) and Position is unused.
 //   - nudge: Session (the one member it targets) + Rate (the signed ±0.1 %
 //     playback-rate delta); a member ignores a nudge whose Session is not its own.
 //   - roster: Members (display names) plus the transition fields for the
@@ -837,6 +838,16 @@ type GroupSyncPayload struct {
 	// timeline's speed in thousandths of normal; zero means normal.
 	Lead         bool `json:"lead,omitempty"`
 	RatePermille int  `json:"ratePermille,omitempty"`
+	// Slides marks a transition on the group's slide timeline (CORE-2989),
+	// independent of its audio timeline: slide SlideIndex (showing Item, when
+	// set) presents at PresentAt and slide SlideIndex+k at PresentAt +
+	// k×IntervalMS, each change fading over FadeMS. Paused holds SlideIndex.
+	// Queue is the opaque sequence descriptor the starting member supplied.
+	Slides     bool   `json:"slides,omitempty"`
+	SlideIndex int    `json:"slideIndex,omitempty"`
+	IntervalMS int64  `json:"intervalMS,omitempty"`
+	FadeMS     int64  `json:"fadeMS,omitempty"`
+	Queue      string `json:"queue,omitempty"`
 }
 
 // GroupSyncSignalValid reports whether signal is a member of the closed
