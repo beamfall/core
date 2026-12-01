@@ -83,6 +83,15 @@ func redactIP(run string) string {
 	if isAddress(core) {
 		return IPMarker + tail
 	}
+	// A label glued to the address with a colon ("client:10.0.0.7:443", or a
+	// label ending in hex letters such as "feed:10.0.0.7") lands in the same
+	// run as the address. Redact the address behind the label's colon rather
+	// than leaving it, keeping the label readable.
+	for i := 0; i < len(core); i++ {
+		if core[i] == ':' && isAddress(core[i+1:]) {
+			return core[:i+1] + IPMarker + tail
+		}
+	}
 	return run
 }
 

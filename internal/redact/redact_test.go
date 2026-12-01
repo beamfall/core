@@ -36,6 +36,12 @@ func TestLogLineRedactsSecretsPathsAndAddresses(t *testing.T) {
 			wantAbsent: []string{"192.0.2.10", "2001:db8::1", "::1", "198.51.100.7"},
 		},
 		{
+			name:       "address behind a colon-joined label",
+			in:         `msg="client:192.168.1.7:5000 refused" peer=feed:10.0.0.9 v6=addr:2001:db8::7 tail=host:198.51.100.7:`,
+			want:       []string{"client:" + IPMarker, "feed:" + IPMarker, "addr:" + IPMarker, "host:" + IPMarker + ":"},
+			wantAbsent: []string{"192.168.1.7", "10.0.0.9", "2001:db8::7", "198.51.100.7"},
+		},
+		{
 			name: "times and durations stay readable",
 			in:   `time=2026-11-14T22:16:17.123Z level=INFO msg=done elapsed=1.5s ratio=0.75`,
 			want: []string{"22:16:17.123Z", "elapsed=1.5s", "ratio=0.75"},
