@@ -384,11 +384,16 @@ export function Devices() {
   const playerChoices = (players.data ?? []).map((p) => ({ id: p.id, name: p.name }));
   const [minted, setMinted] = useState<MintedCode | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mintFailed, setMintFailed] = useState(false);
 
   async function mint(role: DeviceRole) {
     setBusy(true);
+    setMintFailed(false);
     try {
       setMinted({ ...(await mintPairingCode(role)), role });
+    } catch {
+      setMinted(null);
+      setMintFailed(true);
     } finally {
       setBusy(false);
     }
@@ -484,6 +489,11 @@ export function Devices() {
           />
           <HelpTip label={t("accessHelpPairingCodesLabel")} text="accessHelpPairingCodesTip" />
         </div>
+        {mintFailed && (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {t("couldNotMintPairingCode")}
+          </p>
+        )}
         <p className="mt-2 text-[12px] leading-snug text-muted-foreground">{t("deviceMintHint")}</p>
       </Section>
 

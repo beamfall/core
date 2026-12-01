@@ -1,0 +1,2 @@
+- [x] Catch the mint failure in `Devices.tsx` and render `couldNotMintPairingCode`
+- [x] vitest covering the failed-mint path
