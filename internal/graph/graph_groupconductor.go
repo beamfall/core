@@ -210,6 +210,9 @@ func (h *Handler) transitionGroup(ctx context.Context, scope auth.Scope, req req
 	if groupID == "" {
 		return GroupTransitionResult{}, clientError("groupID is required")
 	}
+	if action := trimmedVariable(req, "slideAction"); action != "" {
+		return h.controlGroupSlides(ctx, scope, groupID, action, store.MediaID(trimmedVariable(req, "item")))
+	}
 	item := store.MediaID(trimmedVariable(req, "item"))
 	if item == "" {
 		return GroupTransitionResult{}, clientError("item is required")
@@ -221,7 +224,11 @@ func (h *Handler) transitionGroup(ctx context.Context, scope auth.Scope, req req
 	var transition conductor.Transition
 	var err error
 	if _, slides := req.Variables["slideIndex"]; slides {
-		transition, err = h.conductor.Slide(groupID, scope.ProfileID, scope.SessionID, slidesFromVariables(req, item))
+		items, itemsErr := slideItemsFromVariables(req)
+		if itemsErr != nil {
+			return GroupTransitionResult{}, itemsErr
+		}
+		transition, err = h.conductor.SlideSequence(groupID, scope.ProfileID, scope.SessionID, slidesFromVariables(req, item), items)
 	} else {
 		position := time.Duration(int64Var(req, "positionMS")) * time.Millisecond
 		transition, _, err = h.conductor.Transition(groupID, scope.ProfileID, scope.SessionID, item, position)
@@ -364,6 +371,9 @@ func (h *Handler) broadcastTransition(ctx context.Context, groupID string, profi
 		payload.IntervalMS = s.Interval.Milliseconds()
 		payload.FadeMS = s.Fade.Milliseconds()
 		payload.Queue = s.Queue
+		if t.Hidden != nil {
+			payload.Hidden = mediaIDStrings(*t.Hidden)
+		}
 	}
 	return h.publishGroupSync(ctx, payload, time.Now().UTC())
 }
@@ -407,6 +417,10 @@ func conductorClientError(err error) error {
 		return clientError("not a member of this group")
 	case errors.Is(err, conductor.ErrSlides):
 		return clientError("invalid slide timeline")
+	case errors.Is(err, conductor.ErrNoSlides):
+		return clientError("the group shows no slides")
+	case errors.Is(err, conductor.ErrSlideAction):
+		return clientError("invalid slide command")
 	default:
 		return err
 	}

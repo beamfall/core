@@ -293,6 +293,9 @@ type Group struct {
 	// slides is the group's slide timeline (CORE-2989), independent of the
 	// audio position above. Nil until a member starts one.
 	slides *SlideAnchor
+	// sequence is the slide sequence a member named and the items the remote
+	// hid from it (CORE-2990). Nil while the sequence is client-only.
+	sequence *slideSequence
 }
 
 // Members returns a snapshot copy of the group's members (ADR-0035 §8: the
@@ -327,4 +330,8 @@ type Transition struct {
 	// Slide is set on a slide-timeline transition (CORE-2989): Item and
 	// PresentAt are its anchor slide, and Paused holds it.
 	Slide *SlideAnchor
+	// Hidden lists the items the remote hid from the slide sequence
+	// (CORE-2990); every member drops them before counting slide indexes.
+	// A pointer keeps Transition comparable; nil means none hidden.
+	Hidden *[]store.MediaID
 }
