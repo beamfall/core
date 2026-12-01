@@ -14,9 +14,13 @@
 //	go run ./cmd/featurecheck -strict-areas console,workflow # area gate
 //
 // Markers: put `feature:<id>` in a test (Go: a comment; Swift/Kotlin/JS: a
-// comment or the test name). A marker found in a repo credits every target that
-// repo serves (intersected with the feature's `applies`). Device-specific
-// markers can refine this later; v1 credits at repo granularity.
+// comment or the test name). Only test sources count. A proof credits a
+// surface only when it is attributable to it (ADR-0213 section 3): a scoped
+// marker `feature:<id>@tvos,ipad` names its surfaces, a test under a
+// surface-only directory (the tvOS app's tests, app-mobile) credits that
+// surface, and any test in a single-surface root credits it. A plain marker in
+// a test shared by a multi-surface repo proves no surface; it is listed as
+// SHARED-ONLY until it is scoped or moved (CORE-2610).
 //
 // Surface decisions (ADR-0237): every (feature x surface) cell, where a surface
 // is any target but `server`, is supported (in `applies` and proven), planned
@@ -138,18 +142,58 @@ type ratchetTarget struct {
 // scanJob maps a source root + file extension to the targets a marker there
 // credits. A root that does not exist on disk credits nothing. A target is
 // assessable when some root crediting it exists and no required root for it
-// is absent.
+// is absent. Only test sources count (isTestSource), and build and dependency
+// trees are skipped (skipDirs).
 //
 // requiredUnless marks a root the targets need: when it is absent they are
 // unassessable, unless the requiredUnless path exists, which means the code it
 // would hold still lives in an older layout another job scans. The closed
 // iPhone, iPad and tvOS apps move from beamfall-apple to beamfall-apple-mobile-tv
 // with CORE-1066; until then beamfall-apple still holds them.
+//
+// surfaces lists the surface-only directories of a multi-surface root (see
+// creditTargets): a proof under one credits that directory's surfaces alone.
+//
+// creditOnly marks a library root (the UI kits) whose tests prove features
+// for the apps that ship it, but whose presence alone does not make its
+// targets assessable: without the app repo, the surface is still unassessable.
 type scanJob struct {
 	dir            string
 	ext            string
 	targets        []string
 	requiredUnless string
+	surfaces       []surfaceDir
+	creditOnly     bool
+}
+
+// surfaceDir credits a path component starting with prefix to targets: the
+// code and tests under it run on those surfaces only.
+type surfaceDir struct {
+	prefix  string
+	targets []string
+}
+
+// appleSurfaceDirs are the Apple app, extension and test targets that build
+// for one platform family. Everything else (BeamfallKitTests, the UI kits) is
+// shared across tvOS, iPhone, iPad and macOS.
+var appleSurfaceDirs = []surfaceDir{
+	{prefix: "BeamfallTV", targets: []string{"tvos"}},
+	{prefix: "BeamfallTopShelf", targets: []string{"tvos"}},
+	{prefix: "BeamfallMobile", targets: []string{"iphone", "ipad"}},
+	{prefix: "BeamfallManager", targets: []string{"macos"}},
+	{prefix: "BeamfallViewer", targets: []string{"macos"}},
+	{prefix: "BeamfallDesktop", targets: []string{"macos"}},
+}
+
+// androidSurfaceDirs are the Android phone and TV app modules; app-common and
+// the UI kit are shared.
+var androidSurfaceDirs = []surfaceDir{
+	{prefix: "app-mobile", targets: []string{"androidmobile"}},
+	{prefix: "baselineprofile-mobile", targets: []string{"androidmobile"}},
+	{prefix: "benchmark-mobile", targets: []string{"androidmobile"}},
+	{prefix: "app-tv", targets: []string{"androidtv"}},
+	{prefix: "baselineprofile-tv", targets: []string{"androidtv"}},
+	{prefix: "benchmark-tv", targets: []string{"androidtv"}},
 }
 
 var scanJobs = []scanJob{
@@ -158,13 +202,17 @@ var scanJobs = []scanJob{
 	{dir: "internal/web/app", ext: ".test.tsx", targets: []string{"web"}},
 	{dir: "internal/web/app", ext: ".spec.ts", targets: []string{"web"}},
 	{dir: "internal/web/app", ext: ".spec.tsx", targets: []string{"web"}},
-	{dir: "../beamfall-apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}},
-	{dir: "../beamfall-apple-mobile-tv", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}, requiredUnless: "../beamfall-apple/Apps/BeamfallMobile"},
-	{dir: "../beamfall-android", ext: ".kt", targets: []string{"androidtv", "androidmobile"}},
+	{dir: "../beamfall-apple", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}, surfaces: appleSurfaceDirs},
+	{dir: "../beamfall-apple-mobile-tv", ext: ".swift", targets: []string{"tvos", "iphone", "ipad"}, requiredUnless: "../beamfall-apple/Apps/BeamfallMobile", surfaces: appleSurfaceDirs},
+	{dir: "../beamfall-apple-ui", ext: ".swift", targets: []string{"tvos", "iphone", "ipad", "macos"}, surfaces: appleSurfaceDirs, creditOnly: true},
+	{dir: "../beamfall-android", ext: ".kt", targets: []string{"androidtv", "androidmobile"}, surfaces: androidSurfaceDirs},
+	{dir: "../beamfall-android-ui", ext: ".kt", targets: []string{"androidtv", "androidmobile"}, surfaces: androidSurfaceDirs, creditOnly: true},
 	{dir: "../beamfall-windows", ext: ".cs", targets: []string{"windows"}},
 }
 
-var markerRE = regexp.MustCompile(`feature:([A-Za-z0-9_-]+)`)
+// markerRE matches `feature:<id>` with an optional surface scope,
+// `feature:<id>@tvos,ipad`.
+var markerRE = regexp.MustCompile(`feature:([A-Za-z0-9_-]+)(?:@([a-z0-9]+(?:,[a-z0-9]+)*))?`)
 
 var featureStatuses = map[string]bool{
 	"planned": true,
@@ -241,7 +289,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		info = stderr
 	}
 	// covered[target] = set of feature ids proven for that target.
-	covered, assessable := scanRoots(scanJobs, info)
+	covered, shared, assessable := scanRoots(scanJobs, info)
 
 	// Tally.
 	var applicable, ok, miss, unassessable int
@@ -249,6 +297,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	var missing []string
 	var proven []string
 	var strictAreaMissing []string
+	var sharedOnly []string
 	for _, f := range features {
 		for _, tgt := range f.applies {
 			applicable++
@@ -266,7 +315,13 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 				miss++
 				tally.Missing++
 				missing = append(missing, f.id+" @ "+tgt)
-				if enforcedAreas[f.area] {
+				// Strict areas keep failing only on cells with no proof at
+				// all: a shared-only cell is listed under SHARED-ONLY and held
+				// by the ratchet until its marker is scoped (CORE-2610), so
+				// surface attribution does not turn a proven area red.
+				if shared[tgt][f.id] {
+					sharedOnly = append(sharedOnly, f.id+" @ "+tgt)
+				} else if enforcedAreas[f.area] {
 					strictAreaMissing = append(strictAreaMissing, f.id+" @ "+tgt)
 				}
 			}
@@ -289,6 +344,7 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 	sort.Strings(proven)
 	sort.Strings(missing)
 	sort.Strings(strictAreaMissing)
+	sort.Strings(sharedOnly)
 
 	if !progressOnly {
 		fmt.Fprintf(stdout, "feature-coverage ledger — %d features x %d targets\n", len(features), len(targets))
@@ -331,6 +387,12 @@ func run(options runOptions, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "MISSING (%d applicable, assessable cells with no proof):\n", len(missing))
 		for _, m := range missing {
 			fmt.Fprintf(stdout, "  --  %s\n", m)
+		}
+		if len(sharedOnly) > 0 {
+			fmt.Fprintf(stdout, "\nSHARED-ONLY (%d missing cell(s) proven only by a test shared across surfaces; scope the marker as feature:<id>@<surface> or move the test under the surface):\n", len(sharedOnly))
+			for _, m := range sharedOnly {
+				fmt.Fprintf(stdout, "  ~~  %s\n", m)
+			}
 		}
 		if options.gaps {
 			printGaps(stdout, targets, gaps)
@@ -600,13 +662,13 @@ func presentList(targets []string, assessable map[string]bool) string {
 	return strings.Join(parts, ", ")
 }
 
-// scanMarkers walks dir and returns the set of feature ids referenced by a
-// `feature:<id>` marker in any file whose name ends with ext.
-// scanRoots scans every present root and returns the proven feature ids per
-// target and the assessable targets. An absent required root makes its targets
-// unassessable and says so on stdout.
-func scanRoots(jobs []scanJob, stdout io.Writer) (covered map[string]map[string]bool, assessable map[string]bool) {
+// scanRoots scans every present root and returns, per target, the feature ids
+// a surface-attributable test proves (covered) and those only a test shared
+// across surfaces mentions (shared), plus the assessable targets. An absent
+// required root makes its targets unassessable and says so on stdout.
+func scanRoots(jobs []scanJob, stdout io.Writer) (covered, shared map[string]map[string]bool, assessable map[string]bool) {
 	covered = map[string]map[string]bool{}
+	shared = map[string]map[string]bool{}
 	assessable = map[string]bool{}
 	missingRequired := map[string]bool{}
 	for _, job := range jobs {
@@ -621,27 +683,51 @@ func scanRoots(jobs []scanJob, stdout io.Writer) (covered map[string]map[string]
 			}
 			continue // root absent — it credits nothing
 		}
-		ids := scanMarkers(job.dir, job.ext)
-		for _, tgt := range job.targets {
-			assessable[tgt] = true
-			if covered[tgt] == nil {
-				covered[tgt] = map[string]bool{}
-			}
-			for id := range ids {
-				covered[tgt][id] = true
+		if !job.creditOnly {
+			for _, tgt := range job.targets {
+				assessable[tgt] = true
 			}
 		}
+		proven, mentioned := scanMarkers(job)
+		mergeCells(covered, proven)
+		mergeCells(shared, mentioned)
 	}
 	for tgt := range missingRequired {
 		delete(assessable, tgt)
 	}
-	return covered, assessable
+	return covered, shared, assessable
 }
 
-func scanMarkers(dir, ext string) map[string]bool {
-	ids := map[string]bool{}
-	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ext) {
+func mergeCells(into, from map[string]map[string]bool) {
+	for tgt, ids := range from {
+		if into[tgt] == nil {
+			into[tgt] = map[string]bool{}
+		}
+		for id := range ids {
+			into[tgt][id] = true
+		}
+	}
+}
+
+// scanMarkers walks job.dir and reads every test source whose name ends with
+// job.ext. It returns proven[target][id] for markers that creditTargets
+// attributes to a surface, and shared[target][id] for markers in tests shared
+// across the root's surfaces, which prove no single surface.
+func scanMarkers(job scanJob) (proven, shared map[string]map[string]bool) {
+	proven = map[string]map[string]bool{}
+	shared = map[string]map[string]bool{}
+	_ = filepath.WalkDir(job.dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != job.dir && skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, relErr := filepath.Rel(job.dir, path)
+		if relErr != nil || !strings.HasSuffix(path, job.ext) || !isTestSource(rel) {
 			return nil
 		}
 		data, readErr := os.ReadFile(path)
@@ -649,11 +735,95 @@ func scanMarkers(dir, ext string) map[string]bool {
 			return nil
 		}
 		for _, m := range markerRE.FindAllSubmatch(data, -1) {
-			ids[string(m[1])] = true
+			targets, attributable := job.creditTargets(rel, string(m[2]))
+			cells := shared
+			if attributable {
+				cells = proven
+			}
+			for _, tgt := range targets {
+				if cells[tgt] == nil {
+					cells[tgt] = map[string]bool{}
+				}
+				cells[tgt][string(m[1])] = true
+			}
 		}
 		return nil
 	})
-	return ids
+	return proven, shared
+}
+
+// creditTargets returns the surfaces a marker in the test at rel (relative to
+// the root) proves, and whether that proof is attributable to them. A scoped
+// marker (`feature:<id>@tvos,ipad`) names its surfaces; otherwise the first
+// path component under a surface-only directory names them; otherwise a
+// single-target root does. A marker in a test shared by a multi-surface root
+// proves no surface on its own: it returns every root target, unattributed.
+func (job scanJob) creditTargets(rel, scope string) (targets []string, attributable bool) {
+	if scope != "" {
+		return intersect(job.targets, strings.Split(scope, ",")), true
+	}
+	if len(job.targets) == 1 {
+		return job.targets, true
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		for _, sd := range job.surfaces {
+			if strings.HasPrefix(part, sd.prefix) {
+				return intersect(job.targets, sd.targets), true
+			}
+		}
+	}
+	return job.targets, false
+}
+
+func intersect(all, want []string) []string {
+	wanted := stringSet(want)
+	var out []string
+	for _, v := range all {
+		if wanted[v] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// skipDirs are build output and dependency trees: their tests belong to other
+// projects or are copies of tests scanned at their source.
+var skipDirs = map[string]bool{
+	".build":       true,
+	".git":         true,
+	".gradle":      true,
+	"DerivedData":  true,
+	"node_modules": true,
+}
+
+// testDirs are directory names that hold only test sources: Swift `Tests`,
+// Gradle `src/test` and `src/androidTest` source sets, and .NET `tests`.
+var testDirs = map[string]bool{
+	"test":        true,
+	"tests":       true,
+	"Tests":       true,
+	"androidTest": true,
+	"sharedTest":  true,
+}
+
+// isTestSource reports whether rel is a test source, so that a marker in app or
+// library code cannot claim a proof: Go `_test.go`, web `*.test.*` and
+// `*.spec.*`, `*Test` / `*Tests` files, and anything under a test directory
+// or a `*Tests` test target.
+func isTestSource(rel string) bool {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	name := parts[len(parts)-1]
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	if strings.HasSuffix(name, "_test.go") || strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") ||
+		strings.HasSuffix(base, "Test") || strings.HasSuffix(base, "Tests") {
+		return true
+	}
+	for _, dir := range parts[:len(parts)-1] {
+		if testDirs[dir] || strings.HasSuffix(dir, "Tests") {
+			return true
+		}
+	}
+	return false
 }
 
 // parseRegistry reads the regular subset of testing/features.yaml: the

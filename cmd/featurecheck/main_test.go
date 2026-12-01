@@ -640,19 +640,19 @@ func TestScanRootsAcrossTheAppleSplit(t *testing.T) {
 			root := t.TempDir()
 			open := filepath.Join(root, "beamfall-apple")
 			closed := filepath.Join(root, "beamfall-apple-mobile-tv")
-			writeSwift(t, filepath.Join(open, "Sources", "Shared.swift"), "// feature:open-proof")
+			writeSwift(t, filepath.Join(open, "Tests", "BeamfallTVTests", "HomeTests.swift"), "// feature:open-proof")
 			if tc.preSplit {
 				writeSwift(t, filepath.Join(open, "Apps", "BeamfallMobile", "App.swift"), "// feature:closed-proof")
 			}
 			if tc.closedPresent {
-				writeSwift(t, filepath.Join(closed, "Apps", "BeamfallTV", "App.swift"), "// feature:closed-proof")
+				writeSwift(t, filepath.Join(closed, "Tests", "BeamfallTVTests", "AppTests.swift"), "// feature:closed-proof")
 			}
 			jobs := []scanJob{
-				{dir: open, ext: ".swift", targets: []string{"tvos", "macos"}},
+				{dir: open, ext: ".swift", targets: []string{"tvos", "macos"}, surfaces: appleSurfaceDirs},
 				{dir: closed, ext: ".swift", targets: []string{"tvos"}, requiredUnless: filepath.Join(open, "Apps", "BeamfallMobile")},
 			}
 			var out strings.Builder
-			covered, assessable := scanRoots(jobs, &out)
+			covered, _, assessable := scanRoots(jobs, &out)
 			if assessable["tvos"] != tc.wantTVOS || assessable["macos"] != tc.wantMacOS {
 				t.Fatalf("assessable = %v, want tvos=%v macos=%v", assessable, tc.wantTVOS, tc.wantMacOS)
 			}
