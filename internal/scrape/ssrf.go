@@ -73,6 +73,9 @@ func (e *Engine) checkRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func hasRedirectCredentials(req *http.Request) bool {
+	if pinned, _ := req.Context().Value(pinnedOriginKey{}).(bool); pinned {
+		return true
+	}
 	return req.Header.Get("Authorization") != "" || req.URL.User != nil
 }
 
