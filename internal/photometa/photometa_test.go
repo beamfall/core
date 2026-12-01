@@ -284,9 +284,9 @@ func heif() (file []byte, imageData, xmp []byte) {
 			b = binary.BigEndian.AppendUint32(b, off)
 			b = binary.BigEndian.AppendUint32(b, n)
 		}
-		item(1, 0, mdat, uint32(len(imageData))) //nolint:gosec // G115: test payloads are small.
+		item(1, 0, mdat, uint32(len(imageData)))                   //nolint:gosec // G115: test payloads are small.
 		item(2, 0, mdat+uint32(len(imageData)), uint32(len(exif))) //nolint:gosec // G115: test payloads are small.
-		item(3, 1, 0, uint32(len(xmp))) //nolint:gosec // G115: test payloads are small.
+		item(3, 1, 0, uint32(len(xmp)))                            //nolint:gosec // G115: test payloads are small.
 		return isoBox("iloc", b)
 	}
 	metaLen := len(isoBox("meta", []byte{0, 0, 0, 0}, iinf, iloc(0), idat))
