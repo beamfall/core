@@ -190,6 +190,9 @@ const config = defineConfig({
     },
     {
       name: "render-catalog-mobile",
+      // Both viewports share one harness server whose session, activity and
+      // device lists the states read: run them in one fixed order.
+      dependencies: ["render-catalog"],
       testMatch: /render-catalog\.spec\.ts/,
       use: {
         ...devices["Pixel 7"],

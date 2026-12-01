@@ -110,7 +110,12 @@ const mint =
     }
     const panel = page.locator(".console-secret");
     await expect(panel.locator(".console-secret-code")).toBeVisible();
-    return [panel.locator("code"), panel.locator("[role=timer]"), panel.locator("input"), panel.locator(".size-40")];
+    return [
+      panel.locator("code"),
+      panel.locator("[role=timer]"),
+      panel.locator("input"),
+      panel.locator(".size-40"),
+    ];
   };
 
 const DRIVERS: Record<string, Driver> = {
@@ -147,7 +152,9 @@ const DRIVERS: Record<string, Driver> = {
   "reveal.pin-entry": async (page, row) => {
     await visit(page, row);
     await page.getByRole("button", { name: "Restrictions" }).first().click();
-    await expect(page.getByRole("dialog", { name: "Restrictions" }).getByLabel("PIN")).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "Restrictions" }).getByLabel("PIN"),
+    ).toBeVisible();
     return undefined;
   },
   "reveal.pin-denied": async (page, row) => {
@@ -171,8 +178,12 @@ const DRIVERS: Record<string, Driver> = {
     await expect(page.getByText("Sample Media").first()).toBeVisible();
     return undefined;
   },
-  "search.results": search("Sample", (page) => page.getByRole("main").getByText("Sample Media").first()),
-  "search.empty": search("zzqx-no-match", (page) => page.getByRole("main").getByRole("status").first()),
+  "search.results": search("Sample", (page) =>
+    page.getByRole("main").getByText("Sample Media").first(),
+  ),
+  "search.empty": search("zzqx-no-match", (page) =>
+    page.getByRole("main").getByRole("status").first(),
+  ),
   "manage.tags": async (page, row) => {
     await routeOperation(page, "Tags", { data: { tags: FIXTURE_TAGS } });
     return visit(page, row);
@@ -198,11 +209,15 @@ const DRIVERS: Record<string, Driver> = {
     // The first confirm is the browser's native dialog (no DOM to record); the
     // rendered confirm is the PIN gate the server's refusal opens. The mutation
     // is answered here, so nothing is deleted.
-    await routeOperation(page, "DeleteMyEngagement", { errors: [{ message: "reveal pin required" }] });
+    await routeOperation(page, "DeleteMyEngagement", {
+      errors: [{ message: "reveal pin required" }],
+    });
     page.once("dialog", (dialog) => void dialog.accept());
     await expandCard(page, row, "Delete my engagement");
     await page.getByRole("button", { name: "Delete all my engagement" }).click();
-    await expect(page.getByRole("dialog", { name: "Delete my engagement" }).getByLabel("PIN")).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "Delete my engagement" }).getByLabel("PIN"),
+    ).toBeVisible();
     return undefined;
   },
   "migration-wizard.run-confirm": async (page, row) => {
@@ -258,8 +273,15 @@ const FIXTURE_IMPORTER = {
   credentialStatus: null,
 };
 
-// Every <time> is server- or wall-clock-relative; it is the one normalized seam
-// besides the per-driver masks (minted codes). Nothing else may vary per run.
+// The normalized seams: every <time>, live host load, and the rows that carry
+// per-run random IDs or session expiries (enrolled devices, active sessions),
+// plus the per-driver masks (minted codes). Nothing else may vary per run.
+const volatile = (page: Page): Locator[] => [
+  page.locator("time"),
+  page.locator(".console-chart-now"),
+  page.locator("tbody").filter({ hasText: /ID …/ }),
+  page.locator("ul, ol").filter({ hasText: /· Expires / }),
+];
 async function shoot(page: Page, state: string, masks: Locator[]): Promise<void> {
   await waitForSplashHandoff(page);
   await hideBuildLabel(page);
@@ -267,12 +289,13 @@ async function shoot(page: Page, state: string, masks: Locator[]): Promise<void>
   await settleFrames(page);
   const text = await page.evaluate(() => document.getElementById("root")?.innerText.trim() ?? "");
   expect(text.length, `${state}: the app root rendered content`).toBeGreaterThan(0);
+
   await expect(page).toHaveScreenshot(`${state}.png`, {
     animations: "disabled",
     caret: "hide",
     scale: "css",
     maxDiffPixels: 0,
-    mask: [page.locator("time"), ...masks],
+    mask: [...volatile(page), ...masks],
   });
 }
 
@@ -283,7 +306,9 @@ for (const row of RENDER_STATES as readonly Row[]) {
   test.describe(`render catalog ${row.state}`, () => {
     test.use({ storageState: storageFor(row.auth) });
     test(`render catalog records ${row.state}`, async ({ page }, testInfo) => {
-      const viewport = (RENDER_VIEWPORTS as Record<string, { width: number; height: number }>)[testInfo.project.name];
+      const viewport = (RENDER_VIEWPORTS as Record<string, { width: number; height: number }>)[
+        testInfo.project.name
+      ];
       expect(viewport, "a render-catalog project").toBeTruthy();
       expect(page.viewportSize()).toEqual({ width: viewport.width, height: viewport.height });
       try {
