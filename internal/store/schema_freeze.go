@@ -177,7 +177,10 @@ package store
 // Encrypted-library 0025 mirrors catalog 0159's live year index in the
 // owning Library plane.
 // Encrypted-library 0026 mirrors catalog 0160's Library-scoped Entity title prefix index.
+// Encrypted-library 0031 (CORE-3511) mirrors catalog 0167: it lets a Profile
+// erasure clear a revision's actor and adds the artwork retry columns, read
+// through a partial due index by the artwork worker only.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 26
+	schemaFreezeEncryptedLibraryMigrations = 27
 )

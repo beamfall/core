@@ -201,4 +201,7 @@ package store
 // CORE-3878 adds 0165_copy_peak_facts, measured copy-video HLS peak evidence
 // keyed by content fingerprint, read by playback decisions and written by a
 // background scan, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 161
+// CORE-3511 adds 0167_identification_erasure_artwork_retry: a revision's actor
+// may be cleared by a Profile erasure, and artwork actions carry retry columns
+// read through a partial due index by the artwork worker only.
+const schemaFreezeCatalogMigrations = 162
