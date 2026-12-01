@@ -38,6 +38,7 @@ var archWhitelist = map[string][]string{
 	"chapters":          {},                                                     // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
 	"livesource":        {},                                                     // leaf; lineup and Schedule Slot normalization and now/next for the ADR-0244 live-source seam (CORE-3772), stdlib only
 	"lyrics":            {},                                                     // leaf; local lyric reads (LRC and plain sidecars, ID3v2 SYLT/USLT) for the mediaLyrics graph read (CORE-1638), stdlib only
+	"photometa":         {},                                                     // leaf; on-the-fly removal of location and device metadata from served photo bytes (CORE-3805), stdlib only
 	"l10n":              {},                                                     // leaf; server-text locale negotiation and catalogs over the vendored shared locale declaration (CORE-2102)
 	"logtail":           {"redact"},                                             // in-memory tail of redacted operator log lines for the console server-log read (CORE-1716)
 	"restorestage":      {"store", "backup"},                                    // staged restore (CORE-1720): backup decrypts the set, store reads the manifest and checks the restore identity; the apply runs in cmd/beamfall under the server lock
@@ -73,7 +74,7 @@ var archWhitelist = map[string][]string{
 	"identify":          {"store", "artwork", "scrape", "plugin", "jobs"}, // jobs: the Library-wide metadata refresh handler (CORE-1136)
 	"ingest":            {"store", "jobs", "scan", "scrape"},
 	"playback":          {"store", "auth", "ffmpeg", "governor", "streamtoken", "encderiv"},
-	"mediahttp":         {"store", "artwork", "genassets", "playback", "streamtoken", "auth"},
+	"mediahttp":         {"store", "artwork", "genassets", "photometa", "playback", "streamtoken", "auth"},
 	"proxytee":          {"store", "auth", "scrape", "streamtoken"},   // ADR-0052 §2.1: Stream-Token'd proxy-tee stream + provisional→archived promotion; origin fetch through scrape's SSRF gate
 	"offlinepack":       {"store", "auth", "streamtoken", "encderiv"}, // ADR-0098 area 6: generic, domain-agnostic Offline Pack substrate — pack rows, Pack-subject Stream Token grants, target validation, manifest building + http.HandlerFunc serving with revoke/relock/seal byte denial. Music target resolvers live in the Music plugin, registered via a core adapter; never here.
 	"photoexport":       {"store"},                                    // ADR-0045 §2.9 mode 2: bulk photo-export job substrate — emits byte-exact Custodial-Library originals + a Takeout-style sidecar manifest. Reads the plane-aware store walk; decrypts Encrypted-Library bytes through a composition-wired ByteDecryptor seam. Domain-agnostic (invariant 1): album membership is a generic (relation, kind, title) tuple.
