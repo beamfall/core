@@ -160,20 +160,19 @@ func (s *Store) upsertSubscriptionCatalog(ctx context.Context, id SubscriptionID
 	if err := s.guardLocked(); err != nil {
 		return nil, nil, err
 	}
-	subscription, err := scanSubscription(s.catalogR.QueryRowContext(ctx, subscriptionColumns+` WHERE id = ?`, id))
+	subscription, plane, err := s.subscriptionOnPlaneLocked(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	var encrypted int
-	if err := s.catalogR.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, subscription.LibraryID).Scan(&encrypted); err != nil {
-		return nil, nil, err
-	}
-	if encrypted != 0 {
-		return nil, nil, ErrSubscriptionCatalogUnsupported
-	}
-	created, minted, pushes, err := s.upsertSubscriptionCatalogSQL(ctx, subscription, entries, now.UTC(), selectInitial, notify, resolveCertification)
+	// An Encrypted Library's catalogue stays on its plane (CORE-3811): no
+	// inbox notification, shared media event or preview adoption names it.
+	notify = notify && !plane.encrypted
+	created, minted, pushes, err := s.upsertSubscriptionCatalogSQL(ctx, plane, subscription, entries, now.UTC(), selectInitial, notify, resolveCertification)
 	if err != nil {
 		return nil, nil, err
+	}
+	if plane.encrypted {
+		return created, nil, nil
 	}
 	for _, mediaID := range minted {
 		if eventErr := s.appendMediaEventLocked(ctx, MediaEventCreated, mediaID, nil, now.UTC()); eventErr != nil {
@@ -187,8 +186,8 @@ func (s *Store) upsertSubscriptionCatalog(ctx context.Context, id SubscriptionID
 	return created, pushes, nil
 }
 
-func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, subscription Subscription, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string, notify bool, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]SubscriptionEntry, []MediaID, []Notification, error) {
-	tx, err := s.catalogW.BeginTx(ctx, nil)
+func (s *Store) upsertSubscriptionCatalogSQL(ctx context.Context, plane catalogPlane, subscription Subscription, entries []FeedCatalogEntry, now time.Time, selectInitial func() []string, notify bool, resolveCertification func([]ProfileCertificationCeiling) []CertificationConstraint) ([]SubscriptionEntry, []MediaID, []Notification, error) {
+	tx, err := plane.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}
