@@ -68,6 +68,7 @@ const { fakeHlsInstances } = vi.hoisted(() => ({
     recoverMediaError: ReturnType<typeof vi.fn>;
     swapAudioCodec: ReturnType<typeof vi.fn>;
     config: { startPosition: number };
+    userConfig?: { startLevel?: number; abrBandWidthUpFactor?: number };
     sources: string[];
   }>,
 }));
@@ -103,7 +104,11 @@ vi.mock("hls.js", () => {
     sources: string[] = [];
     private nextFragStart = 0;
 
-    constructor(userConfig?: { startPosition?: number }) {
+    constructor(userConfig?: {
+      startPosition?: number;
+      startLevel?: number;
+      abrBandWidthUpFactor?: number;
+    }) {
       this.config = { startPosition: userConfig?.startPosition ?? -1 };
       const emit = (event: string, data?: unknown) =>
         this.handlers.get(event)?.forEach((handler) => handler(event, data));
@@ -123,6 +128,7 @@ vi.mock("hls.js", () => {
         recoverMediaError: this.recoverMediaError,
         swapAudioCodec: this.swapAudioCodec,
         config: this.config,
+        userConfig,
         sources: this.sources,
       });
     }
@@ -2719,6 +2725,30 @@ describe("usePlayer", () => {
       // A second request while HLS is active is not a switch.
       fireEvent.click(screen.getByText("switch-hls"));
       expect(screen.getByTestId("switch-result")).toHaveTextContent("false");
+    });
+
+    it("starts hls.js on the lowest rung with a conservative up-switch (CORE-0023)", async () => {
+      vi.mocked(Hls.isSupported).mockReturnValue(true);
+      vi.mocked(fetchPlaybackInfo).mockResolvedValue({
+        ...inventory,
+        streams: [
+          inventory.streams[0],
+          {
+            ...inventory.streams[1],
+            renditions: [
+              { id: "720", height: 720, bandwidth: 4_000_000 },
+              { id: "480", height: 480, bandwidth: 1_500_000 },
+            ],
+          },
+        ],
+      });
+      render(<Harness />);
+      await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+      fireEvent.click(screen.getByText("switch-hls"));
+      await waitFor(() => expect(fakeHlsInstances).toHaveLength(1));
+      const config = fakeHlsInstances[0].userConfig;
+      expect(config?.startLevel).toBe(0);
+      expect(config?.abrBandWidthUpFactor).toBeLessThan(0.7);
     });
 
     describe("rendition pin across a stream-token refresh", () => {

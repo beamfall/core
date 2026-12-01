@@ -12,7 +12,13 @@
 - [x] 2.3 ETA decision table, and FilePath seek served by a fast encoder vs restart of a slow one
 - [x] 2.4 Frontier ignores segments past a gap
 
-## 3. Deferred
+## 3. Pacing lead and web ABR
 
-- [ ] 3.1 Web player `startLevel` hint and conservative hls.js up-switch (needs a `playbackInfo` wire field)
-- [ ] 3.2 Manual macOS receipts for CORE-0022 and CORE-0023 under `docs/release/evidence/`
+- [x] 3.1 Single 8-segment pacing lead replaces the 16/6 water marks
+- [x] 3.2 On-demand producer test: pause past segment 2 + lead, segment 3 resumes the same process
+- [x] 3.3 Web player starts hls.js on the sustainable rung with a seeded estimate and a 0.5 up-switch
+      factor (`hlsConfig.ts`), with config and player tests
+
+## 4. Deferred
+
+- [ ] 4.1 Manual macOS receipts for CORE-0022 and CORE-0023 under `docs/release/evidence/`

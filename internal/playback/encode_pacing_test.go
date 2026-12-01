@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/governor"
 )
 
 // testClock is a manually advanced clock for Sessions.now.
@@ -60,8 +61,8 @@ func layTestSegments(t *testing.T, dir string, from, to int) {
 
 // TestEncodeAheadPausesAndResumesSameProcess covers CORE-0022: a viewer that
 // stops requesting at segment 2 leaves the encoder paused once the frontier is
-// encodeAheadHighWater ahead; a request still well behind the frontier keeps it
-// paused, one within encodeAheadLowWater resumes the same process, and a paused
+// more than encodeAheadLead ahead; a request still well behind the frontier keeps it
+// paused, one within encodeAheadLead resumes the same process, and a paused
 // session stays admitted and is torn down within the reap bound.
 func TestEncodeAheadPausesAndResumesSameProcess(t *testing.T) {
 	if !ffmpeg.SupportsHLSPause {
@@ -101,7 +102,7 @@ func TestEncodeAheadPausesAndResumesSameProcess(t *testing.T) {
 		t.Fatal("request far behind the frontier resumed the encoder")
 	}
 
-	// Segment 13 is within encodeAheadLowWater of frontier 19: resume, no restart.
+	// Segment 13 is within encodeAheadLead of frontier 19: resume, no restart.
 	if _, err := filePath720(sessions, key, "720p/seg00013.m4s"); err != nil {
 		t.Fatalf("seg13: %v", err)
 	}
@@ -277,5 +278,98 @@ func TestScanFrontierStopsAtGap(t *testing.T) {
 	}
 	if got, _ := h.scanFrontier("rung", 12); got != 11 {
 		t.Fatalf("frontier with nothing at base = %d, want 11 (base-1)", got)
+	}
+}
+
+// sessionFrontier reads the session's cached frontier under the manager lock.
+func sessionFrontier(sessions *Sessions, session *hlsSession) int {
+	sessions.mu.Lock()
+	defer sessions.mu.Unlock()
+	return session.frontier
+}
+
+// waitFrontier waits for the pacing watcher to observe frontier, then for a
+// few more watcher ticks so its pause decision for that frontier is made.
+func waitFrontier(t *testing.T, sessions *Sessions, session *hlsSession, frontier int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for sessionFrontier(sessions, session) < frontier {
+		if time.Now().After(deadline) {
+			t.Fatalf("watcher never observed frontier %d", frontier)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	time.Sleep(sessions.stallTimeout)
+}
+
+// TestEncodeAheadLeadPacesOnDemandProducer covers the CORE-0022 acceptance
+// scenario segment by segment: the encoder produces segments one at a time,
+// the viewer stops requesting at segment 2, and the encoder is paused exactly
+// when its frontier passes 2+encodeAheadLead. A request for segment 3 resumes
+// the same process, which pauses again one segment later: the lead stays
+// bounded. While paused the session keeps its admission charge and governor
+// lease.
+func TestEncodeAheadLeadPacesOnDemandProducer(t *testing.T) {
+	if !ffmpeg.SupportsHLSPause {
+		t.Skip("HLS process-group pause is unsupported on this platform")
+	}
+	t.Parallel()
+	g := governor.New()
+	transcoder := &fakeTranscoder{holdChild: true, segmentsToLay: 3, launch: progressEncoder}
+	sessions := newTestSessions(t, transcoder, t.TempDir(), nil)
+	sessions.SetGovernor(g)
+	sessions.stallTimeout = 40 * time.Millisecond
+	key := SessionKey{SessionID: "session-default", MediaID: "media-alpha"}
+
+	for seg := 0; seg <= 2; seg++ {
+		if _, err := filePath720(sessions, key, fmt.Sprintf("720p/seg%05d.m4s", seg)); err != nil {
+			t.Fatalf("seg%d: %v", seg, err)
+		}
+	}
+	session, run := currentRun(t, sessions, key)
+	proc := run.proc
+	rungDir := filepath.Join(session.dir, "720p")
+
+	// The encoder produces one segment at a time; the viewer stays at 2.
+	pauseAt := 2 + encodeAheadLead + 1
+	for seg := 3; seg < pauseAt; seg++ {
+		layTestSegments(t, rungDir, seg, seg)
+		waitFrontier(t, sessions, session, seg)
+		if run.paused.Load() {
+			t.Fatalf("encoder paused at frontier %d, within the %d-segment lead of segment 2", seg, encodeAheadLead)
+		}
+	}
+	layTestSegments(t, rungDir, pauseAt, pauseAt)
+	waitFrontier(t, sessions, session, pauseAt)
+	if !run.paused.Load() {
+		t.Fatalf("encoder not paused at frontier %d, past the lead of segment 2", pauseAt)
+	}
+	if keys := chargedKeys(sessions); len(keys) != 1 || keys[0] != key {
+		t.Fatalf("charged keys while paused = %v, want [%v]", keys, key)
+	}
+	if got := g.ActiveTranscodes(); got != 1 {
+		t.Fatalf("governor transcode leases while paused = %d, want 1", got)
+	}
+
+	// Segment 3 is on disk and within the lead of the frontier: resume the
+	// same process, no restart.
+	if _, err := filePath720(sessions, key, "720p/seg00003.m4s"); err != nil {
+		t.Fatalf("seg3: %v", err)
+	}
+	if run.paused.Load() {
+		t.Fatal("request for segment 3 left the encoder paused")
+	}
+	if n := transcoder.startCount(); n != 1 {
+		t.Fatalf("encoder starts = %d, want 1 (resume, not restart)", n)
+	}
+	if _, cur := currentRun(t, sessions, key); cur != run || cur.proc != proc {
+		t.Fatal("resume replaced the encoder process")
+	}
+
+	// One more segment puts the encoder past the lead of segment 3 again.
+	layTestSegments(t, rungDir, pauseAt+1, pauseAt+1)
+	waitFrontier(t, sessions, session, pauseAt+1)
+	if !run.paused.Load() {
+		t.Fatalf("encoder not paused again at frontier %d, past the lead of segment 3", pauseAt+1)
 	}
 }

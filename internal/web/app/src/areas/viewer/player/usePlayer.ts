@@ -27,6 +27,7 @@ import {
   unavailableReason,
 } from "../lib/playback";
 import { resolvePreferences } from "../lib/preferences";
+import { readQualityChoice } from "../lib/qualityChoice";
 import {
   hlsLevelIndex,
   playbackDurationSeconds,
@@ -36,6 +37,7 @@ import {
 } from "../lib/transport";
 import type { StartTracks } from "../lib/watchQueue";
 import { remoteHoldsAutoplay, remotePlayStateMark } from "../remote/remoteControl";
+import { hlsConfigFor } from "./hlsConfig";
 import {
   freshRecoveryBudget,
   HLS_FRAG_LOAD_ERROR,
@@ -1339,7 +1341,12 @@ export function usePlayer(
         };
 
         if (useHlsJs) {
-          const hls = new Hls(resume > 0 ? { startPosition: resume } : undefined);
+          // Start on the rung this viewer can sustain and switch up only with
+          // sustained headroom: each switch restarts the server's encoder
+          // (CORE-0023, hlsConfig.ts).
+          const hls = new Hls(
+            hlsConfigFor(target.renditions, readQualityChoice()?.maxBitrate, resume),
+          );
           if (options.pinRendition) pendingLevelPins.set(hls, options.pinRendition);
           hlsRef.current = hls;
           // Fatal-error recovery (policy in hlsRecovery.ts): network errors
