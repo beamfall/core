@@ -46592,6 +46592,22 @@
         "kind": "scalar"
       },
       {
+        "name": "libraryDefaults",
+        "kind": "object",
+        "optional": true,
+        "nullable": true,
+        "children": [
+          {
+            "name": "Icon",
+            "kind": "scalar"
+          },
+          {
+            "name": "Restricted",
+            "kind": "scalar"
+          }
+        ]
+      },
+      {
         "name": "mediaClassLabels",
         "kind": "map",
         "optional": true,
