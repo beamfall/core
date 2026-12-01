@@ -11,6 +11,7 @@ import { useT } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
 import { enrollReturnPath } from "../enroll/returnTo";
+import { AmbientRemotePage } from "../slideshow/AmbientRemotePage";
 import { SlideshowPage } from "../slideshow/SlideshowPage";
 import { useScreensaver } from "../slideshow/useScreensaver";
 import { HiddenUndoNotice, useEngagementEvents } from "./actions";
@@ -310,6 +311,7 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
           <Route path="/settings" element={<ProfileSettingsPage />} />
           <Route path="/view/*" element={<ImageViewerPage />} />
           <Route path="/slideshow" element={<SlideshowPage />} />
+          <Route path="/ambient-remote" element={<AmbientRemotePage />} />
           <Route path="/party" element={<PartyHostPage />} />
           <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
           <Route

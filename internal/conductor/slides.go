@@ -83,21 +83,7 @@ func (a SlideAnchor) Current(t time.Time) SlideAnchor {
 // PreBufferWindow from now, so every member has time to fetch and decode it.
 // Only a member can move the timeline, as with the audio transition.
 func (r *Registry) Slide(id string, profile store.ProfileID, session store.SessionID, s Slides) (Transition, error) {
-	if !s.valid() {
-		return Transition{}, ErrSlides
-	}
-	g, err := r.lookup(id, profile)
-	if err != nil {
-		return Transition{}, err
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if _, ok := g.members[session]; !ok {
-		return Transition{}, ErrNotMember
-	}
-	anchor := SlideAnchor{Slides: s, At: r.now().Add(PreBufferWindow)}
-	g.slides = &anchor
-	return slideTransition(anchor), nil
+	return r.SlideSequence(id, profile, session, s, nil)
 }
 
 // SlideTransition returns the transition that brings a member onto the group's
@@ -114,9 +100,5 @@ func (r *Registry) SlideTransition(id string, profile store.ProfileID) (Transiti
 	if g.slides == nil {
 		return Transition{}, false, nil
 	}
-	return slideTransition(g.slides.Current(r.now())), true, nil
-}
-
-func slideTransition(anchor SlideAnchor) Transition {
-	return Transition{Item: anchor.Item, PresentAt: anchor.At, Paused: anchor.Paused, Slide: &anchor}
+	return g.slideTransitionLocked(g.slides.Current(r.now())), true, nil
 }

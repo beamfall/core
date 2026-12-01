@@ -39,6 +39,16 @@ export const slideshowStrings = {
     slideshowEmpty: "There are no images to show here.",
     slideshowFailed: "The slideshow couldn't load.",
     slideshowKeys: "Space pause · ← → step · O overlay · D Dark Room · F full screen · S settings",
+    ambientRemoteTitle: "Ambient remote",
+    ambientRemoteWaiting: "Start a slideshow on a TV in an Ambient Group and it appears here.",
+    ambientRemotePause: "Pause",
+    ambientRemoteResume: "Resume",
+    ambientRemoteSkip: "Skip",
+    ambientRemoteFavourite: "Favourite",
+    ambientRemoteFavourited: "Favourited",
+    ambientRemoteHide: "Hide from Ambient",
+    ambientRemoteOpen: "Open on this device",
+    ambientRemoteFailed: "The slideshow didn't respond. Try again.",
   },
   fr: {
     slideshowAction: "Diaporama",
@@ -80,6 +90,17 @@ export const slideshowStrings = {
     slideshowFailed: "Le diaporama n'a pas pu se charger.",
     slideshowKeys:
       "Espace pause · ← → défiler · O superposition · D chambre noire · F plein écran · S réglages",
+    ambientRemoteTitle: "Télécommande Ambiance",
+    ambientRemoteWaiting:
+      "Lancez un diaporama sur une TV d'un groupe Ambiance : il apparaîtra ici.",
+    ambientRemotePause: "Pause",
+    ambientRemoteResume: "Reprendre",
+    ambientRemoteSkip: "Passer",
+    ambientRemoteFavourite: "Favori",
+    ambientRemoteFavourited: "En favori",
+    ambientRemoteHide: "Masquer de l'Ambiance",
+    ambientRemoteOpen: "Ouvrir sur cet appareil",
+    ambientRemoteFailed: "Le diaporama n'a pas répondu. Réessayez.",
   },
   de: {
     slideshowAction: "Diashow",
@@ -121,6 +142,17 @@ export const slideshowStrings = {
     slideshowFailed: "Die Diashow konnte nicht geladen werden.",
     slideshowKeys:
       "Leertaste Pause · ← → blättern · O Einblendung · D Dunkelkammer · F Vollbild · S Einstellungen",
+    ambientRemoteTitle: "Ambient-Fernbedienung",
+    ambientRemoteWaiting:
+      "Starte eine Diashow auf einem Fernseher einer Ambient-Gruppe, dann erscheint sie hier.",
+    ambientRemotePause: "Pause",
+    ambientRemoteResume: "Fortsetzen",
+    ambientRemoteSkip: "Überspringen",
+    ambientRemoteFavourite: "Favorit",
+    ambientRemoteFavourited: "Favorisiert",
+    ambientRemoteHide: "Aus Ambient ausblenden",
+    ambientRemoteOpen: "Auf diesem Gerät öffnen",
+    ambientRemoteFailed: "Die Diashow hat nicht reagiert. Versuche es erneut.",
   },
   es: {
     slideshowAction: "Presentación",
@@ -162,6 +194,17 @@ export const slideshowStrings = {
     slideshowFailed: "No se pudo cargar la presentación.",
     slideshowKeys:
       "Espacio pausa · ← → pasar · O superposición · D cuarto oscuro · F pantalla completa · S ajustes",
+    ambientRemoteTitle: "Mando Ambiente",
+    ambientRemoteWaiting:
+      "Inicia una presentación en una TV de un grupo Ambiente y aparecerá aquí.",
+    ambientRemotePause: "Pausa",
+    ambientRemoteResume: "Reanudar",
+    ambientRemoteSkip: "Saltar",
+    ambientRemoteFavourite: "Favorito",
+    ambientRemoteFavourited: "En favoritos",
+    ambientRemoteHide: "Ocultar de Ambiente",
+    ambientRemoteOpen: "Abrir en este dispositivo",
+    ambientRemoteFailed: "La presentación no respondió. Inténtalo de nuevo.",
   },
   pt: {
     slideshowAction: "Apresentação",
@@ -203,5 +246,16 @@ export const slideshowStrings = {
     slideshowFailed: "Não foi possível carregar a apresentação.",
     slideshowKeys:
       "Espaço pausa · ← → avançar · O sobreposição · D câmara escura · F ecrã inteiro · S definições",
+    ambientRemoteTitle: "Comando Ambiente",
+    ambientRemoteWaiting:
+      "Inicie uma apresentação numa TV de um grupo Ambiente e ela aparece aqui.",
+    ambientRemotePause: "Pausar",
+    ambientRemoteResume: "Retomar",
+    ambientRemoteSkip: "Saltar",
+    ambientRemoteFavourite: "Favorito",
+    ambientRemoteFavourited: "Nos favoritos",
+    ambientRemoteHide: "Ocultar do Ambiente",
+    ambientRemoteOpen: "Abrir neste dispositivo",
+    ambientRemoteFailed: "A apresentação não respondeu. Tente novamente.",
   },
 };

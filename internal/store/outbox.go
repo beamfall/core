@@ -867,6 +867,9 @@ type GroupSyncPayload struct {
 	IntervalMS int64  `json:"intervalMS,omitempty"`
 	FadeMS     int64  `json:"fadeMS,omitempty"`
 	Queue      string `json:"queue,omitempty"`
+	// Hidden lists the items the remote hid from the slide sequence
+	// (CORE-2990): members drop them before counting SlideIndex.
+	Hidden []string `json:"hidden,omitempty"`
 }
 
 // GroupSyncSignalValid reports whether signal is a member of the closed

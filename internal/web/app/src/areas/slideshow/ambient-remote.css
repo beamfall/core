@@ -1,0 +1,42 @@
+/* The Ambient remote (CORE-2990): art first, one primary action, quiet metadata. */
+.ambient-remote {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 28rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}
+.ambient-remote h1 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ambient-remote-empty,
+.ambient-remote-slide figcaption {
+  color: var(--text-muted);
+}
+.ambient-remote-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.ambient-remote-slide > img,
+.ambient-remote-slide > div {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+}
+.ambient-remote-transport,
+.ambient-remote-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+}
+.ambient-remote-error {
+  color: var(--text-muted);
+  text-align: center;
+}
