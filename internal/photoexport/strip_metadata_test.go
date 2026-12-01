@@ -3,6 +3,7 @@ package photoexport
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -93,7 +94,7 @@ func TestExportStripsPhotoMetadataWhenSettingOn(t *testing.T) {
 			if got := exportedBytes(t, dest, item.Files[0]); !bytes.Equal(got, stripped) {
 				t.Fatalf("exported still = %x, want stripped %x", got, stripped)
 			}
-			// photometa leaves a video part unchanged; it is still exported.
+			// A motion part photometa does not recognise is exported as is.
 			if got := exportedBytes(t, dest, item.Files[1]); !bytes.Contains(got, []byte("motion")) {
 				t.Fatalf("motion part = %q", got)
 			}
@@ -174,5 +175,76 @@ func TestExportStripRefusesMalformedPhoto(t *testing.T) {
 	// The still is the item's first file, so nothing reached the export.
 	if entries, err := os.ReadDir(filepath.Join(dest, originalsDir, "m1")); err != nil || len(entries) != 0 {
 		t.Fatalf("export wrote %v (%v) after a refused strip", entries, err)
+	}
+}
+
+// gpsMovie is a QuickTime movie whose user data carries a ©xyz location, and
+// the same movie as the stripper writes it: the atom retyped to free and its
+// payload zeroed, every other byte where it was.
+func gpsMovie() (original, stripped []byte) {
+	atom := func(typ string, body []byte) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), append([]byte(typ), body...)...) // #nosec G115 -- test atoms are a few bytes long
+	}
+	xyz := atom("\xa9xyz", []byte("\x00\x16\x15\xc7"+gpsMarker))
+	head := atom("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
+	mdat := atom("mdat", []byte("FRAME-DATA"))
+	original = append(append(append([]byte{}, head...), atom("moov", atom("udta", xyz))...), mdat...)
+	blank := atom("free", make([]byte, len(xyz)-8))
+	stripped = append(append(append([]byte{}, head...), atom("moov", atom("udta", blank))...), mdat...)
+	return original, stripped
+}
+
+// A Live Photo's QuickTime motion part loses its location with the setting on.
+func TestExportStripsLivePhotoMotionLocation(t *testing.T) {
+	still, _ := gpsJPEG()
+	movie, stripped := gpsMovie()
+	st := gpsPhotoStore(t, still)
+	st.strip = true
+	item := st.items["m1"]
+	item.Files[1] = writeOriginal(t, t.TempDir(), "photo.mov", movie, "", 1)
+	st.items["m1"] = item
+	dest := t.TempDir()
+	if _, err := NewService(st, nil).Export(context.Background(), "lib", dest); err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	got := itemByID(t, readManifest(t, dest), "m1")
+	if b := exportedBytes(t, dest, got.Files[1]); !bytes.Equal(b, stripped) {
+		t.Fatalf("motion part = %x, want %x", b, stripped)
+	}
+}
+
+// A video item is stripped only when its Library is a photo Library; a failed
+// lookup strips, as a failed read of the setting does.
+func TestExportStripsVideoLocationInPhotoLibrary(t *testing.T) {
+	movie, stripped := gpsMovie()
+	for _, tc := range []struct {
+		name string
+		pred PhotoLibraryPredicate
+		want []byte
+	}{
+		{name: "photo library", pred: func(context.Context, store.LibraryID) (bool, error) { return true, nil }, want: stripped},
+		{name: "lookup error", pred: func(context.Context, store.LibraryID) (bool, error) { return false, errors.New("db closed") }, want: stripped},
+		{name: "other library", pred: func(context.Context, store.LibraryID) (bool, error) { return false, nil }, want: movie},
+		{name: "no predicate", want: movie},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := gpsPhotoStore(t, movie)
+			st.strip = true
+			item := st.items["m1"]
+			item.Media.Class = store.MediaClassVideo
+			item.Files = item.Files[:1]
+			item.Files[0] = writeOriginal(t, t.TempDir(), "clip.mov", movie, "", 0)
+			st.items["m1"] = item
+			svc := NewService(st, nil)
+			svc.SetPhotoLibrary(tc.pred)
+			dest := t.TempDir()
+			if _, err := svc.Export(context.Background(), "lib", dest); err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			got := itemByID(t, readManifest(t, dest), "m1")
+			if b := exportedBytes(t, dest, got.Files[0]); !bytes.Equal(b, tc.want) {
+				t.Fatalf("video = %x, want %x", b, tc.want)
+			}
+		})
 	}
 }

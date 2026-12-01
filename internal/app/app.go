@@ -910,6 +910,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
 	mediaHTTP.SetSelectors(partSelectors)
+	mediaHTTP.SetPhotoLibrary(func(library store.Library) bool { return photoLibrary(plugins, library) })
 	mediaHTTP.SetAssets(assetService)
 	mediaHTTP.SetSubtitles(ffmpegRunner, filepath.Join(cfg.DataDir, "subtitles"))
 	// Bounded RAM hot-segment fan-out cache: only enabled when the
@@ -1620,6 +1621,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// same libencrypt seam that serves Encrypted-Library bytes recovers byte-exact
 	// originals from at-rest ciphertext; a Sealed Library is absent until Unsealed.
 	photoExport := photoexport.NewService(st, appLibEncryptDBCipher{manager: libEncryptManager})
+	photoExport.SetPhotoLibrary(func(ctx context.Context, id store.LibraryID) (bool, error) {
+		libraries, err := st.Libraries(ctx, store.LibraryFilter{AllowedIDs: []store.LibraryID{id}, Revealed: true})
+		if err != nil {
+			return false, err
+		}
+		for _, library := range libraries {
+			if library.ID == id {
+				return photoLibrary(plugins, library), nil
+			}
+		}
+		return false, errors.New("photo export: library not found")
+	})
 	jobRegistry.Register(photoexport.JobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
 		return jobs.Result{}, photoExport.RunJob(ctx, job.Payload)
 	})
@@ -4984,4 +4997,16 @@ func transcodeCapSource(stored store.TranscodeConfig, envCap int) string {
 	default:
 		return "automatic"
 	}
+}
+
+// photoLibrary reports whether a Library's Plugin declares the image media
+// class: such a Library holds photos, so its video items are phone videos
+// whose location metadata is stripped like a photo's (CORE-3805 follow-up).
+// Core reads only the declared class, never the Plugin's identity.
+func photoLibrary(plugins *plugin.Registry, library store.Library) bool {
+	if library.PluginID == nil || plugins == nil {
+		return false
+	}
+	bundle, ok := plugins.Bundle(plugin.ID(*library.PluginID))
+	return ok && slices.Contains(bundle.MediaClasses, string(store.MediaClassImage))
 }

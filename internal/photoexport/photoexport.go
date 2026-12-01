@@ -21,12 +21,17 @@
 // written through photometa without their location and device metadata, the
 // manifest digests describe those written bytes, and the location fields and
 // memberships the scan derived from the photo are left out of the manifest.
+// A Live Photo's motion part is an image-class file and is stripped with its
+// still; a video-class item is stripped the same way when its Library is a
+// photo Library (SetPhotoLibrary). Files stream from disk through the
+// stripper, so a video of any size is never held in memory whole.
 package photoexport
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,9 +97,21 @@ func (p JobPayload) Marshal() ([]byte, error) { return json.Marshal(p) }
 // Service runs photo-export jobs over a Store, decrypting Encrypted-Library
 // originals through the ByteDecryptor.
 type Service struct {
-	store     Store
-	decryptor ByteDecryptor
-	now       func() time.Time
+	store        Store
+	decryptor    ByteDecryptor
+	photoLibrary PhotoLibraryPredicate
+	now          func() time.Time
+}
+
+// PhotoLibraryPredicate reports whether a Library holds photos (its Plugin
+// declares the image class), so its video items are phone videos whose
+// location metadata is stripped like a photo's. An error strips.
+type PhotoLibraryPredicate func(ctx context.Context, libraryID store.LibraryID) (bool, error)
+
+// SetPhotoLibrary wires the photo Library predicate. Nil (the default) strips
+// no video-class item.
+func (s *Service) SetPhotoLibrary(pred PhotoLibraryPredicate) {
+	s.photoLibrary = pred
 }
 
 // NewService builds a Service. decryptor may be nil when no Encrypted Library is
@@ -220,6 +237,14 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 		strip = true
 	}
 
+	// Video items are stripped only in a photo Library; a failed lookup strips.
+	stripVideo := false
+	if strip && s.photoLibrary != nil {
+		if stripVideo, err = s.photoLibrary(ctx, libraryID); err != nil {
+			stripVideo = true
+		}
+	}
+
 	man := Manifest{
 		Version:          ManifestVersion,
 		ExportedAt:       s.now().UTC(),
@@ -234,7 +259,8 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 			return Manifest{}, fmt.Errorf("export item %s: %w", id, err)
 		}
 		man.Encrypted = man.Encrypted || item.Encrypted
-		mi, err := s.writeItem(dest, item, strip)
+		itemStrip := strip && (item.Media.Class == store.MediaClassImage || (stripVideo && item.Media.Class == store.MediaClassVideo))
+		mi, err := s.writeItem(dest, item, itemStrip)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("write item %s: %w", id, err)
 		}
@@ -253,11 +279,10 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 
 // writeItem writes one item's files under originals/<mediaID>/ and returns its
 // manifest entry. Every (Version, Part) file is emitted, so a RAW+JPEG pair or a
-// Live Photo (still + motion) round-trips intact. With strip set, an image-class
-// item's files lose their location and device metadata and its location fields
-// and memberships are dropped; every digest is of the bytes actually written.
+// Live Photo (still + motion) round-trips intact. With strip set, the item's
+// files lose their location and device metadata and its location fields and
+// memberships are dropped; every digest is of the bytes actually written.
 func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (ManifestItem, error) {
-	strip = strip && item.Media.Class == store.MediaClassImage
 	itemDir := filepath.Join(dest, originalsDir, safeComponent(string(item.Media.ID)))
 	if err := os.MkdirAll(itemDir, 0o700); err != nil {
 		return ManifestItem{}, err
@@ -273,21 +298,13 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 
 	for i, f := range item.Files {
 		name := exportFileName(i, f)
-		plain, err := s.fileBytes(item, f)
+		digest, err := s.writeFile(filepath.Join(itemDir, name), item, f, strip)
 		if err != nil {
-			return ManifestItem{}, err
-		}
-		if strip {
-			if plain, err = stripPhoto(plain); err != nil {
-				return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
-			}
-		}
-		if err := writeFileAtomic(filepath.Join(itemDir, name), plain); err != nil {
-			return ManifestItem{}, err
+			return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
 		}
 		mi.Files = append(mi.Files, ManifestFile{
 			RelPath:            filepath.ToSlash(filepath.Join(originalsDir, safeComponent(string(item.Media.ID)), name)),
-			ContentFingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(plain)),
+			ContentFingerprint: "sha256:" + digest,
 			VersionLabel:       f.VersionLabel,
 			PartOrdinal:        f.PartOrdinal,
 		})
@@ -319,37 +336,54 @@ func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (Man
 	return mi, nil
 }
 
-// fileBytes returns the byte-exact original for one file: the at-rest ciphertext
-// decrypted for an Encrypted Library, or the file read as-is for a plaintext one.
-func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, error) {
+// writeFile writes one file's byte-exact original, or with strip set the
+// original without its location and device metadata, to path and returns the
+// hex SHA-256 of the bytes written. A plaintext file streams from disk; an
+// Encrypted Library's file is decrypted whole through the cipher seam.
+func (s *Service) writeFile(path string, item store.ExportItem, f store.ExportFile, strip bool) (string, error) {
+	var src io.ReaderAt
+	var size int64
 	if item.Encrypted {
 		if s.decryptor == nil {
-			return nil, ErrNoDecryptor
+			return "", ErrNoDecryptor
 		}
 		// The object identity is the file's persisted content fingerprint —
 		// never its path. A file without one has no immutable identity and the
 		// export fails closed rather than guessing.
 		if f.ContentFingerprint == "" {
-			return nil, errors.New("photoexport: encrypted file has no content fingerprint")
+			return "", errors.New("photoexport: encrypted file has no content fingerprint")
 		}
-		return s.decryptor.DecryptBytes(item.Media.LibraryID, f.Path, encryptedClassMediaBytes, f.ContentFingerprint)
+		plain, err := s.decryptor.DecryptBytes(item.Media.LibraryID, f.Path, encryptedClassMediaBytes, f.ContentFingerprint)
+		if err != nil {
+			return "", err
+		}
+		src, size = bytes.NewReader(plain), int64(len(plain))
+	} else {
+		file, err := os.Open(f.Path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return "", err
+		}
+		src, size = file, info.Size()
 	}
-	return os.ReadFile(f.Path)
-}
-
-// stripPhoto returns plain without its location and device metadata, or plain
-// itself for a format photometa leaves unchanged. A recognised image that does
-// not parse fails the export rather than being written with its metadata, the
-// same refusal the media byte route makes.
-func stripPhoto(plain []byte) ([]byte, error) {
-	view, err := photometa.Strip(bytes.NewReader(plain), int64(len(plain)))
-	if err != nil {
-		return nil, fmt.Errorf("strip photo metadata: %w", err)
+	var body io.Reader = io.NewSectionReader(src, 0, size)
+	if strip {
+		// A recognised photo or video that does not parse fails the export
+		// rather than being written with its metadata, the same refusal the
+		// media byte route makes.
+		view, err := photometa.Strip(src, size)
+		if err != nil {
+			return "", fmt.Errorf("strip photo metadata: %w", err)
+		}
+		if view != nil {
+			body = view
+		}
 	}
-	if view == nil {
-		return plain, nil
-	}
-	return io.ReadAll(view)
+	return writeStreamAtomic(path, body)
 }
 
 // isLocationField reports whether a Media field carries where a photo was
@@ -407,28 +441,36 @@ func safeComponent(s string) string {
 // leaves a half-written original or manifest. The file is 0600 (invariant 5: the
 // export may contain decrypted Encrypted-Library bytes).
 func writeFileAtomic(path string, data []byte) error {
+	_, err := writeStreamAtomic(path, bytes.NewReader(data))
+	return err
+}
+
+// writeStreamAtomic is writeFileAtomic for a stream; it returns the hex
+// SHA-256 of the bytes written.
+func writeStreamAtomic(path string, r io.Reader) (string, error) {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".export-*.tmp")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
+	sum := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, sum), r); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return "", err
 	}
 	if err := os.Chmod(tmpPath, 0o600); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return "", err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
-		return err
+		return "", err
 	}
-	return nil
+	return hex.EncodeToString(sum.Sum(nil)), nil
 }

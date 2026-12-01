@@ -53,6 +53,19 @@ type Handler struct {
 	proxyArchiveRoot      string
 	renditionUseMu        sync.Mutex
 	renditionUseAt        map[store.PlaybackRenditionID]time.Time
+	photoLibrary          PhotoLibraryPredicate
+}
+
+// PhotoLibraryPredicate reports whether a Library holds photos (its Plugin
+// declares the image class). The direct byte route strips location metadata
+// from such a Library's video items, which are phone videos, as it does from
+// its stills (CORE-3805 follow-up).
+type PhotoLibraryPredicate func(store.Library) bool
+
+// SetPhotoLibrary wires the photo Library predicate. Nil (the default) strips
+// no video-class item.
+func (h *Handler) SetPhotoLibrary(pred PhotoLibraryPredicate) {
+	h.photoLibrary = pred
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -1972,10 +1985,12 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	// A still is served without its location and device metadata while the
-	// server setting is on (CORE-3805). A failed read of the setting strips.
+	// A still, its Live Photo motion part, and a video in a photo Library are
+	// served without their location and device metadata while the server
+	// setting is on (CORE-3805). A failed read of the setting strips.
 	stripMeta := false
-	if media.Class == store.MediaClassImage {
+	photoVideo := media.Class == store.MediaClassVideo && h.photoLibrary != nil && h.photoLibrary(library)
+	if media.Class == store.MediaClassImage || photoVideo {
 		stripMeta, _ = h.store.StripPhotoMetadata(r.Context())
 	}
 

@@ -3,6 +3,7 @@ package mediahttp
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -41,10 +42,37 @@ func gpsJPEG() (original, stripped []byte) {
 // with a direct token for it.
 func newPhotoHandler(t *testing.T, body []byte) (*Handler, *store.Store, string) {
 	t.Helper()
+	return newMediaHandler(t, "photo.jpg", "jpg", store.MediaClassImage, body)
+}
+
+// gpsMovie is a QuickTime movie whose user data carries a ©xyz location, and
+// the same movie as the stripper should serve it: the atom retyped to free
+// and its payload zeroed, every other byte where it was.
+func gpsMovie() (original, stripped []byte) {
+	atom := func(typ string, body []byte) []byte {
+		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), append([]byte(typ), body...)...)
+	}
+	xyz := atom("\xa9xyz", []byte("\x00\x16\x15\xc7"+photoGPSMarker))
+	head := atom("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
+	mdat := atom("mdat", []byte("FRAME-DATA"))
+	original = append(append(append([]byte{}, head...), atom("moov", atom("udta", xyz))...), mdat...)
+	blank := atom("free", make([]byte, len(xyz)-8))
+	stripped = append(append(append([]byte{}, head...), atom("moov", atom("udta", blank))...), mdat...)
+	return original, stripped
+}
+
+// newMediaHandler imports body as a Media of the given class and returns a
+// handler with a direct token for it.
+func newMediaHandler(t *testing.T, name, container string, class store.MediaClass, body []byte) (*Handler, *store.Store, string) {
+	t.Helper()
 	st := storetest.Open(t)
 	ctx := context.Background()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "photo.jpg")
+	path := filepath.Join(dir, name)
+	codec := ""
+	if class != store.MediaClassImage {
+		codec = "h264"
+	}
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +80,9 @@ func newPhotoHandler(t *testing.T, body []byte) (*Handler, *store.Store, string)
 		LibraryID:          "library-local",
 		Path:               path,
 		Title:              "photo",
-		Container:          "jpg",
-		Class:              store.MediaClassImage,
+		Container:          container,
+		Class:              class,
+		Codec:              codec,
 		ContentFingerprint: store.HashMediaFilePath(path),
 		SizeBytes:          int64(len(body)),
 		ModTime:            time.Unix(50, 0).UTC(),
@@ -142,5 +171,51 @@ func TestDirectRefusesMalformedPhotoWhileStripping(t *testing.T) {
 	h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
 	if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte("GPS")) {
 		t.Fatalf("status = %d body = %q, want 404 without the file", rec.Code, rec.Body.String())
+	}
+}
+
+// A Live Photo motion part (image class) and a video in a photo Library are
+// served without their location; a video elsewhere is served unchanged.
+func TestDirectStripsVideoLocation(t *testing.T) {
+	original, stripped := gpsMovie()
+	for _, tc := range []struct {
+		name         string
+		class        store.MediaClass
+		photoLibrary PhotoLibraryPredicate
+		want         []byte
+	}{
+		{name: "live photo motion", class: store.MediaClassImage, want: stripped},
+		{name: "video in photo library", class: store.MediaClassVideo, photoLibrary: func(store.Library) bool { return true }, want: stripped},
+		{name: "video in other library", class: store.MediaClassVideo, photoLibrary: func(store.Library) bool { return false }, want: original},
+		{name: "video without predicate", class: store.MediaClassVideo, want: original},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, token := newMediaHandler(t, "clip.mov", "mov", tc.class, original)
+			h.SetPhotoLibrary(tc.photoLibrary)
+			rec := httptest.NewRecorder()
+			h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+			}
+			if !bytes.Equal(rec.Body.Bytes(), tc.want) {
+				t.Fatalf("body = %q, want %q", rec.Body.Bytes(), tc.want)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil)
+			req.Header.Set("Range", "bytes=20-39")
+			rec = httptest.NewRecorder()
+			h.Direct(rec, req)
+			if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), tc.want[20:40]) {
+				t.Fatalf("range: status %d body %q, want %q", rec.Code, rec.Body.Bytes(), tc.want[20:40])
+			}
+		})
+	}
+
+	// A truncated movie in a photo Library is refused, not served.
+	h, _, token := newMediaHandler(t, "clip.mov", "mov", store.MediaClassVideo, original[:len(original)-4])
+	h.SetPhotoLibrary(func(store.Library) bool { return true })
+	rec := httptest.NewRecorder()
+	h.Direct(rec, httptest.NewRequest(http.MethodGet, "/api/media/direct/"+token, nil))
+	if rec.Code != http.StatusNotFound || bytes.Contains(rec.Body.Bytes(), []byte(photoGPSMarker)) {
+		t.Fatalf("status = %d, want 404 without the file", rec.Code)
 	}
 }

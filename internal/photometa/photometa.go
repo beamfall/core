@@ -19,8 +19,13 @@
 //     are properties and stay.
 //   - TIFF and TIFF-based RAW: the GPS IFD is emptied and the XMP and IPTC tag
 //     values are zeroed in place. Make and Model stay: RAW decoders need them.
+//   - QuickTime/MP4 video (Live Photo motion parts, phone videos): location,
+//     device and XMP atoms, QuickTime metadata values and timed metadata
+//     (mebx) sample values are blanked in place at the same size, so no
+//     chunk offset moves and only metadata is ever read (see quicktime.go).
 //
-// Anything else (GIF, BMP, CR3, RAF, unknown bytes) is returned unchanged.
+// Anything else (GIF, BMP, CR3, RAF, Matroska, unknown bytes) is returned
+// unchanged.
 package photometa
 
 import (
@@ -28,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"sync"
 )
 
@@ -53,8 +59,19 @@ type piece struct {
 type View struct {
 	src    io.ReaderAt
 	pieces []piece
+	starts []int64 // output offset of each piece
 	size   int64
 	pos    int64
+}
+
+func newView(src io.ReaderAt, p *plan) *View {
+	starts := make([]int64, len(p.pieces))
+	off := int64(0)
+	for i, pc := range p.pieces {
+		starts[i] = off
+		off += pc.size
+	}
+	return &View{src: src, pieces: p.pieces, starts: starts, size: p.size}
 }
 
 // Size is the exact length of the stripped image.
@@ -66,8 +83,14 @@ func (v *View) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	n := 0
-	start := int64(0)
-	for _, pc := range v.pieces {
+	// A video can carry thousands of blanked runs: find the first piece by
+	// binary search rather than walking from the start on every read.
+	first := sort.Search(len(v.starts), func(i int) bool { return v.starts[i]+v.pieces[i].size > v.pos })
+	if first == len(v.starts) {
+		return 0, io.EOF
+	}
+	start := v.starts[first]
+	for _, pc := range v.pieces[first:] {
 		end := start + pc.size
 		if v.pos >= end {
 			start = end
@@ -202,13 +225,15 @@ func Strip(src io.ReaderAt, size int64) (*View, error) {
 		p, err = stripHEIF(src, size)
 	case isTIFF(head):
 		p, err = stripTIFF(src, size)
+	case isQuickTime(head):
+		p, err = stripQuickTime(src, size)
 	default:
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &View{src: src, pieces: p.pieces, size: p.size}, nil
+	return newView(src, p), nil
 }
 
 // SeekerReaderAt adapts an io.ReadSeeker (a decrypting stream) to io.ReaderAt
