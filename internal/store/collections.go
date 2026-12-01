@@ -12,6 +12,10 @@ import (
 
 var ErrCollectionNotFound = errors.New("collection not found")
 
+// ErrCollectionReadOnly is returned when a viewer edits a private Collection
+// it sees only through a share (CORE-2988): shares grant reads, never edits.
+var ErrCollectionReadOnly = errors.New("collection is shared read-only")
+
 type CollectionID string
 
 type Collection struct {
@@ -29,8 +33,9 @@ type Collection struct {
 	// ResolveCollectionMembers with the caller's LibraryFilter.
 	MemberCount int
 	// OwnerProfileID, when set, makes this a private Collection (CORE-2992):
-	// only that Profile sees, lists or edits it. Empty is the household
-	// Collection every Profile with the Library sees.
+	// only that Profile edits it, and only it and the grantees of its shares
+	// (CORE-2988) see or list it. Empty is the household Collection every
+	// Profile with the Library sees.
 	OwnerProfileID ProfileID
 	// CoverMediaID is the member chosen as the cover, or empty. It is raw
 	// storage: readers expose it only when the member is visible to them
@@ -41,11 +46,55 @@ type Collection struct {
 // Private reports whether the Collection belongs to one Profile.
 func (c Collection) Private() bool { return c.OwnerProfileID != "" }
 
-// visibleTo reports whether a viewer may see the Collection at all: household
-// Collections are visible to everyone with the Library, a private one only to
-// its owner. A filter without a viewer never sees a private Collection.
-func (c Collection) visibleTo(filter LibraryFilter) bool {
-	return c.OwnerProfileID == "" || c.OwnerProfileID == filter.ViewerProfileID
+// collectionViewable reports whether a viewer may see the Collection at all,
+// the one predicate every filtered Collection read goes through (CORE-2988).
+// A household Collection is visible to everyone with the Library. A private
+// one is visible to its owner and to a Profile it is shared with; a shared
+// screen sees it only when it is shared to Ambient. A filter without a viewer
+// never sees a private Collection. collectionVisibilitySQL is the same rule
+// for list queries and must stay in step.
+func collectionViewable(ctx context.Context, reader rowsQueryer, c Collection, filter LibraryFilter) (bool, error) {
+	if c.OwnerProfileID == "" {
+		return true, nil
+	}
+	if filter.ViewerProfileID == "" {
+		return false, nil
+	}
+	if !filter.SharedScreen && c.OwnerProfileID == filter.ViewerProfileID {
+		return true, nil
+	}
+	kind, grantee := collectionShareProfile, filter.ViewerProfileID
+	if filter.SharedScreen {
+		kind, grantee = collectionShareAmbient, ""
+	}
+	rows, err := reader.QueryContext(ctx, `
+		SELECT 1 FROM collection_share
+		WHERE collection_id = ? AND grantee_kind = ? AND grantee_profile_id = ?
+	`, c.ID, kind, grantee)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	found := rows.Next()
+	return found, rows.Err()
+}
+
+// collectionVisibilitySQL is collectionViewable as a WHERE term over the
+// collection alias c, for list queries.
+func collectionVisibilitySQL(filter LibraryFilter) (string, []any) {
+	switch {
+	case filter.ViewerProfileID == "":
+		return "c.owner_profile_id IS NULL", nil
+	case filter.SharedScreen:
+		return `(c.owner_profile_id IS NULL OR EXISTS (
+			SELECT 1 FROM collection_share s
+			WHERE s.collection_id = c.id AND s.grantee_kind = 'ambient'))`, nil
+	default:
+		return `(c.owner_profile_id IS NULL OR c.owner_profile_id = ? OR EXISTS (
+			SELECT 1 FROM collection_share s
+			WHERE s.collection_id = c.id AND s.grantee_kind = 'profile' AND s.grantee_profile_id = ?))`,
+			[]any{filter.ViewerProfileID, filter.ViewerProfileID}
+	}
 }
 
 type CollectionMember struct {
@@ -67,19 +116,19 @@ type CollectionPatch struct {
 }
 
 // Collections lists a Library's household Collections. Private Collections
-// are never listed here; CollectionsForProfile adds the viewer's own.
+// are never listed here; CollectionsForViewer adds the ones the viewer sees.
 func (s *Store) Collections(ctx context.Context, libraryID LibraryID, includeTrashed bool) ([]Collection, error) {
-	return s.collections(ctx, libraryID, "", includeTrashed)
+	return s.collections(ctx, libraryID, LibraryFilter{}, includeTrashed)
 }
 
-// CollectionsForProfile lists a Library's household Collections plus the
-// private Collections owned by profileID (CORE-2992). Other Profiles' private
-// Collections are never returned.
-func (s *Store) CollectionsForProfile(ctx context.Context, libraryID LibraryID, profileID ProfileID, includeTrashed bool) ([]Collection, error) {
-	return s.collections(ctx, libraryID, profileID, includeTrashed)
+// CollectionsForViewer lists a Library's household Collections plus the
+// private Collections the filter's viewer may see: its own and those shared
+// with it (CORE-2992, CORE-2988). The caller checks Library visibility.
+func (s *Store) CollectionsForViewer(ctx context.Context, libraryID LibraryID, filter LibraryFilter, includeTrashed bool) ([]Collection, error) {
+	return s.collections(ctx, libraryID, filter, includeTrashed)
 }
 
-func (s *Store) collections(ctx context.Context, libraryID LibraryID, viewer ProfileID, includeTrashed bool) ([]Collection, error) {
+func (s *Store) collections(ctx context.Context, libraryID LibraryID, filter LibraryFilter, includeTrashed bool) ([]Collection, error) {
 	if libraryID == "" {
 		return nil, ValidationError("library ID is required")
 	}
@@ -96,14 +145,9 @@ func (s *Store) collections(ctx context.Context, libraryID LibraryID, viewer Pro
 	if err != nil {
 		return nil, err
 	}
-	where := "WHERE c.library_id = ?"
-	args := []any{libraryID}
-	if viewer == "" {
-		where += " AND c.owner_profile_id IS NULL"
-	} else {
-		where += " AND (c.owner_profile_id IS NULL OR c.owner_profile_id = ?)"
-		args = append(args, viewer)
-	}
+	visibility, visibilityArgs := collectionVisibilitySQL(filter)
+	where := "WHERE c.library_id = ? AND " + visibility
+	args := append([]any{libraryID}, visibilityArgs...)
 	if !includeTrashed {
 		where += " AND c.trashed_at_ms IS NULL"
 	}
@@ -522,8 +566,13 @@ func (s *Store) ResolveCollectionMembers(ctx context.Context, collectionID Colle
 	if err != nil {
 		return nil, err
 	}
-	if owner != "" && owner != filter.ViewerProfileID {
-		// Another Profile's private Collection answers like an unknown one.
+	viewable, err := collectionViewable(ctx, plane.reader, Collection{ID: collectionID, OwnerProfileID: owner}, filter)
+	if err != nil {
+		return nil, err
+	}
+	if !viewable {
+		// A private Collection the viewer neither owns nor was shared
+		// answers like an unknown one.
 		return []CollectionMember{}, nil
 	}
 	members, err := collectionMembers(ctx, plane.reader, collectionID)
@@ -577,7 +626,7 @@ func (s *Store) AddCollectionMedia(ctx context.Context, collectionID CollectionI
 	if err := s.guardLocked(); err != nil {
 		return Collection{}, err
 	}
-	plane, c, err := s.collectionVisibleLocked(ctx, collectionID, false, filter)
+	plane, c, err := s.collectionEditableLocked(ctx, collectionID, false, filter)
 	if err != nil {
 		return Collection{}, err
 	}
@@ -647,7 +696,7 @@ func (s *Store) RemoveCollectionMedia(ctx context.Context, collectionID Collecti
 	if err := s.guardLocked(); err != nil {
 		return Collection{}, err
 	}
-	plane, _, err := s.collectionVisibleLocked(ctx, collectionID, true, filter)
+	plane, _, err := s.collectionEditableLocked(ctx, collectionID, true, filter)
 	if err != nil {
 		return Collection{}, err
 	}
@@ -707,7 +756,7 @@ func (s *Store) ReorderCollectionMedia(ctx context.Context, collectionID Collect
 	if err := s.guardLocked(); err != nil {
 		return Collection{}, err
 	}
-	plane, _, err := s.collectionVisibleLocked(ctx, collectionID, false, filter)
+	plane, _, err := s.collectionEditableLocked(ctx, collectionID, false, filter)
 	if err != nil {
 		return Collection{}, err
 	}
@@ -828,7 +877,11 @@ func (s *Store) collectionVisibleLocked(ctx context.Context, id CollectionID, in
 	if err != nil {
 		return catalogPlane{}, Collection{}, err
 	}
-	if !c.visibleTo(filter) {
+	viewable, err := collectionViewable(ctx, plane.reader, c, filter)
+	if err != nil {
+		return catalogPlane{}, Collection{}, err
+	}
+	if !viewable {
 		return catalogPlane{}, Collection{}, ErrCollectionNotFound
 	}
 	if err := s.libraryVisibleSQL(ctx, c.LibraryID, filter); err != nil {
@@ -837,8 +890,21 @@ func (s *Store) collectionVisibleLocked(ctx context.Context, id CollectionID, in
 	return plane, c, nil
 }
 
+// collectionEditableLocked is collectionVisibleLocked for member edits: a
+// private Collection the viewer sees only through a share is read-only.
+func (s *Store) collectionEditableLocked(ctx context.Context, id CollectionID, includeTrash bool, filter LibraryFilter) (catalogPlane, Collection, error) {
+	plane, c, err := s.collectionVisibleLocked(ctx, id, includeTrash, filter)
+	if err != nil {
+		return catalogPlane{}, Collection{}, err
+	}
+	if c.Private() && (filter.SharedScreen || c.OwnerProfileID != filter.ViewerProfileID) {
+		return catalogPlane{}, Collection{}, ErrCollectionReadOnly
+	}
+	return plane, c, nil
+}
+
 // VisibleCollection returns a Collection only when the filter may see it: its
-// Library is visible and, if private, the viewer owns it. Anything else is
+// Library is visible and, if private, the viewer owns it or was shared it. Anything else is
 // ErrCollectionNotFound, the same answer as an unknown id.
 func (s *Store) VisibleCollection(ctx context.Context, id CollectionID, includeTrash bool, filter LibraryFilter) (Collection, error) {
 	if id == "" {
@@ -856,8 +922,12 @@ func (s *Store) VisibleCollection(ctx context.Context, id CollectionID, includeT
 // VisibleCollectionCover returns the Collection's cover when the viewer can
 // see that member Media, else empty: a cover never reveals hidden Media.
 func (s *Store) VisibleCollectionCover(ctx context.Context, c Collection, filter LibraryFilter) (MediaID, error) {
-	if c.CoverMediaID == "" || !c.visibleTo(filter) {
+	if c.CoverMediaID == "" {
 		return "", nil
+	}
+	viewable, err := s.collectionViewableNow(ctx, c, filter)
+	if err != nil || !viewable {
+		return "", err
 	}
 	visible, err := s.visibleMediaBatchSQL(ctx, []MediaID{c.CoverMediaID}, filter)
 	if err != nil {

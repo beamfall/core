@@ -186,4 +186,6 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// CORE-2988 adds 0159_collection_share, read shares of a private Collection to
+// Profiles and shared screens, read only by Collection visibility checks.
+const schemaFreezeCatalogMigrations = 155
