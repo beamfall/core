@@ -26,6 +26,7 @@ func PrewarmHardwareProbes(ctx context.Context, hw HardwareEncode, policy Encode
 		prewarmToneMap(ctx, hw.Accel, TransferClassPQ, identity)
 		prewarmSDRDecode(ctx, hw.Accel, "h264", identity)
 		prewarmSDRDecode(ctx, hw.Accel, "hevc", identity)
+		prewarmSDRDecode(ctx, hw.Accel, "av1", identity)
 	}()
 }
 
@@ -66,17 +67,10 @@ func prewarmSDRDecode(ctx context.Context, backend HWAccel, codec, identity stri
 	if ctx.Err() != nil {
 		return
 	}
-	ok := ProbeSDRDeviceDecode(ctx, backend, codec)
+	status := ProbeSDRDeviceDecode(ctx, backend, codec)
 	if ctx.Err() != nil {
 		return
 	}
-	key := sdrDecodeKey{backend: backend, codec: codec, identity: identity}
-	sdrDeviceDecodeMu.Lock()
-	entry, cached := sdrDeviceDecodeVerdicts[key]
-	if !cached {
-		entry = &sharedResolution[bool]{}
-		sdrDeviceDecodeVerdicts[key] = entry
-	}
-	sdrDeviceDecodeMu.Unlock()
-	_, _ = entry.wait(ctx, func() (bool, error) { return ok, nil })
+	entry := sdrDecodeVerdictEntry(sdrDecodeKey{backend: backend, codec: codec, identity: identity})
+	_, _ = entry.wait(ctx, func() (HWAccelStatus, error) { return status, nil })
 }
