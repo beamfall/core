@@ -62,3 +62,65 @@ func TestEntityReadsHideEntitiesWithOnlyHiddenMedia(t *testing.T) {
 		}
 	}
 }
+
+// TestEntityNeighbourReadsHideEntitiesWithOnlyHiddenMedia pins CORE-3832 for
+// related groups, shared neighbors and the operator name picker: the hidden
+// box "Paris" is never listed, as a match or as the neighbor shared.
+func TestEntityNeighbourReadsHideEntitiesWithOnlyHiddenMedia(t *testing.T) {
+	st, lib, media := restrictedEntitiesFixture(t)
+	ctx := context.Background()
+	upsertRelatedEntity(t, st, "entity-lid-4", lib.ID, "lid", "Lid 4")
+	upsertRelatedEntity(t, st, "entity-box-q", lib.ID, "box", "Quay")
+	upsertRelatedEntity(t, st, "entity-maker-z", lib.ID, "maker", "Zed")
+	relateEntities(t, st,
+		EntityRelation{FromEntityID: "entity-lid-4", Name: "lid-of", ToEntityID: "entity-box-p"},
+		EntityRelation{FromEntityID: "entity-box-p", Name: "made-by", ToEntityID: "entity-maker-z"},
+		EntityRelation{FromEntityID: "entity-box-q", Name: "made-by", ToEntityID: "entity-maker-z"},
+		// Quay holds a visible Media, so Zed stays visible and only the
+		// candidate Paris decides the match.
+		EntityRelation{FromEntityID: "entity-box-q", Name: "holds", ToMediaID: media["a"]},
+	)
+	for _, tc := range []struct {
+		name   string
+		filter LibraryFilter
+		want   bool
+	}{{"unrestricted", LibraryFilter{AllLibraries: true}, true}, {"restricted", restrictedEntitiesFilter(), false}} {
+		groups, err := st.RelatedEntityGroups(ctx, "entity-lid-3", tc.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		related := []string{}
+		for _, group := range groups {
+			related = append(related, itemTitles(group.Items)...)
+		}
+		if got := slices.Contains(related, "Paris"); got != tc.want {
+			t.Fatalf("%s related %v, want Paris %v", tc.name, related, tc.want)
+		}
+		anchors := []EntityID{"entity-lid-4", "entity-box-q"}
+		matches, err := st.EntitiesSharingNeighbors(ctx, lib.ID, anchors, nil, tc.filter, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paris := 0
+		for _, match := range matches {
+			if match.Candidate.Title == "Paris" {
+				paris++
+			}
+			for _, via := range match.Via {
+				if via.Title == "Paris" {
+					paris++
+				}
+			}
+		}
+		if got := paris == 2; got != tc.want || (!tc.want && paris != 0) {
+			t.Fatalf("%s shared neighbors %+v list Paris %d times", tc.name, matches, paris)
+		}
+		named, err := st.SearchEntitiesByName(ctx, tc.filter, "box", "Par", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := len(named) == 1 && named[0].Title == "Paris"; got != tc.want {
+			t.Fatalf("%s name search %+v, want Paris %v", tc.name, named, tc.want)
+		}
+	}
+}

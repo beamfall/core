@@ -370,6 +370,13 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 		}
 		entities = append(entities, matches...)
 	}
+	// An Entity whose Media the ceiling hides is never offered (CORE-3832);
+	// the picker has no offsets, so a filtered page may run short.
+	hidden, err := s.hiddenEntitiesLocked(ctx, filter, entities)
+	if err != nil {
+		return nil, err
+	}
+	entities = slices.DeleteFunc(entities, func(entity Entity) bool { return hidden[entity.ID] })
 	// Match SQLite NOCASE (ASCII) so merging per-plane pages preserves order.
 	slices.SortFunc(entities, func(a, b Entity) int {
 		if byTitle := strings.Compare(sqliteNoCase(a.Title), sqliteNoCase(b.Title)); byTitle != 0 {

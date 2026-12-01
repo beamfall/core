@@ -88,6 +88,13 @@ func (s *Store) RelatedEntityGroupsBy(ctx context.Context, entityID EntityID, fi
 	args := make([]any, 0, 5+len(libArgs))
 	args = append(args, RelatedEntityParent, entityID, RelatedEntityChild, entityID, entityID)
 	args = append(args, libArgs...)
+	// A linked Entity whose Media the ceiling hides is not listed (CORE-3832).
+	hidden := ""
+	if visibility := planeEntityVisibility(filter, plane.encrypted, owners[plane.libraryID]); visibility != nil {
+		clause, visibleArgs := visibility.declaredChildrenClause()
+		hidden = " AND " + clause
+		args = append(args, visibleArgs...)
+	}
 	// #nosec G202 -- the interpolated fragment is internally generated placeholders.
 	rows, err := plane.reader.QueryContext(ctx, `
 		WITH linked(id, direction, sort_order) AS (
@@ -101,7 +108,7 @@ func (s *Store) RelatedEntityGroupsBy(ctx context.Context, entityID EntityID, fi
 			MIN(linked.sort_order) AS sort_order
 		FROM linked
 		JOIN entity e ON e.id = linked.id
-		WHERE e.id <> ? AND e.trashed_at_ms IS NULL AND e.library_id IN (`+libIn+`)
+		WHERE e.id <> ? AND e.trashed_at_ms IS NULL AND e.library_id IN (`+libIn+`)`+hidden+`
 		GROUP BY e.id
 		ORDER BY e.kind, direction, (sort_order IS NULL), sort_order, e.title, e.id
 	`, args...)
