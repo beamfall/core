@@ -45,9 +45,9 @@ func (s *Store) RecordItemStateImport(ctx context.Context, state ItemStateImport
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	// The ledger holds the feed's item GUIDs in the shared catalog, so an
-	// Encrypted Library's Subscription is refused like its other entry writes.
-	if err := s.refuseEncryptedSubscriptionLocked(ctx, state.SubscriptionID); err != nil {
+	// The ledger and its replay live in the shared catalog, so an Encrypted
+	// Library's Subscription is refused (CORE-3811).
+	if err := s.plaintextSubscriptionLocked(ctx, state.SubscriptionID); err != nil {
 		return err
 	}
 	_, err := s.catalogW.ExecContext(ctx, `

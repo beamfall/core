@@ -227,7 +227,8 @@ func (s *Store) ApplySubscriptionRetentionPolicies(ctx context.Context) (trashed
 			return trashed, false, err
 		}
 	}
-	return trashed, false, nil
+	retired, err := s.applyPlaneSubscriptionRetention(ctx, time.Now().UTC())
+	return trashed + retired, false, err
 }
 
 // TrashDisabledSweepSkips reports how many retention sweeps were skipped
@@ -258,14 +259,21 @@ func (s *Store) subscriptionRetentionCandidates(ctx context.Context) ([]MediaID,
 	if err := s.flushSubscriptionRetentionActivityLocked(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `
+	return subscriptionRetentionCandidatesSQL(ctx, s.catalogR, retentionLibraryEligible)
+}
+
+// subscriptionRetentionCandidatesSQL lists the retention candidates of one
+// plane; eligible is that plane's Library-eligibility condition.
+func subscriptionRetentionCandidatesSQL(ctx context.Context, reader retentionQueryer, eligible string) ([]MediaID, error) {
+	// #nosec G202 -- eligible is a closed condition chosen by the caller; every value is bound.
+	rows, err := reader.QueryContext(ctx, `
 		WITH entries AS (
 			SELECT sub.id AS subscription_id, sub.retention_kind, sub.retention_n, m.id AS media_id,
 			       se.seen_at_ms, se.feed_position,
 			       ROW_NUMBER() OVER (PARTITION BY sub.id, m.id
 			           ORDER BY se.seen_at_ms DESC, se.feed_position NULLS LAST) AS occurrence
 			`+liveSubscriptionReceipts+`
-			  AND sub.retention_kind IN (?, ?) AND `+retentionLibraryEligible+`
+			  AND sub.retention_kind IN (?, ?) AND `+eligible+`
 		), heads AS (
 			SELECT media_id, retention_kind, retention_n,
 			       ROW_NUMBER() OVER (PARTITION BY subscription_id
@@ -305,7 +313,7 @@ func (s *Store) trashSubscriptionRetentionCandidate(ctx context.Context, id Medi
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	if _, ok, err := subscriptionRetentionPermits(ctx, s.catalogR, s.eventsR, id); err != nil || !ok {
+	if _, ok, err := subscriptionRetentionPermits(ctx, s.catalogR, s.eventsR, id, retentionLibraryEligible); err != nil || !ok {
 		return false, err
 	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
@@ -332,7 +340,7 @@ func (s *Store) commitSubscriptionRetention(ctx context.Context, catalog *sql.Tx
 		return ActivityEntry{}, false, err
 	}
 	defer events.Rollback()
-	libraryID, ok, err := subscriptionRetentionPermits(ctx, catalog, events, id)
+	libraryID, ok, err := subscriptionRetentionPermits(ctx, catalog, events, id, retentionLibraryEligible)
 	if err != nil || !ok {
 		return ActivityEntry{}, false, err
 	}
@@ -417,8 +425,8 @@ type retentionReference struct {
 // cutoff, delete-after-played only once every follower has played it, and
 // keep-all never. A Favorite, Keep flag or pending imported star protects it
 // from every policy. Both writers are held for the final decision.
-func subscriptionRetentionPermits(ctx context.Context, catalog retentionQueryer, events queryRower, id MediaID) (LibraryID, bool, error) {
-	references, err := retentionReferences(ctx, catalog, id)
+func subscriptionRetentionPermits(ctx context.Context, catalog retentionQueryer, events queryRower, id MediaID, eligible string) (LibraryID, bool, error) {
+	references, err := retentionReferences(ctx, catalog, id, eligible)
 	if err != nil || len(references) == 0 {
 		return "", false, err
 	}
@@ -445,9 +453,10 @@ func subscriptionRetentionPermits(ctx context.Context, catalog retentionQueryer,
 	return references[0].libraryID, true, nil
 }
 
-func retentionReferences(ctx context.Context, catalog retentionQueryer, id MediaID) ([]retentionReference, error) {
+func retentionReferences(ctx context.Context, catalog retentionQueryer, id MediaID, eligible string) ([]retentionReference, error) {
+	// #nosec G202 -- eligible is a closed condition chosen by the caller; every value is bound.
 	rows, err := catalog.QueryContext(ctx, `
-		SELECT DISTINCT sub.id, sub.retention_kind, sub.retention_n, m.library_id, `+retentionLibraryEligible+`
+		SELECT DISTINCT sub.id, sub.retention_kind, sub.retention_n, m.library_id, `+eligible+`
 		`+liveSubscriptionReceipts+` AND m.id = ?
 		ORDER BY sub.id
 	`, id)
