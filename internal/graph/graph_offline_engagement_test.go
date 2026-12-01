@@ -151,3 +151,36 @@ func TestReplayOfflineEngagementHonoursExpectedProfile(t *testing.T) {
 		t.Fatal("a refused batch wrote progress")
 	}
 }
+
+// A play held offline and replayed after its history was deleted must not
+// bring the history back (CORE-3838). The replay answers rejected, which is
+// terminal for the client, and a backdated reportPlayback with no token, the
+// Android queue's path, answers success and records nothing.
+func TestOfflineReplayFromBeforeAHistoryDeletionIsNotRecorded(t *testing.T) {
+	st := storetest.Open(t)
+	h := newTestHandlerWithStore(st)
+	played := time.Now().Add(-time.Hour).UnixMilli()
+	held := replayBody(t, map[string]any{"eventID": "evt-held", "mediaID": "media-alpha", "positionSeconds": 30, "durationSeconds": 120, "completed": false, "playedAtMS": played})
+	if out := replay(t, h, held); out.Applied != 1 {
+		t.Fatalf("first replay = %+v, want applied", out)
+	}
+	delBody := `{"query":"mutation D($scope: String!, $pin: String){ deleteMyEngagement(scope: $scope, pin: $pin){ scope } }","variables":{"scope":"all","pin":"1234"}}`
+	if _, errs := post(t, h, delBody, authorizeViewer); len(errs) != 0 {
+		t.Fatalf("deleteMyEngagement errors = %#v", errs)
+	}
+
+	out := replay(t, h, held)
+	if out.Rejected != 1 || out.Applied != 0 || out.Duplicates != 0 {
+		t.Fatalf("resent replay = %+v, want rejected", out)
+	}
+	if reason := out.Results[0].Reason; reason == nil || *reason != "played before this history was erased" {
+		t.Fatalf("rejected reason = %v", reason)
+	}
+	report := fmt.Sprintf(`{"query":"mutation R($mediaID: String!, $positionSeconds: Int!, $durationSeconds: Int, $eventTimeMS: Int){ reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, eventTimeMS: $eventTimeMS){ positionSeconds } }","variables":{"mediaID":"media-alpha","positionSeconds":40,"durationSeconds":120,"eventTimeMS":%d}}`, played+1000)
+	if _, errs := post(t, h, report, authorizeViewer); len(errs) != 0 {
+		t.Fatalf("backdated reportPlayback errors = %#v, want success so the queue drains", errs)
+	}
+	if progress, ok, err := st.PlaybackProgressFor(t.Context(), "profile-default", "media-alpha"); err != nil || ok {
+		t.Fatalf("deleted history came back: %+v ok=%v err=%v", progress, ok, err)
+	}
+}
