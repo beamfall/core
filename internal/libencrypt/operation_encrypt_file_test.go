@@ -33,7 +33,7 @@ func TestOperationCipherEncryptFileSealsInPlace(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- test-owned path under t.TempDir().
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,8 @@ func TestOperationCipherEncryptFileSealsInPlace(t *testing.T) {
 	if err := m.DecryptFile(testLib, path, out, obj); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(out); !bytes.Equal(got, plain) {
+	got, _ := os.ReadFile(out) // #nosec G304 -- test-owned path under t.TempDir().
+	if !bytes.Equal(got, plain) {
 		t.Fatalf("decrypted = %q, want %q", got, plain)
 	}
 }
