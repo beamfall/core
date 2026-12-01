@@ -72,6 +72,7 @@ func TestServeHTTPPanicLogRedactsTokenBearingPaths(t *testing.T) {
 		{"GET /api/media/sidecar/{token}/{name}", "/api/media/sidecar/" + canary + "/0.vtt", "/api/media/sidecar/[redacted]/0.vtt"},
 		{"GET /api/media/artwork-candidate/{token}/{name}", "/api/media/artwork-candidate/" + canary + "/cand-1", "/api/media/artwork-candidate/[redacted]/cand-1"},
 		{"GET /api/media/proxy/{token}", "/api/media/proxy/" + canary, "/api/media/proxy/[redacted]"},
+		{"GET /api/media/live/{token}/{rendition}/{file}", "/api/media/live/" + canary + "/h264/index.m3u8", "/api/media/live/[redacted]/h264/index.m3u8"},
 		{"GET /api/pack/manifest/{token}", "/api/pack/manifest/" + canary, "/api/pack/manifest/[redacted]"},
 		{"GET /api/pack/content/{token}/{name}", "/api/pack/content/" + canary + "/media-alpha", "/api/pack/content/[redacted]/media-alpha"},
 		{"GET /api/pack/key/{token}", "/api/pack/key/" + canary, "/api/pack/key/[redacted]"},
