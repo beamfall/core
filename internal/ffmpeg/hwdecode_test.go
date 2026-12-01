@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -277,5 +278,213 @@ func TestUploadChainControlDownloadsWhatWasUploaded(t *testing.T) {
 	spec := hwToneMapSpecs[HWAccelVAAPI]
 	if got, want := control.Filters[len(control.Filters)-1], "format="+spec.uploadFormat; got != want {
 		t.Fatalf("control ends in %q, want %q: %v", got, want, control.Filters)
+	}
+}
+
+func sdrDecodeRendition(accel HWAccel, codec string) Rendition {
+	return Rendition{
+		Height:              720,
+		VideoCodec:          "h264",
+		VideoKbps:           3000,
+		SourceVideoCodec:    codec,
+		SourceVideoBitDepth: 8,
+	}.withHWAccel(accel)
+}
+
+// TestSDRDeviceDecodeVerifiedVideoToolboxHEVCStaysOnDevice pins the argv of a
+// verified (videotoolbox, hevc) class: the hardware decoder before -i, a
+// VideoToolbox scale, and no system-memory format hop or upload.
+func TestSDRDeviceDecodeVerifiedVideoToolboxHEVCStaysOnDevice(t *testing.T) {
+	argv := hlsArgs("/media/in.mkv", "/tmp/out", sdrDecodeRendition(HWAccelVideoToolbox, "hevc").withSDRDeviceDecode(true))
+	hw, in := slices.Index(argv, "-hwaccel"), slices.Index(argv, "-i")
+	if hw < 0 || in < 0 || hw > in || argv[hw+1] != "videotoolbox" {
+		t.Fatalf("argv = %v, want -hwaccel videotoolbox before -i", argv)
+	}
+	if got := argv[hw+2 : hw+4]; !slices.Equal(got, []string{"-hwaccel_output_format", "videotoolbox_vld"}) {
+		t.Fatalf("argv = %v, want VideoToolbox output frames", argv)
+	}
+	vf := slices.Index(argv, "-vf")
+	if vf < 0 || argv[vf+1] != `scale_vt=w=-2:h=min(ih\,720)` {
+		t.Fatalf("argv = %v, want only the VideoToolbox scale", argv)
+	}
+	joined := strings.Join(argv, " ")
+	for _, hop := range []string{"format=yuv420p", "format=nv12", "hwupload", "hwdownload"} {
+		if strings.Contains(joined, hop) {
+			t.Fatalf("argv = %v, has software hop %q", argv, hop)
+		}
+	}
+}
+
+// TestSDRDeviceDecodeUnverifiedClassKeepsTodaysArgv: without a verdict, and
+// for a shape the chain cannot serve, the argv is the software-decode argv.
+func TestSDRDeviceDecodeUnverifiedClassKeepsTodaysArgv(t *testing.T) {
+	want := []string{"-vf", `scale=-2:min(ih\,720)`, "-profile:v", "high", "-realtime", "1", "-b:v"}
+	got := sdrDecodeRendition(HWAccelVideoToolbox, "hevc").args()
+	if !slices.Equal(got[:len(want)], want) {
+		t.Fatalf("unverified VideoToolbox hevc args = %v, want prefix %v", got, want)
+	}
+	for _, accel := range []HWAccel{HWAccelVideoToolbox, HWAccelVAAPI, HWAccelQSV, HWAccelNVENC} {
+		for _, codec := range []string{"h264", "hevc", "av1"} {
+			off := sdrDecodeRendition(accel, codec)
+			if argv := hlsArgs("/m/in.mkv", "/t", off); slices.Contains(argv, "-hwaccel") {
+				t.Fatalf("unverified %s/%s argv = %v, want software decode", accel, codec, argv)
+			}
+		}
+		ineligible := map[string]func(Rendition) Rendition{
+			"10-bit":   func(r Rendition) Rendition { r.SourceVideoBitDepth = 10; return r },
+			"mpeg2":    func(r Rendition) Rendition { r.SourceVideoCodec = "mpeg2video"; return r },
+			"tempo":    func(r Rendition) Rendition { r.adjust.Tempo = 1.5; return r },
+			"no accel": func(r Rendition) Rendition { return r.withHWAccel("") },
+		}
+		for name, shape := range ineligible {
+			base := shape(sdrDecodeRendition(accel, "hevc"))
+			if !slices.Equal(hlsArgs("/m/in.mkv", "/t", base.withSDRDeviceDecode(true)), hlsArgs("/m/in.mkv", "/t", base)) {
+				t.Fatalf("%s/%s: a verdict changed the argv of an ineligible rendition", accel, name)
+			}
+		}
+	}
+}
+
+// sdrDecodeFake plays FFmpeg for the SDR decode probe: the sample encode, the
+// software leg and the device leg, told apart by their argv.
+type sdrDecodeFake struct {
+	sampleErr, softwareErr, deviceErr error
+	device                            []byte // the device leg's frame; nil copies the software frame
+	deviceArgv                        []string
+	calls                             int
+}
+
+func sdrDecodePattern() []byte {
+	frame := make([]byte, toneMapProbeFrameBytes)
+	for i := range frame {
+		frame[i] = byte(i % 251)
+	}
+	return frame
+}
+
+func (f *sdrDecodeFake) run(_ context.Context, args []string) ([]byte, error) {
+	f.calls++
+	switch {
+	case slices.Contains(args, "lavfi"):
+		return []byte("encoded sample"), f.sampleErr
+	case !slices.Contains(args, "-hwaccel"):
+		return sdrDecodePattern(), f.softwareErr
+	}
+	f.deviceArgv = args
+	if sample := args[slices.Index(args, "-i")+1]; !fileExists(sample) {
+		return nil, errors.New("sample missing")
+	}
+	if f.device == nil {
+		return sdrDecodePattern(), f.deviceErr
+	}
+	return f.device, f.deviceErr
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// TestSDRDeviceDecodeProbeRunsTheProductionArgv: a matching frame certifies,
+// and the device leg is the production input and graph over the real sample.
+func TestSDRDeviceDecodeProbeRunsTheProductionArgv(t *testing.T) {
+	near := sdrDecodePattern()
+	for i := range near {
+		near[i] += 2 // a different scaler, not a different picture
+	}
+	for _, accel := range []HWAccel{HWAccelVideoToolbox, HWAccelVAAPI, HWAccelQSV, HWAccelNVENC} {
+		fake := &sdrDecodeFake{device: near}
+		if got := probeSDRDeviceDecode(context.Background(), accel, "hevc", fake.run); got != HWAccelWorking {
+			t.Fatalf("%s probe = %q, want working", accel, got)
+		}
+		r := sdrDecodeProbeRendition(accel, "hevc")
+		input := r.sdrDeviceDecodeInputArgs()
+		if !slices.Equal(fake.deviceArgv[4:4+len(input)], input) {
+			t.Fatalf("%s device leg = %v, want production input %v", accel, fake.deviceArgv, input)
+		}
+		if fake.deviceArgv[slices.Index(fake.deviceArgv, "-f")+1] != "hevc" {
+			t.Fatalf("%s device leg = %v, want the hevc demuxer", accel, fake.deviceArgv)
+		}
+		graph := fake.deviceArgv[slices.Index(fake.deviceArgv, "-vf")+1]
+		if want := strings.Join(r.sdrDeviceDecodeFilters(), ",") + ",hwdownload,format=nv12,"; !strings.HasPrefix(graph, want) {
+			t.Fatalf("%s device graph = %q, want prefix %q", accel, graph, want)
+		}
+	}
+}
+
+// TestSDRDeviceDecodeProbeFailsClosed: a device leg that errors, hangs or
+// returns a wrong picture records configured-but-failed; a run that measured
+// nothing records unavailable. Neither certifies.
+func TestSDRDeviceDecodeProbeFailsClosed(t *testing.T) {
+	blank := make([]byte, toneMapProbeFrameBytes)
+	cases := map[string]struct {
+		fake *sdrDecodeFake
+		want HWAccelStatus
+	}{
+		"decode errors":        {&sdrDecodeFake{deviceErr: errors.New("exit status 234")}, HWAccelConfiguredFailed},
+		"decode hangs":         {&sdrDecodeFake{deviceErr: context.DeadlineExceeded}, HWAccelConfiguredFailed},
+		"blank picture":        {&sdrDecodeFake{device: blank}, HWAccelConfiguredFailed},
+		"short frame":          {&sdrDecodeFake{device: blank[:10]}, HWAccelConfiguredFailed},
+		"no ffmpeg":            {&sdrDecodeFake{deviceErr: exec.ErrNotFound}, HWAccelUnavailable},
+		"sample cannot encode": {&sdrDecodeFake{sampleErr: errors.New("unknown encoder")}, HWAccelUnavailable},
+		"software leg fails":   {&sdrDecodeFake{softwareErr: errors.New("exit status 1")}, HWAccelUnavailable},
+	}
+	for name, tc := range cases {
+		if got := probeSDRDeviceDecode(context.Background(), HWAccelVAAPI, "h264", tc.fake.run); got != tc.want {
+			t.Fatalf("%s: probe = %q, want %q", name, got, tc.want)
+		}
+	}
+	for _, class := range [][2]string{{"mpeg2video", string(HWAccelVAAPI)}, {"hevc", string(HWAccelAMF)}, {"hevc", ""}} {
+		fake := &sdrDecodeFake{}
+		if got := probeSDRDeviceDecode(context.Background(), HWAccel(class[1]), class[0], fake.run); got != HWAccelUnavailable || fake.calls != 0 {
+			t.Fatalf("%v: probe = %q after %d runs, want unavailable without running", class, got, fake.calls)
+		}
+	}
+}
+
+// TestSDRDeviceDecodeFailedVerdictFallsBackToSoftware: once the probe records
+// configured-but-failed for a class, renditions of that class decode in
+// software, and a working verdict for another class does not leak into it.
+func TestSDRDeviceDecodeFailedVerdictFallsBackToSoftware(t *testing.T) {
+	ctx := context.Background()
+	identity, err := currentFFmpegIdentityKey(ctx)
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	failed := probeSDRDeviceDecode(ctx, HWAccelVideoToolbox, "hevc", (&sdrDecodeFake{deviceErr: errors.New("exit status 234")}).run)
+	if failed != HWAccelConfiguredFailed {
+		t.Fatalf("probe = %q, want configured-but-failed", failed)
+	}
+	seed := map[string]HWAccelStatus{"hevc": failed, "h264": HWAccelWorking}
+	for codec, status := range seed {
+		key := sdrDecodeKey{backend: HWAccelVideoToolbox, codec: codec, identity: identity}
+		sdrDeviceDecodeMu.Lock()
+		previous, had := sdrDeviceDecodeVerdicts[key]
+		sdrDeviceDecodeVerdicts[key] = &sharedResolution[HWAccelStatus]{resolve: func() (HWAccelStatus, error) { return status, nil }}
+		sdrDeviceDecodeMu.Unlock()
+		t.Cleanup(func() {
+			sdrDeviceDecodeMu.Lock()
+			defer sdrDeviceDecodeMu.Unlock()
+			if had {
+				sdrDeviceDecodeVerdicts[key] = previous
+			} else {
+				delete(sdrDeviceDecodeVerdicts, key)
+			}
+		})
+	}
+
+	hevc := sdrDecodeRendition(HWAccelVideoToolbox, "hevc")
+	if selectRenditionSDRDeviceDecode(ctx, hevc) {
+		t.Fatal("a configured-but-failed class selected device decode")
+	}
+	if got := sdrDeviceDecodeCapabilityFor(ctx, HWAccelVideoToolbox, "hevc"); got != HWAccelConfiguredFailed {
+		t.Fatalf("recorded verdict = %q, want configured-but-failed", got)
+	}
+	fallback := hevc.withSDRDeviceDecode(selectRenditionSDRDeviceDecode(ctx, hevc))
+	if !slices.Equal(hlsArgs("/m/in.mkv", "/t", fallback), hlsArgs("/m/in.mkv", "/t", hevc)) {
+		t.Fatal("a failed class did not keep the software-decode argv")
+	}
+	if !selectRenditionSDRDeviceDecode(ctx, sdrDecodeRendition(HWAccelVideoToolbox, "h264")) {
+		t.Fatal("a working class did not select device decode")
 	}
 }

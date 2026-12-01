@@ -1,11 +1,19 @@
 package ffmpeg
 
+// SDR device decode (CORE-0024, ADR-0075 Amendment 2026-07-26 D4): an 8-bit
+// H.264, HEVC or AV1 source is decoded and scaled on the encoder's device only
+// after this process's FFmpeg decoded a real sample of that codec class there
+// and returned the picture a software decode returns. Every other class, and
+// every class whose probe failed, keeps today's software decode.
+
 import (
 	"context"
 	"fmt"
-	"os/exec"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 func encodeThreads(hw HWAccel) string {
@@ -20,6 +28,10 @@ func (r Rendition) withSDRDeviceDecode(on bool) Rendition {
 	return r
 }
 
+// sdrDeviceDecodeEligible reports whether this rendition's shape allows the
+// SDR device-decode chain: an 8-bit source in a codec class the decode probe
+// certifies, re-encoded on a hardware backend with no system-memory filter. It
+// says nothing about the host; the probe decides that.
 func (r Rendition) sdrDeviceDecodeEligible() bool {
 	switch r.hwAccel {
 	case HWAccelNVENC, HWAccelVAAPI, HWAccelQSV, HWAccelVideoToolbox:
@@ -41,7 +53,8 @@ func (r Rendition) sdrDeviceDecodeEligible() bool {
 	if r.SourceVideoBitDepth > 8 {
 		return false
 	}
-	return r.SourceVideoCodec == "h264" || r.SourceVideoCodec == "hevc"
+	_, probed := sdrDecodeSamples[r.SourceVideoCodec]
+	return probed
 }
 
 func (r Rendition) usesSDRDeviceDecode() bool {
@@ -64,7 +77,9 @@ func (r Rendition) sdrDeviceDecodeInputArgs() []string {
 			"-hwaccel_output_format", "vaapi",
 		}
 	case HWAccelVideoToolbox:
-		return []string{"-hwaccel", "videotoolbox"}
+		// Frames stay in VideoToolbox surfaces through scale_vt and into the
+		// VideoToolbox encoder, which consumes them directly.
+		return []string{"-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld"}
 	default:
 		return nil
 	}
@@ -90,7 +105,7 @@ func (r Rendition) sdrDeviceDecodeFilters() []string {
 		return []string{scale, "hwmap=derive_device=qsv:reverse=1", "format=qsv"}
 	case HWAccelVideoToolbox:
 		if r.Height > 0 {
-			return []string{fmt.Sprintf("scale=-2:min(ih\\,%d)", r.Height)}
+			return []string{fmt.Sprintf("scale_vt=w=-2:h=min(ih\\,%d)", r.Height)}
 		}
 		return nil
 	default:
@@ -98,6 +113,40 @@ func (r Rendition) sdrDeviceDecodeFilters() []string {
 	}
 }
 
+const (
+	// sdrDecodeSampleSize is the edge of the encoded sample. Hardware decoders
+	// refuse very small pictures, and the sample is twice the probe height so
+	// the device scaler has to resize rather than pass frames through.
+	sdrDecodeSampleSize  = 128
+	sdrDecodeProbeHeight = 64
+	// sdrDecodeMaxMeanDelta bounds the mean absolute luma difference between
+	// the device leg and the software leg on the 16x16 readback. Decoding is
+	// bit-exact for every class probed, so only the scalers differ (about 2.5
+	// on VideoToolbox); a blank, green or corrupt picture misses by far more.
+	sdrDecodeMaxMeanDelta = 8.0
+
+	sdrDecodeRenderTimeout = 8 * time.Second
+	// Three renders: the sample encode, the software leg and the device leg.
+	sdrDecodeProbeTimeout = 30 * time.Second
+)
+
+// sdrDecodeSample is how the probe encodes one codec class's sample in
+// software, and the raw format both legs demux it with.
+type sdrDecodeSample struct {
+	encoder string
+	params  []string
+	format  string
+}
+
+// sdrDecodeSamples lists the SDR codec classes the probe certifies.
+var sdrDecodeSamples = map[string]sdrDecodeSample{
+	"h264": {encoder: "libx264", format: "h264"},
+	"hevc": {encoder: "libx265", params: []string{"-x265-params", "log-level=error"}, format: "hevc"},
+	"av1":  {encoder: "libsvtav1", params: []string{"-preset", "12"}, format: "ivf"},
+}
+
+// sdrDecodeKey keys one decode verdict: the encoder backend, the source codec
+// class and the FFmpeg build that was probed.
 type sdrDecodeKey struct {
 	backend  HWAccel
 	codec    string
@@ -106,98 +155,168 @@ type sdrDecodeKey struct {
 
 var (
 	sdrDeviceDecodeMu       sync.Mutex
-	sdrDeviceDecodeVerdicts = map[sdrDecodeKey]*sharedResolution[bool]{}
+	sdrDeviceDecodeVerdicts = map[sdrDecodeKey]*sharedResolution[HWAccelStatus]{}
 )
 
+func sdrDecodeVerdictEntry(key sdrDecodeKey) *sharedResolution[HWAccelStatus] {
+	sdrDeviceDecodeMu.Lock()
+	defer sdrDeviceDecodeMu.Unlock()
+	entry, cached := sdrDeviceDecodeVerdicts[key]
+	if !cached {
+		entry = &sharedResolution[HWAccelStatus]{}
+		sdrDeviceDecodeVerdicts[key] = entry
+	}
+	return entry
+}
+
+// selectRenditionSDRDeviceDecode decides at spawn time whether one SDR
+// rendition decodes on its encoder's device. It is a variable so a test can
+// pin the decision rather than probe whatever hardware the host has.
 var selectRenditionSDRDeviceDecode = func(ctx context.Context, r Rendition) bool {
 	if !r.sdrDeviceDecodeEligible() {
 		return false
 	}
-	return sdrDeviceDecodeCapabilityFor(ctx, r.hwAccel, r.SourceVideoCodec)
+	return sdrDeviceDecodeCapabilityFor(ctx, r.hwAccel, r.SourceVideoCodec) == HWAccelWorking
 }
 
-func sdrDeviceDecodeCapabilityFor(ctx context.Context, backend HWAccel, codec string) bool {
+// sdrDeviceDecodeCapabilityFor returns this runtime's decode verdict for one
+// (backend, codec class) pair, probing on first use. Like the tone-map
+// verdicts it is kept in memory only, per FFmpeg identity, so a new build is
+// probed again. Anything short of a verdict reads as unavailable.
+func sdrDeviceDecodeCapabilityFor(ctx context.Context, backend HWAccel, codec string) HWAccelStatus {
 	identity, err := currentFFmpegIdentityKey(ctx)
 	if err != nil {
-		return false
+		return HWAccelUnavailable
 	}
-	key := sdrDecodeKey{backend: backend, codec: codec, identity: identity}
-	sdrDeviceDecodeMu.Lock()
-	entry, cached := sdrDeviceDecodeVerdicts[key]
-	if !cached {
-		entry = &sharedResolution[bool]{}
-		sdrDeviceDecodeVerdicts[key] = entry
-	}
-	sdrDeviceDecodeMu.Unlock()
-	ok, err := entry.wait(ctx, func() (bool, error) {
+	entry := sdrDecodeVerdictEntry(sdrDecodeKey{backend: backend, codec: codec, identity: identity})
+	status, err := entry.wait(ctx, func() (HWAccelStatus, error) {
 		return ProbeSDRDeviceDecode(context.Background(), backend, codec), nil
 	})
-	return err == nil && ok
+	if err != nil {
+		return HWAccelUnavailable
+	}
+	return status
 }
 
-// ProbeSDRDeviceDecode verifies that the host FFmpeg build can decode an 8-bit
-// H.264/HEVC stream on hardware, scale on-device, and encode to the target
-// hardware accelerator without a software roundtrip.
-func ProbeSDRDeviceDecode(ctx context.Context, backend HWAccel, codec string) bool {
-	r := Rendition{
-		Height:              64,
+// ProbeSDRDeviceDecode certifies hardware decode of one 8-bit codec class on
+// backend. It encodes a small sample in software, then decodes and scales it
+// twice: with the production device argv, and in software. It returns
+// working only when the device frame matches the software one,
+// configured-but-failed when the device leg errors, hangs or returns a wrong
+// picture, and unavailable when nothing could be measured. It has no branch
+// that assumes support.
+func ProbeSDRDeviceDecode(ctx context.Context, backend HWAccel, codec string) HWAccelStatus {
+	return probeSDRDeviceDecode(ctx, backend, codec, nil)
+}
+
+// probeSDRDeviceDecode is ProbeSDRDeviceDecode with an injectable runner; nil
+// runs FFmpeg confined to the sample's directory with the backend's GPU grant.
+func probeSDRDeviceDecode(ctx context.Context, backend HWAccel, codec string, run DeviceDecodeRunner) HWAccelStatus {
+	sample, known := sdrDecodeSamples[codec]
+	r := sdrDecodeProbeRendition(backend, codec)
+	if !known || !r.usesSDRDeviceDecode() {
+		return HWAccelUnavailable
+	}
+	dir, err := os.MkdirTemp("", "beamfall-sdr-decode-*")
+	if err != nil {
+		return HWAccelUnavailable
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if run == nil {
+		run = confinedDeviceDecodeRunner(confinement{ReadOnly: []string{dir}}.withGPU(backend))
+	}
+	ctx, cancel := context.WithTimeout(ctx, sdrDecodeProbeTimeout)
+	defer cancel()
+
+	encoded, err := sdrDecodeRender(ctx, run, sdrDecodeSampleArgs(sample))
+	if err != nil || len(encoded) == 0 {
+		// No sample (a build without the software encoder): nothing measured.
+		return HWAccelUnavailable
+	}
+	path := filepath.Join(dir, "sample."+sample.format)
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+		return HWAccelUnavailable
+	}
+	software := []string{fmt.Sprintf("scale=-2:min(ih\\,%d)", sdrDecodeProbeHeight)}
+	control, err := sdrDecodeRender(ctx, run, sdrDecodeLegArgs(nil, sample.format, path, software))
+	if err != nil || len(control) != toneMapProbeFrameBytes {
+		return HWAccelUnavailable
+	}
+	device, err := sdrDecodeRender(ctx, run, sdrDecodeLegArgs(r.sdrDeviceDecodeInputArgs(), sample.format, path, r.sdrDeviceDecodeProbeFilters()))
+	if err != nil {
+		if failure := classifyToneMapRenderError(err); failure == ToneMapFailureChainUnrunnable || failure == ToneMapFailureTimeout {
+			return HWAccelConfiguredFailed
+		}
+		return HWAccelUnavailable
+	}
+	if len(device) != toneMapProbeFrameBytes || meanAbsDelta(device, control) > sdrDecodeMaxMeanDelta {
+		return HWAccelConfiguredFailed
+	}
+	return HWAccelWorking
+}
+
+// sdrDecodeProbeRendition is the smallest rendition that emits the
+// production device-decode argv for one class.
+func sdrDecodeProbeRendition(backend HWAccel, codec string) Rendition {
+	return Rendition{
+		Height:              sdrDecodeProbeHeight,
 		VideoCodec:          "h264",
-		VideoKbps:           1000,
 		SourceVideoCodec:    codec,
 		SourceVideoBitDepth: 8,
 		hwAccel:             backend,
 		sdrDeviceDecode:     true,
 	}
-	if !r.usesSDRDeviceDecode() || hwAccelVideoEncoder(backend, "h264") == "" {
-		return false
-	}
-	encCodec := "libx264"
-	if codec == "hevc" {
-		encCodec = "libx265"
-	}
-	// Synthesize and decode+scale+encode in a two-step nut pipe? Single-process
-	// lavfi can't exercise hwaccel decode, so probe with a null encode from a
-	// synthetic 1-frame stream only when the required filters are listed.
-	args := append([]string{"-v", "error"}, r.sdrDeviceDecodeInputArgs()...)
-	args = append(args, "-f", "lavfi", "-i", "testsrc2=size=128x128:rate=1", "-frames:v", "1")
-	filters := r.sdrDeviceDecodeFilters()
-	if len(filters) > 0 {
-		// On lavfi inputs, hwaccel decode does not upload frames automatically;
-		// validate the filter + encoder graph using a quick ffmpeg -filters check
-		// for scale_cuda / scale_vaapi when applicable.
-		_ = encCodec
-		return probeSDRFiltersAvailable(ctx, backend)
-	}
-	_ = args
-	return probeSDRFiltersAvailable(ctx, backend)
 }
 
-func probeSDRFiltersAvailable(ctx context.Context, backend HWAccel) bool {
-	var want []string
-	switch backend {
-	case HWAccelNVENC:
-		want = []string{"scale_cuda"}
-	case HWAccelVAAPI, HWAccelQSV:
-		want = []string{"scale_vaapi"}
-	case HWAccelVideoToolbox:
-		return true
-	default:
-		return false
-	}
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return false
-	}
-	cmd := probeCommand(ctx, ffmpegPath, confinement{}, []string{"-hide_banner", "-filters"})
-	out, _, err := New().run(ctx, cmd)
-	if err != nil {
-		return false
-	}
-	text := string(out)
-	for _, f := range want {
-		if !strings.Contains(text, f) {
-			return false
+// sdrDeviceDecodeProbeFilters is the production device graph, then the
+// download a readback needs because every backend's graph ends on device
+// frames.
+func (r Rendition) sdrDeviceDecodeProbeFilters() []string {
+	return append(r.sdrDeviceDecodeFilters(), "hwdownload", "format=nv12")
+}
+
+func sdrDecodeRender(ctx context.Context, run DeviceDecodeRunner, args []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, sdrDecodeRenderTimeout)
+	defer cancel()
+	return run(ctx, args)
+}
+
+// sdrDecodeSampleArgs encodes one 8-bit 4:2:0 frame of a busy test pattern,
+// so a decoder that returns a blank or shifted picture cannot match.
+func sdrDecodeSampleArgs(sample sdrDecodeSample) []string {
+	args := []string{"-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi"}
+	args = append(args, inputProtocolArgs()...)
+	args = append(args,
+		"-i", fmt.Sprintf("testsrc2=s=%[1]dx%[1]d:r=1:d=1", sdrDecodeSampleSize),
+		"-frames:v", "1",
+		"-pix_fmt", "yuv420p",
+		"-c:v", sample.encoder,
+	)
+	args = append(args, sample.params...)
+	return append(args, "-f", sample.format, "-")
+}
+
+// sdrDecodeLegArgs renders one leg: the decoder options, the sample, then the
+// leg's filters and the readback to the 16x16 probe frame.
+func sdrDecodeLegArgs(input []string, format, sample string, filters []string) []string {
+	graph := append(append([]string(nil), filters...),
+		fmt.Sprintf("scale=%d:%d", toneMapProbeWidth, toneMapProbeHeight), toneMapProbeReadback)
+	args := []string{"-hide_banner", "-nostdin", "-v", "error"}
+	args = append(args, input...)
+	args = append(args, "-f", format)
+	args = append(args, inputProtocolArgs()...)
+	return append(args, "-i", sample, "-frames:v", "1", "-vf", strings.Join(graph, ","), "-f", "rawvideo", "-")
+}
+
+// meanAbsDelta is the mean absolute difference of two equal-length frames.
+func meanAbsDelta(a, b []byte) float64 {
+	var total int
+	for i := range a {
+		d := int(a[i]) - int(b[i])
+		if d < 0 {
+			d = -d
 		}
+		total += d
 	}
-	return true
+	return float64(total) / float64(len(a))
 }
