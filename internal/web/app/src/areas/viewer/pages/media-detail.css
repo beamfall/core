@@ -986,7 +986,8 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-[data-register="viewer"] .bf-detail-chapters a {
+[data-register="viewer"] .bf-detail-chapters a,
+[data-register="viewer"] .bf-detail-chapter-row {
   display: flex;
   align-items: center;
   justify-content: space-between;

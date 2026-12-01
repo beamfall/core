@@ -890,7 +890,11 @@ export function MediaDetailPage() {
         )}
 
         {media && isAudio && (
-          <MediaChapters mediaID={mediaId} positionSeconds={progress?.positionSeconds} />
+          <MediaChapters
+            mediaID={mediaId}
+            positionSeconds={progress?.positionSeconds}
+            playable={!askOnly}
+          />
         )}
 
         {media && <MediaRelationRows mediaID={mediaId} />}

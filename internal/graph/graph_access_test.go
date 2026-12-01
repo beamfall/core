@@ -398,9 +398,29 @@ func TestRequestAccessRefusesUnrequestableMediaIdentically(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			handler, st, id := tc.setup(t)
 			before := accessRequestRows(t, st)
-			_, msg := requestAccessAs(t, handler, id)
-			if msg != string(errMediaNotRequestable) {
-				t.Fatalf("error = %q, want %q", msg, errMediaNotRequestable)
+			body, _ := json.Marshal(map[string]any{
+				"query":     `mutation { requestAccess { id profileID mediaID status } }`,
+				"variables": map[string]any{"mediaID": string(id)},
+			})
+			resp := accessPost(t, handler, string(body), authorizeManaged)
+			if len(resp.Errors) != 1 {
+				t.Fatalf("errors = %+v, want exactly one", resp.Errors)
+			}
+			// The whole error must match, not only the message: a differing
+			// extensions.code or reason would still tell the cases apart
+			// (CORE-3801).
+			got := resp.Errors[0]
+			if got.Message != string(errMediaNotRequestable) {
+				t.Fatalf("error = %q, want %q", got.Message, errMediaNotRequestable)
+			}
+			if wantCode := errorCode(errMediaNotRequestable); got.Extensions.Code != wantCode {
+				t.Fatalf("extensions.code = %q, want %q", got.Extensions.Code, wantCode)
+			}
+			if got.Extensions.Code == ErrorCodeInternal {
+				t.Fatalf("extensions.code = %q, want a client error code", got.Extensions.Code)
+			}
+			if got.Extensions.Reason != "" {
+				t.Fatalf("extensions.reason = %q, want none", got.Extensions.Reason)
 			}
 			if after := accessRequestRows(t, st); after != before {
 				t.Fatalf("access request rows = %d, want %d (no row written)", after, before)

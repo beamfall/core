@@ -25,6 +25,7 @@ import {
   fetchAccessSchedule,
   fetchEnforcedFilters,
   fetchLibraries,
+  fetchMedia,
   pendingAccessRequests,
   resolveAccessRequest,
   revokeAccessGrant,
@@ -709,6 +710,18 @@ function AccessGrantList({ profileID, version }: { profileID: string; version: n
   );
 }
 
+// MediaTitle names a pending request row by its Media's title (CORE-3801);
+// the raw id shows only while the title loads or when the read fails.
+function MediaTitle({ mediaID }: { mediaID: string }) {
+  const { data } = useAsync((signal) => fetchMedia(mediaID, signal), [mediaID]);
+  const title = data?.title;
+  return (
+    <span className={title ? "min-w-0 break-words text-sm" : "min-w-0 break-all font-mono text-xs"}>
+      {title || mediaID}
+    </span>
+  );
+}
+
 // AccessRequestList is the adult's pending-request inbox for one managed Profile
 // (ADR-0113 §2.2): each row is granted or denied; the first adult to answer wins.
 function AccessRequestList({
@@ -770,7 +783,7 @@ function AccessRequestList({
           key={request.id}
           className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
         >
-          <span className="break-all font-mono text-xs">{request.mediaID}</span>
+          <MediaTitle mediaID={request.mediaID} />
           <span className="flex gap-2">
             <Button
               size="sm"

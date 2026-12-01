@@ -40,16 +40,30 @@ export function AccessRequestControl({
   const settled = useRef(onSettled);
   settled.current = onSettled;
   const requestKey = request ? `${request.id}:${request.status}:${request.verdict}` : "";
+  // `alive` stops any async result from setting state after unmount, and
+  // `epoch` moves on every newer source of truth (a server read or a tap), so
+  // a slower, older answer never overwrites a newer one (CORE-3801).
+  const alive = useRef(true);
+  const epoch = useRef(0);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   // The server's latest read wins whenever it changes (fresh load, refetch).
   useEffect(() => {
+    epoch.current += 1;
     setState(stateOf(request));
   }, [mediaID, requestKey]);
 
   useEffect(() => {
     const controller = new AbortController();
+    const started = epoch.current;
     pendingAccessRequests(controller.signal).then(
       (rows) => {
+        if (!alive.current || epoch.current !== started) return;
         if (rows.some((row) => row.mediaID === mediaID && row.status === "pending")) {
           setState("pending");
         }
@@ -69,6 +83,7 @@ export function AccessRequestControl({
       controller = own;
       pendingAccessRequests(own.signal).then(
         (rows) => {
+          if (!alive.current) return;
           if (!rows.some((row) => row.mediaID === mediaID && row.status === "pending")) {
             settled.current?.();
           }
@@ -91,16 +106,24 @@ export function AccessRequestControl({
   }, [waiting, mediaID]);
 
   async function ask() {
+    const mine = ++epoch.current;
     setState("submitting");
+    const current = () => alive.current && epoch.current === mine;
     try {
       const next = await requestAccess(mediaID);
-      if (next.status === "resolved") {
-        setState(next.verdict === "suppressed" ? "suppressed" : "denied");
-      } else {
+      if (!current()) return;
+      if (next.status !== "resolved") {
         setState("pending");
+      } else if (next.verdict === "granted") {
+        // A decision landed first: re-read the item so the grant drops the
+        // lock, rather than showing it as a denial.
+        setState("idle");
+        settled.current?.();
+      } else {
+        setState(next.verdict === "suppressed" ? "suppressed" : "denied");
       }
     } catch {
-      setState("error");
+      if (current()) setState("error");
     }
   }
 

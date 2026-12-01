@@ -136,4 +136,51 @@ describe("AccessRequestControl", () => {
     });
     await waitFor(() => expect(onSettled).toHaveBeenCalled());
   });
+
+  it("re-reads the item instead of showing a denial when a grant wins the race (CORE-3801)", async () => {
+    vi.mocked(requestAccess).mockResolvedValue(row("resolved", "granted"));
+    const onSettled = vi.fn();
+    mount({ onSettled });
+    await userEvent.click(screen.getByRole("button", { name: "Ask a parent" }));
+    await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("Not approved right now")).toBeNull();
+  });
+
+  it("keeps the tap's answer when an older pending read lands after it (CORE-3801)", async () => {
+    let finishRead: (rows: ReturnType<typeof row>[]) => void = () => {};
+    vi.mocked(pendingAccessRequests).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+    );
+    vi.mocked(requestAccess).mockResolvedValue(row("resolved", "denied"));
+    mount();
+    await userEvent.click(screen.getByRole("button", { name: "Ask a parent" }));
+    expect(await screen.findByText("Not approved right now")).toBeInTheDocument();
+    await act(async () => {
+      finishRead([row("pending")]);
+    });
+    expect(screen.getByText("Not approved right now")).toBeInTheDocument();
+    expect(screen.queryByText("Requested — waiting for a parent")).toBeNull();
+  });
+
+  it("does not act on an answer that arrives after unmount (CORE-3801)", async () => {
+    let finishAsk: (value: ReturnType<typeof row>) => void = () => {};
+    vi.mocked(requestAccess).mockReturnValue(
+      new Promise((resolve) => {
+        finishAsk = resolve;
+      }),
+    );
+    const onSettled = vi.fn();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    mount({ onSettled });
+    await userEvent.click(screen.getByRole("button", { name: "Ask a parent" }));
+    cleanup();
+    await act(async () => {
+      finishAsk(row("resolved", "granted"));
+    });
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
 });
