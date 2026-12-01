@@ -46,6 +46,11 @@ type ConvertProfile struct {
 	// FastStart moves the MP4 index to the front so playback can start before
 	// the whole file is read.
 	FastStart bool
+	// StripMetadata drops the source's location, device and capture-time
+	// metadata (clientMetadataStripArgs). Pack presets set it: their output
+	// goes to a client. Conversion presets leave it off, since a conversion
+	// replaces the owner's own Library file.
+	StripMetadata bool
 	// sourceTransfer and sourceDoViProfile describe the source's video signal
 	// (see WithSourceVideo). The zero values mean an SDR source.
 	sourceTransfer    string
@@ -133,7 +138,7 @@ func packProfile(name string, height, crf, videoKbps, audioKbps int) ConvertProf
 	return ConvertProfile{
 		Name: name, Container: "mp4", VideoCodec: "libx264", AudioCodec: "aac", CRF: crf,
 		MaxHeight: height, MaxVideoKbps: videoKbps, AudioKbps: audioKbps,
-		Stereo: true, NoSubtitles: true, FastStart: true,
+		Stereo: true, NoSubtitles: true, FastStart: true, StripMetadata: true,
 	}
 }
 
@@ -153,7 +158,8 @@ func ConvertProfileByName(name string) (ConvertProfile, bool) {
 
 // encodeArgs returns the stream-map and codec-selection arguments this profile
 // adds to a convert run. -vn drops video for audio-only presets; an empty VideoCodec on a
-// video preset stream-copies (-c:v copy). Audio is always specified.
+// video preset stream-copies (-c:v copy). Audio is always specified, and a
+// StripMetadata preset adds the client metadata strip.
 func (p ConvertProfile) encodeArgs() []string {
 	args := p.streamMapArgs()
 	if p.AudioOnly {
@@ -190,6 +196,9 @@ func (p ConvertProfile) encodeArgs() []string {
 	}
 	if p.NoSubtitles {
 		args = append(args, "-sn")
+	}
+	if p.StripMetadata {
+		args = append(args, clientMetadataStripArgs()...)
 	}
 	if p.FastStart {
 		args = append(args, "-movflags", "+faststart")
