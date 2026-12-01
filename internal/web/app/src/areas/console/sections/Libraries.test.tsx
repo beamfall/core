@@ -51,6 +51,9 @@ vi.mock("@/lib/graphql", () => ({
   deleteLibrary: vi.fn(),
   disableScraperCredential: vi.fn(),
   fetchConsoleConfig: vi.fn().mockResolvedValue({ plugins: [] }),
+  fetchEncryptedLibraryStatus: vi
+    .fn()
+    .mockResolvedValue({ libraryID: "", provisioned: false, sealed: false }),
   fetchFolderTree: vi.fn(),
   fetchJobs: vi.fn(),
   fetchLibraries: vi.fn(),
