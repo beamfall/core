@@ -19,7 +19,13 @@ be able to fix it without Beamfall rewriting their original file.
 - `artwork.Service.RotateImage` checks visibility with the caller's `LibraryFilter`, records the
   rotation and regenerates. A hidden Media reads as not found; non-image Media are refused.
 
+- GraphQL `rotateMedia(mediaID, degrees)` (adult editor Profiles, gated like the other media-edit
+  mutations) takes an absolute angle, passes the viewer's `LibraryFilter`, and returns the stored
+  `rotation`, the new `artworkVersion` and the versioned `posterURL`. `Media.rotation` reports the
+  stored angle. Additive wire change; goldens regenerated, no wire version published here.
+- Web photo viewer: for adult editor Profiles the R key and the toolbar rotate button store the
+  turn and reload the derivative through the new artwork version; others keep a view-only turn.
+
 ## Out of scope
 
-The GraphQL mutation and client affordances (R key, swipe-down action) are follow-ups; no wire
-contract changes here.
+Apple and Android rotate affordances and the swipe-down action are follow-ups.

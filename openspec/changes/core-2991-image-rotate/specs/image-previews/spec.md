@@ -27,3 +27,19 @@ SHALL be refused.
 
 - **WHEN** a caller whose filter hides the Media's Library asks to rotate it
 - **THEN** the request fails, the override stays 0 and no derivative is scaled
+
+### Requirement: Clients store a rotation through an absolute-angle mutation
+
+The `rotateMedia` mutation SHALL accept only 0, 90, 180 or 270 and SHALL be refused for Profiles
+without edit rights. It SHALL check the caller's Library visibility and SHALL return the stored
+rotation with the new artwork version, so a client reloads the derivative by that version.
+
+#### Scenario: A viewer Profile cannot rotate
+
+- **WHEN** a Profile without edit rights calls `rotateMedia`
+- **THEN** the call is forbidden and nothing is written
+
+#### Scenario: An editor rotates in the web viewer
+
+- **WHEN** an adult editor Profile presses R on a photo
+- **THEN** the rotation is stored and the photo reloads at the new artwork version
