@@ -922,33 +922,115 @@ func ValidateTranscodeScratchDir(dir string) error {
 	return nil
 }
 
+// streamTokenKeyBeforePublish runs after a boot has generated its candidate key
+// and before it tries to publish it. Only tests set it, to hold two first boots
+// at the publish point together.
+var streamTokenKeyBeforePublish func()
+
+// loadOrCreateStreamTokenKey returns the durable Stream-Token key, creating it
+// on first boot. Creation is exclusive and atomic (CORE-0699): a boot writes
+// its candidate to a private temp file, then hard-links it into place, which
+// fails if a key already exists and never exposes a partial file. A boot that
+// loses that race reads the winner's key back, so concurrent first boots all
+// converge on one durable key.
 func loadOrCreateStreamTokenKey(dataDir string) ([]byte, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, "stream-token.key")
-	if data, err := os.ReadFile(path); err == nil {
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if info.Mode().Perm() != 0o600 {
-			return nil, fmt.Errorf("%s must be mode 0600", path)
-		}
-		return decodeKey(string(data))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if key, err := readStreamTokenKey(path); !errors.Is(err, os.ErrNotExist) {
+		return key, err
 	}
 
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	encoded := base64.RawStdEncoding.EncodeToString(key) + "\n"
-	if err := os.WriteFile(path, []byte(encoded), 0o600); err != nil {
+	encoded := []byte(base64.RawStdEncoding.EncodeToString(key) + "\n")
+	if hook := streamTokenKeyBeforePublish; hook != nil {
+		hook()
+	}
+	published, err := publishStreamTokenKey(dataDir, path, encoded)
+	if err != nil {
 		return nil, err
 	}
+	if !published {
+		return readStreamTokenKey(path)
+	}
 	return key, nil
+}
+
+// readStreamTokenKey reads and validates an existing key file.
+func readStreamTokenKey(path string) ([]byte, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path is the fixed key file inside the configured data dir.
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode().Perm() != 0o600 {
+		return nil, fmt.Errorf("%s must be mode 0600", path)
+	}
+	return decodeKey(string(data))
+}
+
+// publishStreamTokenKey makes encoded the key at path unless a key already
+// exists there, reporting whether this call published it. The candidate is
+// written and synced in a private temp file first, so the hard link exposes
+// only complete content. A filesystem without hard links falls back to an
+// exclusive create, which still lets exactly one boot win.
+func publishStreamTokenKey(dir, path string, encoded []byte) (bool, error) {
+	tmp, err := os.CreateTemp(dir, ".stream-token.key-*")
+	if err != nil {
+		return false, err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := writeSyncedKey(tmp, encoded); err != nil {
+		return false, err
+	}
+	linkErr := os.Link(tmpName, path)
+	if linkErr == nil {
+		return true, syncKeyDir(dir)
+	}
+	if errors.Is(linkErr, os.ErrExist) {
+		return false, nil
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: path is the fixed key file inside the configured data dir.
+	if errors.Is(err, os.ErrExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Join(linkErr, err)
+	}
+	if err := writeSyncedKey(f, encoded); err != nil {
+		_ = os.Remove(path)
+		return false, err
+	}
+	return true, syncKeyDir(dir)
+}
+
+// writeSyncedKey writes data to f with mode 0600, syncs and closes it.
+func writeSyncedKey(f *os.File, data []byte) error {
+	_, err := f.Write(data)
+	if err == nil {
+		err = f.Chmod(0o600)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
+}
+
+// syncKeyDir makes the key file's directory entry durable.
+func syncKeyDir(dir string) error {
+	d, err := os.Open(dir) //nolint:gosec // G304: dir is the configured data dir.
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 // parseRouting parses a "category=library,category2=library2" string into a
