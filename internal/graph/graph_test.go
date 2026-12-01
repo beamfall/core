@@ -4352,7 +4352,7 @@ func TestAddSubscriptionRejectsUnknownLibrary(t *testing.T) {
 	}
 }
 
-func TestAddSubscriptionDefaultsRootFromFirstLibraryRoot(t *testing.T) {
+func TestAddSubscriptionDefaultsRootToShowFolderUnderFirstLibraryRoot(t *testing.T) {
 	st := storetest.Open(t)
 	if err := st.SetLibraryRoots(context.Background(), "library-local", []string{"/media/Library Root"}); err != nil {
 		t.Fatal(err)
@@ -4363,8 +4363,8 @@ func TestAddSubscriptionDefaultsRootFromFirstLibraryRoot(t *testing.T) {
 		`mutation Add($libraryID: String!, $feedURL: String!, $title: String!) { addSubscription(libraryID: $libraryID, feedURL: $feedURL, title: $title) { root } }`,
 		map[string]any{"libraryID": "library-local", "feedURL": "https://feeds.example.com/show.xml", "title": "Daily News!"},
 		"addSubscription", &added)
-	if added.Root != "/media/Library Root" {
-		t.Fatalf("default root = %q, want first library root", added.Root)
+	if added.Root != "/media/Library Root/Daily News" {
+		t.Fatalf("default root = %q, want the show folder under the first library root", added.Root)
 	}
 }
 

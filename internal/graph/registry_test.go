@@ -329,8 +329,11 @@ var originalScopedFields = []string{
 	"setretentioncandidatehold", // RET-2 (ADR-0051): viewer-writable keep flag (manager-tier)
 	"removecollectionmedia",
 	"removesubscription",
-	"refreshsubscription",     // CORE-2955 (ADR-0238 §2.2): manual feed refresh, rate-limited
-	"refreshallsubscriptions", // CORE-2955 (ADR-0238 §2.2): Manager Refresh all
+	"refreshsubscription",        // CORE-2955 (ADR-0238 §2.2): manual feed refresh, rate-limited
+	"refreshallsubscriptions",    // CORE-2955 (ADR-0238 §2.2): Manager Refresh all
+	"feedsettings",               // CORE-2962: household feed defaults
+	"setfeedsettings",            // CORE-2962: Manager household feed defaults
+	"setfeeddirectorycredential", // CORE-2962: write-only directory credential
 	"reordercollectionmedia",
 	"savedfilters",
 	"scanestimate", // OPS-4 (ADR-0013 §2): first-scan wizard estimate read

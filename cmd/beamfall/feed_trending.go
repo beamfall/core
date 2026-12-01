@@ -111,8 +111,8 @@ func (s *feedDirectorySearcher) indexCredentials() (key, secret string, ok bool)
 	if s.secrets == nil {
 		return "", "", false
 	}
-	key, keyErr := s.secrets.Secret("podcast-index-key")
-	secret, secretErr := s.secrets.Secret("podcast-index-secret")
+	key, keyErr := s.secrets.Secret(indexCredentialKeyRef)
+	secret, secretErr := s.secrets.Secret(indexCredentialSecretRef)
 	if keyErr != nil || secretErr != nil || strings.TrimSpace(key) == "" || strings.TrimSpace(secret) == "" {
 		return "", "", false
 	}

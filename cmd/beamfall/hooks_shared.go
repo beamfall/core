@@ -501,11 +501,11 @@ func (s *feedDirectorySearcher) searchExtendedDirectory(ctx context.Context, que
 	if s.secrets == nil {
 		return nil, nil
 	}
-	key, err := s.secrets.Secret("podcast-index-key")
+	key, err := s.secrets.Secret(indexCredentialKeyRef)
 	if err != nil || strings.TrimSpace(key) == "" {
 		return nil, nil
 	}
-	secret, err := s.secrets.Secret("podcast-index-secret")
+	secret, err := s.secrets.Secret(indexCredentialSecretRef)
 	if err != nil || strings.TrimSpace(secret) == "" {
 		return nil, nil
 	}
