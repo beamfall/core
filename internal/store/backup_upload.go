@@ -90,7 +90,10 @@ type BackupUploadChunk struct {
 	Length int64
 	// SHA256 is the lowercase hex digest of exactly these Length bytes.
 	SHA256 string
-	Body   io.Reader
+	// Total, when non-zero, is the client's view of the session size and
+	// must match it.
+	Total int64
+	Body  io.Reader
 }
 
 // BackupUploadFinalize carries the import metadata, supplied only when the
@@ -103,6 +106,10 @@ type BackupUploadFinalize struct {
 	ModTime   time.Time
 	Filter    LibraryFilter
 	Encryptor BackupIngestEncryptor
+	// Inspect, when set, vets the staged bytes before ingest (for example an
+	// image header check). An error discards the session: no retry can change
+	// bytes that already match their declared sha256.
+	Inspect func(io.Reader) error
 }
 
 const backupUploadColumns = `id, library_id, profile_id, sha256, size_bytes, content_type,
@@ -492,6 +499,9 @@ func (s *Store) AppendBackupUploadChunk(ctx context.Context, libraryID LibraryID
 	if err != nil {
 		return BackupUploadSession{}, err
 	}
+	if chunk.Total != 0 && chunk.Total != session.SizeBytes {
+		return session, ValidationError("chunk total does not match the session size")
+	}
 	if chunk.Offset+chunk.Length > session.SizeBytes {
 		return session, ValidationError("chunk extends past the declared size")
 	}
@@ -648,6 +658,14 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 		return session, ErrBackupUploadIncomplete
 	}
 	path := s.backupUploadPartPath(libraryID, id)
+	if fin.Inspect != nil {
+		if err := inspectBackupUploadPart(path, fin.Inspect); err != nil {
+			if discardErr := s.discardBackupUpload(ctx, session); discardErr != nil {
+				return session, errors.Join(err, discardErr)
+			}
+			return session, err
+		}
+	}
 	// #nosec G304 -- path is built from the data dir and a validated hex session ID.
 	part, err := os.Open(path)
 	if err != nil {
@@ -696,6 +714,16 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 	}
 	finished.Deduplicated = result.Deduplicated
 	return finished, nil
+}
+
+func inspectBackupUploadPart(path string, inspect func(io.Reader) error) error {
+	// #nosec G304 -- path is built from the data dir and a validated hex session ID.
+	part, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer part.Close()
+	return inspect(part)
 }
 
 // CancelBackupUpload drops a session and wipes its staged bytes.

@@ -41,6 +41,11 @@ type V1Store interface {
 	AppendSessionControlEventWithActivity(ctx context.Context, target store.SessionID, payload store.SessionControlPayload, activity store.ActivityEntry, now time.Time) error
 	BackupIngest(ctx context.Context, req store.BackupIngestRequest) (store.BackupIngestResult, error)
 	BackupIngestStatus(ctx context.Context, profileID store.ProfileID, libraryID store.LibraryID) (store.BackupIngestPolicy, error)
+	CreateBackupUpload(ctx context.Context, req store.BackupUploadCreate, now time.Time) (store.BackupUploadSession, error)
+	BackupUpload(ctx context.Context, libraryID store.LibraryID, profileID store.ProfileID, id string, now time.Time) (store.BackupUploadSession, error)
+	AppendBackupUploadChunk(ctx context.Context, libraryID store.LibraryID, profileID store.ProfileID, id string, chunk store.BackupUploadChunk, now time.Time) (store.BackupUploadSession, error)
+	FinalizeBackupUpload(ctx context.Context, libraryID store.LibraryID, profileID store.ProfileID, id string, fin store.BackupUploadFinalize, now time.Time) (store.BackupUploadSession, error)
+	CancelBackupUpload(ctx context.Context, libraryID store.LibraryID, profileID store.ProfileID, id string) error
 }
 
 // V1ScanEnqueuer enqueues a durable scan job for one (library, root) pair and
@@ -87,6 +92,16 @@ func (s *Server) v1Handler(operationID string) http.HandlerFunc {
 		return s.v1BackupStatus
 	case "backupMedia":
 		return s.v1BackupMedia
+	case "createBackupUpload":
+		return s.v1CreateBackupUpload
+	case "getBackupUpload":
+		return s.v1GetBackupUpload
+	case "putBackupUploadChunk":
+		return s.v1PutBackupUploadChunk
+	case "finalizeBackupUpload":
+		return s.v1FinalizeBackupUpload
+	case "cancelBackupUpload":
+		return s.v1CancelBackupUpload
 	case "subscribeEvents":
 		return s.v1EventStream
 	default:
@@ -952,4 +967,323 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// Resumable camera-backup upload (CORE-0087, ADR-0045 §2.11). A client
+// declares an original by size, sha256 and content type, PUTs contiguous
+// chunks each carrying its own sha256, asks for the committed offset after any
+// interruption (GET or HEAD), and finalizes once every byte is committed.
+// /v1/backups/media stays the single-request path for small originals.
+
+const (
+	backupUploadOffsetHeader      = "Upload-Offset"
+	backupUploadLengthHeader      = "Upload-Length"
+	backupUploadChunkSHA256Header = "Upload-Chunk-SHA256"
+)
+
+type v1BackupUploadCreateRequest struct {
+	SHA256      string `json:"sha256"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"contentType"`
+}
+
+type v1BackupUploadFinalizeRequest struct {
+	Title     string `json:"title,omitempty"`
+	FileName  string `json:"fileName,omitempty"`
+	Class     string `json:"class,omitempty"`
+	Container string `json:"container,omitempty"`
+	Codec     string `json:"codec,omitempty"`
+}
+
+type v1BackupUploadResponse struct {
+	UploadID      string    `json:"uploadID"`
+	LibraryID     string    `json:"libraryID"`
+	SHA256        string    `json:"sha256"`
+	Size          int64     `json:"size"`
+	ContentType   string    `json:"contentType"`
+	Offset        int64     `json:"offset"`
+	Complete      bool      `json:"complete"`
+	Deduplicated  bool      `json:"deduplicated"`
+	MediaID       string    `json:"mediaID,omitempty"`
+	ExpiresAt     time.Time `json:"expiresAt"`
+	MaxChunkBytes int64     `json:"maxChunkBytes"`
+}
+
+func v1BackupUploadBody(session store.BackupUploadSession) v1BackupUploadResponse {
+	return v1BackupUploadResponse{
+		UploadID:      session.ID,
+		LibraryID:     string(session.LibraryID),
+		SHA256:        session.SHA256,
+		Size:          session.SizeBytes,
+		ContentType:   session.ContentType,
+		Offset:        session.CommittedBytes,
+		Complete:      session.Complete,
+		Deduplicated:  session.Deduplicated,
+		MediaID:       string(session.MediaID),
+		ExpiresAt:     session.ExpiresAt.UTC(),
+		MaxChunkBytes: store.BackupUploadMaxChunk,
+	}
+}
+
+func writeBackupUpload(w http.ResponseWriter, status int, session store.BackupUploadSession) {
+	setBackupUploadHeaders(w, session)
+	writeJSON(w, status, v1BackupUploadBody(session))
+}
+
+func setBackupUploadHeaders(w http.ResponseWriter, session store.BackupUploadSession) {
+	if session.ID == "" {
+		return
+	}
+	w.Header().Set(backupUploadOffsetHeader, strconv.FormatInt(session.CommittedBytes, 10))
+	w.Header().Set(backupUploadLengthHeader, strconv.FormatInt(session.SizeBytes, 10))
+	w.Header().Set("Cache-Control", "no-store")
+}
+
+// v1BackupUploadScope authenticates a backup-upload route and resolves its
+// Library: a profile-bound backup-scope key that can see the Library.
+func (s *Server) v1BackupUploadScope(w http.ResponseWriter, r *http.Request) (auth.Scope, store.LibraryID, bool) {
+	scope, ok := s.v1Scope(w, r, store.ScopeBackup)
+	if !ok {
+		return auth.Scope{}, "", false
+	}
+	if s.v1 == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "backup ingest unavailable")
+		return auth.Scope{}, "", false
+	}
+	if scope.ProfileID == "" {
+		writeError(w, r, http.StatusForbidden, "backup scope must be profile-bound")
+		return auth.Scope{}, "", false
+	}
+	libraryID := store.LibraryID(strings.TrimSpace(r.PathValue("libraryID")))
+	if libraryID == "" {
+		writeError(w, r, http.StatusBadRequest, "libraryID is required")
+		return auth.Scope{}, "", false
+	}
+	if !s.v1BackupLibraryAllowed(w, r, scope, libraryID) {
+		return auth.Scope{}, "", false
+	}
+	return scope, libraryID, true
+}
+
+func (s *Server) v1CreateBackupUpload(w http.ResponseWriter, r *http.Request) {
+	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	if !ok {
+		return
+	}
+	if s.backupEncryptor == nil {
+		writeError(w, r, http.StatusServiceUnavailable, backupSecurePhaseName+" unavailable")
+		return
+	}
+	var req v1BackupUploadCreateRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil {
+		writeDecodeError(w, r, err)
+		return
+	}
+	session, err := s.v1.CreateBackupUpload(r.Context(), store.BackupUploadCreate{
+		LibraryID:   libraryID,
+		ProfileID:   scope.ProfileID,
+		SHA256:      req.SHA256,
+		SizeBytes:   req.Size,
+		ContentType: req.ContentType,
+		Filter:      scope.LibraryFilter(),
+	}, time.Now().UTC())
+	if err != nil {
+		writeBackupUploadError(w, r, libraryID, session, err)
+		return
+	}
+	status := http.StatusOK
+	if session.Created {
+		status = http.StatusCreated
+	}
+	writeBackupUpload(w, status, session)
+}
+
+func (s *Server) v1GetBackupUpload(w http.ResponseWriter, r *http.Request) {
+	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	if !ok {
+		return
+	}
+	session, err := s.v1.BackupUpload(r.Context(), libraryID, scope.ProfileID, r.PathValue("uploadID"), time.Now().UTC())
+	if err != nil {
+		writeBackupUploadError(w, r, libraryID, session, err)
+		return
+	}
+	writeBackupUpload(w, http.StatusOK, session)
+}
+
+func (s *Server) v1PutBackupUploadChunk(w http.ResponseWriter, r *http.Request) {
+	defer r.Body.Close()
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(backupUploadReadDeadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeErrorCause(w, r, http.StatusInternalServerError, "backup upload deadline failed", err)
+		return
+	}
+	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	if !ok {
+		return
+	}
+	chunk, status, msg := parseBackupUploadChunk(r)
+	if status != 0 {
+		writeError(w, r, status, msg)
+		return
+	}
+	chunk.Body = http.MaxBytesReader(w, r.Body, store.BackupUploadMaxChunk)
+	session, err := s.v1.AppendBackupUploadChunk(r.Context(), libraryID, scope.ProfileID, r.PathValue("uploadID"), chunk, time.Now().UTC())
+	if err != nil {
+		writeBackupUploadError(w, r, libraryID, session, err)
+		return
+	}
+	writeBackupUpload(w, http.StatusOK, session)
+}
+
+// parseBackupUploadChunk reads the chunk's range from Content-Range
+// ("bytes <first>-<last>/<size|*>") or, failing that, Upload-Offset plus
+// Content-Length, and its required per-chunk sha256.
+func parseBackupUploadChunk(r *http.Request) (store.BackupUploadChunk, int, string) {
+	chunk := store.BackupUploadChunk{SHA256: strings.TrimSpace(r.Header.Get(backupUploadChunkSHA256Header))}
+	if chunk.SHA256 == "" {
+		return chunk, http.StatusBadRequest, backupUploadChunkSHA256Header + " is required"
+	}
+	if raw := strings.TrimSpace(r.Header.Get("Content-Range")); raw != "" {
+		spec, ok := strings.CutPrefix(raw, "bytes ")
+		rangePart, totalPart, okTotal := strings.Cut(spec, "/")
+		firstPart, lastPart, okRange := strings.Cut(rangePart, "-")
+		first, errFirst := strconv.ParseInt(firstPart, 10, 64)
+		last, errLast := strconv.ParseInt(lastPart, 10, 64)
+		if !ok || !okTotal || !okRange || errFirst != nil || errLast != nil || first < 0 || last < first {
+			return chunk, http.StatusBadRequest, "Content-Range must be bytes <first>-<last>/<size>"
+		}
+		if totalPart != "*" {
+			total, err := strconv.ParseInt(totalPart, 10, 64)
+			if err != nil || total <= last {
+				return chunk, http.StatusBadRequest, "Content-Range must be bytes <first>-<last>/<size>"
+			}
+			chunk.Total = total
+		}
+		chunk.Offset, chunk.Length = first, last-first+1
+		if r.ContentLength >= 0 && r.ContentLength != chunk.Length {
+			return chunk, http.StatusBadRequest, "Content-Length does not match Content-Range"
+		}
+	} else {
+		offset, err := strconv.ParseInt(strings.TrimSpace(r.Header.Get(backupUploadOffsetHeader)), 10, 64)
+		if err != nil || offset < 0 {
+			return chunk, http.StatusBadRequest, "Content-Range or " + backupUploadOffsetHeader + " is required"
+		}
+		if r.ContentLength <= 0 {
+			return chunk, http.StatusLengthRequired, "Content-Length is required"
+		}
+		chunk.Offset, chunk.Length = offset, r.ContentLength
+	}
+	if chunk.Length > store.BackupUploadMaxChunk {
+		return chunk, http.StatusRequestEntityTooLarge, "chunk exceeds the backup upload chunk limit"
+	}
+	return chunk, 0, ""
+}
+
+func (s *Server) v1FinalizeBackupUpload(w http.ResponseWriter, r *http.Request) {
+	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	if !ok {
+		return
+	}
+	if s.backupEncryptor == nil {
+		writeError(w, r, http.StatusServiceUnavailable, backupSecurePhaseName+" unavailable")
+		return
+	}
+	var req v1BackupUploadFinalizeRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		writeDecodeError(w, r, err)
+		return
+	}
+	id := r.PathValue("uploadID")
+	now := time.Now().UTC()
+	current, err := s.v1.BackupUpload(r.Context(), libraryID, scope.ProfileID, id, now)
+	if err != nil {
+		writeBackupUploadError(w, r, libraryID, current, err)
+		return
+	}
+	class := store.MediaClass(strings.TrimSpace(req.Class))
+	var inspect func(io.Reader) error
+	if class == store.MediaClassImage || strings.HasPrefix(current.ContentType, "image/") {
+		if class == "" {
+			class = store.MediaClassImage
+		}
+		inspect = inspectBackupImage
+	}
+	session, err := s.v1.FinalizeBackupUpload(r.Context(), libraryID, scope.ProfileID, id, store.BackupUploadFinalize{
+		Title:     firstNonEmpty(strings.TrimSpace(req.Title), strings.TrimSpace(req.FileName)),
+		Container: firstNonEmpty(strings.TrimSpace(req.Container), backupContainerFromFilename(req.FileName)),
+		Codec:     strings.TrimSpace(req.Codec),
+		Class:     class,
+		ModTime:   now,
+		Filter:    scope.LibraryFilter(),
+		Encryptor: s.backupEncryptor,
+		Inspect:   inspect,
+	}, now)
+	if err != nil {
+		writeBackupUploadError(w, r, libraryID, session, err)
+		return
+	}
+	writeBackupUpload(w, http.StatusOK, session)
+}
+
+// inspectBackupImage applies backupMedia's hostile-image gate to staged bytes.
+func inspectBackupImage(staged io.Reader) error {
+	prefix, err := readBackupPrefix(staged, maxBackupImageSniffBytes)
+	if err != nil {
+		return err
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(prefix))
+	if err != nil {
+		return store.ValidationError("image decode rejected upload")
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width) > maxBackupImagePixels/int64(cfg.Height) {
+		return store.ValidationError("image dimensions exceed backup limit")
+	}
+	return nil
+}
+
+func (s *Server) v1CancelBackupUpload(w http.ResponseWriter, r *http.Request) {
+	scope, libraryID, ok := s.v1BackupUploadScope(w, r)
+	if !ok {
+		return
+	}
+	if err := s.v1.CancelBackupUpload(r.Context(), libraryID, scope.ProfileID, r.PathValue("uploadID")); err != nil {
+		writeBackupUploadError(w, r, libraryID, store.BackupUploadSession{}, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeBackupUploadError(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, session store.BackupUploadSession, err error) {
+	var validationErr store.ValidationError
+	var maxBytes *http.MaxBytesError
+	switch {
+	case errors.Is(err, store.ErrBackupUploadNotFound):
+		writeError(w, r, http.StatusNotFound, "backup upload not found")
+	case errors.Is(err, store.ErrBackupUploadOffsetConflict):
+		setBackupUploadHeaders(w, session)
+		writeError(w, r, http.StatusConflict, "chunk does not continue the committed offset")
+	case errors.Is(err, store.ErrBackupUploadIncomplete):
+		setBackupUploadHeaders(w, session)
+		writeError(w, r, http.StatusConflict, "backup upload is missing bytes")
+	case errors.Is(err, store.ErrBackupUploadChecksumMismatch):
+		setBackupUploadHeaders(w, session)
+		writeError(w, r, http.StatusBadRequest, "chunk does not match "+backupUploadChunkSHA256Header)
+	case errors.Is(err, store.ErrBackupUploadDigestMismatch):
+		writeError(w, r, http.StatusUnprocessableEntity, "backup upload does not match its sha256")
+	case errors.Is(err, store.ErrBackupUploadTooLarge), errors.As(err, &maxBytes):
+		writeError(w, r, http.StatusRequestEntityTooLarge, "backup upload exceeds its size limit")
+	case errors.Is(err, store.ErrBackupUploadTooMany):
+		writeError(w, r, http.StatusTooManyRequests, "too many open backup uploads")
+	case errors.Is(err, store.ErrBackupIngestPaused):
+		writeJSON(w, http.StatusLocked, v1BackupMediaResponse{LibraryID: string(libraryID), Paused: true})
+	case errors.Is(err, store.ErrBackupIngestQuotaExceeded):
+		writeError(w, r, http.StatusInsufficientStorage, "backup quota exceeded")
+	case errors.Is(err, store.ErrBackupIngestHeadroom):
+		writeError(w, r, http.StatusInsufficientStorage, "backup disk headroom exhausted")
+	case errors.As(err, &validationErr):
+		setBackupUploadHeaders(w, session)
+		writeError(w, r, http.StatusBadRequest, validationErr.Error())
+	default:
+		writeErrorCause(w, r, http.StatusInternalServerError, "backup upload failed", err)
+	}
 }
