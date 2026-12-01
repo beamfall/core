@@ -219,6 +219,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "commandID", Kind: "string"},
 		{Name: "direction", Kind: "string", Optional: true},
 		{Name: "expectedRevision", Kind: "int"},
+		{Name: "groupID", Kind: "string", Optional: true},
 		{Name: "mediaID", Kind: "string", Optional: true},
 		{Name: "positionMs", Kind: "int", Optional: true},
 		{Name: "sessionID", Kind: "string"},
@@ -229,6 +230,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"controlsession": {
 		{Name: "command", Kind: "string"},
 		{Name: "direction", Kind: "string", Optional: true},
+		{Name: "groupID", Kind: "string", Optional: true},
 		{Name: "mediaID", Kind: "string", Optional: true},
 		{Name: "positionMs", Kind: "int", Optional: true},
 		{Name: "sessionID", Kind: "string"},
@@ -1371,9 +1373,16 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "profileID", Kind: "string"},
 	},
 	"transitiongroup": {
+		{Name: "fadeMS", Kind: "number", Optional: true},
 		{Name: "groupID", Kind: "string"},
-		{Name: "item", Kind: "string"},
+		{Name: "intervalMS", Kind: "number", Optional: true},
+		{Name: "item", Kind: "string", Optional: true},
+		{Name: "paused", Kind: "boolean", Optional: true},
 		{Name: "positionMS", Kind: "number", Optional: true},
+		{Name: "queue", Kind: "string", Optional: true},
+		{Name: "slideAction", Kind: "string", Optional: true},
+		{Name: "slideIndex", Kind: "number", Optional: true},
+		{Name: "slideItems", Kind: "list", Optional: true},
 	},
 	"trashedlibraries": {},
 	"trashedmarkers": {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/scrape"
 )
@@ -69,7 +70,13 @@ func (h *indexHealth) record(key, secret string, err error, now time.Time) {
 }
 
 // indexNoticeLabel names the Podcast Index row on the Manager's plugin page.
-var indexNoticeLabel = plugin.LocaleString{"en": "Podcast Index directory", "fr": "Annuaire Podcast Index"}
+func indexNoticeLabel() plugin.LocaleString {
+	label := plugin.LocaleString{}
+	for _, locale := range l10n.Shipped() {
+		label[locale] = l10n.Text(locale, l10n.FeedDirectoryIndexNotice, nil)
+	}
+	return label
+}
 
 // DirectoryNotices implements graph.FeedDirectoryNoticer: one degraded row
 // on the owning plugin while the configured pair is parked.
@@ -90,7 +97,7 @@ func (s *feedDirectorySearcher) DirectoryNotices() []graph.FeedDirectoryNotice {
 	return []graph.FeedDirectoryNotice{{
 		PluginID: s.pluginID,
 		ID:       "directory-podcast-index",
-		Label:    indexNoticeLabel,
+		Label:    indexNoticeLabel(),
 		State:    "degraded",
 		Detail:   detail,
 	}}

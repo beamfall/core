@@ -141,6 +141,15 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 	"internal/app/app.go": {
 		{"podcast", `driven by the podcast plugin`},
 		{"podcast", `podcast index is the optional richer directory`},
+		{"podcast", `signs podcast index requests`},
+	},
+	"internal/app/feed_directory_credentials.go": {
+		{"podcast", `podcast-index-key`},
+		{"podcast", `podcast index key`},
+		{"podcast", `sends no podcast`},
+	},
+	"internal/graph/graph.go": {
+		{"podcast", `rate-limited podcast`},
 	},
 	"cmd/beamfall/hooks_audiobook.go": {
 		{"audiobook", `github.com/beamfall/plugin-audiobook`},
@@ -160,7 +169,13 @@ var vocabAllowedLines = map[string][]vocabAllowed{
 		{"podcast", `podcast-index-secret`},
 		{"podcast", `"podcast index"`},
 	},
+	"cmd/beamfall/feed_index_health.go": {
+		{"podcast", `podcast index`},
+		{"podcasts", `apple podcasts`},
+		{"podcast", `directory-podcast-index`},
+	},
 	"cmd/beamfall/feed_trending.go": {
+		{"podcast", `returns the podcast index pair`},
 		{"podcasts", `api.podcastindex.org/api/1.0/podcasts/trending`},
 		{"podcasts", `/podcasts/top/%d/podcasts.json`},
 		{"podcast", `entity=podcast`},

@@ -200,6 +200,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"MediaLibrary":                            {},
 	"MediaMetadataProvenance":                 {},
 	"MediaOrderedContainers":                  {},
+	"MediaParts":                              {},
 	"MediaRelationsOf":                        {},
 	"MediaSortTitle":                          {},
 	"MutedTargets":                            {},

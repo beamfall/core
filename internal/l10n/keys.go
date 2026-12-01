@@ -64,6 +64,10 @@ const (
 const ManifestShelfNextUp Key = "manifest.shelf.next_up"
 const ManifestShelfContinueListening Key = "manifest.shelf.continue_listening"
 
+// FeedDirectoryIndexNotice labels the directory row on the Manager's plugin
+// page while its credential pair is parked (CORE-3005).
+const FeedDirectoryIndexNotice Key = "feed.directory.index_notice"
+
 // Home Focus generated shelf titles (CORE-3664).
 const (
 	ManifestShelfFocusSubscriptionNew Key = "manifest.shelf.focus_subscription_new"

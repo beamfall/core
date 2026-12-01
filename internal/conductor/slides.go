@@ -30,7 +30,7 @@ const (
 // fade not shorter than the interval, a negative index or an oversized queue.
 var ErrSlides = errors.New("conductor: invalid slide timeline")
 
-// Slides is what a member asks the group to show.
+// Slides is what a member asks the group to display.
 type Slides struct {
 	// Index is the position of Item in the member's sequence.
 	Index int

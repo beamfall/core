@@ -15,7 +15,7 @@ var (
 )
 
 // WireShaper is implemented by a type whose own JSON marshaler writes a shape
-// its exported fields do not show. WireShape returns a value whose type has
+// its exported fields do not reveal. WireShape returns a value whose type has
 // exactly the shape that marshaler writes, and Shape reflects that type in its
 // place. The returned type must not itself be a WireShaper. A WireShaper that
 // also marshals itself stays Open, so selection validation is unchanged.

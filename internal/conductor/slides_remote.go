@@ -28,7 +28,7 @@ const (
 	SlideResume   SlideAction = "resume"
 	SlideHide     SlideAction = "hide"
 	// SlideCurrent reads the showing slide without moving anything, so a
-	// remote that opened mid-show can name it.
+	// remote that opened mid-slideshow can name it.
 	SlideCurrent SlideAction = "current"
 )
 
@@ -42,7 +42,7 @@ var ErrNoSlides = errors.New("conductor: group shows no slides")
 // hide, or a sequence over MaxSlideItems.
 var ErrSlideAction = errors.New("conductor: invalid slide command")
 
-// slideSequence is the group's knowledge of what its slides show.
+// slideSequence is the group's knowledge of what its slides display.
 type slideSequence struct {
 	// items is the sequence the starting member named, in order. Empty when
 	// the sequence is client-only.
