@@ -471,10 +471,10 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// search and download routes (CORE-1690), the five watch party routes
 	// (CORE-1662), the seven media upload routes (CORE-3192) and the
 	// device session issue route (CORE-3618) and the remote directory artwork
-	// route (CORE-2966).
+	// route (CORE-2966) and the live tune stream route (CORE-3775).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 90; got != want {
+	if got, want := len(beamfall.Routes()), 91; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
