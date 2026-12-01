@@ -1090,6 +1090,7 @@ func syntheticFixtureValue(table, column, typ string) any {
 		"media_identification_revision.kind": "identify",
 		"media_artwork_action.state":         "pending",
 		"media_document.kind":                "transcript",
+		"media_rotation.degrees":             int64(90),
 	}[table+"."+column]; ok {
 		return value
 	}

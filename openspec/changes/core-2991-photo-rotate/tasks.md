@@ -1,0 +1,9 @@
+- [x] Store: append-only `media_rotation` table in the catalog and encrypted Library planes
+- [x] Store: set, clear and read the override; a rescan keeps it (test)
+- [x] FFmpeg: quarter-turn filter after EXIF orientation; source bytes unchanged (hash test)
+- [x] Artwork: derive preview and buckets with the override; marker records the turn
+- [x] Graph: `setMediaRotation` mutation and `MediaInfo.rotation`; wire goldens regenerated
+- [x] Web: viewer Rotate and R save the override on a manager device; failure toast
+- [x] Strings in every shipped locale
+- [ ] Browser check against a Photos library
+- [ ] `openspec archive core-2991-photo-rotate` after landing

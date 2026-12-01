@@ -64,7 +64,8 @@ import {
 // next, swipes and the filmstrip step through the images and camera-roll clips
 // of the queue the opening card carried (CORE-2978); a clip plays muted and
 // inline from its direct stream (CORE-2977). On a manager device, Delete moves
-// the item to the server trash and offers Undo. The chrome (bar, step buttons,
+// the item to the server trash and offers Undo, and Rotate (R) saves a quarter
+// turn as the photo's orientation override (CORE-2991). The chrome (bar, step buttons,
 // filmstrip) hides when the pointer goes idle; show and hide are plain CSS,
 // with no transition (effects come only from Oscillux).
 
