@@ -17,6 +17,36 @@ export async function setMediaFavorite(mediaID: string, favorite: boolean): Prom
   return data.setFavorite.favorited;
 }
 
+const SET_ROTATION_MUTATION =
+  "mutation SetMediaRotation($mediaID: String!, $rotation: Int!) { setMediaRotation(mediaID: $mediaID, rotation: $rotation) { id rotation artworkSlots } }";
+
+/** A stored orientation turn and the artwork slots re-derived with it. */
+export interface StoredRotation {
+  rotation: number;
+  artworkSlots: Record<string, string>;
+}
+
+/**
+ * Stores a photo's orientation override, a clockwise quarter turn on top of
+ * the file's own orientation (CORE-2991), and returns the stored turn with the
+ * item's artwork slots. The original file is never rewritten; the server
+ * re-derives the preview and thumbnails, so their versioned URLs change.
+ */
+export async function setMediaRotation(mediaID: string, rotation: number): Promise<StoredRotation> {
+  const data = await graphql<{
+    setMediaRotation: { id: string; rotation?: number; artworkSlots?: Record<string, string> };
+  }>(SET_ROTATION_MUTATION, { mediaID, rotation });
+  return {
+    rotation: data.setMediaRotation.rotation ?? 0,
+    artworkSlots: data.setMediaRotation.artworkSlots ?? {},
+  };
+}
+
+/** The next clockwise quarter turn after `rotation`, wrapping 270 back to 0. */
+export function nextRotation(rotation: number): number {
+  return (((rotation + 90) % 360) + 360) % 360;
+}
+
 /**
  * The URL of an item's bytes for the viewer: the direct stream playback-info
  * issues (a Stream Token-gated URL, valid for an hour), or "" when the server

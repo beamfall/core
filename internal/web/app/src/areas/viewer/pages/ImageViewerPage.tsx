@@ -34,8 +34,10 @@ import {
   filmstripWindow,
   isClipClass,
   isImageClass,
+  nextRotation,
   nextZoom,
   setMediaFavorite,
+  setMediaRotation,
   trashMedia,
   trashStepTarget,
   viewerNeighbours,
@@ -69,11 +71,18 @@ import {
 type Loaded = { id: string; media: GenericMediaInfo | null };
 type Original = { id: string; url: string; state: "loading" | "ready" | "failed" };
 type Toast = {
-  kind: "trashed" | "trashFailed" | "restoreFailed";
+  kind: "trashed" | "trashFailed" | "restoreFailed" | "rotateFailed";
   id: string;
   title: string;
   /** The queue as it was before the trash, which Undo puts back. */
   queue?: PlayQueueItem[];
+};
+
+type Turn = {
+  id: string;
+  value: number;
+  derived: number;
+  slots?: Record<string, string>;
 };
 
 const SWIPE_PX = 48;
@@ -102,7 +111,13 @@ export function ImageViewerPage() {
   const [original, setOriginal] = useState<Original | null>(null);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  // A look-only quarter turn, for a device that cannot save one.
   const [rotation, setRotation] = useState(0);
+  // A saved orientation override (CORE-2991) for the item it was made on: the
+  // stored turn, the turn the shown derivative was rendered with, and the
+  // artwork slots the server re-derived.
+  const [turn, setTurn] = useState<Turn | null>(null);
+  const rotating = useRef(false);
   const [infoOpen, setInfoOpen] = useState(false);
   // The Add to collection dialog, for the item it was opened on.
   const [addingTo, setAddingTo] = useState<string | null>(null);
@@ -333,6 +348,50 @@ export function ImageViewerPage() {
       });
   }, [favorited, media, mediaId]);
 
+  // Rotate: on a manager device the turn is saved as the photo's orientation
+  // override (CORE-2991) and the server re-derives the preview and thumbnails;
+  // the original file is never rewritten. Elsewhere it only turns the view.
+  const loadedTurn = media?.rotation ?? 0;
+  const storedTurn = useMemo<Omit<Turn, "id">>(
+    () => (turn && turn.id === mediaId ? turn : { value: loadedTurn, derived: loadedTurn }),
+    [loadedTurn, mediaId, turn],
+  );
+  const rotate = useCallback(() => {
+    if (clip) return;
+    if (!isManager || !mediaId || !media) {
+      setRotation((value) => nextRotation(value));
+      return;
+    }
+    if (rotating.current || removedRef.current.has(mediaId)) return;
+    const id = mediaId;
+    const before = storedTurn;
+    const shownPoster = before.slots?.poster ?? media.artworkSlots?.poster;
+    const wanted = nextRotation(before.value);
+    rotating.current = true;
+    setTurn({ ...before, id, value: wanted });
+    setMediaRotation(id, wanted)
+      .then(
+        ({ rotation: stored, artworkSlots }) => {
+          // A changed poster URL means the server re-derived with the new turn.
+          const rederived = !!artworkSlots.poster && artworkSlots.poster !== shownPoster;
+          setTurn((current) =>
+            current?.id === id
+              ? rederived
+                ? { id, value: stored, derived: stored, slots: artworkSlots }
+                : { ...current, value: stored }
+              : current,
+          );
+        },
+        () => {
+          setTurn((current) => (current?.id === id ? { ...before, id } : current));
+          if (mounted.current) setToast({ kind: "rotateFailed", id, title: media.title || "" });
+        },
+      )
+      .finally(() => {
+        rotating.current = false;
+      });
+  }, [clip, isManager, media, mediaId, storedTurn]);
+
   // Trash (manager role, as the trashMedia mutation is): move the item to the
   // server trash, step on, and offer Undo.
   const canTrash = isManager;
@@ -485,7 +544,7 @@ export function ImageViewerPage() {
           break;
         case "r":
         case "R":
-          setRotation((value) => (value + 90) % 360);
+          rotate();
           break;
         case "f":
         case "F":
@@ -514,6 +573,7 @@ export function ImageViewerPage() {
     infoOpen,
     next,
     previous,
+    rotate,
     scale,
     step,
     toggleClip,
@@ -559,11 +619,15 @@ export function ImageViewerPage() {
     );
   }
 
-  const slots = media?.artworkSlots ?? {};
+  const slots = storedTurn.slots ?? media?.artworkSlots ?? {};
   const poster = slots.poster || slots.thumb || "";
   const derivative = poster ? artworkBucketURL(poster, "w1280") : "";
   const originalHere = original && original.id === mediaId ? original : null;
   const showOriginal = originalHere?.state === "ready";
+  // The original is drawn as stored, so it takes the whole saved turn; the
+  // derivative already carries the turn it was rendered with.
+  const savedTurn = showOriginal ? storedTurn.value : storedTurn.value - storedTurn.derived;
+  const frameTurn = (((rotation + savedTurn) % 360) + 360) % 360;
   const title = media?.title || "";
   const shownFields =
     fields && fields.id === mediaId
@@ -623,7 +687,8 @@ export function ImageViewerPage() {
             <button
               type="button"
               className="bf-image-viewer-button"
-              onClick={() => setRotation((value) => (value + 90) % 360)}
+              onClick={rotate}
+              disabled={!!media && trashedHere}
               aria-label={t("imageViewerRotate")}
             >
               <RotateCw aria-hidden />
@@ -692,7 +757,7 @@ export function ImageViewerPage() {
           <div
             className="bf-image-viewer-frame"
             style={{
-              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale}) rotate(${rotation}deg)`,
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale}) rotate(${frameTurn}deg)`,
             }}
           >
             {derivative && !showOriginal && (
@@ -854,7 +919,9 @@ export function ImageViewerPage() {
                 ? "imageViewerTrashed"
                 : toast.kind === "trashFailed"
                   ? "imageViewerTrashFailed"
-                  : "imageViewerRestoreFailed",
+                  : toast.kind === "rotateFailed"
+                    ? "imageViewerRotateFailed"
+                    : "imageViewerRestoreFailed",
             )}
           </p>
           {toast.kind === "trashed" && (

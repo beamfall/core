@@ -1,13 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { graphql } from "@/lib/api";
 import {
   clampZoom,
   filmstripWindow,
   isClipClass,
   isImageClass,
+  nextRotation,
   nextZoom,
+  setMediaRotation,
   trashStepTarget,
   viewerNeighbours,
 } from "./imageViewer";
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  graphql: vi.fn(),
+}));
 
 describe("imageViewer helpers", () => {
   const queue = [
@@ -75,5 +83,30 @@ describe("imageViewer helpers", () => {
     expect(isImageClass("video")).toBe(false);
     expect(isClipClass("video")).toBe(true);
     expect(isClipClass(undefined)).toBe(false);
+  });
+});
+
+describe("photo orientation override (CORE-2991)", () => {
+  it("turns clockwise a quarter at a time and wraps to upright", () => {
+    expect([0, 90, 180, 270].map(nextRotation)).toEqual([90, 180, 270, 0]);
+  });
+
+  it("saves the turn and returns the stored turn with the re-derived slots", async () => {
+    vi.mocked(graphql).mockResolvedValueOnce({
+      setMediaRotation: { id: "m1", rotation: 90, artworkSlots: { poster: "/p?v=2" } },
+    });
+    await expect(setMediaRotation("m1", 90)).resolves.toEqual({
+      rotation: 90,
+      artworkSlots: { poster: "/p?v=2" },
+    });
+    expect(graphql).toHaveBeenCalledWith(expect.stringContaining("setMediaRotation"), {
+      mediaID: "m1",
+      rotation: 90,
+    });
+  });
+
+  it("reads a cleared turn, which the server omits, as upright", async () => {
+    vi.mocked(graphql).mockResolvedValueOnce({ setMediaRotation: { id: "m1" } });
+    await expect(setMediaRotation("m1", 0)).resolves.toEqual({ rotation: 0, artworkSlots: {} });
   });
 });
