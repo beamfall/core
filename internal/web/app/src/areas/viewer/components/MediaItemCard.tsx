@@ -7,10 +7,12 @@ import { ActionTooltip } from "@/components/ui/tooltip";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
+import { useManifest } from "@/lib/sessionContext";
 import { itemTargetFor } from "../actions";
 import { activateLink } from "../lib/activateLink";
 import { artworkBucketURL, artworkSlotURL, artworkSrcSet } from "../lib/artwork";
 import { artFrameClass } from "../lib/cardArt";
+import { cardPreviewAllowed } from "../lib/cardPreview";
 import { cardAccessibleName, cardRating, cardState } from "../lib/cardState";
 import { cardHeading, cardSubline, showsAudioEntityDetails } from "../lib/cardTitles";
 import { entityLinkState } from "../lib/entityPreview";
@@ -106,6 +108,7 @@ export function MediaItemCard({
   const navigate = useNavigate();
   const cardImageSizes = useCardImageSizes();
   const identity = useViewerIdentity();
+  const manifest = useManifest();
   const t = useT();
   const displayLocale = useDisplayLocale();
   const location = useLocation();
@@ -328,7 +331,9 @@ export function MediaItemCard({
   );
 
   function canStartPreview(event?: PointerEvent<HTMLAnchorElement>) {
-    if (!isMedia || spoilerHidden) {
+    // Films and TV, and items whose Library cannot be told, stay still
+    // artwork (CORE-0391, the CORE-3407 rule the Apple clients share).
+    if (!isMedia || spoilerHidden || !cardPreviewAllowed(manifest, item)) {
       return false;
     }
     if (event?.pointerType && event.pointerType !== "mouse") {

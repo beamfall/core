@@ -390,6 +390,10 @@ explicit detail/player open.
 | Android TV Viewer cards | D-pad focus dwell after about 1 s. Cancel when focus moves, a row scrolls, or detail opens. | Muted loop inside the focused artwork frame using platform TV focus behavior; no layout shift. | Reduced motion, missing clip, failed clip, still-generating asset, or profile/restriction suppression keeps artwork. |
 | iPhone, iPad, and Android mobile/tablet browse cards | No autoplay on touch browse cards. | Poster or thumbnail only until the user explicitly opens detail/player. | Reduced motion is already satisfied; missing or generating clips do not add placeholders. |
 
+Films and TV never preview on any surface: a card whose Library uses the `filmtv` plugin, or
+whose Library the client cannot resolve, keeps its artwork (owner decision 2026-11-23,
+CORE-3407). Clips, music videos, ambient, karaoke and home videos keep their preview.
+
 ## Screenshot gates
 
 Every interface implementation PR that changes a user-facing surface must attach a visual

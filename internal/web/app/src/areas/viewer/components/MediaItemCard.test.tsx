@@ -36,6 +36,15 @@ vi.mock("@/lib/session", () => ({
   useViewerIdentity: () => "viewer-1",
 }));
 
+vi.mock("@/lib/sessionContext", () => ({
+  useManifest: () => ({
+    libraries: [
+      { id: "lib-clips", pluginID: "homevideo" },
+      { id: "lib-films", pluginID: "filmtv" },
+    ],
+  }),
+}));
+
 vi.mock("../player/preload", () => ({
   preloadPlayer: vi.fn(),
 }));
@@ -254,6 +263,35 @@ describe("MediaItemCard preview clip behavior", () => {
     expect(previewVideo(container)).toBeNull();
     expect(pauseSpy).toHaveBeenCalled();
     expect(loadSpy).toHaveBeenCalled();
+  });
+
+  it("never previews a film or TV card (CORE-0391)", async () => {
+    const { container } = renderCard({ libraryID: "lib-films" });
+    const card = screen.getByRole("link", { name: /^Alpha/ });
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    await advancePreviewTimers(PREVIEW_DWELL_MS + 50);
+    fireEvent.pointerLeave(card);
+    fireEvent.focus(card);
+    await advancePreviewTimers(PREVIEW_DWELL_MS + 50);
+
+    expect(fetchPreviewInfo).not.toHaveBeenCalled();
+    expect(previewVideo(container)).toBeNull();
+    expect(container.querySelector("img")).toHaveAttribute(
+      "src",
+      expect.stringContaining("/art/poster-alpha.jpg"),
+    );
+  });
+
+  it("never previews a card whose Library cannot be told (CORE-0391)", async () => {
+    const { container } = renderCard({ libraryID: "lib-unknown" });
+    const card = screen.getByRole("link", { name: /^Alpha/ });
+
+    fireEvent.pointerEnter(card, { pointerType: "mouse" });
+    await advancePreviewTimers(PREVIEW_DWELL_MS + 50);
+
+    expect(fetchPreviewInfo).not.toHaveBeenCalled();
+    expect(previewVideo(container)).toBeNull();
   });
 
   it("falls back to thumbnail artwork when the preview asset is missing", async () => {
@@ -588,6 +626,7 @@ function baseItem(overrides: Partial<SourceItem> = {}): SourceItem {
   return {
     id: "media-alpha",
     kind: "media",
+    libraryID: "lib-clips",
     title: "Alpha",
     summary: "First item",
     artwork: { poster: "/art/poster-alpha.jpg" },
