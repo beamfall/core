@@ -88,7 +88,7 @@ func (s *Store) layoutCatalogSelection(query SourceQuery, filter LibraryFilter, 
 		return "SELECT id, 'entity' AS kind, title, library_id, 0 AS duration_seconds, '' AS members FROM (" + statement + ")"
 	}
 	if query.Layout.CreditRole == "" {
-		statement, args, err := s.entityItemsSelection(query, ids, encrypted, libraries[ids[0]].pluginID)
+		statement, args, err := s.entityItemsSelection(query, filter, ids, encrypted, libraries[ids[0]].pluginID)
 		return wrap(statement), args, err
 	}
 	joins, fieldArgs, err := s.entityFilterJoins(query.EntityKind, query.EntityFieldFilters)

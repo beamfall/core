@@ -313,7 +313,9 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 // silently under-return when more matching rows exist beyond the window.
 // kind=="" with no filters (SearchEntities's only current caller) is an
 // unfiltered scan across every kind, unchanged from before filters existed.
-func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []LibraryID, restricted map[LibraryID]bool, query string, limit int, kind string, filters []EntityField) ([]SourceItem, error) {
+// A non-nil visibility drops, in the same scan, Entities whose reached Media a
+// certification ceiling hides (CORE-3832).
+func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []LibraryID, restricted map[LibraryID]bool, visibility *entityMediaVisibility, query string, limit int, kind string, filters []EntityField) ([]SourceItem, error) {
 	filterJoins, filterArgs, err := s.entityFilterJoins(kind, filters)
 	if err != nil {
 		return nil, err
@@ -329,6 +331,12 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 	if kind != "" {
 		kindPredicate = ` AND e.kind = ?`
 		args = append(args, kind)
+	}
+	if visibility != nil {
+		// Entities whose Media the ceiling hides are never scanned (CORE-3832).
+		clause, visibleArgs := visibility.declaredChildrenClause()
+		kindPredicate += ` AND ` + clause
+		args = append(args, visibleArgs...)
 	}
 	args = append(args, fuzzySearchScanLimit)
 	rows, err := s.catalogR.QueryContext(ctx, `
