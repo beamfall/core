@@ -1,0 +1,7 @@
+- [x] Plumb nested selections through `graphquery.Occurrence`
+- [x] Validate arguments, input-object fields and nested selections in `prepareOperation`; map `undeclared ` messages to `INVALID`
+- [x] Declare `uninstallPluginData`'s real result and regenerate the wire goldens
+- [x] Move tests off the undeclared `source: {kind}` argument
+- [x] Drop the web's unserved `profiles.libraryIDs` and caption-track `title` selections
+- [x] Tests: compat-key scope refusal, query/mutation/input/nested refusals, web document corpus
+- [ ] beamfall-apple: send flat `sourceItems` arguments and drop unserved `media` selections before this ships
