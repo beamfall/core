@@ -566,8 +566,9 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 	}
 	// The /v1 body carries no per-command arguments, so only the argument-free
 	// verbs (and skip-* with its default "next" direction) pass here; seek,
-	// set-volume, track selection, play-media and display-message answer 400
-	// naming the missing argument and are reached through GraphQL controlSession.
+	// set-volume, track selection, play-media, display-message, join-group and
+	// leave-group answer 400 naming the missing argument and are reached through
+	// GraphQL controlSession.
 	if _, err := store.ValidateSessionControlArgs(command, store.SessionControlArgs{}); err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return

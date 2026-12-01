@@ -407,6 +407,11 @@ func (h *Handler) authorizeSessionControl(
 		return store.Session{}, nil, "", nil, clientError("unknown session")
 	}
 
+	// Group membership is same-Profile only, so a player display (its own
+	// Profile) and a managed Profile's session are both refused here.
+	if groupSessionCommand(command) {
+		return h.authorizeGroupSessionControl(scope, target, args, now)
+	}
 	if targetProfile.Kind == store.ProfilePlayer {
 		if !rendererControl || !declaresPlayerControl(scope) {
 			return store.Session{}, nil, "", nil, clientError("unknown session")
@@ -469,6 +474,40 @@ func (h *Handler) authorizeSessionControl(
 		return store.Session{}, nil, "", nil, clientError("session has no active playback")
 	}
 	return target, playing, anchor, nil, nil
+}
+
+// groupSessionCommand reports whether command moves the target into or out of
+// an ambient group (CORE-2989) rather than steering its playback.
+func groupSessionCommand(command string) bool {
+	return command == store.SessionCommandJoinGroup || command == store.SessionCommandLeaveGroup
+}
+
+// authorizeGroupSessionControl gates join-group and leave-group: the target is
+// a live device session in the caller's own Profile (no managed-Profile
+// reach), and the group exists for that Profile. The command needs no active
+// playback and carries no Media anchor, so the SSE surface delivers it to the
+// target on Profile alone; the target device then calls joinGroup or
+// leaveGroup itself with its own calibration.
+func (h *Handler) authorizeGroupSessionControl(
+	scope auth.Scope,
+	target store.Session,
+	args store.SessionControlArgs,
+	now time.Time,
+) (store.Session, []store.MediaID, store.MediaID, *store.PlayerControlGuard, error) {
+	if target.ProfileID != scope.ProfileID {
+		return store.Session{}, nil, "", nil, clientError("unknown session")
+	}
+	if target.Kind == store.SessionKindIntegration || target.DeviceID == "" ||
+		(!target.ExpiresAt.IsZero() && !target.ExpiresAt.After(now)) {
+		return store.Session{}, nil, "", nil, clientError("session not controllable")
+	}
+	if h.conductor == nil {
+		return store.Session{}, nil, "", nil, clientError("unknown group")
+	}
+	if _, err := h.conductor.Group(args.GroupID, scope.ProfileID); err != nil {
+		return store.Session{}, nil, "", nil, clientError("unknown group")
+	}
+	return target, nil, "", nil, nil
 }
 
 func (h *Handler) authorizePlayerSessionControl(
@@ -751,6 +790,7 @@ func sessionControlArgsFromVariables(req request) (store.SessionControlArgs, err
 		{"direction", func(v string) { args.Direction = v }},
 		{"mediaID", func(v string) { args.MediaID = store.MediaID(v) }},
 		{"text", func(v string) { args.Text = v }},
+		{"groupID", func(v string) { args.GroupID = v }},
 	} {
 		if raw, ok := req.Variables[field.name]; ok && raw != nil {
 			value, ok := raw.(string)
