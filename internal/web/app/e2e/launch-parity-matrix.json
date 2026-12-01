@@ -1,0 +1,437 @@
+{
+  "inventory": "GCR-001-A launch-task inventory (private governance doc web-parity-matrix.md), LM-001..LM-031",
+  "rules": "A row closes only on served-route workflow tests that prove every verb in its launch-complete definition; render-only, API-only and native evidence keep it open. Every listed test must exist and must not be skipped.",
+  "rows": [
+    {
+      "id": "LM-001",
+      "task": "First-run setup",
+      "route": "/web/setup",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "auth.spec.ts",
+          "test": "uses a browsed folder as the first Library root"
+        },
+        {
+          "spec": "ui-states.spec.ts",
+          "test": "the setup wizard renders its French catalog strings"
+        }
+      ]
+    },
+    {
+      "id": "LM-002",
+      "task": "Libraries",
+      "route": "/web/console/libraries",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "the library folder browser opens, shows where it is and closes on Escape"
+        },
+        {
+          "spec": "manage.spec.ts",
+          "test": "libraries renders the library list or empty state"
+        }
+      ]
+    },
+    {
+      "id": "LM-003",
+      "task": "Media and generic Entities",
+      "route": "/web/manage/items",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "create-media-artwork.console.spec.ts",
+          "test": "the real create + upload chain lands artwork the Media renders"
+        },
+        {
+          "spec": "manage.spec.ts",
+          "test": "bulk edit renders its preview surface"
+        }
+      ]
+    },
+    {
+      "id": "LM-004",
+      "task": "Folders and managed file operations",
+      "route": "/web/console/libraries",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "the library folder browser opens, shows where it is and closes on Escape"
+        },
+        {
+          "spec": "auth.spec.ts",
+          "test": "keeps the picker open and shows an error when folder read fails"
+        }
+      ]
+    },
+    {
+      "id": "LM-005",
+      "task": "Tags",
+      "route": "/web/manage/tags",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "ui-states.spec.ts",
+          "test": "tag manager selects, empty and error states"
+        }
+      ]
+    },
+    {
+      "id": "LM-006",
+      "task": "Markers",
+      "route": "/web/manage/markers",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-007",
+      "task": "Collections",
+      "route": "/web/manage/collections",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "manage.spec.ts",
+          "test": "visual parity covers Collections tab states"
+        }
+      ]
+    },
+    {
+      "id": "LM-008",
+      "task": "Identification",
+      "route": "/web/console/identification",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "assign.manage.spec.ts",
+          "test": "opens Assign on a matched item and previews a replacement"
+        }
+      ]
+    },
+    {
+      "id": "LM-009",
+      "task": "Unmatched queue",
+      "route": "/web/manage/unmatched",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "manage.spec.ts",
+          "test": "unmatched queue screen renders"
+        }
+      ]
+    },
+    {
+      "id": "LM-010",
+      "task": "Scraper credentials",
+      "route": "/web/console/plugins",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-011",
+      "task": "Plugin activation and configuration",
+      "route": "/web/console/plugins",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-012",
+      "task": "Layout editor",
+      "route": "/web/console/layout",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-013",
+      "task": "Live sessions",
+      "route": "/web/console/sessions",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "console/sessions exposes live session rows"
+        }
+      ]
+    },
+    {
+      "id": "LM-014",
+      "task": "Hardware transcoding",
+      "route": "/web/console/config",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "console/config exposes hardware transcoding controls"
+        }
+      ]
+    },
+    {
+      "id": "LM-015",
+      "task": "Jobs",
+      "route": "/web/manage/operations",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "manage.spec.ts",
+          "test": "operations (jobs) screen renders"
+        }
+      ]
+    },
+    {
+      "id": "LM-016",
+      "task": "Backups and export",
+      "route": "/web/console/backups",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-017",
+      "task": "Trash",
+      "route": "/web/manage/trash",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "manage.spec.ts",
+          "test": "trash renders its list or empty-state with restore gated per row"
+        }
+      ]
+    },
+    {
+      "id": "LM-018",
+      "task": "Activity and object history",
+      "route": "/web/console/activity",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-019",
+      "task": "Field locks",
+      "route": "/web/manage/field-locks",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "manage.spec.ts",
+          "test": "field-locks screen renders"
+        }
+      ]
+    },
+    {
+      "id": "LM-020",
+      "task": "Library Health",
+      "route": "/web/console/health",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "console/health exposes launch health dimensions and bulk remediation surface"
+        },
+        {
+          "spec": "console.spec.ts",
+          "test": "console/health opens drilldowns and runs selected remediation"
+        }
+      ]
+    },
+    {
+      "id": "LM-021",
+      "task": "Migration Wizard",
+      "route": "/web/console/migrate",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "console/migrate exposes local migration wizard"
+        }
+      ]
+    },
+    {
+      "id": "LM-022",
+      "task": "Scheduler and Watcher",
+      "route": "/web/console/schedules",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    },
+    {
+      "id": "LM-023",
+      "task": "Resource governor",
+      "route": "/web/console/operations",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "console/operations keeps governor tuning behind Advanced"
+        }
+      ]
+    },
+    {
+      "id": "LM-024",
+      "task": "Update awareness",
+      "route": "/web/console/updates",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "console/updates exposes update awareness"
+        }
+      ]
+    },
+    {
+      "id": "LM-025",
+      "task": "Enrollment, pairing and promotion",
+      "route": "/web/enroll",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "auth.spec.ts",
+          "test": "a freshly minted code enrolls the browser into an authenticated session"
+        },
+        {
+          "spec": "auth.spec.ts",
+          "test": "an invalid pairing code is rejected with the generic message"
+        },
+        {
+          "spec": "ui-states.spec.ts",
+          "test": "promote rejects each failure with its own message"
+        }
+      ]
+    },
+    {
+      "id": "LM-026",
+      "task": "Profile switcher and settings",
+      "route": "/web/profiles",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "viewer.spec.ts",
+          "test": "profile picker lists the seeded profiles"
+        },
+        {
+          "spec": "viewer.spec.ts",
+          "test": "a fresh tab opens on the picker and the current Profile continues home"
+        },
+        {
+          "spec": "profile-precondition.spec.ts",
+          "test": "refuses the stale tab's request and reloads it to the new Profile"
+        }
+      ]
+    },
+    {
+      "id": "LM-027",
+      "task": "Viewer browse, search and navigation",
+      "route": "/web/",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "viewer.spec.ts",
+          "test": "home/browse renders the manifest layout and viewer chrome"
+        },
+        {
+          "spec": "viewer.spec.ts",
+          "test": "See-All paginates a Source from a home shelf"
+        },
+        {
+          "spec": "viewer.spec.ts",
+          "test": "search runs against the real FTS path and returns a result set"
+        },
+        {
+          "spec": "viewer.spec.ts",
+          "test": "an entity/media card opens its detail or player route"
+        }
+      ]
+    },
+    {
+      "id": "LM-028",
+      "task": "Viewer player",
+      "route": "/web/watch/:id",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "viewer.spec.ts",
+          "test": "player route loads playback-info and mounts the transport or an honest message"
+        },
+        {
+          "spec": "player-tracks.spec.ts",
+          "test": "HLS route offers every audio and subtitle stream of a multi-track file"
+        },
+        {
+          "spec": "browser-compat.spec.ts",
+          "test": "shell, service worker, keyboard, and HLS selection stay browser-compatible"
+        }
+      ]
+    },
+    {
+      "id": "LM-029",
+      "task": "Admin Session and owner reauth",
+      "route": "/web/console",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "console.spec.ts",
+          "test": "admin gate is unlocked and the section nav renders"
+        },
+        {
+          "spec": "console.spec.ts",
+          "test": "a failed admin-session read shows a retryable error, not the lock form"
+        },
+        {
+          "spec": "auth-matrix.spec.ts",
+          "test": "adult non-owner reaches Console gate but cannot unlock Admin Session"
+        }
+      ]
+    },
+    {
+      "id": "LM-030",
+      "task": "Profile, device and access administration",
+      "route": "/web/console/access",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": [
+        {
+          "spec": "auth-matrix.spec.ts",
+          "test": "managed viewer is denied access to Manage and Console"
+        },
+        {
+          "spec": "auth-matrix.spec.ts",
+          "test": "managed manager is denied access to Manage and Console"
+        }
+      ]
+    },
+    {
+      "id": "LM-031",
+      "task": "Access schedules and enforced filters",
+      "route": "/web/console/access",
+      "status": "open",
+      "owner": "CORE-0682",
+      "evidence": []
+    }
+  ]
+}
