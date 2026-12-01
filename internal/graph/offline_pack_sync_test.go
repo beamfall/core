@@ -222,3 +222,100 @@ func TestOfflinePackSyncDedupeKeySeparatesWhatChangesThePack(t *testing.T) {
 		t.Fatalf("same request keyed %q then %q", keys["base"], again)
 	}
 }
+
+// afterFirstRunner calls after once, right after the first job it ran
+// returned and before the caller reads that job's result.
+type afterFirstRunner struct {
+	JobRunner
+	done  bool
+	after func()
+}
+
+func (r *afterFirstRunner) RunOne(ctx context.Context, classes []store.JobClass, now time.Time) (store.Job, error) {
+	job, err := r.JobRunner.RunOne(ctx, classes, now)
+	if err == nil && !r.done {
+		r.done = true
+		r.after()
+	}
+	return job, err
+}
+
+// TestSynchronousOfflinePackReadsItsOwnResultAfterALaterPackSealed completes
+// the TV's job, then runs a whole phone request for the same target before
+// the TV reads its result. The phone's pack is then the Profile's newest for
+// that target; the TV must still answer with the pack its own job built
+// (CORE-3117).
+func TestSynchronousOfflinePackReadsItsOwnResultAfterALaterPackSealed(t *testing.T) {
+	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
+	registerOfflinePackSyncDevice(t, svc, "device-phone")
+	registry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		return jobs.Result{}, svc.RunBuildJob(ctx, st, job)
+	})
+	var (
+		phone    OfflinePackInfo
+		phoneErr error
+	)
+	runner := &afterFirstRunner{JobRunner: registry}
+	runner.after = func() {
+		time.Sleep(5 * time.Millisecond) // a later creation time than the TV's pack
+		phone, phoneErr = handler.createOfflinePack(t.Context(), offlinePackSyncScope("device-phone"), offlinePackSyncRequest())
+	}
+	handler.SetJobRunner(runner)
+	tv, err := handler.createOfflinePack(t.Context(), offlinePackSyncScope("device-tv"), offlinePackSyncRequest())
+	if err != nil || phoneErr != nil {
+		t.Fatalf("tv error %v, phone error %v", err, phoneErr)
+	}
+	if phone.ID == "" || tv.ID == phone.ID {
+		t.Fatalf("tv pack %q, phone pack %q; want two packs", tv.ID, phone.ID)
+	}
+	for id, device := range map[string]store.DeviceID{tv.ID: "device-tv", phone.ID: "device-phone"} {
+		pack, err := svc.Pack(t.Context(), store.OfflinePackID(id), "profile-default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pack.DeviceID != device {
+			t.Fatalf("pack %s is bound to %q; want %q", id, pack.DeviceID, device)
+		}
+	}
+}
+
+// TestSynchronousOfflinePackWaitStopsWhenTheRequestIsCancelled cancels a
+// request while its job is building on another worker. The wait returns the
+// context error at once rather than polling until the job ends.
+func TestSynchronousOfflinePackWaitStopsWhenTheRequestIsCancelled(t *testing.T) {
+	handler, st, registry, svc := newOfflinePackHandlerWith(t, nil)
+	runner := &idleSignalRunner{JobRunner: registry, idle: make(chan struct{})}
+	handler.SetJobRunner(runner)
+	building, release := make(chan struct{}), make(chan struct{})
+	registry.Register(offlinepack.BuildJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		close(building)
+		<-release
+		return jobs.Result{}, svc.RunBuildJob(ctx, st, job)
+	})
+	worker := make(chan error, 1)
+	go func() {
+		_, err := handler.createOfflinePack(t.Context(), offlinePackSyncScope("device-tv"), offlinePackSyncRequest())
+		worker <- err
+	}()
+	<-building
+	ctx, cancel := context.WithCancel(t.Context())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := handler.createOfflinePack(ctx, offlinePackSyncScope("device-tv"), offlinePackSyncRequest())
+		waiter <- err
+	}()
+	<-runner.idle
+	cancel()
+	select {
+	case err := <-waiter:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled wait returned %v; want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled request kept waiting for the job")
+	}
+	close(release)
+	if err := <-worker; err != nil {
+		t.Fatalf("the building request failed after the other was cancelled: %v", err)
+	}
+}
