@@ -229,6 +229,7 @@ export const ACTIVITY_LABELS: Record<string, ActivityLabel> = {
   "media.bulk_edit": label("library", "activityEventMediaBulkEdit"),
   "media.organize": label("library", "activityEventMediaOrganize"),
   "media.merge": label("library", "activityEventMediaMerge"),
+  "media.parts_edit": label("library", "activityEventMediaPartsEdit"),
   "media.field_lock": label("library", "activityEventMediaFieldLock", "activityNounItem", "media"),
   "media.metadata_edit": label(
     "library",
@@ -437,11 +438,15 @@ function targetName(
       return id ? t("activityTargetPlugin", { plugin: id }) : undefined;
     case "capability":
       return id
-        ? t("activityTargetFeature", { feature: humanizeActivityKey(id).toLowerCase() })
+        ? t("activityTargetFeature", {
+            feature: humanizeActivityKey(id).toLowerCase(),
+          })
         : undefined;
     case "configDomain":
       return entry.targetType
-        ? t("activityTargetSettings", { area: humanizeActivityKey(entry.targetType).toLowerCase() })
+        ? t("activityTargetSettings", {
+            area: humanizeActivityKey(entry.targetType).toLowerCase(),
+          })
         : undefined;
     default:
       return undefined;
@@ -472,7 +477,10 @@ export function describeActivity(
   const target =
     targetName(entry, known.target ?? entry.targetType, names, t) ??
     t(known.noun ?? "activityNounSomething");
-  const sentence = t(known.sentence, { actor: actorName(entry, names, t), target });
+  const sentence = t(known.sentence, {
+    actor: actorName(entry, names, t),
+    target,
+  });
   return {
     ...row,
     sentence: sentenceCase(sentence),

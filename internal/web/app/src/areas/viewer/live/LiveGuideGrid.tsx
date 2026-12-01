@@ -3,7 +3,15 @@
 // airing. Arrow keys walk the grid with one roving tab stop; Enter opens a
 // slot's details, and a slot airing now tunes its source.
 import { ChevronLeft, ChevronRight, Lock, X } from "lucide-react";
-import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link, useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import {

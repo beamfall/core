@@ -94,20 +94,18 @@ export function FeedSubscriptionRow({
       </TableCell>
       <TableCell>{libraryTitle}</TableCell>
       <TableCell className="tabular-nums">{sub.followers ?? 0}</TableCell>
-      <TableCell className="whitespace-nowrap text-sm">
+      <TableCell className="text-sm">
         {t("feedsManageEntries", {
           downloaded: sub.downloadedCount ?? 0,
           entries: sub.entryCount ?? 0,
         })}
       </TableCell>
-      <TableCell className="whitespace-nowrap tabular-nums">
+      <TableCell className="tabular-nums">
         {formatBytes(sub.catalogBytes ?? 0, locale) || "—"}
       </TableCell>
-      <TableCell className="whitespace-nowrap">
-        {t(policyLabelKey(policy), { count: latestN })}
-      </TableCell>
-      <TableCell className="whitespace-nowrap">{retentionLabel(t, sub)}</TableCell>
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+      <TableCell>{t(policyLabelKey(policy), { count: latestN })}</TableCell>
+      <TableCell>{retentionLabel(t, sub)}</TableCell>
+      <TableCell className="text-sm text-muted-foreground">
         {lastPolled ? (
           <time dateTime={sub.lastPolledAt ?? ""} title={formatLocalTime(lastPolled, locale)}>
             {formatRelativeTime(lastPolled, now, locale)}
@@ -116,7 +114,7 @@ export function FeedSubscriptionRow({
           t("feedsManageNever")
         )}
       </TableCell>
-      <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+      <TableCell className="text-sm text-muted-foreground">
         {nextPoll && !sub.retiredAt ? formatRelativeTime(nextPoll, now, locale) : "—"}
       </TableCell>
       <TableCell>
@@ -211,7 +209,10 @@ function FeedStatus({ subscription: sub, now }: { subscription: SubscriptionInfo
     return (
       <span className="text-sm" style={{ color: "var(--state-warning)" }} data-health={tone}>
         {since
-          ? t("feedsManageStatusFailing", { date: formatLocalTime(since, locale), cause })
+          ? t("feedsManageStatusFailing", {
+              date: formatLocalTime(since, locale),
+              cause,
+            })
           : cause}
       </span>
     );

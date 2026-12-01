@@ -18,7 +18,8 @@ export function PhotoMetadataSetting() {
   }
 
   if (config.loading) return <Skeleton className="h-12 w-full" />;
-  if (config.failed) return <ErrorState message="consoleConfigUnavailable" />;
+  if (config.failed)
+    return <ErrorState message="consoleConfigUnavailable" onRetry={config.refresh} />;
   return (
     <fieldset className="console-fieldset" aria-label={t("stripPhotoMetadata")}>
       <div className="console-fieldset-body">

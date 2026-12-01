@@ -2,8 +2,7 @@ export const powerToolStrings = {
   en: {
     // PowerTools: Conversion page (ADR-0124 §6, POWERTOOLS-8).
     convert: "Convert",
-    convertLead:
-      "Conversion jobs running on this server and their progress.",
+    convertLead: "Conversion jobs running on this server and their progress.",
     convertQueueTitle: "Conversion queue",
     convertLibrariesUnavailable: "Libraries are unavailable.",
     // PowerTools: Batch rename page (POWERTOOLS-8).
@@ -35,8 +34,7 @@ export const powerToolStrings = {
   },
   fr: {
     convert: "Convertir",
-    convertLead:
-      "Les tâches de conversion en cours sur ce serveur et leur progression.",
+    convertLead: "Les tâches de conversion en cours sur ce serveur et leur progression.",
     convertQueueTitle: "File de conversion",
     convertLibrariesUnavailable: "Les bibliothèques sont indisponibles.",
     renameBatchTitle: "Renommage par lot",
@@ -68,8 +66,7 @@ export const powerToolStrings = {
   },
   de: {
     convert: "Konvertieren",
-    convertLead:
-      "Konvertierungsaufträge auf diesem Server und ihr Fortschritt.",
+    convertLead: "Konvertierungsaufträge auf diesem Server und ihr Fortschritt.",
     convertQueueTitle: "Konvertierungswarteschlange",
     convertLibrariesUnavailable: "Bibliotheken sind nicht verfügbar.",
     renameBatchTitle: "Stapelumbenennung",
@@ -101,8 +98,7 @@ export const powerToolStrings = {
   },
   es: {
     convert: "Convertir",
-    convertLead:
-      "Trabajos de conversión en este servidor y su progreso.",
+    convertLead: "Trabajos de conversión en este servidor y su progreso.",
     convertQueueTitle: "Cola de conversión",
     convertLibrariesUnavailable: "Las bibliotecas no están disponibles.",
     renameBatchTitle: "Renombrado por lotes",
@@ -134,8 +130,7 @@ export const powerToolStrings = {
   },
   pt: {
     convert: "Converter",
-    convertLead:
-      "Tarefas de conversão neste servidor e o progresso delas.",
+    convertLead: "Tarefas de conversão neste servidor e o progresso delas.",
     convertQueueTitle: "Fila de conversão",
     convertLibrariesUnavailable: "As bibliotecas estão indisponíveis.",
     renameBatchTitle: "Renomeação em lote",

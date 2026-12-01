@@ -38,8 +38,8 @@ import {
   nextRotation,
   nextZoom,
   setMediaFavorite,
-  setMediaRotation,
   setMediaHidden,
+  setMediaRotation,
   trashMedia,
   trashStepTarget,
   viewerNeighbours,
@@ -400,7 +400,8 @@ export function ImageViewerPage() {
   // Hide (CORE-3804): only an unlocked session can hide a photo from every
   // other Profile or bring it back; the server refuses anyone else. The stored
   // answer wins; a failed write leaves the shown state as it was.
-  const hiddenHere = hiddenState && hiddenState.id === mediaId ? hiddenState.value : !!media?.hidden;
+  const hiddenHere =
+    hiddenState && hiddenState.id === mediaId ? hiddenState.value : !!media?.hidden;
   const toggleHidden = useCallback(() => {
     if (!mediaId || !media || !revealed || hiddenPending) return;
     const id = mediaId;

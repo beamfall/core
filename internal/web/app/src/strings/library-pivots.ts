@@ -10,7 +10,8 @@ export const libraryPivotStrings = {
     libraryPivotCollections: "Collections",
     libraryPivotFavorites: "Favorites",
     libraryPivotHidden: "Hidden",
-    libraryPivotHiddenEmpty: "Nothing hidden here. Only you can see what you hide, and only while unlocked.",
+    libraryPivotHiddenEmpty:
+      "Nothing hidden here. Only you can see what you hide, and only while unlocked.",
     libraryPivotCategories: "Categories",
     libraryCollectionsEmpty: "This library has no collections yet.",
     libraryCollectionsAll: "All collections",
@@ -47,7 +48,8 @@ export const libraryPivotStrings = {
     libraryPivotCollections: "Collections",
     libraryPivotFavorites: "Favoris",
     libraryPivotHidden: "Masqués",
-    libraryPivotHiddenEmpty: "Rien de masqué ici. Vous seul voyez ce que vous masquez, et seulement une fois déverrouillé.",
+    libraryPivotHiddenEmpty:
+      "Rien de masqué ici. Vous seul voyez ce que vous masquez, et seulement une fois déverrouillé.",
     libraryPivotCategories: "Catégories",
     libraryCollectionsEmpty: "Cette bibliothèque n’a pas encore de collection.",
     libraryCollectionsAll: "Toutes les collections",
@@ -82,7 +84,8 @@ export const libraryPivotStrings = {
     libraryPivotCollections: "Sammlungen",
     libraryPivotFavorites: "Favoriten",
     libraryPivotHidden: "Ausgeblendet",
-    libraryPivotHiddenEmpty: "Hier ist nichts ausgeblendet. Nur Sie sehen, was Sie ausblenden, und nur im entsperrten Zustand.",
+    libraryPivotHiddenEmpty:
+      "Hier ist nichts ausgeblendet. Nur Sie sehen, was Sie ausblenden, und nur im entsperrten Zustand.",
     libraryPivotCategories: "Kategorien",
     libraryCollectionsEmpty: "Diese Bibliothek hat noch keine Sammlungen.",
     libraryCollectionsAll: "Alle Sammlungen",
@@ -117,7 +120,8 @@ export const libraryPivotStrings = {
     libraryPivotCollections: "Colecciones",
     libraryPivotFavorites: "Favoritos",
     libraryPivotHidden: "Ocultos",
-    libraryPivotHiddenEmpty: "No hay nada oculto aquí. Solo tú ves lo que ocultas, y solo con el desbloqueo activo.",
+    libraryPivotHiddenEmpty:
+      "No hay nada oculto aquí. Solo tú ves lo que ocultas, y solo con el desbloqueo activo.",
     libraryPivotCategories: "Categorías",
     libraryCollectionsEmpty: "Esta biblioteca aún no tiene colecciones.",
     libraryCollectionsAll: "Todas las colecciones",
@@ -152,7 +156,8 @@ export const libraryPivotStrings = {
     libraryPivotCollections: "Coleções",
     libraryPivotFavorites: "Favoritos",
     libraryPivotHidden: "Ocultos",
-    libraryPivotHiddenEmpty: "Nada oculto aqui. Só você vê o que oculta, e apenas com o desbloqueio ativo.",
+    libraryPivotHiddenEmpty:
+      "Nada oculto aqui. Só você vê o que oculta, e apenas com o desbloqueio ativo.",
     libraryPivotCategories: "Categorias",
     libraryCollectionsEmpty: "Esta biblioteca ainda não tem coleções.",
     libraryCollectionsAll: "Todas as coleções",

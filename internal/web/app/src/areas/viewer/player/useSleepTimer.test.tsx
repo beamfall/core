@@ -12,7 +12,10 @@ function element(volume = 0.8) {
   const video = document.createElement("video");
   video.muted = true;
   let paused = false;
-  Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+  Object.defineProperty(video, "paused", {
+    configurable: true,
+    get: () => paused,
+  });
   video.pause = () => {
     if (paused) return;
     paused = true;
@@ -39,7 +42,10 @@ function render(video: HTMLVideoElement, durationSeconds?: number) {
   return renderHook(() => useSleepTimer(ref, "m1", true, durationSeconds));
 }
 
-function startMinutes(hook: { result: { current: ReturnType<typeof useSleepTimer> } }, minutes: number) {
+function startMinutes(
+  hook: { result: { current: ReturnType<typeof useSleepTimer> } },
+  minutes: number,
+) {
   act(() =>
     hook.result.current.setTimer({
       kind: "minutes",
@@ -104,7 +110,10 @@ describe("useSleepTimer fade", () => {
     startMinutes(hook, 15);
     advance(5 * 60_000);
     hook.rerender({ mediaID: "episode-2" });
-    expect(hook.result.current.timer).toMatchObject({ kind: "minutes", minutes: 15 });
+    expect(hook.result.current.timer).toMatchObject({
+      kind: "minutes",
+      minutes: 15,
+    });
     expect(hook.result.current.remaining).toBeCloseTo(10 * 60, 0);
     advance(10 * 60_000);
     expect(video.paused).toBe(true);
@@ -314,7 +323,10 @@ describe("useSleepTimer fade", () => {
     const video = element();
     // Whole milliseconds, so a poll lands exactly on the 250 ms fade's start.
     let ms = 0;
-    Object.defineProperty(video, "currentTime", { configurable: true, get: () => 100 + ms / 1000 });
+    Object.defineProperty(video, "currentTime", {
+      configurable: true,
+      get: () => 100 + ms / 1000,
+    });
     const hook = render(video);
     act(() => hook.result.current.setTimer({ kind: "chapter", end: 101 }));
     let quietest = video.volume;

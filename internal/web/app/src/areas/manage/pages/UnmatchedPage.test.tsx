@@ -27,6 +27,7 @@ vi.mock("@/lib/graphql", () => ({
   dismissUnmatched: vi.fn(),
   runHealthBulkOp: vi.fn(),
   fixMatch: vi.fn(),
+  newFixMatchRequestID: () => "0".repeat(32),
   fixMatchCandidates: vi.fn(),
   fixMatchPreview: vi.fn(),
   identifyLookup: vi.fn(),
@@ -62,7 +63,10 @@ const below: UnmatchedItemInfo = {
   failureReason: "below-threshold",
 };
 
-const queue = (items: UnmatchedItemInfo[], complete = true) => ({ items, complete });
+const queue = (items: UnmatchedItemInfo[], complete = true) => ({
+  items,
+  complete,
+});
 
 const candidates = [
   {
@@ -116,7 +120,12 @@ beforeEach(() => {
   vi.mocked(runHealthBulkOp).mockResolvedValue({ affected: 1 });
   vi.mocked(fixMatchCandidates).mockResolvedValue(candidates);
   vi.mocked(fixMatchPreview).mockResolvedValue([
-    { field: "title", current: "Part 1", proposed: "The Outsider · 2020", changed: true },
+    {
+      field: "title",
+      current: "Part 1",
+      proposed: "The Outsider · 2020",
+      changed: true,
+    },
     { field: "summary", current: "", proposed: "", changed: false },
   ]);
   vi.mocked(identifyLookup).mockResolvedValue({
@@ -155,7 +164,9 @@ describe("UnmatchedPage", () => {
     renderPage();
     await openedOnGroup();
 
-    const groupButton = screen.getByRole("button", { name: /^The Outsider \(2020\)\s*3 items/ });
+    const groupButton = screen.getByRole("button", {
+      name: /^The Outsider \(2020\)\s*3 items/,
+    });
     expect(within(groupButton).getByText("3 items")).toBeVisible();
     expect(screen.getAllByText(/Several catalog entries fit this name equally well/).length).toBe(
       2,
@@ -194,7 +205,12 @@ describe("UnmatchedPage", () => {
     const user = userEvent.setup();
     vi.mocked(fixMatch).mockImplementation(async ({ mediaID }) => {
       if (mediaID === "media-part-2") throw new Error("refused");
-      return { id: mediaID, title: "The Outsider", year: 2020, favorited: false };
+      return {
+        id: mediaID,
+        title: "The Outsider",
+        year: 2020,
+        favorited: false,
+      };
     });
     renderPage();
     await openedOnGroup();
@@ -211,6 +227,7 @@ describe("UnmatchedPage", () => {
           pluginID: "filmtv",
           scraperID: "tmdb",
           candidateID: "outsider-2020",
+          requestID: expect.any(String),
         },
         undefined,
       );
@@ -277,6 +294,7 @@ describe("UnmatchedPage", () => {
           pluginID: "filmtv",
           scraperID: "tmdb",
           candidateID: "thing-1982",
+          requestID: expect.any(String),
         },
         undefined,
       ),
@@ -304,7 +322,9 @@ describe("UnmatchedPage", () => {
     const user = userEvent.setup();
     renderPage();
     await openedOnGroup();
-    await screen.findByRole("button", { name: /The Outsider \(2020\).*Suggested/ });
+    await screen.findByRole("button", {
+      name: /The Outsider \(2020\).*Suggested/,
+    });
 
     const year = screen.getByLabelText("Year");
     await user.clear(year);
@@ -316,7 +336,10 @@ describe("UnmatchedPage", () => {
     });
     expect(suggested).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByRole("button", { name: /The Outsider \(2020\)/, pressed: false }),
+      screen.getByRole("button", {
+        name: /The Outsider \(2020\)/,
+        pressed: false,
+      }),
     ).toHaveAttribute("aria-pressed", "false");
   });
 
@@ -334,7 +357,14 @@ describe("UnmatchedPage", () => {
 
     await user.click(screen.getByRole("button", { name: "Preview changes" }));
     await user.click(screen.getByRole("button", { name: /The Outsider \(2018\)/ }));
-    release([{ field: "title", current: "Part 1", proposed: "Stale preview", changed: true }]);
+    release([
+      {
+        field: "title",
+        current: "Part 1",
+        proposed: "Stale preview",
+        changed: true,
+      },
+    ]);
     await waitFor(() => expect(fixMatchPreview).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Stale preview")).not.toBeInTheDocument();
   });
@@ -346,7 +376,12 @@ describe("UnmatchedPage", () => {
       () =>
         new Promise((resolve) => {
           finish = () =>
-            resolve({ id: "media-part-1", title: "The Outsider", year: 2020, favorited: false });
+            resolve({
+              id: "media-part-1",
+              title: "The Outsider",
+              year: 2020,
+              favorited: false,
+            });
         }),
     );
     renderPage();
