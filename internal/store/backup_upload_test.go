@@ -638,3 +638,49 @@ func TestBackupUploadFinalizeRejectsSwappedChunks(t *testing.T) {
 		t.Fatalf("finalize over swapped chunks = %+v, %v; want failure", done, err)
 	}
 }
+
+// TestBackupUploadIsBoundToItsProfileAndRejectsHostileIDs proves another
+// profile cannot write, finalize or cancel a session it did not create, and
+// that an upload ID can never name a path outside the staging root.
+func TestBackupUploadIsBoundToItsProfileAndRejectsHostileIDs(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := backupUploadBody(2048)
+	session, err := f.create(body, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := f.put(session.ID, 0, body[:1024], now); err != nil {
+		t.Fatalf("owner put: %v", err)
+	}
+	other := ProfileID("profile-other")
+	rest := body[1024:]
+	if _, err := f.st.AppendBackupUploadChunk(f.ctx, f.library, other, session.ID, BackupUploadChunk{
+		Encryptor: f.cipher, Offset: 1024, Length: int64(len(rest)), SHA256: hexSHA256(rest), Body: bytes.NewReader(rest),
+	}, now); !errors.Is(err, ErrBackupUploadNotFound) {
+		t.Fatalf("other profile put err = %v, want not found", err)
+	}
+	if _, err := f.st.FinalizeBackupUpload(f.ctx, f.library, other, session.ID, BackupUploadFinalize{
+		Title: "x", Container: "jpg", Class: MediaClassImage, ModTime: now, Filter: f.filter(), Encryptor: f.cipher,
+	}, now); !errors.Is(err, ErrBackupUploadNotFound) {
+		t.Fatalf("other profile finalize err = %v, want not found", err)
+	}
+	if err := f.st.CancelBackupUpload(f.ctx, f.library, other, session.ID); !errors.Is(err, ErrBackupUploadNotFound) {
+		t.Fatalf("other profile cancel err = %v, want not found", err)
+	}
+	if got := f.partSize(session.ID); got != 1024 {
+		t.Fatalf("staged bytes after foreign calls = %d, want owner's 1024 intact", got)
+	}
+	for _, id := range []string{"", "..", "../" + session.ID, session.ID + "/..", strings.ToUpper(session.ID),
+		"..%2f..%2fcatalog", session.ID[:31] + "/", session.ID + "0"} {
+		if _, err := f.st.BackupUpload(f.ctx, f.library, "profile-default", id, now); !errors.Is(err, ErrBackupUploadNotFound) {
+			t.Fatalf("status(%q) err = %v, want not found", id, err)
+		}
+		if _, err := f.put(id, 0, body[:16], now); !errors.Is(err, ErrBackupUploadNotFound) {
+			t.Fatalf("put(%q) err = %v, want not found", id, err)
+		}
+		if err := f.st.CancelBackupUpload(f.ctx, f.library, "profile-default", id); !errors.Is(err, ErrBackupUploadNotFound) {
+			t.Fatalf("cancel(%q) err = %v, want not found", id, err)
+		}
+	}
+}
