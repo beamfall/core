@@ -138,6 +138,23 @@ async function preview({ user, dialog }: Awaited<ReturnType<typeof open>>) {
   await user.click(dialog.getByRole("button", { name: "Preview changes" }));
 }
 
+// Each Fix Match carries a random requestID; the assertions below compare the
+// rest of its variables.
+function withoutRequestID<T extends { requestID?: string }>(vars: T): Omit<T, "requestID"> {
+  expect(vars.requestID).toMatch(/^[0-9a-f]{32}$/);
+  const { requestID: _requestID, ...rest } = vars;
+  return rest;
+}
+
+// expectFixMatchOnce asserts one Fix Match with these variables besides its
+// random requestID, and this signal.
+function expectFixMatchOnce(vars: object, signal?: AbortSignal) {
+  expect(fixMatch).toHaveBeenCalledOnce();
+  const [sent, sentSignal] = vi.mocked(fixMatch).mock.calls[0];
+  expect(withoutRequestID(sent)).toEqual(vars);
+  expect(sentSignal).toBe(signal);
+}
+
 describe("Assign metadata", () => {
   // feature:assign-media
   it.each([false, true])(
@@ -180,7 +197,12 @@ describe("Assign metadata", () => {
       await user.click(dialog.getByRole("button", { name: "Apply" }));
       expect(await dialog.findByText("Applied")).toBeVisible();
       expect(fixMatch).toHaveBeenCalledWith(
-        { mediaID: "m1", ...ids, clearLocks: clear ? ["title"] : [] },
+        {
+          mediaID: "m1",
+          ...ids,
+          clearLocks: clear ? ["title"] : [],
+          requestID: expect.any(String),
+        },
         undefined,
       );
       // Toggling another field's lock never changes whether the ordinal is
@@ -219,7 +241,13 @@ describe("Assign metadata", () => {
     await dialog.findByText("A corrected overview.");
     await user.click(apply);
     expect(fixMatch).toHaveBeenCalledWith(
-      { mediaID: "m1", ...ids, candidateID: "tt00847879", clearLocks: [] },
+      {
+        mediaID: "m1",
+        ...ids,
+        candidateID: "tt00847879",
+        clearLocks: [],
+        requestID: expect.any(String),
+      },
       undefined,
     );
   });
@@ -244,7 +272,7 @@ describe("Assign metadata", () => {
     expect(
       await within(table.getByRole("row", { name: /Item m3/ })).findByText("Applied"),
     ).toBeVisible();
-    expect(vi.mocked(fixMatch).mock.calls.map(([vars]) => vars)).toEqual(
+    expect(vi.mocked(fixMatch).mock.calls.map(([vars]) => withoutRequestID(vars))).toEqual(
       selection.map((item) => ({ ...item, ...ids, clearLocks: [] })),
     );
     expect(fixMatchPreview).toHaveBeenCalledTimes(3);
@@ -423,10 +451,7 @@ describe("Assign metadata", () => {
     });
     await user.click(await screen.findByRole("checkbox", { name: /I confirm/ }));
     await user.click(screen.getByRole("button", { name: "Apply" }));
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(
-      { mediaID: "m1", ...ids, clearLocks: [] },
-      epoch.signal,
-    );
+    expectFixMatchOnce({ mediaID: "m1", ...ids, clearLocks: [] }, epoch.signal);
     await act(async () => epoch.abort());
 
     expect(onFinished).toHaveBeenCalledExactlyOnceWith([], 0);
@@ -534,7 +559,7 @@ describe("Assign catalog children", () => {
     ).toBeVisible();
     expect(fixMatch).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: "Apply" }));
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(expected, undefined);
+    expectFixMatchOnce(expected, undefined);
   });
 
   it("previews a candidate without sending ordinals", async () => {
@@ -548,10 +573,7 @@ describe("Assign catalog children", () => {
       ...show,
       clearLocks: [],
     });
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(
-      { mediaID: "m1", ...show, clearLocks: [] },
-      undefined,
-    );
+    expectFixMatchOnce({ mediaID: "m1", ...show, clearLocks: [] }, undefined);
   });
 
   it("reports loading, errors and empty results in their own column", async () => {
@@ -633,7 +655,7 @@ describe("Assign catalog children", () => {
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
     expect(await dialog.findByText("— → Release A-side · Bonus track 0")).toBeVisible();
     await user.click(dialog.getByRole("button", { name: "Apply" }));
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(expected, undefined);
+    expectFixMatchOnce(expected, undefined);
   });
 
   it("retains an unnumbered child's sequence and requires a manual index before preview", async () => {
@@ -653,7 +675,7 @@ describe("Assign catalog children", () => {
     const expected = { mediaID: "m1", ...show, sequence: "2", index: 7, clearLocks: [] };
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
     await user.click(dialog.getByRole("button", { name: "Apply" }));
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(expected, undefined);
+    expectFixMatchOnce(expected, undefined);
   });
 
   it.each([true, false])("defaults the ordinal lock by candidate ID (same: %s)", async (same) => {
@@ -676,10 +698,7 @@ describe("Assign catalog children", () => {
       await user.click(lock);
     }
     await user.click(dialog.getByRole("button", { name: "Apply" }));
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(
-      { mediaID: "m1", ...show, clearLocks: [] },
-      undefined,
-    );
+    expectFixMatchOnce({ mediaID: "m1", ...show, clearLocks: [] }, undefined);
   });
 
   it.each([true, false])(
@@ -713,7 +732,7 @@ describe("Assign catalog children", () => {
         expect(dialog.getByText("Proposed title for 5")).toBeVisible();
       }
       await user.click(dialog.getByRole("button", { name: "Apply" }));
-      expect(fixMatch).toHaveBeenCalledExactlyOnceWith(
+      expectFixMatchOnce(
         {
           mediaID: "m1",
           ...show,
@@ -818,7 +837,7 @@ describe("Assign catalog children", () => {
     expect(dialog.getByText("Replacement title")).toBeVisible();
     expect(apply).toBeEnabled();
     await user.click(apply);
-    expect(fixMatch).toHaveBeenCalledExactlyOnceWith(
+    expectFixMatchOnce(
       { mediaID: "m1", ...show, clearLocks: ["ordinal"], sequence: "2", index: 5 },
       undefined,
     );
@@ -882,6 +901,8 @@ describe("Assign catalog children", () => {
         .mock.calls.slice(-3)
         .map(([vars]) => vars),
     ).toEqual(expected);
-    expect(vi.mocked(fixMatch).mock.calls.map(([vars]) => vars)).toEqual(expected);
+    expect(vi.mocked(fixMatch).mock.calls.map(([vars]) => withoutRequestID(vars))).toEqual(
+      expected,
+    );
   });
 });
