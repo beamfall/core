@@ -10,7 +10,7 @@ var pngSignature = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
 
 // pngChunk builds a complete chunk: length, type, data and CRC.
 func pngChunk(typ string, data []byte) []byte {
-	b := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+	b := binary.BigEndian.AppendUint32(nil, uint32(len(data))) //nolint:gosec // G115: only small orientation blocks and test chunks are built here.
 	b = append(b, typ...)
 	b = append(b, data...)
 	return binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(b[4:]))

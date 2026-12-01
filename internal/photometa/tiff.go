@@ -150,7 +150,7 @@ func orientationTIFF(o int) []byte {
 	return []byte{
 		'M', 'M', 0, 42, 0, 0, 0, 8,
 		0, 1,
-		0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, byte(o), 0, 0,
+		0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, byte(o), 0, 0, //nolint:gosec // G115: callers pass an EXIF orientation 2..8.
 		0, 0, 0, 0,
 	}
 }

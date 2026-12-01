@@ -88,7 +88,7 @@ func tinyImage() image.Image {
 }
 
 func jpegSegment(marker byte, body string) []byte {
-	return append([]byte{0xFF, marker, byte((len(body) + 2) >> 8), byte(len(body) + 2)}, body...)
+	return append([]byte{0xFF, marker, byte((len(body) + 2) >> 8), byte(len(body) + 2)}, body...) //nolint:gosec // G115: test segments are short.
 }
 
 func TestStripJPEG(t *testing.T) {
@@ -194,7 +194,7 @@ func TestStripPNG(t *testing.T) {
 }
 
 func riffChunk(fourcc string, data []byte) []byte {
-	b := append([]byte(fourcc), binary.LittleEndian.AppendUint32(nil, uint32(len(data)))...)
+	b := append([]byte(fourcc), binary.LittleEndian.AppendUint32(nil, uint32(len(data)))...) //nolint:gosec // G115: test chunks are short.
 	b = append(b, data...)
 	if len(data)%2 == 1 {
 		b = append(b, 0)
@@ -207,7 +207,7 @@ func webp(chunks ...[]byte) []byte {
 	for _, c := range chunks {
 		body = append(body, c...)
 	}
-	b := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(4+len(body)))...)
+	b := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(4+len(body)))...) //nolint:gosec // G115: test files are small.
 	return append(append(b, "WEBP"...), body...)
 }
 
@@ -248,7 +248,7 @@ func isoBox(typ string, payload ...[]byte) []byte {
 	for _, p := range payload {
 		body = append(body, p...)
 	}
-	b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body)))
+	b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body))) //nolint:gosec // G115: test boxes are small.
 	return append(append(b, typ...), body...)
 }
 
@@ -284,13 +284,13 @@ func heif() (file []byte, imageData, xmp []byte) {
 			b = binary.BigEndian.AppendUint32(b, off)
 			b = binary.BigEndian.AppendUint32(b, n)
 		}
-		item(1, 0, mdat, uint32(len(imageData)))
-		item(2, 0, mdat+uint32(len(imageData)), uint32(len(exif)))
-		item(3, 1, 0, uint32(len(xmp)))
+		item(1, 0, mdat, uint32(len(imageData))) //nolint:gosec // G115: test payloads are small.
+		item(2, 0, mdat+uint32(len(imageData)), uint32(len(exif))) //nolint:gosec // G115: test payloads are small.
+		item(3, 1, 0, uint32(len(xmp))) //nolint:gosec // G115: test payloads are small.
 		return isoBox("iloc", b)
 	}
 	metaLen := len(isoBox("meta", []byte{0, 0, 0, 0}, iinf, iloc(0), idat))
-	mdatStart := uint32(len(ftyp) + metaLen + 8)
+	mdatStart := uint32(len(ftyp) + metaLen + 8) //nolint:gosec // G115: test files are small.
 	meta := isoBox("meta", []byte{0, 0, 0, 0}, iinf, iloc(mdatStart), idat)
 	mdat := isoBox("mdat", imageData, exif)
 	return append(append(ftyp, meta...), mdat...), imageData, xmp

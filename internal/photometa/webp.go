@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 )
 
 const (
@@ -58,7 +59,7 @@ func stripWebP(src io.ReaderAt, size int64) (*plan, error) {
 			if o := exifOrientation(bytes.TrimPrefix(data, []byte("Exif\x00\x00"))); o != 1 {
 				orientation = o
 				tiff := orientationTIFF(o)
-				lit := append([]byte("EXIF"), binary.LittleEndian.AppendUint32(nil, uint32(len(tiff)))...)
+				lit := append([]byte("EXIF"), binary.LittleEndian.AppendUint32(nil, uint32(len(tiff)))...) //nolint:gosec // G115: orientationTIFF is a fixed 26-byte block.
 				body.literal(append(lit, tiff...))
 			}
 		case fourcc == "XMP ":
@@ -74,7 +75,11 @@ func stripWebP(src io.ReaderAt, size int64) (*plan, error) {
 	if orientation != 1 {
 		vp8x[8] |= webpFlagEXIF
 	}
-	riff := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(4+int64(len(vp8x))+body.size))...)
+	riffSize := 4 + int64(len(vp8x)) + body.size
+	if riffSize > math.MaxUint32 {
+		return nil, malformed("webp too large")
+	}
+	riff := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(riffSize))...) //nolint:gosec // G115: riffSize is checked against MaxUint32 above.
 	p := &plan{}
 	p.literal(append(append(riff, "WEBP"...), vp8x...))
 	p.pieces = append(p.pieces, body.pieces...)

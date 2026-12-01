@@ -41,12 +41,12 @@ func folderIdentityKey(path string) string {
 // letter case on a case-insensitive volume. It asks the file system rather than
 // guessing which volumes fold case.
 func sameFolderAncestor(inner, outer string) bool {
-	outerInfo, err := os.Stat(outer)
+	outerInfo, err := os.Stat(outer) // #nosec G703 -- stat only, to compare admin-chosen Library folders
 	if err != nil {
 		return false
 	}
 	for cur := inner; ; cur = filepath.Dir(cur) {
-		if info, err := os.Stat(cur); err == nil && os.SameFile(info, outerInfo) {
+		if info, err := os.Stat(cur); err == nil /* #nosec G703 -- stat only */ && os.SameFile(info, outerInfo) {
 			return true
 		}
 		if filepath.Dir(cur) == cur {

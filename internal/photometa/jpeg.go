@@ -155,7 +155,7 @@ func stripJPEG(src io.ReaderAt, size int64) (*plan, error) {
 func finishJPEG(out []piece, insertAt, orientation int) *plan {
 	if orientation != 1 {
 		tiff := orientationTIFF(orientation)
-		seg := append([]byte{0xFF, 0xE1, 0, byte(2 + 6 + len(tiff))}, "Exif\x00\x00"...)
+		seg := append([]byte{0xFF, 0xE1, 0, byte(2 + 6 + len(tiff))}, "Exif\x00\x00"...) //nolint:gosec // G115: orientationTIFF is a fixed 26-byte block, so the length fits a byte.
 		seg = append(seg, tiff...)
 		if insertAt < 0 {
 			insertAt = len(out)

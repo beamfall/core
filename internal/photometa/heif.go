@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 )
 
 var heifBrands = map[string]bool{
@@ -44,7 +45,11 @@ func boxes(src io.ReaderAt, off, end int64) ([]box, error) {
 			if err != nil {
 				return nil, err
 			}
-			n = int64(binary.BigEndian.Uint64(l))
+			large := binary.BigEndian.Uint64(l)
+			if large > math.MaxInt64 {
+				return nil, malformed("heif box size")
+			}
+			n = int64(large)
 			hdr = 16
 		}
 		if n < hdr || off+n > end {
@@ -79,6 +84,27 @@ func (r *beReader) uint(n int) uint64 {
 	}
 	r.b = r.b[n:]
 	return v
+}
+
+// int63 reads an n-byte unsigned field that must fit an int64 file offset or
+// length; a larger value marks the reader failed and returns 0.
+func (r *beReader) int63(n int) int64 {
+	v := r.uint(n)
+	if v > math.MaxInt64 {
+		r.err = true
+		return 0
+	}
+	return int64(v)
+}
+
+// id reads an item ID field of at most 4 bytes.
+func (r *beReader) id(n int) uint32 {
+	v := r.uint(n)
+	if v > math.MaxUint32 {
+		r.err = true
+		return 0
+	}
+	return uint32(v)
 }
 
 func (r *beReader) cstring() string {
@@ -133,7 +159,7 @@ func metadataItems(src io.ReaderAt, iinf box) (map[uint32]bool, error) {
 			if version >= 3 {
 				idSize = 4
 			}
-			id = uint32(e.uint(idSize))
+			id = e.id(idSize)
 			e.uint(2)
 			itemType = string(e.b[:min(4, len(e.b))])
 			e.uint(4)
@@ -142,7 +168,7 @@ func metadataItems(src io.ReaderAt, iinf box) (map[uint32]bool, error) {
 				itemType = "XMP"
 			}
 		default:
-			id = uint32(e.uint(2))
+			id = e.id(2)
 			e.uint(2)
 			e.cstring()
 			if bytes.Contains([]byte(e.cstring()), []byte("rdf+xml")) {
@@ -217,18 +243,18 @@ func stripHEIF(src io.ReaderAt, size int64) (*plan, error) {
 	count := r.uint(countSize)
 	var zero [][2]int64
 	for i := uint64(0); i < count && !r.err; i++ {
-		id := uint32(r.uint(idSize))
+		id := r.id(idSize)
 		method := uint64(0)
 		if version >= 1 {
 			method = r.uint(2) & 0xF
 		}
 		dataRef := r.uint(2)
-		base := int64(r.uint(baseSize))
+		base := r.int63(baseSize)
 		extents := r.uint(2)
 		for j := uint64(0); j < extents && !r.err; j++ {
 			r.uint(idxSize)
-			off := base + int64(r.uint(offSize))
-			n := int64(r.uint(lenSize))
+			off := base + r.int63(offSize)
+			n := r.int63(lenSize)
 			if !ids[id] || dataRef != 0 {
 				continue
 			}
