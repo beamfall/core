@@ -20,6 +20,8 @@
 - [x] 3.1 Store: interrupted upload resumed across a restart, ordering and checksums, hash
       mismatch, limits and expiry, per-Profile cap, an asset above one chunk.
 - [x] 3.2 HTTP: credentials, create and resume status codes, range parsing, error mapping, image gate.
+- [x] 3.3 Store: a chunk offset whose end wraps past MaxInt64 is rejected as out of range, and the
+      expiry sweep stays on the `(state, expires_at_ms)` index.
 
 ## 4. Follow-up
 

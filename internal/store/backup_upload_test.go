@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -285,6 +286,10 @@ func TestBackupUploadChunkOrderingAndChecksums(t *testing.T) {
 	}
 	if _, err := f.put(session.ID, 900, append(body[900:], 0), now); !errors.As(err, &validation) {
 		t.Fatalf("chunk past size err = %v, want validation", err)
+	}
+	// An offset whose end wraps past MaxInt64 must not read as committed.
+	if _, err := f.put(session.ID, math.MaxInt64-10, body[:100], now); !errors.As(err, &validation) {
+		t.Fatalf("wrapping offset err = %v, want validation", err)
 	}
 	status, err := f.st.BackupUpload(f.ctx, f.library, "profile-default", session.ID, now)
 	if err != nil || status.CommittedBytes != 400 || f.partSize(session.ID) != 400 {
