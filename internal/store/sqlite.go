@@ -2709,21 +2709,36 @@ func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, lim
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	serverToday := s.serverNow()
+	days, err := s.onThisDayRangesLocked(ctx, s.serverNow())
+	if err != nil {
+		return nil, err
+	}
+	if len(days) == 0 {
+		return []SourceItem{}, nil
+	}
+	dayRows := make([]string, len(days))
+	dayArgs := make([]any, 0, 2*len(days))
+	for i, day := range days {
+		dayRows[i] = "(?, ?)"
+		dayArgs = append(dayArgs, day[0], day[1])
+	}
+	args = append(dayArgs, args...)
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args = append(args, serverToday.Format("01-02"), serverToday.Format("2006"))
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
+	// One index range probe per prior year on media_field_date(field,
+	// value_ms) instead of evaluating strftime over every capture date; CROSS
+	// JOIN keeps SQLite driving from the day ranges.
 	rows, err := s.catalogR.QueryContext(ctx, `
+		WITH day(lo, hi) AS (VALUES `+strings.Join(dayRows, ", ")+`)
 		SELECT m.id, m.title, m.library_id, m.duration_seconds
-		FROM media m
-		JOIN media_field_date fd ON fd.media_id = m.id AND fd.field = 'capture-date'
+		FROM day
+		CROSS JOIN media_field_date fd ON fd.field = 'capture-date' AND fd.value_ms >= day.lo AND fd.value_ms < day.hi
+		JOIN media m ON m.id = fd.media_id
 		WHERE m.library_id IN (`+strings.Join(placeholders, ", ")+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
-		  AND strftime('%m-%d', fd.value_ms / 1000, 'unixepoch') = ?
-		  AND strftime('%Y', fd.value_ms / 1000, 'unixepoch') < ?`+certClause+`
+		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+certClause+`
 		ORDER BY fd.value_ms DESC, m.id
 		LIMIT ? OFFSET ?
 	`, args...)
@@ -2752,6 +2767,32 @@ func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, lim
 		return nil, err
 	}
 	return items, nil
+}
+
+// onThisDayRangesLocked returns the [lo, hi) millisecond bounds of today's
+// server-local month and day, read as a UTC calendar day, in every year from
+// the oldest capture date up to last year. A year without the date (29
+// February outside a leap year) has no range.
+func (s *Store) onThisDayRangesLocked(ctx context.Context, today time.Time) ([][2]int64, error) {
+	var oldest sql.NullInt64
+	if err := s.catalogR.QueryRowContext(ctx, `
+		SELECT MIN(value_ms) FROM media_field_date WHERE field = 'capture-date'
+	`).Scan(&oldest); err != nil {
+		return nil, err
+	}
+	if !oldest.Valid {
+		return nil, nil
+	}
+	month, dayOfMonth := today.Month(), today.Day()
+	var days [][2]int64
+	for year := time.UnixMilli(oldest.Int64).UTC().Year(); year < today.Year(); year++ {
+		start := time.Date(year, month, dayOfMonth, 0, 0, 0, 0, time.UTC)
+		if start.Month() != month {
+			continue
+		}
+		days = append(days, [2]int64{start.UnixMilli(), start.AddDate(0, 0, 1).UnixMilli()})
+	}
+	return days, nil
 }
 
 func (s *Store) insertDeviceSession(ctx context.Context, device Device, session Session) error {

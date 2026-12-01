@@ -169,3 +169,68 @@ func TestPrivatePhotosNeverLeak(t *testing.T) {
 		}
 	}
 }
+
+// TestOnThisDayMatchesWholeUTCDayInEveryPriorYear pins the per-year range
+// probes: every prior year's calendar day matches edge to edge, its
+// neighbours and this year do not, and 29 February matches only leap years.
+func TestOnThisDayMatchesWholeUTCDayInEveryPriorYear(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		today time.Time
+		dates map[string]time.Time
+		want  []string
+	}{
+		{
+			name:  "year edges",
+			today: time.Date(2026, time.June, 16, 9, 0, 0, 0, time.UTC),
+			dates: map[string]time.Time{
+				"first-ms":   time.Date(2025, time.June, 16, 0, 0, 0, 0, time.UTC),
+				"last-ms":    time.Date(2019, time.June, 16, 23, 59, 59, int(999*time.Millisecond), time.UTC),
+				"day-before": time.Date(2024, time.June, 15, 23, 59, 59, 0, time.UTC),
+				"day-after":  time.Date(2024, time.June, 17, 0, 0, 0, 0, time.UTC),
+				"this-year":  time.Date(2026, time.June, 16, 1, 0, 0, 0, time.UTC),
+				"epoch":      time.Unix(0, 0).UTC(),
+			},
+			want: []string{"first-ms", "last-ms"},
+		},
+		{
+			name:  "leap day",
+			today: time.Date(2028, time.February, 29, 9, 0, 0, 0, time.UTC),
+			dates: map[string]time.Time{
+				"leap":     time.Date(2024, time.February, 29, 12, 0, 0, 0, time.UTC),
+				"march-1":  time.Date(2025, time.March, 1, 12, 0, 0, 0, time.UTC),
+				"feb-28":   time.Date(2025, time.February, 28, 12, 0, 0, 0, time.UTC),
+				"old-leap": time.Date(1996, time.February, 29, 12, 0, 0, 0, time.UTC),
+			},
+			want: []string{"leap", "old-leap"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openSeeded(t)
+			st.now = func() time.Time { return tc.today }
+			titles := map[MediaID]string{}
+			for title, date := range tc.dates {
+				path := "/photos/" + title + ".jpg"
+				media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+					LibraryID: "library-local", Path: path, Title: title, Container: "jpg",
+					Class: MediaClassImage, ContentFingerprint: HashMediaFilePath(path),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.UpsertMediaFields(ctx, media.ID, []MediaField{{Name: "capture-date", Type: EntityFieldDate, Date: date}}); err != nil {
+					t.Fatal(err)
+				}
+				titles[media.ID] = title
+			}
+			var got []string
+			for _, item := range mustSourceItems(t, st, LibraryFilter{AllLibraries: true}, SourceQuery{Kind: "on-this-day"}) {
+				got = append(got, titles[item.ID])
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("on-this-day = %v, want %v (newest first)", got, tc.want)
+			}
+		})
+	}
+}
