@@ -2130,6 +2130,34 @@ func (a *App) Surfaces() *reveal.Registry {
 	return a.surfaces
 }
 
+// runtimeShutdown builds Run's ordered teardown. Heavy governor jobs
+// (StartJob) are retired with the other runtime workers and joined inside the
+// same bounded worker join, so none outlives the store (CORE-0699).
+func (a *App) runtimeShutdown(stopClaims func(), claimsDrained <-chan struct{}, cancelJobs, joinWorkers func()) shutdownSequence {
+	return shutdownSequence{
+		stopClaims:    stopClaims,
+		claimsDrained: claimsDrained,
+		gracePeriod:   a.drainGrace,
+		after:         a.drainAfter,
+		cancelJobs: func() {
+			cancelJobs()
+			if a.governor != nil {
+				a.governor.RetireJobs()
+			}
+		},
+		joinWorkers: func() {
+			joinWorkers()
+			if a.governor != nil {
+				a.governor.WaitJobs()
+			}
+		},
+		joinBound:  workerJoinBound,
+		joinAfter:  time.After,
+		checkpoint: a.checkpointRuntimeState,
+		closeStore: a.store.Close,
+	}
+}
+
 // Close releases process resources owned by the app.
 func (a *App) Close() error {
 	checkpointErr := a.checkpointRuntimeState()
@@ -2281,18 +2309,7 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		}()
 	}
 	defer func() {
-		shutdown := shutdownSequence{
-			stopClaims:    stopClaims,
-			claimsDrained: claimsDrained,
-			gracePeriod:   a.drainGrace,
-			after:         a.drainAfter,
-			cancelJobs:    cancelJobs,
-			joinWorkers:   jobsDone.Wait,
-			joinBound:     workerJoinBound,
-			joinAfter:     time.After,
-			checkpoint:    a.checkpointRuntimeState,
-			closeStore:    a.store.Close,
-		}
+		shutdown := a.runtimeShutdown(stopClaims, claimsDrained, cancelJobs, jobsDone.Wait)
 		if err := shutdown.run(); err != nil {
 			a.logger.Error("ordered shutdown failed", "error", err)
 			resultErr = errors.Join(resultErr, err)

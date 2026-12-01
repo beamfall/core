@@ -435,19 +435,38 @@ func (g *Governor) ClassAllowed(class string) bool {
 // BeginTranscode and CancelClass can preempt the job (typically a
 // context.CancelFunc); if a realtime transcode is already active, cancel is
 // invoked immediately and a no-op release is returned so no heavy job can slip
-// past preemption via a ClassAllowed/StartJob race.
+// past preemption via a ClassAllowed/StartJob race. After RetireJobs the job is
+// refused the same way, so nothing starts once teardown has begun.
 func (g *Governor) StartJob(class string, cancel func()) (release func()) {
 	g.mu.Lock()
-	if g.activeTranscodes > 0 {
-		g.mu.Unlock()
-		if cancel != nil {
-			cancel()
+	if g.activeTranscodes == 0 {
+		var ok bool
+		if release, ok = g.jobs.register(class, cancel); ok {
+			g.mu.Unlock()
+			return release
 		}
-		return func() {}
 	}
-	release = g.jobs.register(class, cancel)
 	g.mu.Unlock()
-	return release
+	if cancel != nil {
+		cancel()
+	}
+	return func() {}
+}
+
+// RetireJobs is the production teardown half of the heavy-job lifecycle
+// (CORE-0699): it refuses every later StartJob and cancels every job still
+// running. It does not wait; WaitJobs joins them. The app calls it in the
+// shutdown phase that cancels its other runtime workers, before the store
+// closes. Idempotent.
+func (g *Governor) RetireJobs() {
+	g.jobs.retire()
+}
+
+// WaitJobs blocks until every job admitted through StartJob has called its
+// release, including jobs that preemption or CancelClass already cancelled.
+// The caller bounds the wait; the app runs it inside its bounded worker join.
+func (g *Governor) WaitJobs() {
+	g.jobs.wait()
 }
 
 // CancelClass cancels every in-flight job of the given class, returning how many
