@@ -172,7 +172,10 @@ package store
 // benchmarked query shape changes.
 // Encrypted-library 0023 (CORE-3748) mirrors catalog 0155's activity outbox in
 // the owning Library plane, read only before activity reads.
+// Encrypted-library 0031 (CORE-3511) mirrors catalog 0167: it lets a Profile
+// erasure clear a revision's actor and adds the artwork retry columns, read
+// through a partial due index by the artwork worker only.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 23
+	schemaFreezeEncryptedLibraryMigrations = 24
 )

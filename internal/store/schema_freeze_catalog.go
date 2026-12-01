@@ -183,4 +183,7 @@ package store
 // live_source rows holding opaque locators and rolling schedule_slot rows.
 // CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
 // Library read by Library health, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 153
+// CORE-3511 adds 0167_identification_erasure_artwork_retry: a revision's actor
+// may be cleared by a Profile erasure, and artwork actions carry retry columns
+// read through a partial due index by the artwork worker only.
+const schemaFreezeCatalogMigrations = 154
