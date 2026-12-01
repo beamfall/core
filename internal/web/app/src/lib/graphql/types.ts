@@ -380,6 +380,8 @@ export interface GenericMediaInfo {
   /** The stored video frame size in pixels (CORE-2469). */
   videoWidth?: number;
   videoHeight?: number;
+  /** CORE-2991: the stored clockwise rotation (0, 90, 180, 270) of an image; omitted when 0. */
+  rotation?: number;
   /**
    * A certification ceiling in locked mode blocks the item for the caller, so
    * playback is refused (CORE-3790); media(id) only, absent when not locked.

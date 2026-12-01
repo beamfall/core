@@ -1,4 +1,5 @@
 import { graphql, postJSON } from "@/lib/api";
+import type { GenericMediaInfo } from "@/lib/graphql/types";
 import { probeCapabilityProfile } from "./capabilityProfile";
 import type { PlaybackInfo } from "./playback";
 import type { PlayQueueItem } from "./watchQueue";
@@ -135,6 +136,37 @@ const TRASH_MEDIA_MUTATION =
 /** Moves one Media to the server trash through the audited trashMedia mutation (manager role). */
 export async function trashMedia(mediaID: string): Promise<void> {
   await graphql<{ trashMedia: unknown }>(TRASH_MEDIA_MUTATION, { mediaID });
+}
+
+const ROTATE_MEDIA_MUTATION =
+  "mutation RotateMedia($mediaID: String!, $degrees: Int!) { rotateMedia(mediaID: $mediaID, degrees: $degrees) { mediaID rotation artworkVersion posterURL } }";
+
+/** The server answer to a rotate: the stored angle and the re-rendered poster URL ("" when none). */
+export interface RotateResult {
+  rotation: number;
+  posterURL: string;
+}
+
+/** The next absolute clockwise angle after a quarter turn (0, 90, 180, 270). */
+export function nextRotation(current: number | undefined): number {
+  return (((current ?? 0) % 360) + 360 + 90) % 360;
+}
+
+/** Stores an image's absolute rotation through the rotateMedia mutation (adult editor Profiles, CORE-2991). */
+export async function rotateMedia(mediaID: string, degrees: number): Promise<RotateResult> {
+  const data = await graphql<{ rotateMedia: { rotation?: number; posterURL?: string } }>(
+    ROTATE_MEDIA_MUTATION,
+    { mediaID, degrees },
+  );
+  return { rotation: data.rotateMedia.rotation ?? 0, posterURL: data.rotateMedia.posterURL ?? "" };
+}
+
+/** The Media after a stored rotate: the new angle, and the poster at its new artwork version. */
+export function withRotation(media: GenericMediaInfo, result: RotateResult): GenericMediaInfo {
+  const artworkSlots = result.posterURL
+    ? { ...media.artworkSlots, poster: result.posterURL }
+    : media.artworkSlots;
+  return { ...media, rotation: result.rotation, artworkSlots };
 }
 
 const VIEWER_THUMB_QUERY =
