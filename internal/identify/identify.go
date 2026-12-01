@@ -1505,7 +1505,12 @@ type ArtworkActionStore interface {
 	PendingArtworkActionsForMedia(context.Context, store.MediaID) ([]store.ArtworkAction, error)
 	PendingArtworkActions(context.Context, int) ([]store.ArtworkAction, error)
 	CompleteArtworkAction(context.Context, store.ArtworkAction, string) (bool, error)
+	DeferArtworkAction(context.Context, store.ArtworkAction, string) (bool, error)
 }
+
+// artworkFetchFailed is the outcome of a slot whose provider fetch failed; its
+// action is retried with backoff rather than completed (CORE-3511).
+const artworkFetchFailed = "fetch-failed"
 
 func (s *Service) artworkActions() (ArtworkActionStore, bool) {
 	if s.fetcher == nil || s.artwork == nil {
@@ -1540,6 +1545,9 @@ func artworkActionStillPending(ctx context.Context, actions ArtworkActionStore, 
 	}), nil
 }
 
+// completeArtworkAction applies one action's slot and records the outcome. It
+// reports whether the action left the due set: completed, or deferred for a
+// retry after a failed fetch.
 func (s *Service) completeArtworkAction(ctx context.Context, actions ArtworkActionStore, action store.ArtworkAction) bool {
 	if owner := store.ExpectedArtworkOwner(ctx); owner != "" && owner != action.LibraryID {
 		return false
@@ -1548,6 +1556,18 @@ func (s *Service) completeArtworkAction(ctx context.Context, actions ArtworkActi
 	if action.LibraryID != "" {
 		outcome = s.applyArtworkSlot(store.WithArtworkOwner(ctx, action.LibraryID), action.MediaID, action.PluginID, action.ScraperID, action.Slot, action.SourceURL)
 	}
+	if outcome == artworkFetchFailed {
+		// A cancelled fetch says nothing about the source: leave the action
+		// due so the next replay tries again without spending an attempt.
+		if ctx.Err() != nil {
+			return false
+		}
+		deferred, err := actions.DeferArtworkAction(ctx, action, outcome)
+		if err != nil {
+			slog.Debug("identify: artwork action retry failed", "slot", action.Slot, "error", err.Error())
+		}
+		return deferred
+	}
 	done, err := actions.CompleteArtworkAction(ctx, action, outcome)
 	if err != nil {
 		slog.Debug("identify: artwork action completion failed", "slot", action.Slot, "error", err.Error())
@@ -1555,9 +1575,11 @@ func (s *Service) completeArtworkAction(ctx context.Context, actions ArtworkActi
 	return done
 }
 
-// ReplayArtworkActions applies every artwork action still pending, such as
-// those of an identification whose process stopped after its commit and
-// before its artwork fetches. Each completes once; it returns how many did.
+// ReplayArtworkActions applies every artwork action that is due, such as those
+// of an identification whose process stopped after its commit and before its
+// artwork fetches, or a failed fetch whose retry backoff has passed. Each
+// completes once; a failed fetch is deferred again. It returns how many
+// actions it completed or deferred.
 func (s *Service) ReplayArtworkActions(ctx context.Context) (int, error) {
 	actions, ok := s.artworkActions()
 	if !ok {
@@ -1619,7 +1641,7 @@ func (s *Service) applyArtworkSlot(ctx context.Context, mediaID store.MediaID, p
 	if err != nil {
 		slog.Debug("identify: artwork fetch failed", "slot", slot, "error", err.Error())
 		s.embeddedPosterFallback(ctx, mediaID, video)
-		return "fetch-failed"
+		return artworkFetchFailed
 	}
 	// A lock, pin or upload may land during the fetch, so the decision is
 	// made again under the slot's directory lock.

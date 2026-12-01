@@ -180,7 +180,10 @@ package store
 // the owning Library plane.
 // Encrypted-library 0027 (CORE-3804) mirrors catalog 0162's media_hidden in
 // the owning Library plane, probed by primary key from every Media read.
+// Encrypted-library 0028 (CORE-3511) mirrors catalog 0165: it lets a Profile
+// erasure clear a revision's actor and adds the artwork retry columns, read
+// through a partial due index by the artwork worker only.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 27
+	schemaFreezeEncryptedLibraryMigrations = 28
 )

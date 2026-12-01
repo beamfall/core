@@ -27,6 +27,7 @@ import {
   identifySearch,
   inspectBackup,
   linkMediaRelation,
+  newFixMatchRequestID,
   purgeLibrary,
   purgeTrash,
   removeCollectionMedia,
@@ -651,7 +652,7 @@ describe("manage mutation request recording", () => {
     });
     expect(recorded[0].query).toContain("mutation FixMatch");
     expect(recorded[0].query).toContain(
-      "fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index)",
+      "fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index, requestID: $requestID)",
     );
     expect(recorded[0].variables).toEqual({
       mediaID: "media-1",
@@ -659,6 +660,20 @@ describe("manage mutation request recording", () => {
       scraperID: "tmdb",
       candidateID: "candidate-1",
     });
+  });
+
+  it("fixMatch carries a client requestID for retry replay (CORE-3511)", async () => {
+    const requestID = newFixMatchRequestID();
+    expect(requestID).toMatch(/^[0-9a-f]{32}$/);
+    expect(newFixMatchRequestID()).not.toBe(requestID);
+    await fixMatch({
+      mediaID: "media-1",
+      pluginID: "filmtv",
+      scraperID: "tmdb",
+      candidateID: "candidate-1",
+      requestID,
+    });
+    expect(recorded[0].variables).toMatchObject({ requestID });
   });
 
   it("staged restore requests carry the backup key only as a mutation variable (CORE-1720)", async () => {

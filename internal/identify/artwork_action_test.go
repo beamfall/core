@@ -2,6 +2,8 @@ package identify_test
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -25,6 +27,8 @@ type actionStore struct {
 	pending    map[string]store.ArtworkAction
 	outcomes   map[string]string
 	completed  int
+	deferred   int
+	waiting    map[string]bool // deferred slots not yet due again
 	commitOnly bool
 }
 
@@ -54,7 +58,7 @@ func (a *actionStore) PendingArtworkActionsForMedia(_ context.Context, id store.
 func (a *actionStore) PendingArtworkActions(_ context.Context, limit int) ([]store.ArtworkAction, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := a.sortedPending("")
+	out := slices.DeleteFunc(a.sortedPending(""), func(action store.ArtworkAction) bool { return a.waiting[action.Slot] })
 	if len(out) > limit {
 		out = out[:limit]
 	}
@@ -82,6 +86,22 @@ func (a *actionStore) CompleteArtworkAction(_ context.Context, action store.Artw
 	delete(a.pending, action.Slot)
 	a.outcomes[action.Slot] = outcome
 	a.completed++
+	return true, nil
+}
+
+func (a *actionStore) DeferArtworkAction(_ context.Context, action store.ArtworkAction, outcome string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	current, ok := a.pending[action.Slot]
+	if !ok || current.Revision != action.Revision {
+		return false, nil
+	}
+	a.outcomes[action.Slot] = outcome
+	a.deferred++
+	if a.waiting == nil {
+		a.waiting = map[string]bool{}
+	}
+	a.waiting[action.Slot] = true
 	return true, nil
 }
 
@@ -234,5 +254,33 @@ func TestArtworkReplayKeepsItsQueuedLibraryAfterRestart(t *testing.T) {
 	}
 	if fetcher.calls != 0 || art.HasPoster(id) {
 		t.Fatalf("stale replay fetched=%d published=%t", fetcher.calls, art.HasPoster(id))
+	}
+}
+
+// TestFailedArtworkFetchIsDeferredForRetry is CORE-3511 gap 3: a failed
+// provider fetch leaves its action pending for a later retry instead of
+// completing it, and the retry imports the artwork once the source recovers.
+func TestFailedArtworkFetchIsDeferredForRetry(t *testing.T) {
+	ctx := context.Background()
+	service, st, art, fetcher := artworkActionFixture(false)
+	fetcher.byURL["https://img.example.test/p/42.jpg"] = fetchedResource{err: errors.New("provider unavailable")}
+	if err := service.Apply(ctx, "media-alpha", "demo", "lookup", "42"); err != nil {
+		t.Fatal(err)
+	}
+	if st.completed != 1 || st.deferred != 1 || len(st.pending) != 1 || st.outcomes[artwork.SlotPoster] != "fetch-failed" {
+		t.Fatalf("completed=%d deferred=%d pending=%v outcomes=%v", st.completed, st.deferred, st.pending, st.outcomes)
+	}
+	if replayed, err := service.ReplayArtworkActions(ctx); err != nil || replayed != 0 {
+		t.Fatalf("replay before the backoff = %d, %v; want 0", replayed, err)
+	}
+	fetcher.byURL["https://img.example.test/p/42.jpg"] = fetchedResource{data: []byte("poster-bytes")}
+	st.mu.Lock()
+	st.waiting = nil // the backoff passed
+	st.mu.Unlock()
+	if replayed, err := service.ReplayArtworkActions(ctx); err != nil || replayed != 1 {
+		t.Fatalf("replay after the backoff = %d, %v; want 1", replayed, err)
+	}
+	if len(st.pending) != 0 || st.outcomes[artwork.SlotPoster] != "imported" || len(art.imports) != 2 {
+		t.Fatalf("pending=%v outcomes=%v imports=%d", st.pending, st.outcomes, len(art.imports))
 	}
 }
