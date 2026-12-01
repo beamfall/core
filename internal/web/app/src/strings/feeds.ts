@@ -1,6 +1,7 @@
 import { feedCatalogueStrings } from "./feeds-catalogue";
 import { feedDiscoverStrings } from "./feeds-discover";
 import { feedHealthStrings } from "./feeds-health";
+import { subscriptionManageStrings } from "./subscriptions-manage";
 
 // CORE-2957 — following a feed, the feed home and a feed's catalogue. The
 // Library's own (plugin-provided) name heads these screens; these strings
@@ -10,6 +11,7 @@ export const feedStrings = {
     ...feedHealthStrings.en,
     ...feedCatalogueStrings.en,
     ...feedDiscoverStrings.en,
+    ...subscriptionManageStrings.en,
     feedsPivot: "Following",
     feedsTrendingHeading: "Trending",
     feedsTrendingSourceIndex: "Directory index",
@@ -67,6 +69,7 @@ export const feedStrings = {
     ...feedHealthStrings.fr,
     ...feedCatalogueStrings.fr,
     ...feedDiscoverStrings.fr,
+    ...subscriptionManageStrings.fr,
     feedsPivot: "Abonnements",
     feedsTrendingHeading: "Tendances",
     feedsTrendingSourceIndex: "Index du répertoire",
@@ -124,6 +127,7 @@ export const feedStrings = {
     ...feedHealthStrings.de,
     ...feedCatalogueStrings.de,
     ...feedDiscoverStrings.de,
+    ...subscriptionManageStrings.de,
     feedsPivot: "Abonniert",
     feedsTrendingHeading: "Im Trend",
     feedsTrendingSourceIndex: "Verzeichnisindex",
@@ -183,6 +187,7 @@ export const feedStrings = {
     ...feedHealthStrings.es,
     ...feedCatalogueStrings.es,
     ...feedDiscoverStrings.es,
+    ...subscriptionManageStrings.es,
     feedsPivot: "Siguiendo",
     feedsTrendingHeading: "Tendencias",
     feedsTrendingSourceIndex: "Índice del directorio",
@@ -241,6 +246,7 @@ export const feedStrings = {
     ...feedHealthStrings.pt,
     ...feedCatalogueStrings.pt,
     ...feedDiscoverStrings.pt,
+    ...subscriptionManageStrings.pt,
     feedsPivot: "Seguindo",
     feedsTrendingHeading: "Em alta",
     feedsTrendingSourceIndex: "Índice do diretório",

@@ -1613,6 +1613,11 @@
       "tier": "session"
     },
     {
+      "field": "setfeeddirectorycredentials",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "setfollow",
       "effect": "write",
       "tier": "session"
@@ -1783,6 +1788,11 @@
       "tier": "session"
     },
     {
+      "field": "setsubscriptionsettings",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
       "field": "settranscodeconfig",
       "effect": "write",
       "tier": "admin"
@@ -1884,6 +1894,11 @@
     },
     {
       "field": "subscriptions",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
+      "field": "subscriptionsettings",
       "effect": "read",
       "tier": "session"
     },
@@ -3416,6 +3431,10 @@
         },
         {
           "name": "followed",
+          "kind": "scalar"
+        },
+        {
+          "name": "followerCount",
           "kind": "scalar"
         },
         {
@@ -12222,6 +12241,10 @@
         },
         {
           "name": "followed",
+          "kind": "scalar"
+        },
+        {
+          "name": "followerCount",
           "kind": "scalar"
         },
         {
@@ -50928,6 +50951,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followerCount",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -59850,6 +59877,28 @@
       ]
     },
     {
+      "field": "setfeeddirectorycredentials",
+      "kind": "object",
+      "children": [
+        {
+          "name": "defaultDownloadLatestN",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultDownloadPolicy",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialsConfigured",
+          "kind": "scalar"
+        },
+        {
+          "name": "viewerFollowAllowed",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "setfollow",
       "kind": "object",
       "children": [
@@ -65727,6 +65776,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followerCount",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -65858,6 +65911,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followerCount",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -65916,6 +65973,28 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "setsubscriptionsettings",
+      "kind": "object",
+      "children": [
+        {
+          "name": "defaultDownloadLatestN",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultDownloadPolicy",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialsConfigured",
+          "kind": "scalar"
+        },
+        {
+          "name": "viewerFollowAllowed",
           "kind": "scalar"
         }
       ]
@@ -67647,6 +67726,10 @@
           "kind": "scalar"
         },
         {
+          "name": "followerCount",
+          "kind": "scalar"
+        },
+        {
           "name": "hasAuth",
           "kind": "scalar"
         },
@@ -67705,6 +67788,28 @@
         },
         {
           "name": "title",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "subscriptionsettings",
+      "kind": "object",
+      "children": [
+        {
+          "name": "defaultDownloadLatestN",
+          "kind": "scalar"
+        },
+        {
+          "name": "defaultDownloadPolicy",
+          "kind": "scalar"
+        },
+        {
+          "name": "directoryCredentialsConfigured",
+          "kind": "scalar"
+        },
+        {
+          "name": "viewerFollowAllowed",
           "kind": "scalar"
         }
       ]

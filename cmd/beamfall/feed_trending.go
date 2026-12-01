@@ -115,6 +115,50 @@ func (s *feedDirectorySearcher) indexCredentials() (key, secret string, ok bool)
 	return strings.TrimSpace(key), strings.TrimSpace(secret), true
 }
 
+// DirectoryCredentialsConfigured reports whether both keyed directory
+// credentials are present in the secure store (CORE-2962).
+func (s *feedDirectorySearcher) DirectoryCredentialsConfigured() bool {
+	_, _, ok := s.indexCredentials()
+	return ok
+}
+
+// SetDirectoryCredentials stores or clears the keyed directory credentials in
+// the secure store and invalidates cached directory results (CORE-2962).
+func (s *feedDirectorySearcher) SetDirectoryCredentials(key, secret string) error {
+	writer, ok := s.secrets.(interface {
+		SetSecret(ref, value string) error
+	})
+	if !ok {
+		return errors.New("directory credential store is read-only")
+	}
+	key = strings.TrimSpace(key)
+	secret = strings.TrimSpace(secret)
+	if key == "" && secret == "" {
+		if err := writer.SetSecret("podcast-index-key", ""); err != nil {
+			return err
+		}
+		if err := writer.SetSecret("podcast-index-secret", ""); err != nil {
+			return err
+		}
+	} else {
+		if err := writer.SetSecret("podcast-index-key", key); err != nil {
+			return err
+		}
+		if err := writer.SetSecret("podcast-index-secret", secret); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	clear(s.cache)
+	s.mu.Unlock()
+	if s.trending != nil {
+		s.trending.mu.Lock()
+		clear(s.trending.cache)
+		s.trending.mu.Unlock()
+	}
+	return nil
+}
+
 func (s *feedDirectorySearcher) validTrendingResults(results []graph.FeedTrendingResult) []graph.FeedTrendingResult {
 	return slices.DeleteFunc(results, func(result graph.FeedTrendingResult) bool {
 		feed, err := url.Parse(result.FeedURL)

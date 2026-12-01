@@ -123,15 +123,18 @@ func publicFeedURL(raw string) bool {
 	return parsed.Scheme == "http" || parsed.Scheme == "https"
 }
 
-// downloadPolicyVariables reads downloadPolicy and latestN. A missing policy
-// is the default (latest, N=3).
-func downloadPolicyVariables(req request, required bool) (store.SubscriptionPolicy, error) {
+// downloadPolicyVariablesWithDefault reads downloadPolicy and latestN, falling
+// back to defaults when downloadPolicy is omitted and not required.
+func downloadPolicyVariablesWithDefault(req request, required bool, defaults store.SubscriptionPolicy) (store.SubscriptionPolicy, error) {
 	policy := store.DownloadPolicy(trimmedVariable(req, "downloadPolicy"))
 	if policy == "" {
 		if required {
 			return store.SubscriptionPolicy{}, clientError("downloadPolicy is required")
 		}
-		policy = store.DownloadPolicyLatest
+		policy = defaults.Policy
+		if policy == "" {
+			policy = store.DownloadPolicyLatest
+		}
 	}
 	switch policy {
 	case store.DownloadPolicyLatest, store.DownloadPolicyNewOnly, store.DownloadPolicyEverything, store.DownloadPolicyStreamOnly:
@@ -150,9 +153,22 @@ func downloadPolicyVariables(req request, required bool) (store.SubscriptionPoli
 		return store.SubscriptionPolicy{}, clientError("latestN must not be negative")
 	}
 	if policy == store.DownloadPolicyLatest && result.LatestN == 0 {
-		result.LatestN = store.DefaultDownloadLatestN
+		if defaults.LatestN > 0 {
+			result.LatestN = defaults.LatestN
+		} else {
+			result.LatestN = store.DefaultDownloadLatestN
+		}
 	}
 	return result, nil
+}
+
+// downloadPolicyVariables reads downloadPolicy and latestN. A missing policy
+// is the default (latest, N=3).
+func downloadPolicyVariables(req request, required bool) (store.SubscriptionPolicy, error) {
+	return downloadPolicyVariablesWithDefault(req, required, store.SubscriptionPolicy{
+		Policy:  store.DownloadPolicyLatest,
+		LatestN: store.DefaultDownloadLatestN,
+	})
 }
 
 // confirmEverything refuses the everything policy unless the caller confirmed
@@ -168,6 +184,13 @@ func (h *Handler) followFeed(ctx context.Context, scope auth.Scope, req request)
 	if !canFollowFeeds(scope) {
 		return SubscriptionInfo{}, clientError("adult profile required to follow feeds")
 	}
+	settings, err := h.store.SubscriptionSettings(ctx)
+	if err != nil {
+		return SubscriptionInfo{}, err
+	}
+	if scope.DeviceRole != store.DeviceRoleManager && !settings.ViewerFollowAllowed {
+		return SubscriptionInfo{}, clientError("following feeds is disabled by the server manager")
+	}
 	feedURL := strings.TrimSpace(stringVar(req, "feedURL"))
 	if feedURL == "" {
 		return SubscriptionInfo{}, clientError("feedURL is required")
@@ -175,7 +198,10 @@ func (h *Handler) followFeed(ctx context.Context, scope auth.Scope, req request)
 	if !publicFeedURL(feedURL) {
 		return SubscriptionInfo{}, clientError("feedURL must be a public http or https address")
 	}
-	policy, err := downloadPolicyVariables(req, false)
+	policy, err := downloadPolicyVariablesWithDefault(req, false, store.SubscriptionPolicy{
+		Policy:  settings.DefaultDownloadPolicy,
+		LatestN: settings.DefaultDownloadLatestN,
+	})
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
@@ -498,4 +524,102 @@ func (h *Handler) subscriptionEntries(ctx context.Context, scope auth.Scope, req
 		})
 	}
 	return infos, nil
+}
+
+// FeedDirectoryCredentials is implemented by a FeedSearcher that supports
+// operator-supplied keyed directory credentials held in the secure store
+// (CORE-2962, invariant #5). Secret values are write-only and never returned.
+type FeedDirectoryCredentials interface {
+	DirectoryCredentialsConfigured() bool
+	SetDirectoryCredentials(key, secret string) error
+}
+
+// SubscriptionSettingsInfo is the manager-gated wire view of household
+// subscription defaults and write-only directory credential presence
+// (CORE-2962). Neither the directory key nor secret is ever returned.
+type SubscriptionSettingsInfo struct {
+	DefaultDownloadPolicy          string `json:"defaultDownloadPolicy"`
+	DefaultDownloadLatestN         int    `json:"defaultDownloadLatestN"`
+	ViewerFollowAllowed            bool   `json:"viewerFollowAllowed"`
+	DirectoryCredentialsConfigured bool   `json:"directoryCredentialsConfigured"`
+}
+
+func (h *Handler) subscriptionSettingsInfo(ctx context.Context) (SubscriptionSettingsInfo, error) {
+	cfg, err := h.store.SubscriptionSettings(ctx)
+	if err != nil {
+		return SubscriptionSettingsInfo{}, err
+	}
+	configured := false
+	if creds, ok := h.feedSearcher.(FeedDirectoryCredentials); ok {
+		configured = creds.DirectoryCredentialsConfigured()
+	}
+	return SubscriptionSettingsInfo{
+		DefaultDownloadPolicy:          string(cfg.DefaultDownloadPolicy),
+		DefaultDownloadLatestN:         cfg.DefaultDownloadLatestN,
+		ViewerFollowAllowed:            cfg.ViewerFollowAllowed,
+		DirectoryCredentialsConfigured: configured,
+	}, nil
+}
+
+func (h *Handler) subscriptionSettings(ctx context.Context, _ auth.Scope, _ request) (SubscriptionSettingsInfo, error) {
+	return h.subscriptionSettingsInfo(ctx)
+}
+
+const activitySubscriptionSettings = "subscription.settings"
+const activityFeedDirectoryCredentials = "feed.directory_credentials"
+
+func (h *Handler) setSubscriptionSettings(ctx context.Context, scope auth.Scope, req request) (SubscriptionSettingsInfo, error) {
+	var patch store.SubscriptionSettingsPatch
+	v := newVars(req)
+	if raw, ok := v.String("defaultDownloadPolicy"); ok {
+		policy := store.DownloadPolicy(strings.TrimSpace(raw))
+		patch.DefaultDownloadPolicy = &policy
+	}
+	if number, ok := v.Number("defaultDownloadLatestN"); ok {
+		n := int(number)
+		patch.DefaultDownloadLatestN = &n
+	}
+	if allow, ok := v.Bool("viewerFollowAllowed"); ok {
+		patch.ViewerFollowAllowed = &allow
+	}
+	if err := v.Err(); err != nil {
+		return SubscriptionSettingsInfo{}, err
+	}
+	if _, err := h.store.SetSubscriptionSettings(ctx, patch, time.Now().UTC()); err != nil {
+		var validation store.ValidationError
+		if errors.As(err, &validation) {
+			return SubscriptionSettingsInfo{}, clientError(validation.Error())
+		}
+		return SubscriptionSettingsInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, activitySubscriptionSettings, "server", "subscriptions", ""); err != nil {
+		return SubscriptionSettingsInfo{}, err
+	}
+	return h.subscriptionSettingsInfo(ctx)
+}
+
+func (h *Handler) setFeedDirectoryCredentials(ctx context.Context, scope auth.Scope, req request) (SubscriptionSettingsInfo, error) {
+	creds, ok := h.feedSearcher.(FeedDirectoryCredentials)
+	if !ok {
+		return SubscriptionSettingsInfo{}, clientError("directory credentials are unavailable on this server")
+	}
+	clearCreds := boolVar(req, "clear")
+	apiKey := strings.TrimSpace(stringVar(req, "apiKey"))
+	apiSecret := strings.TrimSpace(stringVar(req, "apiSecret"))
+	if clearCreds || (apiKey == "" && apiSecret == "") {
+		if err := creds.SetDirectoryCredentials("", ""); err != nil {
+			return SubscriptionSettingsInfo{}, err
+		}
+	} else {
+		if apiKey == "" || apiSecret == "" {
+			return SubscriptionSettingsInfo{}, clientError("both apiKey and apiSecret are required")
+		}
+		if err := creds.SetDirectoryCredentials(apiKey, apiSecret); err != nil {
+			return SubscriptionSettingsInfo{}, err
+		}
+	}
+	if err := h.logActivity(ctx, scope, activityFeedDirectoryCredentials, "server", "feed-directory", ""); err != nil {
+		return SubscriptionSettingsInfo{}, err
+	}
+	return h.subscriptionSettingsInfo(ctx)
 }

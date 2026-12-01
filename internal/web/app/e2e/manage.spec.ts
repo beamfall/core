@@ -460,6 +460,90 @@ test.describe("manage", () => {
     const errors = collectFatalErrors(page);
     await gotoManage(page, "subscriptions");
     await expect(page.getByText("Subscriptions").filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Refresh all" })).toBeVisible();
+    await expect(page.getByText("Defaults and directory")).toBeVisible();
+    await expect(
+      page.getByText("Download folder is chosen automatically from the library root."),
+    ).toBeVisible();
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("subscriptions v2: table status, Refresh all, defaults, and write-only PI credentials (CORE-2962)", async ({
+    page,
+  }) => {
+    const errors = collectFatalErrors(page);
+    const graphPayloads: string[] = [];
+    page.on("response", async (res) => {
+      if (res.url().includes("/graphql")) {
+        try {
+          graphPayloads.push(await res.text());
+        } catch {
+          // ignore aborted responses
+        }
+      }
+    });
+
+    await gotoManage(page, "subscriptions");
+    await expect(page.getByText("Defaults and directory")).toBeVisible();
+
+    // 1. Save write-only directory credentials and verify secret never appears in any GraphQL response.
+    const testKey = "e2e-pi-key-9911";
+    const testSecret = "e2e-pi-secret-7733";
+    await page.getByLabel("API key").fill(testKey);
+    await page.getByLabel("API secret").fill(testSecret);
+    await page.getByRole("button", { name: "Save credentials" }).click();
+    const configuredBadge = page.getByText("Configured in secure store");
+    await expect(configuredBadge).toBeVisible();
+    await expect(configuredBadge).not.toHaveClass(/is-amber/);
+    await expect(page.getByLabel("API key")).toHaveValue("");
+    await expect(page.getByLabel("API secret")).toHaveValue("");
+    for (const payload of graphPayloads) {
+      expect(payload).not.toContain(testKey);
+      expect(payload).not.toContain(testSecret);
+    }
+
+    // Clear credentials back to clean state.
+    await page.getByRole("button", { name: "Clear credentials" }).click();
+    await expect(page.getByText("Not configured")).toBeVisible();
+
+    // 2. Toggle viewer-follow off and back on.
+    const viewerToggle = page.getByRole("switch", {
+      name: "Allow adult viewers to follow public feeds",
+    });
+    const initialChecked = await viewerToggle.getAttribute("aria-checked");
+    await viewerToggle.click();
+    await page.getByRole("button", { name: "Save", exact: true }).last().click();
+    await expect(viewerToggle).toHaveAttribute(
+      "aria-checked",
+      initialChecked === "true" ? "false" : "true",
+    );
+    // Restore original toggle value.
+    await viewerToggle.click();
+    await page.getByRole("button", { name: "Save", exact: true }).last().click();
+    await expect(viewerToggle).toHaveAttribute("aria-checked", initialChecked ?? "true");
+
+    // 3. Add a subscription (using the download folder override since the seed Local Library has no persisted roots),
+    // verify table columns & non-amber OK badge, Refresh all, and remove it cleanly.
+    const feedURL = "https://feeds.example.com/core-2962-e2e.xml";
+    await page.getByLabel("Feed URL").fill(feedURL);
+    await page.getByRole("checkbox", { name: "Override download folder" }).click();
+    await page.locator("#subscription-root").fill("/tmp/beamfall-e2e-sub");
+    await page.getByRole("button", { name: "Add Subscription" }).click();
+    const row = page.locator("tr", { hasText: feedURL });
+    await expect(row).toBeVisible();
+    const okBadge = row.locator('[data-slot="status-badge"]');
+    await expect(okBadge).toHaveText("OK");
+    await expect(okBadge).not.toHaveClass(/is-amber/);
+
+    // Refresh all
+    await page.getByRole("button", { name: "Refresh all" }).click();
+    await expect(page.getByRole("status").first()).toBeVisible();
+
+    // Clean up the test subscription.
+    await row.getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await expect(row).toHaveCount(0);
+
     expect(errors, errors.join("\n")).toEqual([]);
   });
 

@@ -2,7 +2,17 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addSubscription, fetchSubscriptions, setSubscriptionRetention } from "@/lib/graphql";
+import {
+  addSubscription,
+  fetchSubscriptionSettings,
+  fetchSubscriptions,
+  refreshAllSubscriptions,
+  refreshSubscription,
+  setFeedDirectoryCredentials,
+  setSubscriptionDownloadPolicy,
+  setSubscriptionRetention,
+  setSubscriptionSettings,
+} from "@/lib/graphql";
 import type { SubscriptionInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { SubscriptionsPage } from "./SubscriptionsPage";
@@ -10,8 +20,14 @@ import { SubscriptionsPage } from "./SubscriptionsPage";
 vi.mock("@/lib/graphql", () => ({
   addSubscription: vi.fn(),
   fetchSubscriptions: vi.fn(),
+  fetchSubscriptionSettings: vi.fn(),
+  refreshAllSubscriptions: vi.fn(),
+  refreshSubscription: vi.fn(),
   removeSubscription: vi.fn(),
+  setFeedDirectoryCredentials: vi.fn(),
+  setSubscriptionDownloadPolicy: vi.fn(),
   setSubscriptionRetention: vi.fn(),
+  setSubscriptionSettings: vi.fn(),
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -26,7 +42,25 @@ vi.mock("@/lib/session", () => ({
 }));
 
 describe("SubscriptionsPage", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    if (typeof globalThis.ResizeObserver === "undefined") {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+    }
+    vi.mocked(fetchSubscriptionSettings).mockResolvedValue({
+      defaultDownloadPolicy: "latest",
+      defaultDownloadLatestN: 3,
+      viewerFollowAllowed: true,
+      directoryCredentialsConfigured: false,
+    });
+  });
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -206,7 +240,7 @@ describe("SubscriptionsPage", () => {
 
     await user.click(count);
     await user.click(await screen.findByRole("option", { name: "25" }));
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() =>
       expect(setSubscriptionRetention).toHaveBeenCalledWith("sub-a", "keep-last-n", 25),
     );
@@ -231,5 +265,187 @@ describe("SubscriptionsPage", () => {
     expect(await screen.findByRole("combobox", { name: "Downloads to keep" })).toHaveTextContent(
       "7",
     );
+  });
+
+  it("renders operational columns and uses amber status badges only for failing or moved feeds", async () => {
+    vi.mocked(fetchSubscriptions).mockResolvedValue([
+      {
+        id: "sub-ok",
+        libraryID: "library-a",
+        title: "Healthy Feed",
+        feedURL: "https://ok.test/feed",
+        root: "/media/healthy",
+        retentionKind: "keep-all",
+        retentionN: null,
+        followerCount: 2,
+        entryCount: 12,
+        downloadedCount: 3,
+        catalogBytes: 15 * 1024 * 1024,
+        downloadPolicy: "latest",
+        downloadLatestN: 3,
+        healthStatus: "ok",
+      },
+      {
+        id: "sub-failing",
+        libraryID: "library-a",
+        title: "Failing Feed",
+        feedURL: "https://fail.test/feed",
+        root: "/media/failing",
+        retentionKind: "keep-all",
+        retentionN: null,
+        followerCount: 1,
+        entryCount: 5,
+        downloadedCount: 1,
+        catalogBytes: 0,
+        downloadPolicy: "new-only",
+        downloadLatestN: 0,
+        healthStatus: "warning",
+        lastErrorClass: "http-4xx",
+        failingSince: "2026-11-14T10:00:00Z",
+      },
+      {
+        id: "sub-moved",
+        libraryID: "library-a",
+        title: "Moved Feed",
+        feedURL: "https://moved.test/feed",
+        root: "/media/moved",
+        retentionKind: "keep-all",
+        retentionN: null,
+        followerCount: 0,
+        entryCount: 4,
+        downloadedCount: 4,
+        catalogBytes: 2048,
+        downloadPolicy: "stream-only",
+        downloadLatestN: 0,
+        healthStatus: "ok",
+        movedAt: "2026-11-20T10:00:00Z",
+      },
+      {
+        id: "sub-retired",
+        libraryID: "library-a",
+        title: "Retired Feed",
+        feedURL: "https://retired.test/feed",
+        root: "/media/retired",
+        retentionKind: "keep-all",
+        retentionN: null,
+        followerCount: 0,
+        entryCount: 1,
+        downloadedCount: 0,
+        catalogBytes: 0,
+        downloadPolicy: "new-only",
+        downloadLatestN: 0,
+        healthStatus: "retired",
+        retiredAt: "2026-11-10T10:00:00Z",
+      },
+    ]);
+
+    render(
+      <I18nProvider>
+        <SubscriptionsPage />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Healthy Feed")).toBeInTheDocument();
+    expect(screen.getByText("3 / 12")).toBeInTheDocument();
+    expect(screen.getByText("15.0 MB")).toBeInTheDocument();
+
+    const okBadge = screen.getByText("OK");
+    const retiredBadge = screen.getByText("Retired");
+    const movedBadge = screen.getByText("Moved");
+    const failingBadge = screen.getByText(/Failing since/i);
+
+    expect(okBadge).not.toHaveClass("is-amber");
+    expect(retiredBadge).not.toHaveClass("is-amber");
+    expect(movedBadge).toHaveClass("is-amber");
+    expect(failingBadge).toHaveClass("is-amber");
+  });
+
+  it("runs Refresh all and single-row Refresh", async () => {
+    vi.mocked(fetchSubscriptions).mockResolvedValue([
+      {
+        id: "sub-a",
+        libraryID: "library-a",
+        title: "Alpha feed",
+        feedURL: "https://a.test/feed",
+        root: "",
+        retentionKind: "keep-all",
+        retentionN: null,
+        healthStatus: "ok",
+      },
+    ]);
+    vi.mocked(refreshAllSubscriptions).mockResolvedValue({ refreshed: 2 });
+    vi.mocked(refreshSubscription).mockResolvedValue({
+      id: "sub-a",
+      title: "Alpha feed",
+      healthStatus: "ok",
+    });
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <SubscriptionsPage />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Alpha feed")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Refresh all" }));
+    await waitFor(() => expect(refreshAllSubscriptions).toHaveBeenCalledOnce());
+    expect(await screen.findByText("Queued refresh for 2 subscriptions.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Refresh Alpha feed" }));
+    await waitFor(() => expect(refreshSubscription).toHaveBeenCalledWith("sub-a"));
+  });
+
+  it("saves household defaults, viewer-follow toggle, and write-only directory credentials", async () => {
+    vi.mocked(fetchSubscriptions).mockResolvedValue([]);
+    vi.mocked(setSubscriptionSettings).mockResolvedValue({
+      defaultDownloadPolicy: "latest",
+      defaultDownloadLatestN: 3,
+      viewerFollowAllowed: false,
+      directoryCredentialsConfigured: false,
+    });
+    vi.mocked(setFeedDirectoryCredentials).mockResolvedValue({
+      defaultDownloadPolicy: "latest",
+      defaultDownloadLatestN: 3,
+      viewerFollowAllowed: false,
+      directoryCredentialsConfigured: true,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <SubscriptionsPage />
+      </I18nProvider>,
+    );
+
+    const toggle = await screen.findByRole("switch", {
+      name: "Allow adult viewers to follow public feeds",
+    });
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(setSubscriptionSettings).toHaveBeenCalledWith({
+        defaultDownloadPolicy: "latest",
+        defaultDownloadLatestN: 3,
+        viewerFollowAllowed: false,
+      }),
+    );
+
+    const keyInput = screen.getByLabelText("API key");
+    const secretInput = screen.getByLabelText("API secret");
+    await user.type(keyInput, "my-pi-key");
+    await user.type(secretInput, "my-pi-secret");
+    await user.click(screen.getByRole("button", { name: "Save credentials" }));
+
+    await waitFor(() =>
+      expect(setFeedDirectoryCredentials).toHaveBeenCalledWith({
+        apiKey: "my-pi-key",
+        apiSecret: "my-pi-secret",
+      }),
+    );
+    expect(keyInput).toHaveValue("");
+    expect(secretInput).toHaveValue("");
+    expect(await screen.findByText("Configured in secure store")).toBeInTheDocument();
+    expect(screen.queryByText("my-pi-secret")).not.toBeInTheDocument();
+    expect(setSubscriptionDownloadPolicy).not.toHaveBeenCalled();
   });
 });

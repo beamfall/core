@@ -1660,6 +1660,11 @@
     "tier": "session"
   },
   {
+    "field": "setfeeddirectorycredentials",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setfollow",
     "effect": "write",
     "tier": "session"
@@ -1850,6 +1855,11 @@
     "tier": "session"
   },
   {
+    "field": "setsubscriptionsettings",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "settranscodeconfig",
     "effect": "write",
     "tier": "admin"
@@ -1951,6 +1961,11 @@
   },
   {
     "field": "subscriptions",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "subscriptionsettings",
     "effect": "read",
     "tier": "session"
   },

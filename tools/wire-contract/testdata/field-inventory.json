@@ -209,6 +209,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followerCount",
         "hasAuth",
         "healthStatus",
         "id",
@@ -1494,6 +1495,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followerCount",
         "hasAuth",
         "healthStatus",
         "id",
@@ -3849,6 +3851,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followerCount",
         "hasAuth",
         "healthStatus",
         "id",
@@ -4859,6 +4862,17 @@
       ]
     },
     {
+      "field": "setfeeddirectorycredentials",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "defaultDownloadLatestN",
+        "defaultDownloadPolicy",
+        "directoryCredentialsConfigured",
+        "viewerFollowAllowed"
+      ]
+    },
+    {
       "field": "setfollow",
       "effect": "write",
       "tier": "session",
@@ -5369,6 +5383,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followerCount",
         "hasAuth",
         "healthStatus",
         "id",
@@ -5411,6 +5426,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followerCount",
         "hasAuth",
         "healthStatus",
         "id",
@@ -5425,6 +5441,17 @@
         "retiredAt",
         "root",
         "title"
+      ]
+    },
+    {
+      "field": "setsubscriptionsettings",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "defaultDownloadLatestN",
+        "defaultDownloadPolicy",
+        "directoryCredentialsConfigured",
+        "viewerFollowAllowed"
       ]
     },
     {
@@ -5759,6 +5786,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followerCount",
         "hasAuth",
         "healthStatus",
         "id",
@@ -5773,6 +5801,17 @@
         "retiredAt",
         "root",
         "title"
+      ]
+    },
+    {
+      "field": "subscriptionsettings",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "defaultDownloadLatestN",
+        "defaultDownloadPolicy",
+        "directoryCredentialsConfigured",
+        "viewerFollowAllowed"
       ]
     },
     {

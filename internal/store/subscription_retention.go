@@ -65,6 +65,24 @@ func (s *Store) SubscriptionFollowed(ctx context.Context, profileID ProfileID, s
 	return err == nil, err
 }
 
+// SubscriptionFollowerCount reports how many Profiles currently follow a
+// Subscription (CORE-2962).
+func (s *Store) SubscriptionFollowerCount(ctx context.Context, subscriptionID SubscriptionID) (int, error) {
+	if subscriptionID == "" {
+		return 0, ValidationError("subscription ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, err
+	}
+	var count int
+	err := s.eventsR.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM follow WHERE subscription_id = ?
+	`, subscriptionID).Scan(&count)
+	return count, err
+}
+
 const liveSubscriptionReceipts = `
 	FROM subscription_seen_entry se
 	JOIN subscription sub ON sub.id = se.subscription_id

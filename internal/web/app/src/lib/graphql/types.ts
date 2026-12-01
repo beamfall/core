@@ -1230,11 +1230,40 @@ export interface IdentifyCandidate {
 /** A subscription (graph.SubscriptionInfo, narrowed to the web selection). */
 export interface SubscriptionInfo {
   id: string;
+  libraryID?: string;
   feedURL: string;
+  hasAuth?: boolean;
   title: string;
   root: string;
+  lastPolledAt?: string | null;
+  followerCount?: number;
   retentionKind: string;
   retentionN: number | null;
+  downloadPolicy?: string;
+  downloadLatestN?: number;
+  entryCount?: number;
+  downloadedCount?: number;
+  catalogBytes?: number;
+  healthStatus?: string;
+  lastErrorClass?: string | null;
+  failingSince?: string | null;
+  nextPollAt?: string | null;
+  retiredAt?: string | null;
+  movedAt?: string | null;
+}
+
+/** Manager-gated household subscription defaults & write-only directory
+ * credential presence (graph.SubscriptionSettingsInfo, CORE-2962). */
+export interface SubscriptionSettingsInfo {
+  defaultDownloadPolicy: string;
+  defaultDownloadLatestN: number;
+  viewerFollowAllowed: boolean;
+  directoryCredentialsConfigured: boolean;
+}
+
+/** Manager Refresh all response (graph.SubscriptionRefreshAllInfo). */
+export interface SubscriptionRefreshAllInfo {
+  refreshed: number;
 }
 
 /** Feed health (CORE-2955). `healthStatus` is ok, failing, warning after

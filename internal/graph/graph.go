@@ -3728,12 +3728,13 @@ type SubscriptionInfo struct {
 	// the secure store for this Subscription. The header value is never
 	// returned (invariant #5) — only its presence, so the Console can render an
 	// "authenticated feed" indicator and offer to replace the secret.
-	HasAuth      bool   `json:"hasAuth"`
-	Root         string `json:"root"`
-	Title        string `json:"title"`
-	AddedAt      string `json:"addedAt,omitempty"`
-	LastPolledAt string `json:"lastPolledAt,omitempty"`
-	Followed     bool   `json:"followed"`
+	HasAuth       bool   `json:"hasAuth"`
+	Root          string `json:"root"`
+	Title         string `json:"title"`
+	AddedAt       string `json:"addedAt,omitempty"`
+	LastPolledAt  string `json:"lastPolledAt,omitempty"`
+	Followed      bool   `json:"followed"`
+	FollowerCount int    `json:"followerCount"`
 	// NewEntryRoute is where the caller's new entries go: new, queue-end or
 	// queue-front (CORE-2958).
 	NewEntryRoute string `json:"newEntryRoute"`
@@ -3801,6 +3802,10 @@ func (h *Handler) subscriptionBaseInfo(ctx context.Context, scope auth.Scope, su
 	if err != nil {
 		return SubscriptionInfo{}, err
 	}
+	followerCount, err := h.store.SubscriptionFollowerCount(ctx, subscription.ID)
+	if err != nil {
+		return SubscriptionInfo{}, err
+	}
 	route, err := h.followNewEntryRoute(ctx, scope, subscription.ID)
 	if err != nil {
 		return SubscriptionInfo{}, err
@@ -3816,6 +3821,7 @@ func (h *Handler) subscriptionBaseInfo(ctx context.Context, scope auth.Scope, su
 		AddedAt:       formatOptionalTime(subscription.AddedAt),
 		LastPolledAt:  formatOptionalTime(subscription.LastPolledAt),
 		Followed:      followed,
+		FollowerCount: followerCount,
 		RetentionKind: string(subscription.RetentionKind),
 		RetentionN:    subscription.RetentionN,
 
@@ -7513,6 +7519,7 @@ var queryFields = map[string]bool{
 	"navoverride":            true, // WEB-5J (ADR-0061 §Layout editor): current nav/layout override blob
 	"navoverridehistory":     true, // WEB-5J (ADR-0061 §Layout editor): audit log of prior overrides
 	"subscriptions":          true,
+	"subscriptionsettings":   true,
 	"subscriptionentries":    true, // CORE-2957: catalogued feed entries, no enclosure URL
 	"subscriptionfollow":     true, // CORE-2959: the caller's follow state and route
 	"jobs":                   true,
@@ -7786,6 +7793,8 @@ var mutationFields = map[string]bool{
 	"previewfeed":                        true, // CORE-3672: adult previews a public feed and registers one entry stream, no Subscription
 	"refreshsubscription":                true, // CORE-2955: follower manual feed refresh, rate-limited
 	"refreshallsubscriptions":            true, // CORE-2955: Manager refresh of every feed
+	"setsubscriptionsettings":            true, // CORE-2962: Manager household subscription defaults & viewer-follow toggle
+	"setfeeddirectorycredentials":        true, // CORE-2962: Manager write-only keyed directory credentials in secure store
 	"runjob":                             true,
 	"runeventscompaction":                true,
 	"jobcancel":                          true,

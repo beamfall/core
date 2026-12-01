@@ -772,6 +772,17 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string", Optional: true},
 	},
 	"refreshallsubscriptions": {},
+	"subscriptionsettings":    {},
+	"setsubscriptionsettings": {
+		{Name: "defaultDownloadPolicy", Kind: "string", Optional: true},
+		{Name: "defaultDownloadLatestN", Kind: "int", Optional: true},
+		{Name: "viewerFollowAllowed", Kind: "bool", Optional: true},
+	},
+	"setfeeddirectorycredentials": {
+		{Name: "apiKey", Kind: "string", Optional: true},
+		{Name: "apiSecret", Kind: "string", Optional: true},
+		{Name: "clear", Kind: "bool", Optional: true},
+	},
 	"refreshsubscription": {
 		{Name: "id", Kind: "string"},
 	},

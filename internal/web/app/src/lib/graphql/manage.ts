@@ -72,7 +72,9 @@ import type {
   SmartCollectionInfo,
   StagedRestoreInfo,
   SubscriptionInfo,
+  SubscriptionRefreshAllInfo,
   SubscriptionRetentionResult,
+  SubscriptionSettingsInfo,
   TagAssignmentInfo,
   TagBulkAssignmentInfo,
   TagBulkMode,
@@ -1111,7 +1113,7 @@ export async function pinArtworkCandidate(
 // --- Subscriptions (ADR-0030) ---------------------------------------------
 
 const SUBSCRIPTIONS_QUERY =
-  "query Subscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { id feedURL title root retentionKind retentionN } }";
+  "query Subscriptions($libraryID: String!) { subscriptions(libraryID: $libraryID) { id libraryID feedURL hasAuth title root lastPolledAt followerCount retentionKind retentionN downloadPolicy downloadLatestN entryCount downloadedCount catalogBytes healthStatus lastErrorClass failingSince nextPollAt retiredAt movedAt } }";
 
 /** Subscriptions — the feed Subscriptions for one Library. */
 export async function fetchSubscriptions(libraryID: string): Promise<SubscriptionInfo[]> {
@@ -1119,6 +1121,60 @@ export async function fetchSubscriptions(libraryID: string): Promise<Subscriptio
     libraryID,
   });
   return data.subscriptions ?? [];
+}
+
+const REFRESH_ALL_SUBSCRIPTIONS_MUTATION =
+  "mutation RefreshAllSubscriptions { refreshAllSubscriptions { refreshed } }";
+
+/** RefreshAllSubscriptions — schedule a poll for every visible Subscription outside its refresh gap. */
+export async function refreshAllSubscriptions(): Promise<SubscriptionRefreshAllInfo> {
+  const data = await graphql<{ refreshAllSubscriptions: SubscriptionRefreshAllInfo }>(
+    REFRESH_ALL_SUBSCRIPTIONS_MUTATION,
+  );
+  return data.refreshAllSubscriptions;
+}
+
+const SUBSCRIPTION_SETTINGS_FIELDS =
+  "defaultDownloadPolicy defaultDownloadLatestN viewerFollowAllowed directoryCredentialsConfigured";
+
+const SUBSCRIPTION_SETTINGS_QUERY = `query SubscriptionSettings { subscriptionSettings { ${SUBSCRIPTION_SETTINGS_FIELDS} } }`;
+
+/** SubscriptionSettings — household download policy defaults, viewer-follow toggle and directory credential status. */
+export async function fetchSubscriptionSettings(): Promise<SubscriptionSettingsInfo> {
+  const data = await graphql<{ subscriptionSettings: SubscriptionSettingsInfo }>(
+    SUBSCRIPTION_SETTINGS_QUERY,
+  );
+  return data.subscriptionSettings;
+}
+
+const SET_SUBSCRIPTION_SETTINGS_MUTATION = `mutation SetSubscriptionSettings($defaultDownloadPolicy: String, $defaultDownloadLatestN: Int, $viewerFollowAllowed: Boolean) { setSubscriptionSettings(defaultDownloadPolicy: $defaultDownloadPolicy, defaultDownloadLatestN: $defaultDownloadLatestN, viewerFollowAllowed: $viewerFollowAllowed) { ${SUBSCRIPTION_SETTINGS_FIELDS} } }`;
+
+/** SetSubscriptionSettings — update household subscription defaults and/or viewer-follow toggle. */
+export async function setSubscriptionSettings(patch: {
+  defaultDownloadPolicy?: string;
+  defaultDownloadLatestN?: number;
+  viewerFollowAllowed?: boolean;
+}): Promise<SubscriptionSettingsInfo> {
+  const data = await graphql<{ setSubscriptionSettings: SubscriptionSettingsInfo }>(
+    SET_SUBSCRIPTION_SETTINGS_MUTATION,
+    patch,
+  );
+  return data.setSubscriptionSettings;
+}
+
+const SET_FEED_DIRECTORY_CREDENTIALS_MUTATION = `mutation SetFeedDirectoryCredentials($apiKey: String, $apiSecret: String, $clear: Boolean) { setFeedDirectoryCredentials(apiKey: $apiKey, apiSecret: $apiSecret, clear: $clear) { ${SUBSCRIPTION_SETTINGS_FIELDS} } }`;
+
+/** SetFeedDirectoryCredentials — write or clear keyed directory credentials in the secure store (write-only). */
+export async function setFeedDirectoryCredentials(input: {
+  apiKey?: string;
+  apiSecret?: string;
+  clear?: boolean;
+}): Promise<SubscriptionSettingsInfo> {
+  const data = await graphql<{ setFeedDirectoryCredentials: SubscriptionSettingsInfo }>(
+    SET_FEED_DIRECTORY_CREDENTIALS_MUTATION,
+    input,
+  );
+  return data.setFeedDirectoryCredentials;
 }
 
 const SET_SUBSCRIPTION_RETENTION_MUTATION =

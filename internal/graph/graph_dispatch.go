@@ -842,6 +842,9 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setfollownewentryroute":             newFieldHandler("setFollowNewEntryRoute", "setFollowNewEntryRoute", fieldMutation, roleSession, 53),
 	"refreshsubscription":                newFieldHandler("refreshSubscription", "refreshSubscription", fieldMutation, roleSession, 53),
 	"refreshallsubscriptions":            newFieldHandler("refreshAllSubscriptions", "refreshAllSubscriptions", fieldMutation, roleSession|roleManager, 54),
+	"subscriptionsettings":               newFieldHandler("subscriptionSettings", "subscriptionSettings", fieldRead, roleSession|roleManager, 54),
+	"setsubscriptionsettings":            newFieldHandler("setSubscriptionSettings", "setSubscriptionSettings", fieldMutation, roleSession|roleManager, 54),
+	"setfeeddirectorycredentials":        newFieldHandler("setFeedDirectoryCredentials", "setFeedDirectoryCredentials", fieldMutation, roleSession|roleManager, 54),
 	"setlibraryaiindexing":               newFieldHandler("setLibraryAIIndexing", "setLibraryAIIndexing", fieldMutation, roleSession|roleAdmin, 77),
 	"setlibrarybacking":                  newFieldHandler("setLibraryBacking", "setLibraryBacking", fieldMutation, roleSession|roleAdmin, 48),
 	"setlibrarypreviewclips":             newFieldHandler("setLibraryPreviewClips", "setLibraryPreviewClips", fieldMutation, roleSession|roleAdmin, 47),
@@ -2120,7 +2123,7 @@ func dispatchFieldBlock054(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
-	if fields["addsubscription"] || fields["removesubscription"] || fields["subscriptions"] || fields["setsubscriptionretention"] || fields["setsubscriptiondownloadpolicy"] || fields["associatesubscriptionentry"] || fields["refreshallsubscriptions"] {
+	if fields["addsubscription"] || fields["removesubscription"] || fields["subscriptions"] || fields["setsubscriptionretention"] || fields["setsubscriptiondownloadpolicy"] || fields["associatesubscriptionentry"] || fields["refreshallsubscriptions"] || fields["subscriptionsettings"] || fields["setsubscriptionsettings"] || fields["setfeeddirectorycredentials"] {
 		if fields["addsubscription"] {
 			subscription, err := h.addSubscription(ctx, scope, req)
 			if resp := resolveField(dispatch, "addsubscription", subscription, err); len(resp.Errors) > 0 {
@@ -2160,6 +2163,24 @@ func dispatchFieldBlock054(dispatch *fieldDispatchContext) response {
 		if fields["refreshallsubscriptions"] {
 			refreshed, err := h.refreshAllSubscriptions(ctx, scope, req)
 			if resp := resolveField(dispatch, "refreshallsubscriptions", refreshed, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["subscriptionsettings"] {
+			settings, err := h.subscriptionSettings(ctx, scope, req)
+			if resp := resolveField(dispatch, "subscriptionsettings", settings, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setsubscriptionsettings"] {
+			settings, err := h.setSubscriptionSettings(ctx, scope, req)
+			if resp := resolveField(dispatch, "setsubscriptionsettings", settings, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setfeeddirectorycredentials"] {
+			settings, err := h.setFeedDirectoryCredentials(ctx, scope, req)
+			if resp := resolveField(dispatch, "setfeeddirectorycredentials", settings, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}
