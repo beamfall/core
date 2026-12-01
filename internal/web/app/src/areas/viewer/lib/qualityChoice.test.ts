@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setExpectedProfile } from "@/lib/api";
 import type { CapabilityProfile } from "./capabilityProfile";
 import { readQualityChoice, withQualityCeiling, writeQualityChoice } from "./qualityChoice";
 
@@ -43,5 +44,50 @@ describe("quality choice (CORE-1971)", () => {
     expect(() => writeQualityChoice({ id: "720p", maxBitrate: 4_256_000 })).not.toThrow();
     expect(readQualityChoice()).toBeNull();
     expect(withQualityCeiling(profile)).toBe(profile);
+  });
+});
+
+describe("quality choice per Profile on this device (CORE-3714)", () => {
+  afterEach(() => {
+    setExpectedProfile();
+    window.localStorage.clear();
+  });
+
+  it("keeps each Profile's step apart in the same browser", () => {
+    setExpectedProfile("profile-a");
+    writeQualityChoice({ id: "720p", maxBitrate: 4_256_000 });
+    setExpectedProfile("profile-b");
+    expect(readQualityChoice()).toBeNull();
+    expect(withQualityCeiling(profile)).toBe(profile);
+    writeQualityChoice({ id: "480p", maxBitrate: 1_628_000 });
+    setExpectedProfile("profile-a");
+    expect(withQualityCeiling(profile)).toEqual({ client: "web", maxStreamingBitrate: 4_256_000 });
+    setExpectedProfile("profile-b");
+    expect(withQualityCeiling(profile)).toEqual({ client: "web", maxStreamingBitrate: 1_628_000 });
+  });
+
+  it("forgets only this Profile's step on Auto", () => {
+    setExpectedProfile("profile-a");
+    writeQualityChoice({ id: "720p", maxBitrate: 4_256_000 });
+    setExpectedProfile("profile-b");
+    writeQualityChoice({ id: "480p", maxBitrate: 1_628_000 });
+    writeQualityChoice(null);
+    expect(readQualityChoice()).toBeNull();
+    setExpectedProfile("profile-a");
+    expect(readQualityChoice()).toEqual({ id: "720p", maxBitrate: 4_256_000 });
+  });
+
+  it("keeps a step stored before Profiles had their own until a Profile picks again", () => {
+    window.localStorage.setItem(
+      "beamfall.quality",
+      JSON.stringify({ id: "720p", maxBitrate: 4_256_000 }),
+    );
+    setExpectedProfile("profile-a");
+    expect(readQualityChoice()).toEqual({ id: "720p", maxBitrate: 4_256_000 });
+    writeQualityChoice(null);
+    expect(readQualityChoice()).toBeNull();
+    expect(window.localStorage.getItem("beamfall.quality")).toBeNull();
+    setExpectedProfile("profile-b");
+    expect(readQualityChoice()).toBeNull();
   });
 });
