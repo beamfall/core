@@ -1110,6 +1110,44 @@ func TestSetConsoleConfigViewerPairingCodesSwitch(t *testing.T) {
 	}
 }
 
+// TestSetConsoleConfigStripPhotoMetadata pins CORE-3805's graph half: photo
+// metadata stripping reads true by default, a manager write turns it off, and
+// the store's narrow read agrees.
+func TestSetConsoleConfigStripPhotoMetadata(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newConsoleHandler(t, st)
+	openManagerAdminSession(t, st)
+
+	data, errs := post(t, handler, `{"query":"query { consoleConfig { stripPhotoMetadata } }"}`, authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("consoleConfig errors = %#v", errs)
+	}
+	var before ConsoleConfigInfo
+	mustUnmarshal(t, data["consoleConfig"], &before)
+	if !before.StripPhotoMetadata {
+		t.Fatal("default stripPhotoMetadata = false, want true")
+	}
+
+	data, errs = post(t, handler,
+		`{"query":"mutation S($stripPhotoMetadata: Boolean!){ setConsoleConfig(stripPhotoMetadata:$stripPhotoMetadata){ stripPhotoMetadata } }","variables":{"stripPhotoMetadata":false}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("setConsoleConfig errors = %#v", errs)
+	}
+	var after ConsoleConfigInfo
+	mustUnmarshal(t, data["setConsoleConfig"], &after)
+	if after.StripPhotoMetadata {
+		t.Fatal("setConsoleConfig stripPhotoMetadata = true, want false")
+	}
+	strip, err := st.StripPhotoMetadata(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strip {
+		t.Fatal("store StripPhotoMetadata = true after graph write, want false")
+	}
+}
+
 // TestSetConsoleConfigSessionLifetimes proves the session lifetimes read and
 // write through the audited Console config path, need an Admin Session, and
 // refuse an out-of-range value (CORE-2303).

@@ -20,6 +20,7 @@ import (
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/genassets"
+	"github.com/beamfall/core/internal/photometa"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/store"
@@ -1971,8 +1972,15 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
+	// A still is served without its location and device metadata while the
+	// server setting is on (CORE-3805). A failed read of the setting strips.
+	stripMeta := false
+	if media.Class == store.MediaClassImage {
+		stripMeta, _ = h.store.StripPhotoMetadata(r.Context())
+	}
+
 	if library.Encrypted {
-		h.serveEncryptedDirect(w, r, library.ID, file, f)
+		h.serveEncryptedDirect(w, r, library.ID, file, f, stripMeta)
 		return
 	}
 
@@ -1981,13 +1989,37 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	// needed to stop the copy. A Circle lease can end while the client is still
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
+	if stripMeta {
+		stripped, ok := strippedPhoto(w, f, info.Size(), f)
+		if !ok {
+			return
+		}
+		body = stripped
+	}
 	if leased {
-		body = requestContextReadSeeker{ctx: r.Context(), ReadSeeker: f}
+		body = requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body}
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), body)
 }
 
-func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File) {
+// strippedPhoto returns the image in src with its location and device metadata
+// removed (CORE-3805), or fallback for a format photometa serves unchanged. A
+// recognised image that does not parse is refused rather than served with its
+// metadata; ok is false once that reply is written.
+func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker) (io.ReadSeeker, bool) {
+	view, err := photometa.Strip(src, size)
+	if err != nil {
+		slog.Debug("photo metadata strip refused", "error", err)
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return nil, false
+	}
+	if view == nil {
+		return fallback, true
+	}
+	return view, true
+}
+
+func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File, stripMeta bool) {
 	// The persisted content fingerprint is the immutable object identity.
 	if h.encryptedBytes == nil || file.ContentFingerprint == "" {
 		http.Error(w, "media unavailable", http.StatusNotFound)
@@ -2000,7 +2032,19 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 			return
 		}
 		defer plain.Close()
-		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: plain})
+		var body io.ReadSeeker = plain
+		if stripMeta {
+			src, size, err := photometa.NewSeekerReaderAt(plain)
+			if err != nil {
+				http.Error(w, "media unavailable", http.StatusNotFound)
+				return
+			}
+			var ok bool
+			if body, ok = strippedPhoto(w, src, size, plain); !ok {
+				return
+			}
+		}
+		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
 		return
 	}
 	if r.Header.Get("Range") != "" {
@@ -2017,7 +2061,14 @@ func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, l
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
-	http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: bytes.NewReader(plain)})
+	var body io.ReadSeeker = bytes.NewReader(plain)
+	if stripMeta {
+		var ok bool
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body); !ok {
+			return
+		}
+	}
+	http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
 }
 
 // directMediaContentType resolves a known media MIME type from the cataloged

@@ -1739,6 +1739,11 @@ export interface ConsoleConfigInfo {
    */
   sessionLifetimeDays?: number;
   adminSessionMinutes?: number;
+  /**
+   * Serve photos without location and device metadata (CORE-3805). Default
+   * on; optional so older fixtures compile.
+   */
+  stripPhotoMetadata?: boolean;
   plugins: PluginActivationInfo[];
 }
 
