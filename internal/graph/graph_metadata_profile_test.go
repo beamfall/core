@@ -10,7 +10,7 @@ import (
 // A managed profile keeps its manager device role, so the item-edit mutations
 // refuse it by profile kind, not just by device role (CORE-2905).
 func TestItemEditMutationsRefuseManagedProfile(t *testing.T) {
-	for _, field := range []string{"pinartworkcandidate", "setmediafieldlock", "editmediametadata", "refreshmediametadata"} {
+	for _, field := range []string{"pinartworkcandidate", "setmediafieldlock", "setmediarotation", "editmediametadata", "refreshmediametadata"} {
 		handler := fieldHandlerRegistry[field]
 		order := handler.run[0]
 		for _, tc := range []struct {

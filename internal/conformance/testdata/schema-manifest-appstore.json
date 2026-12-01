@@ -1675,6 +1675,11 @@
     "tier": "session"
   },
   {
+    "field": "setmediarotation",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "setmute",
     "effect": "write",
     "tier": "session"

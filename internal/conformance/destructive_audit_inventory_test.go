@@ -317,6 +317,8 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SetItemWatched":                          {},
 	"SetItemWatchlisted":                      {},
 	"SetMediaFieldLock":                       {},
+	"SetMediaRotation":                        {},
+	"MediaRotation":                           {},
 	"SetMute":                                 {},
 	"SetNavOverride":                          {},
 	"SetPendingAITagStatus":                   {},
