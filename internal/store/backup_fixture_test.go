@@ -1210,6 +1210,8 @@ func collectFixtureDatabaseExpectations(ctx context.Context, databases map[strin
 }
 
 // fixtureHistoryTokenProjection is every history_token value a restore keeps.
+//
+//nolint:gosec // G101: SQL naming the token column, not a credential.
 const fixtureHistoryTokenProjection = `"owner_id", "tombstoned",
 	CASE WHEN "tombstoned" = 0 THEN NULL ELSE "token" END,
 	CASE WHEN "tombstoned" = 0 THEN NULL ELSE "updated_at_ms" END`

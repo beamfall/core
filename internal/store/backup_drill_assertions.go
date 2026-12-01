@@ -149,7 +149,7 @@ var restoreClearedTables = map[string]bool{
 // restoreRewrittenProjections checksum a table a restore rewrites in place by
 // every value the restore keeps. A restore gives each live owner a new history
 // token (CORE-3628), so only a live row's token and updated_at_ms may differ.
-var restoreRewrittenProjections = map[string]string{
+var restoreRewrittenProjections = map[string]string{ //nolint:gosec // G101: SQL naming the token column, not a credential.
 	"history_token": `
 		SELECT owner_id, tombstoned,
 		       CASE WHEN tombstoned = 0 THEN NULL ELSE token END,
