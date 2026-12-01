@@ -549,6 +549,7 @@ describe("Assign catalog children", () => {
       ...show,
       sequence: row.sequence,
       index: row.index,
+      parentKey: row.key,
       clearLocks: [],
     };
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
@@ -672,7 +673,14 @@ describe("Assign catalog children", () => {
     await user.type(dialog.getByRole("spinbutton", { name: "Episode" }), "7");
     await user.click(dialog.getByRole("button", { name: "Preview changes" }));
     expect(await dialog.findByText("— → Season 2 · Episode 7")).toBeVisible();
-    const expected = { mediaID: "m1", ...show, sequence: "2", index: 7, clearLocks: [] };
+    const expected = {
+      mediaID: "m1",
+      ...show,
+      sequence: "2",
+      index: 7,
+      parentKey: "s2",
+      clearLocks: [],
+    };
     expect(fixMatchPreview).toHaveBeenCalledExactlyOnceWith(expected);
     await user.click(dialog.getByRole("button", { name: "Apply" }));
     expectFixMatchOnce(expected, undefined);
@@ -736,7 +744,9 @@ describe("Assign catalog children", () => {
         {
           mediaID: "m1",
           ...show,
-          ...(replace ? { clearLocks: ["ordinal"], sequence: "2", index: 5 } : { clearLocks: [] }),
+          ...(replace
+            ? { clearLocks: ["ordinal"], sequence: "2", index: 5, parentKey: "s2" }
+            : { clearLocks: [] }),
         },
         undefined,
       );
@@ -813,6 +823,7 @@ describe("Assign catalog children", () => {
       clearLocks: ["ordinal"],
       sequence: "2",
       index: 5,
+      parentKey: "s2",
     });
 
     await user.click(lock);
@@ -838,7 +849,14 @@ describe("Assign catalog children", () => {
     expect(apply).toBeEnabled();
     await user.click(apply);
     expectFixMatchOnce(
-      { mediaID: "m1", ...show, clearLocks: ["ordinal"], sequence: "2", index: 5 },
+      {
+        mediaID: "m1",
+        ...show,
+        clearLocks: ["ordinal"],
+        sequence: "2",
+        index: 5,
+        parentKey: "s2",
+      },
       undefined,
     );
   });
@@ -893,6 +911,7 @@ describe("Assign catalog children", () => {
       ...show,
       sequence: "2",
       index,
+      parentKey: "s2",
       clearLocks: [],
     }));
     expect(

@@ -7899,6 +7899,11 @@
             "kind": "scalar"
           },
           {
+            "name": "parentKey",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "sequence",
             "kind": "scalar"
           }
@@ -10044,6 +10049,11 @@
         "kind": "string"
       },
       {
+        "name": "parentKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
         "name": "pluginID",
         "kind": "string",
         "optional": true
@@ -10617,6 +10627,11 @@
       {
         "name": "mediaID",
         "kind": "string"
+      },
+      {
+        "name": "parentKey",
+        "kind": "string",
+        "optional": true
       },
       {
         "name": "pluginID",
@@ -18920,6 +18935,11 @@
             "kind": "scalar"
           },
           {
+            "name": "parentKey",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "sequence",
             "kind": "scalar"
           }
@@ -20356,6 +20376,11 @@
                   "kind": "scalar"
                 },
                 {
+                  "name": "parentKey",
+                  "kind": "scalar",
+                  "optional": true
+                },
+                {
                   "name": "sequence",
                   "kind": "scalar"
                 }
@@ -20596,6 +20621,11 @@
               {
                 "name": "index",
                 "kind": "scalar"
+              },
+              {
+                "name": "parentKey",
+                "kind": "scalar",
+                "optional": true
               },
               {
                 "name": "sequence",
@@ -48884,6 +48914,11 @@
           {
             "name": "index",
             "kind": "scalar"
+          },
+          {
+            "name": "parentKey",
+            "kind": "scalar",
+            "optional": true
           },
           {
             "name": "sequence",

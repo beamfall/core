@@ -18,7 +18,7 @@ func TestEncryptedIdentificationCommitsOnPrivatePlane(t *testing.T) {
 	actor := ProfileID("profile-owner")
 	receipt, err := st.CommitMediaIdentification(ctx, media.ID, IdentificationCommit{
 		RequestID:  "request-5b7e",
-		Metadata:   MediaMetadata{Title: &title, OperatorOrdinal: &MediaOrdinal{Sequence: "season", Index: 3}, OrdinalActor: actor},
+		Metadata:   MediaMetadata{Title: &title, OperatorOrdinal: &MediaOrdinal{Sequence: "season", Index: 3, ParentKey: "release-a"}, OrdinalActor: actor},
 		Provenance: MediaMetadataProvenance{PluginID: "fixture", ScraperID: "fixture-scraper", CandidateID: "candidate-5b7e"},
 	})
 	if err != nil || receipt.Revision != 1 || receipt.Replayed {
@@ -37,7 +37,7 @@ func TestEncryptedIdentificationCommitsOnPrivatePlane(t *testing.T) {
 	if got, ok, err := st.MediaMetadataProvenance(ctx, media.ID); err != nil || !ok || got.CandidateID != "candidate-5b7e" {
 		t.Fatalf("MediaMetadataProvenance = %+v, %v, %v", got, ok, err)
 	}
-	if got, err := st.MediaOperatorOrdinal(ctx, media.ID); err != nil || got == nil || got.Index != 3 {
+	if got, err := st.MediaOperatorOrdinal(ctx, media.ID); err != nil || got == nil || got.Index != 3 || got.ParentKey != "release-a" {
 		t.Fatalf("MediaOperatorOrdinal = %+v, %v", got, err)
 	}
 	assertNoSharedIdentificationLeak(t, st, media.ID, title)

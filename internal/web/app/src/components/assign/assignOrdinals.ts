@@ -4,6 +4,8 @@ import type { StringKey } from "@/strings";
 export interface Ordinal {
   sequence: string;
   index: number;
+  /** Key of the child row that listed the picked row, sent as {parent}. */
+  parentKey?: string;
 }
 
 export const maxOrdinalIndex = 2147483647;

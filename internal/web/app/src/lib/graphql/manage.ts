@@ -1995,7 +1995,7 @@ export async function identifySearch(vars: {
 }
 
 const FIX_MATCH_MUTATION =
-  "mutation FixMatch($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $clearLocks: [String!], $sequence: String, $index: Int, $requestID: String) { fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index, requestID: $requestID) { id title summary year favorited } }";
+  "mutation FixMatch($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $clearLocks: [String!], $sequence: String, $index: Int, $parentKey: String, $requestID: String) { fixMatch(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, clearLocks: $clearLocks, sequence: $sequence, index: $index, parentKey: $parentKey, requestID: $requestID) { id title summary year favorited } }";
 
 /** FixMatch — apply a selected candidate and clear the unmatched row. A
  *  retry that resends the same requestID replays the committed Fix Match
@@ -2010,6 +2010,8 @@ export async function fixMatch(
     sequence?: string;
     index?: number;
     requestID?: string;
+    /** Key of the row that listed the picked child row ({parent}). */
+    parentKey?: string;
   },
   signal?: AbortSignal,
 ): Promise<GenericMediaInfo> {
@@ -2151,7 +2153,7 @@ export async function identifyLookup(vars: {
 }
 
 const FIX_MATCH_PREVIEW_QUERY =
-  "query FixMatchPreview($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $sequence: String, $index: Int, $clearLocks: [String!]) { fixMatchPreview(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, sequence: $sequence, index: $index, clearLocks: $clearLocks) { field current proposed changed } }";
+  "query FixMatchPreview($mediaID: String!, $pluginID: String!, $scraperID: String!, $candidateID: String!, $sequence: String, $index: Int, $parentKey: String, $clearLocks: [String!]) { fixMatchPreview(mediaID: $mediaID, pluginID: $pluginID, scraperID: $scraperID, candidateID: $candidateID, sequence: $sequence, index: $index, parentKey: $parentKey, clearLocks: $clearLocks) { field current proposed changed } }";
 
 /** FixMatchPreview — what applying a candidate would change, before any write. */
 export async function fixMatchPreview(vars: {
@@ -2161,6 +2163,8 @@ export async function fixMatchPreview(vars: {
   candidateID: string;
   sequence?: string;
   index?: number;
+  /** Key of the row that listed the picked child row ({parent}). */
+  parentKey?: string;
   /** Locks Apply would clear, so the preview resolves the ordinal as Apply will. */
   clearLocks?: string[];
 }): Promise<FixMatchFieldDiff[]> {

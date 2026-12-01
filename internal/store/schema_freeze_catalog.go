@@ -208,4 +208,6 @@ package store
 // CORE-2987 adds 0167_media_motion_part, the still-to-motion Media pairing.
 // Discovery Sources gain one primary-key/unique-index probe through
 // mediaExcludeExtrasClause; no outer query shape or index choice changes.
-const schemaFreezeCatalogMigrations = 163
+// CORE-3814 adds 0168_media_operator_ordinal_parent, the picked parent row key
+// read with the manual ordinal by its Media ID point lookup.
+const schemaFreezeCatalogMigrations = 164

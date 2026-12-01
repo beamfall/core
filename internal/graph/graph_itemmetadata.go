@@ -25,13 +25,15 @@ import (
 type MediaOrdinalInfo struct {
 	Sequence string `json:"sequence"`
 	Index    int    `json:"index"`
+	// ParentKey is the picked parent row key ({parent}); omitted when none.
+	ParentKey string `json:"parentKey,omitempty"`
 }
 
 func mediaOrdinalInfo(ordinal *store.MediaOrdinal) *MediaOrdinalInfo {
 	if ordinal == nil {
 		return nil
 	}
-	return &MediaOrdinalInfo{Sequence: ordinal.Sequence, Index: ordinal.Index}
+	return &MediaOrdinalInfo{Sequence: ordinal.Sequence, Index: ordinal.Index, ParentKey: ordinal.ParentKey}
 }
 
 // MediaMetadataInfo is one Media's editable built-in metadata on the wire.
