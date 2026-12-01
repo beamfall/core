@@ -23,6 +23,7 @@ ffmpeg-sprite-sheets	internal/ioe2e
 ffmpeg-start-background-hls	internal/ioe2e
 ffmpeg-start-hls	internal/ioe2e
 ffmpeg-start-hls-segments	internal/ioe2e
+ffmpeg-start-live-hls	internal/ioe2e
 ffmpeg-waveform-amplitudes	internal/ioe2e
 first-run-add-library-media-appears	internal/ioe2e
 fs-libencrypt-atrest	internal/ioe2e
