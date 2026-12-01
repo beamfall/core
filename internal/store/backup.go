@@ -1753,6 +1753,12 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	if err := clearRestoredOfflinePackDownloadGrants(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
 		return fmt.Errorf("clear restored offline pack download grants: %w", err)
 	}
+	// A snapshot can predate a history deletion. An offline report observed
+	// before that deletion names the snapshot's history token, so every owner
+	// gets a new one before the copy can be served (CORE-3628).
+	if err := refreshRestoredHistoryTokens(ctx, filepath.Join(dbDir, "events.db")); err != nil {
+		return fmt.Errorf("refresh restored history tokens: %w", err)
+	}
 	for key, snapshot := range manifest.Databases {
 		if snapshot.Database != encryptedLibraryDBLabel {
 			continue
@@ -1796,6 +1802,32 @@ func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) (e
 	}
 	_, err = db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`)
 	return err
+}
+
+// refreshRestoredHistoryTokens replaces every live history token in a staged
+// events database. Tombstones stay, so a deleted Profile's history stays dead.
+// A snapshot from before the token existed has no table and nothing to do.
+func refreshRestoredHistoryTokens(ctx context.Context, path string) (err error) {
+	db, err := openSQLiteWriter(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	var exists bool
+	if err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'history_token')
+	`).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := refreshLiveHistoryTokensTx(ctx, tx, timeToMillis(time.Now().UTC())); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // copyVerified0600 copies a backup snapshot to dest and verifies the restored
