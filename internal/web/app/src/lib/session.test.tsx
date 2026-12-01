@@ -905,7 +905,9 @@ describe("SessionProvider identity-epoch fetch lifecycle", () => {
   it("shows the ended state when the session read carries the schedule reason", async () => {
     vi.mocked(fetchCurrentSession).mockRejectedValueOnce(
       new ApiError("POST /api/graphql failed", 403, {
-        errors: [{ message: "access schedule ended", extensions: { reason: "ACCESS_SCHEDULE_ENDED" } }],
+        errors: [
+          { message: "access schedule ended", extensions: { reason: "ACCESS_SCHEDULE_ENDED" } },
+        ],
       }),
     );
     render(

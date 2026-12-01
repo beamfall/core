@@ -35,8 +35,16 @@ afterEach(() => {
 
 describe("AccessEndedScreen (CORE-3794)", () => {
   it("offers a request for more time and shows it pending", async () => {
-    vi.mocked(requestScheduleExtension).mockResolvedValue({ id: "x1", status: "pending", grantMinutes: 0 });
-    vi.mocked(fetchExtensionRequest).mockResolvedValue({ id: "x1", status: "pending", grantMinutes: 0 });
+    vi.mocked(requestScheduleExtension).mockResolvedValue({
+      id: "x1",
+      status: "pending",
+      grantMinutes: 0,
+    });
+    vi.mocked(fetchExtensionRequest).mockResolvedValue({
+      id: "x1",
+      status: "pending",
+      grantMinutes: 0,
+    });
     renderScreen();
     fireEvent.click(screen.getByRole("button", { name: "Request more time" }));
     await waitFor(() => expect(requestScheduleExtension).toHaveBeenCalledTimes(1));
@@ -45,8 +53,16 @@ describe("AccessEndedScreen (CORE-3794)", () => {
 
   it("calls onGranted once the poll reads an approval", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.mocked(requestScheduleExtension).mockResolvedValue({ id: "x1", status: "pending", grantMinutes: 0 });
-    vi.mocked(fetchExtensionRequest).mockResolvedValue({ id: "x1", status: "approved", grantMinutes: 30 });
+    vi.mocked(requestScheduleExtension).mockResolvedValue({
+      id: "x1",
+      status: "pending",
+      grantMinutes: 0,
+    });
+    vi.mocked(fetchExtensionRequest).mockResolvedValue({
+      id: "x1",
+      status: "approved",
+      grantMinutes: 30,
+    });
     const { onGranted } = renderScreen();
     fireEvent.click(screen.getByRole("button", { name: "Request more time" }));
     await waitFor(() => expect(requestScheduleExtension).toHaveBeenCalled());
@@ -57,7 +73,11 @@ describe("AccessEndedScreen (CORE-3794)", () => {
   });
 
   it("shows a denial", async () => {
-    vi.mocked(requestScheduleExtension).mockResolvedValue({ id: "x1", status: "denied", grantMinutes: 0 });
+    vi.mocked(requestScheduleExtension).mockResolvedValue({
+      id: "x1",
+      status: "denied",
+      grantMinutes: 0,
+    });
     const { onGranted } = renderScreen();
     fireEvent.click(screen.getByRole("button", { name: "Request more time" }));
     expect(await screen.findByText(/declined/i)).toBeInTheDocument();
@@ -69,6 +89,8 @@ describe("AccessEndedScreen (CORE-3794)", () => {
     renderScreen();
     fireEvent.click(screen.getByRole("button", { name: "Request more time" }));
     expect(await screen.findByRole("button", { name: "Request more time" })).toBeEnabled();
-    await waitFor(() => expect(screen.getByTestId("access-ended").textContent).toMatch(/could not send/i));
+    await waitFor(() =>
+      expect(screen.getByTestId("access-ended").textContent).toMatch(/could not send/i),
+    );
   });
 });

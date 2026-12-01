@@ -528,7 +528,9 @@ describe("ProfilesAccess managed-Profile policy", () => {
       },
     ]);
     vi.mocked(fetchMedia).mockImplementation(async (id) =>
-      id === "media-1" ? ({ id, title: "Test Tone" } as Awaited<ReturnType<typeof fetchMedia>>) : null,
+      id === "media-1"
+        ? ({ id, title: "Test Tone" } as Awaited<ReturnType<typeof fetchMedia>>)
+        : null,
     );
     await pickProfile("Kid");
     expect(await screen.findByText("Test Tone")).toBeInTheDocument();
