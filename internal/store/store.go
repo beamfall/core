@@ -1146,17 +1146,20 @@ type CertificationConstraint struct {
 type Store struct {
 	mu             sync.RWMutex
 	backupIngestMu sync.Mutex
-	closed         bool
-	catalogW       *sql.DB // single-conn writer, BEGIN IMMEDIATE
-	catalogR       *sql.DB // read pool, WAL readers
-	eventsW        *sql.DB
-	eventsR        *sql.DB
-	outbox         outboxNotifier // wakes event-outbox readers on commit
-	now            func() time.Time
-	dataDir        string
-	catalogPath    string
-	eventsPath     string
-	logger         *slog.Logger
+	// backupStagingMu serializes backups with sweeps of plaintext backup
+	// staging, so a sweep never removes a live backup's staging directory.
+	backupStagingMu sync.Mutex
+	closed          bool
+	catalogW        *sql.DB // single-conn writer, BEGIN IMMEDIATE
+	catalogR        *sql.DB // read pool, WAL readers
+	eventsW         *sql.DB
+	eventsR         *sql.DB
+	outbox          outboxNotifier // wakes event-outbox readers on commit
+	now             func() time.Time
+	dataDir         string
+	catalogPath     string
+	eventsPath      string
+	logger          *slog.Logger
 
 	certificationScales atomic.Pointer[map[string][]string]
 	// titleFolds is the title-fold index behind LiveFoldEqualEntities.

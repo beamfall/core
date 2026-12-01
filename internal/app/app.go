@@ -1159,8 +1159,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// fails the unseal closed (Library stays Sealed),
 	// never serving a plane with unaccounted derivatives.
 	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(artworkService, assetService, mediaHTTP, hlsSessions, precomputeCacheRoot))
+	// Import scratch and backup staging may hold plaintext uploads, secrets
+	// and catalog snapshots. Startup refuses to serve (and so to encrypt or
+	// unseal any Library) until both are erased (CORE-3741, CORE-3740).
 	if err := artworkService.ClearImportStaging(); err != nil {
-		return nil, fmt.Errorf("clearing artwork import staging: %w", err)
+		return nil, fmt.Errorf("refusing to start: artwork import scratch may hold plaintext uploads and could not be erased; fix its permissions or remove it, then restart: %w", err)
+	}
+	if err := st.ClearBackupStaging(); err != nil {
+		return nil, fmt.Errorf("refusing to start: backup staging may hold a plaintext snapshot and could not be erased; fix its permissions or remove it, then restart: %w", err)
 	}
 	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
 		return nil, fmt.Errorf("reconciling artwork candidate previews: %w", err)
