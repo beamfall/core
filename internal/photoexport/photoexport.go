@@ -15,18 +15,28 @@
 // reports the Library as skipped rather than emitting partial data. The
 // export-time step-up authorization gate is PANEL-18, not this package; the job
 // payload carries the already-authorized request.
+//
+// While the server setting privacy.strip_photo_metadata is on (CORE-3806), the
+// export follows the media byte route (CORE-3805): image-class originals are
+// written through photometa without their location and device metadata, the
+// manifest digests describe those written bytes, and the location fields and
+// memberships the scan derived from the photo are left out of the manifest.
 package photoexport
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/beamfall/core/internal/photometa"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -58,11 +68,13 @@ type ByteDecryptor interface {
 // adapter validates it fail-closed.
 const encryptedClassMediaBytes = "media-bytes"
 
-// Store is the read surface the export needs: the per-Library Media walk and the
-// per-Media export payload, both plane-aware.
+// Store is the read surface the export needs: the per-Library Media walk, the
+// per-Media export payload, both plane-aware, and the server's photo metadata
+// privacy setting.
 type Store interface {
 	MediaIDsForLibrary(ctx context.Context, libraryID store.LibraryID) ([]store.MediaID, error)
 	ExportItem(ctx context.Context, mediaID store.MediaID) (store.ExportItem, error)
+	StripPhotoMetadata(ctx context.Context) (bool, error)
 }
 
 // JobPayload is the durable payload for JobKind. It names the Library to export
@@ -111,7 +123,11 @@ type Manifest struct {
 	ExportedAt time.Time       `json:"exportedAt"`
 	LibraryID  store.LibraryID `json:"libraryID"`
 	Encrypted  bool            `json:"encrypted"`
-	Items      []ManifestItem  `json:"items"`
+	// MetadataStripped reports that image-class originals were written without
+	// their location and device metadata and that location fields and
+	// memberships were left out (privacy.strip_photo_metadata, CORE-3806).
+	MetadataStripped bool           `json:"metadataStripped,omitempty"`
+	Items            []ManifestItem `json:"items"`
 }
 
 // ManifestItem is one exported Media item: its descriptive row, the byte-exact
@@ -198,11 +214,18 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 		return Manifest{}, err
 	}
 
+	// A failed read of the setting strips, as the store's own default does.
+	strip, err := s.store.StripPhotoMetadata(ctx)
+	if err != nil {
+		strip = true
+	}
+
 	man := Manifest{
-		Version:    ManifestVersion,
-		ExportedAt: s.now().UTC(),
-		LibraryID:  libraryID,
-		Items:      make([]ManifestItem, 0, len(ids)),
+		Version:          ManifestVersion,
+		ExportedAt:       s.now().UTC(),
+		LibraryID:        libraryID,
+		MetadataStripped: strip,
+		Items:            make([]ManifestItem, 0, len(ids)),
 	}
 
 	for _, id := range ids {
@@ -211,7 +234,7 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 			return Manifest{}, fmt.Errorf("export item %s: %w", id, err)
 		}
 		man.Encrypted = man.Encrypted || item.Encrypted
-		mi, err := s.writeItem(dest, item)
+		mi, err := s.writeItem(dest, item, strip)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("write item %s: %w", id, err)
 		}
@@ -228,10 +251,13 @@ func (s *Service) Export(ctx context.Context, libraryID store.LibraryID, dest st
 	return man, nil
 }
 
-// writeItem writes one item's byte-exact files under originals/<mediaID>/ and
-// returns its manifest entry. Every (Version, Part) file is emitted, so a
-// RAW+JPEG pair or a Live Photo (still + motion) round-trips intact.
-func (s *Service) writeItem(dest string, item store.ExportItem) (ManifestItem, error) {
+// writeItem writes one item's files under originals/<mediaID>/ and returns its
+// manifest entry. Every (Version, Part) file is emitted, so a RAW+JPEG pair or a
+// Live Photo (still + motion) round-trips intact. With strip set, an image-class
+// item's files lose their location and device metadata and its location fields
+// and memberships are dropped; every digest is of the bytes actually written.
+func (s *Service) writeItem(dest string, item store.ExportItem, strip bool) (ManifestItem, error) {
+	strip = strip && item.Media.Class == store.MediaClassImage
 	itemDir := filepath.Join(dest, originalsDir, safeComponent(string(item.Media.ID)))
 	if err := os.MkdirAll(itemDir, 0o700); err != nil {
 		return ManifestItem{}, err
@@ -251,6 +277,11 @@ func (s *Service) writeItem(dest string, item store.ExportItem) (ManifestItem, e
 		if err != nil {
 			return ManifestItem{}, err
 		}
+		if strip {
+			if plain, err = stripPhoto(plain); err != nil {
+				return ManifestItem{}, fmt.Errorf("file %s: %w", name, err)
+			}
+		}
 		if err := writeFileAtomic(filepath.Join(itemDir, name), plain); err != nil {
 			return ManifestItem{}, err
 		}
@@ -263,6 +294,9 @@ func (s *Service) writeItem(dest string, item store.ExportItem) (ManifestItem, e
 	}
 
 	for _, fld := range item.Fields {
+		if strip && isLocationField(fld.Name) {
+			continue
+		}
 		entry := ManifestField{Name: fld.Name, Type: string(fld.Type), Text: fld.Text, Number: fld.Number, Flag: fld.Flag}
 		if !fld.Date.IsZero() {
 			d := fld.Date.UTC()
@@ -277,6 +311,9 @@ func (s *Service) writeItem(dest string, item store.ExportItem) (ManifestItem, e
 		})
 	}
 	for _, m := range item.Memberships {
+		if strip && isLocationMembership(m) {
+			continue
+		}
 		mi.Memberships = append(mi.Memberships, ManifestMember{Relation: m.Relation, Kind: m.Kind, Title: m.Title})
 	}
 	return mi, nil
@@ -298,6 +335,38 @@ func (s *Service) fileBytes(item store.ExportItem, f store.ExportFile) ([]byte, 
 		return s.decryptor.DecryptBytes(item.Media.LibraryID, f.Path, encryptedClassMediaBytes, f.ContentFingerprint)
 	}
 	return os.ReadFile(f.Path)
+}
+
+// stripPhoto returns plain without its location and device metadata, or plain
+// itself for a format photometa leaves unchanged. A recognised image that does
+// not parse fails the export rather than being written with its metadata, the
+// same refusal the media byte route makes.
+func stripPhoto(plain []byte) ([]byte, error) {
+	view, err := photometa.Strip(bytes.NewReader(plain), int64(len(plain)))
+	if err != nil {
+		return nil, fmt.Errorf("strip photo metadata: %w", err)
+	}
+	if view == nil {
+		return plain, nil
+	}
+	return io.ReadAll(view)
+}
+
+// isLocationField reports whether a Media field carries where a photo was
+// taken: the scan's "place" and any GPS, coordinate or location field.
+func isLocationField(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch n {
+	case "place", "location", "latitude", "longitude", "altitude", "lat", "lon", "lng", "coordinates":
+		return true
+	}
+	return strings.HasPrefix(n, "gps") || strings.HasPrefix(n, "geo")
+}
+
+// isLocationMembership reports whether an Entity membership names where a
+// photo was taken: a "location" Entity or a "located-in" relation.
+func isLocationMembership(m store.MediaMembership) bool {
+	return strings.EqualFold(m.Kind, "location") || strings.EqualFold(m.Relation, "located-in")
 }
 
 // exportFileName names a file in the originals directory. Multi-file Media
