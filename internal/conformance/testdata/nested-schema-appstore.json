@@ -6497,6 +6497,51 @@
   {
     "field": "createofflinepack",
     "kind": "object",
+    "arguments": [
+      {
+        "name": "clientKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "deviceAttestation",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "devicePublicKey",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "expectedPackGeneration",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "manifestParts",
+        "kind": "boolean",
+        "optional": true
+      },
+      {
+        "name": "quality",
+        "kind": "string",
+        "optional": true
+      },
+      {
+        "name": "selectedVersions",
+        "kind": "object",
+        "optional": true
+      },
+      {
+        "name": "targetKind",
+        "kind": "string"
+      },
+      {
+        "name": "targetRef",
+        "kind": "string"
+      }
+    ],
     "children": [
       {
         "name": "bytesReady",
@@ -6507,7 +6552,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -7243,6 +7296,10 @@
       },
       {
         "name": "historyToken",
+        "kind": "scalar"
+      },
+      {
+        "name": "packGeneration",
         "kind": "scalar"
       },
       {
@@ -23083,6 +23140,10 @@
       {
         "name": "ownerID",
         "kind": "scalar"
+      },
+      {
+        "name": "packGeneration",
+        "kind": "scalar"
       }
     ]
   },
@@ -23101,7 +23162,15 @@
           "kind": "scalar"
         },
         {
+          "name": "clientKey",
+          "kind": "scalar"
+        },
+        {
           "name": "createdAt",
+          "kind": "scalar"
+        },
+        {
+          "name": "deviceID",
           "kind": "scalar"
         },
         {
@@ -23168,7 +23237,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -51597,7 +51674,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -51832,7 +51917,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {
@@ -66943,7 +67036,15 @@
         "kind": "scalar"
       },
       {
+        "name": "clientKey",
+        "kind": "scalar"
+      },
+      {
         "name": "createdAt",
+        "kind": "scalar"
+      },
+      {
+        "name": "deviceID",
         "kind": "scalar"
       },
       {

@@ -197,4 +197,7 @@ package store
 // id, probed by primary key from the shared Media visibility clause.
 // CORE-0087 adds 0163_backup_upload_session, the resumable camera-backup
 // upload cursor read only by the v1 backup upload routes and the sweep.
-const schemaFreezeCatalogMigrations = 159
+// CORE-3620 adds 0164_offline_pack_owner_generation: owner ID and client key on
+// pack and build rows, and one pack generation row per owner, read only by the
+// Offline Pack create, seal and list paths, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 160

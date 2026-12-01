@@ -924,7 +924,9 @@
       "children": [
         "bytesReady",
         "bytesTotal",
+        "clientKey",
         "createdAt",
+        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -1125,6 +1127,7 @@
         "excludedLibraries",
         "exclusionMessage",
         "historyToken",
+        "packGeneration",
         "scope",
         "sealedLibrariesExcluded"
       ]
@@ -2545,7 +2548,8 @@
       "tier": "session",
       "children": [
         "historyToken",
-        "ownerID"
+        "ownerID",
+        "packGeneration"
       ]
     },
     {
@@ -2555,7 +2559,9 @@
       "children": [
         "bytesReady",
         "bytesTotal",
+        "clientKey",
         "createdAt",
+        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -4228,7 +4234,9 @@
       "children": [
         "bytesReady",
         "bytesTotal",
+        "clientKey",
         "createdAt",
+        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -4343,7 +4351,9 @@
       "children": [
         "bytesReady",
         "bytesTotal",
+        "clientKey",
         "createdAt",
+        "deviceID",
         "expiresAt",
         "failureReason",
         "id",
@@ -5957,7 +5967,9 @@
       "children": [
         "bytesReady",
         "bytesTotal",
+        "clientKey",
         "createdAt",
+        "deviceID",
         "expiresAt",
         "failureReason",
         "id",

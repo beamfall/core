@@ -30,26 +30,43 @@ const (
 // closed, client-safe code, never a path or a raw error. Payload is the opaque
 // build request the retry path re-queues.
 type OfflinePackBuild struct {
-	PackID        OfflinePackID
-	ProfileID     ProfileID
-	DeviceID      DeviceID
-	TargetKind    string
-	TargetRef     string
-	Quality       string
-	State         OfflinePackBuildState
-	Progress      float64
-	FailureReason string
-	Payload       []byte
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	PackID    OfflinePackID
+	ProfileID ProfileID
+	DeviceID  DeviceID
+	// OwnerID is the owner the build was admitted for (CORE-3620).
+	OwnerID ProfileOwnerID
+	// ClientKey is the creating client's key for this build: a create with the
+	// same key on the same Device returns this build instead of starting
+	// another. Empty for a legacy create.
+	ClientKey string
+	// PackGeneration is the owner's generation the build was admitted under.
+	// On TrackOfflinePackBuild it is the generation the create expects (empty
+	// accepts the current one); the build seals only while it is current.
+	PackGeneration PackGeneration
+	TargetKind     string
+	TargetRef      string
+	Quality        string
+	State          OfflinePackBuildState
+	Progress       float64
+	FailureReason  string
+	Payload        []byte
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // TrackOfflinePackBuild records a building row for build.PackID unless one
 // already exists or the pack has already sealed. It is idempotent: the
 // existing row is returned, and a sealed pack reads as
 // ErrOfflinePackBuildNotFound.
+//
+// In the same transaction (CORE-3620) it refuses a build.PackGeneration that is
+// not the owner's current generation, or an owner that no longer exists, with
+// ErrPackGenerationMismatch, and writes nothing. A non-empty build.ClientKey
+// that names a building row of the same Profile and Device returns that row
+// instead: a create with another key never joins it.
 func (s *Store) TrackOfflinePackBuild(ctx context.Context, build OfflinePackBuild, now time.Time) (OfflinePackBuild, error) {
 	build.TargetKind = strings.TrimSpace(build.TargetKind)
+	build.ClientKey = strings.TrimSpace(build.ClientKey)
 	switch {
 	case build.PackID == "":
 		return OfflinePackBuild{}, ValidationError("pack ID is required")
@@ -66,17 +83,52 @@ func (s *Store) TrackOfflinePackBuild(ctx context.Context, build OfflinePackBuil
 	if err := s.guardLocked(); err != nil {
 		return OfflinePackBuild{}, err
 	}
-	if _, err := s.catalogW.ExecContext(ctx, `
-		INSERT INTO offline_pack_build (pack_id, profile_id, device_id, target_kind, target_ref,
-		    quality, state, progress, failure_reason, job_payload, created_at_ms, updated_at_ms)
-		SELECT ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?
-		WHERE NOT EXISTS (SELECT 1 FROM offline_pack WHERE id = ?)
-		ON CONFLICT(pack_id) DO NOTHING
-	`, build.PackID, build.ProfileID, build.DeviceID, build.TargetKind, build.TargetRef,
-		build.Quality, OfflinePackBuildBuilding, build.Payload, nowMS, nowMS, build.PackID); err != nil {
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
 		return OfflinePackBuild{}, err
 	}
-	got, err := s.offlinePackBuildLocked(ctx, build.PackID)
+	defer tx.Rollback()
+	owner, current, err := ensurePackGenerationTx(ctx, tx, build.ProfileID)
+	if err != nil {
+		return OfflinePackBuild{}, err
+	}
+	if build.PackGeneration != "" && build.PackGeneration != current {
+		return OfflinePackBuild{}, ErrPackGenerationMismatch
+	}
+	packID := build.PackID
+	joined := false
+	if build.ClientKey != "" {
+		err := tx.QueryRowContext(ctx, `
+			SELECT b.pack_id FROM offline_pack_build b
+			WHERE b.profile_id = ? AND b.device_id = ? AND b.client_key = ? AND b.state = ?
+			  AND NOT EXISTS (SELECT 1 FROM offline_pack p WHERE p.id = b.pack_id)
+			ORDER BY b.pack_id = ? DESC, b.created_at_ms, b.pack_id LIMIT 1
+		`, build.ProfileID, build.DeviceID, build.ClientKey, OfflinePackBuildBuilding, build.PackID).Scan(&packID)
+		switch {
+		case err == nil:
+			joined = true
+		case !errors.Is(err, sql.ErrNoRows):
+			return OfflinePackBuild{}, err
+		}
+	}
+	if !joined {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO offline_pack_build (pack_id, profile_id, device_id, target_kind, target_ref,
+			    quality, state, progress, failure_reason, job_payload, created_at_ms, updated_at_ms,
+			    owner_id, client_key, pack_generation)
+			SELECT ?, ?, ?, ?, ?, ?, ?, 0, '', ?, ?, ?, ?, ?, ?
+			WHERE NOT EXISTS (SELECT 1 FROM offline_pack WHERE id = ?)
+			ON CONFLICT(pack_id) DO NOTHING
+		`, build.PackID, build.ProfileID, build.DeviceID, build.TargetKind, build.TargetRef,
+			build.Quality, OfflinePackBuildBuilding, build.Payload, nowMS, nowMS,
+			string(owner), build.ClientKey, string(current), build.PackID); err != nil {
+			return OfflinePackBuild{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return OfflinePackBuild{}, err
+	}
+	got, err := s.offlinePackBuildLocked(ctx, packID)
 	if err != nil {
 		return OfflinePackBuild{}, err
 	}
@@ -134,7 +186,9 @@ func (s *Store) FailOfflinePackBuild(ctx context.Context, id OfflinePackID, reas
 // RestartOfflinePackBuild moves the caller's failed row back to building with
 // progress and reason cleared, replacing its payload. It reports whether this
 // call made the transition: false means the row was not failed (already
-// building again), which keeps a repeated retry idempotent.
+// building again), which keeps a repeated retry idempotent. A failed row whose
+// generation is no longer the owner's current one (CORE-3620) is not
+// restarted: the call answers ErrPackGenerationMismatch and writes nothing.
 func (s *Store) RestartOfflinePackBuild(ctx context.Context, id OfflinePackID, profileID ProfileID, payload []byte, now time.Time) (bool, error) {
 	if id == "" || profileID == "" {
 		return false, ValidationError("pack ID and profile ID are required")
@@ -147,7 +201,29 @@ func (s *Store) RestartOfflinePackBuild(ctx context.Context, id OfflinePackID, p
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	res, err := s.catalogW.ExecContext(ctx, `
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var generation PackGeneration
+	err = tx.QueryRowContext(ctx, `
+		SELECT pack_generation FROM offline_pack_build WHERE pack_id = ? AND profile_id = ? AND state = ?
+	`, id, profileID, OfflinePackBuildFailed).Scan(&generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, current, err := ensurePackGenerationTx(ctx, tx, profileID)
+	if err != nil {
+		return false, err
+	}
+	if generation != current {
+		return false, ErrPackGenerationMismatch
+	}
+	res, err := tx.ExecContext(ctx, `
 		UPDATE offline_pack_build
 		SET state = ?, progress = 0, failure_reason = '', job_payload = ?, updated_at_ms = MAX(updated_at_ms, ?)
 		WHERE pack_id = ? AND profile_id = ? AND state = ?
@@ -156,7 +232,10 @@ func (s *Store) RestartOfflinePackBuild(ctx context.Context, id OfflinePackID, p
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	return n == 1, tx.Commit()
 }
 
 // DeleteFailedOfflinePackBuild dismisses the caller's failed build row. A
@@ -294,7 +373,8 @@ func (s *Store) BuildingOfflinePackIDs(ctx context.Context) ([]OfflinePackID, er
 
 const offlinePackBuildSelect = `
 		SELECT b.pack_id, b.profile_id, b.device_id, b.target_kind, b.target_ref, b.quality,
-		       b.state, b.progress, b.failure_reason, b.job_payload, b.created_at_ms, b.updated_at_ms
+		       b.state, b.progress, b.failure_reason, b.job_payload, b.created_at_ms, b.updated_at_ms,
+		       b.owner_id, b.client_key, b.pack_generation
 		FROM offline_pack_build b`
 
 func (s *Store) offlinePackBuildLocked(ctx context.Context, id OfflinePackID) (OfflinePackBuild, error) {
@@ -314,7 +394,8 @@ func scanOfflinePackBuild(scanner offlinePackScanner) (OfflinePackBuild, error) 
 	)
 	if err := scanner.Scan(&build.PackID, &build.ProfileID, &build.DeviceID, &build.TargetKind,
 		&build.TargetRef, &build.Quality, &build.State, &build.Progress, &build.FailureReason,
-		&build.Payload, &createdAtMS, &updatedAtMS); err != nil {
+		&build.Payload, &createdAtMS, &updatedAtMS, &build.OwnerID, &build.ClientKey,
+		&build.PackGeneration); err != nil {
 		return OfflinePackBuild{}, err
 	}
 	build.CreatedAt = time.UnixMilli(createdAtMS).UTC()
