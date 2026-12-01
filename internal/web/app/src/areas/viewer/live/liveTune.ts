@@ -34,16 +34,19 @@ export class LiveTuneError extends Error {
   }
 }
 
-// Playback-info reason tokens a live refusal can carry. Unknown tokens read as
+// Playback-info reason tokens a live refusal can carry (CORE-3775 sends
+// `live-tune-limit` and `live-source-unavailable`). Unknown tokens read as
 // "unavailable"; nothing here depends on a provider.
 const FAILURE_BY_REASON: Record<string, LiveTuneFailure> = {
   "stream-limit-reached": "busy",
   "transcode-capacity-reached": "busy",
+  "live-tune-limit": "busy",
   "live-tune-limit-reached": "busy",
   "tune-limit-reached": "busy",
   "live-source-busy": "busy",
   "media-unavailable": "gone",
-  "live-source-unavailable": "gone",
+  // Also sent for a transient tune failure, so it stays retryable.
+  "live-source-unavailable": "unavailable",
   "media-locked": "locked",
   "certification-locked": "locked",
   locked: "locked",

@@ -23,4 +23,4 @@ empty browse page.
 ## Impact
 
 - Web viewer only (`internal/web/app`). No wire contract, schema or server change.
-- The tune seam assumes the playback-info flow until CORE-3775 publishes its endpoint.
+- The tune seam uses the playback-info flow CORE-3775 extends to Live Sources.
