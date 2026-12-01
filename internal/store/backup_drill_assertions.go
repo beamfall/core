@@ -117,23 +117,39 @@ func compareWithSnapshot(ctx context.Context, restored *sql.DB, snapshotPath str
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	compared := 0
 	for _, name := range names {
 		restoredTable, ok := got[name]
+		keepsRows, rewritten := restoreRewrittenTables[name]
 		switch {
 		case !ok:
 			return 0, fmt.Errorf("table %s missing after restore", name)
+		case rewritten && !keepsRows:
+			continue
 		case restoredTable.rows != want[name].rows:
 			return 0, fmt.Errorf("table %s row count %d, backup recorded %d", name, restoredTable.rows, want[name].rows)
+		case rewritten:
+			continue
 		case restoredTable.checksum != want[name].checksum:
 			return 0, fmt.Errorf("table %s row checksum differs from the backup", name)
 		}
+		compared++
 	}
 	for name := range got {
 		if _, ok := want[name]; !ok {
 			return 0, fmt.Errorf("table %s appeared after restore", name)
 		}
 	}
-	return len(names), nil
+	return compared, nil
+}
+
+// restoreRewrittenTables are the tables a restore rewrites on purpose before
+// it publishes, so they cannot match the snapshot value for value. The value
+// says whether the row count must still match: history tokens are replaced in
+// place (CORE-3628), offline pack download grants are deleted.
+var restoreRewrittenTables = map[string]bool{
+	"history_token":               true,
+	"offline_pack_download_grant": false,
 }
 
 type tableChecksum struct {

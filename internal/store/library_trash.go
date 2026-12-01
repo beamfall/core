@@ -230,6 +230,17 @@ func (s *Store) purgeLibraryLocked(ctx context.Context, id LibraryID, trashedBef
 			return LibraryPurge{}, false, err
 		}
 	}
+	// Fence the Media against offline reports observed before this purge
+	// (CORE-3628), before the catalog commits. A sealed Encrypted Library
+	// cannot name its Media, so every owner's token is replaced instead.
+	if catalog != nil {
+		err = s.fenceMediaPurge(ctx, purge.MediaIDs)
+	} else {
+		err = s.refreshLiveHistoryTokens(ctx)
+	}
+	if err != nil {
+		return LibraryPurge{}, false, err
+	}
 	// media and entity reference library without a cascade, so they go first.
 	// Deleting an entity cascades its fields and relations (see PurgePluginData).
 	if _, err := purgeMediaRowsTx(ctx, tx, `SELECT id FROM media WHERE library_id = ?`, id); err != nil {

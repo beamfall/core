@@ -1,0 +1,193 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// Media purge fence (CORE-3628).
+//
+// A Media ID is derived from its content fingerprint, so purging a Media and
+// importing the same bytes again yields the same ID. An offline report that
+// was observed before the purge names that ID and the owner's history token;
+// the purge erased the owner's history for the Media, but it replaced no
+// token, so without a fence the late report would be recorded against the new
+// Media.
+//
+// Every purge therefore records the Media in history_deletion_erased as the
+// operation "media-purge:<media id>" with an empty owner (it erases every
+// owner's history for that Media), stamped no earlier than any live token. A
+// guarded report for a fenced Media is refused while the owner's token was
+// issued at or before that stamp: such a token cannot prove the report was
+// observed after the purge. The refusal replaces the owner's token, so
+// reports recorded from then on pass and the fence never refuses twice.
+// Unguarded reports are observed when they arrive and are not fenced.
+
+// mediaPurgeFencePrefix namespaces a fence row among deletion operation IDs.
+// Deletion operation IDs are random and never carry a colon-separated prefix.
+const mediaPurgeFencePrefix = "media-purge:"
+
+// errHistoryMediaFenced is ErrHistoryMismatch for a report the purge fence
+// refused; the caller replaces the owner's token after its rollback.
+var errHistoryMediaFenced = fencedHistoryError{}
+
+type fencedHistoryError struct{}
+
+func (fencedHistoryError) Error() string { return ErrHistoryMismatch.Error() }
+
+func (fencedHistoryError) Is(target error) bool { return target == ErrHistoryMismatch }
+
+// fenceMediaPurge records the fence for ids in events.db. It runs before the
+// catalog transaction that purges them commits: a crash between the two
+// leaves a fence for a Media that still exists, which costs one refused
+// offline report, never an admitted one.
+func (s *Store) fenceMediaPurge(ctx context.Context, ids []MediaID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// The stamp is never older than a live token, so a server clock that
+	// stepped back cannot let a token issued before the purge sort after it.
+	var newest sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT MAX(updated_at_ms) FROM history_token WHERE tombstoned = 0`).Scan(&newest); err != nil {
+		return err
+	}
+	if !newest.Valid {
+		// No owner holds a token, so no offline report can name one: there is
+		// nothing to fence, and every earlier fence is spent.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM history_deletion_erased WHERE operation_id LIKE ?`, mediaPurgeFencePrefix+"%"); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	stamp := max(timeToMillis(s.serverNow().UTC()), newest.Int64)
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO history_deletion_erased(operation_id, owner_id, erased_at_ms) VALUES (?, '', ?)
+			ON CONFLICT(operation_id) DO UPDATE SET erased_at_ms = excluded.erased_at_ms`,
+			mediaPurgeFencePrefix+string(id), stamp); err != nil {
+			return err
+		}
+	}
+	// A fence older than every live token can refuse nothing any more.
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM history_deletion_erased
+		WHERE operation_id LIKE ? AND owner_id = ''
+		  AND erased_at_ms < (SELECT MIN(updated_at_ms) FROM history_token WHERE tombstoned = 0)`,
+		mediaPurgeFencePrefix+"%"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// mediaPurgeFenceStampTx answers the stamp of the purge fence that still
+// refuses owner's current token for mediaID, or ok=false when none does.
+func mediaPurgeFenceStampTx(ctx context.Context, q sqlQueryer, owner ProfileOwnerID, mediaID MediaID) (stamp int64, ok bool, err error) {
+	if owner == "" || mediaID == "" {
+		return 0, false, nil
+	}
+	err = q.QueryRowContext(ctx, `
+		SELECT fence.erased_at_ms
+		FROM history_deletion_erased AS fence
+		JOIN history_token AS token ON token.owner_id = ?
+		WHERE fence.operation_id = ? AND fence.owner_id = ''
+		  AND token.tombstoned = 0 AND token.updated_at_ms <= fence.erased_at_ms`,
+		string(owner), mediaPurgeFencePrefix+string(mediaID)).Scan(&stamp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return stamp, err == nil, err
+}
+
+// replaceFencedHistoryToken runs after a fenced report rolled back. It gives
+// the owner a token issued after the fence, so reports recorded from now on
+// pass. It does nothing when the token named by the report is no longer the
+// owner's (a deletion or another fenced report already replaced it).
+func (s *Store) replaceFencedHistoryToken(ctx context.Context, guard HistoryGuard, mediaID MediaID) error {
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	matches, err := historyTokenMatches(ctx, tx, guard.OwnerID, guard.ExpectedToken)
+	if err != nil || !matches {
+		return err
+	}
+	stamp, fenced, err := mediaPurgeFenceStampTx(ctx, tx, guard.OwnerID, mediaID)
+	if err != nil || !fenced {
+		return err
+	}
+	token, err := newHistoryToken()
+	if err != nil {
+		return err
+	}
+	issued := max(timeToMillis(s.serverNow().UTC()), stamp+1)
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE history_token SET token = ?, updated_at_ms = ?
+		WHERE owner_id = ? AND tombstoned = 0`, token, issued, string(guard.OwnerID)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// refreshLiveHistoryTokensTx gives every live owner a new token, issued after
+// every purge fence, and leaves tombstones alone. It is the fence for history
+// that went without naming its Media: a restored database, and the purge of
+// a sealed Encrypted Library. It answers how many tokens it replaced.
+func refreshLiveHistoryTokensTx(ctx context.Context, tx *sql.Tx, nowMS int64) (int, error) {
+	var newestFence sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT MAX(erased_at_ms) FROM history_deletion_erased
+		WHERE operation_id LIKE ? AND owner_id = ''`, mediaPurgeFencePrefix+"%").Scan(&newestFence); err != nil {
+		return 0, err
+	}
+	issued := nowMS
+	if newestFence.Valid {
+		issued = max(issued, newestFence.Int64+1)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT owner_id FROM history_token WHERE tombstoned = 0 ORDER BY owner_id`)
+	if err != nil {
+		return 0, err
+	}
+	var owners []string
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			return 0, errors.Join(err, rows.Close())
+		}
+		owners = append(owners, owner)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	for _, owner := range owners {
+		token, err := newHistoryToken()
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE history_token SET token = ?, updated_at_ms = ?
+			WHERE owner_id = ? AND tombstoned = 0`, token, issued, owner); err != nil {
+			return 0, err
+		}
+	}
+	return len(owners), nil
+}
+
+// refreshLiveHistoryTokens is refreshLiveHistoryTokensTx on the live store.
+func (s *Store) refreshLiveHistoryTokens(ctx context.Context) error {
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := refreshLiveHistoryTokensTx(ctx, tx, timeToMillis(s.serverNow().UTC())); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
