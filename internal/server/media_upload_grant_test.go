@@ -92,7 +92,7 @@ func TestMediaUploadGrantUploadsPastTheAdminWindow(t *testing.T) {
 	if len(results) != 1 || results[0].Error != "" || results[0].Path == filepath.Join(dir, "a.jpg") {
 		t.Fatalf("keep-both commit = %+v", results)
 	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "a.jpg")); string(got) != "original" {
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.jpg")); string(got) != "original" { // #nosec G304 -- test temp dir
 		t.Fatalf("existing file overwritten: %q", got)
 	}
 

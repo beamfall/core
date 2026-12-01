@@ -104,7 +104,7 @@ func TestMediaUploadGrantNeverOverwrites(t *testing.T) {
 	if commit.Trashed != nil || commit.Path == filepath.Join(dir, "a.jpg") {
 		t.Fatalf("grant commit replaced the existing file: %+v", commit)
 	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "a.jpg")); string(got) != "original" {
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.jpg")); string(got) != "original" { // #nosec G304 -- test temp dir
 		t.Fatalf("existing file = %q", got)
 	}
 }
