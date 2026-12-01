@@ -25,7 +25,7 @@ const STATUS_FIELDS =
 const ENCRYPTED_LIBRARY_STATUS_QUERY = `query EncryptedLibraryStatus($libraryID: ID!) { encryptedLibraryStatus(libraryID: $libraryID) ${STATUS_FIELDS} }`;
 const UNSEAL_ENCRYPTED_LIBRARY_MUTATION = `mutation UnsealEncryptedLibrary($libraryID: ID!, $passphrase: String) { unsealEncryptedLibrary(libraryID: $libraryID, passphrase: $passphrase) ${STATUS_FIELDS} }`;
 const SEAL_ENCRYPTED_LIBRARY_MUTATION = `mutation SealEncryptedLibrary($libraryID: ID!) { sealEncryptedLibrary(libraryID: $libraryID) ${STATUS_FIELDS} }`;
-const ENROLL_LIBRARY_PIN_MUTATION = `mutation EnrollLibraryPin($libraryID: ID!, $pin: String!) { enrollLibraryPin(libraryID: $libraryID, pin: $pin) ${STATUS_FIELDS} }`;
+const ENROLL_LIBRARY_PIN_MUTATION = `mutation EnrollLibraryPin($libraryID: ID!, $pin: String!, $passphrase: String) { enrollLibraryPin(libraryID: $libraryID, pin: $pin, passphrase: $passphrase) ${STATUS_FIELDS} }`;
 const UNLOCK_LIBRARY_WITH_PIN_MUTATION = `mutation UnlockLibraryWithPin($libraryID: ID!, $pin: String!) { unlockLibraryWithPin(libraryID: $libraryID, pin: $pin) ${STATUS_FIELDS} }`;
 const REMOVE_LIBRARY_PIN_MUTATION = `mutation RemoveLibraryPin($libraryID: ID!) { removeLibraryPin(libraryID: $libraryID) ${STATUS_FIELDS} }`;
 
@@ -54,8 +54,9 @@ export function sealEncryptedLibrary(libraryID: string) {
   return lockCall("sealEncryptedLibrary", SEAL_ENCRYPTED_LIBRARY_MUTATION, { libraryID });
 }
 
-export function enrollLibraryPin(libraryID: string, pin: string) {
-  return lockCall("enrollLibraryPin", ENROLL_LIBRARY_PIN_MUTATION, { libraryID, pin });
+/** Sets or replaces the PIN. The server checks `passphrase` against the library before enrolling. */
+export function enrollLibraryPin(libraryID: string, pin: string, passphrase: string) {
+  return lockCall("enrollLibraryPin", ENROLL_LIBRARY_PIN_MUTATION, { libraryID, pin, passphrase });
 }
 
 export function unlockLibraryWithPin(libraryID: string, pin: string) {

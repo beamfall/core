@@ -21,6 +21,8 @@ export const libraryLockStrings = {
     libraryLockRemovePin: "Remove PIN",
     confirmRemoveLibraryPin: "Remove the PIN? Unlocking will need the passphrase.",
     libraryLockPinHelp: "6 to 12 digits. After 5 wrong tries the PIN is removed.",
+    libraryLockCurrentPassphraseLabel: "Current passphrase",
+    libraryLockPinNeedsPassphraseMode: "A PIN needs a library unlocked by passphrase.",
     libraryLockPinConfirmLabel: "Confirm PIN",
     libraryLockSavePin: "Save PIN",
     libraryLockPinMismatch: "The PINs don’t match.",
@@ -54,6 +56,9 @@ export const libraryLockStrings = {
     confirmRemoveLibraryPin:
       "Supprimer le code PIN ? Le déverrouillage demandera la phrase secrète.",
     libraryLockPinHelp: "6 à 12 chiffres. Après 5 erreurs, le code PIN est supprimé.",
+    libraryLockCurrentPassphraseLabel: "Phrase secrète actuelle",
+    libraryLockPinNeedsPassphraseMode:
+      "Un code PIN exige une bibliothèque déverrouillée par phrase secrète.",
     libraryLockPinConfirmLabel: "Confirmer le code PIN",
     libraryLockSavePin: "Enregistrer le code PIN",
     libraryLockPinMismatch: "Les codes PIN ne correspondent pas.",
@@ -87,6 +92,9 @@ export const libraryLockStrings = {
     libraryLockRemovePin: "PIN entfernen",
     confirmRemoveLibraryPin: "PIN entfernen? Zum Entsperren wird dann die Passphrase benötigt.",
     libraryLockPinHelp: "6 bis 12 Ziffern. Nach 5 Fehlversuchen wird die PIN entfernt.",
+    libraryLockCurrentPassphraseLabel: "Aktuelle Passphrase",
+    libraryLockPinNeedsPassphraseMode:
+      "Eine PIN setzt eine per Passphrase entsperrte Bibliothek voraus.",
     libraryLockPinConfirmLabel: "PIN bestätigen",
     libraryLockSavePin: "PIN speichern",
     libraryLockPinMismatch: "Die PINs stimmen nicht überein.",
@@ -120,6 +128,9 @@ export const libraryLockStrings = {
     libraryLockRemovePin: "Quitar el PIN",
     confirmRemoveLibraryPin: "¿Quitar el PIN? Para desbloquear hará falta la frase de contraseña.",
     libraryLockPinHelp: "De 6 a 12 dígitos. Tras 5 intentos fallidos se quita el PIN.",
+    libraryLockCurrentPassphraseLabel: "Frase de contraseña actual",
+    libraryLockPinNeedsPassphraseMode:
+      "Un PIN requiere una biblioteca que se desbloquee con frase de contraseña.",
     libraryLockPinConfirmLabel: "Confirmar PIN",
     libraryLockSavePin: "Guardar PIN",
     libraryLockPinMismatch: "Los PIN no coinciden.",
@@ -153,6 +164,9 @@ export const libraryLockStrings = {
     libraryLockRemovePin: "Remover PIN",
     confirmRemoveLibraryPin: "Remover o PIN? Para desbloquear será preciso a frase secreta.",
     libraryLockPinHelp: "De 6 a 12 dígitos. Após 5 tentativas erradas o PIN é removido.",
+    libraryLockCurrentPassphraseLabel: "Frase secreta atual",
+    libraryLockPinNeedsPassphraseMode:
+      "Um PIN exige uma biblioteca desbloqueada por frase secreta.",
     libraryLockPinConfirmLabel: "Confirmar PIN",
     libraryLockSavePin: "Salvar PIN",
     libraryLockPinMismatch: "Os PINs não coincidem.",
