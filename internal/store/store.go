@@ -3829,6 +3829,16 @@ func (s *Store) ForEachMediaFileForLibrary(ctx context.Context, libraryID Librar
 	return s.forEachMediaFileForLibrarySQL(ctx, plane.reader, libraryID, yield)
 }
 
+// dirPrefix is dir followed by one path separator: the prefix every path under
+// dir starts with. A filesystem or drive root ("/" or `D:\`) already ends in a
+// separator, so it is not doubled.
+func dirPrefix(dir string) string {
+	if strings.HasSuffix(dir, string(filepath.Separator)) {
+		return dir
+	}
+	return dir + string(filepath.Separator)
+}
+
 // MarkMissingMediaFilesNotSeenSince marks live files under root missing when a
 // completed full scan did not refresh them.
 func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID LibraryID, root string, since time.Time) error {
@@ -3851,7 +3861,7 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 	if err != nil {
 		return err
 	}
-	prefix := root + string(filepath.Separator)
+	prefix := dirPrefix(root)
 	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
 	_, err = plane.writer.ExecContext(ctx, `
 		UPDATE media_file

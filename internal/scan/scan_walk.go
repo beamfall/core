@@ -325,7 +325,7 @@ func checkScanRootReadable(root string) error {
 // than media trip the guard on every rescan and never drop them.
 func (s *scanWalkState) presentFilesUnderRoot(scanStarted time.Time) (present, stale int, err error) {
 	root := filepath.Clean(s.req.Root)
-	prefix := root + string(filepath.Separator)
+	prefix := rootPrefix(root)
 	cutoff := scanStarted.UnixMilli()
 	err = s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
 		if file.Path != root && !strings.HasPrefix(file.Path, prefix) {
