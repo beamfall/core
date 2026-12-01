@@ -1,3 +1,8 @@
+//go:build !beamfall_appstore
+
+// The web app is checked against the full surface; the App Store build
+// suppresses fields the web console still names.
+
 package graph
 
 import (
