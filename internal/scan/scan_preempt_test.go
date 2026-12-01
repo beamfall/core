@@ -1,9 +1,13 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,15 +18,16 @@ import (
 	"github.com/beamfall/core/internal/store/storetest"
 )
 
-// TestPreemptedScanStopsWalkingSkippedEntries proves a cancelled scan stops
-// at the next directory entry even when the walk admits nothing: the count
-// pass and a walk over skipped files reached no context check, so a scan
-// preempted by playback kept listing the share (CORE-2430).
-func TestPreemptedScanStopsWalkingSkippedEntries(t *testing.T) {
+// TestPreemptedScanStopsAtTheNextFile proves a cancelled scan stops at the
+// next file in the count pass, which reached no context check and so kept
+// listing the share after playback preempted it (CORE-2430), and in the walk.
+// TestResumedScanStopsWalkingBelowItsCheckpoint covers entries the walk skips.
+func TestPreemptedScanStopsAtTheNextFile(t *testing.T) {
 	const files = 60
 	for _, workers := range []int{1, 4} {
-		// Every file is inside the stability window, so each one costs
-		// one clock read in the count pass and one in the walk.
+		// writeScanFile backdates every file past the stability window, so
+		// the count pass reads the clock once per file and the walk once
+		// more as it admits each file as a task.
 		for _, phase := range []struct {
 			name     string
 			cancelAt int64
@@ -144,6 +149,8 @@ type contextRecordingArtwork struct {
 	released  int
 	cancelled int
 	refreshed int
+	imported  int
+	media     map[store.MediaID]bool
 	block     time.Duration
 }
 
@@ -155,7 +162,7 @@ func (a *contextRecordingArtwork) ImportLocalArtwork(context.Context, store.Medi
 	return false, nil
 }
 
-func (a *contextRecordingArtwork) ReleaseLocalArtwork(ctx context.Context, _ store.MediaID, _ string, _ time.Time) error {
+func (a *contextRecordingArtwork) ReleaseLocalArtwork(ctx context.Context, id store.MediaID, _ string, _ time.Time) error {
 	if a.block > 0 {
 		select {
 		case <-time.After(a.block):
@@ -165,6 +172,10 @@ func (a *contextRecordingArtwork) ReleaseLocalArtwork(ctx context.Context, _ sto
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.released++
+	if a.media == nil {
+		a.media = map[store.MediaID]bool{}
+	}
+	a.media[id] = true
 	if ctx.Err() != nil {
 		a.cancelled++
 		return ctx.Err()
@@ -177,6 +188,17 @@ func (a *contextRecordingArtwork) RefreshEmbeddedPoster(context.Context, store.M
 	defer a.mu.Unlock()
 	a.refreshed++
 	return nil
+}
+
+func (a *contextRecordingArtwork) ImportEntityLocalArtwork(context.Context, store.EntityID, string, string, string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.imported++
+	return false, nil
+}
+
+func (a *contextRecordingArtwork) ReleaseEntityLocalArtwork(ctx context.Context, id store.EntityID, slot string, observedAt time.Time) error {
+	return a.ReleaseLocalArtwork(ctx, store.MediaID("entity "+id), slot, observedAt)
 }
 
 // TestPreemptedScanWritesArtworkReleasesOnLiveContext cancels a scan after
@@ -196,7 +218,7 @@ func TestPreemptedScanWritesArtworkReleasesOnLiveContext(t *testing.T) {
 			defer cancel()
 			recorder := &contextRecordingArtwork{}
 			prober := &cancellingProber{cancel: cancel, cancelAt: 12}
-			_, err := ScanWithWorkerGovernor(ctx, st, prober, nil, nil, nil, nil, nil, nil, fixedGovernor(workers), Request{LibraryID: "library-local", Root: root}, recorder)
+			result, err := ScanWithWorkerGovernor(ctx, st, prober, nil, nil, nil, nil, nil, nil, fixedGovernor(workers), Request{LibraryID: "library-local", Root: root}, recorder)
 			if !errors.Is(err, context.Canceled) {
 				t.Fatalf("scan error = %v, want context.Canceled", err)
 			}
@@ -207,6 +229,15 @@ func TestPreemptedScanWritesArtworkReleasesOnLiveContext(t *testing.T) {
 			}
 			if recorder.cancelled != 0 {
 				t.Fatalf("%d of %d artwork releases ran on a cancelled context", recorder.cancelled, recorder.released)
+			}
+			// A completion still pending is walked again on resume, which
+			// decides its Media's artwork then; only the Media of completed
+			// files are released now. Each clip is its own Media.
+			if result.interrupted == nil {
+				t.Fatal("cancelled scan returned no resume checkpoint")
+			}
+			if completed := result.interrupted.FilesSeen; len(recorder.media) > completed {
+				t.Fatalf("released the artwork of %d Media, but only %d files completed", len(recorder.media), completed)
 			}
 		})
 	}
@@ -234,11 +265,16 @@ func preemptedWalkState(recorder *contextRecordingArtwork, count int, folderPost
 
 // TestPreemptedArtworkFlushIsBounded proves the flush of a stopping scan
 // cannot outlast its grace however many releases are pending or however slow
-// each one is.
+// each one is, and that the release the grace cuts short is counted with the
+// dropped ones rather than logged as a failure.
 func TestPreemptedArtworkFlushIsBounded(t *testing.T) {
 	realGrace := deferredArtworkGrace
 	deferredArtworkGrace = 100 * time.Millisecond
 	t.Cleanup(func() { deferredArtworkGrace = realGrace })
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	recorder := &contextRecordingArtwork{block: time.Minute}
 	s := preemptedWalkState(recorder, 200, false)
 	start := time.Now()
@@ -251,6 +287,38 @@ func TestPreemptedArtworkFlushIsBounded(t *testing.T) {
 	}
 	if len(s.localReleases) != 0 {
 		t.Fatal("pending releases survived the flush")
+	}
+	if strings.Contains(logs.String(), "level=WARN") {
+		t.Fatalf("the release the grace cut short was logged as a failure:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "count=200") {
+		t.Fatalf("flush did not report all 200 decisions as dropped:\n%s", logs.String())
+	}
+}
+
+// TestPreemptedArtworkFlushDropsShareReads keeps a stopping scan to store
+// writes. Importing a container sidecar reads the share and cannot be
+// cancelled once started, so it would break the grace; it is not fenced by
+// observedAt either, so after a lost lease it could race the new owner. The
+// store-only container release still runs.
+func TestPreemptedArtworkFlushDropsShareReads(t *testing.T) {
+	recorder := &contextRecordingArtwork{}
+	s := preemptedWalkState(recorder, 0, false)
+	s.containerArtwork = recorder
+	sidecar := writeScanFile(t, t.TempDir(), "poster.jpg", []byte("jpeg"))
+	for i := 0; i < 3; i++ {
+		s.containerArt[store.EntityID(fmt.Sprintf("entity-%d", i))] = &containerArtChoice{path: sidecar}
+	}
+	s.containerArt["entity-released"] = &containerArtChoice{}
+	s.applyDeferredArtwork()
+	if recorder.imported != 0 {
+		t.Fatalf("stopping flush imported %d container sidecars, want none", recorder.imported)
+	}
+	if recorder.released != 1 || recorder.cancelled != 0 {
+		t.Fatalf("stopping flush wrote %d container releases (%d cancelled), want the one on a live context", recorder.released, recorder.cancelled)
+	}
+	if len(s.containerArt) != 0 {
+		t.Fatal("container decisions survived the flush")
 	}
 }
 
@@ -268,5 +336,44 @@ func TestPreemptedArtworkFlushSkipsEmbeddedPosterRefresh(t *testing.T) {
 	running.applyDeferredArtwork()
 	if recorder.refreshed != 5 {
 		t.Fatalf("running flush ran %d embedded refreshes, want 5", recorder.refreshed)
+	}
+}
+
+// TestResumedScanStopsWalkingBelowItsCheckpoint is the case that motivated
+// the per-entry check: a resumed scan lists the tree up to its checkpoint
+// before any new work, and admitEntry skips every entry there (media files at
+// or before the checkpoint, sidecars) before reading the clock or making a
+// task, so nothing else on that path sees the cancellation (CORE-2430). The
+// files share one folder, so the walk cannot prune them as a subtree.
+func TestResumedScanStopsWalkingBelowItsCheckpoint(t *testing.T) {
+	const files, cancelAt = 40, 10
+	for _, workers := range []int{1, 4} {
+		t.Run(fmt.Sprintf("workers %d", workers), func(t *testing.T) {
+			root := t.TempDir()
+			for i := 0; i < files; i++ {
+				writeScanFile(t, root, fmt.Sprintf("clip-%02d.mp4", i), []byte(fmt.Sprintf("clip %d", i)))
+				writeScanFile(t, root, fmt.Sprintf("clip-%02d.nfo", i), []byte("<movie/>"))
+			}
+			checkpoint := jobCheckpoint{LastPath: filepath.Join(root, fmt.Sprintf("clip-%02d.mp4", files-1)), TotalFiles: files}
+			st := storetest.Open(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var visits atomic.Int64
+			realVisited := walkEntryVisited
+			walkEntryVisited = func(string) {
+				if visits.Add(1) == cancelAt {
+					cancel()
+				}
+			}
+			t.Cleanup(func() { walkEntryVisited = realVisited })
+			req := Request{LibraryID: "library-local", Root: root}
+			_, err := scanFromCheckpoint(ctx, st, nil, nil, nil, nil, nil, nil, nil, fixedGovernor(workers), nil, req, checkpoint, time.Now(), nil)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("scan error = %v, want context.Canceled", err)
+			}
+			if got := visits.Load(); got != cancelAt {
+				t.Fatalf("walk visited %d entries, want it to stop at entry %d, the one that cancelled it", got, cancelAt)
+			}
+		})
 	}
 }

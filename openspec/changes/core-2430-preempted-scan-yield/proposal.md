@@ -16,7 +16,17 @@ local-artwork references until a later scan.
   end of the tree after cancellation.
 - Folder preflight stops at cancellation instead of deciding on probes that never ran.
 - A walk that finishes after cancellation returns as stopped and skips the end-of-scan passes.
-- A stopped scan writes the artwork decisions of the Media it completed on a context that
-  survives the cancellation, bounded to 3 seconds; the embedded-poster refresh waits for the next
-  scan.
+- A stopped scan writes the artwork releases of the Media whose completion it committed on a
+  context that survives the cancellation, bounded to 3 seconds. The bound covers store and local
+  cache writes: the embedded-poster refresh and container sidecar imports read the share, so a
+  stopping scan drops them, along with any write the bound cuts off. Dropped decisions return only
+  with the next fresh full scan. Skipping the imports also keeps a flush after a lost lease from
+  racing the new owner, since an import is not fenced by observedAt.
 - The server warns when a preempted job takes 5 seconds or more to return.
+
+## Known limits
+
+- A cancellation that arrives during a running scan's end-of-walk artwork flush gets no stopping
+  treatment: the flush already runs on the scan context, so a share read in flight (an
+  embedded-poster refresh or container import) finishes before the scan returns, and the remaining
+  decisions are dropped rather than written under the grace.

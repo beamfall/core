@@ -18,19 +18,33 @@ folder decisions from probes the cancellation prevented, and SHALL NOT run the e
 
 ### Requirement: A stopped scan keeps its artwork decisions
 
-A scan stopped by cancellation SHALL write the local-artwork decisions of the Media it completed
-on a context that outlives the cancellation, for at most 3 seconds, and SHALL leave the rest for
-the next scan without logging a cancellation warning.
+A scan stopped by cancellation SHALL write the local-artwork releases of the Media whose
+completion it committed, and its container artwork releases, on a context that outlives the
+cancellation for at most 3 seconds. The bound covers these store and local-cache writes. Releases
+of Media whose completion is still pending SHALL be left to the resumed scan, which walks those
+files again. A write the bound cuts off SHALL NOT be logged as a failure.
 
 #### Scenario: Preempted scan with pending artwork releases
 
 - **WHEN** a scan is preempted after completing Media whose local artwork was removed
 - **THEN** those releases are written and no `context canceled` warning is logged
+- **AND** no release is written for a Media whose completion is still pending
 
 #### Scenario: Slow artwork store
 
 - **WHEN** the artwork store blocks during the flush of a stopped scan
-- **THEN** the scan returns within the 3 second bound
+- **THEN** the scan returns within the 3 second bound and logs no warning for the cut-off write
+
+### Requirement: A stopping scan does not read the share for artwork
+
+A stopping scan's artwork flush SHALL NOT refresh embedded posters or import container sidecars,
+since that share I/O cannot be cancelled once started. Those decisions, and any write the 3 second
+bound cuts off, are dropped rather than carried, and only the next fresh full scan makes them again.
+
+#### Scenario: Container sidecar pending at preemption
+
+- **WHEN** a scan is preempted with a container sidecar import pending
+- **THEN** the import does not run and the share is not read
 
 ### Requirement: Slow yields are logged
 
