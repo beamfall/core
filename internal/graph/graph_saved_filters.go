@@ -50,7 +50,8 @@ type CollectionInfo struct {
 	// SharedWithMe is true for another Profile's private Collection the
 	// viewer reads through a share (CORE-2988); it is read-only to them.
 	SharedWithMe bool `json:"sharedWithMe"`
-	// OwnerProfileID names the sharing Profile, set only when SharedWithMe.
+	// OwnerProfileID names the owner of a private Collection; empty for a
+	// household one.
 	OwnerProfileID string `json:"ownerProfileID,omitempty"`
 }
 
@@ -139,9 +140,9 @@ func collectionInfoWithFilter(ctx context.Context, h *Handler, c store.Collectio
 		Private:      c.Private(),
 		CoverMediaID: string(cover),
 	}
-	if collectionSharedWithViewer(c, filter) {
-		info.SharedWithMe = true
+	if c.Private() {
 		info.OwnerProfileID = string(c.OwnerProfileID)
+		info.SharedWithMe = collectionSharedWithViewer(c, filter)
 	}
 	for i, member := range members {
 		info.Members[i] = CollectionMemberInfo{

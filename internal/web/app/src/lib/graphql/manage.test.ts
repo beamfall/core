@@ -39,6 +39,7 @@ import {
   revealBackupKey,
   runBackup,
   setBackupUpgradeGate,
+  setCollectionShares,
   setLibraryIcon,
   setLibraryShowOnHome,
   stageRestore,
@@ -489,7 +490,7 @@ describe("manage mutation request recording", () => {
     });
     expect(recorded[0].query).toContain("mutation CreateCollection");
     expect(recorded[0].query).toContain(
-      "createCollection(libraryID: $libraryID, name: $name, parentID: $parentID, sortOrder: $sortOrder)",
+      "createCollection(libraryID: $libraryID, name: $name, parentID: $parentID, sortOrder: $sortOrder, private: $private)",
     );
     expect(recorded[0].variables).toEqual({
       libraryID: "lib-1",
@@ -504,9 +505,23 @@ describe("manage mutation request recording", () => {
     await updateCollection({ id: "col-1", name: "Renamed" });
     expect(recorded[0].query).toContain("mutation UpdateCollection");
     expect(recorded[0].query).toContain(
-      "updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder)",
+      "updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder, coverMediaID: $coverMediaID)",
     );
     expect(recorded[0].variables).toEqual({ id: "col-1", name: "Renamed" });
+  });
+
+  it("setCollectionShares sends SetCollectionShares(id, profileIDs, ambient)", async () => {
+    // feature:collections — CORE-2988
+    await setCollectionShares({ id: "col-1", profileIDs: ["profile-kid"], ambient: true });
+    expect(recorded[0].query).toContain("mutation SetCollectionShares");
+    expect(recorded[0].query).toContain(
+      "setCollectionShares(id: $id, profileIDs: $profileIDs, ambient: $ambient)",
+    );
+    expect(recorded[0].variables).toEqual({
+      id: "col-1",
+      profileIDs: ["profile-kid"],
+      ambient: true,
+    });
   });
 
   it("deleteCollection sends DeleteCollection(id)", async () => {
