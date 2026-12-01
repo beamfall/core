@@ -85,3 +85,25 @@ SHALL count open sessions' declared sizes against the backup quota and disk head
 
 - **WHEN** a new session would push committed plus reserved bytes past the Profile's quota
 - **THEN** the server returns 507 and opens nothing
+
+### Requirement: Staged backup bytes are encrypted at rest
+
+The server SHALL encrypt every staged upload chunk, and the multipart backup route's scratch copy,
+under the Library's media key with a fresh nonce per object and an identity bound to the session
+and byte range, SHALL authenticate each staged object when it reassembles the asset, and SHALL
+refuse to stage bytes when the Library key is unavailable.
+
+#### Scenario: Staging directory holds no plaintext
+
+- **WHEN** a client has uploaded some chunks of an asset, or finalize is sealing it
+- **THEN** no file under the server's backup directory contains the uploaded plaintext bytes
+
+#### Scenario: Library key sealed
+
+- **WHEN** a chunk, finalize or multipart backup arrives while the Library key is sealed or not provisioned
+- **THEN** the server returns 423, stages nothing, and leaves the committed offset unchanged
+
+#### Scenario: Tampered staged chunk
+
+- **WHEN** a staged chunk file is altered or swapped with another before finalize
+- **THEN** authentication fails and finalize registers nothing

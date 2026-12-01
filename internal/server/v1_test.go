@@ -1576,6 +1576,10 @@ func TestV1BackupUploadChunkRangeParsing(t *testing.T) {
 			}
 			got := fake.chunk
 			got.Body = nil
+			if got.Encryptor == nil {
+				t.Fatal("chunk reached the store without the backup encryptor")
+			}
+			got.Encryptor = nil
 			if got != tt.wantChunk {
 				t.Fatalf("chunk = %+v, want %+v", got, tt.wantChunk)
 			}
@@ -1610,6 +1614,8 @@ func TestV1BackupUploadErrorMapping(t *testing.T) {
 		{name: "paused", op: "create", err: store.ErrBackupIngestPaused, want: http.StatusLocked},
 		{name: "quota", op: "create", err: store.ErrBackupIngestQuotaExceeded, want: http.StatusInsufficientStorage},
 		{name: "headroom", op: "finalize", err: store.ErrBackupIngestHeadroom, want: http.StatusInsufficientStorage},
+		{name: "sealed chunk", op: "put", err: store.ErrBackupKeyUnavailable, want: http.StatusLocked},
+		{name: "sealed finalize", op: "finalize", err: store.ErrBackupKeyUnavailable, want: http.StatusLocked},
 		{name: "cancel unknown", op: "cancel", err: store.ErrBackupUploadNotFound, want: http.StatusNotFound},
 		{name: "internal", op: "create", err: errors.New("disk on fire /secret/path"), want: http.StatusInternalServerError},
 	}

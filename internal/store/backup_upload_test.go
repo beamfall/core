@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,7 +82,8 @@ func (f *backupUploadFixture) create(body []byte, now time.Time) (BackupUploadSe
 
 func (f *backupUploadFixture) put(id string, offset int64, chunk []byte, now time.Time) (BackupUploadSession, error) {
 	return f.st.AppendBackupUploadChunk(f.ctx, f.library, "profile-default", id, BackupUploadChunk{
-		Offset: offset, Length: int64(len(chunk)), SHA256: hexSHA256(chunk), Body: bytes.NewReader(chunk),
+		Encryptor: f.cipher,
+		Offset:    offset, Length: int64(len(chunk)), SHA256: hexSHA256(chunk), Body: bytes.NewReader(chunk),
 	}, now)
 }
 
@@ -92,15 +94,23 @@ func (f *backupUploadFixture) finalize(id string, now time.Time) (BackupUploadSe
 	}, now)
 }
 
+// partSize sums the byte ranges of the session's staged chunk objects, or
+// returns -1 when the session has no staging directory.
 func (f *backupUploadFixture) partSize(id string) int64 {
-	info, err := os.Stat(f.st.backupUploadPartPath(f.library, id))
+	entries, err := os.ReadDir(f.st.backupUploadStageDir(f.library, id))
 	if errors.Is(err, os.ErrNotExist) {
 		return -1
 	}
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return info.Size()
+	total := int64(0)
+	for _, entry := range entries {
+		if _, length, ok := parseBackupUploadPartName(entry.Name()); ok {
+			total += length
+		}
+	}
+	return total
 }
 
 func hexSHA256(body []byte) string {
@@ -147,7 +157,8 @@ func TestBackupUploadInterruptedResumesAcrossReopenAndFinalizes(t *testing.T) {
 
 	// The connection drops halfway through the second chunk.
 	_, err = f.st.AppendBackupUploadChunk(f.ctx, f.library, "profile-default", session.ID, BackupUploadChunk{
-		Offset: 1000, Length: 1000, SHA256: hexSHA256(body[1000:2000]), Body: &failAfterReader{data: body[1000:1400]},
+		Encryptor: f.cipher,
+		Offset:    1000, Length: 1000, SHA256: hexSHA256(body[1000:2000]), Body: &failAfterReader{data: body[1000:1400]},
 	}, now)
 	if err == nil {
 		t.Fatal("interrupted chunk committed")
@@ -156,15 +167,15 @@ func TestBackupUploadInterruptedResumesAcrossReopenAndFinalizes(t *testing.T) {
 		t.Fatalf("staged bytes after interrupted chunk = %d, want 1000", got)
 	}
 
-	// A crash can also leave unacknowledged bytes past the cursor.
-	part, err := os.OpenFile(f.st.backupUploadPartPath(f.library, session.ID), os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
+	// A crash can also leave an unacknowledged chunk past the cursor and the
+	// temp file of an interrupted write.
+	stageDir := f.st.backupUploadStageDir(f.library, session.ID)
+	if err := os.WriteFile(filepath.Join(stageDir, backupUploadPartName(1000, 10)), []byte("torn write"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := part.Write([]byte("torn write")); err != nil {
+	if err := os.WriteFile(filepath.Join(stageDir, ".interrupted.tmp"), []byte("torn"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_ = part.Close()
 
 	f.reopen()
 	resumed, err := f.create(body, now.Add(time.Minute))
@@ -258,13 +269,15 @@ func TestBackupUploadChunkOrderingAndChecksums(t *testing.T) {
 	}
 
 	_, err = f.st.AppendBackupUploadChunk(f.ctx, f.library, "profile-default", session.ID, BackupUploadChunk{
-		Offset: 400, Length: 200, SHA256: hexSHA256(body[:200]), Body: bytes.NewReader(body[400:600]),
+		Encryptor: f.cipher,
+		Offset:    400, Length: 200, SHA256: hexSHA256(body[:200]), Body: bytes.NewReader(body[400:600]),
 	}, now)
 	if !errors.Is(err, ErrBackupUploadChecksumMismatch) {
 		t.Fatalf("bad chunk sha err = %v, want checksum mismatch", err)
 	}
 	_, err = f.st.AppendBackupUploadChunk(f.ctx, f.library, "profile-default", session.ID, BackupUploadChunk{
-		Offset: 400, Length: 300, SHA256: hexSHA256(body[400:600]), Body: bytes.NewReader(body[400:600]),
+		Encryptor: f.cipher,
+		Offset:    400, Length: 300, SHA256: hexSHA256(body[400:600]), Body: bytes.NewReader(body[400:600]),
 	}, now)
 	var validation ValidationError
 	if !errors.As(err, &validation) {
@@ -355,8 +368,11 @@ func TestBackupUploadLimitsAndExpiry(t *testing.T) {
 		t.Fatalf("create after the abandoned reservation expired: %v", err)
 	}
 
-	orphan := filepath.Join(f.st.backupUploadLibraryDir(f.library), "0123456789abcdef0123456789abcdef.part")
-	if err := os.WriteFile(orphan, []byte("orphan"), 0o600); err != nil {
+	orphan := f.st.backupUploadStageDir(f.library, "0123456789abcdef0123456789abcdef")
+	if err := os.MkdirAll(orphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(orphan, backupUploadPartName(0, 6)), []byte("orphan"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.SweepBackupUploads(f.ctx, time.Now().Add(BackupUploadTTL+time.Hour)); err != nil {
@@ -426,13 +442,194 @@ func TestBackupUploadAssetAbove64MiBResumesAcrossReopen(t *testing.T) {
 	if err != nil || !done.Complete || done.MediaID == "" {
 		t.Fatalf("finalize = %+v, %v", done, err)
 	}
-	ciphertext, err := os.Open(f.st.backupIngestCiphertextPath(f.library, hexSHA256(body)))
+	plain, err := f.cipher.OpenMediaObject(f.ctx, f.library, f.st.backupIngestCiphertextPath(f.library, hexSHA256(body)), "sha256:"+hexSHA256(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ciphertext.Close()
-	n, err := io.Copy(io.Discard, ciphertext)
-	if err != nil || n != int64(len(body)+len(wrappingEncryptedLibraryPrefix)) {
-		t.Fatalf("ciphertext size = %d, %v", n, err)
+	defer plain.Close()
+	got, err := io.ReadAll(plain)
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("media object round trip = %d bytes, %v; want the uploaded %d", len(got), err, len(body))
+	}
+}
+
+// scanningBackupCipher checks the staging tree for plaintext at the moment
+// staged bytes are re-sealed as a media object, when every staged copy exists.
+type scanningBackupCipher struct {
+	wrappingEncryptedLibraryDBCipher
+	t      *testing.T
+	root   string
+	marker []byte
+	scans  int
+}
+
+func (c *scanningBackupCipher) EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	if !strings.HasPrefix(immutableObjectID, backupStagedObjectPrefix) {
+		c.scans++
+		assertNoPlaintextUnder(c.t, c.root, c.marker)
+	}
+	return c.wrappingEncryptedLibraryDBCipher.EncryptMediaObject(libraryID, src, ciphertextPath, immutableObjectID)
+}
+
+func assertNoPlaintextUnder(t *testing.T, root string, marker []byte) {
+	t.Helper()
+	files := 0
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		data, err := os.ReadFile(path) // #nosec G304 G122 -- test reads a file under its own t.TempDir()
+		if err != nil {
+			return err
+		}
+		files++
+		if bytes.Contains(data, marker) {
+			t.Errorf("upload plaintext marker found on disk in %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	if files == 0 {
+		t.Fatalf("no staged files under %s to inspect", root)
+	}
+}
+
+func backupUploadMarkedBody() ([]byte, []byte) {
+	marker := []byte("CORE-0087-PLAINTEXT-MARKER-5f1c")
+	body := backupUploadBody(4096)
+	copy(body[100:], marker)
+	copy(body[2900:], marker)
+	return body, marker
+}
+
+// TestBackupUploadStagesNoPlaintext reads every staged file, mid-upload and
+// while finalize re-seals the bytes, and finds no uploaded marker bytes.
+func TestBackupUploadStagesNoPlaintext(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body, marker := backupUploadMarkedBody()
+	session, err := f.create(body, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for _, r := range [][2]int{{0, 1500}, {1500, 3000}} {
+		if _, err := f.put(session.ID, int64(r[0]), body[r[0]:r[1]], now); err != nil {
+			t.Fatalf("chunk at %d: %v", r[0], err)
+		}
+	}
+	assertNoPlaintextUnder(t, f.st.backupUploadRoot(), marker)
+	if _, err := f.put(session.ID, 3000, body[3000:], now); err != nil {
+		t.Fatalf("last chunk: %v", err)
+	}
+	cipher := &scanningBackupCipher{t: t, root: filepath.Join(f.dataDir, "backups"), marker: marker}
+	done, err := f.st.FinalizeBackupUpload(f.ctx, f.library, "profile-default", session.ID, BackupUploadFinalize{
+		Title: "Camera upload", Container: "jpg", Class: MediaClassImage, ModTime: now,
+		Filter: f.filter(), Encryptor: cipher,
+	}, now)
+	if err != nil || !done.Complete {
+		t.Fatalf("finalize = %+v, %v", done, err)
+	}
+	if cipher.scans != 1 {
+		t.Fatalf("media seals = %d, want 1", cipher.scans)
+	}
+	assertNoPlaintextUnder(t, filepath.Join(f.dataDir, "backups"), marker)
+}
+
+// TestBackupIngestStagesNoPlaintext covers the multipart /v1/backups/media
+// path: its scratch copy is ciphertext while the media object is sealed.
+func TestBackupIngestStagesNoPlaintext(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	body, marker := backupUploadMarkedBody()
+	root := filepath.Join(f.dataDir, "backups")
+	cipher := &scanningBackupCipher{t: t, root: root, marker: marker}
+	_, err := f.st.BackupIngest(f.ctx, BackupIngestRequest{
+		LibraryID: f.library, ProfileID: "profile-default", Title: "Camera upload",
+		Container: "jpg", Class: MediaClassImage, SizeBytes: int64(len(body)),
+		ModTime: time.Now().UTC(), Filter: f.filter(), Encryptor: cipher,
+		PlainReader: bytes.NewReader(body),
+	})
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	if cipher.scans != 1 {
+		t.Fatalf("media seals = %d, want 1", cipher.scans)
+	}
+	assertNoPlaintextUnder(t, root, marker)
+}
+
+// TestBackupStagingFailsClosedWhenKeyUnavailable keeps the cursor and leaves
+// no staged bytes when the library key cannot seal them.
+func TestBackupStagingFailsClosedWhenKeyUnavailable(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := backupUploadBody(2048)
+	session, err := f.create(body, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	_, err = f.st.AppendBackupUploadChunk(f.ctx, f.library, "profile-default", session.ID, BackupUploadChunk{
+		Encryptor: sealedBackupStagingCipher{},
+		Offset:    0, Length: int64(len(body)), SHA256: hexSHA256(body), Body: bytes.NewReader(body),
+	}, now)
+	if !errors.Is(err, ErrBackupKeyUnavailable) {
+		t.Fatalf("append err = %v, want ErrBackupKeyUnavailable", err)
+	}
+	got, err := f.st.BackupUpload(f.ctx, f.library, "profile-default", session.ID, now)
+	if err != nil || got.CommittedBytes != 0 {
+		t.Fatalf("session after sealed append = %+v, %v", got, err)
+	}
+	stage := f.st.backupUploadStageDir(f.library, session.ID)
+	if entries, _ := os.ReadDir(stage); len(entries) != 0 {
+		t.Fatalf("staged entries after sealed append: %d", len(entries))
+	}
+	_, err = f.st.BackupIngest(f.ctx, BackupIngestRequest{
+		LibraryID: f.library, ProfileID: "profile-default", Title: "Camera upload",
+		Container: "jpg", Class: MediaClassImage, SizeBytes: int64(len(body)),
+		ModTime: now, Filter: f.filter(), Encryptor: sealedBackupStagingCipher{},
+		PlainReader: bytes.NewReader(body),
+	})
+	if !errors.Is(err, ErrBackupKeyUnavailable) {
+		t.Fatalf("ingest err = %v, want ErrBackupKeyUnavailable", err)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(f.st.backupIngestWorkingDir(), ".backup-upload-*"))
+	if len(leftovers) != 0 {
+		t.Fatalf("multipart scratch left behind: %v", leftovers)
+	}
+}
+
+// TestBackupUploadFinalizeRejectsSwappedChunks binds each staged chunk to
+// its session and range, so swapping two staged files fails finalize.
+func TestBackupUploadFinalizeRejectsSwappedChunks(t *testing.T) {
+	f := openBackupUploadFixture(t, 0)
+	now := time.Now().UTC()
+	body := backupUploadBody(2000)
+	session, err := f.create(body, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for _, r := range [][2]int{{0, 1000}, {1000, 2000}} {
+		if _, err := f.put(session.ID, int64(r[0]), body[r[0]:r[1]], now); err != nil {
+			t.Fatalf("chunk at %d: %v", r[0], err)
+		}
+	}
+	stage := f.st.backupUploadStageDir(f.library, session.ID)
+	first := filepath.Join(stage, backupUploadPartName(0, 1000))
+	second := filepath.Join(stage, backupUploadPartName(1000, 1000))
+	a, errA := os.ReadFile(first)  // #nosec G304 -- staged chunk under this test's t.TempDir()
+	b, errB := os.ReadFile(second) // #nosec G304 -- staged chunk under this test's t.TempDir()
+	if errA != nil || errB != nil {
+		t.Fatalf("read staged chunks: %v, %v", errA, errB)
+	}
+	if err := os.WriteFile(first, b, 0o600); err != nil { // #nosec G703 -- path is a staged chunk under this test's t.TempDir()
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, a, 0o600); err != nil { // #nosec G703 -- path is a staged chunk under this test's t.TempDir()
+		t.Fatal(err)
+	}
+	done, err := f.finalize(session.ID, now)
+	if err == nil || done.Complete {
+		t.Fatalf("finalize over swapped chunks = %+v, %v; want failure", done, err)
 	}
 }

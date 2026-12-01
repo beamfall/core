@@ -397,7 +397,9 @@ Requires the `backup` scope and a Profile-bound key; the session belongs to the 
 | 409 | The chunk does not start at the committed offset, or it conflicts with bytes already committed; Upload-Offset carries the offset to resume from. | [Error](#error) |
 | 411 | Content-Length is required when Content-Range is absent. | [Error](#error) |
 | 413 | The chunk exceeds 64 MiB or runs past the declared size. | [Error](#error) |
+| 423 | The library key is sealed, so the chunk cannot be encrypted at rest; nothing was staged and the offset is unchanged. | [Error](#error) |
 | 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
+| 503 | Backup encryption is not configured on this server. | [Error](#error) |
 
 ### DELETE `/v1/backups/{libraryID}/uploads/{uploadID}`
 
@@ -465,7 +467,7 @@ Requires the `backup` scope and a Profile-bound key; the session belongs to the 
 | 404 | Upload session unknown, expired, cancelled, or owned by another Profile. | [Error](#error) |
 | 409 | The session is missing bytes; Upload-Offset carries the committed offset. | [Error](#error) |
 | 422 | The uploaded bytes do not match the declared sha256; the session was discarded. | [Error](#error) |
-| 423 | Backup ingest is paused and must be surfaced to the user. | [BackupMediaResponse](#backupmediaresponse) |
+| 423 | Backup ingest is paused (BackupMediaResponse with paused true), or the library key is sealed so staged bytes cannot be encrypted at rest (Error); surface either to the user. | object |
 | 500 | The upload session could not be served due to an internal failure. | [Error](#error) |
 | 503 | Backup encryption is not configured on this server. | [Error](#error) |
 | 507 | Quota or disk-headroom guard refused the upload. | [Error](#error) |
@@ -488,7 +490,7 @@ Requires the `backup` scope and a Profile-bound key. The request is multipart/fo
 | 400 | Invalid multipart request, missing fields, hostile image bytes, or rejected backup policy. | [Error](#error) |
 | 401 | No valid credential was presented. | [Error](#error) |
 | 403 | The credential is not accepted: a scoped key without the required scope, or a credential kind the operation does not list in `x-credentials`. | [Error](#error) |
-| 423 | Backup ingest is paused and must be surfaced to the user. | [BackupMediaResponse](#backupmediaresponse) |
+| 423 | Backup ingest is paused (BackupMediaResponse with paused true), or the library key is sealed so staged bytes cannot be encrypted at rest (Error); surface either to the user. | object |
 | 500 | Backup ingest failed due to an internal storage failure. | [Error](#error) |
 | 507 | Quota or disk-headroom guard refused the upload. | [Error](#error) |
 
