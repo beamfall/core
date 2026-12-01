@@ -9,13 +9,20 @@ import (
 // libraryEntityCandidates reads the eligible untrashed Entities of one kind
 // as browse candidates. Their other browse keys come from the Media they reach
 // when a sort or filter needs them.
-func libraryEntityCandidates(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, restricted bool) ([]libraryBrowseCandidate, error) {
+func libraryEntityCandidates(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, restricted bool, visibility *entityMediaVisibility) ([]libraryBrowseCandidate, error) {
 	statement := `SELECT id, title FROM entity e WHERE library_id = ? AND kind = ? AND trashed_at_ms IS NULL`
 	args := []any{query.LibraryID, query.Kind}
 	if clause, sourceArgs := entityBrowseSourceSQL(query.BrowseSources[query.Kind]); clause != "" {
 		// #nosec G202 -- the predicate uses fixed SQL fragments and bound args.
 		statement += ` AND ` + clause
 		args = append(args, sourceArgs...)
+	}
+	if visibility != nil {
+		// The listed kind reaches the Media its count reads (CORE-3832).
+		clause, visibleArgs := visibility.clause(libraryEntityReachKinds(query))
+		// #nosec G202 -- the predicate uses fixed SQL fragments and bound args.
+		statement += ` AND ` + clause
+		args = append(args, visibleArgs...)
 	}
 	rows, err := reader.QueryContext(ctx, statement, args...)
 	if err != nil {
@@ -189,9 +196,7 @@ func (k *libraryEntityKeys) apply(c *libraryBrowseCandidate) {
 // child kind, in either link direction, that is not also a parent kind (the
 // rule libraryEntityLinks counts children by). Visibility is the caller's.
 func libraryEntityReachedMedia(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery) (map[EntityID][]MediaID, error) {
-	children := slices.DeleteFunc(slices.Clone(query.ChildKinds), func(kind string) bool {
-		return slices.Contains(query.ParentKinds, kind)
-	})
+	children := libraryEntityReachKinds(query)
 	args := []any{query.LibraryID, query.Kind}
 	owners := `SELECT id, id FROM items`
 	if len(children) > 0 {
@@ -281,4 +286,12 @@ func libraryEntityGroupMatches(ctx context.Context, reader *sql.DB, libraryID Li
 		}
 	}
 	return links, rows.Err()
+}
+
+// libraryEntityReachKinds names the child kinds whose Media the listed kind
+// reaches: its child kinds that are not also its parents.
+func libraryEntityReachKinds(query LibraryEntitiesQuery) []string {
+	return slices.DeleteFunc(slices.Clone(query.ChildKinds), func(kind string) bool {
+		return slices.Contains(query.ParentKinds, kind)
+	})
 }

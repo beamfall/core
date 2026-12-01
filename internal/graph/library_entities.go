@@ -190,6 +190,20 @@ func (plan libraryBrowsePlan) parentKinds(kind plugin.EntityKind) []string {
 	return names
 }
 
+// reachKinds maps every declared kind to the child kinds whose Media an
+// Entity of it reaches: its child kinds that are not also its parents, as the
+// store counts a card's Media (CORE-3832).
+func (plan libraryBrowsePlan) reachKinds() map[string][]string {
+	reach := make(map[string][]string, len(plan.declared))
+	for _, kind := range plan.declared {
+		parents := plan.parentKinds(kind)
+		reach[kind.Name] = slices.DeleteFunc(plan.childKinds(kind.Name), func(name string) bool {
+			return slices.Contains(parents, name)
+		})
+	}
+	return reach
+}
+
 // libraryBundle returns the plugin bundle a Library is bound to; a
 // plugin-less Library has none.
 func (h *Handler) libraryBundle(ctx context.Context, libraryID store.LibraryID) (plugin.Bundle, bool) {
@@ -236,10 +250,11 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 	}
 	filter := scope.LibraryFilter()
 	sources := h.entityBrowseSources[bundle.ID]
+	reach := plan.reachKinds()
 	// The first read only totals the kinds, so the default kind is the first
 	// one the caller can actually browse.
 	totals, err := h.store.LibraryEntities(ctx, filter, store.LibraryEntitiesQuery{
-		LibraryID: libraryID, Kinds: names, BrowseSources: sources,
+		LibraryID: libraryID, Kinds: names, BrowseSources: sources, ReachKinds: reach,
 	})
 	if err != nil {
 		return LibraryEntitiesResponse{}, err
@@ -287,6 +302,7 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 		ChildKinds:    childKinds,
 		ParentKinds:   parentKinds,
 		BrowseSources: sources,
+		ReachKinds:    reach,
 		Browse:        browse,
 		Limit:         limit,
 		Offset:        offset,
