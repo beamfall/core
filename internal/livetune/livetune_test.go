@@ -22,7 +22,7 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-const secretURL = "https://origin.example/stream/7?token=SECRET-ORIGIN-TOKEN"
+const privateOriginURL = "https://origin.example/stream/7?token=PRIVATE-ORIGIN-MARK"
 
 // fakeProvider is the Live Source provider: it resolves locators to origins.
 type fakeProvider struct {
@@ -41,7 +41,7 @@ func (p *fakeProvider) ResolveLive(_ context.Context, _ store.LibraryID, locator
 	}
 	origin, ok := p.origins[locator]
 	if !ok {
-		return plugin.LiveOrigin{}, fmt.Errorf("tuner says %s: %w", secretURL, plugin.ErrUnknownLocator)
+		return plugin.LiveOrigin{}, fmt.Errorf("tuner says %s: %w", privateOriginURL, plugin.ErrUnknownLocator)
 	}
 	return origin, nil
 }
@@ -127,7 +127,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{
 		provider: &fakeProvider{origins: map[string]plugin.LiveOrigin{
-			"tuner/7": {URL: secretURL, Headers: []plugin.OriginHeader{{Name: "X-Tuner-Key", Value: "SECRET-HEADER"}}},
+			"tuner/7": {URL: privateOriginURL, Headers: []plugin.OriginHeader{{Name: "X-Tuner-Key", Value: "SECRET-HEADER"}}},
 			"tuner/8": {URL: "https://origin.example/stream/8"},
 			"tuner/9": {URL: "https://origin.example/stream/9"},
 		}},
@@ -297,13 +297,13 @@ func TestServeOnlyWindowFiles(t *testing.T) {
 func TestOriginNeverReachesErrorsOrLogs(t *testing.T) {
 	cases := map[string]func(h *harness){
 		"open fails": func(h *harness) {
-			h.opener.err = fmt.Errorf("dial %s: refused (key SECRET-HEADER)", secretURL)
+			h.opener.err = fmt.Errorf("dial %s: refused (key SECRET-HEADER)", privateOriginURL)
 		},
 		"provider fails": func(h *harness) {
-			h.provider.err = fmt.Errorf("provider could not reach %s", secretURL)
+			h.provider.err = fmt.Errorf("provider could not reach %s", privateOriginURL)
 		},
 		"invalid origin": func(h *harness) {
-			h.provider.origins["tuner/7"] = plugin.LiveOrigin{URL: secretURL, Headers: []plugin.OriginHeader{{Name: "Host", Value: "SECRET-HEADER"}}}
+			h.provider.origins["tuner/7"] = plugin.LiveOrigin{URL: privateOriginURL, Headers: []plugin.OriginHeader{{Name: "Host", Value: "SECRET-HEADER"}}}
 		},
 	}
 	for name, breakIt := range cases {
@@ -336,7 +336,7 @@ func TestOriginNeverReachesErrorsOrLogs(t *testing.T) {
 		if _, err := h.m.Tune(t.Context(), Tune{Tuning: tuning("m7", "lib", "tuner/7", 0), Rendition: RenditionRemux, Viewer: "a"}); err != nil {
 			t.Fatal(err)
 		}
-		if got := h.opener.opened[0]; got.URL != secretURL || len(got.Headers) != 1 {
+		if got := h.opener.opened[0]; got.URL != privateOriginURL || len(got.Headers) != 1 {
 			t.Fatalf("opener got %v, want the resolved origin", got)
 		}
 		h.clock.Advance(time.Minute)
@@ -370,7 +370,7 @@ func TestCloseStopsEverySession(t *testing.T) {
 func assertNoSecret(t *testing.T, texts ...string) {
 	t.Helper()
 	for _, text := range texts {
-		for _, secret := range []string{secretURL, "SECRET-ORIGIN-TOKEN", "SECRET-HEADER", "origin.example", "/stream/7"} {
+		for _, secret := range []string{privateOriginURL, "PRIVATE-ORIGIN-MARK", "SECRET-HEADER", "origin.example", "/stream/7"} {
 			if strings.Contains(text, secret) {
 				t.Fatalf("%q leaks %q", text, secret)
 			}
