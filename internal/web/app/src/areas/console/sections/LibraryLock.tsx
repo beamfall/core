@@ -20,6 +20,16 @@ type T = ReturnType<typeof useT>;
 
 const PIN_PATTERN = /^\d{6,12}$/;
 
+// PIN fields are numeric and opt out of password-manager save and autofill.
+const PIN_INPUT_PROPS = {
+  type: "password",
+  inputMode: "numeric",
+  autoComplete: "off",
+  maxLength: 12,
+  "data-1p-ignore": "",
+  "data-lpignore": "true",
+} as const;
+
 /** Maps the server's PIN and unseal refusals to a localized line (CORE-3837). */
 export function lockErrorMessage(t: T, error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -30,6 +40,8 @@ export function lockErrorMessage(t: T, error: unknown): string {
   if (message.includes("unlock with the passphrase once"))
     return t("libraryLockPinNeedsPassphrase");
   if (message.includes("incorrect passphrase")) return t("libraryLockWrongPassphrase");
+  if (message.includes("a PIN needs a passphrase-mode library"))
+    return t("libraryLockPinNeedsPassphraseMode");
   if (message.includes("pin must be")) return t("libraryLockPinInvalid");
   return message;
 }
@@ -112,7 +124,7 @@ export function LibraryLock({ libraryID }: { libraryID: string }) {
           libraryID={libraryID}
           status={status}
           busy={busy}
-          onEnroll={(pin) => run(() => enrollLibraryPin(libraryID, pin))}
+          onEnroll={(pin, passphrase) => run(() => enrollLibraryPin(libraryID, pin, passphrase))}
           onRemove={() => run(() => removeLibraryPin(libraryID))}
           onLock={() => run(() => sealEncryptedLibrary(libraryID))}
         />
@@ -164,10 +176,7 @@ function UnlockForm({
           </Label>
           <Input
             id={inputID}
-            type="password"
-            inputMode={pinMode ? "numeric" : undefined}
-            autoComplete="off"
-            maxLength={pinMode ? 12 : undefined}
+            {...(pinMode ? PIN_INPUT_PROPS : { type: "password", autoComplete: "off" })}
             value={secret}
             onChange={(event) => setSecret(event.target.value)}
           />
@@ -206,7 +215,7 @@ function PinSettings({
   libraryID: string;
   status: EncryptedLibraryStatus;
   busy: boolean;
-  onEnroll: (pin: string) => Promise<boolean>;
+  onEnroll: (pin: string, passphrase: string) => Promise<boolean>;
   onRemove: () => Promise<boolean>;
   onLock: () => Promise<boolean>;
 }) {
@@ -215,6 +224,7 @@ function PinSettings({
   const [editing, setEditing] = useState(false);
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [passphrase, setPassphrase] = useState("");
   const [problem, setProblem] = useState("");
   const [saved, setSaved] = useState(false);
 
@@ -222,6 +232,7 @@ function PinSettings({
     setEditing(false);
     setPin("");
     setConfirm("");
+    setPassphrase("");
     setProblem("");
   };
 
@@ -230,7 +241,7 @@ function PinSettings({
     if (!PIN_PATTERN.test(pin)) return setProblem(t("libraryLockPinInvalid"));
     if (pin !== confirm) return setProblem(t("libraryLockPinMismatch"));
     setProblem("");
-    if (await onEnroll(pin)) {
+    if (await onEnroll(pin, passphrase)) {
       close();
       setSaved(true);
     }
@@ -244,10 +255,7 @@ function PinSettings({
             <Label htmlFor={`pin-${libraryID}`}>{t("libraryLockPinLabel")}</Label>
             <Input
               id={`pin-${libraryID}`}
-              type="password"
-              inputMode="numeric"
-              autoComplete="new-password"
-              maxLength={12}
+              {...PIN_INPUT_PROPS}
               aria-describedby={helpID}
               value={pin}
               onChange={(event) => setPin(event.target.value)}
@@ -257,10 +265,7 @@ function PinSettings({
             <Label htmlFor={`pin-confirm-${libraryID}`}>{t("libraryLockPinConfirmLabel")}</Label>
             <Input
               id={`pin-confirm-${libraryID}`}
-              type="password"
-              inputMode="numeric"
-              autoComplete="new-password"
-              maxLength={12}
+              {...PIN_INPUT_PROPS}
               value={confirm}
               onChange={(event) => setConfirm(event.target.value)}
             />
@@ -269,12 +274,24 @@ function PinSettings({
         <p id={helpID} className="m-0 text-xs text-muted-foreground">
           {t("libraryLockPinHelp")}
         </p>
+        <div className="space-y-1.5">
+          <Label htmlFor={`pin-passphrase-${libraryID}`}>
+            {t("libraryLockCurrentPassphraseLabel")}
+          </Label>
+          <Input
+            id={`pin-passphrase-${libraryID}`}
+            type="password"
+            autoComplete="current-password"
+            value={passphrase}
+            onChange={(event) => setPassphrase(event.target.value)}
+          />
+        </div>
         <ErrorLine message={problem} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={close}>
             {t("cancel")}
           </Button>
-          <Button type="submit" size="sm" disabled={!pin || !confirm || busy}>
+          <Button type="submit" size="sm" disabled={!pin || !confirm || !passphrase || busy}>
             {t("libraryLockSavePin")}
           </Button>
         </div>
@@ -301,17 +318,19 @@ function PinSettings({
           label={t("libraryLockRemovePin")}
         />
       )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => {
-          setSaved(false);
-          setEditing(true);
-        }}
-      >
-        {status.pinEnrolled ? t("libraryLockChangePin") : t("libraryLockSetPin")}
-      </Button>
+      {status.unsealMode === "passphrase" && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setSaved(false);
+            setEditing(true);
+          }}
+        >
+          {status.pinEnrolled ? t("libraryLockChangePin") : t("libraryLockSetPin")}
+        </Button>
+      )}
       <Button type="button" size="sm" disabled={busy} onClick={() => void onLock()}>
         <Lock className="console-nav-icon" aria-hidden />
         {t("libraryLockLockNow")}

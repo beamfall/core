@@ -23,7 +23,12 @@ vi.mock("@/lib/graphql", () => ({
   unsealEncryptedLibrary: vi.fn(),
 }));
 
-const base: EncryptedLibraryStatus = { libraryID: "lib-1", provisioned: true, sealed: true };
+const base: EncryptedLibraryStatus = {
+  libraryID: "lib-1",
+  provisioned: true,
+  sealed: true,
+  unsealMode: "passphrase",
+};
 const armed: EncryptedLibraryStatus = {
   ...base,
   pinEnrolled: true,
@@ -106,6 +111,14 @@ describe("LibraryLock (CORE-3837)", () => {
     renderLock();
 
     await user.click(await screen.findByRole("button", { name: "Set a PIN" }));
+    for (const label of ["PIN", "Confirm PIN"]) {
+      const field = screen.getByLabelText(label);
+      expect(field).toHaveAttribute("autocomplete", "off");
+      expect(field).toHaveAttribute("inputmode", "numeric");
+      expect(field).toHaveAttribute("data-1p-ignore");
+      expect(field).toHaveAttribute("data-lpignore", "true");
+    }
+    await user.type(screen.getByLabelText("Current passphrase"), "operator passphrase");
     await user.type(screen.getByLabelText("PIN"), "12345");
     await user.type(screen.getByLabelText("Confirm PIN"), "12345");
     await user.click(screen.getByRole("button", { name: "Save PIN" }));
@@ -121,9 +134,17 @@ describe("LibraryLock (CORE-3837)", () => {
     await user.type(screen.getByLabelText("Confirm PIN"), "123456");
     await user.click(screen.getByRole("button", { name: "Save PIN" }));
 
-    expect(enrollLibraryPin).toHaveBeenCalledWith("lib-1", "123456");
+    expect(enrollLibraryPin).toHaveBeenCalledWith("lib-1", "123456", "operator passphrase");
     expect(await screen.findByText("PIN saved.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change PIN" })).toBeInTheDocument();
+  });
+
+  it("offers no PIN for a library that unlocks automatically", async () => {
+    vi.mocked(fetchEncryptedLibraryStatus).mockResolvedValue({ ...unlocked, unsealMode: "auto" });
+    renderLock();
+
+    expect(await screen.findByRole("button", { name: "Lock now" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set a PIN" })).not.toBeInTheDocument();
   });
 
   it("removes the PIN after confirmation and locks the library", async () => {

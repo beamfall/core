@@ -2,7 +2,9 @@
 
 ### Requirement: An unlocked encrypted Library can enroll a PIN that never suffices on disk
 
-The server SHALL enroll a PIN of 6 to 12 digits only while the encrypted Library is unlocked, SHALL
+The server SHALL enroll a PIN of 6 to 12 digits only while a passphrase-mode encrypted Library is
+unlocked and the request carries the passphrase or Recovery Key that unwraps its key bundle, SHALL
+refuse auto (KEK) mode Libraries, SHALL
 store no record that alone can unwrap the Library's data key, and SHALL keep the PIN unlock arm in
 memory only, re-arming it on the next passphrase, Recovery Key or KEK unlock after a restart.
 
@@ -10,6 +12,22 @@ memory only, re-arming it on the next passphrase, Recovery Key or KEK unlock aft
 
 - **WHEN** an admin enrolls a PIN for a sealed encrypted Library
 - **THEN** the request is refused with "unlock the library before enrolling a PIN"
+
+#### Scenario: Enroll without the current passphrase
+
+- **WHEN** an admin enrolls a PIN for an unlocked Library with no passphrase or Recovery Key, or a
+  wrong one
+- **THEN** the request is refused and no PIN is enrolled
+
+#### Scenario: Enroll on an auto-mode Library
+
+- **WHEN** an admin enrolls a PIN for an auto (KEK) mode Library
+- **THEN** the request is refused with "a PIN needs a passphrase-mode library"
+
+#### Scenario: Stored KDF parameters out of bounds
+
+- **WHEN** the stored enrollment carries argon2id parameters outside the accepted bounds
+- **THEN** the record is treated as corrupt and cleared on the next unlock
 
 #### Scenario: Correct PIN unlocks
 
