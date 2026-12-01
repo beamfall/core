@@ -712,15 +712,10 @@ func (s *Service) WithArtworkDerivative(ctx context.Context, id, cacheID store.M
 		return err
 	}
 	if encrypted {
-		return guard(func() error {
-			if bucket != "" && bucket != BucketOriginal {
-				path := filepath.Join(filepath.Dir(original), slot+"."+bucket+filepath.Ext(original))
-				if regularFileExists(path) {
-					return use(slot, path)
-				}
-			}
-			return use(slot, original)
-		})
+		// An Encrypted Library keeps only the sealed original of each slot
+		// (CORE-3761); every bucket is served from it, bound to
+		// EncryptedSlotObjectID.
+		return guard(func() error { return use(slot, original) })
 	}
 	path, err := s.derivativeLocked(ctx, original, string(cacheID), slot, bucket, guard)
 	if err != nil {

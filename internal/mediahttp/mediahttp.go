@@ -1546,7 +1546,7 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 	err = h.artwork.WithArtworkDerivative(r.Context(), artMedia.ID, artMedia.ID, library.ID, library.Encrypted, slot, bucket, func(served, path string) error {
 		version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
 		var err error
-		encryptedObjectID = "artwork/media/" + mediaID + "/" + served + "/" + bucket
+		encryptedObjectID = artwork.EncryptedSlotObjectID(artMedia.ID, served)
 		opened, err = openArtwork(path)
 		return err
 	})

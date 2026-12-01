@@ -55,6 +55,14 @@ type EncryptedGeneratedAssetRewrapper interface {
 	RewrapEncryptedLibraryAssets(ctx context.Context, files []store.MediaFile, rewrap func(path, contentFingerprint, assetName string) error) error
 }
 
+// EncryptedArtworkRewrapper rewrites the sealed Media artwork originals of an
+// Encrypted Library (slot originals and kept uploads) during DEK rewrap. They
+// are manager-chosen and not regenerable, so they are rewrapped rather than
+// purged (CORE-3761).
+type EncryptedArtworkRewrapper interface {
+	RewrapEncryptedLibraryArtwork(ctx context.Context, files []store.MediaFile, rewrap func(path, immutableObjectID string) error) error
+}
+
 // EncryptedDerivativePurger removes an Encrypted Library's regenerable
 // ciphertext derivatives (caches rebuilt on demand, such as extracted
 // subtitles) during a DEK rewrap instead of rewrapping them. It runs inside the
@@ -90,6 +98,10 @@ func (h *Handler) SetEncryptedLibraryDBLifecycle(lifecycle EncryptedLibraryDBLif
 
 func (h *Handler) SetEncryptedGeneratedAssets(rewrapper EncryptedGeneratedAssetRewrapper) {
 	h.encryptedGeneratedAssets = rewrapper
+}
+
+func (h *Handler) SetEncryptedArtwork(rewrapper EncryptedArtworkRewrapper) {
+	h.encryptedArtwork = rewrapper
 }
 
 // librarySealed reports whether a Library is currently Sealed (ADR-0098 area 2).
@@ -477,6 +489,17 @@ func (h *Handler) rewrapEncryptedLibrary(ctx context.Context, scope auth.Scope, 
 				return err
 			}
 		}
+		if h.encryptedArtwork != nil {
+			if err := h.encryptedArtwork.RewrapEncryptedLibraryArtwork(ctx, files, func(path, immutableObjectID string) error {
+				return cipher.RewrapFile(path, libencrypt.ObjectContext{
+					LibraryID:         libraryID,
+					ObjectClass:       libencrypt.ObjectClassGeneratedAsset,
+					ImmutableObjectID: immutableObjectID,
+				})
+			}); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	prepared, hasPrepared := h.libEncrypt.(preparedLibEncryptManager)
@@ -644,6 +667,35 @@ func (c operationDBCipher) UnsealDBFile(_ context.Context, libraryID store.Libra
 func (c operationDBCipher) SealDBFile(_ context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
 	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
+
+// SealObjectFile seals one Library object (CORE-3761 artwork) under the
+// provisioning candidate key.
+func (c operationDBCipher) SealObjectFile(_ context.Context, libraryID store.LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error {
+	return c.cipher.EncryptFile(string(libraryID), plaintextPath, ciphertextPath, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+// SealObjectFile seals one Library object under the committed Library key.
+func (c libEncryptDBCipher) SealObjectFile(_ context.Context, libraryID store.LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error {
+	if mgr, ok := c.mgr.(interface {
+		EncryptFile(string, string, string, libencrypt.ObjectContext) error
+	}); ok {
+		return mgr.EncryptFile(string(libraryID), plaintextPath, ciphertextPath, libencrypt.ObjectContext{
+			LibraryID:         string(libraryID),
+			ObjectClass:       libencrypt.ObjectClass(objectClass),
+			ImmutableObjectID: immutableObjectID,
+		})
+	}
+	return errors.New("encrypted-library object seal is unavailable")
+}
+
+var (
+	_ store.EncryptedObjectSealer = operationDBCipher{}
+	_ store.EncryptedObjectSealer = libEncryptDBCipher{}
+)
 
 func (c libEncryptDBCipher) UnsealDBFile(ctx context.Context, libraryID store.LibraryID, ciphertextPath, workingPath string) error {
 	if mgr, ok := c.mgr.(interface {

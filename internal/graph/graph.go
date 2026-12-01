@@ -478,6 +478,7 @@ type Options struct {
 	LibEncrypt                  LibEncryptManager
 	EncryptedLibraryDBLifecycle EncryptedLibraryDBLifecycle
 	EncryptedGeneratedAssets    EncryptedGeneratedAssetRewrapper
+	EncryptedArtwork            EncryptedArtworkRewrapper
 	EncryptedDerivativePurgers  []EncryptedDerivativePurger
 	ExtensionPusher             ExtensionPusher
 	AccessRequestPusher         AccessRequestPusher
@@ -718,6 +719,9 @@ type Handler struct {
 	// encryptedGeneratedAssets rewrites existing fingerprint-keyed Generated
 	// Asset ciphertext during encrypted-Library DEK rewrap.
 	encryptedGeneratedAssets EncryptedGeneratedAssetRewrapper
+	// encryptedArtwork rewrites sealed Media artwork originals during
+	// encrypted-Library DEK rewrap (CORE-3761).
+	encryptedArtwork EncryptedArtworkRewrapper
 	// encryptedDerivativePurgers remove regenerable ciphertext derivative
 	// caches during encrypted-Library DEK rewrap.
 	encryptedDerivativePurgers []EncryptedDerivativePurger
@@ -1096,6 +1100,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.libEncrypt = o.LibEncrypt
 	h.encryptedLibraryDBLifecycle = o.EncryptedLibraryDBLifecycle
 	h.encryptedGeneratedAssets = o.EncryptedGeneratedAssets
+	h.encryptedArtwork = o.EncryptedArtwork
 	h.encryptedDerivativePurgers = o.EncryptedDerivativePurgers
 	h.extensionPusher = o.ExtensionPusher
 	h.accessRequestPusher = o.AccessRequestPusher
