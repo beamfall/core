@@ -30,6 +30,8 @@ export const imageViewerStrings = {
     imageViewerPause: "Pause clip",
     imageViewerClipUnavailable: "This clip can't be played here.",
     imageViewerOpenInPlayer: "Open in player",
+    imageViewerLive: "LIVE",
+    imageViewerPlayLive: "Play Live Photo",
   },
   fr: {
     imageViewerRegion: "Visionneuse d'images",
@@ -62,6 +64,8 @@ export const imageViewerStrings = {
     imageViewerPause: "Mettre le clip en pause",
     imageViewerClipUnavailable: "Ce clip ne peut pas être lu ici.",
     imageViewerOpenInPlayer: "Ouvrir dans le lecteur",
+    imageViewerLive: "LIVE",
+    imageViewerPlayLive: "Lire la Live Photo",
   },
   de: {
     imageViewerRegion: "Bildbetrachter",
@@ -95,6 +99,8 @@ export const imageViewerStrings = {
     imageViewerPause: "Clip pausieren",
     imageViewerClipUnavailable: "Dieser Clip kann hier nicht abgespielt werden.",
     imageViewerOpenInPlayer: "Im Player öffnen",
+    imageViewerLive: "LIVE",
+    imageViewerPlayLive: "Live Photo abspielen",
   },
   es: {
     imageViewerRegion: "Visor de imágenes",
@@ -127,6 +133,8 @@ export const imageViewerStrings = {
     imageViewerPause: "Pausar clip",
     imageViewerClipUnavailable: "Este clip no se puede reproducir aquí.",
     imageViewerOpenInPlayer: "Abrir en el reproductor",
+    imageViewerLive: "LIVE",
+    imageViewerPlayLive: "Reproducir Live Photo",
   },
   pt: {
     imageViewerRegion: "Visualizador de imagens",
@@ -159,5 +167,7 @@ export const imageViewerStrings = {
     imageViewerPause: "Pausar clipe",
     imageViewerClipUnavailable: "Este clipe não pode ser reproduzido aqui.",
     imageViewerOpenInPlayer: "Abrir no player",
+    imageViewerLive: "LIVE",
+    imageViewerPlayLive: "Reproduzir Live Photo",
   },
 } as const;
