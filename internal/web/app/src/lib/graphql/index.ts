@@ -25,6 +25,7 @@ export * from "./console";
 export * from "./feeds";
 export * from "./libraryLock";
 export * from "./manage";
+export * from "./mediaParts";
 export * from "./party";
 export type * from "./types";
 export * from "./viewer";
