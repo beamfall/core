@@ -24,6 +24,6 @@
 ## 4. Follow-up
 
 - [ ] 4.1 Owner security decision on accepting device upload grants for Photo Backup Libraries.
-- [ ] 4.2 Encrypt staged parts at rest.
+- [x] 4.2 Encrypt staged parts at rest.
 - [ ] 4.3 iOS and Android backup importers adopt the session routes.
 - [ ] 4.4 Publish a wire contract version carrying the new operations.

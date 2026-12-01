@@ -19,14 +19,16 @@ import (
 
 // Resumable camera-backup upload sessions (CORE-0087, ADR-0045 §2.11).
 //
-// A session stages plaintext bytes for one original at
-// backups/ingest/sessions/<library>/<id>.part and advances a durable
+// A session stages one original as ciphertext chunk objects under
+// backups/ingest/sessions/<library>/<id>/ (see backup_upload_stage.go), sealed
+// under the library key as they stream in, and advances a durable
 // committed_bytes cursor in the catalog only after a chunk's bytes have been
-// hashed against the client's per-chunk sha256 and fsynced. Bytes past the
-// cursor are never trusted: every touch truncates them away, so a crash or a
-// dropped connection mid-chunk resumes from the last committed offset. Finalize
-// hands the staged file to BackupIngest, which re-hashes it against the
-// declared sha256 before anything is encrypted or imported.
+// hashed against the client's per-chunk sha256 and synced. Chunks past the
+// cursor are never trusted: every touch removes them, so a crash or a dropped
+// connection mid-chunk resumes from the last committed offset. Finalize
+// decrypts the chunks back into BackupIngest, which re-hashes them against the
+// declared sha256 before anything is imported. A sealed library key fails
+// every write closed with ErrBackupKeyUnavailable.
 const (
 	// BackupUploadTTL is how long an untouched session survives. Every
 	// committed chunk slides the deadline.
@@ -94,6 +96,8 @@ type BackupUploadChunk struct {
 	// must match it.
 	Total int64
 	Body  io.Reader
+	// Encryptor seals the chunk at rest; it must implement BackupStagingCipher.
+	Encryptor BackupIngestEncryptor
 }
 
 // BackupUploadFinalize carries the import metadata, supplied only when the
@@ -154,10 +158,6 @@ func validBackupUploadID(id string) bool {
 }
 
 func backupUploadLockKey(id string) string { return "backup-upload:" + id }
-
-func (s *Store) backupUploadPartPath(libraryID LibraryID, id string) string {
-	return filepath.Join(s.backupUploadLibraryDir(libraryID), id+".part")
-}
 
 func (s *Store) backupUploadLibraryDir(libraryID LibraryID) string {
 	return filepath.Join(s.backupUploadRoot(), safeLibraryPathComponent(libraryID))
@@ -266,7 +266,7 @@ func (s *Store) CreateBackupUpload(ctx context.Context, req BackupUploadCreate, 
 				WHERE id = ?`, contentType, nowMS, expiresMS, existing.ID); err != nil {
 				return BackupUploadSession{}, err
 			}
-			if err := wipeAndRemove(s.backupUploadPartPath(existing.LibraryID, existing.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := os.RemoveAll(s.backupUploadStageDir(existing.LibraryID, existing.ID)); err != nil {
 				return BackupUploadSession{}, err
 			}
 		} else {
@@ -359,7 +359,7 @@ func (s *Store) markBackupUploadDeduplicatedLocked(ctx context.Context, existing
 			WHERE id = ?`, mediaID, nowMS, expiresMS, id); err != nil {
 			return BackupUploadSession{}, err
 		}
-		if err := wipeAndRemove(s.backupUploadPartPath(existing.LibraryID, id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.RemoveAll(s.backupUploadStageDir(existing.LibraryID, id)); err != nil {
 			return BackupUploadSession{}, err
 		}
 	} else {
@@ -418,36 +418,35 @@ func (s *Store) backupUploadLocked(ctx context.Context, libraryID LibraryID, pro
 		id, libraryID, profileID))
 }
 
-// reconcileBackupUploadPartLocked makes the staged file and the cursor agree:
-// bytes past the cursor were never acknowledged and are cut away, and a file
-// shorter than the cursor (lost on disk) pulls the cursor back so the client
-// resends what is missing. The caller holds the session lock.
+// reconcileBackupUploadPartLocked makes the staged chunks and the cursor
+// agree: chunks past the cursor were never acknowledged and are removed, and a
+// gap below the cursor (a chunk lost on disk) pulls the cursor back to the end
+// of the contiguous prefix so the client resends what is missing. The caller
+// holds the session lock.
 func (s *Store) reconcileBackupUploadPartLocked(ctx context.Context, session BackupUploadSession) (BackupUploadSession, error) {
 	if session.Complete {
 		return session, nil
 	}
-	path := s.backupUploadPartPath(session.LibraryID, session.ID)
-	info, err := os.Stat(path)
-	size := int64(0)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
+	parts, err := listBackupUploadParts(s.backupUploadStageDir(session.LibraryID, session.ID))
+	if err != nil {
 		return BackupUploadSession{}, err
-	default:
-		size = info.Size()
 	}
-	if size > session.CommittedBytes {
-		if err := os.Truncate(path, session.CommittedBytes); err != nil {
+	contiguous := int64(0)
+	for _, part := range parts {
+		if part.offset == contiguous && part.offset+part.length <= session.CommittedBytes {
+			contiguous += part.length
+			continue
+		}
+		if err := os.Remove(part.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return BackupUploadSession{}, err
 		}
-		return session, nil
 	}
-	if size < session.CommittedBytes {
+	if contiguous < session.CommittedBytes {
 		if _, err := s.catalogW.ExecContext(ctx, `UPDATE backup_upload_session
-			SET committed_bytes = ? WHERE id = ? AND state = 'open'`, size, session.ID); err != nil {
+			SET committed_bytes = ? WHERE id = ? AND state = 'open'`, contiguous, session.ID); err != nil {
 			return BackupUploadSession{}, err
 		}
-		session.CommittedBytes = size
+		session.CommittedBytes = contiguous
 	}
 	return session, nil
 }
@@ -492,6 +491,13 @@ func (s *Store) AppendBackupUploadChunk(ctx context.Context, libraryID LibraryID
 	if !validBackupUploadID(id) {
 		return BackupUploadSession{}, ErrBackupUploadNotFound
 	}
+	if chunk.Encryptor == nil {
+		return BackupUploadSession{}, errors.New("backup encryptor is required")
+	}
+	cipher, err := backupStagingCipher(chunk.Encryptor)
+	if err != nil {
+		return BackupUploadSession{}, err
+	}
 	unlock := lockMediaUpload(backupUploadLockKey(id))
 	defer unlock()
 
@@ -505,25 +511,26 @@ func (s *Store) AppendBackupUploadChunk(ctx context.Context, libraryID LibraryID
 	if chunk.Offset+chunk.Length > session.SizeBytes {
 		return session, ValidationError("chunk extends past the declared size")
 	}
-	path := s.backupUploadPartPath(libraryID, id)
+	dir := s.backupUploadStageDir(libraryID, id)
 	end := chunk.Offset + chunk.Length
 	switch {
 	case end <= session.CommittedBytes:
-		return s.verifyCommittedBackupUploadChunk(ctx, session, path, chunk, chunkDigest, now)
+		return s.verifyCommittedBackupUploadChunk(ctx, cipher, session, chunk, chunkDigest, now)
 	case chunk.Offset != session.CommittedBytes:
 		return session, ErrBackupUploadOffsetConflict
 	}
 	if err := s.backupIngestHasHeadroom(chunk.Length); err != nil {
 		return session, err
 	}
-	if err := writeBackupUploadChunk(path, chunk, chunkDigest); err != nil {
+	if err := writeBackupUploadPart(cipher, libraryID, dir, id, chunk, chunkDigest); err != nil {
 		return session, err
 	}
+	path := filepath.Join(dir, backupUploadPartName(chunk.Offset, chunk.Length))
 	nowMS := timeToMillis(now)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
-		_ = os.Truncate(path, session.CommittedBytes)
+		_ = os.Remove(path)
 		return session, err
 	}
 	result, err := s.catalogW.ExecContext(ctx, `UPDATE backup_upload_session
@@ -537,7 +544,7 @@ func (s *Store) AppendBackupUploadChunk(ctx context.Context, libraryID LibraryID
 		}
 	}
 	if err != nil {
-		_ = os.Truncate(path, session.CommittedBytes)
+		_ = os.Remove(path)
 		return session, err
 	}
 	return s.backupUploadLocked(ctx, libraryID, profileID, id)
@@ -565,41 +572,7 @@ func (s *Store) openBackupUploadForWrite(ctx context.Context, libraryID LibraryI
 	return s.reconcileBackupUploadPartLocked(ctx, session)
 }
 
-func writeBackupUploadChunk(path string, chunk BackupUploadChunk, chunkDigest string) (err error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	// #nosec G304 -- path is built from the data dir and a validated hex session ID.
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			_ = file.Truncate(chunk.Offset)
-		}
-		if closeErr := file.Close(); err == nil {
-			err = closeErr
-		}
-	}()
-	if _, err := file.Seek(chunk.Offset, io.SeekStart); err != nil {
-		return err
-	}
-	hash := sha256.New()
-	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(chunk.Body, chunk.Length+1))
-	if err != nil {
-		return err
-	}
-	if written != chunk.Length {
-		return ValidationError(fmt.Sprintf("chunk carried %d bytes, range declares %d", written, chunk.Length))
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != chunkDigest {
-		return ErrBackupUploadChecksumMismatch
-	}
-	return file.Sync()
-}
-
-func (s *Store) verifyCommittedBackupUploadChunk(ctx context.Context, session BackupUploadSession, path string, chunk BackupUploadChunk, chunkDigest string, now time.Time) (BackupUploadSession, error) {
+func (s *Store) verifyCommittedBackupUploadChunk(ctx context.Context, cipher BackupStagingCipher, session BackupUploadSession, chunk BackupUploadChunk, chunkDigest string, now time.Time) (BackupUploadSession, error) {
 	bodyHash := sha256.New()
 	read, err := io.Copy(bodyHash, io.LimitReader(chunk.Body, chunk.Length+1))
 	if err != nil {
@@ -611,14 +584,12 @@ func (s *Store) verifyCommittedBackupUploadChunk(ctx context.Context, session Ba
 	if hex.EncodeToString(bodyHash.Sum(nil)) != chunkDigest {
 		return session, ErrBackupUploadChecksumMismatch
 	}
-	// #nosec G304 -- path is built from the data dir and a validated hex session ID.
-	file, err := os.Open(path)
+	parts, err := listBackupUploadParts(s.backupUploadStageDir(session.LibraryID, session.ID))
 	if err != nil {
 		return session, err
 	}
-	defer file.Close()
 	stagedHash := sha256.New()
-	if _, err := io.Copy(stagedHash, io.NewSectionReader(file, chunk.Offset, chunk.Length)); err != nil {
+	if err := readBackupUploadRange(ctx, cipher, session.LibraryID, session.ID, parts, chunk.Offset, chunk.Length, stagedHash); err != nil {
 		return session, err
 	}
 	if !bytes.Equal(stagedHash.Sum(nil), bodyHash.Sum(nil)) {
@@ -657,20 +628,26 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 	if session.CommittedBytes != session.SizeBytes {
 		return session, ErrBackupUploadIncomplete
 	}
-	path := s.backupUploadPartPath(libraryID, id)
+	if fin.Encryptor == nil {
+		return session, errors.New("backup encryptor is required")
+	}
+	cipher, err := backupStagingCipher(fin.Encryptor)
+	if err != nil {
+		return session, err
+	}
+	parts, err := listBackupUploadParts(s.backupUploadStageDir(libraryID, id))
+	if err != nil {
+		return session, err
+	}
 	if fin.Inspect != nil {
-		if err := inspectBackupUploadPart(path, fin.Inspect); err != nil {
+		if err := inspectBackupUploadParts(ctx, cipher, libraryID, id, parts, fin.Inspect); err != nil {
 			if discardErr := s.discardBackupUpload(ctx, session); discardErr != nil {
 				return session, errors.Join(err, discardErr)
 			}
 			return session, err
 		}
 	}
-	// #nosec G304 -- path is built from the data dir and a validated hex session ID.
-	part, err := os.Open(path)
-	if err != nil {
-		return session, err
-	}
+	part := newBackupUploadPartReader(ctx, cipher, libraryID, id, parts)
 	result, ingestErr := s.BackupIngest(ctx, BackupIngestRequest{
 		LibraryID:           libraryID,
 		ProfileID:           profileID,
@@ -705,7 +682,7 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 		WHERE id = ?`, result.Media.ID, timeToMillis(now), timeToMillis(now.Add(BackupUploadTTL)), id); err != nil {
 		return session, err
 	}
-	if err := wipeAndRemove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.RemoveAll(s.backupUploadStageDir(libraryID, id)); err != nil {
 		return session, err
 	}
 	finished, err := s.backupUploadLocked(ctx, libraryID, profileID, id)
@@ -716,14 +693,10 @@ func (s *Store) FinalizeBackupUpload(ctx context.Context, libraryID LibraryID, p
 	return finished, nil
 }
 
-func inspectBackupUploadPart(path string, inspect func(io.Reader) error) error {
-	// #nosec G304 -- path is built from the data dir and a validated hex session ID.
-	part, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer part.Close()
-	return inspect(part)
+func inspectBackupUploadParts(ctx context.Context, cipher BackupStagingCipher, libraryID LibraryID, id string, parts []backupUploadPart, inspect func(io.Reader) error) error {
+	reader := newBackupUploadPartReader(ctx, cipher, libraryID, id, parts)
+	defer reader.Close()
+	return inspect(reader)
 }
 
 // CancelBackupUpload drops a session and wipes its staged bytes.
@@ -754,7 +727,7 @@ func (s *Store) discardBackupUpload(ctx context.Context, session BackupUploadSes
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if err := wipeAndRemove(s.backupUploadPartPath(session.LibraryID, session.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.RemoveAll(s.backupUploadStageDir(session.LibraryID, session.ID)); err != nil {
 		return err
 	}
 	_, err := s.catalogW.ExecContext(ctx, `DELETE FROM backup_upload_session WHERE id = ?`, session.ID)
@@ -824,15 +797,15 @@ func (s *Store) sweepExpiredBackupUpload(ctx context.Context, session BackupUplo
 }
 
 func (s *Store) sweepOrphanBackupUploadParts(ctx context.Context, now time.Time) error {
-	matches, err := filepath.Glob(filepath.Join(s.backupUploadRoot(), "*", "*.part"))
+	matches, err := filepath.Glob(filepath.Join(s.backupUploadRoot(), "*", "*"))
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, path := range matches {
-		id := strings.TrimSuffix(filepath.Base(path), ".part")
-		info, err := os.Stat(path)
-		if err != nil || now.Sub(info.ModTime()) < BackupUploadTTL {
+		id := filepath.Base(path)
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() || !validBackupUploadID(id) || now.Sub(info.ModTime()) < BackupUploadTTL {
 			continue
 		}
 		s.mu.RLock()
@@ -848,7 +821,7 @@ func (s *Store) sweepOrphanBackupUploadParts(ctx context.Context, now time.Time)
 			continue
 		}
 		if owned == 0 {
-			if err := wipeAndRemove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := os.RemoveAll(path); err != nil {
 				errs = append(errs, err)
 			}
 		}

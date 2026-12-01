@@ -908,6 +908,8 @@ func (s *Server) v1BackupMedia(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var validationErr store.ValidationError
 		switch {
+		case errors.Is(err, store.ErrBackupKeyUnavailable):
+			writeError(w, r, http.StatusLocked, "backup library is sealed")
 		case errors.Is(err, store.ErrBackupIngestPaused):
 			writeJSON(w, http.StatusLocked, v1BackupMediaResponse{LibraryID: string(libraryID), Paused: true})
 		case errors.Is(err, store.ErrBackupIngestQuotaExceeded):
@@ -1126,6 +1128,11 @@ func (s *Server) v1PutBackupUploadChunk(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, status, msg)
 		return
 	}
+	if s.backupEncryptor == nil {
+		writeError(w, r, http.StatusServiceUnavailable, backupSecurePhaseName+" unavailable")
+		return
+	}
+	chunk.Encryptor = s.backupEncryptor
 	chunk.Body = http.MaxBytesReader(w, r.Body, store.BackupUploadMaxChunk)
 	session, err := s.v1.AppendBackupUploadChunk(r.Context(), libraryID, scope.ProfileID, r.PathValue("uploadID"), chunk, time.Now().UTC())
 	if err != nil {
@@ -1274,6 +1281,8 @@ func writeBackupUploadError(w http.ResponseWriter, r *http.Request, libraryID st
 		writeError(w, r, http.StatusRequestEntityTooLarge, "backup upload exceeds its size limit")
 	case errors.Is(err, store.ErrBackupUploadTooMany):
 		writeError(w, r, http.StatusTooManyRequests, "too many open backup uploads")
+	case errors.Is(err, store.ErrBackupKeyUnavailable):
+		writeError(w, r, http.StatusLocked, "backup library is sealed")
 	case errors.Is(err, store.ErrBackupIngestPaused):
 		writeJSON(w, http.StatusLocked, v1BackupMediaResponse{LibraryID: string(libraryID), Paused: true})
 	case errors.Is(err, store.ErrBackupIngestQuotaExceeded):

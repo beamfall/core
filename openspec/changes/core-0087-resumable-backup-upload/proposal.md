@@ -29,13 +29,14 @@ client cannot tell how much the server already holds.
   the backup quota and disk headroom.
 - Catalog migration 0161 adds the `backup_upload_session` table.
 - The wire contract golden gains the five operations; no wire version is published here.
-- `POST /v1/backups/media` is unchanged.
+- Staged chunks, and the scratch copy `POST /v1/backups/media` writes, are encrypted at rest under
+  the Library's media key, one fresh nonce per object, and authenticated on reassembly. A sealed
+  or unprovisioned Library key returns 423 and stages nothing. The multipart route's API is
+  otherwise unchanged.
 
 ## Deferred
 
 - Device upload grants (CORE-3807) refuse Encrypted and Custodial Libraries, and Photo Backup
   Libraries are both, so these routes use the backup scoped key rather than a grant. Accepting a
   grant here needs an owner security decision.
-- Staged chunks are plaintext on the server's disk until finalize, as with the multipart route's
-  temp file; encrypting staged parts is a follow-up.
 - Client adoption in the iOS and Android backup importers.

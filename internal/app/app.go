@@ -4821,6 +4821,7 @@ type appLibEncryptDBCipher struct {
 		EncryptFile(libraryID, plaintextPath, ciphertextPath string, obj libencrypt.ObjectContext) error
 		EncryptObjectFrom(libraryID string, src io.Reader, ciphertextPath string, obj libencrypt.ObjectContext) error
 		OpenDecryptReader(libraryID, ciphertextPath string, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
+		OpenDecryptReaderContext(ctx context.Context, libraryID, ciphertextPath string, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
 		OpenDecryptFile(libraryID string, ciphertext *os.File, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
 		UnsealDBFile(libraryID, ciphertextPath, workingPath string, obj libencrypt.ObjectContext) error
 		SealDBFile(libraryID, workingPath, ciphertextPath string, obj libencrypt.ObjectContext) error
@@ -4907,16 +4908,68 @@ func (c appLibEncryptDBCipher) EncryptObject(libraryID store.LibraryID, src io.R
 }
 
 // EncryptFile is the legacy context-free BackupIngestEncryptor method. Every
-// real write must carry object identity, so this fails closed; the ingest path
-// prefers EncryptObjectFile (store.BackupIngestObjectEncryptor).
+// real write must carry object identity, so this fails closed; backup ingest
+// uses EncryptMediaObject (store.BackupStagingCipher).
 func (c appLibEncryptDBCipher) EncryptFile(libraryID, plaintextPath, ciphertextPath string) error {
 	return errors.New("encrypted-library writes require an object context")
 }
 
-// EncryptObjectFile encrypts one uploaded media byte object, bound to its
+// EncryptObjectFile encrypts one media byte object file, bound to its
 // persisted content fingerprint (never its path).
 func (c appLibEncryptDBCipher) EncryptObjectFile(libraryID, plaintextPath, ciphertextPath, contentFingerprint string) error {
 	return c.manager.EncryptFile(libraryID, plaintextPath, ciphertextPath, libencrypt.MediaObjectContext(libraryID, contentFingerprint))
+}
+
+// backupStagingOpenWait bounds how long a staged-byte decrypt waits for the
+// library lease, so a pending seal or rewrap cannot deadlock a reassembly.
+const backupStagingOpenWait = 5 * time.Second
+
+// EncryptMediaObject seals one backup media byte object (a staged upload
+// chunk or the final media bytes) from src under the library's media key,
+// with a fresh nonce per object. A sealed or unprovisioned library fails
+// closed as store.ErrBackupKeyUnavailable.
+func (c appLibEncryptDBCipher) EncryptMediaObject(libraryID store.LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	lib := string(libraryID)
+	return backupKeyError(c.manager.EncryptObjectFrom(lib, src, ciphertextPath, libencrypt.MediaObjectContext(lib, immutableObjectID)))
+}
+
+// OpenMediaObject decrypts one backup media byte object bound to its
+// identity; tampered or swapped bytes fail authentication.
+func (c appLibEncryptDBCipher) OpenMediaObject(ctx context.Context, libraryID store.LibraryID, ciphertextPath, immutableObjectID string) (io.ReadCloser, error) {
+	lib := string(libraryID)
+	openCtx, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(backupStagingOpenWait, func() { cancel(store.ErrBackupKeyUnavailable) })
+	reader, err := c.manager.OpenDecryptReaderContext(openCtx, lib, ciphertextPath, libencrypt.MediaObjectContext(lib, immutableObjectID))
+	if !timer.Stop() {
+		if err == nil {
+			_ = reader.Close()
+		}
+		cancel(nil)
+		return nil, fmt.Errorf("%w: library lease wait timed out", store.ErrBackupKeyUnavailable)
+	}
+	if err != nil {
+		cancel(nil)
+		return nil, backupKeyError(err)
+	}
+	return cancelOnClose{ReadCloser: reader, cancel: func() { cancel(nil) }}, nil
+}
+
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel func()
+}
+
+func (r cancelOnClose) Close() error {
+	err := r.ReadCloser.Close()
+	r.cancel()
+	return err
+}
+
+func backupKeyError(err error) error {
+	if errors.Is(err, libencrypt.ErrSealed) || errors.Is(err, libencrypt.ErrNotProvisioned) {
+		return fmt.Errorf("%w: %w", store.ErrBackupKeyUnavailable, err)
+	}
+	return err
 }
 
 func (c appLibEncryptDBCipher) UnsealDBFile(ctx context.Context, libraryID store.LibraryID, ciphertextPath, workingPath string) error {

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -23,19 +25,79 @@ func (wrappingEncryptedLibraryDBCipher) EncryptFile(libraryID, plaintextPath, ci
 	return os.WriteFile(ciphertextPath, append(append([]byte{}, wrappingEncryptedLibraryPrefix...), data...), 0o600)
 }
 
+// EncryptMediaObject stands in for libencrypt's object writer: it binds the
+// library and object identity in a header and masks every byte, so tests can
+// assert that no upload plaintext reaches disk. It is not cryptography.
+func (wrappingEncryptedLibraryDBCipher) EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(ciphertextPath), 0o700); err != nil {
+		return err
+	}
+	out := testMediaObjectHeader(libraryID, immutableObjectID)
+	for _, b := range data {
+		out = append(out, b^0xa5)
+	}
+	return os.WriteFile(ciphertextPath, out, 0o600)
+}
+
+// OpenMediaObject reverses EncryptMediaObject and fails closed when the
+// object was sealed under another identity.
+func (wrappingEncryptedLibraryDBCipher) OpenMediaObject(_ context.Context, libraryID LibraryID, ciphertextPath, immutableObjectID string) (io.ReadCloser, error) {
+	raw, err := os.ReadFile(ciphertextPath) // #nosec G304 -- test reads a file under its own t.TempDir()
+	if err != nil {
+		return nil, err
+	}
+	header := testMediaObjectHeader(libraryID, immutableObjectID)
+	if !bytes.HasPrefix(raw, header) {
+		return nil, errors.New("test cipher: object identity mismatch")
+	}
+	plain := make([]byte, 0, len(raw)-len(header))
+	for _, b := range raw[len(header):] {
+		plain = append(plain, b^0xa5)
+	}
+	return io.NopCloser(bytes.NewReader(plain)), nil
+}
+
+func testMediaObjectHeader(libraryID LibraryID, immutableObjectID string) []byte {
+	header := append([]byte{}, wrappingEncryptedLibraryPrefix...)
+	return append(header, []byte(string(libraryID)+"|"+immutableObjectID+"\n")...)
+}
+
+// sealedBackupStagingCipher reports the library key as unavailable.
+type sealedBackupStagingCipher struct {
+	wrappingEncryptedLibraryDBCipher
+}
+
+func (sealedBackupStagingCipher) EncryptMediaObject(LibraryID, io.Reader, string, string) error {
+	return fmt.Errorf("%w: library sealed", ErrBackupKeyUnavailable)
+}
+
 type countingBackupIngestCipher struct {
 	wrappingEncryptedLibraryDBCipher
 	calls int
 }
 
-func (c *countingBackupIngestCipher) EncryptFile(libraryID, plaintextPath, ciphertextPath string) error {
-	c.calls++
-	return c.wrappingEncryptedLibraryDBCipher.EncryptFile(libraryID, plaintextPath, ciphertextPath)
+// EncryptMediaObject counts only media writes, not staging.
+func (c *countingBackupIngestCipher) EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	if !strings.HasPrefix(immutableObjectID, backupStagedObjectPrefix) {
+		c.calls++
+	}
+	return c.wrappingEncryptedLibraryDBCipher.EncryptMediaObject(libraryID, src, ciphertextPath, immutableObjectID)
 }
 
-type failingBackupIngestCipher struct{}
+// failingBackupIngestCipher stages normally but fails the media write after
+// leaving a partial ciphertext behind.
+type failingBackupIngestCipher struct {
+	wrappingEncryptedLibraryDBCipher
+}
 
-func (failingBackupIngestCipher) EncryptFile(libraryID, plaintextPath, ciphertextPath string) error {
+func (c failingBackupIngestCipher) EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	if strings.HasPrefix(immutableObjectID, backupStagedObjectPrefix) {
+		return c.wrappingEncryptedLibraryDBCipher.EncryptMediaObject(libraryID, src, ciphertextPath, immutableObjectID)
+	}
 	if err := os.WriteFile(ciphertextPath, []byte("partial ciphertext"), 0o600); err != nil {
 		return err
 	}
@@ -566,10 +628,12 @@ func (c *objectBoundBackupIngestCipher) EncryptFile(libraryID, plaintextPath, ci
 	return c.wrappingEncryptedLibraryDBCipher.EncryptFile(libraryID, plaintextPath, ciphertextPath)
 }
 
-func (c *objectBoundBackupIngestCipher) EncryptObjectFile(libraryID, plaintextPath, ciphertextPath, contentFingerprint string) error {
-	c.objectCalls++
-	c.fingerprints = append(c.fingerprints, contentFingerprint)
-	return c.wrappingEncryptedLibraryDBCipher.EncryptFile(libraryID, plaintextPath, ciphertextPath)
+func (c *objectBoundBackupIngestCipher) EncryptMediaObject(libraryID LibraryID, src io.Reader, ciphertextPath, immutableObjectID string) error {
+	if !strings.HasPrefix(immutableObjectID, backupStagedObjectPrefix) {
+		c.objectCalls++
+		c.fingerprints = append(c.fingerprints, immutableObjectID)
+	}
+	return c.wrappingEncryptedLibraryDBCipher.EncryptMediaObject(libraryID, src, ciphertextPath, immutableObjectID)
 }
 
 // TestBackupIngestPrefersObjectBoundEncryptor proves the upload write carries
