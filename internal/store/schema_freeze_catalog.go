@@ -195,4 +195,6 @@ package store
 // the media(id) read, off the entity-query hot path.
 // CORE-3804 adds 0162_media_hidden, one row per Hidden Media keyed by Media
 // id, probed by primary key from the shared Media visibility clause.
-const schemaFreezeCatalogMigrations = 158
+// CORE-0087 adds 0163_backup_upload_session, the resumable camera-backup
+// upload cursor read only by the v1 backup upload routes and the sweep.
+const schemaFreezeCatalogMigrations = 159
