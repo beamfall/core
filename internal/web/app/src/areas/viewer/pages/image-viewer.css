@@ -332,3 +332,52 @@
     transition: none;
   }
 }
+
+/* Live Photo motion (CORE-2987): the clip sits over the still in the same box
+ * and shows only once it is playing, so a slow start never blanks the still. */
+.bf-image-viewer-frame {
+  position: relative;
+}
+
+.bf-image-viewer-frame video.bf-image-viewer-motion {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.bf-image-viewer-frame video.bf-image-viewer-motion[data-playing] {
+  opacity: 1;
+}
+
+.bf-image-viewer-live {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  width: auto;
+  height: 28px;
+  gap: 4px;
+  padding: 0 10px;
+  background: color-mix(in srgb, var(--scrim) 60%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.bf-image-viewer-live svg {
+  width: 14px;
+  height: 14px;
+}
+
+.bf-image-viewer[data-chrome="hidden"] .bf-image-viewer-live:not(:focus-visible) {
+  visibility: hidden;
+}
+
+.bf-image-viewer-stage[data-live] {
+  -webkit-touch-callout: none;
+}
