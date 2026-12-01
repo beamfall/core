@@ -1,0 +1,4 @@
+- [x] Result pack ID in the build request and job payload; pack built under it, untracked
+- [x] Synchronous path: assign the ID, widen the dedupe key, wait for its own job, fetch by ID
+- [x] Graph tests: overlapping Devices, failed job beside another Device's pack, same-Device join
+- [x] Service tests: result ID honoured and idempotent, malformed ID refused
