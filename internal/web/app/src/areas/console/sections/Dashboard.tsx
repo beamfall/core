@@ -220,7 +220,7 @@ export function LiveSessions() {
       {loading && !data ? (
         <Skeleton className="h-32 w-full" />
       ) : failed && sessions.length === 0 ? (
-        <ErrorState message="liveSessionsUnavailable" />
+        <ErrorState message="liveSessionsUnavailable" onRetry={refresh} />
       ) : sessions.length === 0 ? (
         <EmptyState message="liveSessionsEmpty" />
       ) : (
@@ -600,7 +600,7 @@ export function HostGraphs() {
   if (loading && !data) {
     body = <Skeleton className="h-48 w-full" />;
   } else if (failed && samples.length === 0) {
-    body = <ErrorState message="hostMetricsUnavailable" />;
+    body = <ErrorState message="hostMetricsUnavailable" onRetry={refresh} />;
   } else if (!newest) {
     body = <EmptyState message="hostMetricsCollecting" />;
   } else {

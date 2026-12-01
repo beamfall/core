@@ -107,7 +107,7 @@ function GovernorStatus() {
       {loading && !data ? (
         <Skeleton className="h-40 w-full" />
       ) : failed ? (
-        <ErrorState message="governorUnavailable" />
+        <ErrorState message="governorUnavailable" onRetry={refresh} />
       ) : !data?.available ? (
         <div className="space-y-1">
           <EmptyState message="governorUnwiredLine" />
@@ -198,7 +198,7 @@ function GovernorSettings() {
       {config.loading ? (
         <Skeleton className="h-32 w-full" />
       ) : config.failed ? (
-        <ErrorState message="governorSettingsUnavailable" />
+        <ErrorState message="governorSettingsUnavailable" onRetry={config.refresh} />
       ) : (
         <div className="space-y-3">
           {/* The section heading already names this group, so the fieldset
@@ -310,7 +310,7 @@ function JobLog({ jobID, version }: { jobID: string; version: number }) {
   }, [version, refresh]);
 
   if (loading && !data) return <Skeleton className="h-16 w-full" />;
-  if (failed) return <ErrorState message="jobLogsUnavailable" />;
+  if (failed) return <ErrorState message="jobLogsUnavailable" onRetry={refresh} />;
   if (events.length === 0) return <EmptyState message="jobLogsEmpty" />;
 
   const hidden = collapsed.reduce((sum, line) => sum + line.folded, 0);
@@ -602,7 +602,7 @@ function JobQueue() {
       {loading && !data ? (
         <Skeleton className="h-32 w-full" />
       ) : failed ? (
-        <ErrorState message="jobQueueUnavailable" />
+        <ErrorState message="jobQueueUnavailable" onRetry={refreshWithLog} />
       ) : (data ?? []).length === 0 ? (
         <EmptyState message="noJobs" />
       ) : (

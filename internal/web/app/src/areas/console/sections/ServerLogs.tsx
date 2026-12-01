@@ -68,7 +68,7 @@ export function ServerLogs() {
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed || !data ? (
-        <ErrorState message="serverLogsUnavailable" />
+        <ErrorState message="serverLogsUnavailable" onRetry={refresh} />
       ) : !data.available ? (
         <EmptyState message="serverLogsNotKept" />
       ) : data.lines.length === 0 ? (

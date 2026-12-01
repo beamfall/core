@@ -1,5 +1,6 @@
 import { ChevronDown, type LucideProps } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -144,12 +145,42 @@ export function EmptyState({ message }: { message: StringKey }) {
   return <p className="console-empty console-empty-line">{t(message)}</p>;
 }
 
-export function ErrorState({ message }: { message: StringKey }) {
+function reloadPage(): void {
+  window.location.reload();
+}
+
+// A failed load is never a dead end (CORE-0060): the message is announced
+// once (role="alert" on the sentence alone, so the action is not re-read as
+// part of the alert) and is always followed by one operable recovery action.
+// Pass `onRetry` with the screen's own refetch; without it the action
+// reloads the page, which re-runs every load against the current build.
+export function ErrorState({
+  message,
+  onRetry,
+  retryLabel = "tryAgain",
+}: {
+  message: StringKey;
+  onRetry?: () => unknown;
+  retryLabel?: StringKey;
+}) {
   const t = useT();
   return (
-    <p role="alert" className="console-empty console-empty-line text-[var(--state-danger)]">
-      {t(message)}
-    </p>
+    <div className="console-empty flex flex-col items-start gap-2" data-error-state="">
+      <p role="alert" className="console-empty-line m-0 text-[var(--state-danger)]">
+        {t(message)}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          if (onRetry) void onRetry();
+          else reloadPage();
+        }}
+      >
+        {t(onRetry ? retryLabel : "reloadPage")}
+      </Button>
+    </div>
   );
 }
 

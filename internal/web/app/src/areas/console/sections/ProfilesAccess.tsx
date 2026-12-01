@@ -98,7 +98,7 @@ export function ProfilesAccess() {
   if (filters.failed) {
     return (
       <Section heading="enforcedFiltersHeading" lead="enforcedFiltersLead">
-        <ErrorState message="enforcedFiltersUnavailable" />
+        <ErrorState message="enforcedFiltersUnavailable" onRetry={filters.refresh} />
       </Section>
     );
   }
@@ -142,6 +142,7 @@ export function ProfilesAccess() {
               granted={selectedProfile.libraryIDs ?? []}
               libraries={libraries.data ?? []}
               failed={libraries.failed}
+              onRetry={libraries.refresh}
               onChanged={() => void filters.refresh()}
             />
           )}
@@ -182,6 +183,7 @@ export function LibraryGrantEditor({
   libraries,
   failed,
   onChanged,
+  onRetry,
   noRestricted = false,
 }: {
   profileID: string;
@@ -189,6 +191,8 @@ export function LibraryGrantEditor({
   libraries: LibraryInfo[];
   failed: boolean;
   onChanged: () => void;
+  /** Reloads the Library list after a failed read. */
+  onRetry?: () => unknown;
   /** A Player Profile can never hold a restricted Library (ADR-0240). */
   noRestricted?: boolean;
 }) {
@@ -227,7 +231,7 @@ export function LibraryGrantEditor({
     }
   }
 
-  if (failed) return <ErrorState message="libraryAccessUnavailable" />;
+  if (failed) return <ErrorState message="libraryAccessUnavailable" onRetry={onRetry} />;
 
   return (
     <div
@@ -385,7 +389,7 @@ function AccessScheduleEditor({ profileID }: { profileID: string }) {
     }
   }
 
-  if (failed) return <ErrorState message="accessSchedulesUnavailable" />;
+  if (failed) return <ErrorState message="accessSchedulesUnavailable" onRetry={refresh} />;
 
   return (
     <form onSubmit={save} className="space-y-3" data-setting="console.schedules.accessSchedule">

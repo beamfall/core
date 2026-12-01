@@ -227,7 +227,7 @@ export function Plugins() {
         // mounted, so it cannot discard a typed key or an unsaved config draft.
         <Skeleton className="h-32 w-full" />
       ) : failed ? (
-        <ErrorState message="consoleConfigUnavailable" />
+        <ErrorState message="consoleConfigUnavailable" onRetry={refresh} />
       ) : plugins.length === 0 ? (
         <EmptyState message="none" />
       ) : (

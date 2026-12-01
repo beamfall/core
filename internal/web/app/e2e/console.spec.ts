@@ -189,7 +189,7 @@ test.describe("console", () => {
     await page.goto("/web/console");
     await expect(page.getByRole("alert")).toContainText("Could not reach the server.");
     await expect(page.getByLabel("Admin password")).toHaveCount(0);
-    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("navigation", { name: "Console" })).toBeVisible();
   });
 

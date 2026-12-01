@@ -131,7 +131,7 @@ function ApiTokens() {
       {loading ? (
         <Skeleton className="h-32 w-full" />
       ) : failed ? (
-        <ErrorState message="apiTokensUnavailable" />
+        <ErrorState message="apiTokensUnavailable" onRetry={refresh} />
       ) : tokens.length === 0 ? (
         <EmptyState message="noAPITokens" />
       ) : (
@@ -253,7 +253,7 @@ function ApiKeys() {
       {loading ? (
         <Skeleton className="h-32 w-full" />
       ) : failed ? (
-        <ErrorState message="apiKeysUnavailable" />
+        <ErrorState message="apiKeysUnavailable" onRetry={refresh} />
       ) : keys.length === 0 ? (
         <EmptyState message="noAPIKeys" />
       ) : (
