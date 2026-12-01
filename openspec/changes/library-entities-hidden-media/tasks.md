@@ -1,0 +1,4 @@
+- [x] Store: filter totals, listed candidates and linked Entities by reached visible Media
+- [x] Graph: pass each kind's reach (child kinds that are not parents) to the store
+- [x] Store tests: hidden-only Entity omitted, counts and paging consistent, grant and Locked keep it
+- [x] Graph test: a managed Profile's kinds, cards and bylines omit hidden-only Entities
