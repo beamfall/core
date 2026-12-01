@@ -81,7 +81,7 @@ function useGuideWindow(libraryID: string, from: number, to: number): GuideWindo
   return { schedule, loading: settled !== key, error, reload };
 }
 
-export function LiveGuide({
+export function LiveGuideGrid({
   libraryID,
   sources,
   now,

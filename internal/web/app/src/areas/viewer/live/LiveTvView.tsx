@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import { Button } from "@/components/ui/button";
 import type { LiveSource } from "@/lib/graphql/live";
 import { useT } from "@/lib/i18n";
-import { LiveGuide } from "./LiveGuide";
+import { LiveGuideGrid } from "./LiveGuideGrid";
 import { LiveSourceMark, slotTitle, useSlotTime } from "./LiveParts";
 import { airingProgress, isAiring, livePlayerPath, minutesLeft, slotStart } from "./liveGuide";
 import { useLiveLineup, useNow } from "./useLiveLineup";
@@ -60,7 +60,7 @@ export function LiveTvView({ libraryID }: { libraryID: string }) {
       {view === "now" ? (
         <LiveLineupList libraryID={libraryID} sources={sources} now={now} />
       ) : (
-        <LiveGuide libraryID={libraryID} sources={sources} now={now} />
+        <LiveGuideGrid libraryID={libraryID} sources={sources} now={now} />
       )}
     </div>
   );

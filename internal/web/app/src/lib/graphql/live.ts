@@ -47,7 +47,8 @@ export interface LiveSchedule {
   truncated: boolean;
 }
 
-const SLOT_FIELDS = "{ liveSourceID start end title subtitle summary tags artworkURL rating withheld }";
+const SLOT_FIELDS =
+  "{ liveSourceID start end title subtitle summary tags artworkURL rating withheld }";
 
 const LIVE_SOURCES_QUERY = `query LiveSources($libraryID: String!, $at: String) { liveSources(libraryID: $libraryID, at: $at) { id libraryID number title artworkURL locked now ${SLOT_FIELDS} next ${SLOT_FIELDS} } }`;
 
