@@ -38,6 +38,11 @@ func (e *Engine) FetchDocument(ctx context.Context, rawURL string, headers map[s
 // ErrDocumentThrottled reports a document request refused by the upstream.
 var ErrDocumentThrottled = errors.New("scrape: upstream throttled document request")
 
+// ErrDocumentUnauthorized reports a document request whose credentials the
+// upstream refused (HTTP 401 or 403). FetchDocumentLimited wraps the status
+// error with it, so a caller can stop using a revoked key (CORE-3005).
+var ErrDocumentUnauthorized = errors.New("scrape: upstream refused document credentials")
+
 var documentQueryKeySeparators = strings.NewReplacer("-", "", "_", "", ".", "")
 
 // CheckDocumentURL applies the polling pre-dial rules and rejects credentials
@@ -105,7 +110,8 @@ func checkDocumentQueryCredentials(rawQuery string) error {
 
 // FetchDocumentLimited fetches a capped document and returns its final URL.
 // Each request, including allowed redirect hops, needs admission. An upstream
-// 429 returns immediately, leaving retries to the caller's request budget.
+// 429 returns immediately, leaving retries to the caller's request budget; a
+// 401 or 403 is wrapped in ErrDocumentUnauthorized.
 func (e *Engine) FetchDocumentLimited(ctx context.Context, rawURL string, headers map[string]string, maxBytes int64, admit func() error) ([]byte, *url.URL, error) {
 	client := *e.client
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -134,6 +140,9 @@ func (e *Engine) FetchDocumentLimited(ctx context.Context, rawURL string, header
 	var status *statusError
 	if errors.As(err, &status) && status.code == http.StatusTooManyRequests {
 		return nil, nil, ErrDocumentThrottled
+	}
+	if errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden) {
+		return nil, nil, fmt.Errorf("%w: %w", ErrDocumentUnauthorized, err)
 	}
 	return data, finalURL, err
 }

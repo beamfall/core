@@ -93,6 +93,24 @@ if [ -n "${FIRST_PARTY_BUILDS:-}" ]; then
   first_party_ldflag=" -X github.com/beamfall/core/internal/capabilities.FirstPartyBuildManifest=${first_party_catalog}"
 fi
 
+# Podcast Index project key (CORE-3005). PI_KEY and PI_SECRET come from the
+# release secure store and join the bundled pairs; they are never echoed, and
+# a release without them ships no key, as a source build does.
+bundled_credentials="${BEAMFALL_BUNDLED_CREDENTIALS:-}"
+if [ -n "${PI_KEY:-}" ] || [ -n "${PI_SECRET:-}" ]; then
+  if [ -z "${PI_KEY:-}" ] || [ -z "${PI_SECRET:-}" ]; then
+    echo "release: PI_KEY and PI_SECRET must be set together" >&2
+    exit 1
+  fi
+  case "${PI_KEY}${PI_SECRET}" in
+    *[[:space:],\'\"]*)
+      echo "release: PI_KEY or PI_SECRET holds a character the bundled pair list cannot carry" >&2
+      exit 1
+      ;;
+  esac
+  bundled_credentials="${bundled_credentials:+${bundled_credentials},}podcast-index-key=${PI_KEY},podcast-index-secret=${PI_SECRET}"
+fi
+
 for target in "${targets[@]}"; do
   GOOS="${target%/*}"
   GOARCH="${target#*/}"
@@ -102,11 +120,12 @@ for target in "${targets[@]}"; do
   mkdir -p "${work}"
 
   # BEAMFALL_BUNDLED_CREDENTIALS (ref=value,...) carries Beamfall's own
-  # metadata project keys into official builds (internal/app.BundledCredentials);
-  # unset, the build ships none and owners register their own.
+  # metadata project keys, plus the Podcast Index pair above, into official
+  # builds (internal/app.BundledCredentials); unset, the build ships none and
+  # owners register their own.
   CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" \
     go build -trimpath \
-      -ldflags="-s -w -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${BEAMFALL_BUNDLED_CREDENTIALS:-}" \
+      -ldflags="-s -w -X github.com/beamfall/core/internal/capabilities.ReleaseVersion=${VERSION} -X github.com/beamfall/core/internal/capabilities.ReleaseBuildDate=${BUILD_DATE} -X github.com/beamfall/core/internal/capabilities.SourceOfferURL=${offer_url}${first_party_ldflag} -X github.com/beamfall/core/internal/app.BundledCredentials=${bundled_credentials}" \
       -o "${work}/beamfall" ./cmd/beamfall
 
   python3 "${ROOT}/script/source-artifact.py" write \
