@@ -209,14 +209,23 @@ func (s *Store) beginHistoryDeletionTx(ctx context.Context, tx *sql.Tx, operatio
 // report: the token must be current, and the event ID is recorded in the
 // owner's ledger for the Device. A token mismatch answers ErrHistoryMismatch
 // before the ledger is consulted (core checks the token first); a recorded
-// event ID answers ErrHistoryEventDuplicate. Either way the caller rolls back.
-func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard HistoryGuard, deviceID string, eventTimeMS int64) error {
+// event ID answers ErrHistoryEventDuplicate. A current token that predates a
+// purge of mediaID answers errHistoryMediaFenced, which is ErrHistoryMismatch
+// to callers. Either way the caller rolls back.
+func (s *Store) guardHistoryReportTx(ctx context.Context, tx *sql.Tx, guard HistoryGuard, mediaID MediaID, deviceID string, eventTimeMS int64) error {
 	ok, err := historyTokenMatches(ctx, tx, guard.OwnerID, guard.ExpectedToken)
 	if err != nil {
 		return err
 	}
 	if !ok {
 		return ErrHistoryMismatch
+	}
+	// A token issued before the Media was purged cannot prove the report was
+	// observed after the purge (CORE-3628).
+	if _, fenced, err := mediaPurgeFenceStampTx(ctx, tx, guard.OwnerID, mediaID); err != nil {
+		return err
+	} else if fenced {
+		return errHistoryMediaFenced
 	}
 	if err := ValidateHistoryEventID(guard.EventID); err != nil {
 		return err
@@ -259,7 +268,7 @@ func (s *Store) historyWriteAllowedTx(ctx context.Context, tx *sql.Tx, owner Pro
 		if owner == "" || progress.History.OwnerID != owner {
 			return ErrHistoryMismatch
 		}
-		return s.guardHistoryReportTx(ctx, tx, progress.History, string(progress.DeviceID), progress.EventTimeMS)
+		return s.guardHistoryReportTx(ctx, tx, progress.History, progress.MediaID, string(progress.DeviceID), progress.EventTimeMS)
 	}
 	return historyOwnerLiveTx(ctx, tx, owner)
 }

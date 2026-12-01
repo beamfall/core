@@ -239,6 +239,15 @@ func (s *Store) UpsertPlaybackProgressWithProvenance(ctx context.Context, progre
 	}
 	defer tx.Rollback()
 	if err := s.historyWriteAllowedTx(ctx, tx, owner, progress); err != nil {
+		if errors.Is(err, errHistoryMediaFenced) {
+			// Release the events writer, then move the owner past the fence so
+			// only reports that may predate the purge are refused.
+			_ = tx.Rollback()
+			if replaceErr := s.replaceFencedHistoryToken(ctx, progress.History, progress.MediaID); replaceErr != nil {
+				return replaceErr
+			}
+			return ErrHistoryMismatch
+		}
 		return err
 	}
 	if err := appendPlaybackProjectionEvent(ctx, tx, event); err != nil {
