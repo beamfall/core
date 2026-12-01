@@ -133,6 +133,41 @@ export function noteProfileRefusal(
   profileMismatchHandler?.();
 }
 
+/** The closed reason a managed Profile's session carries once its access
+ * schedule has ended (CORE-2950): a 403 whose GraphQL error, or REST body,
+ * names ACCESS_SCHEDULE_ENDED. The session stays valid. */
+export const ACCESS_SCHEDULE_ENDED = "ACCESS_SCHEDULE_ENDED";
+
+function carriesAccessScheduleEnded(status: number, payload: unknown): boolean {
+  if (status !== 403 || typeof payload !== "object" || payload === null) return false;
+  const body = payload as { reason?: unknown; errors?: { extensions?: { reason?: unknown } }[] };
+  if (body.reason === ACCESS_SCHEDULE_ENDED) return true;
+  if (!Array.isArray(body.errors)) return false;
+  return body.errors.some((error) => error?.extensions?.reason === ACCESS_SCHEDULE_ENDED);
+}
+
+/** Whether `err` is the refusal for a managed Profile whose access schedule ended. */
+export function isAccessScheduleEnded(err: unknown): boolean {
+  return err instanceof ApiError && carriesAccessScheduleEnded(err.status, err.payload);
+}
+
+let accessEndedHandler: (() => void) | undefined;
+
+/**
+ * Register what a schedule-ended refusal for the Profile this tab shows does
+ * (the session spine reads the identity again and shows the ended state).
+ * Call with no argument to unregister.
+ */
+export function setAccessEndedHandler(handler?: () => void): void {
+  accessEndedHandler = handler;
+}
+
+function noteAccessEnded(sentProfile: string | undefined, status: number, payload: unknown): void {
+  if (sentProfile === undefined || sentProfile !== expectedProfileID) return;
+  if (!carriesAccessScheduleEnded(status, payload)) return;
+  accessEndedHandler?.();
+}
+
 let requestGuard: ((path: string) => void) | undefined;
 
 /** Install the app-wide guard that can stop normal API use after terminal compatibility. */
@@ -314,6 +349,7 @@ async function requestJSON<T>(
     if (!response.ok) {
       const payload = parseErrorPayload(bytes);
       noteProfileRefusal(sentProfile, response.status, payload);
+      noteAccessEnded(sentProfile, response.status, payload);
       throw new ApiError(`${method} ${path} failed`, response.status, payload);
     }
     const body = parseJSONBody<T>(bytes, path, response.status);

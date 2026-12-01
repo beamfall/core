@@ -193,6 +193,7 @@ function Probe() {
       <span data-testid="revealed">{String(session.revealed)}</span>
       <span data-testid="manager">{String(session.isManager)}</span>
       <span data-testid="enroll">{String(session.needsEnroll)}</span>
+      <span data-testid="ended">{String(session.accessEnded)}</span>
       <span data-testid="manifest">{session.manifest?.navigation[0]?.id ?? "none"}</span>
       <span data-testid="profiles">{session.profiles.length}</span>
       <span data-testid="roster">
@@ -873,7 +874,50 @@ describe("SessionProvider identity-epoch fetch lifecycle", () => {
     await waitFor(() => expect(screen.getByTestId("enroll")).toHaveTextContent("true"));
     expect(renewSession).toHaveBeenCalledTimes(1);
     expect(performHandshake).toHaveBeenCalledTimes(1);
-    expect(fetchCurrentSession).not.toHaveBeenCalled();
+    // The one session read is the ended-schedule probe (CORE-3794).
+    expect(fetchCurrentSession).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("ended")).toHaveTextContent("false");
+  });
+
+  it("shows the ended state, not enroll, when the handshake refuses an ended schedule", async () => {
+    vi.mocked(performHandshake).mockRejectedValueOnce(new ApiError("invalid session", 401));
+    vi.mocked(fetchCurrentSession).mockRejectedValueOnce(
+      new ApiError("POST /api/graphql failed", 403, {
+        errors: [
+          {
+            message: "access schedule ended",
+            extensions: { code: "FORBIDDEN", reason: "ACCESS_SCHEDULE_ENDED" },
+          },
+        ],
+      }),
+    );
+    render(
+      <SessionProvider>
+        <Probe />
+      </SessionProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("ended")).toHaveTextContent("true"));
+    expect(screen.getByTestId("enroll")).toHaveTextContent("false");
+    expect(screen.getByTestId("profile")).toHaveTextContent("none");
+  });
+
+  it("shows the ended state when the session read carries the schedule reason", async () => {
+    vi.mocked(fetchCurrentSession).mockRejectedValueOnce(
+      new ApiError("POST /api/graphql failed", 403, {
+        errors: [{ message: "access schedule ended", extensions: { reason: "ACCESS_SCHEDULE_ENDED" } }],
+      }),
+    );
+    render(
+      <SessionProvider>
+        <Probe />
+      </SessionProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("ended")).toHaveTextContent("true"));
+    expect(screen.getByTestId("enroll")).toHaveTextContent("false");
+    expect(renewSession).not.toHaveBeenCalled();
+    expect(fetchCurrentSession).toHaveBeenCalledTimes(1);
   });
 
   it("asks to enroll when the retried handshake is refused again", async () => {
@@ -890,7 +934,8 @@ describe("SessionProvider identity-epoch fetch lifecycle", () => {
     await waitFor(() => expect(screen.getByTestId("enroll")).toHaveTextContent("true"));
     expect(renewSession).toHaveBeenCalledTimes(1);
     expect(performHandshake).toHaveBeenCalledTimes(2);
-    expect(fetchCurrentSession).not.toHaveBeenCalled();
+    // The one session read is the ended-schedule probe (CORE-3794).
+    expect(fetchCurrentSession).toHaveBeenCalledTimes(1);
   });
 
   it("does not renew on a 403", async () => {

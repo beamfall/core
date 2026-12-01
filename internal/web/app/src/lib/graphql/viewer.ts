@@ -131,6 +131,46 @@ export async function fetchCurrentSession(signal?: AbortSignal): Promise<Session
   );
 }
 
+// --- More time after the access schedule ended (ADR-0039 §2, CORE-3794) ---
+
+/** One extension request: status is pending, approved, denied or expired. */
+export interface ExtensionRequestStatus {
+  id: string;
+  status: string;
+  grantMinutes: number;
+}
+
+const REQUEST_SCHEDULE_EXTENSION_MUTATION =
+  'mutation RequestScheduleExtension { requestExtension(triggerSource: "schedule") { id status grantMinutes } }';
+
+/**
+ * Ask the household's adults for more time once this managed Profile's access
+ * schedule has ended. The server accepts this operation, and only this and the
+ * status read below, from a session outside its schedule.
+ */
+export async function requestScheduleExtension(): Promise<ExtensionRequestStatus> {
+  const data = await graphql<{ requestExtension: ExtensionRequestStatus }>(
+    REQUEST_SCHEDULE_EXTENSION_MUTATION,
+  );
+  return data.requestExtension;
+}
+
+const EXTENSION_REQUEST_QUERY =
+  "query ExtensionRequest($id: String!) { extensionRequest(id: $id) { id status grantMinutes } }";
+
+/** Read the outcome of this Profile's own extension request. */
+export async function fetchExtensionRequest(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ExtensionRequestStatus> {
+  const data = await graphql<{ extensionRequest: ExtensionRequestStatus }>(
+    EXTENSION_REQUEST_QUERY,
+    { id },
+    signal,
+  );
+  return data.extensionRequest;
+}
+
 const PROFILES_QUERY = "query Profiles { profiles { id name kind avatar pictureURL entryPinSet } }";
 
 /** Profiles — the profile-picker roster. */
