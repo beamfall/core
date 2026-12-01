@@ -890,7 +890,7 @@ func restoreVersionMergeFactsTx(ctx context.Context, tx *sql.Tx, state versionMe
 // certification ceiling and access grants. A merge runs only on the shared
 // catalog, so the shared-catalog clause applies.
 func certifiedMediaTx(ctx context.Context, tx *sql.Tx, filter LibraryFilter, ids ...MediaID) (bool, error) {
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if certClause == "" {
 		return true, nil
 	}

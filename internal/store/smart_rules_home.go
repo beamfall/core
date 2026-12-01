@@ -344,7 +344,7 @@ func (s *Store) FilterMediaByRules(
 	}
 	whereSQL, whereArgs := compileRuleGroupSQL(compiled, s.serverNow())
 	args = append(args, whereArgs...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 
 	// #nosec G202 -- placeholders and fixed SQL fragments only; all values bound.
@@ -432,7 +432,7 @@ func (s *Store) smartRuleGroupQueryLocked(
 	}
 	whereSQL, whereArgs := compileRuleGroupSQL(compiled, s.serverNow())
 	args = append(args, whereArgs...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 
 	// #nosec G202 -- fixed SQL fragments and bound placeholders only.

@@ -366,7 +366,7 @@ func (s *Store) trashedMediaSQL(ctx context.Context, filter LibraryFilter) ([]Tr
 // a merge to undo, not a deletion to restore. A Version merge never runs in an
 // encrypted Library, so the survivor is always in the shared catalog.
 func (s *Store) hideUnseenMergeSurvivors(ctx context.Context, entries []TrashedMedia, filter LibraryFilter) error {
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if certClause == "" {
 		return nil
 	}

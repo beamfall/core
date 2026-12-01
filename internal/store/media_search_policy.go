@@ -131,9 +131,9 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 	var certClause string
 	var certArgs []any
 	if pluginID == "" {
-		certClause, certArgs = certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = mediaVisibilitySQL(filter)
 	} else {
-		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 	}
 	args = append(args, certArgs...)
 	sectionClause, sectionArgs := scope.catalogPredicate(ids)

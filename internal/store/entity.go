@@ -996,7 +996,7 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if library, encrypted, err := s.encryptedLibraryForReaderLocked(ctx, plane.reader); err != nil {
 		return nil, err
 	} else if encrypted {
@@ -1006,7 +1006,7 @@ func (s *Store) mediaForEntitySQL(ctx context.Context, entityID EntityID, filter
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 	}
 	args = append(args, certArgs...)
 	extrasClause := ""
@@ -1147,7 +1147,7 @@ func (s *Store) DepthAwareMediaCount(ctx context.Context, entityID EntityID, par
 		libArgs[i] = id
 	}
 	libIn := strings.Join(placeholders, ", ")
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 
 	// subtree gathers the context Entity and every descendant reachable by
 	// climbing the child→parent relation in reverse (a child's row points
@@ -1793,7 +1793,7 @@ func (s *Store) MediaRelationsOf(ctx context.Context, toMediaID MediaID, relatio
 		return []Media{}, nil
 	}
 	libraries, libraryArgs := libraryIDPlaceholders(visibleLibraries)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if library, encrypted, err := s.encryptedLibraryForReaderLocked(ctx, plane.reader); err != nil {
 		return nil, err
 	} else if encrypted {
@@ -1801,7 +1801,7 @@ func (s *Store) MediaRelationsOf(ctx context.Context, toMediaID MediaID, relatio
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 	}
 	args := make([]any, 0, 2+len(libraryArgs)+len(certArgs)+2)
 	args = append(args, toMediaID, relation)
@@ -1917,7 +1917,7 @@ func (s *Store) entityRelationVisibleSQLLocked(ctx context.Context, plane catalo
 	}
 	entityLibraries, entityLibraryArgs := libraryIDPlaceholders(visibleLibraries)
 	mediaLibraries, mediaLibraryArgs := libraryIDPlaceholders(visibleLibraries)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if library, encrypted, err := s.encryptedLibraryForReaderLocked(ctx, plane.reader); err != nil {
 		return "", nil, err
 	} else if encrypted {
@@ -1925,7 +1925,7 @@ func (s *Store) entityRelationVisibleSQLLocked(ctx context.Context, plane catalo
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 	}
 	args := make([]any, 0, len(entityLibraryArgs)+len(mediaLibraryArgs)+len(certArgs))
 	args = append(args, entityLibraryArgs...)

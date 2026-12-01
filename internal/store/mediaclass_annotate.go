@@ -267,13 +267,13 @@ func (s *Store) annotateEntityCardsLocked(ctx context.Context, filter LibraryFil
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		certClause, certArgs := planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs := planeMediaVisibilitySQL(pluginID, filter)
 		if err := read(db.reader, []LibraryID{library.ID}, certClause, certArgs); err != nil {
 			return nil, err
 		}
 	}
 	if len(publicIDs) > 0 {
-		certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs := mediaVisibilitySQL(filter)
 		if err := read(s.catalogR, publicIDs, certClause, certArgs); err != nil {
 			return nil, err
 		}

@@ -186,4 +186,6 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// CORE-3804 adds 0159_media_hidden, one row per Hidden Media keyed by Media
+// id, probed by primary key from the shared Media visibility clause.
+const schemaFreezeCatalogMigrations = 155

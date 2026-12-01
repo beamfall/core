@@ -151,10 +151,10 @@ func (s *Store) entityTreeMediaLocked(ctx context.Context, entityID EntityID, pa
 		return nil, nil
 	}
 	libIn := strings.TrimSuffix(strings.Repeat("?, ", len(libArgs)), ", ")
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if plane.encrypted {
 		// The plane has no library table for the shared clause to join.
-		certClause, certArgs = planeCertificationFilterSQL(planePluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(planePluginID, filter)
 	}
 	// No declared relation leaves the list matching nothing: a flat tree.
 	relationIn := "NULL"

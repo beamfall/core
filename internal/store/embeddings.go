@@ -337,7 +337,7 @@ func (s *Store) semanticSearchSQL(ctx context.Context, filter LibraryFilter, kin
 		args = append(args, id)
 	}
 	args = append(args, string(kind), len(queryVector))
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	args = append(args, candidateLimit)
 
@@ -662,7 +662,7 @@ func (s *Store) embeddingsForMediaLocked(ctx context.Context, ids []MediaID, fil
 	for id := range visible {
 		visibleIDs = append(visibleIDs, id)
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 
 	const chunkSize = 400
 	for start := 0; start < len(ids); start += chunkSize {

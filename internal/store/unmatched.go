@@ -155,7 +155,7 @@ func (s *Store) UnmatchedItems(ctx context.Context, filter LibraryFilter, page .
 	if len(visibleLibraries) == 0 {
 		return []UnmatchedItem{}, nil
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	var private []catalogPlane
 	for _, plane := range s.registeredEncryptedPlanesLocked() {
 		if slices.Contains(visibleLibraries, plane.libraryID) {
@@ -185,7 +185,7 @@ func (s *Store) UnmatchedItems(ctx context.Context, filter LibraryFilter, page .
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		planeCert, planeArgs := planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		planeCert, planeArgs := planeMediaVisibilitySQL(pluginID, filter)
 		items, err := unmatchedItemsFrom(ctx, plane.reader, []LibraryID{plane.libraryID}, planeCert, planeArgs, window, 0)
 		if err != nil {
 			return nil, err
