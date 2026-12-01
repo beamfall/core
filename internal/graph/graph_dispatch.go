@@ -531,6 +531,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	167: dispatchFieldBlock167,
 	168: dispatchFieldBlock168,
 	169: dispatchFieldBlock169,
+	170: dispatchFieldBlock170,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -689,6 +690,9 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"livesourcepage":                     newFieldHandler("liveSourcePage", "liveSourcePage", fieldRead, roleSession, 164),
 	"liveschedule":                       newFieldHandler("liveSchedule", "liveSchedule", fieldRead, roleSession, 164),
 	"liveschedulepage":                   newFieldHandler("liveSchedulePage", "liveSchedulePage", fieldRead, roleSession, 164),
+	"combinemedia":                       newFieldHandler("combineMedia", "combineMedia", fieldMutation, roleSession|roleManager, 170),
+	"splitmedia":                         newFieldHandler("splitMedia", "splitMedia", fieldMutation, roleSession|roleManager, 170),
+	"reorderparts":                       newFieldHandler("reorderParts", "reorderParts", fieldMutation, roleSession|roleManager, 170),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
@@ -5434,6 +5438,34 @@ func dispatchFieldBlock169(dispatch *fieldDispatchContext) response {
 	if fields["livesourceconfig"] {
 		result, err := h.liveSourceConfig(ctx, scope, req)
 		if resp := resolveField(dispatch, "livesourceconfig", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// Operator Part edits (CORE-3137, resolvers in graph_media_parts.go).
+func dispatchFieldBlock170(dispatch *fieldDispatchContext) response {
+	h := dispatch.handler
+	ctx := dispatch.ctx
+	scope := dispatch.scope
+	req := dispatch.req
+	fields := dispatch.fields
+	if fields["combinemedia"] {
+		result, err := h.combineMedia(ctx, scope, req)
+		if resp := resolveField(dispatch, "combinemedia", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["splitmedia"] {
+		result, err := h.splitMedia(ctx, scope, req)
+		if resp := resolveField(dispatch, "splitmedia", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["reorderparts"] {
+		result, err := h.reorderParts(ctx, scope, req)
+		if resp := resolveField(dispatch, "reorderparts", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

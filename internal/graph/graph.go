@@ -7948,6 +7948,9 @@ var mutationFields = map[string]bool{
 	"fixmatch":                           true,
 	"setmediarelation":                   true,
 	"removemediarelation":                true,
+	"combinemedia":                       true, // CORE-3137 (ADR-0068 amendment H): operator Part edits
+	"splitmedia":                         true,
+	"reorderparts":                       true,
 	"clearmediaordinal":                  true,
 	"dismissunmatched":                   true,
 	"createmediafromunmatched":           true, // METAPARITY-6 (ADR-0068 §A): hand-authored no-match Media

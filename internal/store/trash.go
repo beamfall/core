@@ -197,14 +197,17 @@ func (s *Store) TrashMediaRetiredByScan(ctx context.Context, libraryID LibraryID
 var ErrRestoreMergedVersion = errors.New("this item was merged into another item as a Version; undo the merge to split it back")
 
 // mergedAsVersion reports whether a version merge that has not been undone
-// trashed this Media. Every path that clears a Media's trashed_at_ms, other
+// trashed this Media, or a live combine (CORE-3137) left it an empty
+// tombstone whose Parts now play on another Media. Every path that clears a Media's trashed_at_ms, other
 // than that merge's own undo, refuses such a Media.
 func mergedAsVersion(ctx context.Context, q queryRower, id MediaID) (bool, error) {
 	var merged bool
 	err := q.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM op_batch_item i JOIN op_batch b ON b.id = i.batch_id
-		               WHERE i.media_id = ? AND b.kind = ? AND b.undone_at_ms = 0)
-	`, id, opKindMergeVersion).Scan(&merged)
+		               WHERE i.media_id = ? AND b.undone_at_ms = 0
+		                 AND (b.kind = ? OR b.kind = ? AND NOT EXISTS (
+		                   SELECT 1 FROM media_file f WHERE f.media_id = i.media_id AND f.missing_at_ms IS NULL)))
+	`, id, opKindMergeVersion, opKindCombineMedia).Scan(&merged)
 	return merged, err
 }
 

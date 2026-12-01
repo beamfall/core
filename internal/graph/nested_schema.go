@@ -345,6 +345,9 @@ var resultTypes = map[string]any{
 	"upsertentityrelation":               RelationWriteResult{},
 	"setmediarelation":                   RelationWriteResult{},
 	"removemediarelation":                RelationWriteResult{},
+	"combinemedia":                       BatchResultInfo{},
+	"splitmedia":                         BatchResultInfo{},
+	"reorderparts":                       BatchResultInfo{},
 	"linkmediarelation":                  RelationWriteResult{},
 	"undobatch":                          BatchResultInfo{},
 	"identifyapply":                      MediaInfo{},
@@ -559,6 +562,18 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "kind", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},
 		{Name: "query", Kind: "string"},
+	},
+	"combinemedia": {
+		{Name: "sourceMediaIDs", Kind: "list", Elem: &NestedArgument{Kind: "string"}},
+		{Name: "targetMediaID", Kind: "string"},
+	},
+	"splitmedia": {
+		{Name: "mediaID", Kind: "string"},
+		{Name: "partIDs", Kind: "list", Elem: &NestedArgument{Kind: "string"}},
+	},
+	"reorderparts": {
+		{Name: "mediaID", Kind: "string"},
+		{Name: "partIDs", Kind: "list", Elem: &NestedArgument{Kind: "string"}},
 	},
 	"setmediarelation": {
 		{Name: "attributes", Kind: "map", Optional: true, Elem: &NestedArgument{Kind: "string"}},
