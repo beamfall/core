@@ -2631,6 +2631,14 @@ func primedAACGrid(source store.MediaFileStream, audioProfile ffmpeg.AudioProfil
 // honest by construction. RESOLUTION is declared only when the source
 // dimensions are known. CODECS is declared only when codecs is set and the
 // rung's codec string is exact (rungCodecs, CORE-216).
+//
+// CLOSED-CAPTIONS=NONE tells the player a variant carries no in-band
+// CEA-608/708 captions, so AVPlayer does not list a phantom CC option beside
+// the client's own subtitle overlay (CORE-1959). Every rung the server encodes
+// or that has no video qualifies: Beamfall subtitles are served out of band and
+// re-encodes drop A53 captions where the encoder allows it. A copied video
+// stream keeps the source's SEI untouched, so a CopyVideo rung makes no claim
+// and the player decides from the bitstream.
 func masterPlaylist(rungs []Rung, codecs bool) string {
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n")
@@ -2642,6 +2650,9 @@ func masterPlaylist(rungs []Rung, codecs bool) string {
 		}
 		if tag := rungCodecs(rung); codecs && tag != "" {
 			fmt.Fprintf(&b, ",CODECS=%q", tag)
+		}
+		if !rung.CopyVideo {
+			b.WriteString(",CLOSED-CAPTIONS=NONE")
 		}
 		b.WriteString("\n")
 		b.WriteString(rung.ID + "/index.m3u8\n")
