@@ -184,7 +184,8 @@ package store
 // erasure clear a revision's actor and adds the artwork retry columns, read
 // through a partial due index by the artwork worker only.
 // Encrypted-library 0029 (CORE-3137) mirrors catalog 0166's media_file Part pin.
+// Encrypted-library 0030 (CORE-2987) mirrors catalog 0167's motion Part pairing.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 29
+	schemaFreezeEncryptedLibraryMigrations = 30
 )

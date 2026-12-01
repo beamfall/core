@@ -205,4 +205,7 @@ package store
 // read through a partial due index by the artwork worker only.
 // CORE-3137 adds 0166_media_file_part_pin, the media_file.part_pinned flag an
 // operator Part edit sets so a rescan keeps the combined or reordered Parts.
-const schemaFreezeCatalogMigrations = 162
+// CORE-2987 adds 0167_media_motion_part, the still-to-motion Media pairing.
+// Discovery Sources gain one primary-key/unique-index probe through
+// mediaExcludeExtrasClause; no outer query shape or index choice changes.
+const schemaFreezeCatalogMigrations = 163
