@@ -1,5 +1,4 @@
 import {
-  createContext,
   type ReactNode,
   useCallback,
   useContext,
@@ -98,6 +97,7 @@ async function handshakeRenewingOnce(
   }
 }
 
+import { SessionContext } from "@/lib/sessionContext";
 import { clearViewerCache, viewerIdentityKey } from "@/lib/viewerCache";
 
 // The app-wide session spine every area consumes. Bootstraps the bound
@@ -139,8 +139,6 @@ export interface SessionState {
    */
   refreshSession: (confirmed?: { profileID: string; subtitleLanguages: string[] }) => Promise<void>;
 }
-
-const SessionContext = createContext<SessionState | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
