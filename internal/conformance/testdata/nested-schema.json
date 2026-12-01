@@ -7669,6 +7669,21 @@
         "kind": "scalar"
       },
       {
+        "name": "pinArmed",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinAttemptsRemaining",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinEnrolled",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
         "name": "provisioned",
         "kind": "scalar"
       },
@@ -7766,6 +7781,54 @@
             "kind": "scalar"
           }
         ]
+      }
+    ]
+  },
+  {
+    "field": "enrolllibrarypin",
+    "kind": "object",
+    "children": [
+      {
+        "name": "keyLocusClass",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "keyLocusDisclosure",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "pinArmed",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinAttemptsRemaining",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinEnrolled",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "provisioned",
+        "kind": "scalar"
+      },
+      {
+        "name": "sealed",
+        "kind": "scalar"
+      },
+      {
+        "name": "unsealMode",
+        "kind": "scalar",
+        "optional": true
       }
     ]
   },
@@ -47002,6 +47065,21 @@
             "kind": "scalar"
           },
           {
+            "name": "pinArmed",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "pinAttemptsRemaining",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "pinEnrolled",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "provisioned",
             "kind": "scalar"
           },
@@ -49378,6 +49456,54 @@
       },
       {
         "name": "mediaID",
+        "kind": "scalar",
+        "optional": true
+      }
+    ]
+  },
+  {
+    "field": "removelibrarypin",
+    "kind": "object",
+    "children": [
+      {
+        "name": "keyLocusClass",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "keyLocusDisclosure",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "pinArmed",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinAttemptsRemaining",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinEnrolled",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "provisioned",
+        "kind": "scalar"
+      },
+      {
+        "name": "sealed",
+        "kind": "scalar"
+      },
+      {
+        "name": "unsealMode",
         "kind": "scalar",
         "optional": true
       }
@@ -52201,6 +52327,21 @@
             "kind": "scalar"
           },
           {
+            "name": "pinArmed",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "pinAttemptsRemaining",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
+            "name": "pinEnrolled",
+            "kind": "scalar",
+            "optional": true
+          },
+          {
             "name": "provisioned",
             "kind": "scalar"
           },
@@ -54650,6 +54791,21 @@
       {
         "name": "libraryID",
         "kind": "scalar"
+      },
+      {
+        "name": "pinArmed",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinAttemptsRemaining",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinEnrolled",
+        "kind": "scalar",
+        "optional": true
       },
       {
         "name": "provisioned",
@@ -69553,6 +69709,54 @@
     ]
   },
   {
+    "field": "unlocklibrarywithpin",
+    "kind": "object",
+    "children": [
+      {
+        "name": "keyLocusClass",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "keyLocusDisclosure",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "libraryID",
+        "kind": "scalar"
+      },
+      {
+        "name": "pinArmed",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinAttemptsRemaining",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinEnrolled",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "provisioned",
+        "kind": "scalar"
+      },
+      {
+        "name": "sealed",
+        "kind": "scalar"
+      },
+      {
+        "name": "unsealMode",
+        "kind": "scalar",
+        "optional": true
+      }
+    ]
+  },
+  {
     "field": "unmatchedqueue",
     "kind": "object",
     "children": [
@@ -69721,6 +69925,21 @@
       {
         "name": "libraryID",
         "kind": "scalar"
+      },
+      {
+        "name": "pinArmed",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinAttemptsRemaining",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "pinEnrolled",
+        "kind": "scalar",
+        "optional": true
       },
       {
         "name": "provisioned",

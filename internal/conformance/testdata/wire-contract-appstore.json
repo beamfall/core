@@ -468,6 +468,11 @@
       "tier": "session"
     },
     {
+      "field": "enrolllibrarypin",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "entitiesformedia",
       "effect": "read",
       "tier": "session"
@@ -1268,6 +1273,11 @@
       "tier": "session"
     },
     {
+      "field": "removelibrarypin",
+      "effect": "write",
+      "tier": "admin"
+    },
+    {
       "field": "removemediarelation",
       "effect": "write",
       "tier": "session"
@@ -1986,6 +1996,11 @@
       "field": "unlinkscrobble",
       "effect": "write",
       "tier": "session"
+    },
+    {
+      "field": "unlocklibrarywithpin",
+      "effect": "write",
+      "tier": "admin"
     },
     {
       "field": "unmatchedqueue",
@@ -9553,6 +9568,21 @@
           "kind": "scalar"
         },
         {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
           "name": "provisioned",
           "kind": "scalar"
         },
@@ -9650,6 +9680,54 @@
               "kind": "scalar"
             }
           ]
+        }
+      ]
+    },
+    {
+      "field": "enrolllibrarypin",
+      "kind": "object",
+      "children": [
+        {
+          "name": "keyLocusClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "keyLocusDisclosure",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "provisioned",
+          "kind": "scalar"
+        },
+        {
+          "name": "sealed",
+          "kind": "scalar"
+        },
+        {
+          "name": "unsealMode",
+          "kind": "scalar",
+          "optional": true
         }
       ]
     },
@@ -48582,6 +48660,21 @@
               "kind": "scalar"
             },
             {
+              "name": "pinArmed",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinAttemptsRemaining",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinEnrolled",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "provisioned",
               "kind": "scalar"
             },
@@ -50848,6 +50941,54 @@
         },
         {
           "name": "mediaID",
+          "kind": "scalar",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "field": "removelibrarypin",
+      "kind": "object",
+      "children": [
+        {
+          "name": "keyLocusClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "keyLocusDisclosure",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "provisioned",
+          "kind": "scalar"
+        },
+        {
+          "name": "sealed",
+          "kind": "scalar"
+        },
+        {
+          "name": "unsealMode",
           "kind": "scalar",
           "optional": true
         }
@@ -53627,6 +53768,21 @@
               "kind": "scalar"
             },
             {
+              "name": "pinArmed",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinAttemptsRemaining",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
+              "name": "pinEnrolled",
+              "kind": "scalar",
+              "optional": true
+            },
+            {
               "name": "provisioned",
               "kind": "scalar"
             },
@@ -55957,6 +56113,21 @@
         {
           "name": "libraryID",
           "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "provisioned",
@@ -70462,6 +70633,54 @@
       ]
     },
     {
+      "field": "unlocklibrarywithpin",
+      "kind": "object",
+      "children": [
+        {
+          "name": "keyLocusClass",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "keyLocusDisclosure",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "provisioned",
+          "kind": "scalar"
+        },
+        {
+          "name": "sealed",
+          "kind": "scalar"
+        },
+        {
+          "name": "unsealMode",
+          "kind": "scalar",
+          "optional": true
+        }
+      ]
+    },
+    {
       "field": "unmatchedqueue",
       "kind": "object",
       "children": [
@@ -70630,6 +70849,21 @@
         {
           "name": "libraryID",
           "kind": "scalar"
+        },
+        {
+          "name": "pinArmed",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinAttemptsRemaining",
+          "kind": "scalar",
+          "optional": true
+        },
+        {
+          "name": "pinEnrolled",
+          "kind": "scalar",
+          "optional": true
         },
         {
           "name": "provisioned",
@@ -72832,6 +73066,10 @@
         "effect": "read"
       },
       {
+        "field": "enrolllibrarypin",
+        "effect": "write"
+      },
+      {
         "field": "evictplaybackrenditioncache",
         "effect": "write"
       },
@@ -72978,6 +73216,10 @@
       {
         "field": "remoteaccess",
         "effect": "read"
+      },
+      {
+        "field": "removelibrarypin",
+        "effect": "write"
       },
       {
         "field": "reorderprofiles",
@@ -73209,6 +73451,10 @@
       },
       {
         "field": "uninstallplugindata",
+        "effect": "write"
+      },
+      {
+        "field": "unlocklibrarywithpin",
         "effect": "write"
       },
       {

@@ -465,6 +465,11 @@
     "tier": "session"
   },
   {
+    "field": "enrolllibrarypin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "entitiesformedia",
     "effect": "read",
     "tier": "session"
@@ -1265,6 +1270,11 @@
     "tier": "session"
   },
   {
+    "field": "removelibrarypin",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "removemediarelation",
     "effect": "write",
     "tier": "session"
@@ -1983,6 +1993,11 @@
     "field": "unlinkscrobble",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "unlocklibrarywithpin",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "unmatchedqueue",
