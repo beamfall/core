@@ -54,6 +54,8 @@ var originalScopedFields = []string{
 	"artworkcandidates",
 	"backup",
 	"backuphistory",
+	"batcheditapply",
+	"batcheditpreview",
 	"browseserverfolders",
 	"bulkeditapply",
 	"bulkeditpreview",

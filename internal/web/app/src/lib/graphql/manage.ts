@@ -17,6 +17,9 @@ import type {
   BackupKeyStatusInfo,
   BackupStatusInfo,
   BackupUpgradeGate,
+  BatchEditChangeInfo,
+  BatchEditInput,
+  BatchEditResultInfo,
   BatchResultInfo,
   BulkEditChangeInfo,
   BulkOpResult,
@@ -1399,6 +1402,30 @@ export async function bulkEditApply(
     fields,
   });
   return data.bulkEditApply;
+}
+
+const BATCH_EDIT_ROW =
+  "mediaID libraryID title problem old { name type value } new { name type value }";
+
+const BATCH_EDIT_PREVIEW_QUERY = `query BatchEditPreview($edits: [BatchEditInput!]!) { batchEditPreview(edits: $edits) { ${BATCH_EDIT_ROW} } }`;
+
+/** BatchEditPreview — preview per-item field edits; a bad row carries a problem and writes nothing. */
+export async function batchEditPreview(edits: BatchEditInput[]): Promise<BatchEditChangeInfo[]> {
+  const data = await graphql<{ batchEditPreview: BatchEditChangeInfo[] | null }>(
+    BATCH_EDIT_PREVIEW_QUERY,
+    { edits },
+  );
+  return data.batchEditPreview ?? [];
+}
+
+const BATCH_EDIT_APPLY_MUTATION = `mutation BatchEditApply($edits: [BatchEditInput!]!) { batchEditApply(edits: $edits) { batchID kind affected items { ${BATCH_EDIT_ROW} } } }`;
+
+/** BatchEditApply — apply per-item field edits at the manual tier as one undoable batch. */
+export async function batchEditApply(edits: BatchEditInput[]): Promise<BatchEditResultInfo> {
+  const data = await graphql<{ batchEditApply: BatchEditResultInfo }>(BATCH_EDIT_APPLY_MUTATION, {
+    edits,
+  });
+  return { ...data.batchEditApply, items: data.batchEditApply.items ?? [] };
 }
 
 const ORGANIZE_PREVIEW_QUERY =

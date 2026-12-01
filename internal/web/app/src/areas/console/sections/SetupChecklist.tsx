@@ -210,7 +210,7 @@ export function SetupChecklist() {
       {loading ? (
         <Skeleton className="h-48 w-full" />
       ) : failed || !data ? (
-        <ErrorState message="setupChecklistUnavailable" />
+        <ErrorState message="setupChecklistUnavailable" onRetry={refresh} />
       ) : (
         <div className="space-y-3">
           <div className="console-card">

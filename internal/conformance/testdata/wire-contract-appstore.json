@@ -128,6 +128,16 @@
       "tier": "admin"
     },
     {
+      "field": "batcheditapply",
+      "effect": "write",
+      "tier": "session"
+    },
+    {
+      "field": "batcheditpreview",
+      "effect": "read",
+      "tier": "session"
+    },
+    {
       "field": "batchrenamemanagedpaths",
       "effect": "write",
       "tier": "session"
@@ -4438,6 +4448,306 @@
         },
         {
           "name": "upgradeGate",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "batcheditapply",
+      "kind": "object",
+      "children": [
+        {
+          "name": "affected",
+          "kind": "scalar"
+        },
+        {
+          "name": "batchID",
+          "kind": "scalar"
+        },
+        {
+          "name": "items",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "libraryID",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaID",
+                "kind": "scalar"
+              },
+              {
+                "name": "new",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "type",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "old",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "name",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "type",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "problem",
+                "kind": "scalar"
+              },
+              {
+                "name": "title",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "libraryID",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "new",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "type",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "value",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "old",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "name",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "type",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "name": "name",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "type",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "value",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "problem",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "kind",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "batcheditpreview",
+      "kind": "object",
+      "children": [
+        {
+          "name": "libraryID",
+          "kind": "scalar"
+        },
+        {
+          "name": "mediaID",
+          "kind": "scalar"
+        },
+        {
+          "name": "new",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "name",
+                "kind": "scalar"
+              },
+              {
+                "name": "type",
+                "kind": "scalar"
+              },
+              {
+                "name": "value",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "name",
+              "kind": "scalar"
+            },
+            {
+              "name": "type",
+              "kind": "scalar"
+            },
+            {
+              "name": "value",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "old",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "name",
+                "kind": "scalar"
+              },
+              {
+                "name": "type",
+                "kind": "scalar"
+              },
+              {
+                "name": "value",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "name",
+              "kind": "scalar"
+            },
+            {
+              "name": "type",
+              "kind": "scalar"
+            },
+            {
+              "name": "value",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "problem",
+          "kind": "scalar"
+        },
+        {
+          "name": "title",
           "kind": "scalar"
         }
       ]

@@ -398,7 +398,7 @@ export function Webhooks() {
           </form>
         )}
         {hooks.loading && <Skeleton className="h-32 w-full" />}
-        {hooks.failed && <ErrorState message="webhooksLoadError" />}
+        {hooks.failed && <ErrorState message="webhooksLoadError" onRetry={hooks.refresh} />}
         {!hooks.loading && !hooks.failed && hooks.data?.length === 0 && (
           <EmptyState message="webhooksEmpty" />
         )}

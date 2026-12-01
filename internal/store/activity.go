@@ -232,6 +232,12 @@ const (
 	ActivityManagedFileMove    = "managed_file.move"
 	ActivityManagedFileDelete  = "managed_file.delete"
 	ActivityManagedFileRestore = "managed_file.restore"
+	// ActivityMediaUploadGrant* audit device upload grants (CORE-3807):
+	// mint and revoke from an Admin Session, and every upload session or
+	// commit made under a grant. TargetType is "media_upload_grant".
+	ActivityMediaUploadGrantCreate = "media_upload_grant.create"
+	ActivityMediaUploadGrantRevoke = "media_upload_grant.revoke"
+	ActivityMediaUploadGrantUse    = "media_upload_grant.use"
 	// ActivityEntityMerge audits an Entity merge: the
 	// loser folded into the winner and trashed, as one batch = one undo unit.
 	// TargetID is the op-batch id (the undo handle), TargetType "batch" — same

@@ -186,4 +186,6 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// CORE-3807 adds 0159_media_upload_grant, the hashed, revocable device upload
+// grants read only by the upload routes and the console list.
+const schemaFreezeCatalogMigrations = 155

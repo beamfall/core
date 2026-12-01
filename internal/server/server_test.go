@@ -119,6 +119,9 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/media/uploads/proposals", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads/targets", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/uploads/commit", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/media/upload-grants", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodGet, Pattern: "/api/media/upload-grants", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodDelete, Pattern: "/api/media/upload-grants/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/profiles/picture", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodDelete, Pattern: "/api/profiles/picture/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/profiles/picture/{id}", RevealClass: reveal.ContentBytes},
@@ -134,6 +137,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/media/subtitle-search", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/media/subtitle-download", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/media/proxy/", RevealClass: reveal.ContentBytes},
+		{Method: http.MethodGet, Pattern: "/api/media/live/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/pack/authority", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/pack/manifest/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/pack/content/", RevealClass: reveal.ContentBytes},
@@ -267,6 +271,9 @@ func TestStreamTokenByteRouteErrorsArePrivateAndUnstorable(t *testing.T) {
 	srv.SetProxyTee(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
 	})
+	srv.SetLiveTune(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "missing stream token", http.StatusUnauthorized)
+	})
 	paths := []string{
 		"/api/media/assets/",
 		"/api/media/subtitle/",
@@ -275,6 +282,7 @@ func TestStreamTokenByteRouteErrorsArePrivateAndUnstorable(t *testing.T) {
 		"/api/media/artwork-candidate/",
 		"/api/media/direct/",
 		"/api/media/proxy/",
+		"/api/media/live/",
 	}
 	for _, path := range paths {
 		t.Run(path, func(t *testing.T) {
@@ -1777,5 +1785,29 @@ func TestManifestServiceAcceptsContext(t *testing.T) {
 	}
 	if _, err := manifest.NewService(st, nil, nil).Document(context.Background(), scope); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestLiveRouteDispatchesAndDegrades covers the live tune route wiring: 503
+// unwired, dispatched once SetLiveTune is set, and never storable.
+func TestLiveRouteDispatchesAndDegrades(t *testing.T) {
+	srv := newTestServer(t)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/media/live/some-token/h264/index.m3u8", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired status = %d, want 503", rec.Code)
+	}
+	dispatched := false
+	srv.SetLiveTune(func(w http.ResponseWriter, _ *http.Request) {
+		dispatched = true
+		w.WriteHeader(http.StatusOK)
+	})
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/media/live/some-token/h264/index.m3u8", nil))
+	if !dispatched || rec.Code != http.StatusOK {
+		t.Fatalf("wired dispatch=%v status=%d, want dispatched + 200", dispatched, rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control = %q, want private, no-store", got)
 	}
 }

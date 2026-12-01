@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@/lib/api";
+import { ApiError, setExpectedProfile } from "@/lib/api";
 import { playerRecoveryStrings } from "@/strings/player-recovery";
 import {
   adjustmentApplied,
@@ -126,6 +126,27 @@ describe("fetchPlaybackInfo", () => {
     expect(
       (postJSON.mock.calls[0][1] as { capabilityProfile: object }).capabilityProfile,
     ).not.toHaveProperty("maxStreamingBitrate");
+  });
+
+  it("asks under the playing Profile's own quality step on this device (CORE-3714)", async () => {
+    setExpectedProfile("profile-a");
+    writeQualityChoice({ id: "480p", maxBitrate: 1_628_000 });
+    try {
+      await fetchPlaybackInfo("media-q");
+      expect(postJSON.mock.calls[0][1]).toMatchObject({
+        capabilityProfile: { maxStreamingBitrate: 1_628_000 },
+      });
+      setExpectedProfile("profile-b");
+      postJSON.mockClear();
+      await fetchPlaybackInfo("media-q");
+      expect(
+        (postJSON.mock.calls[0][1] as { capabilityProfile: object }).capabilityProfile,
+      ).not.toHaveProperty("maxStreamingBitrate");
+    } finally {
+      setExpectedProfile("profile-a");
+      writeQualityChoice(null);
+      setExpectedProfile();
+    }
   });
 
   it("asks for a key or tempo adjustment and omits the recorded one (CORE-1659)", async () => {

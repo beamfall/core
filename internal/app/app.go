@@ -42,6 +42,7 @@ import (
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/liveguide"
+	"github.com/beamfall/core/internal/livetune"
 	"github.com/beamfall/core/internal/logtail"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/mediahttp"
@@ -99,6 +100,7 @@ type App struct {
 	watcherDisabled bool
 	schedule        *schedulepkg.Service
 	proxyTee        *proxytee.Service
+	liveTune        *livetune.Manager
 	feedPreviews    *feedPreviewer
 	// webhook is the Webhook Emitter Integration Plugin and its console
 	// management surface. Endpoints are opt-in (ADR-0003): with none enabled
@@ -1033,6 +1035,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if len(hooks.LiveSourceProviders) > 0 {
 		scheduleService.Register(liveProviders.scheduleSpec())
 	}
+	// Live tune (ADR-0244 D4): one shared FFmpeg session per (source,
+	// rendition), fed from the egress-gated origin over stdin.
+	liveTune, err := newLiveTuner(cfg.DataDir, liveProviders, scrapeEngine, ffmpegRunner, resourceGovernor, logger)
+	if err != nil {
+		return nil, err
+	}
+	liveTuneOwned := true
+	defer func() {
+		if liveTuneOwned {
+			_ = liveTune.Close()
+		}
+	}()
 	if assetService.SonicAnalysisActive() {
 		enqueueSonicSweep(ctx, st, logger, jobWake)
 	}
@@ -1416,6 +1430,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		LibEncrypt:                   libEncryptManager,
 		EncryptedLibraryDBLifecycle:  hydrationBackfillOnUnseal{encryptedLibraryDBLifecycle: st, backfill: backfillHydration},
 		EncryptedGeneratedAssets:     assetService,
+		EncryptedArtwork:             artworkService,
 		EncryptedDerivativePurgers:   []graph.EncryptedDerivativePurger{mediaHTTP, encryptedPrecomputePurger{cacheRoot: precomputeCacheRoot}},
 		ExtensionPusher:              extensionPusher,
 		AccessRequestPusher:          accessRequestPusher,
@@ -1707,6 +1722,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	graphHandler.SetJellyfinCompatController(compatSettings)
 	srv.SetProxyTee(proxyTee.ServeProxy)
+	srv.SetLiveTune(livetune.NewHandler(liveTune, st, authService, tokenService).ServeHTTP)
+	playbackInfo.SetLiveTuner(liveTune)
 	srv.SetRemoteArtwork(remoteArtwork)
 	playbackInfo.SetFeedStreams(feedStreamRegistrar{
 		tee:     proxyTee,
@@ -1738,6 +1755,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		watcherDisabled:        watcherDisabled,
 		schedule:               scheduleService,
 		proxyTee:               proxyTee,
+		liveTune:               liveTune,
 		feedPreviews:           previewer,
 		webhook:                webhookManager,
 		scrobble:               scrobbleDispatcher,
@@ -1756,6 +1774,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		drainAfter:             time.After,
 	}
 	proxyTeeOwned = false
+	liveTuneOwned = false
 	watcherOwned = false
 	sessionsAndStoreOwned = false
 	return app, nil
@@ -2118,6 +2137,12 @@ func (a *App) checkpointRuntimeState() error {
 		}
 	}
 	err = errors.Join(err, a.hls.Close())
+	if a.liveTune != nil {
+		if closeErr := a.liveTune.Close(); closeErr != nil {
+			a.logger.Warn("live tune sessions close failed", "error", closeErr)
+			err = errors.Join(err, closeErr)
+		}
+	}
 	if a.proxyTee != nil {
 		if closeErr := a.proxyTee.Close(); closeErr != nil {
 			a.logger.Warn("proxy archive root close failed", "error", closeErr)
@@ -4579,6 +4604,30 @@ func (c appOperationDBCipher) UnsealDBFile(_ context.Context, libraryID store.Li
 func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.LibraryID, workingPath, ciphertextPath string) error {
 	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
+
+// SealObjectFile seals one Library object (CORE-3761 artwork) under the
+// boot-unseal operation key.
+func (c appOperationDBCipher) SealObjectFile(_ context.Context, libraryID store.LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error {
+	return c.cipher.EncryptFile(string(libraryID), plaintextPath, ciphertextPath, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+// SealObjectFile seals one Library object under the committed Library key.
+func (c appLibEncryptDBCipher) SealObjectFile(_ context.Context, libraryID store.LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error {
+	return c.manager.EncryptFile(string(libraryID), plaintextPath, ciphertextPath, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+var (
+	_ store.EncryptedObjectSealer = appOperationDBCipher{}
+	_ store.EncryptedObjectSealer = appLibEncryptDBCipher{}
+)
 
 // OpenDecryptReader adapts internal path-based reads to libencrypt's
 // context-bound, seekable reader.

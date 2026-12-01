@@ -204,6 +204,59 @@ type encoderRun struct {
 	paused      atomic.Bool
 	resumedAt   atomic.Int64 // UnixNano of last Resume(); floors stall check
 	live        *encderiv.LiveRun
+	// rate is this run's segment production rate (segments per wall second,
+	// EWMA over frontier advances), guarded by Sessions.mu. It belongs to the
+	// run, so a new generation starts with no sample (CORE-0023).
+	rate productionRate
+}
+
+// productionRate measures how fast one encoder run produces segments. Samples
+// come only from observed frontier advances; time the run spent paused is not
+// counted against it.
+type productionRate struct {
+	perSecond float64 // EWMA; zero means no sample yet
+	at        time.Time
+	frontier  int
+}
+
+// productionRateAlpha weights the newest frontier-advance sample. Ticks are a
+// few seconds apart, so a half-weight average follows a real speed change
+// within two ticks without letting one bursty scan dominate.
+const productionRateAlpha = 0.5
+
+// noteFrontierLocked folds a frontier observation into the run's production
+// rate. The first observation only anchors the clock; resumedAt (UnixNano of
+// the last Resume) moves the anchor forward so a pause never reads as a slow
+// encoder. Caller holds Sessions.mu.
+func (r *encoderRun) noteFrontierLocked(frontier int, now time.Time) {
+	if r == nil {
+		return
+	}
+	rate := &r.rate
+	if rate.at.IsZero() {
+		rate.at, rate.frontier = now, frontier
+		return
+	}
+	if frontier <= rate.frontier {
+		return
+	}
+	since := rate.at
+	if resumed := r.resumedAt.Load(); resumed > 0 {
+		if t := time.Unix(0, resumed); t.After(since) && !t.After(now) {
+			since = t
+		}
+	}
+	elapsed := now.Sub(since).Seconds()
+	if elapsed <= 0 {
+		return
+	}
+	sample := float64(frontier-rate.frontier) / elapsed
+	if rate.perSecond == 0 {
+		rate.perSecond = sample
+	} else {
+		rate.perSecond = productionRateAlpha*sample + (1-productionRateAlpha)*rate.perSecond
+	}
+	rate.at, rate.frontier = now, frontier
 }
 
 func (r *encoderRun) pauseIfIdle() {
@@ -2073,7 +2126,7 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				s.mu.Unlock()
 				continue
 			}
-			if scanned && s.transitionLocked(session, advanceFrontier{run: old, rungID: rung.ID, base: base, scanned: frontier}).accepted &&
+			if scanned && s.advanceFrontierLocked(session, advanceFrontier{run: old, rungID: rung.ID, base: base, scanned: frontier}) &&
 				session.withinSeekLookaheadLocked(rung, base, segment) {
 				shouldResume := old != nil && old.paused.Load() &&
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
@@ -2200,6 +2253,7 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 		case <-run.reaped:
 			return
 		case <-ticker.C:
+			s.observeFrontier(run)
 			if run.waiting.Load() > 0 {
 				run.resumeIfPaused()
 				if time.Since(run.lastProgressAt()) >= stall {
@@ -2221,47 +2275,77 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 	}
 }
 
-// maybePauseAhead pauses a live encoder that has raced encodeAheadHighWater
-// segments past the viewer's highest requested segment while no request is
-// waiting on it (CORE-0022).
+// advanceFrontierLocked folds a scanned frontier into session and, when the
+// transition is accepted, into the run's production rate. Caller holds s.mu.
+func (s *Sessions) advanceFrontierLocked(session *hlsSession, change advanceFrontier) bool {
+	if !s.transitionLocked(session, change).accepted {
+		return false
+	}
+	change.run.noteFrontierLocked(session.frontier, s.now())
+	return true
+}
+
+// observeFrontier refreshes the cached frontier of run's session from disk and
+// folds the advance into run's production rate. The directory read stays
+// off-lock. It is a no-op once run no longer owns its session.
+func (s *Sessions) observeFrontier(run *encoderRun) {
+	if run == nil || run.proc == nil || run.session == nil {
+		return
+	}
+	session := run.session
+	s.mu.Lock()
+	active := session.proc == run.proc && session.run == run && session.state == sessionRunning
+	rungID, base := session.currentRung, session.baseSegment
+	s.mu.Unlock()
+	if !active {
+		return
+	}
+	frontier, scanned := session.scanFrontier(rungID, base)
+	if !scanned {
+		return
+	}
+	s.mu.Lock()
+	s.advanceFrontierLocked(session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
+	s.mu.Unlock()
+}
+
+// maybePauseAhead pauses a live encoder whose cached frontier is
+// encodeAheadHighWater segments past the viewer's highest requested segment
+// while no request is waiting on it (CORE-0022). watchForStall refreshes the
+// frontier first.
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
 	if run == nil || run.proc == nil || run.paused.Load() || run.live != nil {
 		return
 	}
 	s.mu.Lock()
-	active := run.session != nil && run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
-	if !active {
-		s.mu.Unlock()
-		return
-	}
-	rungID := run.session.currentRung
-	base := run.session.baseSegment
-	req := run.session.requestedFrontier
+	session := run.session
+	ahead := session != nil && session.proc == run.proc && session.run == run && session.state == sessionRunning &&
+		session.frontier-session.requestedFrontier >= encodeAheadHighWater
 	s.mu.Unlock()
-
-	frontier, scanned := run.session.scanFrontier(rungID, base)
-	if !scanned || frontier-req < encodeAheadHighWater {
-		return
-	}
-	s.mu.Lock()
-	stillActive := run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
-	if stillActive {
-		s.transitionLocked(run.session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
-		stillActive = frontier-run.session.requestedFrontier >= encodeAheadHighWater
-	}
-	s.mu.Unlock()
-	if !stillActive || run.waiting.Load() > 0 {
+	if !ahead || run.waiting.Load() > 0 {
 		return
 	}
 	run.pauseIfIdle()
 }
 
+// withinSeekLookaheadLocked reports whether a request for segment should wait
+// for the running encoder rather than restart it. The fixed
+// seekLookaheadSegments window is the floor. Once the run has a production-rate
+// sample, a request further ahead waits exactly when the encoder's ETA for it
+// fits PostSeekTranscodeLatencyBudget — what a restart is budgeted to cost —
+// so a fast encoder is not thrown away and a slow one is not waited on
+// (CORE-0023). A run with no sample keeps the time-based lookahead.
 func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) bool {
 	if segment < base {
 		return false
 	}
-	if segment <= s.frontier+seekLookaheadSegments {
+	frontier := max(s.frontier, base-1)
+	if segment <= frontier+seekLookaheadSegments {
 		return true
+	}
+	if s.run != nil && s.run.rate.perSecond > 0 {
+		eta := time.Duration(float64(segment-frontier) / s.run.rate.perSecond * float64(time.Second))
+		return eta < PostSeekTranscodeLatencyBudget
 	}
 	if s.timeline == nil || rung.AudioOnly {
 		return false
@@ -2391,32 +2475,63 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 	}()
 }
 
-// scanFrontier reads the held rung directory. Callers fold the result back
-// into the session's cached frontier under the manager lock.
+// scanFrontierIn reads a rung directory and returns the highest segment at or
+// above base, the reaper's view of what a finished run left behind.
 func (h *hlsSession) scanFrontierIn(root, rung string, base int) (int, bool) {
 	frontier := base - 1
-	entries, err := h.readRungIn(root, rung)
-	if err != nil {
+	present, ok := h.scanSegmentsIn(root, rung, base)
+	if !ok {
 		return frontier, false
 	}
+	for segment := range present {
+		frontier = max(frontier, segment)
+	}
+	return frontier, true
+}
+
+// scanFrontier returns the running encoder's frontier in the held rung
+// directory: the last segment of the unbroken run from base. ffmpeg writes a
+// run's segments in order from base, so segments past a gap are leftovers of
+// an earlier generation (a backward seek or rung switch keeps them) and say
+// nothing about where this encoder is. Callers fold the result back into the
+// session's cached frontier under the manager lock.
+func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
+	frontier := base - 1
+	present, ok := h.scanSegmentsIn(h.dir, rung, base)
+	if !ok {
+		return frontier, false
+	}
+	for {
+		if _, next := present[frontier+1]; !next {
+			return frontier, true
+		}
+		frontier++
+	}
+}
+
+// scanSegmentsIn lists the segment numbers at or above base in a rung
+// directory. It reports false when the directory cannot be read or a segment
+// name is not a regular file.
+func (h *hlsSession) scanSegmentsIn(root, rung string, base int) (map[int]struct{}, bool) {
+	entries, err := h.readRungIn(root, rung)
+	if err != nil {
+		return nil, false
+	}
+	present := make(map[int]struct{}, len(entries))
 	for _, entry := range entries {
 		match := segmentName.FindStringSubmatch(entry.Name())
 		if match == nil {
 			continue
 		}
 		if !entry.Type().IsRegular() {
-			return base - 1, false
+			return nil, false
 		}
 		segment, _ := strconv.Atoi(match[1])
-		if segment >= base && segment > frontier {
-			frontier = segment
+		if segment >= base {
+			present[segment] = struct{}{}
 		}
 	}
-	return frontier, true
-}
-
-func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
-	return h.scanFrontierIn(h.dir, rung, base)
+	return present, true
 }
 
 const composedSegmentSeconds = 2

@@ -375,6 +375,8 @@ test.describe("UI state inventory in-page states", () => {
     await page.reload();
     await expect(page.getByText("Could not load play history.")).toBeVisible();
     await expect(page.getByText("Could not load rankings.")).toBeVisible();
+    // CORE-0060: each shared load failure offers its own retry.
+    await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
     coverUiStates(testInfo, "/console/history#error:table", "/console/history#error:rankings");
   });
 

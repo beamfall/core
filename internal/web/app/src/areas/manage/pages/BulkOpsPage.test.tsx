@@ -3,7 +3,13 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaDetailMoreMenu } from "@/areas/viewer/components/MediaDetailMoreMenu";
-import { bulkEditApply, bulkEditPreview, fetchLibraries } from "@/lib/graphql";
+import {
+  batchEditApply,
+  batchEditPreview,
+  bulkEditApply,
+  bulkEditPreview,
+  fetchLibraries,
+} from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
 import { BulkOpsPage } from "./BulkOpsPage";
 
@@ -19,6 +25,8 @@ vi.mock("@/lib/graphql", () => ({
     hasMore: false,
     restrictedResultsPresent: false,
   })),
+  batchEditApply: vi.fn(),
+  batchEditPreview: vi.fn(),
   bulkEditApply: vi.fn(),
   fetchMutes: vi.fn(async () => []),
   setMute: vi.fn(async () => undefined),
@@ -144,5 +152,59 @@ describe("BulkOpsPage", () => {
         [{ name: "year", type: "text", value: "1982" }],
       ),
     );
+  });
+
+  // CORE-3135: per-item values, a per-row preview that names skipped rows, and
+  // an apply confirmed against only the rows that will be written.
+  it("previews per-item edits and applies only the admissible rows", async () => {
+    const user = userEvent.setup();
+    vi.mocked(batchEditPreview).mockResolvedValue([
+      {
+        mediaID: "media-1",
+        libraryID: "lib-1",
+        title: "file one",
+        old: [{ name: "title", type: "text", value: "file one" }],
+        new: [{ name: "title", type: "text", value: "Song One" }],
+        problem: "",
+      },
+      {
+        mediaID: "media-2",
+        libraryID: "lib-1",
+        title: "file two",
+        old: [],
+        new: [],
+        problem: "unknown-field",
+      },
+    ]);
+    vi.mocked(batchEditApply).mockResolvedValue({
+      batchID: "batch-2",
+      kind: "bulk-edit",
+      affected: 1,
+      items: [],
+    });
+    renderPage();
+
+    await user.type(screen.getByLabelText("Media"), "media-1, media-2{Enter}");
+    await user.type(screen.getByLabelText("Field"), "artist{Enter}");
+    await user.type(screen.getByLabelText("title: media-1"), "Song One");
+    await user.type(screen.getByLabelText("artist: media-2"), "Someone");
+
+    const apply = screen.getByRole("button", { name: "Apply edits" });
+    expect(apply).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Preview edits" }));
+    expect(batchEditPreview).toHaveBeenCalledWith([
+      { mediaID: "media-1", field: "title", value: "Song One" },
+      { mediaID: "media-2", field: "artist", value: "Someone" },
+    ]);
+    expect(await screen.findByText("Field not available for this item")).toBeVisible();
+    expect(screen.getByText("title=file one → title=Song One")).toBeVisible();
+    await waitFor(() => expect(apply).toBeEnabled());
+
+    await user.click(apply);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("1 affected")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Apply edits" }));
+    await waitFor(() => expect(batchEditApply).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/Batch applied/)).toBeVisible();
   });
 });

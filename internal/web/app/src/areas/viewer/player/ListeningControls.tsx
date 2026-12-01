@@ -90,7 +90,7 @@ export function ListeningControls(props: ListeningControlsProps) {
           aria-describedby={pausesNote ? `${pausesId}-note` : undefined}
         />
       </label>
-      <SleepMenu {...props} />
+      <SleepTimerMenu {...props} />
     </div>
   );
 }
@@ -257,14 +257,21 @@ function SkipMenu({
   );
 }
 
-function SleepMenu({
+export type SleepTimerMenuProps = Pick<
+  ListeningControlsProps,
+  "container" | "side" | "sleep" | "sleepRemaining" | "canSleepAtChapter" | "onSleep"
+>;
+
+/** The sleep timer row: the listening controls' last row, and the video sheet's own
+ *  (CORE-3696), with the same choices, fade and stop. */
+export function SleepTimerMenu({
   container,
   side = "left",
   sleep,
   sleepRemaining,
   canSleepAtChapter,
   onSleep,
-}: ListeningControlsProps) {
+}: SleepTimerMenuProps) {
   const t = useT();
   const value: SleepChoice = !sleep
     ? "off"

@@ -31,6 +31,25 @@ type EncryptedLibraryDBCipher interface {
 	SealDBFile(ctx context.Context, libraryID LibraryID, workingPath, ciphertextPath string) error
 }
 
+// EncryptedObjectSealer is an optional EncryptedLibraryDBCipher extension: it
+// seals one plaintext file under the same Library key that unseals the DB.
+// ciphertextPath may equal plaintextPath; the write is atomic, so a crash
+// leaves either the whole plaintext or the whole ciphertext (CORE-3761).
+type EncryptedObjectSealer interface {
+	SealObjectFile(ctx context.Context, libraryID LibraryID, plaintextPath, ciphertextPath, objectClass, immutableObjectID string) error
+}
+
+// EncryptedArtworkSealer is an optional EncryptedDerivativeReconciler
+// extension. On every unseal whose cipher can seal objects, it seals the
+// active artwork and kept upload originals of the Library's Media in place
+// before the derivative reconcile removes the remaining plaintext, so an
+// encrypt transition keeps manager-chosen artwork without a plaintext copy
+// (CORE-3761). It must be idempotent: a crash part way through leaves sealed
+// and plaintext members side by side, and the next unseal finishes the job.
+type EncryptedArtworkSealer interface {
+	SealEncryptedArtwork(ctx context.Context, libraryID LibraryID, keys []MediaDerivativeKey, sealer EncryptedObjectSealer) error
+}
+
 type encryptedLibraryDB struct {
 	libraryID      LibraryID
 	generation     uint64
@@ -175,6 +194,15 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 		var keys []MediaDerivativeKey
 		if err == nil {
 			keys, err = s.snapshotEncryptedLibraryMediaLocked(ctx, s.encryptedDBs[libraryID])
+		}
+		// Seal kept artwork before the reconcile purges what is left in
+		// plaintext. A cipher that cannot seal leaves the purge to remove it.
+		if err == nil {
+			sealer, canSeal := cipher.(EncryptedObjectSealer)
+			artwork, sealsArtwork := reconciler.(EncryptedArtworkSealer)
+			if canSeal && sealsArtwork {
+				err = artwork.SealEncryptedArtwork(ctx, libraryID, keys, sealer)
+			}
 		}
 		if err == nil {
 			err = reconciler.ReconcileEncryptedDerivatives(ctx, libraryID, keys)

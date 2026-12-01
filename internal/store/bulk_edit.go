@@ -61,9 +61,12 @@ type BulkOpBatch struct {
 // before the edit (only the ones that existed). Undo clears every Edited name,
 // then re-inserts the prior Fields — so a field the edit *created* (in Edited
 // but absent from Fields) is removed, and a field it *changed* is restored.
+// A per-item batch edit that set the built-in title also journals the prior
+// title, which undo writes back (the manual lock stays, like a field's).
 type bulkEditItemState struct {
 	Edited []string     `json:"edited"`
 	Fields []MediaField `json:"fields"`
+	Title  *string      `json:"title,omitempty"`
 }
 
 const encryptedBulkEditError = "bulk editing is unavailable for encrypted media"
@@ -460,7 +463,15 @@ func undoBulkEditItemTx(ctx context.Context, tx *sql.Tx, item opBatchItem) error
 			}
 		}
 	}
-	return insertMediaFields(ctx, tx, item.MediaID, state.Fields)
+	if err := insertMediaFields(ctx, tx, item.MediaID, state.Fields); err != nil {
+		return err
+	}
+	if state.Title != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE media SET title = ? WHERE id = ?`, *state.Title, item.MediaID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- shared journal helpers (used by bulk_edit.go and file_operations.go) ----

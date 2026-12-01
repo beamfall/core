@@ -546,6 +546,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"batchrenamemanagedpaths":            newFieldHandler("batchRenameManagedPaths", "batchRenameManagedPaths", fieldMutation, roleSession|roleManager, 110),
 	"browseserverfolders":                newFieldHandler("browseServerFolders", "browseServerFolders", fieldRead, roleSession|roleManager|roleAdmin, 109),
 	"bulkassigntags":                     newFieldHandler("bulkAssignTags", "bulkAssignTags", fieldMutation, roleSession|roleManager, 36),
+	"batcheditapply":                     newFieldHandler("batchEditApply", "batchEditApply", fieldMutation, roleSession|roleManager, 110),
+	"batcheditpreview":                   newFieldHandler("batchEditPreview", "batchEditPreview", fieldRead, roleSession|roleManager, 110),
 	"bulkeditapply":                      newFieldHandler("bulkEditApply", "bulkEditApply", fieldMutation, roleSession|roleManager, 110),
 	"bulkeditpreview":                    newFieldHandler("bulkEditPreview", "bulkEditPreview", fieldRead, roleSession|roleManager, 110),
 	"bulkfetchmissingartwork":            newFieldHandler("bulkFetchMissingArtwork", "bulkFetchMissingArtwork", fieldMutation, roleSession|roleAdmin, 74),
@@ -3787,7 +3789,7 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 	// Console curation controls. Self-contained group.
 	if fields["foldertree"] || fields["createmanagedfolder"] || fields["renamemanagedpath"] || fields["batchrenamemanagedpaths"] ||
 		fields["movemanagedpath"] || fields["deletemanagedpath"] || fields["restoremanagedpath"] ||
-		fields["bulkeditpreview"] || fields["bulkeditapply"] ||
+		fields["bulkeditpreview"] || fields["bulkeditapply"] || fields["batcheditpreview"] || fields["batcheditapply"] ||
 		fields["organizepreview"] || fields["organizeapply"] ||
 		fields["mergemedia"] || fields["mergeentities"] || fields["undobatch"] ||
 		fields["upsertentityrelation"] || fields["linkmediarelation"] {
@@ -3842,6 +3844,18 @@ func dispatchFieldBlock110(dispatch *fieldDispatchContext) response {
 		if fields["bulkeditapply"] {
 			result, err := h.bulkEditApply(ctx, scope, req)
 			if resp := resolveField(dispatch, "bulkeditapply", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["batcheditpreview"] {
+			changes, err := h.batchEditPreview(ctx, scope, req)
+			if resp := resolveField(dispatch, "batcheditpreview", changes, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["batcheditapply"] {
+			result, err := h.batchEditApply(ctx, scope, req)
+			if resp := resolveField(dispatch, "batcheditapply", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

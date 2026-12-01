@@ -56,7 +56,10 @@ type MediaUpload struct {
 	RelativeDir string    `json:"relativeDir"`
 	Size        int64     `json:"size"`
 	CreatedAt   time.Time `json:"createdAt"`
-	Offset      int64     `json:"-"`
+	// GrantID names the device upload grant that staged this session; only
+	// that grant may resume or commit it. Empty for an Admin Session upload.
+	GrantID string `json:"grantID,omitempty"`
+	Offset  int64  `json:"-"`
 }
 
 // Complete reports whether every declared byte is staged.
@@ -160,6 +163,10 @@ func cleanUploadRelativeDir(dir string) (string, error) {
 
 // CreateMediaUpload opens a staged upload session for one file.
 func (s *Store) CreateMediaUpload(ctx context.Context, libraryID LibraryID, fileName, relativeDir string, size int64, filter LibraryFilter, now time.Time) (MediaUpload, error) {
+	return s.createMediaUpload(ctx, libraryID, fileName, relativeDir, size, filter, now, nil)
+}
+
+func (s *Store) createMediaUpload(ctx context.Context, libraryID LibraryID, fileName, relativeDir string, size int64, filter LibraryFilter, now time.Time, grant *MediaUploadGrant) (MediaUpload, error) {
 	fileName = strings.TrimSpace(fileName)
 	if err := validateUploadSegment(fileName); err != nil {
 		return MediaUpload{}, err
@@ -184,6 +191,11 @@ func (s *Store) CreateMediaUpload(ctx context.Context, libraryID LibraryID, file
 	}
 	if err := s.rejectEncryptedUploadLibraryLocked(ctx, libraryID); err != nil {
 		return MediaUpload{}, err
+	}
+	if grant != nil {
+		if err := s.rejectGrantLibraryLocked(ctx, libraryID); err != nil {
+			return MediaUpload{}, err
+		}
 	}
 	// Creates serialize so two cannot both pass the session cap or free-space
 	// check on one sweep's numbers.
@@ -215,6 +227,9 @@ func (s *Store) CreateMediaUpload(ctx context.Context, libraryID LibraryID, file
 	upload := MediaUpload{
 		ID: hex.EncodeToString(raw[:]), LibraryID: libraryID, FileName: fileName,
 		RelativeDir: rel, Size: size, CreatedAt: now.UTC(),
+	}
+	if grant != nil {
+		upload.GrantID = grant.ID
 	}
 	data, err := json.Marshal(upload)
 	if err != nil {
@@ -456,6 +471,10 @@ func (s *Store) CancelMediaUpload(ctx context.Context, id string, filter Library
 // swapped for a link mid-commit cannot redirect the file outside it. The caller
 // enqueues the scan that catalogs the file.
 func (s *Store) CommitMediaUpload(ctx context.Context, id, destDir string, conflict MediaUploadConflict, filter LibraryFilter, now time.Time) (MediaUploadCommit, error) {
+	return s.commitMediaUpload(ctx, id, destDir, conflict, filter, now, nil)
+}
+
+func (s *Store) commitMediaUpload(ctx context.Context, id, destDir string, conflict MediaUploadConflict, filter LibraryFilter, now time.Time, grant *MediaUploadGrant) (MediaUploadCommit, error) {
 	switch conflict {
 	case MediaUploadKeepBoth, MediaUploadReplace, MediaUploadFail:
 	case "":
@@ -469,7 +488,7 @@ func (s *Store) CommitMediaUpload(ctx context.Context, id, destDir string, confl
 	unlock := lockMediaUpload(id)
 	defer unlock()
 
-	staging, upload, rootPath, rel, err := s.prepareMediaUploadCommit(ctx, id, destDir, filter, now)
+	staging, upload, rootPath, rel, err := s.prepareMediaUploadCommit(ctx, id, destDir, filter, now, grant)
 	if err != nil {
 		return MediaUploadCommit{}, err
 	}
@@ -673,7 +692,7 @@ func splitUploadName(name string) (stem, ext string) {
 
 // prepareMediaUploadCommit validates the session and destination and returns
 // the canonical root and the destination relative to it.
-func (s *Store) prepareMediaUploadCommit(ctx context.Context, id, destDir string, filter LibraryFilter, now time.Time) (staging string, upload MediaUpload, root, rel string, err error) {
+func (s *Store) prepareMediaUploadCommit(ctx context.Context, id, destDir string, filter LibraryFilter, now time.Time, grant *MediaUploadGrant) (staging string, upload MediaUpload, root, rel string, err error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err = s.guardLocked(); err != nil {
@@ -690,6 +709,19 @@ func (s *Store) prepareMediaUploadCommit(ctx context.Context, id, destDir string
 	if err = s.rejectEncryptedUploadLibraryLocked(ctx, upload.LibraryID); err != nil {
 		return
 	}
+	if grant != nil {
+		// A grant reaches only the sessions it staged, in its own Library.
+		if upload.GrantID != grant.ID || upload.LibraryID != grant.LibraryID {
+			err = ErrMediaUploadNotFound
+			return
+		}
+		if err = s.rejectGrantLibraryLocked(ctx, upload.LibraryID); err != nil {
+			return
+		}
+		if destDir, err = s.grantDestinationLocked(ctx, grant, destDir, filter); err != nil {
+			return
+		}
+	}
 	var dir string
 	root, dir, err = s.resolveMediaUploadDestinationLocked(ctx, upload.LibraryID, destDir, filter)
 	if err != nil {
@@ -705,6 +737,10 @@ func (s *Store) prepareMediaUploadCommit(ctx context.Context, id, destDir string
 				return
 			}
 		}
+	}
+	if grant != nil && !grantAdmitsFolder(grant, rel) {
+		err = ValidationError("destination is outside the upload grant's folder")
+		return
 	}
 	return staging, upload, root, rel, nil
 }

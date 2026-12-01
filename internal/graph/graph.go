@@ -471,6 +471,7 @@ type Options struct {
 	LibEncrypt                   LibEncryptManager
 	EncryptedLibraryDBLifecycle  EncryptedLibraryDBLifecycle
 	EncryptedGeneratedAssets     EncryptedGeneratedAssetRewrapper
+	EncryptedArtwork             EncryptedArtworkRewrapper
 	EncryptedDerivativePurgers   []EncryptedDerivativePurger
 	ExtensionPusher              ExtensionPusher
 	AccessRequestPusher          AccessRequestPusher
@@ -689,6 +690,9 @@ type Handler struct {
 	// encryptedGeneratedAssets rewrites existing fingerprint-keyed Generated
 	// Asset ciphertext during encrypted-Library DEK rewrap.
 	encryptedGeneratedAssets EncryptedGeneratedAssetRewrapper
+	// encryptedArtwork rewrites sealed Media artwork originals during
+	// encrypted-Library DEK rewrap (CORE-3761).
+	encryptedArtwork EncryptedArtworkRewrapper
 	// encryptedDerivativePurgers remove regenerable ciphertext derivative
 	// caches during encrypted-Library DEK rewrap.
 	encryptedDerivativePurgers []EncryptedDerivativePurger
@@ -971,6 +975,7 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.libEncrypt = o.LibEncrypt
 	h.encryptedLibraryDBLifecycle = o.EncryptedLibraryDBLifecycle
 	h.encryptedGeneratedAssets = o.EncryptedGeneratedAssets
+	h.encryptedArtwork = o.EncryptedArtwork
 	h.encryptedDerivativePurgers = o.EncryptedDerivativePurgers
 	h.extensionPusher = o.ExtensionPusher
 	h.accessRequestPusher = o.AccessRequestPusher
@@ -7600,7 +7605,9 @@ var queryFields = map[string]bool{
 	// Manage curation helpers: bounded reads and dry-run previews.
 	"foldertree":      true,
 	"bulkeditpreview": true,
-	"organizepreview": true,
+	// CORE-3135: per-item batch edit dry run.
+	"batcheditpreview": true,
+	"organizepreview":  true,
 	// Setup folder picker: manager-gated, non-Library-scoped server
 	// filesystem browse for the first-run wizard's root field.
 	"browseserverfolders": true,
@@ -7717,6 +7724,7 @@ var mutationFields = map[string]bool{
 	"editmediametadata":                  true,
 	"refreshmediametadata":               true,
 	"bulkeditapply":                      true,
+	"batcheditapply":                     true, // CORE-3135
 	"registerimportsource":               true, // admin-gated (see adminFields); apple ADR-0003 §3
 	"importmanagedfile":                  true, // admin-gated (see adminFields); apple ADR-0003 §1
 	"createmanagedfolder":                true,

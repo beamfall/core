@@ -388,7 +388,7 @@ export function RemoteAccessStatus() {
       }
     >
       {failed ? (
-        <ErrorState message="remoteAccessUnavailable" />
+        <ErrorState message="remoteAccessUnavailable" onRetry={refresh} />
       ) : (
         <div className="space-y-4">
           <WatchAwayFlow data={data ?? undefined} refresh={refresh} />
@@ -666,7 +666,7 @@ function QBittorrentIngest() {
       }
     >
       {failed ? (
-        <ErrorState message="qbittorrentUnavailable" />
+        <ErrorState message="qbittorrentUnavailable" onRetry={refresh} />
       ) : !config?.enabled ? (
         <EmptyState message="qbittorrentEmpty" />
       ) : (
@@ -1162,7 +1162,7 @@ function ImporterWizard({
 export function MigrationWizard() {
   const t = useT();
   const displayLocale = useDisplayLocale();
-  const { data, failed } = useAsync(fetchImporters);
+  const { data, failed, refresh } = useAsync(fetchImporters);
   const importers = data ?? [];
   const [active, setActive] = useState<ImporterInfo | null>(null);
 
@@ -1178,7 +1178,7 @@ export function MigrationWizard() {
     <Section heading="migrationWizardHeading" lead="migrationWizardLead">
       <div data-setting="console.migrate.importers">
         {failed ? (
-          <ErrorState message="migrationWizardUnavailable" />
+          <ErrorState message="migrationWizardUnavailable" onRetry={refresh} />
         ) : importers.length === 0 ? (
           <EmptyState message="migrationWizardEmpty" />
         ) : (

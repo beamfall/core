@@ -1,7 +1,6 @@
 import { type MutableRefObject, Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { profilePickedThisTab } from "@/components/beamfall/profile";
-import { ErrorState } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { ExperienceLensProvider } from "@/components/chrome/experienceLens";
 import { LaunchLensOverlay } from "@/components/chrome/LaunchLensOverlay";
@@ -18,6 +17,7 @@ import { HiddenUndoNotice, useEngagementEvents } from "./actions";
 import { AccessEndedScreen } from "./components/AccessEndedScreen";
 import { SectionSkeleton } from "./components/HydratedSection";
 import { useScrollRestoration } from "./lib/useScrollRestoration";
+import { LazyLivePlayerPage } from "./live/LazyLivePlayerPage";
 import { BrowsePage } from "./pages/BrowsePage";
 import { CastCrewPage } from "./pages/CastCrewPage";
 import { CollectionListPage } from "./pages/CollectionListPage";
@@ -48,6 +48,31 @@ import { PlayerHost } from "./player/PlayerHost";
 import "./player/player-deferred.css";
 import { RemoteMessage, useRemoteReceiver } from "./remote/RemoteReceiver";
 
+type SessionFailureKind = "outdated" | "offline" | "unreachable";
+
+function browserOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+/** Which recovery a failed session read needs; exported for tests. */
+export function sessionFailureKind(error: string, online: boolean): SessionFailureKind {
+  if (error.startsWith("compat-")) return "outdated";
+  return online ? "unreachable" : "offline";
+}
+
+const SESSION_FAILURE_COPY = {
+  outdated: { title: "recoveryOutdatedTitle", lead: "recoveryOutdatedLead" },
+  offline: { title: "recoveryOfflineTitle", lead: "recoveryOfflineLead" },
+  unreachable: { title: "recoveryUnreachableTitle", lead: "recoveryUnreachableLead" },
+} as const;
+
+// A session read that failed for a reason other than authorization (an auth
+// rejection routes to /enroll and an ended schedule to AccessEndedScreen).
+// Three distinct, actionable states (CORE-0060): an out-of-date client
+// reloads to fetch the current build; an offline browser waits for the
+// network and retries the moment it returns; an unreachable server retries
+// on a bounded backoff. Focus moves to the heading once so the state is
+// announced without trapping focus.
 function ViewerSessionError({
   error,
   onRetry,
@@ -58,7 +83,28 @@ function ViewerSessionError({
   retryDelayRef: MutableRefObject<number>;
 }) {
   const t = useT();
-  const transient = !error.startsWith("compat-");
+  const [online, setOnline] = useState(browserOnline);
+  const kind = sessionFailureKind(error, online);
+  const transient = kind === "unreachable";
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const goOnline = () => {
+      setOnline(true);
+      void Promise.resolve(onRetry());
+    };
+    const goOffline = () => setOnline(false);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, [onRetry]);
 
   useEffect(() => {
     if (!transient) return;
@@ -75,19 +121,32 @@ function ViewerSessionError({
     };
   }, [transient, onRetry, retryDelayRef]);
 
+  const copy = SESSION_FAILURE_COPY[kind];
   return (
     <AppShell>
-      <div className="mx-auto max-w-xl space-y-3 py-12">
-        <ErrorState message="couldNotReachServer" />
+      <section
+        className="mx-auto flex max-w-xl flex-col items-start gap-3 py-12"
+        data-session-failure={kind}
+      >
+        <h1 ref={headingRef} tabIndex={-1} className="m-0 text-xl font-semibold outline-none">
+          {t(copy.title)}
+        </h1>
+        <p className="m-0 text-sm text-[var(--text-secondary)]">{t(copy.lead)}</p>
         {transient && (
-          <p role="status" aria-live="polite" className="text-sm text-[var(--text-secondary)]">
+          <p role="status" aria-live="polite" className="m-0 text-sm text-[var(--text-secondary)]">
             {t("reconnecting")}
           </p>
         )}
-        <Button type="button" variant="outline" onClick={() => void onRetry()}>
-          {t("jobRetryAction")}
-        </Button>
-      </div>
+        {kind === "outdated" ? (
+          <Button type="button" onClick={() => window.location.reload()}>
+            {t("reloadPage")}
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" onClick={() => void onRetry()}>
+            {t("tryAgain")}
+          </Button>
+        )}
+      </section>
     </AppShell>
   );
 }
@@ -107,6 +166,20 @@ function ViewerSessionPending() {
         <SectionSkeleton hero={false} />
       </div>
     </AppShell>
+  );
+}
+
+// The unenrolled setup probe's placeholder: deliberately no chrome (its enroll
+// banner is the flash the probe avoids), but labelled busy, never blank. The
+// probe itself is bounded by the JSON transport deadline and a failure
+// resolves to the enroll gate.
+function SetupProbePending() {
+  const t = useT();
+  return (
+    <div aria-busy="true" className="flex min-h-screen items-center justify-center">
+      <span className="sr-only">{t("loading")}</span>
+      <Skeleton className="h-12 w-12 rounded-full" />
+    </div>
   );
 }
 
@@ -154,11 +227,7 @@ export function ViewerArea() {
   // enroll banner is exactly the flash this wait avoids.
   if (needsEnroll) {
     if (setupRequired === null) {
-      return (
-        <div aria-busy="true" className="flex min-h-screen items-center justify-center">
-          <Skeleton className="h-12 w-12 rounded-full" />
-        </div>
-      );
+      return <SetupProbePending />;
     }
     if (setupRequired) return <Navigate to="/setup" replace />;
     const next = enrollReturnPath(location.pathname, location.search);
@@ -247,6 +316,14 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
             element={
               <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
                 <LazyPlayerPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/live/:libraryId/:sourceId"
+            element={
+              <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
+                <LazyLivePlayerPage />
               </Suspense>
             }
           />

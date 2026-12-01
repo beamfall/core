@@ -102,6 +102,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "depth", Kind: "number", Optional: true},
 		{Name: "path", Kind: "string", Optional: true},
 	},
+	"batcheditapply": {
+		{Name: "edits", Kind: "list"},
+	},
+	"batcheditpreview": {
+		{Name: "edits", Kind: "list"},
+	},
 	"bulkassigntags": {
 		{Name: "mode", Kind: "string", Optional: true},
 		{Name: "tagIDs", Kind: "list"},

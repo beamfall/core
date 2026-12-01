@@ -203,11 +203,11 @@ describe("AdminGate reason-coded locks", () => {
     expect(screen.queryByLabelText("Admin password")).toBeNull();
     expect(screen.queryByText("Console locked")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(fetchAdminSession).toHaveBeenCalledTimes(2);
     expect(await screen.findByText("Console locked")).toBeInTheDocument();
     expect(screen.getByLabelText("Admin password")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("renders the Console when Retry reads an active session (CORE-0258)", async () => {
@@ -216,7 +216,7 @@ describe("AdminGate reason-coded locks", () => {
       .mockResolvedValueOnce({ active: true, expiresAt: "2999-01-01T00:00:00Z" });
     const user = userEvent.setup();
     renderGate();
-    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("UNLOCKED CONTENT")).toBeInTheDocument();
   });
 
