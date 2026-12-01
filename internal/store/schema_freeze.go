@@ -172,7 +172,9 @@ package store
 // benchmarked query shape changes.
 // Encrypted-library 0023 (CORE-3748) mirrors catalog 0155's activity outbox in
 // the owning Library plane, read only before activity reads.
+// Encrypted-library 0024 (CORE-2991) mirrors catalog 0158's media rotation in
+// the owning Library plane.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 23
+	schemaFreezeEncryptedLibraryMigrations = 24
 )
