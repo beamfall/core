@@ -534,6 +534,10 @@ func (s *Store) SubscriptionSeenGUIDs(ctx context.Context, id SubscriptionID) (m
 		return nil, err
 	}
 	plane, err := s.subscriptionPlaneLocked(ctx, id)
+	if errors.Is(err, ErrSubscriptionNotFound) {
+		// A removed Subscription has no receipts left.
+		return map[string]bool{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -175,7 +175,10 @@ package store
 // Encrypted-library 0031 (CORE-3511) mirrors catalog 0167: it lets a Profile
 // erasure clear a revision's actor and adds the artwork retry columns, read
 // through a partial due index by the artwork worker only.
+// Encrypted-library 0032 (CORE-3811) keeps an Encrypted Library's Subscription
+// poll state on its plane, cascades unsubscribe there, and indexes the entry
+// lookups its downloads and retention use.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 24
+	schemaFreezeEncryptedLibraryMigrations = 25
 )
