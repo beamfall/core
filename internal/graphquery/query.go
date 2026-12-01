@@ -41,7 +41,8 @@ const (
 // Input is an occurrence-owned resolver-variable map: request variables plus
 // materialized operation defaults, overlaid by this field's arguments.
 // Arguments holds only the arguments the field binds in the document, each
-// under its argument name, with variable references resolved.
+// under its argument name, with variable references resolved. Selections is
+// the field's nested selection set with fragments flattened (CORE-2878).
 type Occurrence struct {
 	Name        string
 	Canonical   string
@@ -50,6 +51,16 @@ type Occurrence struct {
 	Included    bool
 	Input       map[string]any
 	Arguments   map[string]any
+	Selections  []Selection
+}
+
+// Selection is one nested field a top-level occurrence selects, by field name
+// (never alias), with inline fragments and fragment spreads flattened into
+// their parent and @include/@skip ignored: a field the document names is
+// validated even when a directive excludes it.
+type Selection struct {
+	Name     string
+	Children []Selection
 }
 
 // Operation is the selected, validated executable operation.
@@ -276,6 +287,7 @@ func (c *occurrenceCollector) collect(selections ast.SelectionSet, parentInclude
 				Included:    parentIncluded && included,
 				Input:       input,
 				Arguments:   arguments,
+				Selections:  c.nestedSelections(selection.SelectionSet, nil),
 			})
 			if len(c.occurrences) > maxExpandedOccurrences {
 				return fmt.Errorf("GraphQL expanded field work exceeds %d", maxExpandedOccurrences)
@@ -311,6 +323,30 @@ func (c *occurrenceCollector) collect(selections ast.SelectionSet, parentInclude
 		}
 	}
 	return nil
+}
+
+// nestedSelections flattens a nested selection set. validateSelections has
+// already bounded its depth and rejected fragment cycles; visiting only keeps
+// this walk finite on its own.
+func (c *occurrenceCollector) nestedSelections(selections ast.SelectionSet, visiting map[string]bool) []Selection {
+	var out []Selection
+	for _, selection := range selections {
+		switch selection := selection.(type) {
+		case *ast.Field:
+			out = append(out, Selection{Name: selection.Name, Children: c.nestedSelections(selection.SelectionSet, visiting)})
+		case *ast.InlineFragment:
+			out = append(out, c.nestedSelections(selection.SelectionSet, visiting)...)
+		case *ast.FragmentSpread:
+			fragment := c.fragments[selection.Name]
+			if fragment == nil || visiting[selection.Name] {
+				continue
+			}
+			next := cloneBoolMap(visiting)
+			next[selection.Name] = true
+			out = append(out, c.nestedSelections(fragment.SelectionSet, next)...)
+		}
+	}
+	return out
 }
 
 func validateArguments(arguments ast.ArgumentList, declared map[string]bool) error {

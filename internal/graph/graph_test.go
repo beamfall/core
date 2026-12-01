@@ -260,7 +260,7 @@ func TestCurrentSessionQuery(t *testing.T) {
 
 func TestSourceItemsQueryReturnsVisibleMedia(t *testing.T) {
 	handler := newTestHandler(t)
-	body := []byte(`{"query":"query SourceItems($kind: String!) { sourceItems(source: { kind: $kind }) { id kind title summary } }","variables":{"kind":"recently-added"}}`)
+	body := []byte(`{"query":"query SourceItems($kind: String!) { sourceItems(kind: $kind) { id kind title summary } }","variables":{"kind":"recently-added"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
 	authorizeViewer(req)
 	rec := httptest.NewRecorder()
@@ -584,35 +584,6 @@ func TestUnknownTopLevelFieldRejectsWholeBatch(t *testing.T) {
 	}
 	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0].Message, "phantomField") {
 		t.Fatalf("errors = %#v, want a single error naming phantomField", resp.Errors)
-	}
-}
-
-// TestUnknownNestedFieldRuntimeRejectionIsDeferred pins the H23-B contract:
-// runtime nested-field validation is intentionally deferred until shipped
-// clients conform to NestedSchema. The dispatcher rejects unknown top-level
-// fields, but a nonexistent nested selection is surfaced by the committed
-// nested schema instead of a runtime graph error.
-func TestUnknownNestedFieldRuntimeRejectionIsDeferred(t *testing.T) {
-	handler := newTestHandler(t)
-	body := []byte(`{"query":"query { sourceItems { id phantomField } }","variables":{"kind":"recently-added"}}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
-	authorizeViewer(req)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	var resp response
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(resp.Errors) != 0 {
-		t.Fatalf("errors = %#v, want no runtime nested-field error", resp.Errors)
-	}
-	for _, child := range topLevel(t, "sourceitems").Children {
-		if child.Name == "phantomField" {
-			t.Fatal("NestedSchema exposes sourceItems.phantomField; deferral no longer documents this client drift")
-		}
 	}
 }
 
@@ -5553,7 +5524,7 @@ func TestSetCertificationCeilingMutationEndToEnd(t *testing.T) {
 
 	// The viewer session (profile-default) now reads a filtered catalog:
 	// above-ceiling and unrated entries are gone from sourceItems.
-	items := `{"query":"query($kind:String!) { sourceItems(source: { kind: $kind }) { id title } }","variables":{"kind":"recently-added"}}`
+	items := `{"query":"query($kind:String!) { sourceItems(kind: $kind) { id title } }","variables":{"kind":"recently-added"}}`
 	rec = post(items, authorizeViewer)
 	body := rec.Body.String()
 	if !strings.Contains(body, titles["low"]) {

@@ -403,7 +403,7 @@ var resultTypes = map[string]any{
 	"revokeapitoken":                     APITokenInfo{},
 	"setconsoleconfig":                   ConsoleConfigInfo{},
 	"setpluginactive":                    ConsoleConfigInfo{},
-	"uninstallplugindata":                ConsoleConfigInfo{},
+	"uninstallplugindata":                UninstallPluginDataResult{},
 	"setpluginconfig":                    ConsoleConfigInfo{},
 	"pluginworker":                       PluginWorkerInfo{},
 	"approvepluginpermission":            PluginWorkerInfo{},

@@ -44,7 +44,7 @@ func TestP0_reveal_leak_to_child(t *testing.T) {
 	}
 
 	revealed := postJourneyGraph(t, h, authorizeJourneyRevealed,
-		`query($kind:String!){ sourceItems(source:{kind:$kind}) { id title } }`,
+		`query($kind:String!){ sourceItems(kind:$kind) { id title } }`,
 		map[string]any{"kind": "all-items"})
 	if !strings.Contains(revealed.body, "Restricted Low") {
 		t.Fatalf("revealed adult did not see restricted fixture before switch: %s", revealed.body)
@@ -54,14 +54,14 @@ func TestP0_reveal_leak_to_child(t *testing.T) {
 		map[string]any{"profileID": "profile-managed"})
 	switched.mustHaveNoErrors(t)
 	afterSwitch := postJourneyGraph(t, h, authorizeJourneyRevealed,
-		`query($kind:String!){ sourceItems(source:{kind:$kind}) { id title } }`,
+		`query($kind:String!){ sourceItems(kind:$kind) { id title } }`,
 		map[string]any{"kind": "all-items"})
 	if strings.Contains(afterSwitch.body, "Restricted Low") {
 		t.Fatalf("restricted media leaked after profile switch/relock: %s", afterSwitch.body)
 	}
 
 	beforeCeiling := postJourneyGraph(t, h, authorizeJourneyManaged,
-		`query($kind:String!){ sourceItems(source:{kind:$kind}) { id title } }`,
+		`query($kind:String!){ sourceItems(kind:$kind) { id title } }`,
 		map[string]any{"kind": "all-items"})
 	if !strings.Contains(beforeCeiling.body, "Open High") {
 		t.Fatalf("managed profile setup did not expose pre-ceiling high item %s: %s", ids["high"], beforeCeiling.body)
@@ -74,7 +74,7 @@ func TestP0_reveal_leak_to_child(t *testing.T) {
 		map[string]any{"profileID": "profile-managed", "pluginID": "starlog", "ceiling": "low"})
 	ceiling.mustHaveNoErrors(t)
 	afterCeiling := postJourneyGraph(t, h, authorizeJourneyManaged,
-		`query($kind:String!){ sourceItems(source:{kind:$kind}) { id title } }`,
+		`query($kind:String!){ sourceItems(kind:$kind) { id title } }`,
 		map[string]any{"kind": "all-items"})
 	if !strings.Contains(afterCeiling.body, "Open Low") || strings.Contains(afterCeiling.body, "Open High") {
 		t.Fatalf("same managed session did not apply certification ceiling coherently: %s", afterCeiling.body)

@@ -71600,6 +71600,10 @@
           ]
         },
         {
+          "name": "purged",
+          "kind": "scalar"
+        },
+        {
           "name": "remoteEnrollmentEnabled",
           "kind": "scalar"
         },
