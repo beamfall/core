@@ -385,17 +385,9 @@ func (h *Handler) fixMatchMedia(ctx context.Context, scope auth.Scope, mediaID s
 	if err != nil {
 		return store.Media{}, clientError("unknown media")
 	}
-	// Candidate provenance is only supported in the shared catalog.
-	encrypted, err := h.store.LibraryEncrypted(ctx, media.LibraryID)
-	if err != nil {
-		return store.Media{}, err
-	}
-	if encrypted {
-		return store.Media{}, &l10n.Error{
-			Key: l10n.FixMatchEncryptedLibrary,
-			Err: clientError("fix match is unavailable in encrypted libraries"),
-		}
-	}
+	// An encrypted Library's Media is served from its own plane: provenance,
+	// locks, ordinals, revisions and the fix-match commit all resolve the
+	// Media's plane, and a sealed plane hides the Media above (CORE-3511).
 	return media, nil
 }
 

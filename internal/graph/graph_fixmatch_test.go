@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,6 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/identify"
-	"github.com/beamfall/core/internal/l10n"
 	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/plugin"
@@ -173,7 +173,9 @@ func TestFixMatchReadsRequireManagerAndVisibleMedia(t *testing.T) {
 	}
 }
 
-func TestFixMatchRejectsVisibleEncryptedMedia(t *testing.T) {
+// Fix Match serves a visible encrypted Library's Media from that Library's own
+// plane, the same way automatic identification does (CORE-3511).
+func TestFixMatchServesVisibleEncryptedMedia(t *testing.T) {
 	ctx := t.Context()
 	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
@@ -201,40 +203,23 @@ func TestFixMatchRejectsVisibleEncryptedMedia(t *testing.T) {
 	if err := st.SetSessionRevealed(ctx, "session-manager", true); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, query string }{
-		{"sources", fixMatchSourcesTestQuery},
-		{"current", `query($mediaID: String!) { fixMatchCurrent(mediaID: $mediaID) { candidateID } }`},
-		{"locked fields", `query($mediaID: String!) { fixMatchLockedFields(mediaID: $mediaID) { field } }`},
-		{"candidates", `query($mediaID: String!) { fixMatchCandidates(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup") { id } }`},
-		{"children", `query($mediaID: String!) { fixMatchChildren(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42", level: 1) { key } }`},
-		{"clear ordinal", clearMediaOrdinalMutation},
-		{"preview", `query($mediaID: String!) { fixMatchPreview(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42") { field } }`},
-		{"replace", `mutation($mediaID: String!) { fixMatch(mediaID: $mediaID, pluginID: "demo", scraperID: "lookup", candidateID: "42") { id } }`},
-		{"associate", `mutation($mediaID: String!) { fixMatch(mediaID: $mediaID, recordID: "record", importRunID: "run") { id } }`},
+	for _, query := range []string{
+		`query($mediaID: String!) { fixMatchCurrent(mediaID: $mediaID) { candidateID } }`,
+		`query($mediaID: String!) { fixMatchLockedFields(mediaID: $mediaID) { field } }`,
+		clearMediaOrdinalMutation,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			resp := postGraphJSON(t, handler, authorizeManager, tc.query, map[string]any{"mediaID": string(media.ID)})
-			if len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeInvalid ||
-				resp.Errors[0].Message != "fix match is unavailable in encrypted libraries" {
-				t.Fatalf("errors = %#v, want encrypted-library refusal", resp.Errors)
-			}
-		})
+		resp := postGraphJSON(t, handler, authorizeManager, query, map[string]any{"mediaID": string(media.ID)})
+		if len(resp.Errors) != 0 {
+			t.Fatalf("%s errors = %#v, want an encrypted Library's Media served", query, resp.Errors)
+		}
 	}
-	for locale, want := range map[string]string{
-		"fr": "La correction de la correspondance est indisponible dans les bibliothèques chiffrées.",
-		"de": "Die Zuordnung kann in verschlüsselten Bibliotheken nicht korrigiert werden.",
-		"es": "La corrección de coincidencias no está disponible en bibliotecas cifradas.",
-		"pt": "A correção de correspondências não está disponível em bibliotecas criptografadas.",
-	} {
-		t.Run(locale, func(t *testing.T) {
-			resp := postGraphJSON(t, handler, func(req *http.Request) {
-				authorizeManager(req)
-				*req = *req.WithContext(l10n.WithLocale(req.Context(), locale))
-			}, fixMatchSourcesTestQuery, map[string]any{"mediaID": string(media.ID)})
-			if len(resp.Errors) != 1 || resp.Errors[0].Extensions.Code != ErrorCodeInvalid || resp.Errors[0].Message != want {
-				t.Fatalf("errors = %#v, want localized encrypted-library refusal %q", resp.Errors, want)
-			}
-		})
+	// The Library has no scraper bundle here, so the sources read reaches the
+	// plugin lookup instead of stopping at an encrypted-Library refusal.
+	resp := postGraphJSON(t, handler, authorizeManager, fixMatchSourcesTestQuery, map[string]any{"mediaID": string(media.ID)})
+	for _, gqlErr := range resp.Errors {
+		if strings.Contains(gqlErr.Message, "encrypted") {
+			t.Fatalf("fixMatchSources error = %q, want no encrypted-Library refusal", gqlErr.Message)
+		}
 	}
 }
 

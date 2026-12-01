@@ -285,7 +285,6 @@ var clientErrorCodes = map[string]ErrorCode{
 
 	"subscription was refreshed recently; try again later": ErrorCodeThrottled,
 
-	"fix match is unavailable in encrypted libraries":    ErrorCodeInvalid,
 	"sequence must be a string of at most 32 characters": ErrorCodeInvalid,
 	"index must be an integer from 0 to 2147483647":      ErrorCodeInvalid,
 
