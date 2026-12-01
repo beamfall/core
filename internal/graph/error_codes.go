@@ -266,22 +266,28 @@ var clientErrorCodes = map[string]ErrorCode{
 
 	"admin password rejected": ErrorCodeForbidden,
 	// CORE-2992: Collection edits check authority in the handler.
-	"manager role required":                                     ErrorCodeForbidden,
-	"player display cannot run this operation":                  ErrorCodeForbidden,
-	"a private collection requires a profile":                   ErrorCodeForbidden,
-	"adult profile required to follow feeds":                    ErrorCodeForbidden,
-	"adult profile required to preview feeds":                   ErrorCodeForbidden,
-	"feed entry not found":                                      ErrorCodeNotFound,
-	"adult profile or manager role required":                    ErrorCodeForbidden,
-	"cannot change the current device role":                     ErrorCodeForbidden,
-	"incorrect passphrase or recovery key":                      ErrorCodeForbidden,
-	"managed profiles require guardian or operator data delete": ErrorCodeForbidden,
-	"This item is locked.":                                      ErrorCodeForbidden,
-	"not a member of this group":                                ErrorCodeForbidden,
-	"not a member of this party":                                ErrorCodeForbidden,
-	"not the party host":                                        ErrorCodeForbidden,
-	"this party has no lead":                                    ErrorCodeInvalid,
-	"only the lead reports to this party":                       ErrorCodeForbidden,
+	"manager role required":                    ErrorCodeForbidden,
+	"player display cannot run this operation": ErrorCodeForbidden,
+	"a private collection requires a profile":  ErrorCodeForbidden,
+	"adult profile required to follow feeds":   ErrorCodeForbidden,
+	"adult profile required to preview feeds":  ErrorCodeForbidden,
+	"feed entry not found":                     ErrorCodeNotFound,
+	"adult profile or manager role required":   ErrorCodeForbidden,
+	"cannot change the current device role":    ErrorCodeForbidden,
+	"incorrect passphrase or recovery key":     ErrorCodeForbidden,
+	// Encrypted-library PIN unlock (CORE-3837).
+	"PIN unlock throttled":                                           ErrorCodeThrottled,
+	"no PIN is enrolled for this library":                            ErrorCodeConflict,
+	"unlock with the passphrase once before using the PIN":           ErrorCodeConflict,
+	"unlock the library before enrolling a PIN":                      ErrorCodeConflict,
+	"incorrect PIN; the PIN was removed, unlock with the passphrase": ErrorCodeForbidden,
+	"managed profiles require guardian or operator data delete":      ErrorCodeForbidden,
+	"This item is locked.":                                           ErrorCodeForbidden,
+	"not a member of this group":                                     ErrorCodeForbidden,
+	"not a member of this party":                                     ErrorCodeForbidden,
+	"not the party host":                                             ErrorCodeForbidden,
+	"this party has no lead":                                         ErrorCodeInvalid,
+	"only the lead reports to this party":                            ErrorCodeForbidden,
 	// CORE-0531: create and accept are home-network only, and a party moves
 	// only to Media every member can see.
 	"Watch Party is available on your home network only":               ErrorCodeForbidden,
@@ -413,6 +419,8 @@ func (r clientErrorRule) matches(message string) bool {
 // Only the INVALID families below match dynamic messages built at runtime.
 var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeThrottled, suffix: " throttled"},
+	// "incorrect PIN; N attempts remaining" (CORE-3837).
+	{code: ErrorCodeForbidden, prefix: "incorrect PIN; "},
 	{code: ErrorCodeNotFound, suffix: "not found"},
 	// An unknown field in the query text is a malformed request.
 	{code: ErrorCodeInvalid, prefix: "unknown top-level field"},

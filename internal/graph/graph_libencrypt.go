@@ -151,6 +151,13 @@ type EncryptedLibraryStatusInfo struct {
 	KeyLocusClass string `json:"keyLocusClass,omitempty"`
 	// KeyLocusDisclosure explains the protection case for the reported locus.
 	KeyLocusDisclosure string `json:"keyLocusDisclosure,omitempty"`
+	// PinEnrolled reports a PIN unlock enrollment (CORE-3837).
+	PinEnrolled bool `json:"pinEnrolled,omitempty"`
+	// PinArmed is true while the PIN can unlock without the passphrase: the
+	// arm lives only in server memory and a restart clears it.
+	PinArmed bool `json:"pinArmed,omitempty"`
+	// PinAttemptsRemaining counts wrong PINs left before the PIN is removed.
+	PinAttemptsRemaining int `json:"pinAttemptsRemaining,omitempty"`
 }
 
 // ProvisionEncryptedLibraryInfo is the once-only provisioning result. RecoveryKey
@@ -621,6 +628,7 @@ func (h *Handler) encryptedLibraryStatus(libraryID string) EncryptedLibraryStatu
 				info.KeyLocusDisclosure = locus.Disclosure
 			}
 		}
+		h.fillPINStatus(&info)
 	}
 	return info
 }

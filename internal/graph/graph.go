@@ -7902,6 +7902,10 @@ var mutationFields = map[string]bool{
 	"unsealencryptedlibrary":    true,
 	"sealencryptedlibrary":      true,
 	"rewrapencryptedlibrary":    true,
+	// CORE-3837: PIN enroll / unlock / remove for an Encrypted Library.
+	"enrolllibrarypin":     true,
+	"unlocklibrarywithpin": true,
+	"removelibrarypin":     true,
 	// Scrobble eligibility: per-Library opt-in is an
 	// operator decision, admin-gated like the other Console mutations. Adult/
 	// Restricted Libraries are never eligible by default.
@@ -7989,7 +7993,11 @@ var adminFields = map[string]bool{
 	"unsealencryptedlibrary":    true,
 	"sealencryptedlibrary":      true,
 	"rewrapencryptedlibrary":    true,
-	"encryptedlibrarystatus":    true,
+	// CORE-3837: PIN enroll / unlock / remove for an Encrypted Library.
+	"enrolllibrarypin":       true,
+	"unlocklibrarywithpin":   true,
+	"removelibrarypin":       true,
+	"encryptedlibrarystatus": true,
 	// Plugins + server config (§4)
 	"consoleconfig":             true,
 	"setconsoleconfig":          true,
