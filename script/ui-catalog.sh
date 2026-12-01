@@ -9,13 +9,22 @@ BROWSER_STAMP="${CACHE_DIR}/chromium.sha256"
 
 usage() {
   cat <<'USAGE'
-usage: script/ui-catalog.sh capture|record
+usage: script/ui-catalog.sh capture|record|verify
 
 Bootstraps the web UI catalog toolchain and runs the requested catalog command.
 
 Commands:
   capture   Capture current UI catalog artifacts and compare against baselines.
   record    Re-bless committed baselines from current renders.
+  verify    Check the Core Web render catalog (CORE-0057): every state has a
+            nonblank, distinct baseline at 1440x900 and 390x844, no web entry
+            stays listed/device-only without a render, and the evidence under
+            docs/release/evidence/UIFIX-COREWEB-RENDER-CATALOG-1 matches its
+            sources. Record the baselines with BEAMFALL_E2E_PORT=<port> npx
+            playwright test --project=render-catalog-mobile
+            e2e/render-catalog.spec.ts --update-snapshots=changed (in
+            internal/web/app), then refresh the evidence with
+            node e2e/lib/render-catalog-verify.mjs --write.
 USAGE
 }
 
@@ -159,6 +168,9 @@ case "$1" in
     bootstrap_dependencies
     bootstrap_browser
     npm run "$1"
+    ;;
+  verify)
+    node "${ROOT}/internal/web/app/e2e/lib/render-catalog-verify.mjs"
     ;;
   -h|--help)
     usage
