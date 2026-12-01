@@ -72,8 +72,8 @@ type FeedPreviewInfo struct {
 }
 
 func (h *Handler) previewFeed(ctx context.Context, scope auth.Scope, req request) (FeedPreviewInfo, error) {
-	if !canFollowFeeds(scope) {
-		return FeedPreviewInfo{}, clientError("adult profile required to preview feeds")
+	if err := h.mayFollowFeeds(ctx, scope, "preview feeds"); err != nil {
+		return FeedPreviewInfo{}, err
 	}
 	feedURL := strings.TrimSpace(stringVar(req, "feedURL"))
 	if feedURL == "" {

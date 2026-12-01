@@ -487,11 +487,26 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         id: "manage.subscriptions.downloadFolder",
         label: "downloadFolder",
         help: "manageSubDownloadFolderHelp",
+        opener: "manage.subscriptions.add",
       },
       {
         id: "manage.subscriptions.authorizationHeader",
         label: "authorizationHeader",
         help: "manageSubAuthHeaderHelp",
+        opener: "manage.subscriptions.add",
+      },
+      {
+        id: "manage.subscriptions.viewerFollow",
+        label: "feedsManageViewerFollow",
+        help: "feedsManageViewerFollowHint",
+      },
+      {
+        id: "manage.subscriptions.defaultPolicy",
+        label: "feedsManageDefaultPolicy",
+      },
+      {
+        id: "manage.subscriptions.directoryKey",
+        label: "feedsManageDirectoryHeading",
       },
     ],
   },
