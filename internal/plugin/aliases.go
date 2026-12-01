@@ -11,6 +11,7 @@ type (
 	IdentificationPolicy = sdk.IdentificationPolicy
 	EntityKind           = sdk.EntityKind
 	FieldSpec            = sdk.FieldSpec
+	MediaSortSpec        = sdk.MediaSortSpec
 	ConfigFieldSpec      = sdk.ConfigFieldSpec
 	ConfigOption         = sdk.ConfigOption
 	PermissionSpec       = sdk.PermissionSpec
