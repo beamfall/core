@@ -479,6 +479,21 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 	return pack, err
 }
 
+// WithRegisteredDeviceKey fills a request that names no device public key
+// with the key and attestation registered for the Device. A request that
+// carries a key, or a Device with none registered, is returned unchanged.
+func (s *Service) WithRegisteredDeviceKey(deviceID store.DeviceID, req BuildPackRequest) BuildPackRequest {
+	if len(req.DevicePublicKey) != 0 {
+		return req
+	}
+	s.deviceMu.RLock()
+	registered := s.devices[string(deviceID)]
+	s.deviceMu.RUnlock()
+	req.DevicePublicKey = append([]byte(nil), registered.publicKey...)
+	req.DeviceAttestation = append([]byte(nil), registered.attestation...)
+	return req
+}
+
 // AdmitBuild runs the bound checks a build request can pass or fail before any
 // job is queued or any byte is read. It refuses an Original-quality request
 // with ErrOriginalItemTooLarge when a video item exceeds the BFOP per-item
@@ -581,13 +596,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if scope.ProfileID == "" || scope.DeviceID == "" {
 		return store.OfflinePack{}, errors.New("offline pack requires an enrolled Profile device")
 	}
-	if len(req.DevicePublicKey) == 0 {
-		s.deviceMu.RLock()
-		registered := s.devices[string(scope.DeviceID)]
-		s.deviceMu.RUnlock()
-		req.DevicePublicKey = registered.publicKey
-		req.DeviceAttestation = registered.attestation
-	}
+	req = s.WithRegisteredDeviceKey(scope.DeviceID, req)
 	if len(req.DeviceAttestation) == 0 {
 		return store.OfflinePack{}, fmt.Errorf("%w is required", ErrDeviceAttestation)
 	}

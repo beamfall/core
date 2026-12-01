@@ -177,14 +177,31 @@ func TestOfflinePackSyncDedupeKeySeparatesWhatChangesThePack(t *testing.T) {
 	otherTarget.TargetRef = "media-beta"
 	otherProfile := scope
 	otherProfile.ProfileID = "profile-managed"
+	unrevealed, rebound, granted, libraries := scope, scope, scope, scope
+	unrevealed.Revealed = !scope.Revealed
+	rebound.PlayerBindingGeneration = scope.PlayerBindingGeneration + 1
+	granted.GrantedMediaIDs = append([]store.MediaID{"media-granted"}, scope.GrantedMediaIDs...)
+	libraries.AllLibraries = !scope.AllLibraries
+	key := func(scope auth.Scope, build offlinepack.BuildPackRequest) string {
+		t.Helper()
+		got, err := offlinePackSyncDedupeKey(scope, build)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
 	keys := map[string]string{
-		"base":          offlinePackSyncDedupeKey(scope, base),
-		"other device":  offlinePackSyncDedupeKey(offlinePackSyncScope("device-phone"), base),
-		"other key":     offlinePackSyncDedupeKey(scope, otherKey),
-		"versions":      offlinePackSyncDedupeKey(scope, versioned),
-		"parts":         offlinePackSyncDedupeKey(scope, parts),
-		"other target":  offlinePackSyncDedupeKey(scope, otherTarget),
-		"other profile": offlinePackSyncDedupeKey(otherProfile, base),
+		"base":          key(scope, base),
+		"other device":  key(offlinePackSyncScope("device-phone"), base),
+		"other key":     key(scope, otherKey),
+		"versions":      key(scope, versioned),
+		"parts":         key(scope, parts),
+		"other target":  key(scope, otherTarget),
+		"other profile": key(otherProfile, base),
+		"unrevealed":    key(unrevealed, base),
+		"rebound":       key(rebound, base),
+		"granted":       key(granted, base),
+		"libraries":     key(libraries, base),
 		"background":    offlinePackQueueDedupeKey(scope, "media", "media-alpha", "", nil, false),
 	}
 	seen := map[string]string{}
@@ -194,7 +211,14 @@ func TestOfflinePackSyncDedupeKeySeparatesWhatChangesThePack(t *testing.T) {
 		}
 		seen[key] = name
 	}
-	if again := offlinePackSyncDedupeKey(scope, base); again != keys["base"] {
+	reordered := scope
+	reordered.LibraryIDs = []store.LibraryID{"library-b", "library-a"}
+	scope.LibraryIDs = []store.LibraryID{"library-a", "library-b"}
+	if key(reordered, base) != key(scope, base) {
+		t.Fatal("Library order changed the dedupe key")
+	}
+	keys["base"] = key(scope, base)
+	if again := key(scope, base); again != keys["base"] {
 		t.Fatalf("same request keyed %q then %q", keys["base"], again)
 	}
 }
