@@ -185,7 +185,6 @@ const config = defineConfig({
         viewport: { width: 1440, height: 900 },
         deviceScaleFactor: 1,
         colorScheme: "dark",
-        reducedMotion: "reduce",
       },
     },
     {
@@ -199,7 +198,6 @@ const config = defineConfig({
         viewport: { width: 390, height: 844 },
         deviceScaleFactor: 1,
         colorScheme: "dark",
-        reducedMotion: "reduce",
       },
     },
     {

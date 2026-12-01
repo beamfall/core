@@ -1,8 +1,8 @@
 import {
   ChevronLeft,
   ChevronRight,
-  EyeOff,
   CircleDot,
+  EyeOff,
   FolderPlus,
   Heart,
   ImageIcon,

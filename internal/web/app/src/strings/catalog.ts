@@ -6,8 +6,6 @@ import { activityPluginStrings } from "./activity-plugins";
 import { activitySecurityStrings } from "./activity-security";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
-import { assignAudiobookStrings } from "./assign-audiobook";
-import { assignPartsStrings } from "./assign-parts";
 import { backupKeyStrings } from "./backup-key";
 import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
@@ -24,8 +22,7 @@ import { consoleOperationsJobsStrings } from "./console-operations-jobs";
 import { consoleOperationsOpsStrings } from "./console-operations-ops";
 import { consoleOverviewAttentionStrings } from "./console-overview-attention";
 import { customizationStrings } from "./customization";
-import { itemActionStrings } from "./item-actions";
-import { itemMetadataStrings } from "./item-metadata";
+import { itemEditingStrings } from "./item-editing";
 import { libraryHealthStrings } from "./library-health";
 import { libraryMetadataRefreshStrings } from "./library-metadata-refresh";
 import { libraryOperationsStrings } from "./library-operations";
@@ -143,8 +140,6 @@ export const en = {
   ...migrationStrings.en,
   ...migrationUnmatchedStrings.en,
   ...migrationFixmatchStrings.en,
-  ...assignAudiobookStrings.en,
-  ...assignPartsStrings.en,
   ...migrationCreateStrings.en,
   ...metadataManagementStrings.en,
   ...metadataManagementCurationStrings.en,
@@ -158,7 +153,7 @@ export const en = {
   ...profileSearchLibraryStrings.en,
   ...powerToolStrings.en,
   ...mediaUploadStrings.en,
-  ...itemActionStrings.en,
+  ...itemEditingStrings.en,
   ...playerRecoveryStrings.en,
   ...watchPartyStrings.en,
   ...libraryTrashStrings.en,
@@ -172,7 +167,6 @@ export const en = {
   ...viewerHomeStrings.en,
   ...libraryPivotStrings.en,
   ...castStrings.en,
-  ...itemMetadataStrings.en,
   ...providerKeyStrings.en,
   ...serverLogStrings.en,
   ...stagedRestoreStrings.en,
@@ -240,8 +234,6 @@ export const fr = {
   ...migrationStrings.fr,
   ...migrationUnmatchedStrings.fr,
   ...migrationFixmatchStrings.fr,
-  ...assignAudiobookStrings.fr,
-  ...assignPartsStrings.fr,
   ...migrationCreateStrings.fr,
   ...metadataManagementStrings.fr,
   ...metadataManagementCurationStrings.fr,
@@ -255,7 +247,7 @@ export const fr = {
   ...profileSearchLibraryStrings.fr,
   ...powerToolStrings.fr,
   ...mediaUploadStrings.fr,
-  ...itemActionStrings.fr,
+  ...itemEditingStrings.fr,
   ...playerRecoveryStrings.fr,
   ...watchPartyStrings.fr,
   ...libraryTrashStrings.fr,
@@ -269,7 +261,6 @@ export const fr = {
   ...viewerHomeStrings.fr,
   ...libraryPivotStrings.fr,
   ...castStrings.fr,
-  ...itemMetadataStrings.fr,
   ...providerKeyStrings.fr,
   ...serverLogStrings.fr,
   ...stagedRestoreStrings.fr,
@@ -337,8 +328,6 @@ export const de = {
   ...migrationStrings.de,
   ...migrationUnmatchedStrings.de,
   ...migrationFixmatchStrings.de,
-  ...assignAudiobookStrings.de,
-  ...assignPartsStrings.de,
   ...migrationCreateStrings.de,
   ...metadataManagementStrings.de,
   ...metadataManagementCurationStrings.de,
@@ -352,7 +341,7 @@ export const de = {
   ...profileSearchLibraryStrings.de,
   ...powerToolStrings.de,
   ...mediaUploadStrings.de,
-  ...itemActionStrings.de,
+  ...itemEditingStrings.de,
   ...playerRecoveryStrings.de,
   ...watchPartyStrings.de,
   ...libraryTrashStrings.de,
@@ -366,7 +355,6 @@ export const de = {
   ...viewerHomeStrings.de,
   ...libraryPivotStrings.de,
   ...castStrings.de,
-  ...itemMetadataStrings.de,
   ...providerKeyStrings.de,
   ...serverLogStrings.de,
   ...stagedRestoreStrings.de,
@@ -434,8 +422,6 @@ export const es = {
   ...migrationStrings.es,
   ...migrationUnmatchedStrings.es,
   ...migrationFixmatchStrings.es,
-  ...assignAudiobookStrings.es,
-  ...assignPartsStrings.es,
   ...migrationCreateStrings.es,
   ...metadataManagementStrings.es,
   ...metadataManagementCurationStrings.es,
@@ -449,7 +435,7 @@ export const es = {
   ...profileSearchLibraryStrings.es,
   ...powerToolStrings.es,
   ...mediaUploadStrings.es,
-  ...itemActionStrings.es,
+  ...itemEditingStrings.es,
   ...playerRecoveryStrings.es,
   ...watchPartyStrings.es,
   ...libraryTrashStrings.es,
@@ -463,7 +449,6 @@ export const es = {
   ...viewerHomeStrings.es,
   ...libraryPivotStrings.es,
   ...castStrings.es,
-  ...itemMetadataStrings.es,
   ...providerKeyStrings.es,
   ...serverLogStrings.es,
   ...stagedRestoreStrings.es,
@@ -531,8 +516,6 @@ export const pt = {
   ...migrationStrings.pt,
   ...migrationUnmatchedStrings.pt,
   ...migrationFixmatchStrings.pt,
-  ...assignAudiobookStrings.pt,
-  ...assignPartsStrings.pt,
   ...migrationCreateStrings.pt,
   ...metadataManagementStrings.pt,
   ...metadataManagementCurationStrings.pt,
@@ -546,7 +529,7 @@ export const pt = {
   ...profileSearchLibraryStrings.pt,
   ...powerToolStrings.pt,
   ...mediaUploadStrings.pt,
-  ...itemActionStrings.pt,
+  ...itemEditingStrings.pt,
   ...playerRecoveryStrings.pt,
   ...watchPartyStrings.pt,
   ...libraryTrashStrings.pt,
@@ -560,7 +543,6 @@ export const pt = {
   ...viewerHomeStrings.pt,
   ...libraryPivotStrings.pt,
   ...castStrings.pt,
-  ...itemMetadataStrings.pt,
   ...providerKeyStrings.pt,
   ...serverLogStrings.pt,
   ...stagedRestoreStrings.pt,
