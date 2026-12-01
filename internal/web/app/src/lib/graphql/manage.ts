@@ -1163,7 +1163,7 @@ export async function addSubscription(vars: {
 
 const SMART_COLLECTION_FIELDS = "id libraryID name sourceExpr sortExpr createdAt";
 const COLLECTION_FIELDS =
-  "id libraryID parentID name sortOrder trashedAt createdAt updatedAt memberCount members { mediaID sortOrder addedAt }";
+  "id libraryID parentID name sortOrder trashedAt createdAt updatedAt memberCount members { mediaID sortOrder addedAt } private coverMediaID";
 
 const SMART_COLLECTIONS_QUERY =
   "query SmartCollections($libraryID: String!) { smartCollections(libraryID: $libraryID) { " +
@@ -1244,7 +1244,7 @@ export async function fetchCollections(
 }
 
 const CREATE_COLLECTION_MUTATION =
-  "mutation CreateCollection($libraryID: String!, $name: String!, $parentID: String, $sortOrder: Int) { createCollection(libraryID: $libraryID, name: $name, parentID: $parentID, sortOrder: $sortOrder) { " +
+  "mutation CreateCollection($libraryID: String!, $name: String!, $parentID: String, $sortOrder: Int, $private: Boolean) { createCollection(libraryID: $libraryID, name: $name, parentID: $parentID, sortOrder: $sortOrder, private: $private) { " +
   COLLECTION_FIELDS +
   " } }";
 
@@ -1253,6 +1253,8 @@ export async function createCollection(vars: {
   name: string;
   parentID?: string | null;
   sortOrder?: number | null;
+  /** True makes a Collection only the calling Profile sees (CORE-2992). */
+  private?: boolean;
 }): Promise<CollectionInfo> {
   const data = await graphql<{ createCollection: CollectionInfo }>(
     CREATE_COLLECTION_MUTATION,
@@ -1262,7 +1264,7 @@ export async function createCollection(vars: {
 }
 
 const UPDATE_COLLECTION_MUTATION =
-  "mutation UpdateCollection($id: String!, $name: String, $parentID: String, $sortOrder: Int) { updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder) { " +
+  "mutation UpdateCollection($id: String!, $name: String, $parentID: String, $sortOrder: Int, $coverMediaID: String) { updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder, coverMediaID: $coverMediaID) { " +
   COLLECTION_FIELDS +
   " } }";
 
@@ -1271,12 +1273,28 @@ export async function updateCollection(vars: {
   name?: string | null;
   parentID?: string | null;
   sortOrder?: number | null;
+  /** A member id sets the cover; "" clears it; absent leaves it. */
+  coverMediaID?: string;
 }): Promise<CollectionInfo> {
   const data = await graphql<{ updateCollection: CollectionInfo }>(
     UPDATE_COLLECTION_MUTATION,
     vars,
   );
   return data.updateCollection;
+}
+
+const MEDIA_LIBRARY_QUERY = "query MediaLibrary($id: String!) { media(id: $id) { libraryID } }";
+
+/**
+ * The Library owning a Media item, from the media(id) read any session may
+ * make, so a non-manager Profile can file it in its own Collections. Empty
+ * when the caller cannot see the item.
+ */
+export async function fetchMediaLibraryID(mediaID: string): Promise<string> {
+  const data = await graphql<{ media: { libraryID?: string } | null }>(MEDIA_LIBRARY_QUERY, {
+    id: mediaID,
+  });
+  return data.media?.libraryID ?? "";
 }
 
 const DELETE_COLLECTION_MUTATION =

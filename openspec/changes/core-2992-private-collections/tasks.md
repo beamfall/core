@@ -13,6 +13,6 @@
 
 ## 3. Web viewer
 
-- [ ] 3.1 Create defaults to private; list separates mine from household
-- [ ] 3.2 "Use as cover" and cover-first collage; photo grid for image Libraries
-- [ ] 3.3 Strings, focused tests and type check
+- [x] 3.1 Create defaults to private; list separates mine from household
+- [x] 3.2 "Use as cover" and cover-first collage; photo grid for image Libraries
+- [x] 3.3 Strings, focused tests and type check

@@ -1381,6 +1381,10 @@ export interface CollectionInfo {
   updatedAt?: string;
   memberCount: number;
   members: CollectionMemberInfo[];
+  /** Only the owning Profile sees a private Collection; false is household-shared (CORE-2992). */
+  private?: boolean;
+  /** The member chosen as cover; absent when none is set or the viewer cannot see it. */
+  coverMediaID?: string;
 }
 
 /** A bare {id} reference (removeSubscription / addSubscription results). */

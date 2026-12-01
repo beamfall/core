@@ -14,20 +14,21 @@ import {
   addCollectionMedia,
   createCollection,
   fetchCollections,
+  fetchMediaLibraryID,
   removeCollectionMedia,
 } from "@/lib/graphql";
 import type { CollectionInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { sortCollections } from "../lib/collections";
-import { mediaLibraryID } from "../lib/playlists";
 
 // "Add to collection" from the image viewer (CORE-2992, photos design §3.1 W3
 // and W4): the item's membership in every live Collection of its own Library,
 // each a toggle, plus a new Collection made and filled in one step. The words
 // stay "collection", as on the Collections pivot; the dialog knows nothing
-// about what the Media is. Changing a Collection needs a manager device (the
-// server gates the mutations), so other devices see why and load nothing.
+// about what the Media is. It lists the Collections the caller may change: its
+// own private ones, plus the household's on a Manager Device. A Collection
+// made here is private to the caller (CORE-2992); the server enforces both.
 export function AddToCollectionDialog({
   mediaID,
   title,
@@ -48,16 +49,22 @@ export function AddToCollectionDialog({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!isManager) return;
     let alive = true;
     setCollections(null);
     setLoadFailed(false);
-    mediaLibraryID(mediaID)
+    fetchMediaLibraryID(mediaID)
       .then(async (library) => {
+        if (!library) throw new Error("media not visible");
         const list = await fetchCollections(library);
         if (!alive) return;
         setLibraryID(library);
-        setCollections(sortCollections(list.filter((collection) => !collection.trashedAt)));
+        setCollections(
+          sortCollections(
+            list.filter(
+              (collection) => !collection.trashedAt && (isManager || collection.private === true),
+            ),
+          ),
+        );
       })
       .catch(() => {
         if (alive) setLoadFailed(true);
@@ -113,7 +120,7 @@ export function AddToCollectionDialog({
     if (!trimmed || !libraryID || busy) return;
     const added = await run(
       async () => {
-        const created = await createCollection({ libraryID, name: trimmed });
+        const created = await createCollection({ libraryID, name: trimmed, private: true });
         // Listed now, so a failed add still leaves the new Collection to pick.
         replace(created);
         return addCollectionMedia(created.id, [mediaID]);
@@ -133,7 +140,7 @@ export function AddToCollectionDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("addToCollectionTitle", { title })}</DialogTitle>
-          {!isManager && <DialogDescription>{t("addToCollectionManagerOnly")}</DialogDescription>}
+          <DialogDescription>{t("viewerCollectionsPrivateHint")}</DialogDescription>
         </DialogHeader>
         {loadFailed && (
           <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
