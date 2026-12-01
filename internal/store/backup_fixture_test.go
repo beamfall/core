@@ -1356,7 +1356,9 @@ func compareFixtureTables(actual, expected map[string]fixtureTableExpectation) e
 		if got.Rows != want.Rows {
 			return fmt.Errorf("%s row count got %d, want %d", table, got.Rows, want.Rows)
 		}
-		if got.Checksum != want.Checksum {
+		// A restore replaces every live history token (CORE-3628), so only
+		// the row count of that table survives one.
+		if table != "events.history_token" && got.Checksum != want.Checksum {
 			return fmt.Errorf("%s checksum got %s, want %s", table, got.Checksum, want.Checksum)
 		}
 	}
