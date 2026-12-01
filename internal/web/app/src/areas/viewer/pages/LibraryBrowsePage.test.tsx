@@ -32,10 +32,18 @@ vi.mock("@/lib/session", () => ({
       navigation: [
         { id: "films", view: "layout", layoutID: "l", libraryID: "lib", title: { en: "Films" } },
         { id: "songs", view: "layout", layoutID: "k", libraryID: "lib-k", title: { en: "Songs" } },
+        {
+          id: "photos",
+          view: "layout",
+          layoutID: "p",
+          libraryID: "lib-p",
+          title: { en: "Photos" },
+        },
       ],
       libraries: [
         { id: "lib", pluginID: "films" },
         { id: "lib-k", pluginID: "karaoke" },
+        { id: "lib-p", pluginID: "photos" },
       ],
     },
   }),
@@ -74,6 +82,7 @@ function pageFor(request: LibraryItemsRequest) {
             { letter: "M", offset: 900, count: total - 900 },
           ]
         : [],
+    dates: [],
   };
 }
 
@@ -901,6 +910,50 @@ describe("Library browse", { timeout: 20_000 }, () => {
 
     expect(await screen.findByText("1,200 items")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Jump to letter" })).toBeNull();
+  });
+
+  it("opens a photos Library on its Timeline, newest first, with a date rail (CORE-2985)", async () => {
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => ({
+      ...pageFor(request),
+      dates:
+        request.state.sort === "timeline"
+          ? [
+              { key: "2026-02", offset: 0, count: 700 },
+              { key: "2024-11", offset: 700, count: 500 },
+            ]
+          : [],
+    }));
+    render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/n/photos/all"]}>
+          <Routes>
+            <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    const rail = await screen.findByRole("slider", { name: "Jump to date" });
+    expect(rail.getAttribute("aria-valuetext")).toMatch(/February 2026/);
+    const request = vi.mocked(fetchLibraryItems).mock.calls[0][0];
+    expect(request.state).toMatchObject({ sort: "timeline", direction: "desc" });
+    expect(request.timelineField).toBe("capture-date");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^Sort by Timeline/ }));
+    expect(await screen.findByRole("menuitemradio", { name: "Timeline" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("navigation", { name: "Jump to letter" })).toBeNull();
+  });
+
+  it("offers no Timeline sort in a Library without a date to lay out", async () => {
+    vi.mocked(fetchLibraryItems).mockImplementation(async (request) => pageFor(request));
+    const user = userEvent.setup();
+    renderBrowse("/n/films/all");
+    expect(await screen.findByText("1,200 items")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Sort by/ }));
+    expect(await screen.findByRole("menuitemradio", { name: "Title" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: "Timeline" })).toBeNull();
+    expect(screen.queryByRole("slider", { name: "Jump to date" })).toBeNull();
   });
 
   it("refreshes an unfiltered Media page whose initial fetch is still pending when engagement changes", async () => {

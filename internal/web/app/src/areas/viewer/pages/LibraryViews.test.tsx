@@ -133,6 +133,7 @@ beforeEach(() => {
     items: [{ id: "t1", kind: "media", title: "Track One", mediaClass: "audio" }],
     facets: { groupings: [], decades: [], qualities: [] },
     letters: [],
+    dates: [],
   }));
 });
 

@@ -18,6 +18,9 @@ export const LIBRARY_SORTS = [
   "release-date",
   "audience-score",
   "plays",
+  // By the Library plugin's capture date, with the date rail (CORE-2985); the
+  // toolbar offers it only where the plugin declares that field.
+  "timeline",
 ] as const;
 export type LibrarySort = (typeof LIBRARY_SORTS)[number];
 /** Sorts that only mean something for items a viewer watches (CORE-2327). */
@@ -87,6 +90,16 @@ export const DEFAULT_BROWSE_STATE: LibraryBrowseState = {
 };
 
 /**
+ * A timeline Library's defaults (CORE-2985): newest first by capture date,
+ * so a bare link opens on the latest photos.
+ */
+export const TIMELINE_BROWSE_STATE: LibraryBrowseState = {
+  ...DEFAULT_BROWSE_STATE,
+  sort: "timeline",
+  direction: "desc",
+};
+
+/**
  * Whether a library's loaded items are all audio, so the browse bar drops the
  * controls that only fit watching: the watch-state and quality filters and the
  * last-watched sort (CORE-2327). A page with no Media decides nothing.
@@ -133,7 +146,11 @@ export function browseFollowsEngagement(state: LibraryBrowseState, hideWatched =
 }
 
 /** Reads browse state from the URL; unknown values fall back to defaults. */
-export function parseBrowseState(params: URLSearchParams): LibraryBrowseState {
+export function parseBrowseState(
+  params: URLSearchParams,
+  defaults: LibraryBrowseState = DEFAULT_BROWSE_STATE,
+): LibraryBrowseState {
+  const dir = params.get("dir");
   const decade = Number.parseInt(params.get("decade") ?? "", 10);
   const groups: Record<string, string> = {};
   for (const [name, raw] of params) {
@@ -150,8 +167,8 @@ export function parseBrowseState(params: URLSearchParams): LibraryBrowseState {
   if (yearFrom && yearTo && yearFrom > yearTo) [yearFrom, yearTo] = [yearTo, yearFrom];
   return {
     query: browseQuery(params.get("q")),
-    sort: oneOf(LIBRARY_SORTS, params.get("sort")) || DEFAULT_BROWSE_STATE.sort,
-    direction: params.get("dir") === "desc" ? "desc" : "asc",
+    sort: oneOf(LIBRARY_SORTS, params.get("sort")) || defaults.sort,
+    direction: dir === "desc" || dir === "asc" ? dir : defaults.direction,
     watch: oneOf(LIBRARY_WATCH_STATES, params.get("watch")),
     groups,
     decade: decadeYear,
@@ -163,12 +180,15 @@ export function parseBrowseState(params: URLSearchParams): LibraryBrowseState {
 }
 
 /** Writes browse state as URL params, leaving defaults out. */
-export function browseStateParams(state: LibraryBrowseState): URLSearchParams {
+export function browseStateParams(
+  state: LibraryBrowseState,
+  defaults: LibraryBrowseState = DEFAULT_BROWSE_STATE,
+): URLSearchParams {
   const params = new URLSearchParams();
   const query = browseQuery(state.query);
   if (query) params.set("q", query);
-  if (state.sort !== DEFAULT_BROWSE_STATE.sort) params.set("sort", state.sort);
-  if (state.direction !== DEFAULT_BROWSE_STATE.direction) params.set("dir", state.direction);
+  if (state.sort !== defaults.sort) params.set("sort", state.sort);
+  if (state.direction !== defaults.direction) params.set("dir", state.direction);
   if (state.watch) params.set("watch", state.watch);
   for (const kind of Object.keys(state.groups).sort()) {
     params.set(GROUP_PARAM + kind, state.groups[kind]);
@@ -214,12 +234,24 @@ export interface LibraryItemsLetter {
   count: number;
 }
 
+/**
+ * One month of a timeline (CORE-2984): its UTC calendar key ("2019-06"),
+ * where its first item sits in the result, and how many items it holds.
+ */
+export interface LibraryItemsDate {
+  key: string;
+  offset: number;
+  count: number;
+}
+
 export interface LibraryItemsPage {
   total: number;
   items: SourceItem[];
   facets: LibraryItemsFacets;
   /** The title initials across the whole result, on a title sort only. */
   letters: LibraryItemsLetter[];
+  /** The months across the whole result, newest or oldest first, on a timeline only. */
+  dates: LibraryItemsDate[];
 }
 
 /** One libraryItems request: the browse state plus the order and page. */
@@ -235,6 +267,11 @@ export interface LibraryItemsRequest {
    * songbook's artist order. It replaces the state's sort, not its direction.
    */
   fieldSort?: string;
+  /**
+   * The plugin's Sortable date field a "timeline" sort orders and buckets by
+   * (CORE-2985). Without one a timeline reads in title order.
+   */
+  timelineField?: string;
   /** Plugin Filterable text fields to match exactly, one value each (CORE-3369). */
   fieldFilters?: Record<string, string>;
   /** Plugin Filterable text fields to report under facets.fields. */
@@ -244,21 +281,27 @@ export interface LibraryItemsRequest {
 }
 
 const LIBRARY_ITEMS_QUERY =
-  "query LibraryItems($libraryID: String!, $sort: String, $direction: String, $seed: String, $watch: String, $quality: String, $minRating: Int, $yearFrom: Int, $yearTo: Int, $groupFilters: Map, $query: String, $limit: Int, $offset: Int, $categoryCounts: Boolean, $fieldFilters: Map, $facetFields: [String!]) { libraryItems(libraryID: $libraryID, sort: $sort, direction: $direction, seed: $seed, watch: $watch, quality: $quality, minRating: $minRating, yearFrom: $yearFrom, yearTo: $yearTo, groupFilters: $groupFilters, query: $query, limit: $limit, offset: $offset, categoryCounts: $categoryCounts, fieldFilters: $fieldFilters, facetFields: $facetFields) { total items { id kind title summary artwork { poster } artworkSlots locked mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } facets { groupings { kind title values counts browseCounts browseLabels } decades qualities fields { field values counts } } letters { letter offset count } } }";
+  "query LibraryItems($libraryID: String!, $sort: String, $direction: String, $seed: String, $watch: String, $quality: String, $minRating: Int, $yearFrom: Int, $yearTo: Int, $groupFilters: Map, $query: String, $limit: Int, $offset: Int, $categoryCounts: Boolean, $fieldFilters: Map, $facetFields: [String!], $dateBucket: String) { libraryItems(libraryID: $libraryID, sort: $sort, direction: $direction, seed: $seed, watch: $watch, quality: $quality, minRating: $minRating, yearFrom: $yearFrom, yearTo: $yearTo, groupFilters: $groupFilters, query: $query, limit: $limit, offset: $offset, categoryCounts: $categoryCounts, fieldFilters: $fieldFilters, facetFields: $facetFields, dateBucket: $dateBucket) { total items { id kind title summary artwork { poster } artworkSlots locked mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } facets { groupings { kind title values counts browseCounts browseLabels } decades qualities fields { field values counts } } letters { letter offset count } dates { key offset count } } }";
 
 export function libraryItemsVariables(request: LibraryItemsRequest): Record<string, unknown> {
   const { state } = request;
+  const timeline = state.sort === "timeline" && !request.shuffleSeed && !request.fieldSort;
   const vars: Record<string, unknown> = {
     libraryID: request.libraryID,
     sort: request.shuffleSeed
       ? "random"
       : request.fieldSort
         ? `field:${request.fieldSort}`
-        : state.sort,
+        : timeline
+          ? request.timelineField
+            ? `field:${request.timelineField}`
+            : "title"
+          : state.sort,
     direction: request.shuffleSeed ? "asc" : state.direction,
     limit: request.limit,
     offset: request.offset,
   };
+  if (timeline && request.timelineField) vars.dateBucket = "month";
   if (request.categoryCounts) vars.categoryCounts = true;
   if (request.fieldFilters && Object.keys(request.fieldFilters).length)
     vars.fieldFilters = request.fieldFilters;
@@ -300,6 +343,7 @@ export async function fetchLibraryItems(
       fields: page?.facets?.fields ?? [],
     },
     letters: page?.letters ?? [],
+    dates: page?.dates ?? [],
   };
 }
 

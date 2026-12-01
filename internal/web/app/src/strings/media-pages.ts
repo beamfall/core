@@ -1,10 +1,11 @@
 import { imageViewerStrings } from "./image-viewer";
 import { karaokeStrings } from "./karaoke";
 import { liveTvStrings } from "./live-tv";
+import { libraryTimelineStrings } from "./library-timeline";
 import { mediaDetailStrings } from "./media-detail";
 import { slideshowStrings } from "./slideshow";
 
-// Strings for the per-Media pages (detail, image viewer, slideshow, karaoke), bundled so
+// Strings for the per-Media pages (detail, image viewer, slideshow, karaoke, timeline), bundled so
 // catalog.ts registers them with one spread per locale. Add new media-page
 // string modules here rather than to catalog.ts.
 export const mediaPageStrings = {
@@ -14,6 +15,7 @@ export const mediaPageStrings = {
     ...imageViewerStrings.en,
     ...slideshowStrings.en,
     ...liveTvStrings.en,
+    ...libraryTimelineStrings.en,
   },
   fr: {
     ...mediaDetailStrings.fr,
@@ -21,6 +23,7 @@ export const mediaPageStrings = {
     ...imageViewerStrings.fr,
     ...slideshowStrings.fr,
     ...liveTvStrings.fr,
+    ...libraryTimelineStrings.fr,
   },
   de: {
     ...mediaDetailStrings.de,
@@ -28,6 +31,7 @@ export const mediaPageStrings = {
     ...imageViewerStrings.de,
     ...slideshowStrings.de,
     ...liveTvStrings.de,
+    ...libraryTimelineStrings.de,
   },
   es: {
     ...mediaDetailStrings.es,
@@ -35,6 +39,7 @@ export const mediaPageStrings = {
     ...imageViewerStrings.es,
     ...slideshowStrings.es,
     ...liveTvStrings.es,
+    ...libraryTimelineStrings.es,
   },
   pt: {
     ...mediaDetailStrings.pt,
@@ -42,5 +47,6 @@ export const mediaPageStrings = {
     ...imageViewerStrings.pt,
     ...slideshowStrings.pt,
     ...liveTvStrings.pt,
+    ...libraryTimelineStrings.pt,
   },
 } as const;
