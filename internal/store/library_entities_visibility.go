@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // entityMediaVisibility keeps Entity reads to the Entities a certification
@@ -35,31 +38,58 @@ func newEntityMediaVisibility(filter LibraryFilter, pluginID string, reach map[s
 	return &entityMediaVisibility{certClause: clause, certArgs: args, reach: reach}
 }
 
+// maxEntityReachDepth bounds how many relation hops below an Entity its
+// reached Media are read from (CORE-3833): deep enough for any declared
+// hierarchy, and a cycle in the relations still ends.
+const maxEntityReachDepth = 4
+
 // clause renders the predicate for the Entity aliased e whose child Entities
 // of the named kinds count as its own: e reaches no Media, or reaches one the
 // caller can see. Reached Media match the card's Media count: untrashed, in
-// e's Library, linked to e or to a linked untrashed child of those kinds.
+// e's Library, linked to e or to a linked untrashed descendant. The first hop
+// takes children of the named kinds, deeper hops each child kind's own reach,
+// down to maxEntityReachDepth hops (CORE-3833).
 func (v *entityMediaVisibility) clause(children []string) (string, []any) {
-	owners := `vr.from_entity_id = e.id`
-	var ownerArgs []any
-	if len(children) > 0 {
-		in := sqlPlaceholders(len(children))
-		owners = `vr.from_entity_id IN (SELECT e.id
-				UNION
-				SELECT vc.id FROM entity_relation vl JOIN entity vc ON vc.id = vl.to_entity_id
-				WHERE vl.from_entity_id = e.id AND vc.id <> e.id AND vc.library_id = e.library_id
-					AND vc.trashed_at_ms IS NULL AND vc.kind IN (` + in + `)
-				UNION
-				SELECT vc.id FROM entity_relation vl JOIN entity vc ON vc.id = vl.from_entity_id
-				WHERE vl.to_entity_id = e.id AND vc.id <> e.id AND vc.library_id = e.library_id
-					AND vc.trashed_at_ms IS NULL AND vc.kind IN (` + in + `))`
-		for range 2 {
-			for _, kind := range children {
-				ownerArgs = append(ownerArgs, kind)
-			}
+	if len(children) == 0 {
+		return v.predicate(`vr.from_entity_id = e.id`, nil)
+	}
+	var pairs []string
+	var pairArgs []any
+	for _, child := range children {
+		pairs = append(pairs, `('', ?)`)
+		pairArgs = append(pairArgs, child)
+	}
+	for _, parent := range slices.Sorted(maps.Keys(v.reach)) {
+		for _, child := range v.reach[parent] {
+			pairs = append(pairs, `(?, ?)`)
+			pairArgs = append(pairArgs, parent, child)
 		}
 	}
-	return v.predicate(owners, ownerArgs)
+	// The root's kind is '' so the first hop reads the named children.
+	return v.predicate(`vr.from_entity_id IN (WITH RECURSIVE
+				vkind(parent, child) AS (VALUES `+strings.Join(pairs, `, `)+`),
+				vreach(id, kind, depth) AS (SELECT e.id, '', 0
+					UNION `+reachHop(`from_entity_id`, `to_entity_id`, true)+`
+					UNION `+reachHop(`to_entity_id`, `from_entity_id`, true)+`)
+				SELECT id FROM vreach)`, pairArgs)
+}
+
+// reachHop renders one recursive step of vreach: the untrashed Entities of
+// e's Library related to a reached one through vl.near = id, vl.far = child.
+// byKind keeps the step to the child kinds vkind pairs with the reached kind.
+func reachHop(near, far string, byKind bool) string {
+	// CROSS JOIN keeps each hop seeking from the reached ids: a plain JOIN
+	// lets SQLite scan every Entity of e's Library per step.
+	hop := `SELECT vc.id, vc.kind, vreach.depth + 1 FROM vreach
+					CROSS JOIN entity_relation vl ON vl.` + near + ` = vreach.id
+					CROSS JOIN entity vc ON vc.id = vl.` + far
+	if byKind {
+		hop += `
+					JOIN vkind ON vkind.parent = vreach.kind AND vkind.child = vc.kind`
+	}
+	return hop + `
+					WHERE vreach.depth < ` + strconv.Itoa(maxEntityReachDepth) + ` AND vc.id <> e.id
+						AND vc.library_id = e.library_id AND vc.trashed_at_ms IS NULL`
 }
 
 // predicate renders "e reaches no Media, or one the caller can see" for the
@@ -95,13 +125,13 @@ func (v *entityMediaVisibility) kindsClause(kinds []string) (string, []any) {
 
 // declaredChildrenClause renders the predicate for a read with no browse plan
 // to name child kinds: e reaches its own Media and those of the Entities that
-// declare a relation to it, the child kinds a plan derives from declarations.
+// declare a relation to it, the child kinds a plan derives from declarations,
+// and so on down to maxEntityReachDepth hops (CORE-3833).
 func (v *entityMediaVisibility) declaredChildrenClause() (string, []any) {
-	return v.predicate(`vr.from_entity_id IN (SELECT e.id
-				UNION
-				SELECT vc.id FROM entity_relation vl JOIN entity vc ON vc.id = vl.from_entity_id
-				WHERE vl.to_entity_id = e.id AND vc.id <> e.id AND vc.library_id = e.library_id
-					AND vc.trashed_at_ms IS NULL)`, nil)
+	return v.predicate(`vr.from_entity_id IN (WITH RECURSIVE
+				vreach(id, kind, depth) AS (SELECT e.id, '', 0
+					UNION `+reachHop(`to_entity_id`, `from_entity_id`, false)+`)
+				SELECT id FROM vreach)`, nil)
 }
 
 // planeEntityVisibility returns the visibility for an Entity read on one

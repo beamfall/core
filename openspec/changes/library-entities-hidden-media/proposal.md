@@ -22,3 +22,7 @@ place name in `title`. Clients hid those cards; the server still sent the names.
   `entity-items` layout source (the home Places grid). These reads have no browse plan, so an
   Entity reaches its own Media and the Media of Entities that link to it.
 - No wire change: `mediaCount` keeps reporting the visible count.
+- Reach is multi-level (CORE-3833): an Entity reaches the Media of its descendants through up to
+  four relation hops, so an Entity with no Media of its own whose descendants' Media are all
+  hidden is hidden too. Card credits and container links on visible cards never name a
+  hidden-only target Entity.

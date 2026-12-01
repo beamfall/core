@@ -4,3 +4,6 @@
 - [x] Graph test: a managed Profile's kinds, cards and bylines omit hidden-only Entities
 - [x] Store: search, detail, related groups, shared neighbors, name picker and entity-items omit hidden-only Entities
 - [x] Store tests: each read hides the hidden-only Entity for a restricted filter only
+- [x] Store: reach recurses through descendants, bounded at four hops (CORE-3833)
+- [x] Store: card credits and target links omit hidden-only targets (CORE-3833)
+- [x] Store tests: deep reach and card links each fail without their fix

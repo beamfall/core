@@ -41,3 +41,18 @@ Media of Entities linked to it, are all hidden from the caller by the certificat
 
 - **WHEN** a hidden-only Entity is related to, or shared by, Entities the caller can see
 - **THEN** it is listed neither in their related groups nor as a shared-neighbor match or link
+
+### Requirement: Entity reach spans descendants and card links skip hidden-only Entities
+
+An Entity's reached Media SHALL include its descendants' Media through up to four relation hops,
+and card credits and container links of visible cards SHALL NOT name a hidden-only Entity.
+
+#### Scenario: Ancestor of hidden-only Entities
+
+- **WHEN** an Entity has no Media of its own and its descendants' Media are all hidden
+- **THEN** a managed Profile is sent neither the Entity in browse nor its detail
+
+#### Scenario: Visible card linking a hidden-only Entity
+
+- **WHEN** a visible card links to an Entity whose reached Media are all hidden
+- **THEN** that Entity is named neither in the card's credits nor as its container
