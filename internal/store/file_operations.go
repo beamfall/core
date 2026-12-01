@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -159,9 +160,9 @@ func (s *Store) OrganizeApply(ctx context.Context, libraryID LibraryID, template
 }
 
 // DuplicateMergeMembers returns the exact live Media set MergeApply would
-// consider for keepID after library visibility has been applied. The returned
-// slice includes keepID; an empty slice means keepID is not in a duplicate
-// cluster.
+// consider for keepID after library visibility has been applied; MergeApply
+// then drops any member the caller's live policy hides. The returned slice
+// includes keepID; an empty slice means keepID is not in a duplicate cluster.
 func (s *Store) DuplicateMergeMembers(ctx context.Context, libraryID LibraryID, keepID MediaID, filter LibraryFilter) ([]MediaID, error) {
 	if keepID == "" {
 		return nil, ValidationError("keep media id is required")
@@ -178,7 +179,7 @@ func (s *Store) DuplicateMergeMembers(ctx context.Context, libraryID LibraryID, 
 	if !visible {
 		return nil, ValidationError("unknown library")
 	}
-	members, err := s.duplicateClusterLocked(ctx, libraryID, keepID)
+	members, err := duplicateClusterTx(ctx, s.catalogR, libraryID, keepID)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +192,10 @@ func (s *Store) DuplicateMergeMembers(ctx context.Context, libraryID LibraryID, 
 // audited Trash path. Each trashed id is journaled so UndoBatch restores it
 // from Trash. Routing through Trash keeps a wrong merge reversible
 // (invariant #6); no bytes are ever hard-deleted here.
+//
+// A request-bound filter is resolved to live policy under the catalog writer
+// (CORE-3768). keepID must be visible to it, and only cluster members it can
+// see are trashed: a Profile never merges away Media outside its scope.
 func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID MediaID, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
 	if keepID == "" {
 		return BulkOpBatch{}, ValidationError("keep media id is required")
@@ -199,21 +204,6 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return BulkOpBatch{}, err
-	}
-
-	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-	if !visible {
-		return BulkOpBatch{}, ValidationError("unknown library")
-	}
-	members, err := s.duplicateClusterLocked(ctx, libraryID, keepID)
-	if err != nil {
-		return BulkOpBatch{}, err
-	}
-	if len(members) == 0 {
-		return BulkOpBatch{}, ValidationError("keep media is not part of a duplicate cluster")
 	}
 
 	batchID, err := newBatchID()
@@ -230,6 +220,40 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 		return BulkOpBatch{}, err
 	}
 	defer tx.Rollback()
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	libraries, err := loadLibraries(ctx, tx)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if !slices.ContainsFunc(libraries, func(library Library) bool {
+		return library.ID == libraryID && libraryVisible(library, live)
+	}) {
+		return BulkOpBatch{}, ValidationError("unknown library")
+	}
+	members, err := duplicateClusterTx(ctx, tx, libraryID, keepID)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if len(members) == 0 {
+		return BulkOpBatch{}, ValidationError("keep media is not part of a duplicate cluster")
+	}
+	visible, err := visibleLibraryWriteMedia(ctx, mediaReaders{catalog: tx}, members, filter, live)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
+	if _, ok := visible[keepID]; !ok {
+		return BulkOpBatch{}, errPlaneMediaNotFound
+	}
+	members = slices.DeleteFunc(members, func(id MediaID) bool {
+		_, ok := visible[id]
+		return !ok
+	})
+	if len(members) < 2 {
+		return BulkOpBatch{}, ValidationError("keep media is not part of a duplicate cluster")
+	}
 
 	// The batch parent must precede its items (op_batch_item.batch_id FK); a
 	// zero-item merge rolls the whole transaction back.
@@ -265,7 +289,7 @@ func (s *Store) MergeApply(ctx context.Context, libraryID LibraryID, keepID Medi
 	if seq == 0 {
 		return BulkOpBatch{ID: "", Kind: opKindMerge, Affected: 0}, tx.Rollback()
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return BulkOpBatch{}, err
 	}
 	// Emit AFTER the catalog tx committed (cross-DB ordering: see
@@ -400,13 +424,13 @@ func (s *Store) libraryVisibleLocked(ctx context.Context, libraryID LibraryID, f
 	return false, nil
 }
 
-// duplicateClusterLocked returns the live Media in one Library that are
+// duplicateClusterTx returns the live Media in one Library that are
 // byte-identical to keepID: distinct Media whose available (non-missing) files
 // share keepID's non-empty oshash (ADR-0009 §1 content-fingerprint identity).
 // The result includes keepID itself; an empty result means keepID has no
-// duplicate (or no hashable file). Caller holds the read lock.
-func (s *Store) duplicateClusterLocked(ctx context.Context, libraryID LibraryID, keepID MediaID) ([]MediaID, error) {
-	rows, err := s.catalogR.QueryContext(ctx, `
+// duplicate (or no hashable file).
+func duplicateClusterTx(ctx context.Context, catalog rowsQueryer, libraryID LibraryID, keepID MediaID) ([]MediaID, error) {
+	rows, err := catalog.QueryContext(ctx, `
 		SELECT DISTINCT m.id
 		FROM media m
 		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL AND f.oshash <> ''

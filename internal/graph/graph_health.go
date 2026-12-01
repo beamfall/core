@@ -334,7 +334,7 @@ func (h *Handler) bulkMergeDuplicates(ctx context.Context, scope auth.Scope, req
 	if h.store == nil {
 		return BulkOpResult{}, clientError("store unavailable")
 	}
-	batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), store.MediaID(keep), scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), store.MediaID(keep), scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BulkOpResult{}, err
 	}
@@ -563,7 +563,7 @@ func (h *Handler) bulkMergeDuplicatesSelected(ctx context.Context, scope auth.Sc
 		if !allMembersSelected {
 			continue
 		}
-		batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), cluster.Survivor, scope.LibraryFilter(), time.Now().UTC())
+		batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), cluster.Survivor, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 		if err != nil {
 			return BulkOpResult{Affected: affected}, err
 		}
