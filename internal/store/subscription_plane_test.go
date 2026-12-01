@@ -34,7 +34,7 @@ func (xorEnclosureCipher) EncryptObject(_ LibraryID, src io.Reader, ciphertextPa
 }
 
 func (xorEnclosureCipher) OpenDecryptReader(_ LibraryID, ciphertextPath, class, objectID string) (io.ReadSeekCloser, error) {
-	raw, err := os.ReadFile(ciphertextPath)
+	raw, err := os.ReadFile(ciphertextPath) // #nosec G304 -- test-owned ciphertext path
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func assertNoPlaintextAtRest(t *testing.T, st *Store) {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304 G122 -- walks a test-owned data dir
 		if err != nil {
 			return err
 		}

@@ -47,7 +47,7 @@ func (invertingEnclosureCipher) EncryptObject(_ store.LibraryID, src io.Reader, 
 }
 
 func (invertingEnclosureCipher) OpenDecryptReader(_ store.LibraryID, ciphertextPath, _, _ string) (io.ReadSeekCloser, error) {
-	raw, err := os.ReadFile(ciphertextPath)
+	raw, err := os.ReadFile(ciphertextPath) // #nosec G304 -- test-owned ciphertext path
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,7 @@ func TestEncryptedSubscriptionPollDownloadsCiphertext(t *testing.T) {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304 G122 -- walks a test-owned data dir
 		if err == nil && bytes.Contains(raw, []byte(plaintext)) {
 			t.Errorf("plaintext enclosure at rest in %s", path)
 		}

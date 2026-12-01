@@ -74,14 +74,14 @@ func (s *Store) retirePlaneSubscriptionDownloadLocked(ctx context.Context, plane
 	for rows.Next() {
 		var fileID, path string
 		if err := rows.Scan(&fileID, &path); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return false, err
 		}
 		if strings.HasPrefix(path, dir) {
 			fileIDs, paths = append(fileIDs, fileID), append(paths, path)
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
