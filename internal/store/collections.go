@@ -151,6 +151,7 @@ func (s *Store) collections(ctx context.Context, libraryID LibraryID, filter Lib
 	if !includeTrashed {
 		where += " AND c.trashed_at_ms IS NULL"
 	}
+	// #nosec G202 -- only fixed visibility clauses are interpolated; every value is bound.
 	rows, err := plane.reader.QueryContext(ctx, `
 		SELECT c.id, c.library_id, c.parent_id, c.name, c.sort_order, c.trashed_at_ms,
 		       c.created_at_ms, c.updated_at_ms, COUNT(cm.media_id),
