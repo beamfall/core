@@ -104,7 +104,7 @@ import {
 import { readWatchPartyIntent } from "../lib/watchTogether";
 import { AudioStage } from "../player/AudioStage";
 import { KaraokeControls } from "../player/KaraokeControls";
-import { ListeningControls, type SleepChoice } from "../player/ListeningControls";
+import { ListeningControls, type SleepChoice, SleepTimerMenu } from "../player/ListeningControls";
 import { LyricsPanel } from "../player/LyricsPanel";
 import {
   chapterSleep,
@@ -977,6 +977,8 @@ function FeaturePlayer({
   const partyActive = watchParty.party.status === "active";
   const listeningHeld = !!karaokeSong || songScale !== 1 || partyActive;
   const listening = showAudioStage && !listeningHeld;
+  // The sleep timer runs for video too (CORE-3696): the video sheet draws its row.
+  const sleepAvailable = !listeningHeld;
   const savedSpeed = resolveSpeed(clientPrefs, collectionID, mediaId || "");
   // Resumable audio (a book, an episode) keeps its own speed per Media, so it
   // resumes at that speed on every client of the Profile (CORE-3012). An item
@@ -996,18 +998,19 @@ function FeaturePlayer({
   const sleep = useSleepTimer(
     videoRef,
     mediaId || "",
-    listening,
+    sleepAvailable,
     infoIsCurrent ? state.info?.timeline?.durationSeconds : undefined,
     multipart,
   );
   const { setTimer: setSleepTimer } = sleep;
-  // A party, a karaoke song or a video takes the controls away, and the timer
-  // with them, so a minutes timer cannot fire on a later track. The audio stage
-  // stays up across an advance, so the queue going on keeps it.
+  // A party or a karaoke song takes the controls away, and the timer with them,
+  // so a minutes timer cannot fire on a later item. Moving on to the next item,
+  // a track or an episode, keeps a minutes timer.
   useEffect(() => {
-    if (!listening) setSleepTimer(null);
-  }, [listening, setSleepTimer]);
-  // End of item stops here: the queue neither advances nor joins the next track.
+    if (!sleepAvailable) setSleepTimer(null);
+  }, [sleepAvailable, setSleepTimer]);
+  // End of item stops here: the queue neither advances nor joins the next track,
+  // and a video's Up Next neither counts down nor asks "Are you still watching?".
   const sleepEndsItem = sleep.timer?.kind === "item";
   const sleepEndsItemRef = useRef(sleepEndsItem);
   sleepEndsItemRef.current = sleepEndsItem;
@@ -1660,13 +1663,18 @@ function FeaturePlayer({
     mediaID: mediaId || "",
     after: resolvedPrefs.stillWatchingAfter,
     next: issuedNext,
-    enabled: !serverQueueRun && !isAudio && !partyLeads,
+    enabled: !serverQueueRun && !isAudio && !partyLeads && !sleepEndsItem,
     onContinue: advanceToNext,
   });
   const upNext = useUpNext({
     videoRef,
     next:
-      serverQueueRun || isAudio || partyLeads || stillWatching.armed || stillWatching.prompting
+      serverQueueRun ||
+      isAudio ||
+      partyLeads ||
+      sleepEndsItem ||
+      stillWatching.armed ||
+      stillWatching.prompting
         ? null
         : issuedNext,
     onAdvance: advanceToNext,
@@ -2301,6 +2309,20 @@ function FeaturePlayer({
                           onRemovePauses={setRemovePauses}
                           pausesMapped={pauses.mapped}
                           savedSeconds={pauses.saved}
+                          sleep={sleep.timer}
+                          sleepRemaining={sleep.remaining}
+                          canSleepAtChapter={hasChapters(state.markers)}
+                          onSleep={chooseSleep}
+                        />
+                      )
+                    : undefined
+                }
+                sleepTimer={
+                  sleepAvailable && !listening
+                    ? (container, side) => (
+                        <SleepTimerMenu
+                          container={container}
+                          side={side}
                           sleep={sleep.timer}
                           sleepRemaining={sleep.remaining}
                           canSleepAtChapter={hasChapters(state.markers)}

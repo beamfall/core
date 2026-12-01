@@ -694,6 +694,36 @@ describe("PlayerTransport", () => {
     expect(screen.queryByRole("combobox", { name: "Version" })).not.toBeInTheDocument();
   });
 
+  it("offers the sleep timer row in the video settings sheet (CORE-3696)", async () => {
+    const user = userEvent.setup();
+    const sleepTimer = vi.fn((_container: unknown, side: string) => (
+      <button type="button" data-side={side}>
+        Sleep timer row
+      </button>
+    ));
+    render(<Harness extra={{ sleepTimer }} />);
+    expect(screen.queryByRole("button", { name: "Sleep timer row" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("button", { name: "Sleep timer row" })).toBeInTheDocument();
+    expect(sleepTimer).toHaveBeenCalled();
+    expect(sleepTimer.mock.calls.at(-1)?.[0]).toHaveProperty("current");
+  });
+
+  it("leaves the sleep timer to the listening controls on the audio stage (CORE-3696)", async () => {
+    const user = userEvent.setup();
+    const sleepTimer = vi.fn(() => <button type="button">Sleep timer row</button>);
+    render(
+      <Harness
+        extra={{ audioStage: true, sleepTimer }}
+        playerState={{ ...state, info: { mediaClass: "audio", assets: {}, streams: [] } as never }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(screen.queryByRole("button", { name: "Sleep timer row" })).not.toBeInTheDocument();
+    expect(sleepTimer).not.toHaveBeenCalled();
+  });
+
   it("reports the menu closed when the transport unmounts", async () => {
     const onMenuOpenChange = vi.fn();
     const view = render(<Harness onMenuOpenChange={onMenuOpenChange} />);
