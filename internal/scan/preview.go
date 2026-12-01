@@ -172,7 +172,7 @@ func (p *previewState) walkRoot(ctx context.Context, root string) ([]PreviewChan
 	if err != nil {
 		return nil, err
 	}
-	prefix := root + string(filepath.Separator)
+	prefix := rootPrefix(root)
 	present := 0
 	var missing []PreviewChange
 	for path := range p.stored {

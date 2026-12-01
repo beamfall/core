@@ -8,6 +8,16 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
+// rootPrefix is root followed by one path separator: the prefix every path
+// under root starts with. A filesystem or drive root ("/" or `D:\`) already
+// ends in a separator, so it is not doubled.
+func rootPrefix(root string) string {
+	if strings.HasSuffix(root, string(filepath.Separator)) {
+		return root
+	}
+	return root + string(filepath.Separator)
+}
+
 func titleFromPath(path string) string {
 	base := filepath.Base(path)
 	ext := filepath.Ext(base)
