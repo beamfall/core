@@ -17287,6 +17287,16 @@
           "optional": true
         },
         {
+          "name": "dateBucket",
+          "kind": "string",
+          "optional": true,
+          "enum": [
+            "day",
+            "month",
+            "year"
+          ]
+        },
+        {
           "name": "direction",
           "kind": "string",
           "optional": true,
@@ -17360,6 +17370,11 @@
           "optional": true
         },
         {
+          "name": "seek",
+          "kind": "string",
+          "optional": true
+        },
+        {
           "name": "sort",
           "kind": "string",
           "optional": true,
@@ -17401,6 +17416,42 @@
         }
       ],
       "children": [
+        {
+          "name": "dates",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "count",
+                "kind": "scalar"
+              },
+              {
+                "name": "key",
+                "kind": "scalar"
+              },
+              {
+                "name": "offset",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "count",
+              "kind": "scalar"
+            },
+            {
+              "name": "key",
+              "kind": "scalar"
+            },
+            {
+              "name": "offset",
+              "kind": "scalar"
+            }
+          ]
+        },
         {
           "name": "facets",
           "kind": "object",
@@ -18054,6 +18105,10 @@
               "kind": "scalar"
             }
           ]
+        },
+        {
+          "name": "offset",
+          "kind": "scalar"
         },
         {
           "name": "total",

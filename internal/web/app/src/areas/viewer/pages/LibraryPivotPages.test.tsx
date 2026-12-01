@@ -196,6 +196,7 @@ function serveCategories(groupings: Grouping[], art: Record<string, SourceItem[]
       items: kind ? (art[`${kind}=${value}`] ?? []) : [],
       facets: { groupings, decades: [], qualities: [] },
       letters: [],
+      dates: [],
     };
   });
 }

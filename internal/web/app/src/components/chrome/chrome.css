@@ -2881,6 +2881,133 @@
 }
 
 /* ============================================================ *
+ *  Date rail (Viewer, CORE-2985) — a sticky scrubber beside a
+ *  Timeline sort: year labels and month density marks placed
+ *  where each month starts in the whole result, an accent line
+ *  at the month on screen, and a bubble naming the month under
+ *  the pointer while dragging. One slider for keyboard users.
+ * ============================================================ */
+
+[data-register="viewer"] .bf-date-rail {
+  position: sticky;
+  top: 72px;
+  flex: none;
+  align-self: flex-start;
+  width: 48px;
+  height: calc(100dvh - 84px);
+  max-height: 560px;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--bg-raised);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+[data-register="viewer"] .bf-date-rail:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+[data-register="viewer"] .bf-date-rail-track {
+  position: absolute;
+  inset: 6px 0;
+}
+
+[data-register="viewer"] .bf-date-rail-mark {
+  position: absolute;
+  right: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+}
+
+[data-register="viewer"] .bf-date-rail-year {
+  position: absolute;
+  left: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 12px;
+}
+
+[data-register="viewer"] .bf-date-rail-current {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+[data-register="viewer"] .bf-date-bubble {
+  position: absolute;
+  right: 56px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-card);
+  pointer-events: none;
+}
+
+[data-register="viewer"] .bf-date-bubble small {
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* Cramped viewports: the "Dates" trigger (shared with the letter
+ * rail) opens a sheet of years instead. */
+[data-register="viewer"] .bf-date-sheet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+
+[data-register="viewer"] .bf-date-sheet button {
+  display: grid;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+[data-register="viewer"] .bf-date-sheet button small {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+[data-register="viewer"] .bf-date-sheet button[aria-current="true"] {
+  border-color: var(--accent);
+}
+
+[data-register="viewer"] .bf-date-sheet button:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* ============================================================ *
  *  Skeletons (Viewer) — never-focusable hydration placeholders,
  *  a static tone with no motion.
  * ============================================================ */
