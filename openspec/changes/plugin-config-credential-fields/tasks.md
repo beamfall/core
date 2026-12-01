@@ -1,0 +1,3 @@
+- [x] Credential-shaped config field predicate in `internal/plugin`
+- [x] Bundle validation refuses such fields (package manifests inherit it)
+- [x] Unit tests for refused and accepted names
