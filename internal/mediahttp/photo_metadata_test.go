@@ -50,7 +50,7 @@ func newPhotoHandler(t *testing.T, body []byte) (*Handler, *store.Store, string)
 // and its payload zeroed, every other byte where it was.
 func gpsMovie() (original, stripped []byte) {
 	atom := func(typ string, body []byte) []byte {
-		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), append([]byte(typ), body...)...)
+		return append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), append([]byte(typ), body...)...) //nolint:gosec // test fixture atoms are a few bytes
 	}
 	xyz := atom("\xa9xyz", []byte("\x00\x16\x15\xc7"+photoGPSMarker))
 	head := atom("ftyp", []byte("qt  \x00\x00\x00\x00qt  "))
