@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -293,7 +294,12 @@ func TestFailedOutboxAppendPreservesDirtyForEndPlayback(t *testing.T) {
 
 type cancelAfterCommitContext struct {
 	context.Context
-	closed    chan struct{}
+	closed chan struct{}
+
+	// database/sql watches Done from its own goroutines (Rows.awaitDone,
+	// the conn opener) while the request goroutine also calls it, so the
+	// state below is guarded by mu.
+	mu        sync.Mutex
 	sawUpsert bool
 	canceled  bool
 }
@@ -325,6 +331,8 @@ func inUpsertPlaybackProgress() bool {
 }
 
 func (c *cancelAfterCommitContext) Done() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if !c.canceled {
 		if inUpsertPlaybackProgress() {
 			c.sawUpsert = true
@@ -339,6 +347,8 @@ func (c *cancelAfterCommitContext) Done() <-chan struct{} {
 }
 
 func (c *cancelAfterCommitContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.canceled {
 		return context.Canceled
 	}
