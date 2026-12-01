@@ -207,6 +207,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -1348,6 +1349,19 @@
       ]
     },
     {
+      "field": "feedsettings",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "defaultDownloadPolicy",
+        "defaultLatestN",
+        "directoryCredentialConfigured",
+        "directoryCredentialSupported",
+        "directoryProvider",
+        "viewerFollowAllowed"
+      ]
+    },
+    {
       "field": "fixmatch",
       "effect": "write",
       "tier": "session",
@@ -1485,6 +1499,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -3838,6 +3853,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -4843,6 +4859,32 @@
       ]
     },
     {
+      "field": "setfeeddirectorycredential",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "defaultDownloadPolicy",
+        "defaultLatestN",
+        "directoryCredentialConfigured",
+        "directoryCredentialSupported",
+        "directoryProvider",
+        "viewerFollowAllowed"
+      ]
+    },
+    {
+      "field": "setfeedsettings",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "defaultDownloadPolicy",
+        "defaultLatestN",
+        "directoryCredentialConfigured",
+        "directoryCredentialSupported",
+        "directoryProvider",
+        "viewerFollowAllowed"
+      ]
+    },
+    {
       "field": "setfollow",
       "effect": "write",
       "tier": "session",
@@ -5351,6 +5393,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -5393,6 +5436,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followers",
         "hasAuth",
         "healthStatus",
         "id",
@@ -5741,6 +5785,7 @@
         "failingSince",
         "feedURL",
         "followed",
+        "followers",
         "hasAuth",
         "healthStatus",
         "id",
