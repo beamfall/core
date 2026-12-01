@@ -170,6 +170,10 @@
       "effect": "read"
     },
     {
+      "field": "enrolllibrarypin",
+      "effect": "write"
+    },
+    {
       "field": "evictplaybackrenditioncache",
       "effect": "write"
     },
@@ -332,6 +336,10 @@
     {
       "field": "remoteaccess",
       "effect": "read"
+    },
+    {
+      "field": "removelibrarypin",
+      "effect": "write"
     },
     {
       "field": "reorderprofiles",
@@ -591,6 +599,10 @@
     },
     {
       "field": "uninstallplugindata",
+      "effect": "write"
+    },
+    {
+      "field": "unlocklibrarywithpin",
       "effect": "write"
     },
     {

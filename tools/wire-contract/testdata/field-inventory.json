@@ -1297,6 +1297,9 @@
         "keyLocusClass",
         "keyLocusDisclosure",
         "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
         "provisioned",
         "sealed",
         "unsealMode"
@@ -1323,6 +1326,22 @@
       "children": [
         "counter",
         "history"
+      ]
+    },
+    {
+      "field": "enrolllibrarypin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "keyLocusClass",
+        "keyLocusDisclosure",
+        "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
+        "provisioned",
+        "sealed",
+        "unsealMode"
       ]
     },
     {
@@ -3913,6 +3932,22 @@
       ]
     },
     {
+      "field": "removelibrarypin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "keyLocusClass",
+        "keyLocusDisclosure",
+        "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
+        "provisioned",
+        "sealed",
+        "unsealMode"
+      ]
+    },
+    {
       "field": "removemediarelation",
       "effect": "write",
       "tier": "session",
@@ -4663,6 +4698,9 @@
         "keyLocusClass",
         "keyLocusDisclosure",
         "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
         "provisioned",
         "sealed",
         "unsealMode"
@@ -6266,6 +6304,22 @@
       ]
     },
     {
+      "field": "unlocklibrarywithpin",
+      "effect": "write",
+      "tier": "admin",
+      "children": [
+        "keyLocusClass",
+        "keyLocusDisclosure",
+        "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
+        "provisioned",
+        "sealed",
+        "unsealMode"
+      ]
+    },
+    {
       "field": "unmatchedqueue",
       "effect": "read",
       "tier": "session",
@@ -6323,6 +6377,9 @@
         "keyLocusClass",
         "keyLocusDisclosure",
         "libraryID",
+        "pinArmed",
+        "pinAttemptsRemaining",
+        "pinEnrolled",
         "provisioned",
         "sealed",
         "unsealMode"

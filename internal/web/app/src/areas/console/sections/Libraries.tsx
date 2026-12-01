@@ -80,6 +80,7 @@ import { Section } from "../Section";
 import { useAsync } from "../useAsync";
 import { AddLibrary } from "./AddLibrary";
 import { DeletedLibraries, MutationFailure } from "./DeletedLibraries";
+import { LibraryLock } from "./LibraryLock";
 import { RefreshMetadataButton } from "./LibraryRefreshMetadata";
 import { CARD } from "./libraryStyles";
 import { PhotoMetadataSetting } from "./PhotoMetadataSetting";
@@ -531,6 +532,7 @@ function LibraryCard({
               <ErrorLine message={scanError} />
             </section>
           </Advanced>
+          <LibraryLock libraryID={library.id} />
         </div>
         <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] px-4 py-3">
           <RefreshMetadataButton libraryID={library.id} />

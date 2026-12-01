@@ -379,6 +379,12 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"encryptedlibrarystatus": {
 		{Name: "libraryID", Kind: "string"},
 	},
+	"enrolllibrarypin": {
+		{Name: "libraryID", Kind: "string"},
+		{Name: "passphrase", Kind: "string", Optional: true},
+		{Name: "pin", Kind: "string"},
+		{Name: "recoveryKey", Kind: "string", Optional: true},
+	},
 	"endadminsession": {},
 	"engagementcounter": {
 		{Name: "entityID", Kind: "string", Optional: true},
@@ -809,6 +815,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"relock":       {},
 	"remoteaccess": {},
+	"removelibrarypin": {
+		{Name: "libraryID", Kind: "string"},
+	},
 	"removecollectionmedia": {
 		{Name: "collectionID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string", Optional: true},
@@ -1397,6 +1406,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"unmatchedrecords": {},
 	"unmatchedsuppressions": {
 		{Name: "recordID", Kind: "string", Optional: true},
+	},
+	"unlocklibrarywithpin": {
+		{Name: "libraryID", Kind: "string"},
+		{Name: "pin", Kind: "string"},
 	},
 	"unsealencryptedlibrary": {
 		{Name: "libraryID", Kind: "string"},

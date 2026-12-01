@@ -301,6 +301,14 @@ var clientErrorCodes = map[string]ErrorCode{
 	"not the party host":                                        ErrorCodeForbidden,
 	"this party has no lead":                                    ErrorCodeInvalid,
 	"only the lead reports to this party":                       ErrorCodeForbidden,
+	// Encrypted-library PIN unlock (CORE-3837).
+	"PIN unlock throttled":                                           ErrorCodeThrottled,
+	"no PIN is enrolled for this library":                            ErrorCodeConflict,
+	"unlock with the passphrase once before using the PIN":           ErrorCodeConflict,
+	"unlock the library before enrolling a PIN":                      ErrorCodeConflict,
+	"a PIN needs a passphrase-mode library":                          ErrorCodeConflict,
+	"passphrase or recoveryKey is required to enroll a PIN":          ErrorCodeInvalid,
+	"incorrect PIN; the PIN was removed, unlock with the passphrase": ErrorCodeForbidden,
 	// CORE-0531: create and accept are home-network only, and a party moves
 	// only to Media every member can see.
 	"Watch Party is available on your home network only":               ErrorCodeForbidden,
@@ -436,6 +444,8 @@ func (r clientErrorRule) matches(message string) bool {
 // Only the INVALID families below match dynamic messages built at runtime.
 var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeThrottled, suffix: " throttled"},
+	// "incorrect PIN; N attempts remaining" (CORE-3837).
+	{code: ErrorCodeForbidden, prefix: "incorrect PIN; "},
 	{code: ErrorCodeNotFound, suffix: "not found"},
 	// An unknown field in the query text is a malformed request.
 	{code: ErrorCodeInvalid, prefix: "unknown top-level field"},

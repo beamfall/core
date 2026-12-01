@@ -1,3 +1,7 @@
+// The encrypted-library lock card strings (CORE-3837) ride with the Libraries
+// section so the catalog stays under its size cap.
+import { libraryLockStrings } from "./library-lock";
+
 export const managedFileLibrariesStrings = {
   en: {
     libraryFolders: "Folders",
@@ -23,6 +27,7 @@ export const managedFileLibrariesStrings = {
     removeFolder: "Remove {path}",
     confirmRemoveFolder: "Remove this folder from the library? Files on disk stay where they are.",
     libraryOptions: "Options",
+    ...libraryLockStrings.en,
   },
   fr: {
     libraryFolders: "Dossiers",
@@ -50,6 +55,7 @@ export const managedFileLibrariesStrings = {
     confirmRemoveFolder:
       "Retirer ce dossier de la bibliothèque ? Les fichiers sur le disque restent à leur place.",
     libraryOptions: "Options",
+    ...libraryLockStrings.fr,
   },
   de: {
     libraryFolders: "Ordner",
@@ -78,6 +84,7 @@ export const managedFileLibrariesStrings = {
     confirmRemoveFolder:
       "Diesen Ordner aus der Bibliothek entfernen? Die Dateien auf dem Datenträger bleiben, wo sie sind.",
     libraryOptions: "Optionen",
+    ...libraryLockStrings.de,
   },
   es: {
     libraryFolders: "Carpetas",
@@ -106,6 +113,7 @@ export const managedFileLibrariesStrings = {
     confirmRemoveFolder:
       "¿Quitar esta carpeta de la biblioteca? Los archivos del disco se quedan donde están.",
     libraryOptions: "Opciones",
+    ...libraryLockStrings.es,
   },
   pt: {
     libraryFolders: "Pastas",
@@ -133,5 +141,6 @@ export const managedFileLibrariesStrings = {
     confirmRemoveFolder:
       "Remover esta pasta da biblioteca? Os arquivos no disco continuam onde estão.",
     libraryOptions: "Opções",
+    ...libraryLockStrings.pt,
   },
 } as const;

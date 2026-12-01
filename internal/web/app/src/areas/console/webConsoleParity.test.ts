@@ -35,7 +35,6 @@ const WEB_PARITY_GAPS = [
   "bulkrescrapescrapefailuresselected",
   "commitscanpreview",
   "diagnosticsbundle",
-  "encryptedlibrarystatus",
   "importmanagedfile",
   "libraryindexstatus",
   "operatordeleteprofiledata",
@@ -50,7 +49,6 @@ const WEB_PARITY_GAPS = [
   "scanestimate",
   "scanpreview",
   "scrobblestatus",
-  "sealencryptedlibrary",
   "setlibraryaiindexing",
   "setlibrarybacking",
   "setpluginupdatesource",
@@ -60,7 +58,6 @@ const WEB_PARITY_GAPS = [
   "setsonicanalysisenabled",
   "sonicanalysisenabled",
   "transferprofileowner",
-  "unsealencryptedlibrary",
 ];
 
 function sourceFiles(dir: string): string[] {
