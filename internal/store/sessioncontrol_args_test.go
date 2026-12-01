@@ -43,6 +43,11 @@ func TestValidateSessionControlArgs(t *testing.T) {
 		{name: "subtitle track", command: SessionCommandSelectSubtitleTrack, args: SessionControlArgs{TrackID: stringPtr("s1")}, want: SessionControlArgs{TrackID: stringPtr("s1")}},
 		{name: "play media", command: SessionCommandPlayMedia, args: SessionControlArgs{MediaID: "media-alpha", PositionMs: int64Ptr(5000)}, want: SessionControlArgs{MediaID: "media-alpha", PositionMs: int64Ptr(5000)}},
 		{name: "play media missing", command: SessionCommandPlayMedia, wantErr: "mediaID"},
+		{name: "join group", command: SessionCommandJoinGroup, args: SessionControlArgs{GroupID: "group-1"}, want: SessionControlArgs{GroupID: "group-1"}},
+		{name: "leave group", command: SessionCommandLeaveGroup, args: SessionControlArgs{GroupID: "group-1"}, want: SessionControlArgs{GroupID: "group-1"}},
+		{name: "join group missing", command: SessionCommandJoinGroup, wantErr: "groupID"},
+		{name: "join group padded", command: SessionCommandJoinGroup, args: SessionControlArgs{GroupID: " g "}, wantErr: "groupID"},
+		{name: "group on pause", command: SessionCommandPause, args: SessionControlArgs{GroupID: "group-1"}, wantErr: "argument"},
 		{name: "message", command: SessionCommandDisplayMessage, args: SessionControlArgs{Text: "Dinner is ready"}, want: SessionControlArgs{Text: "Dinner is ready"}},
 		{name: "message blank", command: SessionCommandDisplayMessage, args: SessionControlArgs{Text: "  "}, wantErr: "text"},
 		{name: "message control char", command: SessionCommandDisplayMessage, args: SessionControlArgs{Text: "hi\x07"}, wantErr: "text"},
@@ -79,8 +84,8 @@ func TestValidateSessionControlArgs(t *testing.T) {
 // list and the membership check in step.
 func TestSessionControlCommandsSortedAndValid(t *testing.T) {
 	commands := SessionControlCommands()
-	if len(commands) != 13 {
-		t.Fatalf("vocabulary size = %d, want 13: %v", len(commands), commands)
+	if len(commands) != 15 {
+		t.Fatalf("vocabulary size = %d, want 15: %v", len(commands), commands)
 	}
 	for i, command := range commands {
 		if !SessionControlCommandValid(command) {
