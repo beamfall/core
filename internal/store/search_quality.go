@@ -59,7 +59,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	args = append(args, fuzzySearchScanLimit)
 	rows, err := s.catalogR.QueryContext(ctx, `
@@ -106,7 +106,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 		if db == nil || db.state != "unsealed-registered" || db.reader == nil {
 			continue
 		}
-		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		planeCertClause, planeCertArgs := planeMediaVisibilitySQL(libraryPlugins[libraryID], filter)
 		args := []any{libraryID}
 		args = append(args, planeCertArgs...)
 		args = append(args, fuzzySearchScanLimit)
@@ -200,7 +200,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	sectionClause, sectionArgs := scope.catalogPredicate(visible)
 	args = append(args, sectionArgs...)
@@ -247,7 +247,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 		if db == nil || db.state != "unsealed-registered" || db.reader == nil {
 			continue
 		}
-		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		planeCertClause, planeCertArgs := planeMediaVisibilitySQL(libraryPlugins[libraryID], filter)
 		args := []any{libraryID}
 		args = append(args, planeCertArgs...)
 		sectionClause, sectionArgs := scope.catalogPredicate([]LibraryID{libraryID})

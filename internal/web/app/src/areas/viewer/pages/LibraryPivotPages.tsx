@@ -36,11 +36,12 @@ import {
 } from "../lib/libraryViews";
 import "./library-categories.css";
 
-export type LibraryPivotName = "collections" | "categories" | "favorites";
+export type LibraryPivotName = "collections" | "categories" | "favorites" | "hidden";
 
 // The Collections and Categories pivots of a Library page (CORE-2437), at
 // /n/:nodeId/collections and /n/:nodeId/categories, and its Favorites pivot
-// (CORE-2992) at /n/:nodeId/favorites. The node resolves the way
+// (CORE-2992) at /n/:nodeId/favorites, and Hidden (CORE-3804) at
+// /n/:nodeId/hidden, which a locked session cannot open. The node resolves the way
 // the Library browse does: a node with no Library goes back to its own page,
 // and an old raw-ID address moves to the readable one.
 export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
@@ -48,7 +49,7 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
   const displayLocale = useDisplayLocale();
   const { nodeId } = useParams();
   const location = useLocation();
-  const { manifest, loading } = useSession();
+  const { manifest, loading, revealed } = useSession();
 
   if (loading && !manifest) {
     return (
@@ -61,7 +62,7 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
     (manifest?.navigation || []).filter((entry) => entry.view === "layout"),
     nodeId,
   );
-  if (!node?.libraryID) {
+  if (!node?.libraryID || (pivot === "hidden" && !revealed)) {
     return <Navigate to={node ? nodePath(node.id, "", node.libraryID) : "/"} replace />;
   }
   if (nodeId !== nodeSlug(node.id, node.libraryID)) {
@@ -88,6 +89,13 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
             kind="favorites"
             filters={{ query: "", libraryID: node.libraryID, playedAfter: "" }}
             empty={t("favoritesEmpty")}
+          />
+        ) : pivot === "hidden" ? (
+          <ProfileFeed
+            key={node.libraryID}
+            kind="hidden"
+            filters={{ query: "", libraryID: node.libraryID, playedAfter: "" }}
+            empty={t("libraryPivotHiddenEmpty")}
           />
         ) : pivot === "collections" ? (
           <LibraryCollections key={node.libraryID} libraryID={node.libraryID} />

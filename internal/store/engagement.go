@@ -960,7 +960,7 @@ func (s *Store) watchedByAnyProfileSQL(ctx context.Context, value string, filter
 		}
 		bandClause = ` AND m.id ` + operator + ` (` + strings.Join(watchedPlaceholders, ", ") + `)`
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
 	rows, err := s.catalogR.QueryContext(ctx, `

@@ -419,7 +419,7 @@ func (s *Store) liveSourcesLocked(ctx context.Context, filter LibraryFilter, lib
 	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
 		return nil, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args := append([]any{libraryID}, certArgs...)
 	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
 	rows, err := s.catalogR.QueryContext(ctx, `
@@ -491,7 +491,7 @@ func (s *Store) LiveSourceTuning(ctx context.Context, filter LibraryFilter, medi
 	if err := s.guardLocked(); err != nil {
 		return LiveTuning{}, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(playbackGated(filter))
 	args := append([]any{mediaID}, certArgs...)
 	tuning := LiveTuning{MediaID: mediaID}
 	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
@@ -531,7 +531,7 @@ func (s *Store) ScheduleSlots(ctx context.Context, filter LibraryFilter, library
 	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
 		return nil, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args := append([]any{libraryID, from.UnixMilli(), to.UnixMilli()}, certArgs...)
 	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
 	rows, err := s.catalogR.QueryContext(ctx, `

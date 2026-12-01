@@ -325,7 +325,7 @@ func (s *Store) notificationVisibilityClause(ctx context.Context, recipient Prof
 			args = append(args, library.ID)
 		}
 	}
-	certification, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
+	certification, certArgs := mediaVisibilitySQL(playbackGated(filter))
 	where := "recipient_profile_id = ? AND (" + strings.Join(clauses, " OR ") + ")" + `
 		AND (kind <> 'subscription-new' OR EXISTS (
 			SELECT 1 FROM media m WHERE m.id = notification.ref AND m.library_id = notification.library_id

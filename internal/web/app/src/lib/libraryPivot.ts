@@ -6,7 +6,8 @@ import { nodePath } from "./nodePath";
 
 /** Each pivot's sub-path under the Library's address; "" is Recommended and
  * "/feeds" is Following (CORE-2957) and "/favorites" the viewer's favourites
- * in the Library (CORE-2992). */
+ * in the Library (CORE-2992); "/hidden" lists the photos the viewer hid, shown
+ * only while unlocked and never remembered as the reopening pivot (CORE-3804). */
 export const LIBRARY_PIVOT_PATHS = [
   "",
   "/all",
@@ -14,6 +15,7 @@ export const LIBRARY_PIVOT_PATHS = [
   "/categories",
   "/feeds",
   "/favorites",
+  "/hidden",
 ] as const;
 export type LibraryPivotPath = (typeof LIBRARY_PIVOT_PATHS)[number];
 
@@ -42,6 +44,9 @@ export function readLibraryPivot(libraryID: string): LibraryPivotPath {
 }
 
 export function writeLibraryPivot(libraryID: string, pivot: LibraryPivotPath): void {
+  // Hidden is unlock-only; reopening a Library must not land on it, nor leave
+  // a trace in this browser that it was open.
+  if (pivot === "/hidden") return;
   try {
     window.localStorage.setItem(PIVOT_KEY + libraryID, pivot);
   } catch {

@@ -894,7 +894,7 @@ func (s *Store) libraryVisibleScopeLocked(ctx context.Context, filter LibraryFil
 	// certify renders the certification clause for the plane being read: an
 	// Encrypted Library's own catalog has no library table to join.
 	set.certify = func() (string, []any) {
-		return certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		return mediaVisibilitySQL(filter)
 	}
 	for _, library := range libraries {
 		if !libraryVisible(library, filter) {
@@ -912,7 +912,7 @@ func (s *Store) libraryVisibleScopeLocked(ctx context.Context, filter LibraryFil
 				pluginID = *library.PluginID
 			}
 			set.certify = func() (string, []any) {
-				return planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+				return planeMediaVisibilitySQL(pluginID, filter)
 			}
 		}
 		set.visible = append(set.visible, library.ID)

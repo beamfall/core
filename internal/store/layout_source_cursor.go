@@ -75,9 +75,9 @@ func orderLayoutTitleSelection(statement string) string {
 
 func (s *Store) layoutCatalogSelection(query SourceQuery, filter LibraryFilter, encrypted bool, ids []LibraryID, libraries map[LibraryID]layoutSortLibrary) (string, []any, error) {
 	if query.Kind == "all-items" {
-		cert, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		cert, certArgs := mediaVisibilitySQL(filter)
 		if encrypted {
-			cert, certArgs = planeCertificationFilterSQL(libraries[ids[0]].pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+			cert, certArgs = planeMediaVisibilitySQL(libraries[ids[0]].pluginID, filter)
 		}
 		return allItemsSelection(ids, query, cert, certArgs)
 	}
@@ -108,7 +108,7 @@ func (s *Store) layoutCatalogSelection(query SourceQuery, filter LibraryFilter, 
 	var selections []string
 	var args []any
 	for pluginID, ids := range byPlugin {
-		cert, certArgs := planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		cert, certArgs := planeMediaVisibilitySQL(pluginID, filter)
 		statement, binds := creditRoleEntitySelection(joins, fieldArgs, query.EntityKind, ids,
 			libraries[ids[0]].rules.CreditRelations, rolePredicate, roleArgs, cert, certArgs)
 		selections = append(selections, statement)

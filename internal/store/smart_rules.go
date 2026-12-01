@@ -428,7 +428,7 @@ func (s *Store) smartRuleQueryLocked(ctx context.Context, filter LibraryFilter, 
 	args = append(args, libraryID)
 	where, whereArgs := smartRuleWhereSQL(set, libraryID, s.serverNow())
 	args = append(args, whereArgs...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 
 	// #nosec G202 -- only fixed SQL fragments and generated placeholders are joined; every value is bound.

@@ -113,7 +113,7 @@ func (s *Store) MediaExtraLinks(ctx context.Context, featureID MediaID, filter L
 	if err != nil {
 		return nil, err
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	if library, encrypted, err := s.encryptedLibraryForReaderLocked(ctx, plane.reader); err != nil {
 		return nil, err
 	} else if encrypted {
@@ -121,7 +121,7 @@ func (s *Store) MediaExtraLinks(ctx context.Context, featureID MediaID, filter L
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 	}
 	args := make([]any, 0, 3+len(certArgs)+1)
 	args = append(args, MediaRelationExtraOf, feature.LibraryID, feature.LibraryID)

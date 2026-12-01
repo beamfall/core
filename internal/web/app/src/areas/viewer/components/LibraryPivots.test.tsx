@@ -13,6 +13,7 @@ import { LibraryPivots } from "./LibraryPivots";
 // The pivots ask the manifest which plugin a Library runs (CORE-3362).
 const session = vi.hoisted(() => ({
   manifest: { libraries: [] as { id: string; pluginID: string | null }[] },
+  revealed: false,
 }));
 vi.mock("@/lib/session", () => ({ useSession: () => session }));
 // The Favorites pivot probes the favourites feed (CORE-2992): empty unless a test says otherwise.
@@ -225,5 +226,40 @@ describe("Favorites pivot (CORE-2992)", () => {
     renderAt("/n/library-films/favorites");
     expect(screen.getByRole("link", { name: "Favorites" })).toHaveAttribute("aria-current", "page");
     expect(pivotOfPath("/n/library-films/favorites")).toBe("/favorites");
+  });
+});
+
+describe("Hidden pivot (CORE-3804)", () => {
+  afterEach(() => {
+    session.revealed = false;
+    vi.mocked(fetchSourceItems).mockReset();
+    vi.mocked(fetchSourceItems).mockImplementation(async () => []);
+    window.localStorage.clear();
+  });
+
+  const hiddenFeed = async (vars: { kind: string; libraryID: string }) =>
+    vars.kind === "hidden" && vars.libraryID === NODE.libraryID
+      ? [{ id: "m1", kind: "media", title: "Secret Cove" }]
+      : [];
+
+  it("shows for an unlocked viewer with something hidden, and is never remembered", async () => {
+    session.revealed = true;
+    vi.mocked(fetchSourceItems).mockImplementation(hiddenFeed);
+    renderAt("/n/library-films/hidden");
+    expect(await screen.findByRole("link", { name: "Hidden" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(readLibraryPivot(NODE.libraryID)).toBe("");
+  });
+
+  it("never probes or shows while locked, even on its own address", async () => {
+    vi.mocked(fetchSourceItems).mockImplementation(hiddenFeed);
+    renderAt("/n/library-films/hidden");
+    await vi.waitFor(() => expect(fetchSourceItems).toHaveBeenCalled());
+    expect(vi.mocked(fetchSourceItems).mock.calls.some(([vars]) => vars.kind === "hidden")).toBe(
+      false,
+    );
+    expect(screen.queryByRole("link", { name: "Hidden" })).toBeNull();
   });
 });

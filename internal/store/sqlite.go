@@ -1927,7 +1927,7 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 	var summary sql.NullString
 	var year sql.NullInt64
 	var mutatedBy sql.NullString
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	library, encrypted, err := s.encryptedLibraryForReaderLocked(ctx, db)
 	if err != nil {
 		return Media{}, err
@@ -1937,7 +1937,7 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 		if library.PluginID != nil {
 			pluginID = *library.PluginID
 		}
-		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 	}
 	args := append([]any{id}, certArgs...)
 	err = db.QueryRowContext(ctx, `
@@ -2072,7 +2072,7 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 		}
 		return rows.Err()
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	const chunkSize = 500
 	for start := 0; start < len(ids); start += chunkSize {
 		chunk := ids[start:min(start+chunkSize, len(ids))]
@@ -2104,7 +2104,7 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 			if reader == nil {
 				continue
 			}
-			planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+			planeCertClause, planeCertArgs := planeMediaVisibilitySQL(libraryPlugins[libraryID], filter)
 			args := make([]any, 0, len(chunk)+1+len(planeCertArgs))
 			for _, id := range chunk {
 				args = append(args, id)
@@ -2626,7 +2626,7 @@ func (s *Store) sourceItemsSQL(ctx context.Context, filter LibraryFilter, fieldF
 	args = append(args, filterArgs...)
 	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, visible, false)
 	args = append(args, entityArgs...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
 	// NOT INDEXED forces the natural rowid scan that ORDER BY m.rowid DESC wants.
@@ -2723,7 +2723,7 @@ func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, lim
 		dayArgs = append(dayArgs, day[0], day[1])
 	}
 	args = append(dayArgs, args...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
 	// One index range probe per prior year on media_field_date(field,
@@ -4205,7 +4205,7 @@ func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, query Sou
 			visible = append(visible, library.ID)
 		}
 	}
-	cert, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	cert, certArgs := mediaVisibilitySQL(filter)
 	return allItemsFrom(ctx, s.catalogR, visible, query, cert, certArgs, limit, offset)
 }
 
@@ -4291,7 +4291,7 @@ func (s *Store) randomItemsSQL(ctx context.Context, filter LibraryFilter, seed s
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds

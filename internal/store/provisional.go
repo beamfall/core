@@ -630,7 +630,7 @@ func (s *Store) availabilitySQL(ctx context.Context, value string, filter Librar
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	certClause, certArgs := mediaVisibilitySQL(filter)
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
 	rows, err := s.catalogR.QueryContext(ctx, `

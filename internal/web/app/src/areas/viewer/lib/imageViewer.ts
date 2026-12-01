@@ -47,6 +47,21 @@ export function nextRotation(rotation: number): number {
   return (((rotation + 90) % 360) + 360) % 360;
 }
 
+const SET_HIDDEN_MUTATION =
+  "mutation SetMediaHidden($mediaID: String!, $hidden: Boolean!) { setMediaHidden(mediaID: $mediaID, hidden: $hidden) { id hidden } }";
+
+/**
+ * Hides a photo from every other Profile, or returns it to the shared Library
+ * (CORE-3804), and returns the stored state. Only an unlocked session may.
+ */
+export async function setMediaHidden(mediaID: string, hidden: boolean): Promise<boolean> {
+  const data = await graphql<{ setMediaHidden: { id: string; hidden?: boolean } }>(
+    SET_HIDDEN_MUTATION,
+    { mediaID, hidden },
+  );
+  return data.setMediaHidden.hidden === true;
+}
+
 /**
  * The URL of an item's bytes for the viewer: the direct stream playback-info
  * issues (a Stream Token-gated URL, valid for an hour), or "" when the server

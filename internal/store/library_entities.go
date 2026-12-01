@@ -108,7 +108,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 		restricted bool
 		reader     = s.catalogR
 		certify    = func() (string, []any) {
-			return certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+			return mediaVisibilitySQL(filter)
 		}
 	)
 	for _, library := range libraries {
@@ -127,7 +127,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 				pluginID = *library.PluginID
 			}
 			certify = func() (string, []any) {
-				return planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+				return planeMediaVisibilitySQL(pluginID, filter)
 			}
 		}
 		found = true

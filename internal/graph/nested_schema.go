@@ -244,6 +244,7 @@ var resultTypes = map[string]any{
 	"setcontinuewatchinghidden":          ItemStateInfo{},
 	"setfavorite":                        MediaInfo{},
 	"setmediarotation":                   MediaInfo{},
+	"setmediahidden":                     MediaInfo{},
 	"partystart":                         PartySessionInfo{},
 	"partyend":                           partyBooleanResult{},
 	"partyupdate":                        PartySessionInfo{},

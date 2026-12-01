@@ -53,7 +53,7 @@ func (s *Store) DuplicateCopies(ctx context.Context, filter LibraryFilter) ([]Du
 		if err != nil {
 			return nil, err
 		}
-		certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		certClause, certArgs := mediaVisibilitySQL(filter)
 		if plane.encrypted {
 			// The private catalog has no library table; scope by the catalog
 			// Library row's Plugin instead.
@@ -61,7 +61,7 @@ func (s *Store) DuplicateCopies(ctx context.Context, filter LibraryFilter) ([]Du
 			if library.PluginID != nil {
 				pluginID = *library.PluginID
 			}
-			certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+			certClause, certArgs = planeMediaVisibilitySQL(pluginID, filter)
 		}
 		found, err := duplicateCopiesSQL(ctx, plane.reader, library.ID, certClause, certArgs)
 		if err != nil {

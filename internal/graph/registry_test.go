@@ -373,6 +373,7 @@ var originalScopedFields = []string{
 	"setconsoleconfig",
 	"setscrapercredential",
 	"setfavorite",
+	"setmediahidden",            // CORE-3804: per-Profile Hidden photo set/clear
 	"itemstate",                 // CORE-1194: per-Profile item state read
 	"metadatacredits",           // CORE-1126: active plugin scrapers' declared attribution
 	"setwatched",                // CORE-1194: mark a Media or Entity tree watched/unwatched

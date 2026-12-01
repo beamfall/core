@@ -193,4 +193,6 @@ package store
 // CORE-2991 adds 0161_media_rotation, one orientation override row per rotated
 // still image, a primary-key lookup read only when previews are derived and on
 // the media(id) read, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 157
+// CORE-3804 adds 0162_media_hidden, one row per Hidden Media keyed by Media
+// id, probed by primary key from the shared Media visibility clause.
+const schemaFreezeCatalogMigrations = 158
