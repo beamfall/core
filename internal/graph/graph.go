@@ -1226,6 +1226,24 @@ type FeedSearcher interface {
 	SearchFeeds(context.Context, string) ([]FeedSearchResult, error)
 }
 
+// FeedDirectoryNoticer is the optional half of a FeedSearcher that reports a
+// keyed directory it stopped using, such as a revoked or rate-limited Podcast
+// Index key (CORE-3005). The Console shows each notice as a status row of the
+// plugin it names. A notice never carries a credential.
+type FeedDirectoryNoticer interface {
+	DirectoryNotices() []FeedDirectoryNotice
+}
+
+// FeedDirectoryNotice is one degraded directory: the owning plugin, a stable
+// row ID, a display label, a status state and a short operator-facing detail.
+type FeedDirectoryNotice struct {
+	PluginID string
+	ID       string
+	Label    plugin.LocaleString
+	State    string
+	Detail   string
+}
+
 // ErrFeedSearchThrottled reports that the directory could not admit a request.
 var ErrFeedSearchThrottled = clientError("feed search throttled")
 

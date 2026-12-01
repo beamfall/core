@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/app"
@@ -211,6 +210,7 @@ func addPodcastHooks(hooks *app.Hooks) {
 		New: func(engine *scrape.Engine, secrets app.SecretSource, budgetFile string, opts app.FeedSearcherOptions) graph.FeedSearcher {
 			endpoint, template, _ := feedDirectoryScraper("itunes-directory")
 			searcher := newFeedDirectorySearcher(engine, secrets, endpoint, template, budgetFile, time.Now)
+			searcher.pluginID = string(pluginID)
 			searcher.lookup = func(ctx context.Context, link *url.URL) ([]graph.FeedSearchResult, bool, error) {
 				found, matched, err := feeds.ResolveDirectoryLink(ctx, searcher, link)
 				return feedSearchResults(found), matched, err
@@ -498,18 +498,12 @@ func feedDirectoryScraper(id string) (string, string, bool) {
 }
 
 func (s *feedDirectorySearcher) searchExtendedDirectory(ctx context.Context, query string) ([]graph.FeedSearchResult, error) {
-	if s.secrets == nil {
-		return nil, nil
-	}
-	key, err := s.secrets.Secret("podcast-index-key")
-	if err != nil || strings.TrimSpace(key) == "" {
-		return nil, nil
-	}
-	secret, err := s.secrets.Secret("podcast-index-secret")
-	if err != nil || strings.TrimSpace(secret) == "" {
+	key, secret, ok := s.indexCredentials()
+	if !ok {
 		return nil, nil
 	}
 	results, err := feeds.NewClient(key, secret, s).Search(ctx, query)
+	s.noteIndexResult(key, secret, err)
 	if err != nil {
 		return nil, err
 	}

@@ -88,6 +88,7 @@ func (s *feedDirectorySearcher) CategoryFeeds(ctx context.Context, category, reg
 	if key, secret, keyed := s.indexCredentials(); keyed {
 		return state.cached(ctx, "pi-cat:"+strconv.Itoa(entry.genreID)+":"+language, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
 			results, err := state.fetchIndex(ctx, s, key, secret, language, entry.label)
+			s.noteIndexResult(key, secret, err)
 			return s.validTrendingResults(results), err
 		}), nil
 	}

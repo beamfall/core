@@ -18,10 +18,10 @@ import (
 	"github.com/beamfall/core/internal/scrape"
 )
 
-// Trending shows (CORE-3554). Two public directories, each off until the
-// operator opts in: the keyed index's trending list needs the operator key and secret
-// searchFeeds already reads; Apple's top-shows chart needs
-// the apple-chart operator env var. A request carries the server's fixed
+// Trending shows (CORE-3554). Two public directories: the keyed index's
+// trending list needs the key pair searchFeeds already reads, the operator's
+// or the one an official build bundles (CORE-3005); Apple's top-shows chart
+// needs the apple-chart operator env var. A request carries the server's fixed
 // User-Agent plus a two-letter region and language, nothing about an install,
 // Profile or library.
 const (
@@ -95,6 +95,7 @@ func (s *feedDirectorySearcher) TrendingFeeds(ctx context.Context, region, langu
 	if key, secret, ok := s.indexCredentials(); ok {
 		out = append(out, state.cached(ctx, "pi:"+localeKey, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
 			results, err := state.fetchIndex(ctx, s, key, secret, language, "")
+			s.noteIndexResult(key, secret, err)
 			return s.validTrendingResults(results), err
 		})...)
 	}
@@ -107,7 +108,25 @@ func (s *feedDirectorySearcher) TrendingFeeds(ctx context.Context, region, langu
 	return out, nil
 }
 
+// indexCredentials returns the Podcast Index pair the searcher may use now:
+// the configured pair, unless the index refused or rate-limited it
+// (CORE-3005), in which case callers stay on the keyless directory.
 func (s *feedDirectorySearcher) indexCredentials() (key, secret string, ok bool) {
+	key, secret, ok = s.configuredIndexCredentials()
+	if !ok || !s.index.usable(key, secret, s.now()) {
+		return "", "", false
+	}
+	return key, secret, true
+}
+
+// noteIndexResult parks the pair after an index 401, 403 or 429.
+func (s *feedDirectorySearcher) noteIndexResult(key, secret string, err error) {
+	s.index.record(key, secret, err, s.now())
+}
+
+// configuredIndexCredentials reads the operator's pair, else the pair an
+// official build bundled; a source build has neither.
+func (s *feedDirectorySearcher) configuredIndexCredentials() (key, secret string, ok bool) {
 	if s.secrets == nil {
 		return "", "", false
 	}
