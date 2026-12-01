@@ -174,7 +174,9 @@ package store
 // the owning Library plane, read only before activity reads.
 // Encrypted-library 0024 (CORE-2992) mirrors catalog 0158's Collection owner
 // and cover columns, read only by Collection reads.
+// Encrypted-library 0025 (CORE-3814) mirrors catalog 0159's ordinal parent key,
+// read with the manual ordinal by its Media ID point lookup.
 const (
 	schemaFreezeEventsMigrations           = 37
-	schemaFreezeEncryptedLibraryMigrations = 24
+	schemaFreezeEncryptedLibraryMigrations = 25
 )

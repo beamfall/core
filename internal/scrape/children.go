@@ -196,8 +196,7 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 	if err != nil {
 		return nil, fmt.Errorf("scrape: scraper %q: %w", spec.ID, err)
 	}
-	node, _ := resolveJSONNode(root, substituteConfig(listing.ItemsPath, config, identity))
-	elements, ok := node.([]any)
+	groups, ok := childGroups(root, listing, config)
 	if !ok {
 		return nil, fmt.Errorf("scrape: scraper %q: child items path %q did not resolve to an array", spec.ID, listing.ItemsPath)
 	}
@@ -207,16 +206,66 @@ func (e *Engine) childRows(ctx context.Context, spec plugin.ScraperSpec, listing
 		limit = 200
 	}
 	limit = min(limit, 500)
-	rows := make([]ChildRow, 0, min(len(elements), limit))
-	for _, element := range elements {
-		if row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config); ok {
+	rows := make([]ChildRow, 0, limit)
+	for _, group := range groups {
+		for _, element := range group.elements {
+			row, ok := mapChildRow(element, listing, spec.ArtworkBaseURL, config)
+			if !ok {
+				continue
+			}
+			if group.sequence != nil {
+				row.Sequence = group.sequence
+			}
 			rows = append(rows, row)
 			if len(rows) == limit {
-				break
+				return rows, nil
 			}
 		}
 	}
 	return rows, nil
+}
+
+// childGroup is one run of child row elements, with the ordinal sequence a
+// GroupSequence path read from the group element that holds them.
+type childGroup struct {
+	elements []any
+	sequence *string
+}
+
+// childGroups resolves listing.ItemsPath in root. A plain path yields one
+// group; a "[*]." marker flattens the row array of every element of the
+// array before it, in order, skipping elements whose rows do not resolve to
+// an array. It reports false when the (group) array does not resolve.
+func childGroups(root any, listing sdk.ChildListing, config map[string]string) ([]childGroup, bool) {
+	itemsPath := substituteConfig(listing.ItemsPath, config, identity)
+	groupPath, rowsPath, grouped := strings.Cut(itemsPath, "[*].")
+	if !grouped {
+		node, _ := resolveJSONNode(root, itemsPath)
+		elements, ok := node.([]any)
+		return []childGroup{{elements: elements}}, ok
+	}
+	node, _ := resolveJSONNode(root, groupPath)
+	groupElements, ok := node.([]any)
+	if !ok {
+		return nil, false
+	}
+	groups := make([]childGroup, 0, len(groupElements))
+	for _, groupElement := range groupElements {
+		node, _ := resolveJSONNode(groupElement, rowsPath)
+		elements, ok := node.([]any)
+		if !ok {
+			continue
+		}
+		group := childGroup{elements: elements}
+		if listing.GroupSequence != "" {
+			raw, _ := resolveJSONScalar(groupElement, substituteConfig(listing.GroupSequence, config, identity))
+			if sequence, ok := childOrdinalText(raw); ok {
+				group.sequence = &sequence
+			}
+		}
+		groups = append(groups, group)
+	}
+	return groups, true
 }
 
 func mapChildRow(element any, listing sdk.ChildListing, artworkBaseURL string, config map[string]string) (ChildRow, bool) {
@@ -254,6 +303,8 @@ func mapChildRow(element any, listing sdk.ChildListing, artworkBaseURL string, c
 			year, _ := strconv.Atoi(date[:4])
 			row.Year = &year
 		} else if date, err := time.Parse(time.RFC3339, value); err == nil {
+			row.Year = new(date.Year())
+		} else if date, err := time.Parse("2006-01", value); err == nil {
 			row.Year = new(date.Year())
 		}
 	}

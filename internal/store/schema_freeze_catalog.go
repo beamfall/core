@@ -186,4 +186,6 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// CORE-3814 adds 0159_media_operator_ordinal_parent, the picked parent row key
+// read with the manual ordinal by its Media ID point lookup.
+const schemaFreezeCatalogMigrations = 155

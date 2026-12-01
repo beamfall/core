@@ -64,6 +64,8 @@ type Result = { mediaID: string; error?: string };
 type Preview = { candidate: MatchTarget; rows: Pairing[]; epoch: AbortSignal | undefined };
 type ChildPairings = {
   rows: FixMatchChildInfo[];
+  /** Key of the row that listed these rows; absent on a first-level listing. */
+  parentKey?: string;
   choices: Record<string, ChildChoice>;
 };
 
@@ -150,7 +152,10 @@ export function AssignPanel({
   const [columns, setColumns] = useState<ChildColumn[]>([]);
   const [activeColumn, setActiveColumn] = useState(0);
   const [deepestKey, setDeepestKey] = useState<string>();
-  const [ordinalEntry, setOrdinalEntry] = useState<{ fixedSequence?: string }>();
+  const [ordinalEntry, setOrdinalEntry] = useState<{
+    fixedSequence?: string;
+    parentKey?: string;
+  }>();
   const [childPairings, setChildPairings] = useState<ChildPairings>();
   const [pastedID, setPastedID] = useState("");
   const [approval, setApproval] = useState<Preview | null>(null);
@@ -294,6 +299,7 @@ export function AssignPanel({
       if (multi && level === levels.length && rows.length) {
         setChildPairings({
           rows,
+          ...(parent ? { parentKey: parent.key } : {}),
           choices: Object.fromEntries(
             items.map((item) => {
               const index = itemIndex(item);
@@ -366,12 +372,14 @@ export function AssignPanel({
     resetPreview();
     setDeepestKey(row.key);
     const sequence = row.sequence ?? "";
+    const parentKey = columns[level - 1]?.parent?.key;
+    const parent = parentKey ? { parentKey } : {};
     if (row.index == null) {
-      setOrdinalEntry({ fixedSequence: sequence });
+      setOrdinalEntry({ fixedSequence: sequence, ...parent });
     } else {
       setOrdinalEntry(undefined);
       void loadPreview(selectedID, false, [
-        { mediaID: first.mediaID, ordinal: { sequence, index: row.index } },
+        { mediaID: first.mediaID, ordinal: { sequence, index: row.index, ...parent } },
       ]);
     }
   };
@@ -389,7 +397,8 @@ export function AssignPanel({
         if (!row) return [];
         const index = row.index ?? ordinalIndex(choice.index);
         if (index === undefined) return [];
-        return [{ mediaID, ordinal: { sequence: row.sequence ?? "", index } }];
+        const parent = childPairings.parentKey ? { parentKey: childPairings.parentKey } : {};
+        return [{ mediaID, ordinal: { sequence: row.sequence ?? "", index, ...parent } }];
       })
     : [];
   const canPreviewPairs =
@@ -757,7 +766,14 @@ export function AssignPanel({
                 setOrdinalEntry(undefined);
               }}
               onPreview={(ordinal) =>
-                void loadPreview(selectedID, false, [{ mediaID: first.mediaID, ordinal }])
+                void loadPreview(selectedID, false, [
+                  {
+                    mediaID: first.mediaID,
+                    ordinal: ordinalEntry.parentKey
+                      ? { ...ordinal, parentKey: ordinalEntry.parentKey }
+                      : ordinal,
+                  },
+                ])
               }
             />
           )}
