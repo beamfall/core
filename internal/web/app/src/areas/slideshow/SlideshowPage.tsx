@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Maximize, Pause, Play, Settings, X } from "l
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { Button } from "@/components/ui/button";
+import { localClockMS } from "@/lib/clockEstimate";
 import { displayString } from "@/lib/display";
 import type { LibrarySummary, SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -18,6 +19,7 @@ import {
   saveScreensaverEnabled,
   screensaverEnabled,
 } from "./lib/screensaver";
+import { nextSlideChangeLocalMS, slideIndexAt } from "./lib/slideGroup";
 import {
   clampInterval,
   clockMinutes,
@@ -53,6 +55,7 @@ import {
   type SlideshowMotion,
   slideshowMotionAvailable,
 } from "./lib/slideshowMotion";
+import { useSlideGroup } from "./useSlideGroup";
 import "./slideshow.css";
 
 // The web photo slideshow (CORE-2981, photos design §3.1). It reads only what
@@ -187,6 +190,9 @@ function interactiveTarget(target: EventTarget | null, key: string): boolean {
 }
 
 /** The slideshow route. A Profile or Reveal change remounts it, so nothing carries across. */
+/** The longest crossfade a group asks for, in milliseconds. */
+const SLIDE_GROUP_FADE_MS = 1000;
+
 export function SlideshowPage() {
   const identity = useViewerIdentity();
   return <Slideshow key={identity ?? ""} />;
@@ -200,6 +206,8 @@ function Slideshow() {
   const source = useMemo(() => parseSlideshowSource(searchParams), [searchParams]);
   // Screensaver mode (CORE-2981): opened by the idle hook; no chrome, and the first input closes it.
   const screensaver = useMemo(() => isScreensaverSearch(searchParams), [searchParams]);
+  // Ambient Group mode (CORE-2989): the group's slide clock picks the slide.
+  const groupID = searchParams.get("group") || null;
   const { manifest, refreshSession } = useSession();
   const libraries = manifest?.libraries ?? NO_LIBRARIES;
   const { mutes, failed: hiddenFailed, isHidden } = useHiddenItems();
@@ -321,8 +329,9 @@ function Slideshow() {
   const count = slides.length;
   const shapeOf = useCallback((slide: Slide) => shapes[slide.item.id], [shapes]);
   const groups = useMemo(
-    () => slideGroups(slides, shapeOf, landscape),
-    [slides, shapeOf, landscape],
+    // Every device steps one photo at a time in a group, so slide k is the same photo everywhere.
+    () => slideGroups(slides, shapeOf, landscape && !groupID),
+    [slides, shapeOf, landscape, groupID],
   );
   // `index` names a slide; the stage shows the group holding it, so a pair steps as one.
   const groupAt = useCallback(
@@ -339,20 +348,53 @@ function Slideshow() {
   const group = groups.length > 0 ? groups[groupIndex] : null;
   const current = group ? group.slides[0] : null;
   const currentKey = group ? groupKey(group) : "";
-  const settled = group ? slideGroupSettled(slides, group.start, shapeOf, landscape) : false;
+  const settled = group
+    ? slideGroupSettled(slides, group.start, shapeOf, landscape && !groupID)
+    : false;
   const steps = groups.length;
   const intervalMs = prefs.interval * 1000;
+
+  // The group timeline from this device's slide: the start, a step or a pause.
+  const groupTimeline = useCallback(
+    (slideIndex: number, pausedNow: boolean) => {
+      const slide = slides[slideIndex];
+      if (!slide || !source) return null;
+      return {
+        slideIndex,
+        item: slide.item.id,
+        intervalMS: intervalMs,
+        fadeMS: Math.min(SLIDE_GROUP_FADE_MS, Math.floor(intervalMs / 2)),
+        paused: pausedNow,
+        queue: slideshowPath(source),
+      };
+    },
+    [slides, source, intervalMs],
+  );
+  const indexRef = useRef(index);
+  indexRef.current = index;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const { clock: groupClock, restate: restateGroup } = useSlideGroup(groupID, () =>
+    groupTimeline(indexRef.current % Math.max(1, count), pausedRef.current),
+  );
 
   const step = useCallback(
     (delta: number) => {
       if (steps < 2) return;
+      if (groupClock) {
+        // The group moves together: restate from the next slide and let the clock land it.
+        const next = (((indexRef.current + delta) % steps) + steps) % steps;
+        const t = groupTimeline(next, pausedRef.current);
+        if (t) restateGroup(t);
+        return;
+      }
       setShown(null);
       setIndex((value) => {
         const next = (((groupAt(value) + delta) % steps) + steps) % steps;
         return groups[next].start;
       });
     },
-    [steps, groups, groupAt],
+    [steps, groups, groupAt, groupClock, groupTimeline, restateGroup],
   );
 
   // The motion seam's driver and the slide element it last received (CORE-2980).
@@ -383,11 +425,43 @@ function Slideshow() {
   // A slide stays for the interval from when it was painted; a pause holds it.
   const running = !paused && !sheetOpen;
   useEffect(() => {
-    if (!running || !currentKey || !shown || shown.id !== currentKey || steps < 2) return;
+    if (groupClock || !running || !currentKey || !shown || shown.id !== currentKey || steps < 2)
+      return;
     const delay = nextDelay(shown.at, performance.now(), intervalMs, shown.held);
     const timer = window.setTimeout(() => step(1), delay);
     return () => window.clearTimeout(timer);
-  }, [running, currentKey, shown, steps, intervalMs, step]);
+  }, [groupClock, running, currentKey, shown, steps, intervalMs, step]);
+
+  // In a group the clock picks the slide and the pause; this wakes at each boundary.
+  const [groupTick, setGroupTick] = useState(0);
+  useEffect(() => {
+    if (!groupClock || count === 0) return;
+    const now = localClockMS();
+    const anchorItem = groupClock.item
+      ? slides.findIndex((slide) => slide.item.id === groupClock.item)
+      : -1;
+    const at = slideIndexAt(groupClock, now, count, anchorItem);
+    if (at !== null && at !== indexRef.current) {
+      setShown(null);
+      setIndex(at);
+    }
+    setPaused(groupClock.paused);
+    const next = nextSlideChangeLocalMS(groupClock, now);
+    if (next === null) return;
+    const timer = window.setTimeout(() => setGroupTick((n) => n + 1), Math.max(0, next - now));
+    return () => window.clearTimeout(timer);
+  }, [groupClock, groupTick, slides, count]);
+
+  // A local pause or resume restates the group so every device follows it;
+  // a pause the clock applied, or a clock arriving, does not.
+  const lastPaused = useRef(paused);
+  useEffect(() => {
+    const changed = lastPaused.current !== paused;
+    lastPaused.current = paused;
+    if (!changed || !groupClock || paused === groupClock.paused) return;
+    const t = groupTimeline(indexRef.current % Math.max(1, count), paused);
+    if (t) restateGroup(t);
+  }, [paused, groupClock, groupTimeline, restateGroup, count]);
 
   // Pausing banks the time already shown; resuming restarts the clock from now.
   const wasRunning = useRef(running);
