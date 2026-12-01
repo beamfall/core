@@ -47,7 +47,7 @@ var encryptedLibraryEvacuations = []encryptedLibraryEvacuationGroup{
 		tables: []encryptedLibraryEvacuation{
 			{
 				table:   "collection",
-				columns: []string{"id", "library_id", "parent_id", "name", "sort_order", "trashed_at_ms", "created_at_ms", "updated_at_ms"},
+				columns: []string{"id", "library_id", "parent_id", "name", "sort_order", "trashed_at_ms", "created_at_ms", "updated_at_ms", "owner_profile_id", "cover_media_id"},
 				where:   "library_id = ?",
 			},
 			{

@@ -1,8 +1,8 @@
 ## 1. Store
 
-- [ ] 1.1 Catalog migration 0158 and encrypted-library migration 0024: `owner_profile_id`, `cover_media_id`
-- [ ] 1.2 `ViewerProfileID` on `LibraryFilter`; owner check in every filtered Collection read
-- [ ] 1.3 `CollectionsForProfile`, private create, cover set/clear; store tests
+- [x] 1.1 Catalog migration 0158 and encrypted-library migration 0024: `owner_profile_id`, `cover_media_id`
+- [x] 1.2 `ViewerProfileID` on `LibraryFilter`; owner check in every filtered Collection read
+- [x] 1.3 `CollectionsForProfile`, private create, cover set/clear; store tests
 
 ## 2. GraphQL
 

@@ -183,4 +183,7 @@ package store
 // live_source rows holding opaque locators and rolling schedule_slot rows.
 // CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
 // Library read by Library health, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 153
+// CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
+// chosen cover of a static Collection, read only by Collection reads and the
+// collection Source, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 154

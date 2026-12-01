@@ -205,6 +205,13 @@ func TestEncryptedLibraryUnsealEvacuatesLegacyPlaintextCollections(t *testing.T)
 	}
 	const legacyName = "Legacy Plaintext Shelf 0768"
 	seedLegacyCatalogCollection(t, st, libraryID, legacyName, media.ID)
+	// CORE-2992: a private child's owner and cover travel with it, so an
+	// evacuation never turns a private Collection into a household one.
+	if _, err := st.catalogW.ExecContext(ctx, `
+		UPDATE collection SET owner_profile_id = 'profile-legacy-owner', cover_media_id = ?
+		WHERE id = 'collection-legacy-child-0768'`, media.ID); err != nil {
+		t.Fatalf("mark child private: %v", err)
+	}
 
 	// A failed catalog delete unwinds the unseal and leaves the rows in place.
 	if _, err := st.catalogW.ExecContext(ctx, `
@@ -235,7 +242,8 @@ func TestEncryptedLibraryUnsealEvacuatesLegacyPlaintextCollections(t *testing.T)
 		t.Fatalf("evacuated Collection = %+v, %v", coll, err)
 	}
 	child, err := st.CollectionByID(ctx, "collection-legacy-child-0768", false)
-	if err != nil || child.ParentID != "collection-legacy-0768" {
+	if err != nil || child.ParentID != "collection-legacy-0768" ||
+		child.OwnerProfileID != "profile-legacy-owner" || child.CoverMediaID != media.ID {
 		t.Fatalf("evacuated child = %+v, %v", child, err)
 	}
 	got, err := st.CollectionMemberMediaIDs(ctx, coll.ID, all)

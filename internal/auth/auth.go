@@ -1356,6 +1356,7 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 		Revealed:        s.Revealed,
 		Certification:   s.Certification,
 		GrantedMediaIDs: s.GrantedMediaIDs,
+		ViewerProfileID: s.ProfileID,
 	}
 }
 

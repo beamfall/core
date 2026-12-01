@@ -1122,6 +1122,10 @@ type LibraryFilter struct {
 	// gate (certificationFilterSQL adds an OR m.id IN (?) escape hatch).
 	// Populated at scope resolution time for managed Profiles; nil for adults.
 	GrantedMediaIDs []MediaID
+	// ViewerProfileID is the Profile reading through this filter (CORE-2992).
+	// A private Collection is visible only when its owner is this Profile; an
+	// empty viewer (server-internal scans, plugin grants) never sees one.
+	ViewerProfileID ProfileID
 }
 
 // CertificationConstraint is one resolved certification ceiling: inside
