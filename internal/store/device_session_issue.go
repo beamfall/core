@@ -12,10 +12,12 @@ import (
 // DeviceSessionProtocol is the offline-ownership protocol level of sessions
 // this binary issues (CORE-3618, C4). Levels are cumulative: 1 is the issue
 // route and fixed sessions; 2 adds the history token, the reportPlayback
-// eventID ledger and offlineOwner (CORE-3619). Each level ships with a schema
-// migration, so an older binary, which refuses the newer schema, never serves
-// a session of a level it lacks.
-const DeviceSessionProtocol = 2
+// eventID ledger and offlineOwner (CORE-3619); 3 adds the owner's pack
+// generation, createOfflinePack's clientKey and expectedPackGeneration, and
+// typed revoke answers (CORE-3620). Each level ships with a schema migration,
+// so an older binary, which refuses the newer schema, never serves a session
+// of a level it lacks.
+const DeviceSessionProtocol = 3
 
 // ErrDevicePlayerBound means a player-bound Device asked to enter another
 // Profile; it only ever holds sessions for its bound Player Profile.

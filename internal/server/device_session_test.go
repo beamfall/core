@@ -94,7 +94,7 @@ func TestDeviceSessionIssueAnswersOwnerAndProtocol(t *testing.T) {
 	if answer["ownerID"] != string(profile.OwnerID) || profile.OwnerID == "" {
 		t.Fatalf("ownerID = %v, want %q", answer["ownerID"], profile.OwnerID)
 	}
-	if answer["protocol"] != float64(store.DeviceSessionProtocol) || store.DeviceSessionProtocol != 2 || answer["deviceID"] != "device-phone" || answer["deviceRole"] != string(store.DeviceRoleViewer) || answer["profileID"] != "profile-default" {
+	if answer["protocol"] != float64(store.DeviceSessionProtocol) || store.DeviceSessionProtocol != 3 || answer["deviceID"] != "device-phone" || answer["deviceRole"] != string(store.DeviceRoleViewer) || answer["profileID"] != "profile-default" {
 		t.Fatalf("answer = %v", answer)
 	}
 	for _, field := range []string{"sessionID", "sessionExpiresAt", "deviceID", "deviceRole", "profileID", "ownerID", "protocol"} {

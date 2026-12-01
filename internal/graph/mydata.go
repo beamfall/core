@@ -549,6 +549,9 @@ type MyDataDeleteResult struct {
 	// it; an offline client drops events named with the old one (CORE-3619,
 	// C7).
 	HistoryToken string `json:"historyToken"`
+	// PackGeneration is the owner's pack generation after the deletion; a
+	// create naming the old one is refused (CORE-3620, C9).
+	PackGeneration string `json:"packGeneration"`
 }
 
 // deleteMyEngagement hard-DELETEs the caller's own adult-Profile engagement
@@ -671,6 +674,10 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 	if err != nil {
 		return MyDataDeleteResult{}, err
 	}
+	generation, err := h.store.CurrentPackGeneration(ctx, scope.ProfileID)
+	if err != nil {
+		return MyDataDeleteResult{}, err
+	}
 	excluded := sealedLibraryInfos(filter.SealedIDs)
 	return MyDataDeleteResult{
 		Scope:                   string(deleteScope),
@@ -679,6 +686,7 @@ func (h *Handler) deleteMyEngagement(ctx context.Context, scope auth.Scope, req 
 		ExclusionMessage:        myDataExclusionMessage(len(excluded)),
 		ExcludedLibraries:       excluded,
 		HistoryToken:            historyToken,
+		PackGeneration:          string(generation),
 	}, nil
 }
 

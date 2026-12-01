@@ -183,4 +183,7 @@ package store
 // live_source rows holding opaque locators and rolling schedule_slot rows.
 // CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
 // Library read by Library health, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 153
+// CORE-3620 adds 0163_offline_pack_owner_generation: owner ID and client key on
+// pack and build rows, and one pack generation row per owner, read only by the
+// Offline Pack create, seal and list paths, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 154

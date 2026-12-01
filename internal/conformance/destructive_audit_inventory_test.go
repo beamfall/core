@@ -95,6 +95,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"CreateScopedAPIKey":                      {},
 	"CreateSmartCollection":                   {},
 	"CreateTag":                               {},
+	"CurrentPackGeneration":                   {},
 	"Device":                                  {},
 	"DevicePushTokensForProfile":              {},
 	"DuplicateCopies":                         {},

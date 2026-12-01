@@ -271,15 +271,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "title", Kind: "string"},
 		{Name: "year", Kind: "int", Optional: true},
 	},
-	"createofflinepack": {
-		{Name: "deviceAttestation", Kind: "string", Optional: true},
-		{Name: "devicePublicKey", Kind: "string", Optional: true},
-		{Name: "manifestParts", Kind: "boolean", Optional: true},
-		{Name: "quality", Kind: "string", Optional: true},
-		{Name: "selectedVersions", Kind: "object", Optional: true},
-		{Name: "targetKind", Kind: "string"},
-		{Name: "targetRef", Kind: "string"},
-	},
+	"createofflinepack": fieldArguments["createofflinepack"],
 	"createprofile": {
 		{Name: "audioLanguages", Kind: "list", Optional: true},
 		{Name: "disabled", Kind: "boolean", Optional: true},

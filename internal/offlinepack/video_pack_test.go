@@ -252,7 +252,7 @@ func TestBuildWithPreassignedPackIDIsIdempotent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(svc.packRoot, string(id), "stale"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id})
+	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{TargetKind: TargetKindMedia, TargetRef: "media-alpha", Quality: QualityMedium, PackID: id, PackGeneration: currentPackGeneration(t, svc, scope)})
 	if err != nil {
 		t.Fatal(err)
 	}
