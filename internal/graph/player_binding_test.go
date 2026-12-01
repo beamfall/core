@@ -152,7 +152,7 @@ func TestPlayerProfileGraphPoliciesAndBinding(t *testing.T) {
 		t.Fatalf("playerBinding without cap = %+v", pb)
 	}
 	for _, q := range []string{
-		`{"query":"query { sourceItems(source: { kind: \"recently-added\" }) { id } }"}`,
+		`{"query":"query { sourceItems(kind: \"recently-added\") { id } }"}`,
 		`{"query":"query { search(query: \"Alpha\") { id } }"}`,
 		`{"query":"query { homeLayout { customized } }"}`,
 		`{"query":"query { media(id: \"media-alpha\") { id } }"}`,
@@ -177,7 +177,7 @@ func TestPlayerProfileGraphPoliciesAndBinding(t *testing.T) {
 
 	// Walk-up off refuses browse, search, layout, picker, switchProfile, and uncommanded Media.
 	for _, q := range []string{
-		`{"query":"query { sourceItems(source: { kind: \"recently-added\" }) { id } }"}`,
+		`{"query":"query { sourceItems(kind: \"recently-added\") { id } }"}`,
 		`{"query":"query { search(query: \"Alpha\") { id } }"}`,
 		`{"query":"query { homeLayout { customized } }"}`,
 		`{"query":"query { navigationManifest { layouts { id } } }"}`,
@@ -220,7 +220,7 @@ func TestPlayerProfileGraphPoliciesAndBinding(t *testing.T) {
 		t.Fatal("setPlayerWalkUp did not set walkUpEnabled=true")
 	}
 
-	data, errs = post(t, h, `{"query":"query { sourceItems(source: { kind: \"recently-added\" }) { id } }"}`, withCap)
+	data, errs = post(t, h, `{"query":"query { sourceItems(kind: \"recently-added\") { id } }"}`, withCap)
 	if len(errs) != 0 {
 		t.Fatalf("walk-up on sourceItems errors = %#v", errs)
 	}

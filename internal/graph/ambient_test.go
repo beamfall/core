@@ -21,7 +21,7 @@ import (
 // Media, and a revealed one does.
 func TestAmbientQueueAssemblesFromSourceRevealScoped(t *testing.T) {
 	handler := newTestHandler(t)
-	query := []byte(`{"query":"query AmbientQueue($kind: String!) { ambientQueue(source: { kind: $kind }) { id kind title } }","variables":{"kind":"recently-added"}}`)
+	query := []byte(`{"query":"query AmbientQueue($kind: String!) { ambientQueue(kind: $kind) { id kind title } }","variables":{"kind":"recently-added"}}`)
 
 	// Unrevealed: restricted media-archive is excluded.
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(query))
@@ -76,7 +76,7 @@ func TestAmbientQueueIsNotPersisted(t *testing.T) {
 	handler := newTestHandlerWithStore(st)
 
 	collect := func() []string {
-		query := []byte(`{"query":"query AmbientQueue($kind: String!) { ambientQueue(source: { kind: $kind }) { id } }","variables":{"kind":"recently-added"}}`)
+		query := []byte(`{"query":"query AmbientQueue($kind: String!) { ambientQueue(kind: $kind) { id } }","variables":{"kind":"recently-added"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(query))
 		authorizeViewer(req)
 		rec := httptest.NewRecorder()

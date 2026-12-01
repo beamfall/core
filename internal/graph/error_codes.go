@@ -476,6 +476,9 @@ var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeNotFound, suffix: "not found"},
 	// An unknown field in the query text is a malformed request.
 	{code: ErrorCodeInvalid, prefix: "unknown top-level field"},
+	// An argument, input field or nested field the server does not declare
+	// (CORE-2878).
+	{code: ErrorCodeInvalid, prefix: "undeclared "},
 	// The createApiKey resolver re-wraps the store's validation text.
 	{code: ErrorCodeInvalid, prefix: "unknown API scope"},
 	{code: ErrorCodeNotFound, prefix: "unknown "},

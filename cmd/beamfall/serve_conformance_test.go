@@ -178,7 +178,7 @@ func TestServeConformanceServesManifestGoldenOverHTTP(t *testing.T) {
 // serveGraphQuery is the corpus graph-contract query (mirrors
 // internal/conformance corpusGraphQuery), exercising the SessionInfo +
 // SourceItem resolvers over the GraphQL POST path.
-const serveGraphQuery = `{"query":"query Contract($kind: String!) { currentSession { id deviceRole profileID profile revealed } sourceItems(source: { kind: $kind }) { id kind title restricted } }","variables":{"kind":"recently-added"}}`
+const serveGraphQuery = `{"query":"query Contract($kind: String!) { currentSession { id deviceRole profileID profile revealed } sourceItems(kind: $kind) { id kind title restricted } }","variables":{"kind":"recently-added"}}`
 
 // TestServeConformanceGraphQLServesRevealedSessionOverHTTP drives POST
 // /api/graphql over a real socket in the serve regime — a code path no other

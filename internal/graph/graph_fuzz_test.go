@@ -18,7 +18,7 @@ import (
 func FuzzRequestDecodeAndFieldScan(f *testing.F) {
 	seeds := []string{
 		`query { serverInfo { name version } }`,
-		`query SourceItems($kind: String!) { sourceItems(source: { kind: $kind }) { id title } }`,
+		`query SourceItems($kind: String!) { sourceItems(kind: $kind) { id title } }`,
 		`query { alias: serverInfo { name } ... on Query { currentSession { id } } }`,
 		`query { serverInfo `,
 		`query A { serverInfo } query A { currentSession { id } }`,
