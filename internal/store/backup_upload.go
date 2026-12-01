@@ -508,7 +508,9 @@ func (s *Store) AppendBackupUploadChunk(ctx context.Context, libraryID LibraryID
 	if chunk.Total != 0 && chunk.Total != session.SizeBytes {
 		return session, ValidationError("chunk total does not match the session size")
 	}
-	if chunk.Offset+chunk.Length > session.SizeBytes {
+	// Compare without adding so a hostile offset near MaxInt64 cannot wrap
+	// the end negative and pass as an already committed range.
+	if chunk.Offset > session.SizeBytes-chunk.Length {
 		return session, ValidationError("chunk extends past the declared size")
 	}
 	dir := s.backupUploadStageDir(libraryID, id)
@@ -735,7 +737,10 @@ func (s *Store) discardBackupUpload(ctx context.Context, session BackupUploadSes
 }
 
 // SweepBackupUploads deletes expired sessions with their staged bytes, and
-// staged files no session row owns once they are older than the TTL.
+// staged files no session row owns once they are older than the TTL. Create
+// runs it on every call and a full backup leaves one complete row per
+// re-offered original, so the scan names both states to stay on the
+// (state, expires_at_ms) index instead of walking the table.
 func (s *Store) SweepBackupUploads(ctx context.Context, now time.Time) error {
 	if s.dataDir == "" {
 		return nil
@@ -746,7 +751,8 @@ func (s *Store) SweepBackupUploads(ctx context.Context, now time.Time) error {
 		return err
 	}
 	rows, err := s.catalogR.QueryContext(ctx, `SELECT `+backupUploadColumns+`
-		FROM backup_upload_session WHERE expires_at_ms <= ?`, timeToMillis(now))
+		FROM backup_upload_session
+		WHERE state IN ('open', 'complete') AND expires_at_ms <= ?`, timeToMillis(now))
 	if err != nil {
 		s.mu.RUnlock()
 		return err
