@@ -167,3 +167,49 @@ func TestLibraryEntitiesHiddenParentNamesNoByline(t *testing.T) {
 		t.Fatalf("Lid 3 parents = %+v, want none (Paris is hidden)", parents)
 	}
 }
+
+// TestLibraryEntitiesMediaCountReachesDescendantsAtDepth pins that a card's
+// Media count follows the reach that decides its visibility: a maker whose
+// only visible Media sit two levels down (maker, box, lid) counts them, and
+// the Media the ceiling hides stay out of the count.
+func TestLibraryEntitiesMediaCountReachesDescendantsAtDepth(t *testing.T) {
+	st, lib, _ := restrictedEntitiesFixture(t)
+	ctx := context.Background()
+	upsertRelatedEntity(t, st, "entity-maker-deep", lib.ID, "maker", "Deep Maker")
+	upsertRelatedEntity(t, st, "entity-box-deep", lib.ID, "box", "Deep Box")
+	upsertRelatedEntity(t, st, "entity-lid-deep", lib.ID, "lid", "Deep Lid")
+	relateEntities(t, st,
+		EntityRelation{FromEntityID: "entity-box-deep", Name: "made-by", ToEntityID: "entity-maker-deep"},
+		EntityRelation{FromEntityID: "entity-lid-deep", Name: "lid-of", ToEntityID: "entity-box-deep"},
+	)
+	for name, certification := range map[string]string{"zlow": "low", "zhigh": "high"} {
+		item, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: lib.ID, Path: "/shelf/" + name + ".flac", Title: name, Container: "flac", Codec: "flac",
+			Class: MediaClassAudio, ContentFingerprint: "fp-" + name,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMediaFields(ctx, item.ID, []MediaField{{Name: "certification", Type: EntityFieldText, Text: certification}}); err != nil {
+			t.Fatal(err)
+		}
+		relateEntities(t, st, EntityRelation{FromEntityID: "entity-lid-deep", Name: "holds", ToMediaID: item.ID})
+	}
+	query := LibraryEntitiesQuery{
+		LibraryID: lib.ID, Kinds: []string{"maker"}, Kind: "maker", ChildKinds: []string{"box"},
+		ReachKinds: map[string][]string{"maker": {"box"}, "box": {"lid"}, "lid": nil},
+	}
+	got, err := st.LibraryEntities(ctx, restrictedEntitiesFilter(), query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range got.Items {
+		if item.Item.ID == "entity-maker-deep" {
+			if item.MediaCount != 1 {
+				t.Fatalf("restricted deep maker counts %d Media, want the 1 visible Media two levels down", item.MediaCount)
+			}
+			return
+		}
+	}
+	t.Fatalf("restricted makers = %+v, want the deep maker listed", got.Items)
+}

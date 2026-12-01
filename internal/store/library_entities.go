@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // maxLibraryEntityParents caps how many parent Entities one listed Entity
@@ -188,7 +191,7 @@ func (s *Store) LibraryEntities(ctx context.Context, filter LibraryFilter, query
 	if err != nil {
 		return empty, err
 	}
-	if err := libraryEntityMediaCounts(ctx, reader, certify, query.LibraryID, index, children, &result); err != nil {
+	if err := libraryEntityMediaCounts(ctx, reader, certify, query, index, children, &result); err != nil {
 		return empty, err
 	}
 	return result, nil
@@ -313,7 +316,11 @@ func libraryEntityLinks(ctx context.Context, reader *sql.DB, query LibraryEntiti
 
 // libraryEntityMediaCounts sets each listed Entity's count of distinct visible
 // Media linked to it or to one of its children.
-func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certify func() (string, []any), libraryID LibraryID, index map[EntityID]int, children map[EntityID][]EntityID, result *LibraryEntitiesResult) error {
+func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certify func() (string, []any), query LibraryEntitiesQuery, index map[EntityID]int, children map[EntityID][]EntityID, result *LibraryEntitiesResult) error {
+	libraryID := query.LibraryID
+	if err := libraryEntityDescendants(ctx, reader, query, index, children); err != nil {
+		return err
+	}
 	owners := map[EntityID][]EntityID{}
 	for id := range index {
 		owners[id] = append(owners[id], id)
@@ -364,6 +371,72 @@ func libraryEntityMediaCounts(ctx context.Context, reader *sql.DB, certify func(
 		result.Items[at].MediaCount = len(media[id])
 	}
 	return nil
+}
+
+// libraryEntityDescendants adds to children the Entities each listed Entity
+// reaches through the kinds' reach, down to maxEntityReachDepth hops, so the
+// card's Media count matches the reach that decides its visibility. Media
+// stay subject to the certification ceiling in the count itself.
+func libraryEntityDescendants(ctx context.Context, reader *sql.DB, query LibraryEntitiesQuery, index map[EntityID]int, children map[EntityID][]EntityID) error {
+	var pairs []string
+	var args []any
+	for _, parent := range slices.Sorted(maps.Keys(query.ReachKinds)) {
+		for _, child := range query.ReachKinds[parent] {
+			pairs = append(pairs, `(?, ?)`)
+			args = append(args, parent, child)
+		}
+	}
+	if len(pairs) == 0 || len(index) == 0 {
+		return nil
+	}
+	for id := range index {
+		args = append(args, id)
+	}
+	args = append(args, query.LibraryID, query.LibraryID)
+	// #nosec G202 -- only generated placeholders and fixed SQL are interpolated; ids and kinds are bound args.
+	rows, err := reader.QueryContext(ctx, `
+		WITH RECURSIVE vkind(parent, child) AS (VALUES `+strings.Join(pairs, `, `)+`),
+		vreach(root, id, kind, depth) AS (
+			SELECT e.id, e.id, e.kind, 0 FROM entity e WHERE e.id IN (`+sqlPlaceholders(len(index))+`)
+			UNION `+descendantHop(`from_entity_id`, `to_entity_id`)+`
+			UNION `+descendantHop(`to_entity_id`, `from_entity_id`)+`)
+		SELECT DISTINCT root, id FROM vreach WHERE depth > 0
+	`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := map[EntityID]map[EntityID]bool{}
+	for id, kids := range children {
+		seen[id] = map[EntityID]bool{}
+		for _, kid := range kids {
+			seen[id][kid] = true
+		}
+	}
+	for rows.Next() {
+		var root, id EntityID
+		if err := rows.Scan(&root, &id); err != nil {
+			return err
+		}
+		if seen[root] == nil {
+			seen[root] = map[EntityID]bool{}
+		}
+		if !seen[root][id] {
+			seen[root][id] = true
+			children[root] = append(children[root], id)
+		}
+	}
+	return rows.Err()
+}
+
+// descendantHop renders one recursive step of libraryEntityDescendants.
+func descendantHop(near, far string) string {
+	return `SELECT vreach.root, vc.id, vc.kind, vreach.depth + 1 FROM vreach
+			CROSS JOIN entity_relation vl ON vl.` + near + ` = vreach.id
+			CROSS JOIN entity vc ON vc.id = vl.` + far + `
+			JOIN vkind ON vkind.parent = vreach.kind AND vkind.child = vc.kind
+			WHERE vreach.depth < ` + strconv.Itoa(maxEntityReachDepth) + ` AND vc.id <> vreach.root
+				AND vc.library_id = ? AND vc.trashed_at_ms IS NULL`
 }
 
 // libraryEntityMediaCountsSQL selects each owner's visible Media for owners
