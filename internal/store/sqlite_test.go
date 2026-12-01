@@ -1359,7 +1359,7 @@ func TestTrashPurgeSweepTrashDisabledRequiresConfirmation(t *testing.T) {
 	}
 }
 
-func TestPurgeTrashedBeforeFailsAfterActivityAppendFailure(t *testing.T) {
+func TestPurgeTrashedBeforeKeepsMediaWhenTheFenceCannotBeWritten(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true})
 	if err != nil {
@@ -1376,11 +1376,13 @@ func TestPurgeTrashedBeforeFailsAfterActivityAppendFailure(t *testing.T) {
 	}
 
 	purged, err := st.PurgeTrashedBefore(ctx, time.Now().UTC().Add(time.Hour))
-	if err == nil || purged != 1 {
-		t.Fatalf("PurgeTrashedBefore purged=%d err=%v, want 1 and audit error", purged, err)
+	// The purge fence lives in events.db, so a purge that cannot record it
+	// keeps the Media in Trash for the next sweep (CORE-3628).
+	if err == nil || purged != 0 {
+		t.Fatalf("PurgeTrashedBefore purged=%d err=%v, want 0 and a fence error", purged, err)
 	}
-	if _, err := st.Media(ctx, "media-alpha", filter); err == nil {
-		t.Fatal("purged Media is still readable")
+	if entries, err := st.TrashedMediaList(ctx, filter); err != nil || len(entries) != 1 || entries[0].ID != "media-alpha" {
+		t.Fatalf("trash after a refused purge = %#v err=%v, want media-alpha kept", entries, err)
 	}
 }
 
