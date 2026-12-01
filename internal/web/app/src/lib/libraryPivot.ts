@@ -7,7 +7,8 @@ import { nodePath } from "./nodePath";
 /** Each pivot's sub-path under the Library's address; "" is Recommended and
  * "/feeds" is Following (CORE-2957) and "/favorites" the viewer's favourites
  * in the Library (CORE-2992); "/hidden" lists the photos the viewer hid, shown
- * only while unlocked and never remembered as the reopening pivot (CORE-3804). */
+ * only while unlocked and never remembered as the reopening pivot (CORE-3804);
+ * "/places" is a Photos Library's places (CORE-2993). */
 export const LIBRARY_PIVOT_PATHS = [
   "",
   "/all",
@@ -16,6 +17,7 @@ export const LIBRARY_PIVOT_PATHS = [
   "/feeds",
   "/favorites",
   "/hidden",
+  "/places",
 ] as const;
 export type LibraryPivotPath = (typeof LIBRARY_PIVOT_PATHS)[number];
 

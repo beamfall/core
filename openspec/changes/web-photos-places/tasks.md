@@ -1,0 +1,5 @@
+- [x] Places grouping, paging and bounded cover reads (`places.ts`) with unit tests
+- [x] Places pivot, route and page with loading, failed and empty states, with tests
+- [x] Drop the libraryEntities cache on identity transitions, with tests
+- [x] Localized strings in en, fr, de, es and pt
+- [x] tvOS Places list on the Photos home (beamfall-apple)

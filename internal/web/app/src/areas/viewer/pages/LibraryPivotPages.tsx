@@ -10,6 +10,7 @@ import { useDisplayLocale, useT } from "@/lib/i18n";
 import { findNodeBySlug, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useSession } from "@/lib/session";
 import { LibraryHeader } from "../components/LibraryPivots";
+import { LibraryPlaces } from "../components/LibraryPlaces";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import { ProfileFeed } from "../components/ProfileFeed";
 import { ViewerActions } from "../components/ViewerActions";
@@ -34,14 +35,16 @@ import {
   libraryCategorySearch,
   MEDIA_VIEW,
 } from "../lib/libraryViews";
+import { isPlacesLibrary } from "../lib/places";
 import "./library-categories.css";
 
-export type LibraryPivotName = "collections" | "categories" | "favorites" | "hidden";
+export type LibraryPivotName = "collections" | "categories" | "favorites" | "hidden" | "places";
 
 // The Collections and Categories pivots of a Library page (CORE-2437), at
 // /n/:nodeId/collections and /n/:nodeId/categories, and its Favorites pivot
 // (CORE-2992) at /n/:nodeId/favorites, and Hidden (CORE-3804) at
-// /n/:nodeId/hidden, which a locked session cannot open. The node resolves the way
+// /n/:nodeId/hidden, which a locked session cannot open, and a Photos Library's
+// Places (CORE-2993) at /n/:nodeId/places. The node resolves the way
 // the Library browse does: a node with no Library goes back to its own page,
 // and an old raw-ID address moves to the readable one.
 export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
@@ -65,6 +68,10 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
   if (!node?.libraryID || (pivot === "hidden" && !revealed)) {
     return <Navigate to={node ? nodePath(node.id, "", node.libraryID) : "/"} replace />;
   }
+  // Only a Photos Library has places; any other goes back to its own page.
+  if (pivot === "places" && !isPlacesLibrary(manifest, node.libraryID)) {
+    return <Navigate to={nodePath(node.id, "", node.libraryID)} replace />;
+  }
   if (nodeId !== nodeSlug(node.id, node.libraryID)) {
     return (
       <Navigate
@@ -81,7 +88,7 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
           nodeID={node.id}
           libraryID={node.libraryID}
           heading={displayString(node.title, displayLocale)}
-          aside={<PosterSizeControl className="ml-auto" />}
+          aside={pivot === "places" ? undefined : <PosterSizeControl className="ml-auto" />}
         />
         {pivot === "favorites" ? (
           <ProfileFeed
@@ -97,6 +104,8 @@ export function LibraryPivotPage({ pivot }: { pivot: LibraryPivotName }) {
             filters={{ query: "", libraryID: node.libraryID, playedAfter: "" }}
             empty={t("libraryPivotHiddenEmpty")}
           />
+        ) : pivot === "places" ? (
+          <LibraryPlaces key={node.libraryID} libraryID={node.libraryID} />
         ) : pivot === "collections" ? (
           <LibraryCollections key={node.libraryID} libraryID={node.libraryID} />
         ) : (

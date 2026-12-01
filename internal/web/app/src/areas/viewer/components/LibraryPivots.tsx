@@ -9,6 +9,7 @@ import type { StringKey } from "@/strings";
 import { useLibraryHasFavorites, useLibraryHasHidden } from "../lib/favorites";
 import { useLibraryHasFeeds } from "../lib/feeds";
 import { useIsKaraokeLibrary } from "../lib/karaoke";
+import { useIsPlacesLibrary } from "../lib/places";
 
 // The pivots under a Library's name (CORE-2437): Recommended (the plugin's hub
 // Layout), Library (the full browse), Collections and Categories. Each is a
@@ -56,6 +57,13 @@ const HIDDEN_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
   label: "libraryPivotHidden",
 };
 
+// Places (CORE-2993) lists a Photos Library's places by country and city. Only
+// the photos plugin declares places, so only its Libraries show the pivot.
+const PLACES_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
+  path: "/places",
+  label: "libraryPivotPlaces",
+};
+
 export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID: string }) {
   const t = useT();
   const { pathname } = useLocation();
@@ -67,8 +75,10 @@ export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID
   const { revealed } = useSession();
   const hasHidden = useLibraryHasHidden(libraryID, revealed);
   const onHidden = pivotOfPath(pathname) === HIDDEN_PIVOT.path;
+  const hasPlaces = useIsPlacesLibrary(libraryID);
   const pivots = [
     ...base,
+    ...(hasPlaces ? [PLACES_PIVOT] : []),
     ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
     ...(revealed && (hasHidden || onHidden) ? [HIDDEN_PIVOT] : []),
     ...(hasFeeds || onFeeds ? [FEEDS_PIVOT] : []),

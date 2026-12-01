@@ -290,6 +290,7 @@ function ViewerRoutes({ profileID }: { profileID: string }) {
           <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
           <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
           <Route path="/n/:nodeId/hidden" element={<LibraryPivotPage pivot="hidden" />} />
+          <Route path="/n/:nodeId/places" element={<LibraryPivotPage pivot="places" />} />
           <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
           <Route path="/entity/:entityId" element={<EntityPage />} />
           <Route path="/media/*" element={<MediaDetailPage />} />

@@ -263,3 +263,30 @@ describe("Hidden pivot (CORE-3804)", () => {
     expect(screen.queryByRole("link", { name: "Hidden" })).toBeNull();
   });
 });
+
+describe("Places pivot (CORE-2993)", () => {
+  afterEach(() => {
+    session.manifest.libraries = [];
+  });
+
+  it("shows Places for a Photos Library, before Favorites and Following", () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "photos" }];
+    renderAt("/n/library-films/places");
+    const links = screen.getByRole("navigation", { name: "Library views" }).querySelectorAll("a");
+    expect([...links].map((link) => link.textContent)).toEqual([
+      "Recommended",
+      "Library",
+      "Collections",
+      "Categories",
+      "Places",
+    ]);
+    expect(screen.getByRole("link", { name: "Places" })).toHaveAttribute("aria-current", "page");
+    expect(pivotOfPath("/n/library-films/places")).toBe("/places");
+  });
+
+  it("hides Places for any other Library", () => {
+    session.manifest.libraries = [{ id: NODE.libraryID, pluginID: "films" }];
+    renderAt("/n/library-films");
+    expect(screen.queryByRole("link", { name: "Places" })).toBeNull();
+  });
+});
