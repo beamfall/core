@@ -29,7 +29,7 @@ export const RENDER_STATES = Object.freeze([
   row("enroll.invalid-code", web("enroll.invalid-code"), "unenrolled", "/", { fixture: "routed enroll 400" }),
   row("browse.populated", web("browse.populated", "desktop", "mobile"), "viewer", "/", { fixture: SEED }),
   row("browse.reveal-locked", web("browse.reveal-locked"), "viewer", "/library-all", { fixture: `${SEED}, Archive locked` }),
-  row("browse.revealed", web("browse.revealed"), "viewer", "/library-all", { fixture: `${SEED}, PIN reveal` }),
+  row("browse.revealed", web("browse.revealed"), "viewer", "/", { fixture: `${SEED}, PIN reveal` }),
   row("browse.managed", web("browse.managed"), "managed-viewer", "/", { fixture: `${SEED}, Managed profile` }),
   row("browse.connection-lost", web("browse.connection-lost"), "viewer", "/", { fixture: "GraphQL aborted after first render" }),
   row("profile.switcher-open", web("profile.switcher-open"), "viewer", "/profiles", { fixture: SEED }),
