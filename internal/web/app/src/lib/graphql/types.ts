@@ -1233,13 +1233,35 @@ export interface IdentifyCandidate {
 }
 
 /** A subscription (graph.SubscriptionInfo, narrowed to the web selection). */
-export interface SubscriptionInfo {
+export interface SubscriptionInfo extends SubscriptionHealth {
   id: string;
+  libraryID?: string;
   feedURL: string;
   title: string;
   root: string;
   retentionKind: string;
   retentionN: number | null;
+  /** The Manager Feeds selection (CORE-2962); absent from older fixtures. */
+  downloadPolicy?: string;
+  downloadLatestN?: number;
+  entryCount?: number;
+  downloadedCount?: number;
+  catalogBytes?: number;
+  lastPolledAt?: string | null;
+  retiredAt?: string | null;
+  movedAt?: string | null;
+  followers?: number;
+}
+
+/** Household feed settings (graph.FeedSettingsInfo, CORE-2962). The directory
+ * fields are filled for Managers only; the secret is never returned. */
+export interface FeedSettingsInfo {
+  viewerFollowAllowed: boolean;
+  defaultDownloadPolicy: string;
+  defaultLatestN: number;
+  directoryCredentialSupported: boolean;
+  directoryCredentialConfigured: boolean;
+  directoryProvider: string;
 }
 
 /** Feed health (CORE-2955). `healthStatus` is ok, failing, warning after
