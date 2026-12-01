@@ -3381,7 +3381,8 @@ func audioOnlyMap(rendition Rendition) string {
 
 // hlsMuxArgs is the CMAF fMP4 HLS muxer tail every file-to-HLS encode shares:
 // 4-second segments, an event playlist written through temp files, and the
-// init/segment/playlist names the HLS serving path expects in dir.
+// init/segment/playlist names the HLS serving path expects in dir. The output
+// goes to clients, so it carries no source location or device metadata.
 func hlsMuxArgs(dir string) []string {
 	return append(clientMetadataStripArgs(),
 		"-f", "hls",
@@ -3617,7 +3618,8 @@ func fileSegmentIO(src, dir string) segmentIO {
 	}
 }
 
-// segmentMuxBase is the muxer configuration every segmenting encode shares.
+// segmentMuxBase is the muxer configuration every segmenting encode shares,
+// led by the client metadata strip.
 func segmentMuxBase(startSegment int, outputOffset, hlsTime string) []string {
 	return append(clientMetadataStripArgs(),
 		"-output_ts_offset", outputOffset,
