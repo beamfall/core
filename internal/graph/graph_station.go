@@ -204,6 +204,10 @@ func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope)
 		Certification:   scope.Certification,
 		GrantedMediaIDs: scope.GrantedMediaIDs,
 		PlaybackGate:    true,
+		// A Collection seed resolves through the same share rules as every
+		// other Collection read (CORE-2988).
+		ViewerProfileID: scope.ProfileID,
+		SharedScreen:    scope.IsPlayerBound() || scope.AmbientPosture,
 	}, nil
 }
 
