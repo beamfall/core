@@ -645,6 +645,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"createmediafromunmatched":           newFieldHandler("createMediaFromUnmatched", "createMediaFromUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"dismissunmatched":                   newFieldHandler("dismissUnmatched", "dismissUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"encryptedlibrarystatus":             newFieldHandler("encryptedLibraryStatus", "encryptedLibraryStatus", fieldRead, roleSession|roleAdmin, 107),
+	"enrolllibrarypin":                   newFieldHandler("enrollLibraryPin", "enrollLibraryPin", fieldMutation, roleSession|roleAdmin, 107),
 	"endadminsession":                    newFieldHandler("endAdminSession", "endAdminSession", fieldMutation, roleSession, 71),
 	"engagementcounter":                  newFieldHandler("engagementCounter", "engagementCounter", fieldRead, roleSession, 126),
 	"entitiesformedia":                   newFieldHandler("entitiesForMedia", "entitiesForMedia", fieldRead, roleSession, 6),
@@ -814,6 +815,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"remoteaccess":                       newFieldHandler("remoteAccess", "remoteAccess", fieldRead, roleSession|roleAdmin, 103),
 	"setremoteaccessportmapping":         newFieldHandler("setRemoteAccessPortMapping", "setRemoteAccessPortMapping", fieldMutation, roleSession|roleAdmin, 103),
 	"checkremoteaccessreachability":      newFieldHandler("checkRemoteAccessReachability", "checkRemoteAccessReachability", fieldMutation, roleSession|roleAdmin, 103),
+	"removelibrarypin":                   newFieldHandler("removeLibraryPin", "removeLibraryPin", fieldMutation, roleSession|roleAdmin, 107),
 	"removecollectionmedia":              newFieldHandler("removeCollectionMedia", "removeCollectionMedia", fieldMutation, roleSession, 57),
 	"removelastengagement":               newFieldHandler("removeLastEngagement", "removeLastEngagement", fieldMutation, roleSession, 128),
 	"removesubscription":                 newFieldHandler("removeSubscription", "removeSubscription", fieldMutation, roleSession|roleManager, 54),
@@ -974,6 +976,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"unmatchedsuppressions":              newFieldHandler("unmatchedSuppressions", "unmatchedSuppressions", fieldRead, roleSession|roleManager, 61),
 	"suppressunmatched":                  newFieldHandler("suppressUnmatched", "suppressUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"resetunmatchedsuppression":          newFieldHandler("resetUnmatchedSuppression", "resetUnmatchedSuppression", fieldMutation, roleSession|roleManager, 61),
+	"unlocklibrarywithpin":               newFieldHandler("unlockLibraryWithPin", "unlockLibraryWithPin", fieldMutation, roleSession|roleAdmin, 107),
 	"unsealencryptedlibrary":             newFieldHandler("unsealEncryptedLibrary", "unsealEncryptedLibrary", fieldMutation, roleSession|roleAdmin, 107),
 	"updatecollection":                   newFieldHandler("updateCollection", "updateCollection", fieldMutation, roleSession, 57),
 	"updatemarker":                       newFieldHandler("updateMarker", "updateMarker", fieldMutation, roleSession|roleManager, 14),
@@ -3831,7 +3834,8 @@ func dispatchFieldBlock107(dispatch *fieldDispatchContext) response {
 	// free.
 	if fields["provisionencryptedlibrary"] || fields["unsealencryptedlibrary"] ||
 		fields["sealencryptedlibrary"] || fields["rewrapencryptedlibrary"] ||
-		fields["encryptedlibrarystatus"] {
+		fields["encryptedlibrarystatus"] || fields["enrolllibrarypin"] ||
+		fields["unlocklibrarywithpin"] || fields["removelibrarypin"] {
 		if fields["provisionencryptedlibrary"] {
 			result, err := h.provisionEncryptedLibrary(ctx, scope, req)
 			if resp := resolveField(dispatch, "provisionencryptedlibrary", result, err); len(resp.Errors) > 0 {
@@ -3853,6 +3857,24 @@ func dispatchFieldBlock107(dispatch *fieldDispatchContext) response {
 		if fields["rewrapencryptedlibrary"] {
 			result, err := h.rewrapEncryptedLibrary(ctx, scope, req)
 			if resp := resolveField(dispatch, "rewrapencryptedlibrary", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["enrolllibrarypin"] {
+			result, err := h.enrollLibraryPIN(ctx, scope, req)
+			if resp := resolveField(dispatch, "enrolllibrarypin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["unlocklibrarywithpin"] {
+			result, err := h.unlockLibraryWithPIN(ctx, scope, req)
+			if resp := resolveField(dispatch, "unlocklibrarywithpin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["removelibrarypin"] {
+			result, err := h.removeLibraryPIN(ctx, scope, req)
+			if resp := resolveField(dispatch, "removelibrarypin", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

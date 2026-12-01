@@ -320,6 +320,12 @@ var clientErrorCodes = map[string]ErrorCode{
 	"adult profile or manager role required":                         ErrorCodeForbidden,
 	"cannot change the current device role":                          ErrorCodeForbidden,
 	"incorrect passphrase or recovery key":                           ErrorCodeForbidden,
+	// Encrypted-library PIN unlock (CORE-3837).
+	"PIN unlock throttled":                                           ErrorCodeThrottled,
+	"no PIN is enrolled for this library":                            ErrorCodeConflict,
+	"unlock with the passphrase once before using the PIN":           ErrorCodeConflict,
+	"unlock the library before enrolling a PIN":                      ErrorCodeConflict,
+	"incorrect PIN; the PIN was removed, unlock with the passphrase": ErrorCodeForbidden,
 	"managed profiles require guardian or operator data delete":      ErrorCodeForbidden,
 	"This item is locked.":                                           ErrorCodeForbidden,
 	"not a member of this group":                                     ErrorCodeForbidden,
@@ -474,6 +480,8 @@ func (r clientErrorRule) matches(message string) bool {
 // Only the INVALID families below match dynamic messages built at runtime.
 var clientErrorRules = []clientErrorRule{
 	{code: ErrorCodeThrottled, suffix: " throttled"},
+	// "incorrect PIN; N attempts remaining" (CORE-3837).
+	{code: ErrorCodeForbidden, prefix: "incorrect PIN; "},
 	{code: ErrorCodeNotFound, suffix: "not found"},
 	// An unknown field in the query text is a malformed request.
 	{code: ErrorCodeInvalid, prefix: "unknown top-level field"},

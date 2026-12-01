@@ -285,6 +285,9 @@ var originalScopedFields = []string{
 	"createjellyfincompatkey",
 	"revokejellyfincompatkey",
 	"encryptedlibrarystatus",    // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
+	"enrolllibrarypin",          // CORE-3837: enroll a PIN on an Unsealed Encrypted Library
+	"unlocklibrarywithpin",      // CORE-3837: unseal with the enrolled PIN
+	"removelibrarypin",          // CORE-3837: erase the PIN
 	"provisionencryptedlibrary", // ENC-2 (ADR-0045 §2.4): mint DEK + three wraps, Recovery Key once
 	"unsealencryptedlibrary",    // ENC-2 (ADR-0045 §2.4): passphrase/Recovery-Key unseal
 	"sealencryptedlibrary",      // ENC-2 (ADR-0045 §2.4): drop in-memory DEK
