@@ -457,3 +457,88 @@ func TestLiveSchemaKeepsDomainAgnosticNames(t *testing.T) {
 		t.Fatalf("schema columns seen = %d, err %v", seen, err)
 	}
 }
+
+func TestLiveSlotsWithheldAboveTheCeiling(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	managed := LibraryFilter{
+		AllLibraries:  true,
+		Certification: []CertificationConstraint{{PluginID: liveTestPlugin, Allowed: []string{"TV-G"}, Locked: true}},
+	}
+	slots, err := st.ScheduleSlots(ctx, managed, liveTestLibrary, liveTestNow.Add(-time.Hour), liveTestNow.Add(4*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slots) != 4 {
+		t.Fatalf("slots = %+v, want all four in place", slots)
+	}
+	for _, slot := range slots {
+		rated := slot.Rating == "TV-G"
+		if slot.Withheld == rated {
+			t.Fatalf("slot %+v: withheld = %v for rating %q", slot, slot.Withheld, slot.Rating)
+		}
+		if slot.Withheld && (slot.Title != "" || slot.ArtworkRef != "" || slot.Summary != "" || len(slot.Tags) != 0) {
+			t.Fatalf("withheld slot leaks content: %+v", slot)
+		}
+		if slot.Start.IsZero() || !slot.End.After(slot.Start) {
+			t.Fatalf("withheld slot lost its timing: %+v", slot)
+		}
+	}
+	entries, err := st.LiveNowNext(ctx, managed, liveTestLibrary, liveTestNow)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("entries = %+v, err %v", entries, err)
+	}
+	if entries[0].Now == nil || entries[0].Now.Title != "Morning" || entries[0].Next == nil || !entries[0].Next.Withheld {
+		t.Fatalf("k2 now/next = %+v / %+v", entries[0].Now, entries[0].Next)
+	}
+
+	unrated := managed
+	unrated.Certification = []CertificationConstraint{{PluginID: liveTestPlugin, Allowed: []string{"TV-G"}, AllowUnrated: true}}
+	slots, err = st.ScheduleSlots(ctx, unrated, liveTestLibrary, liveTestNow.Add(-time.Hour), liveTestNow.Add(4*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Withheld {
+			t.Fatalf("slot withheld although unrated content is allowed: %+v", slot)
+		}
+	}
+
+	granted := managed
+	granted.GrantedMediaIDs = []MediaID{liveSourceMediaID(liveTestLibrary, "k2")}
+	slots, err = st.ScheduleSlots(ctx, granted, liveTestLibrary, liveTestNow.Add(-time.Hour), liveTestNow.Add(4*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Withheld != (slot.MediaID != granted.GrantedMediaIDs[0]) {
+			t.Fatalf("grant not honoured: %+v", slot)
+		}
+	}
+
+	otherPlugin := LibraryFilter{AllLibraries: true, Certification: []CertificationConstraint{{PluginID: "other", Allowed: []string{"X"}}}}
+	slots, err = st.ScheduleSlots(ctx, otherPlugin, liveTestLibrary, liveTestNow.Add(-time.Hour), liveTestNow.Add(4*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Withheld {
+			t.Fatalf("a ceiling for another plugin withheld %+v", slot)
+		}
+	}
+}
+
+func TestMediaIsLive(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	live, err := st.MediaIsLive(ctx, liveSourceMediaID(liveTestLibrary, "k2"))
+	if err != nil || !live {
+		t.Fatalf("MediaIsLive(live source) = %v, %v", live, err)
+	}
+	live, err = st.MediaIsLive(ctx, "media-missing")
+	if err != nil || live {
+		t.Fatalf("MediaIsLive(missing) = %v, %v", live, err)
+	}
+}

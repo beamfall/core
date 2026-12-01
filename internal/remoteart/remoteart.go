@@ -91,19 +91,36 @@ func New(fetcher Fetcher, now func() time.Time) *Proxy {
 	}
 }
 
-// Register returns the server-relative path serving rawURL, or "" when the
+// Allowed reports whether Register would accept rawURL: an https address the
+// egress guard admits. It registers nothing, so a writer can drop an address
+// the proxy would never serve before it is stored.
+func (p *Proxy) Allowed(rawURL string) bool {
+	_, ok := p.source(rawURL)
+	return ok
+}
+
+// source returns the canonical fetch address for rawURL, or false when the
 // address is empty or the egress guard refuses it before any request.
-func (p *Proxy) Register(rawURL string) string {
+func (p *Proxy) source(rawURL string) (string, bool) {
 	rawURL = strings.TrimSpace(rawURL)
 	if p == nil || rawURL == "" {
-		return ""
+		return "", false
 	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil || parsed.Scheme != "https" || p.fetcher.CheckDocumentURL(parsed) != nil {
-		return ""
+		return "", false
 	}
 	parsed.Fragment = ""
-	source := parsed.String()
+	return parsed.String(), true
+}
+
+// Register returns the server-relative path serving rawURL, or "" when the
+// address is empty or the egress guard refuses it before any request.
+func (p *Proxy) Register(rawURL string) string {
+	source, ok := p.source(rawURL)
+	if !ok {
+		return ""
+	}
 	sum := sha256.Sum256([]byte(source))
 	key := hex.EncodeToString(sum[:])[:keyLength]
 	p.mu.Lock()

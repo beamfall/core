@@ -41,6 +41,7 @@ import (
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/liveguide"
 	"github.com/beamfall/core/internal/logtail"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/mediahttp"
@@ -1026,6 +1027,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	scheduleService := schedulepkg.NewService(wakingScheduleStore{Store: st, wake: jobWake})
 	scheduleService.SetLogger(logger)
 	registerBuiltInSchedules(ctx, st, scheduleService, precomputeCacheRoot, cfg.PlaybackCacheBudgetBytes, composers != nil)
+	// Live guide refresh (ADR-0244 D3): seeded only when a plugin hook provides
+	// live sources; each run enqueues one refresh per Library it serves.
+	liveProviders := liveGuideProviders{st: st, registry: executablePlugins, factories: hooks.LiveSourceProviders}
+	if len(hooks.LiveSourceProviders) > 0 {
+		scheduleService.Register(liveProviders.scheduleSpec())
+	}
 	if assetService.SonicAnalysisActive() {
 		enqueueSonicSweep(ctx, st, logger, jobWake)
 	}
@@ -1282,6 +1289,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// the graph registers each remote image address and hands out a
 	// server-relative path, fetched through the same egress-guarded engine.
 	remoteArtwork := remoteart.New(scrapeEngine, time.Now)
+	// The guide refresh is a network-bound sweep behind the resource governor;
+	// it stores only artwork the remote artwork proxy would serve.
+	jobRegistry.Register(liveguide.JobKind, governedSweep(resourceGovernor, logger,
+		liveguide.Handler(st, liveProviders.resolve, remoteArtwork.Allowed, time.Now, logger)))
 	// Remote access (ADR-0012 §1 direct HTTPS + ACME; ADR-0018/0025 self-hosted
 	// relay carrier). Both paths are off by default (LAN-only). The relay token
 	// lives in <DataDir>/secrets/relay-token (0600, invariant 5).
@@ -1368,7 +1379,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
@@ -4753,6 +4764,7 @@ type libraryMutationObserver struct {
 	artwork    *artwork.Service
 	wake       *jobWake
 	logger     *slog.Logger
+	liveGuide  liveGuideProviders
 }
 
 func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -4767,6 +4779,7 @@ func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID s
 		}
 	}
 	o.LibraryRootsChanged(ctx, libraryID, roots)
+	o.liveGuide.enqueue(ctx, o.wake, o.logger, libraryID)
 }
 
 func (o libraryMutationObserver) LibraryRootsChanged(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -4814,6 +4827,7 @@ func (o libraryMutationObserver) LibraryRestored(ctx context.Context, libraryID 
 			o.logger.Warn("schedule reconcile after library restore failed", "library", string(libraryID), "error", err)
 		}
 	}
+	o.liveGuide.enqueue(ctx, o.wake, o.logger, libraryID)
 	roots, err := o.store.LibraryRoots(ctx, libraryID)
 	if err != nil {
 		o.logger.Warn("library roots unavailable after restore", "library", string(libraryID), "error", err)

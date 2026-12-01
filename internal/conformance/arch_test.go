@@ -37,6 +37,7 @@ var archWhitelist = map[string][]string{
 	"redact":            {},                                                     // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
 	"chapters":          {},                                                     // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
 	"livesource":        {},                                                     // leaf; lineup and Schedule Slot normalization and now/next for the ADR-0244 live-source seam (CORE-3772), stdlib only
+	"liveguide":         {"store", "jobs", "livesource", "redact"},              // ADR-0244 D2/D3 guide refresh job (CORE-3773): pulls lineup and schedule through a consumer-side Provider seam and writes them through store; provider errors are logged redacted
 	"lyrics":            {},                                                     // leaf; local lyric reads (LRC and plain sidecars, ID3v2 SYLT/USLT) for the mediaLyrics graph read (CORE-1638), stdlib only
 	"l10n":              {},                                                     // leaf; server-text locale negotiation and catalogs over the vendored shared locale declaration (CORE-2102)
 	"logtail":           {"redact"},                                             // in-memory tail of redacted operator log lines for the console server-log read (CORE-1716)

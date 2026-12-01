@@ -5959,6 +5959,10 @@ type MediaInfo struct {
 	// LibraryID names the owning Library so a client can build a readable
 	// address for the item (CORE-2329); filled only by the media(id) read.
 	LibraryID string `json:"libraryID,omitempty"`
+	// Live marks a Live Source: a file-less Media a live Library's lineup
+	// holds, played by tuning rather than from a file (ADR-0244 D2); filled
+	// only by the media(id) read.
+	Live bool `json:"live,omitempty"`
 	// ArtworkSlots maps each present artwork slot to its URL; filled by the
 	// media(id) and mediaRelations reads, omitted when the item carries no
 	// artwork.
@@ -6057,6 +6061,9 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.DurationSeconds = media.DurationSeconds
 	info.MediaClass = string(media.Class)
 	info.LibraryID = string(media.LibraryID)
+	if live, err := h.store.MediaIsLive(ctx, media.ID); err == nil {
+		info.Live = live
+	}
 	info.Credits = h.mediaCredits(ctx, scope, media.ID)
 	info.MetadataAttribution = h.mediaMetadataAttribution(ctx, media.ID)
 	if fields, err := h.store.MediaFields(ctx, media.ID, scope.LibraryFilter()); err == nil {
@@ -7548,6 +7555,8 @@ var queryFields = map[string]bool{
 	"collections":            true,
 	"smartcollections":       true,
 	"channels":               true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
+	"livesources":            true, // ADR-0244 D2: a live Library's lineup with now/next
+	"liveschedule":           true, // ADR-0244 D2: bounded guide-window read
 	"retentionrules":         true, // ADR-0051 RET-2; admin-gated (see adminFields)
 	// Stations (MUSIC-5, ADR-0098 area 5): saved-Station reads + the read-only
 	// generation preview (computes a rolling window, mutates nothing).

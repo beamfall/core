@@ -45,6 +45,10 @@ type LiveSource struct {
 }
 
 // ScheduleSlot is one stored guide row for a Live Source. It is not a Media.
+// Withheld is set on a slot whose rating the caller's certification ceiling
+// may not see (ADR-0244 D5, ADR-0087): its timing and rating stay so the guide
+// keeps its shape, and its title, subtitle, summary, tags and artwork are
+// cleared.
 type ScheduleSlot struct {
 	MediaID    MediaID
 	LibraryID  LibraryID
@@ -56,6 +60,7 @@ type ScheduleSlot struct {
 	Tags       []string
 	ArtworkRef string
 	Rating     string
+	Withheld   bool
 }
 
 // LiveNowNext is the airing and the following Schedule Slot of one Live Source.
@@ -515,13 +520,17 @@ func (s *Store) ScheduleSlots(ctx context.Context, filter LibraryFilter, library
 		return nil, err
 	}
 	defer rows.Close()
+	withhold, err := s.slotWithholderLocked(ctx, filter, libraryID)
+	if err != nil {
+		return nil, err
+	}
 	var out []ScheduleSlot
 	for rows.Next() {
 		slot, err := scanScheduleSlot(rows)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, slot)
+		out = append(out, withhold(slot))
 	}
 	return out, rows.Err()
 }
@@ -549,13 +558,17 @@ func (s *Store) LiveNowNext(ctx context.Context, filter LibraryFilter, libraryID
 		return nil, err
 	}
 	defer rows.Close()
+	withhold, err := s.slotWithholderLocked(ctx, filter, libraryID)
+	if err != nil {
+		return nil, err
+	}
 	upcoming := make(map[MediaID][]ScheduleSlot, len(sources))
 	for rows.Next() {
 		slot, err := scanScheduleSlot(rows)
 		if err != nil {
 			return nil, err
 		}
-		upcoming[slot.MediaID] = append(upcoming[slot.MediaID], slot)
+		upcoming[slot.MediaID] = append(upcoming[slot.MediaID], withhold(slot))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -576,6 +589,64 @@ func (s *Store) LiveNowNext(ctx context.Context, filter LibraryFilter, libraryID
 	return out, nil
 }
 
+// slotWithholderLocked returns the redaction the caller's certification
+// ceiling applies to a live Library's Schedule Slots (ADR-0244 D5). A slot is
+// withheld when the ceiling bound to the Library's plugin does not allow its
+// rating; an unrated slot is withheld unless the ceiling admits unrated
+// content (ADR-0087 §1). A slot of a Live Source the Profile holds an
+// AccessGrant for is shown. A locked ceiling withholds too: a guide row has no
+// play gate of its own to defer the refusal to.
+func (s *Store) slotWithholderLocked(ctx context.Context, filter LibraryFilter, libraryID LibraryID) (func(ScheduleSlot) ScheduleSlot, error) {
+	keep := func(slot ScheduleSlot) ScheduleSlot { return slot }
+	if len(filter.Certification) == 0 {
+		return keep, nil
+	}
+	var pluginID sql.NullString
+	err := s.catalogR.QueryRowContext(ctx, "SELECT plugin_id FROM library WHERE id = ?", libraryID).Scan(&pluginID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !pluginID.Valid {
+		return keep, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ceiling *CertificationConstraint
+	for i := range filter.Certification {
+		if filter.Certification[i].PluginID == pluginID.String {
+			ceiling = &filter.Certification[i]
+			break
+		}
+	}
+	if ceiling == nil {
+		return keep, nil
+	}
+	granted := make(map[MediaID]bool, len(filter.GrantedMediaIDs))
+	for _, id := range filter.GrantedMediaIDs {
+		granted[id] = true
+	}
+	allowed := make(map[string]bool, len(ceiling.Allowed))
+	for _, value := range ceiling.Allowed {
+		allowed[value] = true
+	}
+	allowUnrated := ceiling.AllowUnrated
+	return func(slot ScheduleSlot) ScheduleSlot {
+		if granted[slot.MediaID] {
+			return slot
+		}
+		if slot.Rating == "" && allowUnrated || slot.Rating != "" && allowed[slot.Rating] {
+			return slot
+		}
+		return ScheduleSlot{
+			MediaID:   slot.MediaID,
+			LibraryID: slot.LibraryID,
+			Start:     slot.Start,
+			End:       slot.End,
+			Tags:      []string{},
+			Rating:    slot.Rating,
+			Withheld:  true,
+		}
+	}, nil
+}
+
 const scheduleSlotColumns = `ss.media_id, ss.library_id, ss.start_ms, ss.end_ms, ss.title, ss.subtitle, ss.summary, ss.tags_json, ss.artwork_ref, ss.rating`
 
 func scanScheduleSlot(rows *sql.Rows) (ScheduleSlot, error) {
@@ -591,6 +662,24 @@ func scanScheduleSlot(rows *sql.Rows) (ScheduleSlot, error) {
 		return ScheduleSlot{}, err
 	}
 	return slot, nil
+}
+
+// MediaIsLive reports whether a Media row is a Live Source. It reads only the
+// shared catalog, where every Live Source lives (an Encrypted Library never
+// holds one), and answers false for a Media it does not hold. Callers resolve
+// visibility first.
+func (s *Store) MediaIsLive(ctx context.Context, id MediaID) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	var live bool
+	err := s.catalogR.QueryRowContext(ctx, "SELECT live FROM media WHERE id = ?", id).Scan(&live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return live, err
 }
 
 // liveSourcesExistTx reports whether a Library holds any Live Source.

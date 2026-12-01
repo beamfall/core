@@ -192,6 +192,8 @@ var resultTypes = map[string]any{
 	"collections":            CollectionInfo{},
 	"smartcollections":       SmartCollectionInfo{},
 	"channels":               ChannelInfo{},
+	"livesources":            []LiveSourceInfo{},
+	"liveschedule":           LiveScheduleInfo{},
 	"stations":               SavedStationInfo{},
 	"stationgenerate":        StationGenerateResult{},
 	"foldertree":             FolderEntryInfo{},

@@ -34,7 +34,15 @@ type Hooks struct {
 	ScrobbleAdapters               []ScrobbleAdapterHook
 	FeedSearcher                   *FeedSearcherHook
 	PrePlayPolicy                  *PrePlayPolicyHook
+	// LiveSourceProviders build a live Library's guide provider, keyed by
+	// plugin ID (ADR-0244 D2). One is used only while its plugin is active and
+	// its Bundle declares the live-source feature.
+	LiveSourceProviders map[string]LiveSourceProviderFactory
 }
+
+// LiveSourceProviderFactory returns the live source provider for one Library
+// bound to the hook's plugin.
+type LiveSourceProviderFactory func(libraryID store.LibraryID) (plugin.LiveSourceProvider, error)
 
 type IdentifyScorerHook struct {
 	Scorer    identify.MatchScorer
