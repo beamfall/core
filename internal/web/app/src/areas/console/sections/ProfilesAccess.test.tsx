@@ -8,6 +8,7 @@ import {
   fetchAccessSchedule,
   fetchEnforcedFilters,
   fetchLibraries,
+  fetchMedia,
   pendingAccessRequests,
   resolveAccessRequest,
   revokeAccessGrant,
@@ -26,6 +27,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchEnforcedFilters: vi.fn(),
   fetchAccessSchedule: vi.fn(),
   fetchLibraries: vi.fn(),
+  fetchMedia: vi.fn(),
   accessGrantsForProfile: vi.fn(),
   pendingAccessRequests: vi.fn(),
   resolveAccessRequest: vi.fn(),
@@ -80,6 +82,7 @@ beforeEach(() => {
   ]);
   vi.mocked(accessGrantsForProfile).mockResolvedValue([]);
   vi.mocked(pendingAccessRequests).mockResolvedValue([]);
+  vi.mocked(fetchMedia).mockRejectedValue(new Error("no media read in this test"));
   vi.mocked(revokeAccessGrant).mockResolvedValue({
     profileID: "p2",
     mediaID: "media-1",
@@ -467,6 +470,28 @@ describe("ProfilesAccess managed-Profile policy", () => {
     await user.click(screen.getAllByRole("button", { name: "Grant" })[0]);
     expect(resolveAccessRequest).toHaveBeenCalledWith("r1", "granted");
     expect(await screen.findByText("No pending requests.")).toBeInTheDocument();
+  });
+
+  it("names a pending access request by its media title (CORE-3801)", async () => {
+    vi.mocked(pendingAccessRequests).mockResolvedValue([
+      {
+        id: "r1",
+        profileID: "p2",
+        mediaID: "media-1",
+        status: "pending",
+        verdict: "",
+        createdAt: "2026-06-20T00:00:00Z",
+        ttlExpiresAt: "2026-06-27T00:00:00Z",
+        responder: "",
+      },
+    ]);
+    vi.mocked(fetchMedia).mockImplementation(async (id) =>
+      id === "media-1" ? ({ id, title: "Test Tone" } as Awaited<ReturnType<typeof fetchMedia>>) : null,
+    );
+    await pickProfile("Kid");
+    expect(await screen.findByText("Test Tone")).toBeInTheDocument();
+    expect(screen.queryByText("media-1")).toBeNull();
+    expect(fetchMedia).toHaveBeenCalledWith("media-1", expect.anything());
   });
 
   it("denies a pending access request", async () => {
