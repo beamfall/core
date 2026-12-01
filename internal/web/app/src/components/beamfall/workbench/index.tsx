@@ -119,9 +119,17 @@ export function DataTable({
   );
 }
 
+// Loading family (state-families board §6): the placeholder rows are hidden from
+// assistive technology, so a visually hidden status cell says what they mean.
 export function TableSkeletonRows({ columns, rows = 4 }: { columns: number; rows?: number }) {
+  const t = useT();
   return (
     <>
+      <tr className="sr-only">
+        <td colSpan={columns}>
+          <span role="status">{t("loading")}</span>
+        </td>
+      </tr>
       {Array.from({ length: rows }).map((_, r) => (
         <TableRow key={r} aria-hidden className="pointer-events-none">
           {Array.from({ length: columns }).map((_, c) => (
