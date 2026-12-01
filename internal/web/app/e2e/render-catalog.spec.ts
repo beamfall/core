@@ -201,8 +201,12 @@ const DRIVERS: Record<string, Driver> = {
     return visit(page, row);
   },
   "console.admin-login": async (page, row) => {
+    // The re-auth form mid-entry (masked characters), so it records apart
+    // from console.locked's empty gate; nothing is submitted.
     await page.goto(`/web${row.path}`);
-    await expect(page.getByLabel(/admin password/i).first()).toBeVisible();
+    const field = page.getByLabel(/admin password/i).first();
+    await field.fill("render-catalog");
+    await expect(field).toHaveValue("render-catalog");
     return undefined;
   },
   "mydata.delete-confirm": async (page, row) => {

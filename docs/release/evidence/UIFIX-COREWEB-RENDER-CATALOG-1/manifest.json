@@ -1,0 +1,1421 @@
+{
+  "ticket": "UIFIX-COREWEB-RENDER-CATALOG-1",
+  "coreTicket": "CORE-0057",
+  "spec": "internal/web/app/e2e/render-catalog.spec.ts",
+  "projects": {
+    "render-catalog": {
+      "name": "desktop",
+      "width": 1440,
+      "height": 900
+    },
+    "render-catalog-mobile": {
+      "name": "mobile",
+      "width": 390,
+      "height": 844
+    }
+  },
+  "sources": [
+    {
+      "path": "internal/web/app/e2e/render-catalog.spec.ts",
+      "sha256": "98379c2eb1a85859fb8896c01148a69e3294afc8f67d0f87a7feafb3539562bb"
+    },
+    {
+      "path": "internal/web/app/e2e/lib/render-catalog.mjs",
+      "sha256": "6717d5c70187beeaa4e6d5f3a86beed01fb079dcfaa6a74e918ac72f9ffd9c95"
+    },
+    {
+      "path": "internal/web/app/playwright.config.ts",
+      "sha256": "021558ac63062c157f6a27f09da1b9282c448cc468d5e1b89209c0d9c73d40bf"
+    }
+  ],
+  "images": [
+    {
+      "state": "enroll.signed-out",
+      "ids": [
+        "web.enroll.signed-out.desktop",
+        "web.enroll.signed-out.mobile"
+      ],
+      "catalogId": "web.enroll.signed-out.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "unenrolled",
+      "fixture": "no device session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/enroll-signed-out.png",
+      "sha256": "15331e5d8e14ff299c104a785604868a1230431e6a5b87c76e22f38341d4774b",
+      "sheetIndex": 0
+    },
+    {
+      "state": "enroll.invalid-code",
+      "ids": [
+        "web.enroll.invalid-code.desktop"
+      ],
+      "catalogId": "web.enroll.invalid-code.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "unenrolled",
+      "fixture": "routed enroll 400",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/enroll-invalid-code.png",
+      "sha256": "ffdf5a6437db10d9cd9833e055fed84094908dd76f931acebc00b6ed0c7596e8",
+      "sheetIndex": 1
+    },
+    {
+      "state": "browse.populated",
+      "ids": [
+        "web.browse.populated.desktop",
+        "web.browse.populated.mobile"
+      ],
+      "catalogId": "web.browse.populated.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/browse-populated.png",
+      "sha256": "9b512ee2bea13a9f7c1eab59a202eae39c380265db8294f9f1a5fac4c0e260e8",
+      "sheetIndex": 2
+    },
+    {
+      "state": "browse.reveal-locked",
+      "ids": [
+        "web.browse.reveal-locked.desktop"
+      ],
+      "catalogId": "web.browse.reveal-locked.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/library-all",
+      "auth": "viewer",
+      "fixture": "development seed, Archive locked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/browse-reveal-locked.png",
+      "sha256": "b94178cc43617ffe06ad0560fb7914c86a291e4ac7c3924c115746f84fbf8e9b",
+      "sheetIndex": 3
+    },
+    {
+      "state": "browse.revealed",
+      "ids": [
+        "web.browse.revealed.desktop"
+      ],
+      "catalogId": "web.browse.revealed.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed, PIN reveal",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/browse-revealed.png",
+      "sha256": "5c4bd515ae0ef2a9a94f8fac64b81c8328728a27db21145109e38ffdac6020f8",
+      "sheetIndex": 4
+    },
+    {
+      "state": "browse.managed",
+      "ids": [
+        "web.browse.managed.desktop"
+      ],
+      "catalogId": "web.browse.managed.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "managed-viewer",
+      "fixture": "development seed, Managed profile",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/browse-managed.png",
+      "sha256": "8c391f295bb9a5dad7b1d0397af3b19ebb3480efffd7d820ca0194b5128ffcd7",
+      "sheetIndex": 5
+    },
+    {
+      "state": "browse.connection-lost",
+      "ids": [
+        "web.browse.connection-lost.desktop"
+      ],
+      "catalogId": "web.browse.connection-lost.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "GraphQL aborted after first render",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/browse-connection-lost.png",
+      "sha256": "da745cc4d72fcd2cb309720a6025dc0313d16557d3495fe802f1e21b215a6cee",
+      "sheetIndex": 6
+    },
+    {
+      "state": "profile.switcher-open",
+      "ids": [
+        "web.profile.switcher-open.desktop"
+      ],
+      "catalogId": "web.profile.switcher-open.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/profiles",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/profile-switcher-open.png",
+      "sha256": "3af4f1fd1ac99016cf0bb0cea3bb4626bff4d55c8c299cc148e9ab36e92c4e2d",
+      "sheetIndex": 7
+    },
+    {
+      "state": "reveal.pin-entry",
+      "ids": [
+        "web.reveal.pin-entry.desktop"
+      ],
+      "catalogId": "web.reveal.pin-entry.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/reveal-pin-entry.png",
+      "sha256": "a7985c34e648482551ba07aae87f77bf43607d1923add87aa695e12d3d783c26",
+      "sheetIndex": 8
+    },
+    {
+      "state": "reveal.pin-denied",
+      "ids": [
+        "web.reveal.pin-denied.desktop"
+      ],
+      "catalogId": "web.reveal.pin-denied.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed, wrong PIN",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/reveal-pin-denied.png",
+      "sha256": "0144fbc9a12c4bc752d3c74b36e4b3137d6452035495091bbbb05dbdaeaff86d",
+      "sheetIndex": 9
+    },
+    {
+      "state": "entity-detail.populated",
+      "ids": [
+        "web.entity-detail.populated.desktop"
+      ],
+      "catalogId": "web.entity-detail.populated.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/entity/render-entity",
+      "auth": "viewer",
+      "fixture": "routed Entity reply",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/entity-detail-populated.png",
+      "sha256": "c79aa00a6989b51e1abf66cf5124b21dc34e3d69a35b0e4576a72304e91d8e6f",
+      "sheetIndex": 10
+    },
+    {
+      "state": "see-all.populated",
+      "ids": [
+        "web.see-all.populated.desktop"
+      ],
+      "catalogId": "web.see-all.populated.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/see-all",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/see-all-populated.png",
+      "sha256": "c7ce57bb3894040d0f20db5c5ed6544cea7a469025096ed32ff712da10aae24a",
+      "sheetIndex": 11
+    },
+    {
+      "state": "search.results",
+      "ids": [
+        "web.search.results.desktop"
+      ],
+      "catalogId": "web.search.results.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/search",
+      "auth": "viewer",
+      "fixture": "development seed, query \"Sample\"",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/search-results.png",
+      "sha256": "4e4a8b6a9c0583b74e025ec0464ef4ae974f97316113bf398b8e17f32b96df00",
+      "sheetIndex": 12
+    },
+    {
+      "state": "search.empty",
+      "ids": [
+        "web.search.empty.desktop"
+      ],
+      "catalogId": "web.search.empty.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/search",
+      "auth": "viewer",
+      "fixture": "development seed, query with no match",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/search-empty.png",
+      "sha256": "b5d6b370ec1e6a2d2b4c0f054ad335cefe97561829810171536fbc19fcf5c572",
+      "sheetIndex": 13
+    },
+    {
+      "state": "manage.libraries",
+      "ids": [
+        "web.manage.libraries.desktop",
+        "web.manage.libraries.mobile"
+      ],
+      "catalogId": "web.manage.libraries.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/manage/libraries",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/manage-libraries.png",
+      "sha256": "b09009ecc1c587aaee33304c819d9b02ce3ec445cc43691f09308f27094a4a96",
+      "sheetIndex": 14
+    },
+    {
+      "state": "manage.tags",
+      "ids": [
+        "web.manage.tags.desktop"
+      ],
+      "catalogId": "web.manage.tags.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/manage/tags",
+      "auth": "console",
+      "fixture": "routed Tags reply",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/manage-tags.png",
+      "sha256": "219f244d6ded21a4968e8b856cc8cdb2926d7e0539da2a8e4a75e86810d27e5f",
+      "sheetIndex": 15
+    },
+    {
+      "state": "promote.code-entry",
+      "ids": [
+        "web.promote.code-entry.desktop"
+      ],
+      "catalogId": "web.promote.code-entry.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/promote",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/promote-code-entry.png",
+      "sha256": "b89b45a2353fb5e9565a916b9f8ecdfb8a38249d9e3250f2caea64a8c98332da",
+      "sheetIndex": 16
+    },
+    {
+      "state": "console.locked",
+      "ids": [
+        "web.console.locked.desktop"
+      ],
+      "catalogId": "web.console.locked.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console",
+      "auth": "manager",
+      "fixture": "manager, no admin session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-locked.png",
+      "sha256": "4436c784a29edba1844be6542a1fc1627d50e5664db6463aebd063538af8d216",
+      "sheetIndex": 17
+    },
+    {
+      "state": "console.unlocked",
+      "ids": [
+        "web.console.unlocked.desktop"
+      ],
+      "catalogId": "web.console.unlocked.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console",
+      "auth": "console",
+      "fixture": "manager + admin session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-unlocked.png",
+      "sha256": "0e4914d66512e43e7774fa2ebd9fd709db0e1f8c9039b21b6a9f57b0e6e2d31a",
+      "sheetIndex": 18
+    },
+    {
+      "state": "player.terminal-hidden",
+      "ids": [
+        "web.player.terminal-hidden.desktop"
+      ],
+      "catalogId": "web.player.terminal-hidden.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/watch/media-archive",
+      "auth": "viewer",
+      "fixture": "development seed, restricted media while locked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/player-terminal-hidden.png",
+      "sha256": "a2f4422a9cc329cbd3fe7f593abb28fbaa950ce9c40a3cc3453a809766b148b7",
+      "sheetIndex": 19
+    },
+    {
+      "state": "console.onboarding-wizard",
+      "ids": [
+        "web.console.onboarding-wizard.desktop"
+      ],
+      "catalogId": "web.console.onboarding-wizard.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/setup",
+      "auth": "console",
+      "fixture": "routed /api/setup required",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-onboarding-wizard.png",
+      "sha256": "65f7cd99a200d57562a50c2e25a6c1ed2445334fe0b30baed20217ee07a462fd",
+      "sheetIndex": 20
+    },
+    {
+      "state": "console.admin-login",
+      "ids": [
+        "web.console.admin-login.desktop"
+      ],
+      "catalogId": "web.console.admin-login.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/libraries",
+      "auth": "manager",
+      "fixture": "manager, no admin session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-admin-login.png",
+      "sha256": "66e7ed2f73eef13039f663c5588ea692c92010eb7d025eab5aa1558849792ccd",
+      "sheetIndex": 21
+    },
+    {
+      "state": "console.libraries",
+      "ids": [
+        "web.console.libraries.desktop"
+      ],
+      "catalogId": "web.console.libraries.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/libraries",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-libraries.png",
+      "sha256": "5a9d2b2250cb2a894a648f4cf3db454ec43974adf100d595df2c1fd76ca40a4c",
+      "sheetIndex": 22
+    },
+    {
+      "state": "console.plugins",
+      "ids": [
+        "web.console.plugins.desktop"
+      ],
+      "catalogId": "web.console.plugins.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/plugins",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-plugins.png",
+      "sha256": "4ac877c201273dfaf9b5283a4e800df369f1eaef8f6bbe9f05dad65d5acdd141",
+      "sheetIndex": 23
+    },
+    {
+      "state": "console.identification",
+      "ids": [
+        "web.console.identification.desktop"
+      ],
+      "catalogId": "web.console.identification.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/identification",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-identification.png",
+      "sha256": "8c4ef8f839c4fe871cfb76eaf5dd478115018622ed1e577a93cdc15e71e2f2bc",
+      "sheetIndex": 24
+    },
+    {
+      "state": "console.profiles-access",
+      "ids": [
+        "web.console.profiles-access.desktop"
+      ],
+      "catalogId": "web.console.profiles-access.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-profiles-access.png",
+      "sha256": "e10ef71bdd0a5e663d5683fee7e9560a4f32a3d48a261dcf7aef66999af8ccc5",
+      "sheetIndex": 25
+    },
+    {
+      "state": "console.layout-editor",
+      "ids": [
+        "web.console.layout-editor.desktop"
+      ],
+      "catalogId": "web.console.layout-editor.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/manage/navigation",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-layout-editor.png",
+      "sha256": "b8b9271907f2c651ddc399ac6b23f4f94e53dac6bd0305fa93da8e1e58c39b71",
+      "sheetIndex": 26
+    },
+    {
+      "state": "console.restrictions",
+      "ids": [
+        "web.console.restrictions.desktop"
+      ],
+      "catalogId": "web.console.restrictions.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/manage/restrictions",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-restrictions.png",
+      "sha256": "44cc56045f9a36db1c103fabd44ae7667206b7cbbea6fe3355058d4daf7fa73c",
+      "sheetIndex": 27
+    },
+    {
+      "state": "console.operations-jobs",
+      "ids": [
+        "web.console.operations-jobs.desktop"
+      ],
+      "catalogId": "web.console.operations-jobs.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/operations",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-operations-jobs.png",
+      "sha256": "67dad1308b8a72e6d88a42a3091d398b96145cd6bc7c91966223bd3e11a11f6a",
+      "sheetIndex": 28
+    },
+    {
+      "state": "console.operations-live-sessions",
+      "ids": [
+        "web.console.operations-live-sessions.desktop"
+      ],
+      "catalogId": "web.console.operations-live-sessions.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/sessions",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-operations-live-sessions.png",
+      "sha256": "dcd048e1932e821e25448798097be11dbac79de458d0e6876ebb4bcc1f5e20f5",
+      "sheetIndex": 29
+    },
+    {
+      "state": "console.operations-transcode",
+      "ids": [
+        "web.console.operations-transcode.desktop"
+      ],
+      "catalogId": "web.console.operations-transcode.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/config",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-operations-transcode.png",
+      "sha256": "c0ebd899ce41be887f93c71507856211db8713f2c1e43638a8de7c7a8f0e16d0",
+      "sheetIndex": 30
+    },
+    {
+      "state": "console.operations-trash",
+      "ids": [
+        "web.console.operations-trash.desktop"
+      ],
+      "catalogId": "web.console.operations-trash.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/manage/trash",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-operations-trash.png",
+      "sha256": "a81d43944d59f052a4f7467c28ffc6868863aa793beec67a3225928e01297ff5",
+      "sheetIndex": 31
+    },
+    {
+      "state": "console.activity",
+      "ids": [
+        "web.console.activity.desktop"
+      ],
+      "catalogId": "web.console.activity.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/activity",
+      "auth": "console",
+      "fixture": "development seed, times masked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/console-activity.png",
+      "sha256": "519e48b70a6442557b9d237a3e8df2f34accd323a334cab2b4fce2e727717618",
+      "sheetIndex": 32
+    },
+    {
+      "state": "mydata.export",
+      "ids": [
+        "web.mydata.export.desktop"
+      ],
+      "catalogId": "web.mydata.export.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/mydata",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/mydata-export.png",
+      "sha256": "7055cf8c14fe240f28efb8d8c0098f6d25ab57f8328bafdbb45ebb03b98797b0",
+      "sheetIndex": 33
+    },
+    {
+      "state": "mydata.delete-confirm",
+      "ids": [
+        "web.mydata.delete-confirm.desktop"
+      ],
+      "catalogId": "web.mydata.delete-confirm.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/mydata",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/mydata-delete-confirm.png",
+      "sha256": "2ef3f358349e81ea7f388d7da91d703973819316c2708043da7a76ba028f22e2",
+      "sheetIndex": 34
+    },
+    {
+      "state": "migration-wizard.empty",
+      "ids": [
+        "web.migration-wizard.empty.desktop"
+      ],
+      "catalogId": "web.migration-wizard.empty.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/migrate",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/migration-wizard-empty.png",
+      "sha256": "3f4250bb0c7fa8eeb716022819202046f721a14094fd083c24128d10923e2bbc",
+      "sheetIndex": 35
+    },
+    {
+      "state": "migration-wizard.run-confirm",
+      "ids": [
+        "web.migration-wizard.run-confirm.desktop"
+      ],
+      "catalogId": "web.migration-wizard.run-confirm.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/migrate",
+      "auth": "console",
+      "fixture": "routed importer list",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/migration-wizard-run-confirm.png",
+      "sha256": "eb6f29b9373259d8a9eb4010e6b4d1b3236d394d9002995986c8921ff4498571",
+      "sheetIndex": 36
+    },
+    {
+      "state": "pairing-mint.viewer-code",
+      "ids": [
+        "web.pairing-mint.viewer-code.desktop"
+      ],
+      "catalogId": "web.pairing-mint.viewer-code.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "development seed, code masked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/pairing-mint-viewer-code.png",
+      "sha256": "a428f453ceebd2836aff4575935e7c99932e393de7664aa96626d42686ccc032",
+      "sheetIndex": 37
+    },
+    {
+      "state": "pairing-mint.manager-code",
+      "ids": [
+        "web.pairing-mint.manager-code.desktop"
+      ],
+      "catalogId": "web.pairing-mint.manager-code.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "development seed, code masked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/pairing-mint-manager-code.png",
+      "sha256": "a6ee37e349b87865ec1e10340b48967306ff583ac0cf122ed36eae3d651c6f02",
+      "sheetIndex": 38
+    },
+    {
+      "state": "pairing-mint.error",
+      "ids": [
+        "web.pairing-mint.error.desktop"
+      ],
+      "catalogId": "web.pairing-mint.error.desktop",
+      "viewport": "desktop",
+      "width": 1440,
+      "height": 900,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "routed mint failure",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog/render-catalog.spec.ts/pairing-mint-error.png",
+      "sha256": "4f247aa28bfe8e65c91731dc566f3922a03a8de628836a8305d32aa20996c569",
+      "sheetIndex": 39
+    },
+    {
+      "state": "enroll.signed-out",
+      "ids": [
+        "web.enroll.signed-out.desktop",
+        "web.enroll.signed-out.mobile"
+      ],
+      "catalogId": "web.enroll.signed-out.mobile",
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "unenrolled",
+      "fixture": "no device session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/enroll-signed-out.png",
+      "sha256": "cdaccb46905e7881ea46217a5ec7cc6fdb5763d56a5edbf79c8f78d5bb33808a",
+      "sheetIndex": 0
+    },
+    {
+      "state": "enroll.invalid-code",
+      "ids": [
+        "web.enroll.invalid-code.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "unenrolled",
+      "fixture": "routed enroll 400",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/enroll-invalid-code.png",
+      "sha256": "81ba6d86b5e2633ea420e76077047c934a3e12552d9569533e537bd1044a1685",
+      "sheetIndex": 1
+    },
+    {
+      "state": "browse.populated",
+      "ids": [
+        "web.browse.populated.desktop",
+        "web.browse.populated.mobile"
+      ],
+      "catalogId": "web.browse.populated.mobile",
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/browse-populated.png",
+      "sha256": "19eb761fe2b38483610ecf790f81781bdff4efb3de1cda99ded4a1f17bcc312d",
+      "sheetIndex": 2
+    },
+    {
+      "state": "browse.reveal-locked",
+      "ids": [
+        "web.browse.reveal-locked.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/library-all",
+      "auth": "viewer",
+      "fixture": "development seed, Archive locked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/browse-reveal-locked.png",
+      "sha256": "ebd5aa7bb23add1ace5eee998295467f10c445960ae9e5fa73b299ff49352d53",
+      "sheetIndex": 3
+    },
+    {
+      "state": "browse.revealed",
+      "ids": [
+        "web.browse.revealed.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed, PIN reveal",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/browse-revealed.png",
+      "sha256": "601b62135f410630eee8e2ec14ef13a300b02e0ca8ca6233ad7892132f655d94",
+      "sheetIndex": 4
+    },
+    {
+      "state": "browse.managed",
+      "ids": [
+        "web.browse.managed.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "managed-viewer",
+      "fixture": "development seed, Managed profile",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/browse-managed.png",
+      "sha256": "7d4c0c8bb7b379c7cbf95b0bba1ebbf8e7cbc7fea2bc821fefe240d8769bad36",
+      "sheetIndex": 5
+    },
+    {
+      "state": "browse.connection-lost",
+      "ids": [
+        "web.browse.connection-lost.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "GraphQL aborted after first render",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/browse-connection-lost.png",
+      "sha256": "92da9768ab650b6c56fd5917939fa86275aa090cc09965110c9c4190b7b6cc68",
+      "sheetIndex": 6
+    },
+    {
+      "state": "profile.switcher-open",
+      "ids": [
+        "web.profile.switcher-open.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/profiles",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/profile-switcher-open.png",
+      "sha256": "ba6f67867aaed691123ef892e5cc9a7ed952af0a719214d09b47c4f77cc8b9d6",
+      "sheetIndex": 7
+    },
+    {
+      "state": "reveal.pin-entry",
+      "ids": [
+        "web.reveal.pin-entry.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/reveal-pin-entry.png",
+      "sha256": "86037d363897b210cf6c3779078243f329d78b820fb67449137bfad7b1f8e41f",
+      "sheetIndex": 8
+    },
+    {
+      "state": "reveal.pin-denied",
+      "ids": [
+        "web.reveal.pin-denied.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/",
+      "auth": "viewer",
+      "fixture": "development seed, wrong PIN",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/reveal-pin-denied.png",
+      "sha256": "082bb8222c8386576038bc819d6a3dcf43d8b4dfe92be3ec38b59909002a94a4",
+      "sheetIndex": 9
+    },
+    {
+      "state": "entity-detail.populated",
+      "ids": [
+        "web.entity-detail.populated.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/entity/render-entity",
+      "auth": "viewer",
+      "fixture": "routed Entity reply",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/entity-detail-populated.png",
+      "sha256": "840663c9949866f3cd66f6cf47710098ea19c228fcd898d9dec979f7763fb6ab",
+      "sheetIndex": 10
+    },
+    {
+      "state": "see-all.populated",
+      "ids": [
+        "web.see-all.populated.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/see-all",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/see-all-populated.png",
+      "sha256": "16d8dcfb94dd6a50f75172da5f1b539a340e44c4a4fa221be93d78c696dcfeda",
+      "sheetIndex": 11
+    },
+    {
+      "state": "search.results",
+      "ids": [
+        "web.search.results.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/search",
+      "auth": "viewer",
+      "fixture": "development seed, query \"Sample\"",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/search-results.png",
+      "sha256": "3b447c5e8dc461ee40c031ef06d387280490b6d3034b83ccd61a62a6befcd643",
+      "sheetIndex": 12
+    },
+    {
+      "state": "search.empty",
+      "ids": [
+        "web.search.empty.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/search",
+      "auth": "viewer",
+      "fixture": "development seed, query with no match",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/search-empty.png",
+      "sha256": "616b247aa948ca358bd7dd073ce9b0e3ae9d73899a49c9dcbbbc58461dbedc76",
+      "sheetIndex": 13
+    },
+    {
+      "state": "manage.libraries",
+      "ids": [
+        "web.manage.libraries.desktop",
+        "web.manage.libraries.mobile"
+      ],
+      "catalogId": "web.manage.libraries.mobile",
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/manage/libraries",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/manage-libraries.png",
+      "sha256": "02db06d857d0a8ecc93b89aaac3f8a46e7e507521107305bc2829954b93c2267",
+      "sheetIndex": 14
+    },
+    {
+      "state": "manage.tags",
+      "ids": [
+        "web.manage.tags.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/manage/tags",
+      "auth": "console",
+      "fixture": "routed Tags reply",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/manage-tags.png",
+      "sha256": "da451913fe7b83caf32320da9825c6e66e88a93f518441c6770e0535b11de46c",
+      "sheetIndex": 15
+    },
+    {
+      "state": "promote.code-entry",
+      "ids": [
+        "web.promote.code-entry.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/promote",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/promote-code-entry.png",
+      "sha256": "2de0f97560e25e6fe388ecda3f964de0eac31f63d28286f5dde0dfe7da5d3941",
+      "sheetIndex": 16
+    },
+    {
+      "state": "console.locked",
+      "ids": [
+        "web.console.locked.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console",
+      "auth": "manager",
+      "fixture": "manager, no admin session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-locked.png",
+      "sha256": "c35809add0e5183d26d339aca3cdc132b047db75ef2d7bbd36b60c34180df510",
+      "sheetIndex": 17
+    },
+    {
+      "state": "console.unlocked",
+      "ids": [
+        "web.console.unlocked.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console",
+      "auth": "console",
+      "fixture": "manager + admin session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-unlocked.png",
+      "sha256": "1a67beb6ca15b9117ad003331723bf2e813831ba1519b5fd6d37de5a88ebbd8b",
+      "sheetIndex": 18
+    },
+    {
+      "state": "player.terminal-hidden",
+      "ids": [
+        "web.player.terminal-hidden.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/watch/media-archive",
+      "auth": "viewer",
+      "fixture": "development seed, restricted media while locked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/player-terminal-hidden.png",
+      "sha256": "f481935b8644769cfa3532ede5b0f77adf1019a58b7b855d28496646d6afb1cb",
+      "sheetIndex": 19
+    },
+    {
+      "state": "console.onboarding-wizard",
+      "ids": [
+        "web.console.onboarding-wizard.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/setup",
+      "auth": "console",
+      "fixture": "routed /api/setup required",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-onboarding-wizard.png",
+      "sha256": "07c6122438714017306dce3cec99a21e16df0fe7a6b9564566d2def5311f454a",
+      "sheetIndex": 20
+    },
+    {
+      "state": "console.admin-login",
+      "ids": [
+        "web.console.admin-login.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/libraries",
+      "auth": "manager",
+      "fixture": "manager, no admin session",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-admin-login.png",
+      "sha256": "08677791bf82cd74b5a19a908d15581dab1790fe53e6ccb016352aaaed46fcf7",
+      "sheetIndex": 21
+    },
+    {
+      "state": "console.libraries",
+      "ids": [
+        "web.console.libraries.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/libraries",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-libraries.png",
+      "sha256": "b8a8f4efbe30fd98e83a0e101a60f9acbf1dbf4ef9c16ab2235c5c6da843f8ce",
+      "sheetIndex": 22
+    },
+    {
+      "state": "console.plugins",
+      "ids": [
+        "web.console.plugins.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/plugins",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-plugins.png",
+      "sha256": "6438c3ae2f712bcedbc0abd4c970aa347df7dff460340c0fff528b98b8a0cbb3",
+      "sheetIndex": 23
+    },
+    {
+      "state": "console.identification",
+      "ids": [
+        "web.console.identification.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/identification",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-identification.png",
+      "sha256": "b2d4f1ebe5553d24bd0d416a2cf4ec570a7f977652ff763cf666721f343955d7",
+      "sheetIndex": 24
+    },
+    {
+      "state": "console.profiles-access",
+      "ids": [
+        "web.console.profiles-access.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-profiles-access.png",
+      "sha256": "0119072ff2349a41bfe7fcf375e9c67183e8aa054d54a0a1d36585514cf58eff",
+      "sheetIndex": 25
+    },
+    {
+      "state": "console.layout-editor",
+      "ids": [
+        "web.console.layout-editor.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/manage/navigation",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-layout-editor.png",
+      "sha256": "dadc8db4eb25a0e51a416be61997fe98aeb75da12bc38e2d79198b5136e613fe",
+      "sheetIndex": 26
+    },
+    {
+      "state": "console.restrictions",
+      "ids": [
+        "web.console.restrictions.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/manage/restrictions",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-restrictions.png",
+      "sha256": "4fc19741e12f4e6ce15f11ea58df3f88ed2fc41e92c7fcfc6a20c89d59230624",
+      "sheetIndex": 27
+    },
+    {
+      "state": "console.operations-jobs",
+      "ids": [
+        "web.console.operations-jobs.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/operations",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-operations-jobs.png",
+      "sha256": "7971d4f8e2cf6ca78a5fa89afb2435115cf5e144aea583da288903ce241258ce",
+      "sheetIndex": 28
+    },
+    {
+      "state": "console.operations-live-sessions",
+      "ids": [
+        "web.console.operations-live-sessions.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/sessions",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-operations-live-sessions.png",
+      "sha256": "88e56617a78ac008d2b408ace5fa9634850812c8703fc7957948ca42ced3f67a",
+      "sheetIndex": 29
+    },
+    {
+      "state": "console.operations-transcode",
+      "ids": [
+        "web.console.operations-transcode.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/config",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-operations-transcode.png",
+      "sha256": "3f3127eeb569ed10331c1e78603ab5ec1ff2dadbec4f69fce544cc9a9b276b08",
+      "sheetIndex": 30
+    },
+    {
+      "state": "console.operations-trash",
+      "ids": [
+        "web.console.operations-trash.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/manage/trash",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-operations-trash.png",
+      "sha256": "18ce6eec176843744e85fedb0224d9081e960354d4f3ee4110825c9d1c3a5c0c",
+      "sheetIndex": 31
+    },
+    {
+      "state": "console.activity",
+      "ids": [
+        "web.console.activity.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/activity",
+      "auth": "console",
+      "fixture": "development seed, times masked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/console-activity.png",
+      "sha256": "f62e435b716fe865ee419c047cf52384753ff420bb42759778d0ad2947da1eb6",
+      "sheetIndex": 32
+    },
+    {
+      "state": "mydata.export",
+      "ids": [
+        "web.mydata.export.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/mydata",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/mydata-export.png",
+      "sha256": "8880614493ed4e24bfdf4b83b2ca457b524b8926a0bb1b39b679513d0d3c6a78",
+      "sheetIndex": 33
+    },
+    {
+      "state": "mydata.delete-confirm",
+      "ids": [
+        "web.mydata.delete-confirm.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/mydata",
+      "auth": "viewer",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/mydata-delete-confirm.png",
+      "sha256": "66c3f22e018f2e1fcf26b706763f847a20e1cdb4ac34d2f801a102058dc93fb9",
+      "sheetIndex": 34
+    },
+    {
+      "state": "migration-wizard.empty",
+      "ids": [
+        "web.migration-wizard.empty.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/migrate",
+      "auth": "console",
+      "fixture": "development seed",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/migration-wizard-empty.png",
+      "sha256": "7df56f200a543cf75f6a95afa83105af49ea979677ed77626b7a3b57efa7e76f",
+      "sheetIndex": 35
+    },
+    {
+      "state": "migration-wizard.run-confirm",
+      "ids": [
+        "web.migration-wizard.run-confirm.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/migrate",
+      "auth": "console",
+      "fixture": "routed importer list",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/migration-wizard-run-confirm.png",
+      "sha256": "599f8b129ba3c97b8ca565ac3e631270f186eab2e3532abb4a73ba6e8e21a094",
+      "sheetIndex": 36
+    },
+    {
+      "state": "pairing-mint.viewer-code",
+      "ids": [
+        "web.pairing-mint.viewer-code.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "development seed, code masked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/pairing-mint-viewer-code.png",
+      "sha256": "879a9bca32bf5e468802692bbf3970e6d84fbc916287ff89e9e40776f2eb4cc5",
+      "sheetIndex": 37
+    },
+    {
+      "state": "pairing-mint.manager-code",
+      "ids": [
+        "web.pairing-mint.manager-code.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "development seed, code masked",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/pairing-mint-manager-code.png",
+      "sha256": "634ab2f2c723082da6e5c3ff0dbfb4566ecf72d6b9ef64912e4dc830bb6b4662",
+      "sheetIndex": 38
+    },
+    {
+      "state": "pairing-mint.error",
+      "ids": [
+        "web.pairing-mint.error.desktop"
+      ],
+      "catalogId": null,
+      "viewport": "mobile",
+      "width": 390,
+      "height": 844,
+      "route": "/web/console/access",
+      "auth": "console",
+      "fixture": "routed mint failure",
+      "baseline": "internal/web/app/e2e/goldens/render-catalog-mobile/render-catalog.spec.ts/pairing-mint-error.png",
+      "sha256": "937a505f96404ebf0e8d16bfde6b654394ddfd1f4aca3acb83b0449917e427ea",
+      "sheetIndex": 39
+    }
+  ],
+  "player": [
+    {
+      "state": "player.transport-overlay",
+      "ids": [
+        "web.player.transport-overlay.desktop"
+      ],
+      "owner": {
+        "ticket": "CORE-0045",
+        "spec": "WEB-PLAYER-VISUAL-PARITY-1"
+      },
+      "goldens": [
+        "internal/web/app/e2e/goldens/player-desktop/player.spec.ts/player-playback-slider-focused-selected.png",
+        "internal/web/app/e2e/goldens/player-mobile/player.spec.ts/player-playback-slider-focused-selected.png"
+      ]
+    },
+    {
+      "state": "player.audio-menu",
+      "ids": [
+        "web.player.audio-menu.desktop"
+      ],
+      "owner": {
+        "ticket": "CORE-0045",
+        "spec": "WEB-PLAYER-VISUAL-PARITY-1"
+      },
+      "goldens": [
+        "internal/web/app/e2e/goldens/player-desktop/player.spec.ts/player-audio-listbox-open-focused-selected.png",
+        "internal/web/app/e2e/goldens/player-mobile/player.spec.ts/player-audio-listbox-open-focused-selected.png"
+      ]
+    },
+    {
+      "state": "player.subtitle-menu",
+      "ids": [
+        "web.player.subtitle-menu.desktop"
+      ],
+      "owner": {
+        "ticket": "CORE-0045",
+        "spec": "WEB-PLAYER-VISUAL-PARITY-1"
+      },
+      "goldens": [
+        "internal/web/app/e2e/goldens/player-desktop/player.spec.ts/player-subtitles-listbox-open-focused-selected.png",
+        "internal/web/app/e2e/goldens/player-mobile/player.spec.ts/player-subtitles-listbox-open-focused-selected.png"
+      ]
+    },
+    {
+      "state": "player.quality-menu",
+      "ids": [
+        "web.player.quality-menu.desktop"
+      ],
+      "owner": {
+        "ticket": "CORE-0045",
+        "spec": "WEB-PLAYER-VISUAL-PARITY-1"
+      },
+      "goldens": [
+        "internal/web/app/e2e/goldens/player-desktop/player.spec.ts/player-quality-listbox-open-focused-selected.png",
+        "internal/web/app/e2e/goldens/player-mobile/player.spec.ts/player-quality-listbox-open-focused-selected.png"
+      ]
+    },
+    {
+      "state": "player.info-overlay",
+      "ids": [
+        "web.player.info-overlay.desktop"
+      ],
+      "owner": {
+        "ticket": "CORE-0045",
+        "spec": "WEB-PLAYER-VISUAL-PARITY-1"
+      },
+      "goldens": [
+        "internal/web/app/e2e/goldens/player-desktop/player.spec.ts/player-details-dialog-open-focused.png",
+        "internal/web/app/e2e/goldens/player-mobile/player.spec.ts/player-details-dialog-open-focused.png"
+      ]
+    },
+    {
+      "state": "player.decoded-frame",
+      "ids": [
+        "web.player.decoded-frame.desktop"
+      ],
+      "owner": {
+        "ticket": "CORE-0045",
+        "spec": "WEB-PLAYER-VISUAL-PARITY-1"
+      },
+      "goldens": [
+        "internal/web/app/e2e/goldens/player-desktop/player.spec.ts/player-volume-slider-focused-selected.png",
+        "internal/web/app/e2e/goldens/player-mobile/player.spec.ts/player-volume-slider-focused-selected.png"
+      ]
+    }
+  ],
+  "contactSheets": [
+    {
+      "viewport": "desktop",
+      "path": "docs/release/evidence/UIFIX-COREWEB-RENDER-CATALOG-1/contact-sheet-desktop.png",
+      "sha256": "bda36f519a6cf3677d63c2bb9de4889e05078a02b743bb48791c4e8cea0e1211",
+      "columns": 8,
+      "scale": "1/4"
+    },
+    {
+      "viewport": "mobile",
+      "path": "docs/release/evidence/UIFIX-COREWEB-RENDER-CATALOG-1/contact-sheet-mobile.png",
+      "sha256": "ca747862a097759f6588c9d787416d6ffa37847d73354be1aba959f909682f31",
+      "columns": 8,
+      "scale": "1/3"
+    }
+  ]
+}
