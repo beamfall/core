@@ -219,6 +219,13 @@ func TestEncryptLibraryPurgesArtworkCandidatePreviews(t *testing.T) {
 	if _, err := os.Stat(other); err != nil {
 		t.Fatalf("candidate cache from another Library: %v", err)
 	}
+	// Once encrypted, a fresh preview render is refused and leaves no
+	// plaintext behind (CORE-2940).
+	firstID := strings.TrimPrefix(filepath.Base(first), "candidate-")
+	if err := art.ImportCandidateArtwork(ctx, "media-alpha", "library-local", firstID, []byte("preview")); !errors.Is(err, store.ErrArtworkProtected) {
+		t.Fatalf("preview render after encryption = %v, want ErrArtworkProtected", err)
+	}
+	mustBeGone(t, "candidate cache rendered after encryption", first)
 
 	// Model a crash after the durable backing change and before its purge.
 	writeFile(t, filepath.Join(first, "poster.jpg"))
