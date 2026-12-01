@@ -295,9 +295,10 @@ func (m *Manager) Erase(libraryID string) error {
 	release := m.acquireLibrary(libraryID)
 	defer release()
 	m.sealLocked(libraryID)
+	m.dropPINArm(libraryID)
 	m.forgetKnownProvisioned(libraryID)
 	var joined error
-	for _, kind := range []secretKind{secretKindBundle, secretKindRewrapJournal, secretKindProvisionJournal, secretKindKEK} {
+	for _, kind := range []secretKind{secretKindPIN, secretKindBundle, secretKindRewrapJournal, secretKindProvisionJournal, secretKindKEK} {
 		if err := m.writeOwnerSecret(libraryID, kind, ""); err != nil {
 			joined = errors.Join(joined, fmt.Errorf("libencrypt: erase %s: %w", kind, err))
 		}
