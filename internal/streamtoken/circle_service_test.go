@@ -9,6 +9,28 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
+type failedCircleSessionCache struct {
+	StateStore
+	err error
+}
+
+func (s failedCircleSessionCache) ShadowPrincipal(context.Context, string, string) (store.ShadowPrincipal, error) {
+	return store.ShadowPrincipal{ID: "principal-1"}, nil
+}
+
+func (s failedCircleSessionCache) CacheCircleSession(context.Context, store.CircleSessionCache) error {
+	return s.err
+}
+
+func TestOpenCircleSessionReportsCacheWriteFailure(t *testing.T) {
+	writeErr := errors.New("session cache unavailable")
+	service := NewCircleService(failedCircleSessionCache{err: writeErr}, nil, nil, nil)
+	principal, err := service.OpenSession(t.Context(), "circle-1", "remote-1", "session-1", CurrentRevision, "spki-1")
+	if !errors.Is(err, writeErr) || principal.ID != "" {
+		t.Fatalf("OpenSession = %+v, %v; want no principal and the cache write error", principal, err)
+	}
+}
+
 func TestShadowPrincipalUsesLiveOwnerPolicyAndOwnerClock(t *testing.T) {
 	ctx := context.Background()
 	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})

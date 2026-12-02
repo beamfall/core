@@ -176,6 +176,31 @@ func TestCompatDecisionContextReusesOneResolvedStamp(t *testing.T) {
 	}
 }
 
+func TestCompatDecisionContextWithoutDecisionKeepsIssueResolution(t *testing.T) {
+	now := time.Unix(100, 0).UTC()
+	resolver := &compatResolverStub{}
+	service := NewService([]byte("test-key"), func() time.Time { return now })
+	service.SetCompatDecisionResolver(resolver)
+	grant := Grant{
+		Target: TargetMediaDirect, MediaID: "media-alpha", DeviceID: "device-tv",
+		SessionID: "session-default", ProfileID: "profile-default", ExpiresAt: now.Add(time.Minute),
+	}
+	prepared, err := StampCompatDecision(t.Context(), grant, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := ContextWithCompatDecisionStamp(t.Context(), prepared, nil)
+	resolver.decisionID, resolver.ok = "decision-1", true
+	token, err := service.Issue(ctx, grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := service.UnverifiedGrant(token, TargetMediaDirect)
+	if err != nil || issued.CompatDecisionID != "decision-1" || resolver.calls != 2 {
+		t.Fatalf("issue after empty decision = %q, %v, %d resolver calls; want current decision with a fresh lookup", issued.CompatDecisionID, err, resolver.calls)
+	}
+}
+
 // An UNSTAMPED grant — one issued before this binding existed — must still be
 // rejected once its subject's decision is invalidated. Those already-issued
 // tokens are exactly what this slice exists to stop serving, and verification

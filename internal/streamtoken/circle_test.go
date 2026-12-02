@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -45,6 +46,7 @@ func TestIssueCircleRejectsInvalidGrantsAndInactiveLease(t *testing.T) {
 		want string
 	}{
 		{"incomplete binding", func(g *CircleGrant) { g.CircleID = "" }, "circle lease binding is incomplete"},
+		{"missing credential generation", func(g *CircleGrant) { g.CredentialGeneration = 0 }, "circle lease binding is incomplete"},
 		{"negative revision", func(g *CircleGrant) { g.NegotiatedRevision = -1 }, "circle lease revision is invalid"},
 		{"unknown scope", func(g *CircleGrant) { g.LeaseScope = "unknown" }, "circle lease scope is invalid"},
 		{"media subject missing", func(g *CircleGrant) { g.LeaseScope = CircleScopeMediaStream }, "circle media lease subject is incomplete"},
@@ -197,16 +199,60 @@ func TestCircleLeaseBindingExpiryAndLocalRevocation(t *testing.T) {
 	}
 }
 
-func TestCircleLeaseRejectsTTLAboveCeiling(t *testing.T) {
+func TestCircleLeaseEnforcesTTLCeiling(t *testing.T) {
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	service := NewService([]byte("circle-test-key"), func() time.Time { return now })
 	service.SetCircleLeaseResolver(&circleResolverStub{})
-	_, err := service.IssueCircle(context.Background(), CircleGrant{
-		CircleID: "circle-1", CircleSessionID: "session-1", ShadowPrincipalID: "principal-1",
-		LeaseScope: CircleScopeCatalogRead, NegotiatedRevision: 2, GuestServerSPKIPin: "spki-1",
-		CredentialGeneration: 1, IssuedAt: now, ExpiresAt: now.Add(MaxCircleLeaseTTL + time.Second),
-	})
-	if err == nil {
+	grant := validCircleTestGrant(now)
+	grant.ExpiresAt = now.Add(MaxCircleLeaseTTL)
+	if _, err := service.IssueCircle(t.Context(), grant); err != nil {
+		t.Fatalf("lease at hard ceiling rejected: %v", err)
+	}
+	grant.ExpiresAt = grant.ExpiresAt.Add(time.Second)
+	if _, err := service.IssueCircle(t.Context(), grant); err == nil {
 		t.Fatal("lease above hard ceiling was clamped or accepted")
+	}
+}
+
+func TestCircleMediaLeaseMonitoringPollBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		interval     time.Duration
+		wantInterval time.Duration
+	}{
+		{"default interval", 0, time.Second},
+		{"longest supported interval", CircleLeaseTTL, CircleLeaseTTL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now().UTC()
+				service := NewService([]byte("circle-test-key"), time.Now)
+				resolver := &circleResolverStub{}
+				service.SetCircleLeaseResolver(resolver)
+				grant := validCircleTestGrant(now)
+				grant.LeaseScope, grant.MediaID, grant.PlaybackDecision = CircleScopeMediaStream, "media-1", "owner-authorized"
+				grant.ExpiresAt = now.Add(MaxCircleLeaseTTL)
+				token, err := service.IssueCircle(t.Context(), grant)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lease, cancel, _, err := service.GuardCircleMediaLease(t.Context(), token, tc.interval)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer cancel(context.Canceled)
+				resolver.setErr(errors.New("revoked locally"))
+				time.Sleep(tc.wantInterval - time.Millisecond)
+				synctest.Wait()
+				if err := lease.Err(); err != nil {
+					t.Fatalf("lease closed before its first scheduled poll: %v", err)
+				}
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+				if context.Cause(lease) == nil {
+					t.Fatal("first scheduled poll did not close the revoked lease")
+				}
+			})
+		})
 	}
 }

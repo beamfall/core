@@ -120,3 +120,25 @@ func TestDecodeFrameRejectsUnknownVocabularyAndFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeFrameAcceptsKnownCloseAndRefusalVocabulary(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		operation Operation
+		kind      Kind
+		field     string
+		value     string
+	}{
+		{"close event", OperationSessionClose, KindEvent, "reason", string(ClosePeerRevoked)},
+		{"refusal response", OperationCatalogRead, KindResponse, "refusalCode", string(RefusalPolicyDenied)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := fmt.Sprintf(`{"revision":%d,"circleSessionId":"s","operation":%q,"kind":%q,"requestId":"r","payload":{%q:%q}}`,
+				CurrentRevision, tc.operation, tc.kind, tc.field, tc.value)
+			frame, err := DecodeFrame([]byte(data))
+			if err != nil || frame.Operation != tc.operation || frame.Kind != tc.kind {
+				t.Fatalf("DecodeFrame = %+v, %v; want %s %s", frame, err, tc.kind, tc.operation)
+			}
+		})
+	}
+}
