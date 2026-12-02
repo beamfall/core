@@ -2581,12 +2581,14 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     cleanup();
     writeVersionChoice("profile-a", "media-alpha", "");
     vi.restoreAllMocks();
+    vi.mocked(fetchClientPrefs).mockResolvedValue([]);
     vi.mocked(usePlayer).mockReset();
     vi.mocked(PlayerTransport)
       .mockReset()
       .mockImplementation(() => null as never);
     vi.mocked(fetchPlaybackMarkers).mockResolvedValue([]);
     vi.mocked(fetchAddressMedia).mockReset();
+    vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
   });
 
   function getPart(selector: string) {
@@ -2632,6 +2634,80 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     fireEvent.timeUpdate(video);
   }
 
+  function setBookSkips(edge: "first" | "last", seconds = "90") {
+    const book: GenericMediaInfo = {
+      ...catalogMedia,
+      credits: [
+        {
+          entityID: "book-container",
+          title: "Book series",
+          kind: "series",
+          archetype: "container",
+          relation: "part-of",
+        },
+      ],
+    };
+    vi.mocked(fetchAddressMedia).mockResolvedValue(book);
+    vi.mocked(fetchMedia).mockResolvedValue(book);
+    vi.mocked(fetchClientPrefs).mockResolvedValue([
+      { key: `playback.skip-${edge}.container.book-container`, value: seconds },
+    ]);
+  }
+
+  it("skips the container's opening across Parts in the book timeline", async () => {
+    setBookSkips("first");
+    await open();
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.lastCall?.[0].showSkipIntervalCollection).toBe(
+        "Book series",
+      ),
+    );
+    const first = getPart("one");
+    const second = getPart("two");
+    loadPart(second);
+    loadPart(first);
+    fireEvent.playing(first);
+    expect(second.currentTime).toBe(29.75);
+    expect(second.paused).toBe(false);
+  });
+
+  it("finishes once and advances when a container outro begins in an earlier Part", async () => {
+    setBookSkips("last");
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+      ...info,
+      timeline: { positionSeconds: 80, durationSeconds: 181 },
+      next: {
+        mediaID: "media-next",
+        mediaClass: "audio",
+        title: "Next recording",
+        streams: [{ kind: "direct-play", url: "/api/media/direct/next" }],
+      },
+    });
+    await open();
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.lastCall?.[0].showSkipIntervalCollection).toBe(
+        "Book series",
+      ),
+    );
+    const second = getPart("two");
+    const skipped = getPart("three");
+    loadPart(second);
+    fireEvent.playing(second);
+    playPartTo(second, 30.25);
+    await waitFor(() => {
+      const finishes = graphql.mock.calls.filter(([, vars]) => vars?.finished);
+      expect(finishes.map(([, vars]) => vars)).toEqual([
+        expect.objectContaining({ positionSeconds: 180, durationSeconds: 181 }),
+      ]);
+    });
+    await waitFor(() =>
+      expect(
+        vi.mocked(fetchPlaybackInfo).mock.calls.filter(([id]) => id === "media-next"),
+      ).toHaveLength(1),
+    );
+    expect(vi.mocked(HTMLMediaElement.prototype.play).mock.contexts).not.toContain(skipped);
+  });
+
   it("opens a saved position in Part 3 of the negotiated Version", async () => {
     writeVersionChoice("profile-a", "media-alpha", "alternate-version");
     vi.mocked(fetchPlaybackInfo).mockImplementation(
@@ -2673,7 +2749,8 @@ describe("PlayerPage multipart audio (CORE-3011)", () => {
     expect(document.querySelector(".bf-time.is-end")).toHaveTextContent("-1:45");
   });
 
-  it("starts the preloaded Part at 1.5x and emits only a final-Part finish", async () => {
+  it("starts the preloaded Part at 1.5x and emits only a final-Part finish with zero skips", async () => {
+    setBookSkips("first", "0");
     await open();
     const first = getPart("one");
     const second = getPart("two");

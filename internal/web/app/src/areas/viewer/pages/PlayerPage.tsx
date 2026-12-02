@@ -990,7 +990,7 @@ function FeaturePlayer({
   usePlaybackSpeed(multipart?.videoRef ?? videoRef, speed, listening);
   // The container's skip-first / skip-last seconds (CORE-3670).
   const containerSkips = resolveContainerSkips(clientPrefs, collectionID);
-  useContainerSkips(videoRef, mediaId || "", containerSkips, listening && !multipart);
+  useContainerSkips(videoRef, mediaId || "", containerSkips, listening, multipart);
   const silenceMapURL = infoIsCurrent && !multipart ? state.info?.assets?.silenceMap : undefined;
   const pauses = useLongPauseSkip(videoRef, silenceMapURL, listening && resolvedPrefs.trimSilence);
   const sleep = useSleepTimer(

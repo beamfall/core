@@ -61,10 +61,10 @@ func (s *Service) WaveformAsset(fingerprint string) (string, bool) {
 // the waveform is an audio property, so video-class Media never gets one (v1 is
 // audio-only, ADR-0035 §6).
 func (s *Service) audioSource(ctx context.Context, id store.MediaID) (store.Media, store.MediaFile, bool, error) {
-	return s.selectSource(ctx, id, func(m store.Media) bool {
-		return m.Class == store.MediaClassAudio
-	})
+	return s.selectSource(ctx, id, "", isAudioSource)
 }
+
+func isAudioSource(m store.Media) bool { return m.Class == store.MediaClassAudio }
 
 // GenerateWaveform produces the waveform envelope for one audio-class Media
 // item's primary file. An existing envelope for the same fingerprint means
@@ -74,10 +74,14 @@ func (s *Service) audioSource(ctx context.Context, id store.MediaID) (store.Medi
 // same fingerprint, same directory) never does. The envelope is written last,
 // atomically — it is the publication marker.
 func (s *Service) GenerateWaveform(ctx context.Context, id store.MediaID) error {
+	return s.generateWaveform(ctx, id, "")
+}
+
+func (s *Service) generateWaveform(ctx context.Context, id store.MediaID, fingerprint string) error {
 	if s.gen == nil {
 		return errors.New("no generator configured")
 	}
-	media, file, ok, err := s.audioSource(ctx, id)
+	media, file, ok, err := s.selectSource(ctx, id, fingerprint, isAudioSource)
 	if err != nil || !ok {
 		return err
 	}

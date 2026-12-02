@@ -110,3 +110,13 @@ func TestShiftWebVTTPreservesCRLF(t *testing.T) {
 		t.Fatalf("CRLF shift changed line endings:\n got=%q\nwant=%q", got, want)
 	}
 }
+
+func BenchmarkWebVTTSanitizeAndShift(b *testing.B) {
+	const cue = "cue\n00:00:01.250 --> 00:00:02.500 align:start\n<v Narrator>Text</v>\n\n"
+	vtt := "WEBVTT\n\n" + strings.Repeat(cue, 2000)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(vtt)))
+	for b.Loop() {
+		ShiftWebVTT(SanitizeWebVTT(vtt), 750)
+	}
+}

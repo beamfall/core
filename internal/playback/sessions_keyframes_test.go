@@ -675,6 +675,70 @@ func TestJoinFragmentsKeepsFragmentsAndDropsIndexes(t *testing.T) {
 	}
 }
 
+func TestJoinFragmentsKeepsBoxesAfterAnEndOfPartBox(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	parts := []string{filepath.Join(dir, "first.m4s"), filepath.Join(dir, "second.m4s")}
+	first := mp4Box("mdat", []byte("first payload"))
+	last := mp4Box("mdat", []byte("last payload"))
+	toEOF := func(box []byte) []byte {
+		box = slices.Clone(box)
+		clear(box[:4]) // ISO-BMFF size 0 extends to end of the input file.
+		return box
+	}
+	secondMoof := mp4Box("moof", []byte("second fragment"))
+	for i, body := range [][]byte{
+		slices.Concat(mp4Box("moof", []byte("first fragment")), toEOF(first)),
+		slices.Concat(secondMoof, toEOF(last)),
+	} {
+		if err := os.WriteFile(parts[i], body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst, err := os.CreateTemp(dir, "joined.m4s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dst.Close() }()
+	if err := joinFragments(dst, os.Open, parts); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dst.Name()) // #nosec G304 -- test-owned output file.
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Concat(mp4Box("moof", []byte("first fragment")), first, secondMoof, toEOF(last))
+	if !slices.Equal(got, want) {
+		t.Fatalf("joined boxes = %x, want %x", got, want)
+	}
+}
+
+func BenchmarkJoinFragments(b *testing.B) {
+	dir := b.TempDir()
+	part := filepath.Join(dir, "part.m4s")
+	body := slices.Concat(mp4Box("moof", []byte("fragment")), mp4Box("mdat", make([]byte, 8<<20)))
+	if err := os.WriteFile(part, body, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	dst, err := os.CreateTemp(dir, "joined.m4s")
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = dst.Close() }()
+	parts := []string{part, part}
+	b.ReportAllocs()
+	b.SetBytes(2 * int64(len(body)))
+	for b.Loop() {
+		if _, err := dst.Seek(0, 0); err != nil {
+			b.Fatal(err)
+		}
+		if err := joinFragments(dst, os.Open, parts); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // TestAudioCopyMergesShortGOPSegments is CORE-1843's end-to-end criterion: a
 // 2s-GOP source lists about 10s segments on its keyframes, a request for a
 // later segment restarts the encoder at that segment's first GOP, and the
