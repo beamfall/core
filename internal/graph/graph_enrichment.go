@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 )
@@ -295,6 +296,7 @@ func (h *Handler) describeSearchCards(ctx context.Context, filter store.LibraryF
 	}
 	h.annotateScoreLabels(ctx, cards)
 	h.annotatePlaysAlone(ctx, cards)
+	h.annotatePlaceholderIcon(ctx, cards)
 	for j, card := range cards {
 		i := at[j]
 		items[i].Container = h.sourceItemContainer(card)
@@ -310,6 +312,8 @@ func (h *Handler) describeSearchCards(ctx context.Context, filter store.LibraryF
 		items[i].AudienceScoreLabel = plugin.LocaleString(card.AudienceScoreLabel)
 		items[i].AudienceScoreVotes = card.AudienceScoreVotes
 		items[i].PlaysAlone = card.PlaysAlone
+		items[i].PlaceholderIcon = card.PlaceholderIcon
+		items[i].SelectPlays = card.SelectPlays
 	}
 	return nil
 }
@@ -324,11 +328,34 @@ func (h *Handler) searchResultRows(ctx context.Context, scope auth.Scope, req re
 		return SearchResultResponse{}, err
 	}
 	text := strings.TrimSpace(stringVar(req, "query"))
+	reqLibraryIDs, hasLibraryIDs, err := requestedLibraryIDs(req)
+	if err != nil {
+		return SearchResultResponse{}, err
+	}
 	filter := scope.LibraryFilter()
 
 	restricted, err := h.store.HasHiddenRestrictedLibraries(ctx, filter)
 	if err != nil {
 		return SearchResultResponse{}, err
+	}
+	filter, err = h.homeMediaFilter(ctx, scope, req, filter, manifest.SourceSpec{})
+	if err != nil {
+		return SearchResultResponse{}, err
+	}
+	if hasLibraryIDs {
+		var ok bool
+		filter, ok = narrowLibraryFilter(filter, reqLibraryIDs)
+		if !ok {
+			emptyMode := SearchModeKeyword
+			if mode == SearchModeRecommend || mode == SearchModeSemantic {
+				emptyMode = mode
+			}
+			return SearchResultResponse{
+				Mode:                     emptyMode,
+				Items:                    []SearchResultItem{},
+				RestrictedResultsPresent: restricted,
+			}, nil
+		}
 	}
 
 	// recommend: engagement-seeded, content-based retrieval. It does
@@ -552,8 +579,10 @@ func (h *Handler) semanticItems(ctx context.Context, profileID store.ProfileID, 
 		return nil, err
 	}
 	// The all-items Source returns these hits without the card enrichment
-	// search results get, so the plays-alone flag is set here (CORE-3147).
+	// search results get, so the plays-alone flag (CORE-3147) and the
+	// placeholder icon (CORE-3336) are set here.
 	h.annotatePlaysAlone(ctx, sources)
+	h.annotatePlaceholderIcon(ctx, sources)
 	items := make([]SearchResultItem, len(sources))
 	for i := range sources {
 		items[i] = SearchResultItem{

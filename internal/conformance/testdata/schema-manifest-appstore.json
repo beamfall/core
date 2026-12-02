@@ -25,6 +25,11 @@
     "tier": "admin"
   },
   {
+    "field": "acknowledgebackupbanner",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "acknowledgebackupkey",
     "effect": "write",
     "tier": "admin"
@@ -115,6 +120,11 @@
     "tier": "admin"
   },
   {
+    "field": "backupstatus",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "batchrenamemanagedpaths",
     "effect": "write",
     "tier": "session"
@@ -195,6 +205,11 @@
     "tier": "admin"
   },
   {
+    "field": "categoryfeeds",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "channels",
     "effect": "read",
     "tier": "session"
@@ -208,6 +223,11 @@
     "field": "clearallmutes",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "cleardeviceplayerbinding",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "clearmediaordinal",
@@ -243,6 +263,11 @@
     "field": "consoleconfig",
     "effect": "read",
     "tier": "admin"
+  },
+  {
+    "field": "controlrenderersession",
+    "effect": "write",
+    "tier": "session"
   },
   {
     "field": "controlsession",
@@ -470,6 +495,11 @@
     "tier": "session"
   },
   {
+    "field": "feedcategories",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "fixmatch",
     "effect": "write",
     "tier": "session"
@@ -515,8 +545,28 @@
     "tier": "session"
   },
   {
+    "field": "followsuggestions",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "formgroup",
     "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "homeconfig",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "homefilterschema",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "homefocus",
+    "effect": "read",
     "tier": "session"
   },
   {
@@ -566,6 +616,11 @@
   },
   {
     "field": "invitetowatchparty",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "issueofflinepackdownloadgrant",
     "effect": "write",
     "tier": "session"
   },
@@ -665,9 +720,24 @@
     "tier": "session"
   },
   {
+    "field": "liveschedule",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "livesessions",
     "effect": "read",
     "tier": "admin"
+  },
+  {
+    "field": "livesources",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "managedlivesessions",
+    "effect": "read",
+    "tier": "session"
   },
   {
     "field": "manifest",
@@ -805,7 +875,17 @@
     "tier": "session"
   },
   {
+    "field": "notification",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "notifications",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "offlineowner",
     "effect": "read",
     "tier": "session"
   },
@@ -885,7 +965,22 @@
     "tier": "session"
   },
   {
+    "field": "partyscreenadddisplay",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "partyscreendisplay",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "partyscreendrop",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "partyscreenlead",
     "effect": "write",
     "tier": "session"
   },
@@ -907,6 +1002,11 @@
   {
     "field": "partysession",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "partyskip",
+    "effect": "write",
     "tier": "session"
   },
   {
@@ -950,6 +1050,26 @@
     "tier": "admin"
   },
   {
+    "field": "playerbinding",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "playercontrollers",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
+    "field": "playerdisplays",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "playerprofiles",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "playhistory",
     "effect": "read",
     "tier": "admin"
@@ -981,6 +1101,16 @@
   },
   {
     "field": "preplayqueue",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "previewfeed",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "previewhomeshelf",
     "effect": "read",
     "tier": "session"
   },
@@ -1190,6 +1320,16 @@
     "tier": "session"
   },
   {
+    "field": "resetdefaulthometemplate",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "resethomeconfig",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "resethomelayout",
     "effect": "write",
     "tier": "session"
@@ -1320,8 +1460,23 @@
     "tier": "admin"
   },
   {
+    "field": "savedefaulthometemplate",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "savedfilters",
     "effect": "read",
+    "tier": "session"
+  },
+  {
+    "field": "savehomeconfig",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "savehomefocus",
+    "effect": "write",
     "tier": "session"
   },
   {
@@ -1410,6 +1565,11 @@
     "tier": "admin"
   },
   {
+    "field": "setbackupupgradegate",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
     "field": "setcertificationceiling",
     "effect": "write",
     "tier": "admin"
@@ -1428,6 +1588,11 @@
     "field": "setcontinuewatchinghidden",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "setdeviceplayerbinding",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "setdevicerole",
@@ -1455,7 +1620,17 @@
     "tier": "session"
   },
   {
+    "field": "setfollownotifications",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "sethomelayout",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "sethomemediaview",
     "effect": "write",
     "tier": "session"
   },
@@ -1508,6 +1683,16 @@
     "field": "setnavoverride",
     "effect": "write",
     "tier": "session"
+  },
+  {
+    "field": "setplayercontrollers",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "setplayerwalkup",
+    "effect": "write",
+    "tier": "admin"
   },
   {
     "field": "setpluginactive",
@@ -1581,6 +1766,11 @@
   },
   {
     "field": "setsubscriptiondownloadpolicy",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "setsubscriptionnotificationsettings",
     "effect": "write",
     "tier": "session"
   },
@@ -1685,12 +1875,22 @@
     "tier": "session"
   },
   {
+    "field": "subscriptionnotificationsettings",
+    "effect": "read",
+    "tier": "session"
+  },
+  {
     "field": "subscriptions",
     "effect": "read",
     "tier": "session"
   },
   {
     "field": "suppressunmatched",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "switchhomefocus",
     "effect": "write",
     "tier": "session"
   },
@@ -1757,6 +1957,11 @@
   {
     "field": "trashmedia",
     "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "trendingfeeds",
+    "effect": "read",
     "tier": "session"
   },
   {
@@ -1861,6 +2066,11 @@
   },
   {
     "field": "verifybackup",
+    "effect": "write",
+    "tier": "admin"
+  },
+  {
+    "field": "verifybackupnow",
     "effect": "write",
     "tier": "admin"
   },

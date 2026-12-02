@@ -125,8 +125,13 @@ func (d *DirectHTTPS) Domain() string { return d.cfg.PublicDomain }
 // that was never cached is a no-op (autocert's Cache.Delete returns nil for a
 // missing key), so calling RotateKey before first issuance is harmless.
 func (d *DirectHTTPS) RotateKey(ctx context.Context) error {
-	if err := d.manager.Cache.Delete(ctx, d.cfg.PublicDomain); err != nil {
-		return fmt.Errorf("rotating direct-HTTPS keypair: %w", err)
+	// autocert keeps a second keypair for legacy clients that cannot verify an
+	// ECDSA certificate under "<domain>+rsa". Leaving it would keep serving
+	// the old key to them after a rotation meant to retire it.
+	for _, name := range []string{d.cfg.PublicDomain, d.cfg.PublicDomain + "+rsa"} {
+		if err := d.manager.Cache.Delete(ctx, name); err != nil {
+			return fmt.Errorf("rotating direct-HTTPS keypair: %w", err)
+		}
 	}
 	return nil
 }

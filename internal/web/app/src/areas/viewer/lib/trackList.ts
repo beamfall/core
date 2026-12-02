@@ -6,7 +6,14 @@ import type {
   RelatedEntityGroup,
   SourceItem,
 } from "@/lib/graphql/types";
-import { type PlayerNavState, type PlayQueueItem, playQueueOf, queueWindow } from "./watchQueue";
+import {
+  applyStagedPlayNext,
+  navTitleFor,
+  type PlayerNavState,
+  type PlayQueueItem,
+  playQueueOf,
+  windowedQueueState,
+} from "./watchQueue";
 
 // Listening layout rules (CORE-1635). Core stays domain-agnostic: the layout is
 // chosen from the Entity's archetype, the Media class the server reports and
@@ -336,7 +343,10 @@ export function playState(
   identity: string | null | undefined,
   queue: readonly PlayQueueItem[],
   item: { id: string; title: string },
+  options?: { consumeStaged?: boolean },
 ): PlayerNavState {
-  if (!identity || queue.length === 0) return { title: item.title };
-  return { title: item.title, queue: queueWindow(queue, item.id), queueIdentity: identity };
+  const title = navTitleFor(identity ?? null, item.title);
+  if (!identity || queue.length === 0) return { title };
+  const merged = applyStagedPlayNext(identity, queue, item, options?.consumeStaged === true);
+  return { title, ...windowedQueueState(identity, merged, item.id) };
 }

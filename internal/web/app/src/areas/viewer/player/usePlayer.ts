@@ -5,9 +5,10 @@ import {
   getExpectedProfile,
   getIdentityEpochSignal,
   graphql,
+  postKeepalive,
   resetIdentityEpoch,
 } from "@/lib/api";
-import { fetchPlaybackMarkers } from "@/lib/graphql";
+import { fetchClientPrefs, fetchPlaybackMarkers } from "@/lib/graphql";
 import type { PlaybackMarker, ReportPlaybackVars } from "@/lib/graphql/types";
 import {
   endPlayback,
@@ -25,6 +26,7 @@ import {
   type UnavailableReasonMessages,
   unavailableReason,
 } from "../lib/playback";
+import { resolvePreferences } from "../lib/preferences";
 import {
   hlsLevelIndex,
   playbackDurationSeconds,
@@ -41,6 +43,10 @@ import {
   nextRecoveryStep,
   resetRecoveryBudget,
 } from "./hlsRecovery";
+import { listenerMuted } from "./listenerMute";
+import { mediaPosition, type PartPlayback, partAt, partTimeline } from "./partTimeline";
+import { loadSleepMark, sleepHoldsAutoplay, sleepStopMark } from "./sleepStop";
+import { smartRewindPosition } from "./smartRewind";
 import {
   attachCaptionElements,
   captionLocale,
@@ -52,6 +58,7 @@ import {
   shownCaptionElement,
   trackPreferencePolicy,
 } from "./streamTracks";
+import { fadeBaseVolume } from "./trackFade";
 import { getLeadPauseIntent, getWatchParty, partyNowMS } from "./watchPartyStore";
 import { expectedPositionMS } from "./watchPartySync";
 
@@ -82,6 +89,7 @@ export interface PlayerState {
   streams?: PlaybackStream[];
   decision: string;
   markers: PlaybackMarker[];
+  multipart?: PartPlayback;
   trickplay: TrickplayManifest | null;
   trickplayBaseURL: string;
   /** True when playing through hls.js (vs native <video src>). */
@@ -195,6 +203,8 @@ interface ProgressQueue {
   playingSince: number | null;
   active: boolean;
   finalQueued: boolean;
+  // A near-end pause can report completion while the same play can still resume.
+  ended: boolean;
   // Set when the player moved on (another item or play, unmount): no new
   // reports are accepted, but the ones it holds are still sent, in order.
   retiring: boolean;
@@ -217,6 +227,7 @@ function createProgressQueue(playbackID: string): ProgressQueue {
     playingSince: null,
     active: true,
     finalQueued: false,
+    ended: false,
     retiring: false,
     blocked: false,
     next: null,
@@ -272,6 +283,15 @@ function enqueueProgress(
     return;
   }
   queue.queued.push({ progress, heartbeat });
+}
+
+function clearQueuedFinish(queue: ProgressQueue | null): void {
+  if (!queue?.finalQueued || queue.ended || queue.retiring) return;
+  queue.finalQueued = false;
+  // A pending near-end pause is the last queued report. Keep its play history
+  // event but withdraw completion when playback moves on before it is sent.
+  const pending = queue.queued.at(-1);
+  if (pending) pending.progress.finished = false;
 }
 
 function sendProgress(queue: ProgressQueue, progress: ReportPlaybackVars): void {
@@ -349,13 +369,20 @@ function syncPlayedClock(queue: ProgressQueue, video: HTMLVideoElement): void {
   queue.playingSince = playing ? now : null;
 }
 
+function playedWithin(video: HTMLVideoElement, secondsFromEnd: number): boolean {
+  const played = video.played;
+  const last = played.length - 1;
+  if (last < 0) return false;
+  const end = played.end(last);
+  return end > played.start(last) && end >= video.duration - secondsFromEnd;
+}
+
 // nextPlaybackEventTimeMS is the wall clock, never before the last time sent,
 // so the server's latest-report-wins check never sees this player go
-// backward. A clock set back holds it only until the wall clock passes the
-// last time sent again, so a corrected fast clock stops leading. It orders
-// and dates reports; play history measures a play by its played count.
-function nextPlaybackEventTimeMS(): number {
-  const eventTimeMS = Math.max(lastPlaybackEventTimeMS, Date.now());
+// backward. Unload bypasses the queue and must be strictly newer than every
+// existing report, including any made in the same millisecond.
+function nextPlaybackEventTimeMS(strictlyAfterLast = false): number {
+  const eventTimeMS = Math.max(lastPlaybackEventTimeMS + (strictlyAfterLast ? 1 : 0), Date.now());
   lastPlaybackEventTimeMS = eventTimeMS;
   return eventTimeMS;
 }
@@ -549,8 +576,18 @@ export function usePlayer(
   startID?: string,
   /** Restore the lead's shared playback when returning to the player. */
   restorePartyPlayback = false,
+  /** Initial key/tempo adjustment to apply on the first load without a double-start. */
+  initialAdjustment?: PlaybackAdjustment,
+  /** The viewer's rewind preference; omitted on surfaces without local resume. */
+  smartRewind?: boolean,
 ) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const partVideoRef = useRef<HTMLVideoElement | null>(null);
+  const multipartRef = useRef<PartPlayback | null>(null);
+  const activeVideo = useCallback(() => partVideoRef.current ?? videoRef.current, []);
+  const pausedAtRef = useRef<number | null>(null);
+  const smartRewindRef = useRef(smartRewind);
+  smartRewindRef.current = smartRewind;
   const hlsRef = useRef<Hls | null>(null);
   const progressTimerRef = useRef<number | null>(null);
   const progressQueueRef = useRef<ProgressQueue | null>(null);
@@ -578,7 +615,13 @@ export function usePlayer(
   // Also a ref: a new pick reloads through retry(), so the reload resumes at
   // the playhead, and a renewed token keeps the Version that is playing.
   const selectedVersionRef = useRef(selectedVersion);
-  selectedVersionRef.current = selectedVersion;
+  useEffect(() => {
+    if (selectedVersionRef.current === selectedVersion) return;
+    selectedVersionRef.current = selectedVersion;
+    // The reload cleanup has already unbound the reporting ref.
+    const play = playRef.current;
+    if (play?.mediaID === mediaID) clearQueuedFinish(play.queue);
+  }, [mediaID, selectedVersion]);
   // The viewer's audio and caption picks: refs, since a pick that needs a new
   // stream reloads through retry() at the playhead. Another Media starts with
   // the server's choice.
@@ -604,8 +647,12 @@ export function usePlayer(
   // The last presented position in song seconds, so Try again resumes where
   // the viewer was rather than at the opening ?t= or server resume point
   // (CORE-1364).
-  const lastPositionRef = useRef(0);
-  const retryFromRef = useRef<{ mediaID: string; position: number; paused?: boolean } | null>(null);
+  const lastPositionRef = useRef<number | undefined>(undefined);
+  const retryFromRef = useRef<{
+    mediaID: string;
+    position: number | undefined;
+    paused?: boolean;
+  } | null>(null);
   // A quality change (CORE-1971) reloads this way too and passes `paused`, so
   // a paused player stays paused where Try again would start it.
   const retry = useCallback(
@@ -635,19 +682,34 @@ export function usePlayer(
   const [requested, setRequested] = useState<{
     mediaID: string;
     adjustment: PlaybackAdjustment;
-  } | null>(null);
+  } | null>(() => (initialAdjustment ? { mediaID, adjustment: initialAdjustment } : null));
   const adjustment = requested?.mediaID === mediaID ? requested.adjustment : DEFAULT_ADJUSTMENT;
   const adjustmentRef = useRef(adjustment);
   adjustmentRef.current = adjustment;
   // Song seconds per stream second of the stream playing now: the tempo the
   // server applied. Progress reports and the resume point stay in song time.
   const songScaleRef = useRef(1);
-  // Restarts the stream with a new key or tempo at the same song position.
+  const adjustTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (adjustTimerRef.current !== null) {
+        window.clearTimeout(adjustTimerRef.current);
+      }
+    };
+  }, []);
+  // Restarts the stream with a new key or tempo at the same song position,
+  // debounced so rapid +/- taps coalesce into one transcode restart.
   const adjust = useCallback(
     (next: PlaybackAdjustment) => {
       retryFromRef.current = { mediaID, position: lastPositionRef.current };
       setRequested({ mediaID, adjustment: next });
-      setRetryKey((key) => key + 1);
+      if (adjustTimerRef.current !== null) {
+        window.clearTimeout(adjustTimerRef.current);
+      }
+      adjustTimerRef.current = window.setTimeout(() => {
+        adjustTimerRef.current = null;
+        setRetryKey((key) => key + 1);
+      }, 300);
     },
     [mediaID],
   );
@@ -659,70 +721,113 @@ export function usePlayer(
     }
   }, []);
 
-  // The last position whose frame was presented. While a seek is pending,
+  // The last Media position whose frame was presented. While a seek is pending,
   // video.currentTime is the seek target, which a stalled stream may never
   // present, so progress reports this instead and is never ahead of what the
   // viewer saw (CORE-0044). Null until a frame is presented in this load.
   const presentedPositionRef = useRef<number | null>(null);
-  const notePresentedPosition = useCallback((video: HTMLVideoElement) => {
-    if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-      presentedPositionRef.current = video.currentTime;
-    }
-  }, []);
+  const notePresentedPosition = useCallback(
+    (video: HTMLVideoElement) => {
+      if (
+        video === activeVideo() &&
+        !video.seeking &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+      ) {
+        presentedPositionRef.current =
+          multipartRef.current?.position(video.currentTime) ??
+          video.currentTime * songScaleRef.current;
+      }
+    },
+    [activeVideo],
+  );
 
   const reportProgress = useCallback(
-    (finished: boolean, heartbeat = false) => {
-      const video = videoRef.current;
+    (
+      kind: "progress" | "heartbeat" | "pause" | "stop" | "unload" | "end" = "progress",
+      {
+        video = activeVideo(),
+        endPosition,
+        profile,
+      }: {
+        video?: HTMLVideoElement | null;
+        endPosition?: number;
+        profile?: string | null;
+      } = {},
+    ) => {
       if (!video || !mediaID || !video.duration) return;
-      notePresentedPosition(video);
-      const position = presentedPositionRef.current;
-      if (position === null) return;
       const queue = progressQueueRef.current;
-      if (!queue) return;
+      if (!queue?.active || queue.retiring) return;
+      const multipart = multipartRef.current;
+      const closing = kind === "stop" || kind === "unload";
+      const remaining = video.duration - video.currentTime;
+      const nearFinalPartEnd =
+        (kind === "pause" || closing) &&
+        multipart?.isFinalPart() &&
+        !video.seeking &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        video.currentTime > 0 &&
+        remaining >= 0 &&
+        remaining <= 30 &&
+        playedWithin(video, 30);
+      if (closing && !nearFinalPartEnd) return;
+      if (queue.finalQueued && kind !== "end" && kind !== "unload") return;
+
+      notePresentedPosition(video);
+      const position = endPosition ?? presentedPositionRef.current;
+      if (position === null) return;
       syncPlayedClock(queue, video);
-      const eventTimeMS = nextPlaybackEventTimeMS();
-      const songScale = songScaleRef.current;
-      // The probed length, not a live transcode's growing video.duration:
-      // the server derives "time left" from this (CORE-2314).
-      const durationSeconds = playbackDurationSeconds(
-        stateRef.current.info?.timeline?.durationSeconds,
-        video.duration * songScale,
-      );
-      enqueueProgress(
-        queue,
-        {
-          mediaID,
-          positionSeconds: Math.floor(position * songScale),
-          durationSeconds: Math.floor(durationSeconds),
-          finished,
-          eventTimeMS,
-          paused: video.paused,
-          playbackID: queue.playbackID,
-          playedMS: Math.round(queue.playedMS),
-        },
-        heartbeat,
-      );
+      // Multipart reports use the Version's advertised whole-second duration.
+      // When no duration is advertised, the GraphQL fallback still needs an Int.
+      const advertisedDuration = stateRef.current.info?.timeline?.durationSeconds;
+      const duration = multipart
+        ? advertisedDuration || Math.floor(multipart.durationSeconds)
+        : Math.floor(
+            playbackDurationSeconds(advertisedDuration, video.duration * songScaleRef.current),
+          );
+      const progress: ReportPlaybackVars = {
+        mediaID,
+        positionSeconds: Math.floor(position),
+        durationSeconds: duration,
+        finished: kind === "end" || nearFinalPartEnd === true,
+        eventTimeMS: nextPlaybackEventTimeMS(kind === "unload"),
+        paused: closing || video.paused,
+        playbackID: queue.playbackID,
+        playedMS: Math.round(queue.playedMS),
+      };
+      if (kind === "unload") {
+        // Send before the document goes away, even with an in-flight report.
+        // The server's event time guard keeps older reports from rewinding it.
+        queue.finalQueued = true;
+        postKeepalive(
+          "/api/graphql",
+          { query: REPORT_PLAYBACK_MUTATION, variables: progress },
+          profile,
+        );
+        return;
+      }
+      if (kind === "end") queue.ended = true;
+      enqueueProgress(queue, progress, kind === "heartbeat");
     },
-    [mediaID, notePresentedPosition],
+    [activeVideo, mediaID, notePresentedPosition],
   );
 
   // Periodic progress beacon while playing.
   const startHeartbeat = useCallback(() => {
     if (progressTimerRef.current) return;
     progressTimerRef.current = window.setInterval(() => {
-      if (videoRef.current && !videoRef.current.paused) {
-        reportProgress(false, true);
+      if (activeVideo()?.paused === false) {
+        reportProgress("heartbeat");
       }
     }, REPORT_INTERVAL_MS);
-  }, [reportProgress]);
+  }, [activeVideo, reportProgress]);
 
   const stopProgressReporting = useCallback(
-    (finished: boolean) => {
+    (kind: "progress" | "end", endPosition?: number) => {
       if (progressTimerRef.current) {
         clearInterval(progressTimerRef.current);
         progressTimerRef.current = null;
       }
-      reportProgress(finished);
+      reportProgress(kind, { endPosition });
     },
     [reportProgress],
   );
@@ -738,6 +843,7 @@ export function usePlayer(
     const profile = getExpectedProfile() ?? null;
     const onPageHide = () => {
       ended = true;
+      reportProgress("unload", { profile });
       endPlayback(mediaID, profile);
     };
     const onPageShow = (event: PageTransitionEvent) => {
@@ -753,12 +859,13 @@ export function usePlayer(
       window.removeEventListener("pageshow", onPageShow);
       if (!ended) endPlayback(mediaID, profile);
     };
-  }, [mediaID]);
+  }, [mediaID, reportProgress]);
 
   // Load + start playback once per mediaID.
   useEffect(() => {
     if (!mediaID) return;
     let alive = true;
+    const identity = getIdentityEpochSignal();
     let videoErrorHandler: (() => void) | null = null;
     let videoCanPlayHandler: (() => void) | null = null;
     let resumeMetadataHandler: (() => void) | null = null;
@@ -770,6 +877,7 @@ export function usePlayer(
     // The <video> the listeners were bound to: on unmount React detaches the
     // ref before this effect's cleanup runs, so cleanup cannot re-read it.
     let boundVideo: HTMLVideoElement | null = null;
+    let disposeParts: (() => void) | undefined;
     let recoveryTimer: number | null = null;
     // Point the reporting listeners at this load's element before anything
     // can play on it.
@@ -797,10 +905,15 @@ export function usePlayer(
     // playback last started (here or remotely), holds this load's own starts,
     // reloads (recovery, a renewed token) included.
     let startMark = remotePlayStateMark();
+    // Likewise a sleep timer that stopped playback after this load began, or
+    // after playback last started: a skip still loading must not play on (CORE-3365).
+    // A skip's load begins from when the skip moved on.
+    let sleepMark = loadSleepMark();
     setState(emptyState());
     const reloading = retryFromRef.current?.mediaID === mediaID;
-    const retryFrom = reloading ? (retryFromRef.current?.position ?? 0) : 0;
+    const retryFrom = reloading ? retryFromRef.current?.position : undefined;
     const retryPaused = reloading && !!retryFromRef.current?.paused;
+    if (!reloading) pausedAtRef.current = null;
     retryFromRef.current = null;
     const restartFrom = restartRef.current?.mediaID === mediaID ? restartRef.current : null;
     restartRef.current = null;
@@ -929,12 +1042,12 @@ export function usePlayer(
         }
       };
       let loaded = await loadInfo();
-      if (!loaded || !alive) return;
+      if (!loaded || !alive || identity?.aborted) return;
       // The server burns a picture-based subtitle in only when asked by
       // stream index, so its start pick of one is asked for once more.
       if (adoptStartCaption(trackChoiceRef.current, loaded)) {
         loaded = await loadInfo();
-        if (!loaded || !alive) return;
+        if (!loaded || !alive || identity?.aborted) return;
       }
       let info: PlaybackInfo = loaded;
 
@@ -953,9 +1066,32 @@ export function usePlayer(
         return;
       }
 
-      const video = videoRef.current;
-      if (!video) return;
+      let savedPosition = resumePositionFromInfo(info);
+      const pausedFor = info.timeline?.pausedForMS;
+      if (
+        !reloading &&
+        startAt === undefined &&
+        savedPosition > 0 &&
+        info.timeline?.resumableAudio &&
+        pausedFor !== undefined &&
+        smartRewindRef.current !== undefined &&
+        getWatchParty().status !== "active"
+      ) {
+        // A fresh resume may reach playback-info before Profile Settings.
+        // Confirm this Profile's choice before changing its saved position.
+        const prefs = await fetchClientPrefs().catch(() => null);
+        if (!alive || identity?.aborted) return;
+        if (prefs && resolvePreferences(prefs).smartRewind && getWatchParty().status !== "active") {
+          savedPosition = smartRewindPosition(savedPosition, pausedFor);
+        }
+      }
+
+      const mountedVideo = videoRef.current;
+      if (!mountedVideo) return;
+      let video = mountedVideo;
       boundVideo = video;
+      let parts = partTimeline(info, stream);
+      let partIndex = 0;
       // Every caption track with a WebVTT URL rides as a <track> on every
       // route; a burned-in pick is in the picture, so none of them shows.
       captionTracksRef.current = info.captionTracks ?? [];
@@ -1008,6 +1144,12 @@ export function usePlayer(
         renegotiatedSinceProgress = false;
       };
       const onTimeUpdate = () => {
+        if (parts) {
+          if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+            lastPositionRef.current = mediaPosition(parts, partIndex, playheadPosition());
+          }
+          return;
+        }
         if (pendingNativeResume === 0 && video.currentTime > 0) {
           lastPositionRef.current = video.currentTime * songScale;
         }
@@ -1015,7 +1157,10 @@ export function usePlayer(
       const onPlay = () => {
         // The play event is queued: one from before a remote pause fires after
         // that pause has applied, and a paused element has not started.
-        if (!video.paused) startMark = remotePlayStateMark();
+        if (!video.paused) {
+          startMark = remotePlayStateMark();
+          sleepMark = sleepStopMark();
+        }
       };
       videoListeners.push(["playing", onPlaying], ["timeupdate", onTimeUpdate], ["play", onPlay]);
       for (const [type, listener] of videoListeners) video.addEventListener(type, listener);
@@ -1076,7 +1221,7 @@ export function usePlayer(
         renegotiatedSinceProgress = true;
         const kind = activeStream.kind;
         // In song seconds: the renewed stream may apply another tempo, or none.
-        const songPosition = playheadPosition() * songScale;
+        const songPosition = multipartRef.current?.position() ?? playheadPosition() * songScale;
         setRecovering(true);
         // The refresh replaces info, so it declares the same next item: Up Next
         // and auto-advance survive a renewed token.
@@ -1094,6 +1239,26 @@ export function usePlayer(
               // Never load a stream of another kind into the running engine.
               detachEngine();
               showUnavailable(refreshed.reason, messagesRef.current.playbackFailed);
+              return;
+            }
+            if (parts) {
+              const refreshedParts = partTimeline(refreshed, fresh);
+              if (!refreshedParts) {
+                detachEngine();
+                showMessage(messagesRef.current.playbackFailed);
+                return;
+              }
+              const position = multipartRef.current?.position() ?? songPosition;
+              info = refreshed;
+              parts = refreshedParts;
+              const resume = partAt(parts, position);
+              openPart(resume.index, resume.offset, !video.paused || pendingPartPlay, true);
+              setState((s) => ({
+                ...s,
+                info: refreshed,
+                streams: [fresh],
+                multipart: multipartRef.current ?? undefined,
+              }));
               return;
             }
             info = refreshed;
@@ -1133,16 +1298,22 @@ export function usePlayer(
         target: PlaybackStream,
         engine: "hlsjs" | "native",
         resume: number,
-        options: { play: boolean; pinRendition?: PlaybackRendition },
+        options: { play: boolean; pinRendition?: PlaybackRendition; preloaded?: boolean },
       ) => {
         const useHlsJs = engine === "hlsjs";
         const streamURL = target.url ?? "";
-        const shouldPlay = () => options.play && !remoteHoldsAutoplay(mediaID, startMark);
+        const shouldPlay = () =>
+          options.play &&
+          !identity?.aborted &&
+          !remoteHoldsAutoplay(mediaID, startMark) &&
+          !sleepHoldsAutoplay(sleepMark);
         // hls.js takes the resume point as its startPosition and loads (and
         // seeks to) it directly; only the native <video src> route seeks on
         // metadata, so a resumed HLS session never fetches from 0 first.
         pendingNativeResume = 0;
-        if (resume > 0 && !useHlsJs) {
+        if (!useHlsJs && options.preloaded && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+          if (video.currentTime !== resume) video.currentTime = resume;
+        } else if (resume > 0 && !useHlsJs) {
           pendingNativeResume = resume;
           resumeMetadataHandler = () => {
             pendingNativeResume = 0;
@@ -1347,9 +1518,11 @@ export function usePlayer(
             // for the network; otherwise probe the stream URL: a refusal
             // renegotiates the stream, and any other fault reloads the source at
             // the playhead on the same 1/2/4 s backoff hls.js uses.
-            if (code === 2) {
+            if (code === 2 || (parts && (code === 3 || code === 4))) {
               // A paused quality change (CORE-1971) leaves `played` empty too.
-              const play = !video.paused || (!startPaused && video.played.length === 0);
+              const play = parts
+                ? !video.paused || pendingPartPlay
+                : !video.paused || (!startPaused && video.played.length === 0);
               const position = playheadPosition();
               const reloadAtPlayhead = () => {
                 if (alive && activeStream === target) reloadNative(target, position, play);
@@ -1362,6 +1535,15 @@ export function usePlayer(
                 if (!alive || activeStream !== target || renegotiating) return;
                 if (status !== undefined && isStreamRefusalStatus(status)) {
                   renegotiate((fresh, at) => reloadNative(fresh, at, play));
+                  return;
+                }
+                if (parts && status === 404) {
+                  // An expired or replaced Part selector refuses with 404.
+                  renegotiate((fresh, at) => reloadNative(fresh, at, play));
+                  return;
+                }
+                if (code !== 2) {
+                  showMessage(messagesRef.current.playbackUnsupportedCodec);
                   return;
                 }
                 if (offline) {
@@ -1400,16 +1582,25 @@ export function usePlayer(
             );
           };
           video.addEventListener("error", videoErrorHandler);
-          video.src = streamURL;
           videoCanPlayHandler = () => {
             if (alive && shouldPlay()) {
               void video.play().catch(() => {});
             }
+            pendingPartPlay = false;
           };
-          video.addEventListener("canplay", videoCanPlayHandler, { once: true });
           // Native <video> exposes its audio/text tracks once metadata loads.
           tracksMetadataHandler = applyPreferencesThenBump;
-          video.addEventListener("loadedmetadata", tracksMetadataHandler, { once: true });
+          if (options.preloaded && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+            applyPreferencesThenBump();
+          } else {
+            video.addEventListener("loadedmetadata", tracksMetadataHandler, { once: true });
+          }
+          if (options.preloaded && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+            videoCanPlayHandler();
+          } else {
+            video.addEventListener("canplay", videoCanPlayHandler, { once: true });
+          }
+          if (!options.preloaded) video.src = streamURL;
         }
       };
 
@@ -1417,6 +1608,7 @@ export function usePlayer(
       const reloadNative = (target: PlaybackStream, position: number, play: boolean) => {
         detachEngine();
         activeStream = target;
+        pendingPartPlay = play;
         attachEngine(target, "native", position, { play });
       };
 
@@ -1425,7 +1617,7 @@ export function usePlayer(
       // from a decode error. Returns the engine now playing, or false when
       // there is nothing playable to switch to (state is left untouched).
       const switchToHls = (renditionKey?: string): SwitchResult => {
-        if (!alive || activeStream.kind === "hls") return false;
+        if (!alive || parts || activeStream.kind === "hls") return false;
         const sibling = hlsStreamOf(info.streams);
         if (!sibling?.url) return false;
         const engine = engineFor(video, sibling);
@@ -1460,13 +1652,158 @@ export function usePlayer(
       };
       switchRef.current = switchToHls;
 
+      // Alternate two native elements so a Part ending can start its buffered
+      // successor in the same event. The mounted element remains the anchor for
+      // the next load, even if a detached element is audible when this one ends.
+      let standby: HTMLVideoElement | undefined;
+      let pendingPartPlay = false;
+      let partEnding = false;
+      const clearSource = (element: HTMLVideoElement) => {
+        element.removeAttribute("src");
+        element.load();
+      };
+      const consumePartEnd = (event: Event) => {
+        if (event.currentTarget !== video || identity?.aborted) return;
+        if (!parts) {
+          if (!info.parts?.length) return;
+          event.stopImmediatePropagation();
+          stopProgressReporting("progress", video.currentTime * songScaleRef.current);
+          return;
+        }
+        if (partIndex === parts.parts.length - 1) {
+          stopProgressReporting("end", parts.durationSeconds);
+          return;
+        }
+        event.stopImmediatePropagation();
+        partEnding = true;
+        const position = mediaPosition(parts, partIndex, parts.parts[partIndex].durationSeconds);
+        // Let sleep stop at a boundary before the next element can start.
+        video.dispatchEvent(new Event("partended"));
+        reportProgress("progress", { endPosition: position });
+        openPart(partIndex + 1, 0, true);
+      };
+      const makePartControl = (timeline: NonNullable<typeof parts>) => ({
+        videoRef: partVideoRef,
+        durationSeconds: timeline.durationSeconds,
+        isFinalPart: () => partIndex === timeline.parts.length - 1,
+        position: (offset?: number) =>
+          mediaPosition(
+            timeline,
+            partIndex,
+            offset ?? (partEnding ? timeline.parts[partIndex].durationSeconds : playheadPosition()),
+          ),
+        seek: (seconds: number) => {
+          if (!alive || identity?.aborted || !parts) return;
+          clearQueuedFinish(progressQueueRef.current);
+          const target = partAt(parts, seconds);
+          if (target.index === partIndex && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+            video.currentTime = target.offset;
+            return;
+          }
+          if (target.index !== partIndex) {
+            // The new element can start at offset zero without a seeked event.
+            reportProgress("progress", {
+              endPosition: mediaPosition(parts, target.index, target.offset),
+            });
+          }
+          openPart(target.index, target.offset, !video.paused || pendingPartPlay);
+        },
+      });
+      function openPart(index: number, offset: number, play: boolean, refresh = false) {
+        if (!parts || identity?.aborted) return;
+        const url = parts.parts[index].url;
+        const previous = video;
+        const changing = multipartRef.current !== null && index !== partIndex;
+        const next = changing ? (standby ?? document.createElement("video")) : video;
+        const preloaded = changing && next.getAttribute("src") === url && !next.error;
+        const rate = previous.playbackRate;
+        const defaultRate = previous.defaultPlaybackRate;
+        const preservesPitch = previous.preservesPitch;
+        const volume = fadeBaseVolume(previous);
+        const muted = listenerMuted(previous);
+
+        if (multipartRef.current) {
+          const queue = progressQueueRef.current;
+          if (queue) syncPlayedClock(queue, previous);
+          detachEngine();
+        }
+        if (changing) {
+          previous.removeEventListener("ended", consumePartEnd, true);
+          for (const [type, listener] of videoListeners)
+            previous.removeEventListener(type, listener);
+          previous.pause();
+          removeCaptionElements(previous);
+          standby = previous;
+          video = next;
+          boundVideo = next;
+          for (const [type, listener] of videoListeners) video.addEventListener(type, listener);
+        }
+        if (changing || refresh) {
+          captionTracksRef.current = info.captionTracks ?? [];
+          attachCaptionElements(video, info.captionTracks, captionLocale());
+          showCaptionElement(video, trackChoiceRef.current.captionID ?? null);
+        }
+        video.defaultPlaybackRate = defaultRate;
+        video.playbackRate = rate;
+        video.preservesPitch = preservesPitch;
+        video.volume = volume;
+        video.muted = muted;
+        video.playsInline = true;
+        video.preload = "auto";
+        video.addEventListener("ended", consumePartEnd, true);
+        partVideoRef.current = video;
+        setLoadedVideo({ element: video });
+        partIndex = index;
+        partEnding = false;
+        if (!multipartRef.current || refresh) multipartRef.current = makePartControl(parts);
+
+        lastPositionRef.current = mediaPosition(parts, index, offset);
+        pendingPartPlay = play;
+        activeStream = { ...stream, url };
+        attachEngine(activeStream, "native", offset, { play, preloaded });
+
+        const upcoming = parts.parts[index + 1];
+        if (upcoming) {
+          standby ??= document.createElement("video");
+          standby.preload = "auto";
+          standby.src = upcoming.url;
+        } else if (standby) {
+          clearSource(standby);
+        }
+      }
+
       // The opening song position, as a stream position.
-      const localOpening =
-        retryFrom > 0 ? retryFrom : startAt !== undefined ? startAt : resumePositionFromInfo(info);
+      const localOpening = retryFrom ?? startAt ?? savedPosition;
       const opening = leadOpening
         ? expectedPositionMS(leadOpening, partyNowMS()) / 1000
         : localOpening;
-      attachEngine(stream, initialEngine, opening / songScale, { play: !startPaused });
+      lastPositionRef.current = opening;
+      if (parts) {
+        const part = partAt(parts, opening);
+        openPart(part.index, part.offset, !startPaused);
+        const stopParts = () => {
+          video.removeEventListener("ended", consumePartEnd, true);
+          video.pause();
+          if (standby?.hasAttribute("src")) clearSource(standby);
+        };
+        const revokeParts = () => {
+          stopParts();
+          detachEngine();
+        };
+        identity?.addEventListener("abort", revokeParts, { once: true });
+        disposeParts = () => {
+          identity?.removeEventListener("abort", revokeParts);
+          stopParts();
+          partVideoRef.current = null;
+          multipartRef.current = null;
+        };
+      } else {
+        if (info.mediaClass === "audio") {
+          video.addEventListener("ended", consumePartEnd, true);
+          disposeParts = () => video.removeEventListener("ended", consumePartEnd, true);
+        }
+        attachEngine(stream, initialEngine, opening / songScale, { play: !startPaused });
+      }
 
       setState({
         phase: "playing",
@@ -1475,7 +1812,8 @@ export function usePlayer(
         info,
         mediaID,
         stream,
-        streams: info.streams ?? [],
+        streams: parts ? [stream] : (info.streams ?? []),
+        ...(multipartRef.current && { multipart: multipartRef.current }),
         decision,
         markers: [],
         trickplay: null,
@@ -1506,6 +1844,8 @@ export function usePlayer(
     void start();
 
     return () => {
+      const keepPlay = retryFromRef.current?.mediaID === mediaID;
+      if (!keepPlay && multipartRef.current) reportProgress("stop", { video: boundVideo });
       alive = false;
       switchRef.current = null;
       window.removeEventListener("offline", onOffline);
@@ -1522,8 +1862,9 @@ export function usePlayer(
       // sends after what it holds; any other teardown retires it.
       progressQueueRef.current = null;
       const play = playRef.current;
-      if (play && retryFromRef.current?.mediaID !== mediaID) retireProgressQueue(play.queue);
+      if (play && !keepPlay) retireProgressQueue(play.queue);
       destroyHls();
+      disposeParts?.();
       const video = boundVideo ?? videoRef.current;
       if (video) {
         for (const [type, listener] of videoListeners) video.removeEventListener(type, listener);
@@ -1563,8 +1904,16 @@ export function usePlayer(
     // presented frame: none while the seek back to the start is pending, the
     // start once `seeked` fires.
     const onPlay = () => {
+      if (video !== activeVideo()) return;
+      const pausedAt = video.paused ? null : pausedAtRef.current;
+      if (!video.paused) pausedAtRef.current = null;
       const play = playRef.current;
-      if (play && play.queue === progressQueueRef.current && play.queue.finalQueued) {
+      if (play && play.queue === progressQueueRef.current && play.queue.ended) {
+        if (multipartRef.current) {
+          video.pause();
+          restart(0);
+          return;
+        }
         retireProgressQueue(play.queue);
         presentedPositionRef.current = null;
         const queue = openProgressQueue(play.queue);
@@ -1572,16 +1921,49 @@ export function usePlayer(
         progressQueueRef.current = queue;
         startHeartbeat();
       }
-      reportProgress(false);
+      clearQueuedFinish(progressQueueRef.current);
+      if (
+        pausedAt !== null &&
+        smartRewindRef.current &&
+        stateRef.current.info?.timeline?.resumableAudio &&
+        getWatchParty().status !== "active"
+      ) {
+        const multipart = multipartRef.current;
+        const scale = songScaleRef.current;
+        const position = multipart?.position() ?? video.currentTime * scale;
+        const target = smartRewindPosition(position, Date.now() - pausedAt);
+        if (target < position) {
+          presentedPositionRef.current = null;
+          lastPositionRef.current = target;
+          if (multipart) multipart.seek(target);
+          else video.currentTime = target / scale;
+          return;
+        }
+      }
+      reportProgress();
     };
-    const onPause = () => reportProgress(false);
-    const onSeeked = () => reportProgress(false);
-    const onEnded = () => stopProgressReporting(true);
+    const reportActiveProgress = () => {
+      if (video === activeVideo()) reportProgress();
+    };
+    const onPause = () => {
+      if (video !== activeVideo()) return;
+      if (video.paused && !video.ended) pausedAtRef.current ??= Date.now();
+      reportProgress("pause");
+    };
+    const onEnded = () => {
+      if (video !== activeVideo() || multipartRef.current) return;
+      stopProgressReporting("end");
+    };
     // The played clock starts and stops with every change in whether the
     // video is actually playing; a report brings it up to date as well.
     const syncPlayed = () => {
       const queue = progressQueueRef.current;
-      if (queue) syncPlayedClock(queue, video);
+      if (queue && video === activeVideo()) syncPlayedClock(queue, video);
+    };
+    const onSeeking = () => {
+      if (video !== activeVideo()) return;
+      clearQueuedFinish(progressQueueRef.current);
+      syncPlayed();
     };
     const onTimeUpdate = () => {
       syncPlayed();
@@ -1590,19 +1972,27 @@ export function usePlayer(
     const listeners: Array<[string, () => void]> = [
       ["play", onPlay],
       ["pause", onPause],
-      ["seeked", onSeeked],
+      ["seeked", reportActiveProgress],
       ["ended", onEnded],
       ["timeupdate", onTimeUpdate],
       ["playing", syncPlayed],
       ["waiting", syncPlayed],
-      ["seeking", syncPlayed],
+      ["seeking", onSeeking],
       ["emptied", syncPlayed],
     ];
     for (const [type, listener] of listeners) video.addEventListener(type, listener);
     return () => {
       for (const [type, listener] of listeners) video.removeEventListener(type, listener);
     };
-  }, [loadedVideo, reportProgress, startHeartbeat, stopProgressReporting]);
+  }, [
+    activeVideo,
+    loadedVideo,
+    notePresentedPosition,
+    reportProgress,
+    restart,
+    startHeartbeat,
+    stopProgressReporting,
+  ]);
 
   const trackControl = useMemo<StreamTrackControl>(() => {
     const bumpTracks = () =>
@@ -1610,7 +2000,7 @@ export function usePlayer(
     const activeCaptionID = () => {
       const choice = trackChoiceRef.current;
       if (choice.burnIndex !== undefined) return choice.captionID ?? null;
-      const video = videoRef.current;
+      const video = activeVideo();
       return video ? shownCaptionElement(video) : null;
     };
     return {
@@ -1625,7 +2015,7 @@ export function usePlayer(
       },
       selectCaption(id) {
         const choice = trackChoiceRef.current;
-        const video = videoRef.current;
+        const video = activeVideo();
         const track = id === null ? undefined : captionTracksRef.current.find((t) => t.id === id);
         if (id !== null && !track) return;
         if (track && isBurnInCaption(track)) {
@@ -1647,7 +2037,7 @@ export function usePlayer(
         bumpTracks();
       },
     };
-  }, [retry]);
+  }, [activeVideo, retry]);
   const exposedState = useMemo<PlayerState>(
     () => ({ ...state, trackControl }),
     [state, trackControl],
@@ -1655,6 +2045,7 @@ export function usePlayer(
 
   return {
     videoRef,
+    ...(state.multipart && { partVideo: loadedVideo?.element }),
     hlsRef,
     state: exposedState,
     retry,

@@ -178,3 +178,67 @@ func TestFileOpsRequireManagerRole(t *testing.T) {
 		t.Fatalf("errors = %#v, want manager role required", decoded.Errors)
 	}
 }
+
+// TestMergeMediaHonorsProfileScope proves mergeMedia binds the request to the
+// caller's Profile (CORE-3768): a duplicate above the Profile's certification
+// ceiling is neither trashed nor accepted as the survivor.
+func TestMergeMediaHonorsProfileScope(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	storetest.SetLibraryPlugin(t, dataDir, "library-local", "scoped-merge")
+	st.SetCertificationScales(map[string][]string{"scoped-merge": {"low", "high"}})
+	handler := newTestHandlerWithStore(st)
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, "library-local", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	dup := "0000000022220002"
+	keep := importGraphFile(t, st, "library-local", filepath.Join(root, "keep.mp4"), "Keep", dup)
+	drop := importGraphFile(t, st, "library-local", filepath.Join(root, "drop.mp4"), "Drop", dup)
+	hidden := importGraphFile(t, st, "library-local", filepath.Join(root, "hidden.mp4"), "Hidden", dup)
+	for id, rating := range map[store.MediaID]string{keep: "low", drop: "low", hidden: "high"} {
+		if err := st.SetMediaFields(ctx, id, []store.MediaField{{Name: "certification", Type: store.EntityFieldText, Text: rating}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.SetProfileCertificationCeiling(ctx, "profile-default", store.ProfileCertificationCeiling{PluginID: "scoped-merge", Ceiling: "low"}); err != nil {
+		t.Fatal(err)
+	}
+
+	merge := func(keepID store.MediaID) (BatchResultInfo, []graphError) {
+		t.Helper()
+		resp := graphPost(t, handler, authorizeManager,
+			`{"query":"mutation($libraryID:String!,$keepMediaID:String!){ mergeMedia(libraryID:$libraryID, keepMediaID:$keepMediaID){ batchID kind affected } }","variables":{"libraryID":"library-local","keepMediaID":"`+string(keepID)+`"}}`)
+		var decoded struct {
+			Data struct {
+				MergeMedia BatchResultInfo `json:"mergeMedia"`
+			} `json:"data"`
+			Errors []graphError `json:"errors"`
+		}
+		if err := json.Unmarshal(resp, &decoded); err != nil {
+			t.Fatalf("decode: %v (%s)", err, resp)
+		}
+		return decoded.Data.MergeMedia, decoded.Errors
+	}
+
+	if _, errs := merge(hidden); len(errs) == 0 {
+		t.Fatal("merge keeping Media above the Profile ceiling succeeded")
+	}
+	result, errs := merge(keep)
+	if len(errs) != 0 {
+		t.Fatalf("errors = %#v", errs)
+	}
+	if result.Affected != 1 {
+		t.Fatalf("merge = %#v, want only the visible duplicate trashed", result)
+	}
+	all := store.LibraryFilter{AllowedIDs: []store.LibraryID{"library-local"}}
+	if _, err := st.Media(ctx, drop, all); err == nil {
+		t.Fatal("visible duplicate still live after merge")
+	}
+	for _, id := range []store.MediaID{keep, hidden} {
+		if _, err := st.Media(ctx, id, all); err != nil {
+			t.Fatalf("Media %s outside the Profile scope was trashed: %v", id, err)
+		}
+	}
+}

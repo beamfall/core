@@ -185,3 +185,18 @@ func TestMediaUploadPlannerMatchesSameTitleByYear(t *testing.T) {
 		t.Fatalf("target = %+v, %v", target, err)
 	}
 }
+
+// A Library rooted at a filesystem or drive root holds every path under it,
+// and two folders beneath such a root share it as their common folder.
+func TestMediaUploadFilesystemRoot(t *testing.T) {
+	sep := string(filepath.Separator)
+	root := filepath.VolumeName(t.TempDir()) + sep
+	library := mediaUploadLibrary{root: root, roots: []string{root}}
+	if !library.within(root) || !library.within(filepath.Join(root, "Show", "S1")) {
+		t.Fatalf("paths under root %q not within the Library", root)
+	}
+	dirs := []string{filepath.Join(root, "Show"), filepath.Join(root, "Other")}
+	if got := commonMediaUploadDir(dirs); got != root {
+		t.Fatalf("common = %q, want %q", got, root)
+	}
+}

@@ -1,17 +1,21 @@
-import { Suspense, useEffect, useState } from "react";
+import { type MutableRefObject, Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router";
 import { profilePickedThisTab } from "@/components/beamfall/profile";
 import { ErrorState } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import { ExperienceLensProvider } from "@/components/chrome/experienceLens";
+import { LaunchLensOverlay } from "@/components/chrome/LaunchLensOverlay";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchSetupRequired } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { useRegister } from "@/lib/register";
 import { useSession } from "@/lib/session";
+import { enrollReturnPath } from "../enroll/returnTo";
 import { SlideshowPage } from "../slideshow/SlideshowPage";
 import { useScreensaver } from "../slideshow/useScreensaver";
 import { HiddenUndoNotice, useEngagementEvents } from "./actions";
+import { AccessEndedScreen } from "./components/AccessEndedScreen";
 import { SectionSkeleton } from "./components/HydratedSection";
 import { useScrollRestoration } from "./lib/useScrollRestoration";
 import { BrowsePage } from "./pages/BrowsePage";
@@ -32,6 +36,7 @@ import { PartyHostPage } from "./pages/PartyHostPage";
 import { PartyStagePage } from "./pages/PartyStagePage";
 import { PlaylistPage } from "./pages/PlaylistPage";
 import { PlaylistsPage } from "./pages/PlaylistsPage";
+import { PlayOnDisplayPage } from "./pages/PlayOnDisplayPage";
 import { ProfilePickerPage } from "./pages/ProfilePickerPage";
 import { ProfileSettingsPage } from "./pages/ProfileSettingsPage";
 import { RemotePage } from "./pages/RemotePage";
@@ -43,12 +48,42 @@ import { PlayerHost } from "./player/PlayerHost";
 import "./player/player-deferred.css";
 import { RemoteMessage, useRemoteReceiver } from "./remote/RemoteReceiver";
 
-function ViewerSessionError({ onRetry }: { onRetry: () => Promise<void> }) {
+function ViewerSessionError({
+  error,
+  onRetry,
+  retryDelayRef,
+}: {
+  error: string;
+  onRetry: () => Promise<void>;
+  retryDelayRef: MutableRefObject<number>;
+}) {
   const t = useT();
+  const transient = !error.startsWith("compat-");
+
+  useEffect(() => {
+    if (!transient) return;
+    let alive = true;
+    const delayMs = retryDelayRef.current;
+    const timer = window.setTimeout(() => {
+      if (!alive) return;
+      retryDelayRef.current = Math.min(delayMs * 2, 30000);
+      void Promise.resolve(onRetry());
+    }, delayMs);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [transient, onRetry, retryDelayRef]);
+
   return (
     <AppShell>
       <div className="mx-auto max-w-xl space-y-3 py-12">
         <ErrorState message="couldNotReachServer" />
+        {transient && (
+          <p role="status" aria-live="polite" className="text-sm text-[var(--text-secondary)]">
+            {t("reconnecting")}
+          </p>
+        )}
         <Button type="button" variant="outline" onClick={() => void onRetry()}>
           {t("jobRetryAction")}
         </Button>
@@ -83,7 +118,7 @@ function ViewerSessionPending() {
 // session spine, so this area assumes a bound session.
 export function ViewerArea() {
   const { setRegister } = useRegister();
-  const { error, needsEnroll, profiles, refresh, session } = useSession();
+  const { accessEnded, error, needsEnroll, profiles, refresh, session } = useSession();
   const location = useLocation();
   // When the browser is unenrolled (the 401 state), a FRESH server with setup
   // pending must reach the wizard, not the enroll gate (ADR-0007 §2). We probe
@@ -92,7 +127,12 @@ export function ViewerArea() {
   // hand-off. A failed probe resolves to `false` (fetchSetupRequired), so a
   // normal enrolled server never gets stuck routed at /setup.
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const sessionRetryDelayRef = useRef(2000);
   useScrollRestoration();
+
+  useEffect(() => {
+    if (session) sessionRetryDelayRef.current = 2000;
+  }, [session]);
 
   useEffect(() => setRegister("viewer"), [setRegister]);
 
@@ -120,7 +160,9 @@ export function ViewerArea() {
         </div>
       );
     }
-    return <Navigate to={setupRequired ? "/setup" : "/enroll"} replace />;
+    if (setupRequired) return <Navigate to="/setup" replace />;
+    const next = enrollReturnPath(location.pathname, location.search);
+    return <Navigate to={next ? `/enroll?next=${encodeURIComponent(next)}` : "/enroll"} replace />;
   }
 
   // Identity transitions clear SessionProvider before the departing-cookie
@@ -129,8 +171,13 @@ export function ViewerArea() {
   // the old cookie, and a generic session rejection could leave those results
   // mounted indefinitely.
   if (!session) {
+    // A managed Profile outside its access schedule: the session is valid,
+    // so this is not the enroll gate; the viewer may ask for more time.
+    if (accessEnded) return <AccessEndedScreen onGranted={refresh} />;
     if (!error) return <ViewerSessionPending />;
-    return <ViewerSessionError onRetry={refresh} />;
+    return (
+      <ViewerSessionError error={error} onRetry={refresh} retryDelayRef={sessionRetryDelayRef} />
+    );
   }
 
   // "Who's watching?" (CORE-1196): a server with more than one Profile opens on
@@ -148,7 +195,7 @@ export function ViewerArea() {
     return <Navigate to="/profiles" state={{ from: location }} replace />;
   }
 
-  return <ViewerRoutes profileID={session.profileID} />;
+  return <ViewerRoutes key={session.profileID} profileID={session.profileID} />;
 }
 
 // The bound viewer: its routes, plus the one event subscription that keeps
@@ -156,54 +203,59 @@ export function ViewerArea() {
 // carries remote commands from the Profile's other devices.
 function ViewerRoutes({ profileID }: { profileID: string }) {
   const remote = useRemoteReceiver(profileID);
-  useEngagementEvents(remote.onEvent);
+  useEngagementEvents(remote.onEvent, profileID);
   useScreensaver();
   // The player host sits above the routes so audio keeps playing, docked in a
   // mini player, while the listener browses (CORE-1633). Keyed like the routes:
   // a Profile switch ends playback.
   return (
     <PlayerHost key={profileID}>
-      <Routes key={profileID}>
-        <Route path="/" element={<BrowsePage />} />
-        <Route path="/n/:nodeId" element={<BrowsePage />} />
-        <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
-        <Route path="/n/:nodeId/collections" element={<LibraryPivotPage pivot="collections" />} />
-        <Route path="/n/:nodeId/categories" element={<LibraryPivotPage pivot="categories" />} />
-        <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
-        <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
-        <Route path="/entity/:entityId" element={<EntityPage />} />
-        <Route path="/media/*" element={<MediaDetailPage />} />
-        <Route path="/credits/*" element={<CastCrewPage />} />
-        <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
-        <Route path="/collections" element={<CollectionListPage />} />
-        <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
-        <Route path="/search" element={<SearchPage />} />
-        <Route path="/mydata" element={<MyDataPage />} />
-        <Route path="/favorites" element={<FavoritesPage />} />
-        <Route path="/history" element={<HistoryPage />} />
-        <Route path="/playlists" element={<PlaylistsPage />} />
-        <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
-        <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
-        <Route path="/notifications" element={<NotificationsPage />} />
-        <Route path="/remote" element={<RemotePage />} />
-        <Route path="/profiles" element={<ProfilePickerPage />} />
-        <Route path="/settings" element={<ProfileSettingsPage />} />
-        <Route path="/view/*" element={<ImageViewerPage />} />
-        <Route path="/slideshow" element={<SlideshowPage />} />
-        <Route path="/party" element={<PartyHostPage />} />
-        <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
-        <Route
-          path="/watch/*"
-          element={
-            <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
-              <LazyPlayerPage />
-            </Suspense>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-      <RemoteMessage message={remote.message} onDismiss={remote.dismissMessage} />
-      <HiddenUndoNotice profileID={profileID} />
+      <ExperienceLensProvider>
+        <Routes key={profileID}>
+          <Route path="/" element={<BrowsePage />} />
+          <Route path="/n/:nodeId" element={<BrowsePage />} />
+          <Route path="/n/:nodeId/all" element={<LibraryBrowsePage />} />
+          <Route path="/n/:nodeId/collections" element={<LibraryPivotPage pivot="collections" />} />
+          <Route path="/n/:nodeId/categories" element={<LibraryPivotPage pivot="categories" />} />
+          <Route path="/n/:nodeId/feeds" element={<LibraryFeedsPage />} />
+          <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
+          <Route path="/n/:nodeId/feeds/:subscriptionId" element={<FeedCataloguePage />} />
+          <Route path="/entity/:entityId" element={<EntityPage />} />
+          <Route path="/media/*" element={<MediaDetailPage />} />
+          <Route path="/credits/*" element={<CastCrewPage />} />
+          <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+          <Route path="/collections" element={<CollectionListPage />} />
+          <Route path="/collections/:libraryId/:collectionId" element={<CollectionPage />} />
+          <Route path="/search" element={<SearchPage />} />
+          <Route path="/mydata" element={<MyDataPage />} />
+          <Route path="/favorites" element={<FavoritesPage />} />
+          <Route path="/history" element={<HistoryPage />} />
+          <Route path="/playlists" element={<PlaylistsPage />} />
+          <Route path="/playlists/smart/:smartId" element={<SmartPlaylistPage />} />
+          <Route path="/playlists/:playlistId" element={<PlaylistPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/remote" element={<RemotePage />} />
+          <Route path="/play-on" element={<PlayOnDisplayPage />} />
+          <Route path="/profiles" element={<ProfilePickerPage />} />
+          <Route path="/settings" element={<ProfileSettingsPage />} />
+          <Route path="/view/*" element={<ImageViewerPage />} />
+          <Route path="/slideshow" element={<SlideshowPage />} />
+          <Route path="/party" element={<PartyHostPage />} />
+          <Route path="/party/stage/:sessionID" element={<PartyStagePage />} />
+          <Route
+            path="/watch/*"
+            element={
+              <Suspense fallback={<div className="min-h-screen bg-scrim" />}>
+                <LazyPlayerPage />
+              </Suspense>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <LaunchLensOverlay />
+        <RemoteMessage message={remote.message} onDismiss={remote.dismissMessage} />
+        <HiddenUndoNotice profileID={profileID} />
+      </ExperienceLensProvider>
     </PlayerHost>
   );
 }

@@ -802,7 +802,34 @@ func newTestHandlerWithBytes(t *testing.T, sessionID store.SessionID, mediaID st
 	if err := handler.store.SetPrimaryMediaFile(context.Background(), mediaID, path); err != nil {
 		t.Fatal(err)
 	}
+	addMediaLibraryRoot(t, handler.store, mediaID, filepath.Dir(path))
 	return handler, token
+}
+
+// addMediaLibraryRoot makes dir a root of mediaID's Library, as a scan of that
+// folder would have it, so the direct route can open the Media's files rooted
+// on it (CORE-3652).
+func addMediaLibraryRoot(t *testing.T, st *store.Store, mediaID store.MediaID, dir string) {
+	t.Helper()
+	ctx := context.Background()
+	media, err := st.Media(ctx, mediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addLibraryRoot(t, st, media.LibraryID, dir)
+}
+
+// addLibraryRoot appends dir to libraryID's persisted roots.
+func addLibraryRoot(t *testing.T, st *store.Store, libraryID store.LibraryID, dir string) {
+	t.Helper()
+	ctx := context.Background()
+	roots, err := st.LibraryRoots(ctx, libraryID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, libraryID, append(roots, dir)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 type fakeEncryptedByteDecryptor struct {
@@ -819,6 +846,10 @@ type fakeEncryptedStreamingDecryptor struct {
 	openCalls int
 }
 
+func (f *fakeEncryptedStreamingDecryptor) OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return f.OpenDecryptReader(libraryID, ciphertext.Name(), objectClass, immutableObjectID)
+}
+
 func (f *fakeEncryptedStreamingDecryptor) OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
 	f.openCalls++
 	f.libraryID = libraryID
@@ -833,6 +864,10 @@ type testReadSeekCloser struct {
 }
 
 func (*testReadSeekCloser) Close() error { return nil }
+
+func (f *fakeEncryptedByteDecryptor) DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error) {
+	return f.DecryptBytes(libraryID, ciphertext.Name(), objectClass, immutableObjectID)
+}
 
 func (f *fakeEncryptedByteDecryptor) DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error) {
 	f.calls++
@@ -1068,12 +1103,16 @@ func TestArtworkRejectsUnknownSlot(t *testing.T) {
 }
 
 type fakeCandidatePreviewFetcher struct {
-	seen []string
-	data []byte
+	seen    []string
+	data    []byte
+	onFetch func()
 }
 
 func (f *fakeCandidatePreviewFetcher) FetchResource(_ context.Context, rawURL string) ([]byte, error) {
 	f.seen = append(f.seen, rawURL)
+	if f.onFetch != nil {
+		f.onFetch()
+	}
 	return f.data, nil
 }
 
@@ -1103,7 +1142,8 @@ func TestArtworkCandidatePreviewServesTokenGatedCachedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetcher := &fakeCandidatePreviewFetcher{data: []byte("preview bytes")}
-	handler := NewHandler(st, authService, tokens, artwork.NewService(st, nil, t.TempDir()), sessiontest.New(t, nil, t.TempDir(), nil))
+	art := artwork.NewService(st, nil, t.TempDir())
+	handler := NewHandler(st, authService, tokens, art, sessiontest.New(t, nil, t.TempDir(), nil))
 	handler.SetArtworkCandidateFetcher(fetcher)
 	req := httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+token+"/"+candidateID, nil)
 
@@ -1151,6 +1191,33 @@ func TestArtworkCandidatePreviewServesTokenGatedCachedBytes(t *testing.T) {
 	handler.ArtworkCandidate(unknownRec, httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+hiddenToken+"/"+strings.Repeat("0", 64), nil))
 	if hiddenRec.Code != http.StatusNotFound || unknownRec.Code != http.StatusNotFound || hiddenRec.Body.String() != unknownRec.Body.String() {
 		t.Fatalf("hidden status/body = %d/%q, unknown = %d/%q", hiddenRec.Code, hiddenRec.Body.String(), unknownRec.Code, unknownRec.Body.String())
+	}
+
+	racingURL := "https://img.example.test/transition.jpg"
+	if err := st.UpsertArtworkCandidate(t.Context(), "media-alpha", artwork.SlotPoster, racingURL, "demo", "lookup"); err != nil {
+		t.Fatal(err)
+	}
+	racingID := store.ArtworkCandidateID("media-alpha", artwork.SlotPoster, racingURL)
+	fetcher.onFetch = func() {
+		if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	racingRec := httptest.NewRecorder()
+	handler.ArtworkCandidate(racingRec, httptest.NewRequest(http.MethodGet, "/api/media/artwork-candidate/"+token+"/"+racingID, nil))
+	if len(fetcher.seen) != 2 || fetcher.seen[1] != racingURL {
+		t.Fatalf("fetcher saw %#v, want the transition during fetch", fetcher.seen)
+	}
+	if racingRec.Code != http.StatusNotFound || racingRec.Body.String() != unknownRec.Body.String() {
+		t.Errorf("racing response = %d %q, want the same 404 as an unknown candidate", racingRec.Code, racingRec.Body.String())
+	}
+	if _, err := os.Stat(art.PosterPath(artwork.CandidateCacheID(racingID))); !os.IsNotExist(err) {
+		t.Errorf("new cache stat = %v, want no plaintext preview", err)
+	}
+	rec = httptest.NewRecorder()
+	handler.ArtworkCandidate(rec, req)
+	if rec.Code != http.StatusNotFound || rec.Body.String() != unknownRec.Body.String() {
+		t.Fatalf("old cache response = %d %q, want the same 404 as an unknown candidate", rec.Code, rec.Body.String())
 	}
 }
 
@@ -1384,6 +1451,8 @@ func TestHLSLiveEncryptedLibraryServesTheSessionDecrypted(t *testing.T) {
 		fakeEncryptedByteDecryptor: fakeEncryptedByteDecryptor{body: []byte("plaintext-source")},
 	}
 	handler.SetEncryptedBytes(decryptor)
+	revocation := make(chan struct{})
+	handler.SetEncryptedLiveRevocation(func(store.LibraryID) <-chan struct{} { return revocation })
 
 	master := httptest.NewRecorder()
 	handler.HLS(master, httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/master.m3u8", nil))
@@ -1407,6 +1476,17 @@ func TestHLSLiveEncryptedLibraryServesTheSessionDecrypted(t *testing.T) {
 	// The source is bound by its fingerprint, never its path.
 	if decryptor.objectClass != "media-bytes" || decryptor.objectID == "" {
 		t.Fatalf("object identity = %q/%q, want media-bytes + fingerprint", decryptor.objectClass, decryptor.objectID)
+	}
+
+	// The seal arrives just after this request captures its token.
+	handler.SetEncryptedLiveRevocation(func(store.LibraryID) <-chan struct{} {
+		close(revocation)
+		return revocation
+	})
+	sealed := httptest.NewRecorder()
+	handler.HLS(sealed, httptest.NewRequest(http.MethodGet, "/api/media/hls/"+token+"/master.m3u8", nil))
+	if sealed.Code != http.StatusGone {
+		t.Fatalf("revoked master status = %d, want 410: %s", sealed.Code, sealed.Body.String())
 	}
 }
 
@@ -1867,6 +1947,10 @@ func newPrecomputedHLSTestHandler(t *testing.T, sessionID store.SessionID, media
 	if err := st.SetPrimaryMediaFile(context.Background(), mediaID, src); err != nil {
 		t.Fatal(err)
 	}
+	srcFingerprint, err := store.HashMediaFileContent(src)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cacheDir := filepath.Join(t.TempDir(), "precomputed")
 	if err := os.MkdirAll(filepath.Join(cacheDir, "720p"), 0o700); err != nil {
 		t.Fatal(err)
@@ -1880,7 +1964,7 @@ func newPrecomputedHLSTestHandler(t *testing.T, sessionID store.SessionID, media
 	if err := st.UpsertPlaybackRendition(context.Background(), store.PlaybackRendition{
 		ID:                 "cached-hls",
 		MediaID:            mediaID,
-		ContentFingerprint: "sha256:cached-hls",
+		ContentFingerprint: srcFingerprint,
 		Kind:               store.PlaybackRenditionKindHLS,
 		Status:             store.PlaybackRenditionReady,
 		RungID:             "720p",
@@ -2194,15 +2278,19 @@ type fakeArtworkScaler struct {
 	scaleErr error
 }
 
-func (fakeArtworkScaler) FrameGrab(_ context.Context, _ string, _ float64, _ int, _ string) error {
-	return nil
+func (fakeArtworkScaler) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, nil
 }
 
-func (f fakeArtworkScaler) ScaleImage(_ context.Context, _ string, _ int, dst string) error {
-	if f.scaleErr != nil {
-		return f.scaleErr
+func (s fakeArtworkScaler) ScaleArtwork(ctx context.Context, _ string, width int, png bool) ([]byte, error) {
+	return s.NormalizeArtwork(ctx, nil, width, png)
+}
+
+func (s fakeArtworkScaler) NormalizeArtwork(_ context.Context, _ []byte, _ int, _ bool) ([]byte, error) {
+	if s.scaleErr != nil {
+		return nil, s.scaleErr
 	}
-	return os.WriteFile(dst, []byte("scaled jpeg bytes"), 0o600)
+	return []byte("scaled jpeg bytes"), nil
 }
 
 func newArtworkScalerTestHandler(t *testing.T, scaleErr error) (*Handler, *artwork.Service) {

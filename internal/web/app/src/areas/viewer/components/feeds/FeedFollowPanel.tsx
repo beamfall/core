@@ -1,29 +1,55 @@
-import { type FormEvent, useId, useState } from "react";
+import { Play } from "lucide-react";
+import { type FormEvent, useId, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { graphqlErrorCode } from "@/lib/api";
 import {
+  type FeedPreview,
   type FeedSearchResult,
   type FeedSubscription,
+  type FeedSuggestion,
+  type FeedTrendingResult,
   followFeed,
+  previewFeed,
   searchFeeds,
+  setFollow,
 } from "@/lib/graphql";
-import { useT } from "@/lib/i18n";
+import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useViewerIdentity } from "@/lib/session";
 import {
   asFeedURL,
+  canDiscoverFeedURL,
   DEFAULT_LATEST_N,
   errorClassKey,
   FOLLOW_POLICIES,
+  feedSearchErrorMessage,
   followErrorClass,
   policyHintKey,
   policyLabelKey,
 } from "../../lib/feeds";
+import { mediaPath } from "../../lib/mediaAddress";
+import { playState } from "../../lib/trackList";
+import { preloadPlayer } from "../../player/preload";
+import { FeedDiscover } from "./FeedDiscover";
 
 type SearchState =
   | { kind: "idle" }
   | { kind: "searching" }
-  | { kind: "failed" }
+  | { kind: "failed"; message?: string }
   | { kind: "results"; query: string; results: FeedSearchResult[] }
   | { kind: "address"; feedURL: string };
+
+/** The language and region subtags of a BCP 47 tag ("zh-Hant-TW" is zh and tw). */
+function localeSubtags(locale: string): { language?: string; region?: string } {
+  try {
+    const parsed = new Intl.Locale(locale);
+    return { language: parsed.language.toLowerCase(), region: parsed.region?.toLowerCase() };
+  } catch {
+    const [language, region] = locale.split("-");
+    return { language: language?.toLowerCase(), region: region?.toLowerCase() };
+  }
+}
 
 // Follow a feed (CORE-2957): search the plugins' feed directories or paste a
 // feed address, pick how entries download (Latest 3 by default), then Follow.
@@ -37,45 +63,72 @@ export function FeedFollowPanel({
   onFollowed: (subscription: FeedSubscription) => void;
 }) {
   const t = useT();
+  const identity = useViewerIdentity();
+  const navigate = useNavigate();
+  const [previewOpen, setPreviewOpen] = useState<string | null>(null);
+  const [previews, setPreviews] = useState<Record<string, FeedPreview>>({});
+  const [previewError, setPreviewError] = useState<
+    "feedsPreviewFailed" | "feedsPreviewPlayFailed" | null
+  >(null);
   const id = useId();
+  const locale = useDisplayLocale();
   const [input, setInput] = useState("");
   const [state, setState] = useState<SearchState>({ kind: "idle" });
+  // Bumped by each search and each clear, so a search answered after the
+  // field changed cannot replace what is showing now.
+  const searchSeq = useRef(0);
   const [policy, setPolicy] = useState<string>("latest");
   const [following, setFollowing] = useState<string | null>(null);
   const [followed, setFollowed] = useState<Set<string>>(() => new Set());
   // null: no failure; "" a failure without a classified cause.
   const [followFailed, setFollowFailed] = useState<string | null>(null);
 
+  const { language, region } = localeSubtags(locale);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     const value = input.trim();
-    if (!value) return;
+    const seq = ++searchSeq.current;
     setFollowFailed(null);
+    if (!value) {
+      setState({ kind: "idle" });
+      return;
+    }
     const feedURL = asFeedURL(value);
-    if (feedURL) {
+    if (feedURL && !canDiscoverFeedURL(feedURL)) {
       setState({ kind: "address", feedURL });
       return;
     }
     setState({ kind: "searching" });
     try {
-      const results = await searchFeeds(value);
+      const results = await searchFeeds(feedURL ?? value);
+      if (seq !== searchSeq.current) return;
+      if (feedURL && results.length === 0) {
+        setState({ kind: "address", feedURL });
+        return;
+      }
       setState({ kind: "results", query: value, results });
-    } catch {
-      setState({ kind: "failed" });
+    } catch (err) {
+      if (seq !== searchSeq.current) return;
+      if (feedURL && (graphqlErrorCode(err) !== "INVALID" || hasOpaqueQuery(feedURL))) {
+        // Keep direct Follow available when discovery fails on quota (THROTTLED),
+        // the 1 MiB discovery cap, an upstream error, or an opaque query that
+        // followFeed still accepts for a valid HTTPS feed URL.
+        setState({ kind: "address", feedURL });
+        return;
+      }
+      setState({ kind: "failed", message: feedSearchErrorMessage(err) });
     }
   }
 
-  async function follow(feedURL: string) {
-    setFollowing(feedURL);
+  // key names the row in `following` and `followed`: a feed address, or
+  // "sub:<id>" for a suggestion, which is followed by its Subscription id.
+  async function runFollow(key: string, action: () => Promise<void>) {
+    setFollowing(key);
     setFollowFailed(null);
     try {
-      const subscription = await followFeed(feedURL, {
-        libraryID,
-        downloadPolicy: policy,
-        latestN: policy === "latest" ? DEFAULT_LATEST_N : undefined,
-      });
-      setFollowed((prev) => new Set(prev).add(feedURL));
-      onFollowed(subscription);
+      await action();
+      setFollowed((prev) => new Set(prev).add(key));
     } catch (err) {
       setFollowFailed(followErrorClass(err));
     } finally {
@@ -83,18 +136,210 @@ export function FeedFollowPanel({
     }
   }
 
-  function followButton(feedURL: string, title: string) {
-    const done = followed.has(feedURL);
+  async function togglePreview(feedURL: string) {
+    if (previewOpen === feedURL) {
+      setPreviewOpen(null);
+      return;
+    }
+    setPreviewOpen(feedURL);
+    setPreviewError(null);
+    if (previews[feedURL]) return;
+    try {
+      const preview = await previewFeed(feedURL, { libraryID });
+      setPreviews((prev) => ({ ...prev, [feedURL]: preview }));
+    } catch {
+      setPreviewError("feedsPreviewFailed");
+    }
+  }
+
+  // The server registers the episode's stream and answers with the Media it
+  // plays as; the ordinary player takes it from there. No Subscription exists.
+  async function playPreview(feedURL: string, entryID: string, title: string) {
+    setPreviewError(null);
+    try {
+      const preview = await previewFeed(feedURL, { libraryID, entryID });
+      if (!preview.mediaID) throw new Error("no media");
+      navigate(mediaPath("watch", preview.mediaID), {
+        state: playState(identity, [], { id: preview.mediaID, title }),
+      });
+    } catch {
+      setPreviewError("feedsPreviewPlayFailed");
+    }
+  }
+
+  function previewPanel(feedURL: string, title: string) {
+    if (previewOpen !== feedURL) return null;
+    const preview = previews[feedURL];
+    return (
+      <div className="ml-12 flex flex-col gap-1" data-preview={feedURL}>
+        {!preview && !previewError && (
+          <span role="status" className="text-sm text-[var(--text-muted)]">
+            {t("feedsPreviewLoading")}
+          </span>
+        )}
+        {previewError && (
+          <span role="alert" className="text-sm text-[var(--text-muted)]">
+            {t(previewError)}
+          </span>
+        )}
+        {preview && (
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {preview.entries.map((entry) => {
+              const entryTitle = entry.title || t("feedsUntitled");
+              return (
+                <li key={entry.entryID} className="flex items-center gap-3 py-1">
+                  <button
+                    type="button"
+                    className="bf-row-play"
+                    aria-label={t("feedsPreviewPlay", { title: entryTitle })}
+                    onClick={() => void playPreview(feedURL, entry.entryID, entryTitle)}
+                    onPointerEnter={preloadPlayer}
+                    onFocus={preloadPlayer}
+                  >
+                    <Play aria-hidden />
+                  </button>
+                  <span className="min-w-0 flex-1 break-words text-sm">{entryTitle}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <span className="sr-only">{title}</span>
+      </div>
+    );
+  }
+
+  function follow(feedURL: string) {
+    return runFollow(feedURL, async () => {
+      onFollowed(
+        await followFeed(feedURL, {
+          libraryID,
+          downloadPolicy: policy,
+          latestN: policy === "latest" ? DEFAULT_LATEST_N : undefined,
+        }),
+      );
+    });
+  }
+
+  // A suggestion is already on this server: follow its Subscription for this
+  // profile instead of adding the feed again.
+  function followSuggestion(subscriptionID: string) {
+    return runFollow(`sub:${subscriptionID}`, async () => {
+      await setFollow(subscriptionID, true);
+    });
+  }
+
+  function followButton(key: string, title: string, onFollow: () => Promise<void>) {
+    const done = followed.has(key);
     return (
       <Button
         type="button"
         size="sm"
         disabled={done || following !== null}
         aria-label={done ? undefined : t("feedsFollowLabel", { title })}
-        onClick={() => void follow(feedURL)}
+        onClick={() => void onFollow()}
       >
         {done ? t("feedsFollowingNow") : t("feedsFollow")}
       </Button>
+    );
+  }
+
+  // Every Discover result says where it came from (provenance, CORE-2966).
+  function trendingSourceKey(source: string) {
+    switch (source) {
+      case "directory-index":
+        return "feedsTrendingSourceIndex";
+      case "directory-chart":
+        return "feedsTrendingSourceChart";
+      case "directory-search":
+        return "feedsTrendingSourceSearch";
+      case "local":
+        return "feedsSuggestionSourceLocal";
+      default:
+        return null;
+    }
+  }
+
+  function resultRow(row: {
+    key: string;
+    title: string;
+    artworkURL?: string | null;
+    source?: string;
+    description?: string | null;
+    onFollow: () => Promise<void>;
+    // A feed address the row can preview before following (CORE-3672).
+    // Suggestions have none: they never expose a feed address (CORE-2966).
+    previewURL?: string;
+  }) {
+    const title = row.title || t("feedsUntitled");
+    const sourceKey = row.source ? trendingSourceKey(row.source) : null;
+    const previewURL = row.previewURL;
+    return (
+      <li key={row.key} className="flex flex-col gap-2">
+        <div className="flex items-center gap-3">
+          <FeedArtwork title={title} src={row.artworkURL} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="font-medium">{title}</span>
+              {sourceKey && (
+                <span className="text-xs text-[var(--text-muted)]">{t(sourceKey)}</span>
+              )}
+            </div>
+            {row.description && (
+              <span className="break-words text-sm text-[var(--text-muted)]">
+                {brief(row.description)}
+              </span>
+            )}
+          </div>
+          {previewURL && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-expanded={previewOpen === previewURL}
+              onClick={() => void togglePreview(previewURL)}
+            >
+              {previewOpen === previewURL ? t("feedsPreviewHide") : t("feedsPreviewShow")}
+            </Button>
+          )}
+          {followButton(row.key, title, row.onFollow)}
+        </div>
+        {previewURL && previewPanel(previewURL, title)}
+      </li>
+    );
+  }
+
+  function resultList(results: ReadonlyArray<FeedSearchResult | FeedTrendingResult>) {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {results.map((result) =>
+          resultRow({
+            key: result.feedURL,
+            title: result.title,
+            artworkURL: result.artworkURL,
+            source: "source" in result ? result.source : undefined,
+            description: result.description,
+            onFollow: () => follow(result.feedURL),
+            previewURL: result.feedURL,
+          }),
+        )}
+      </ul>
+    );
+  }
+
+  function suggestionList(items: ReadonlyArray<FeedSuggestion>) {
+    return (
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {items.map((item) =>
+          resultRow({
+            key: `sub:${item.subscriptionID}`,
+            title: item.title,
+            artworkURL: item.artworkURL,
+            source: item.source,
+            onFollow: () => followSuggestion(item.subscriptionID),
+          }),
+        )}
+      </ul>
     );
   }
 
@@ -114,7 +359,15 @@ export function FeedFollowPanel({
           className="max-w-xl flex-1"
           placeholder={t("feedsSearchLabel")}
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            setInput(next);
+            if (!next.trim()) {
+              // Clearing the field leaves any search and shows Trending again.
+              searchSeq.current++;
+              setState({ kind: "idle" });
+            }
+          }}
         />
         <Button type="submit" variant="outline" disabled={state.kind === "searching"}>
           {t("feedsSearchButton")}
@@ -146,7 +399,7 @@ export function FeedFollowPanel({
         )}
         {state.kind === "failed" && (
           <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
-            {t("feedsSearchFailed")}
+            {state.message || t("feedsSearchFailed")}
           </p>
         )}
         {state.kind === "results" && state.results.length === 0 && (
@@ -170,31 +423,24 @@ export function FeedFollowPanel({
               <span className="font-medium">{t("feedsPastedURL")}</span>
               <span className="break-all text-sm text-[var(--text-muted)]">{state.feedURL}</span>
             </div>
-            {followButton(state.feedURL, t("feedsPastedURL"))}
+            {followButton(state.feedURL, t("feedsPastedURL"), () => follow(state.feedURL))}
           </li>
         </ul>
       )}
-      {state.kind === "results" && state.results.length > 0 && (
-        <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {state.results.map((result) => {
-            const title = result.title || t("feedsUntitled");
-            return (
-              <li key={result.feedURL} className="flex items-center gap-3">
-                <FeedArtwork title={title} src={result.artworkURL} />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="font-medium">{title}</span>
-                  {result.description && (
-                    <span className="break-words text-sm text-[var(--text-muted)]">
-                      {brief(result.description)}
-                    </span>
-                  )}
-                </div>
-                {followButton(result.feedURL, title)}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {state.kind === "results" && state.results.length > 0 && resultList(state.results)}
+      {/* Kept mounted while a search shows, so clearing the field returns to
+          Discover without fetching it again. */}
+      <div
+        hidden={state.kind !== "idle"}
+        className={state.kind === "idle" ? "flex flex-col gap-4" : "hidden"}
+      >
+        <FeedDiscover
+          language={language}
+          region={region}
+          renderResults={resultList}
+          renderSuggestions={suggestionList}
+        />
+      </div>
     </section>
   );
 }
@@ -213,6 +459,14 @@ function FeedArtwork({ title, src }: { title: string; src?: string | null }) {
       {title.trim().charAt(0).toUpperCase()}
     </span>
   );
+}
+
+function hasOpaqueQuery(feedURL: string): boolean {
+  try {
+    return new URL(feedURL).search.includes(";");
+  } catch {
+    return false;
+  }
 }
 
 /** A search result's description cut to a few lines' worth at a word break,

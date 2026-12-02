@@ -63,7 +63,9 @@ func accessRequestInfo(r store.AccessRequest) AccessRequestInfo {
 
 // requestAccess raises a pending access request for a Locked item (ADR-0113
 // §2.2). Only a managed Profile may request — the managed-kind check IS the
-// authorization (an adult has the Reveal path, not an access-request gate).
+// authorization (an adult has the Reveal path, not an access-request gate) —
+// and only for a Media it can see and that is Locked for it; anything else
+// gets errMediaNotRequestable and writes no row.
 // Dedup: a second tap while a request is pending returns the existing row (the
 // store's partial-index idempotent INSERT). On create, every adult Profile's
 // inbox is notified and the push fan-out fires (best-effort).
@@ -80,6 +82,9 @@ func (h *Handler) requestAccess(ctx context.Context, scope auth.Scope, req reque
 	mediaID := trimmedVariable(req, "mediaID")
 	if mediaID == "" {
 		return AccessRequestInfo{}, clientError("mediaID is required")
+	}
+	if err := h.requireRequestableMedia(ctx, scope, store.MediaID(mediaID)); err != nil {
+		return AccessRequestInfo{}, err
 	}
 	now := time.Now().UTC()
 	created, err := h.store.CreateAccessRequest(ctx, store.AccessRequestInput{
@@ -99,6 +104,35 @@ func (h *Handler) requestAccess(ctx context.Context, scope auth.Scope, req reque
 		return AccessRequestInfo{}, err
 	}
 	return accessRequestInfo(created), nil
+}
+
+// errMediaNotRequestable (NOT_FOUND) is the one answer requestAccess gives for an unknown
+// id, Media the caller cannot browse (hide-mode ceiling, unrevealed restricted
+// Library, ungranted or Sealed Library) and Media it can already play, so the
+// mutation is not an existence oracle (CORE-3797).
+var errMediaNotRequestable = clientError("media not found")
+
+// requireRequestableMedia admits only Media that passes the caller's browse
+// filter and is Locked for it: ADR-0113 limits a request to visible-but-blocked
+// items. Store "not found" answers collapse into errMediaNotRequestable; any
+// other failure is an internal error and passes through.
+func (h *Handler) requireRequestableMedia(ctx context.Context, scope auth.Scope, id store.MediaID) error {
+	filter := scope.LibraryFilter()
+	if _, err := h.store.Media(ctx, id, filter); err != nil {
+		var notFound store.ValidationError
+		if errors.As(err, &notFound) {
+			return errMediaNotRequestable
+		}
+		return err
+	}
+	locked, err := h.store.LockedMediaIDs(ctx, filter, []store.MediaID{id})
+	if err != nil {
+		return err
+	}
+	if !locked[id] {
+		return errMediaNotRequestable
+	}
+	return nil
 }
 
 // resolveAccessRequest resolves a pending access request.
@@ -270,6 +304,36 @@ func (h *Handler) pendingAccessRequests(ctx context.Context, scope auth.Scope, r
 	return out, nil
 }
 
+// annotateMediaAccess fills MediaInfo.Locked and, for a managed Profile,
+// MediaInfo.AccessRequest. Locked reuses the rule browse cards use
+// (LockedMediaIDs); a locked read drops the credits and attribution a card
+// never shows. The request lookup is keyed by the caller's own ProfileID.
+func (h *Handler) annotateMediaAccess(ctx context.Context, scope auth.Scope, info *MediaInfo) error {
+	id := store.MediaID(info.ID)
+	locked, err := h.store.LockedMediaIDs(ctx, scope.LibraryFilter(), []store.MediaID{id})
+	if err != nil {
+		return err
+	}
+	if locked[id] {
+		info.Locked = true
+		info.Credits = nil
+		info.MetadataAttribution = nil
+	}
+	if scope.Profile != store.ProfileManaged || scope.ProfileID == "" {
+		return nil
+	}
+	r, err := h.store.LatestAccessRequestForProfileMedia(ctx, scope.ProfileID, id, time.Now().UTC())
+	if errors.Is(err, store.ErrAccessRequestNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	out := accessRequestInfo(r)
+	info.AccessRequest = &out
+	return nil
+}
+
 // notifyAdultsOfAccessRequest drops an inbox notification for every adult
 // Profile and fires the push fan-out (best-effort). The inbox is the durable
 // record; the push is the real-time accelerator.
@@ -283,17 +347,19 @@ func (h *Handler) notifyAdultsOfAccessRequest(ctx context.Context, r store.Acces
 		if p.Kind != store.ProfileAdult {
 			continue
 		}
-		notificationID := "acreq-" + string(p.ID) + "-" + r.ID
-		if err := h.store.CreateNotification(ctx, store.Notification{
-			ID:                 notificationID,
+		legacyID := "acreq-" + string(p.ID) + "-" + r.ID
+		notificationID, err := h.store.CreateRequestNotification(ctx, store.Notification{
 			RecipientProfileID: p.ID,
 			Kind:               store.NotificationAccessRequest,
 			Title:              storedNotificationTitle(store.NotificationAccessRequest),
 			Ref:                r.ID,
-		}); err != nil {
+		}, legacyID)
+		if err != nil {
 			return err
 		}
-		pushTargets = append(pushTargets, PushNotificationTarget{ProfileID: p.ID, NotificationID: notificationID})
+		if notificationID != "" {
+			pushTargets = append(pushTargets, PushNotificationTarget{ProfileID: p.ID, NotificationID: notificationID})
+		}
 	}
 	if h.accessRequestPusher != nil {
 		_ = h.accessRequestPusher.Push(ctx, pushTargets)

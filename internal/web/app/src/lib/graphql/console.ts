@@ -44,6 +44,7 @@ import type {
   OperationsGovernorInfo,
   PlaybackCacheInfo,
   PlaybackCacheOpResult,
+  PlayerControllersInfo,
   PlayHistoryFilter,
   PlayInfo,
   PlayStatsFilter,
@@ -121,7 +122,7 @@ export async function checkRemoteAccessReachability(
 // --- Console config: workers + plugin activation (ADR-0013) ---------------
 
 const CONSOLE_CONFIG_FIELDS =
-  "backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes plugins { id displayName active controlPolicy config { name type label required default value configured options { value label } } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { name type label required default value configured options { value label } } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }";
+  "backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { name type label required default value configured options { value label } } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { name type label required default value configured options { value label } } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }";
 
 const CONSOLE_CONFIG_QUERY = `query ConsoleConfig { consoleConfig { ${CONSOLE_CONFIG_FIELDS} } }`;
 
@@ -239,9 +240,11 @@ export interface ConsoleConfigPatch {
   sessionLifetimeDays?: number;
   /** Admin Session length in minutes; 0 means it never expires (CORE-2303). */
   adminSessionMinutes?: number;
+  /** Serve photos without location and device metadata (CORE-3805). */
+  stripPhotoMetadata?: boolean;
 }
 
-const SET_CONSOLE_CONFIG_MUTATION = `mutation SetConsoleConfig($backgroundWorkers: Int, $updateCheckEnabled: Boolean, $updateCheckChannel: String, $remoteEnrollmentEnabled: Boolean, $remoteMaxBitrate: Int, $viewerPairingCodesDisabled: Boolean, $eventsRetentionDays: Int, $sessionLifetimeDays: Int, $adminSessionMinutes: Int) { setConsoleConfig(backgroundWorkers: $backgroundWorkers, updateCheckEnabled: $updateCheckEnabled, updateCheckChannel: $updateCheckChannel, remoteEnrollmentEnabled: $remoteEnrollmentEnabled, remoteMaxBitrate: $remoteMaxBitrate, viewerPairingCodesDisabled: $viewerPairingCodesDisabled, eventsRetentionDays: $eventsRetentionDays, sessionLifetimeDays: $sessionLifetimeDays, adminSessionMinutes: $adminSessionMinutes) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const SET_CONSOLE_CONFIG_MUTATION = `mutation SetConsoleConfig($backgroundWorkers: Int, $updateCheckEnabled: Boolean, $updateCheckChannel: String, $remoteEnrollmentEnabled: Boolean, $remoteMaxBitrate: Int, $viewerPairingCodesDisabled: Boolean, $eventsRetentionDays: Int, $sessionLifetimeDays: Int, $adminSessionMinutes: Int, $stripPhotoMetadata: Boolean) { setConsoleConfig(backgroundWorkers: $backgroundWorkers, updateCheckEnabled: $updateCheckEnabled, updateCheckChannel: $updateCheckChannel, remoteEnrollmentEnabled: $remoteEnrollmentEnabled, remoteMaxBitrate: $remoteMaxBitrate, viewerPairingCodesDisabled: $viewerPairingCodesDisabled, eventsRetentionDays: $eventsRetentionDays, sessionLifetimeDays: $sessionLifetimeDays, adminSessionMinutes: $adminSessionMinutes, stripPhotoMetadata: $stripPhotoMetadata) { ${CONSOLE_CONFIG_FIELDS} } }`;
 
 /** SetConsoleConfig — partially update Console runtime config. */
 export async function setConsoleConfig(
@@ -500,7 +503,8 @@ export async function terminateSession(
 
 // --- Device administration (ADR-0081) -------------------------------------
 
-const DEVICES_QUERY = "query Devices { devices { deviceID name role revoked current signedIn } }";
+const DEVICES_QUERY =
+  "query Devices { devices { deviceID name role revoked current signedIn playerProfileID playerDisplayName } }";
 
 /** Devices — every enrolled device for the Console administration list. */
 export async function fetchDevices(signal?: AbortSignal): Promise<DeviceInfo[]> {
@@ -559,6 +563,97 @@ export async function setDeviceRole(
     signal,
   );
   return data.setDeviceRole;
+}
+
+// --- Player displays (ADR-0240) --------------------------------------------
+
+const DEVICE_FIELDS =
+  "deviceID name role revoked current signedIn playerProfileID playerDisplayName";
+
+const SET_DEVICE_PLAYER_BINDING_MUTATION = `mutation SetDevicePlayerBinding($deviceID: String!, $profileID: String!, $displayName: String) { setDevicePlayerBinding(deviceID: $deviceID, profileID: $profileID, displayName: $displayName) { ${DEVICE_FIELDS} } }`;
+
+/** SetDevicePlayerBinding — bind a Device to a Player Profile as a player display (D2). */
+export async function setDevicePlayerBinding(
+  deviceID: string,
+  profileID: string,
+  displayName?: string,
+  signal?: AbortSignal,
+): Promise<DeviceInfo> {
+  const vars: Record<string, unknown> = { deviceID, profileID };
+  if (displayName) vars.displayName = displayName;
+  const data = await graphql<{ setDevicePlayerBinding: DeviceInfo }>(
+    SET_DEVICE_PLAYER_BINDING_MUTATION,
+    vars,
+    signal,
+  );
+  return data.setDevicePlayerBinding;
+}
+
+const CLEAR_DEVICE_PLAYER_BINDING_MUTATION = `mutation ClearDevicePlayerBinding($deviceID: String!) { clearDevicePlayerBinding(deviceID: $deviceID) { ${DEVICE_FIELDS} } }`;
+
+/** ClearDevicePlayerBinding — return a bound Device to an ordinary viewer (D2). */
+export async function clearDevicePlayerBinding(
+  deviceID: string,
+  signal?: AbortSignal,
+): Promise<DeviceInfo> {
+  const data = await graphql<{ clearDevicePlayerBinding: DeviceInfo }>(
+    CLEAR_DEVICE_PLAYER_BINDING_MUTATION,
+    { deviceID },
+    signal,
+  );
+  return data.clearDevicePlayerBinding;
+}
+
+const CONTROLLERS_FIELDS = "playerControllers { profileID allAdults include exclude }";
+
+const PLAYER_PROFILES_QUERY = `query PlayerProfiles { playerProfiles { id name kind libraryIDs walkUpEnabled ${CONTROLLERS_FIELDS} } }`;
+
+/** A Player Profile as the Console lists it, with its controllers (D1, D4, D7). */
+export type PlayerProfileAdminInfo = ProfileAdminInfo & {
+  playerControllers?: PlayerControllersInfo | null;
+};
+
+/**
+ * fetchPlayerProfiles — the household's Player Profiles. `profiles` leaves
+ * them out because it backs the viewer's picker, so the Console reads them
+ * from this owner-only listing.
+ */
+export async function fetchPlayerProfiles(signal?: AbortSignal): Promise<PlayerProfileAdminInfo[]> {
+  const data = await graphql<{
+    playerProfiles: Omit<PlayerProfileAdminInfo, "disabled">[] | null;
+  }>(PLAYER_PROFILES_QUERY, {}, signal);
+  return (data.playerProfiles ?? []).map((p) => ({ ...p, disabled: false }));
+}
+
+const SET_PLAYER_WALK_UP_MUTATION =
+  "mutation SetPlayerWalkUp($profileID: String!, $enabled: Boolean!) { setPlayerWalkUp(profileID: $profileID, enabled: $enabled) { id walkUpEnabled } }";
+
+/** SetPlayerWalkUp — turn walk-up browsing on or off for a Player Profile (D7). */
+export async function setPlayerWalkUp(
+  profileID: string,
+  enabled: boolean,
+  signal?: AbortSignal,
+): Promise<{ id: string; walkUpEnabled: boolean }> {
+  const data = await graphql<{ setPlayerWalkUp: { id: string; walkUpEnabled: boolean } }>(
+    SET_PLAYER_WALK_UP_MUTATION,
+    { profileID, enabled },
+    signal,
+  );
+  return data.setPlayerWalkUp;
+}
+
+const SET_PLAYER_CONTROLLERS_MUTATION = `mutation SetPlayerControllers($profileID: String!, $allAdults: Boolean, $include: [String!], $exclude: [String!]) { setPlayerControllers(profileID: $profileID, allAdults: $allAdults, include: $include, exclude: $exclude) { id ${CONTROLLERS_FIELDS} } }`;
+
+/** SetPlayerControllers — replace a Player Profile's controllers list (D4). */
+export async function setPlayerControllers(
+  profileID: string,
+  controllers: { allAdults: boolean; include: string[]; exclude: string[] },
+  signal?: AbortSignal,
+): Promise<PlayerControllersInfo | null> {
+  const data = await graphql<{
+    setPlayerControllers: { id: string; playerControllers?: PlayerControllersInfo | null };
+  }>(SET_PLAYER_CONTROLLERS_MUTATION, { profileID, ...controllers }, signal);
+  return data.setPlayerControllers.playerControllers ?? null;
 }
 
 // --- Playback rendition cache (ADR-0057, PLAY-7) --------------------------
@@ -1474,4 +1569,117 @@ export async function fetchServerLogs(
     signal,
   );
   return data.serverLogs;
+}
+
+const REQUEST_ACCESS_MUTATION =
+  "mutation RequestAccess($mediaID: String!) { requestaccess(mediaID: $mediaID) { id profileID mediaID status verdict createdAt ttlExpiresAt responder } }";
+
+/**
+ * requestAccess — a managed Profile asks an adult for one locked item
+ * (ADR-0113 §2.2). Deduplicated server-side: one pending request per
+ * (Profile, Media).
+ */
+export async function requestAccess(
+  mediaID: string,
+  signal?: AbortSignal,
+): Promise<import("./types").AccessRequestInfo> {
+  const data = await graphql<{ requestaccess: import("./types").AccessRequestInfo }>(
+    REQUEST_ACCESS_MUTATION,
+    { mediaID },
+    signal,
+  );
+  return data.requestaccess;
+}
+
+const PENDING_ACCESS_REQUESTS_QUERY =
+  "query PendingAccessRequests { pendingaccessrequests { id profileID mediaID status verdict createdAt ttlExpiresAt responder } }";
+
+/**
+ * pendingAccessRequests — an adult sees every pending request (the approval
+ * inbox); a managed Profile sees its own (the "waiting" state). ADR-0113 §2.2.
+ */
+export async function pendingAccessRequests(
+  signal?: AbortSignal,
+): Promise<import("./types").AccessRequestInfo[]> {
+  const data = await graphql<{
+    pendingaccessrequests: import("./types").AccessRequestInfo[];
+  }>(PENDING_ACCESS_REQUESTS_QUERY, {}, signal);
+  return data.pendingaccessrequests ?? [];
+}
+
+const RESOLVE_ACCESS_REQUEST_MUTATION =
+  "mutation ResolveAccessRequest($id: String!, $verdict: String) { resolveaccessrequest(id: $id, verdict: $verdict) { id profileID mediaID status verdict createdAt ttlExpiresAt responder } }";
+
+/**
+ * resolveAccessRequest — an adult grants or denies a pending request
+ * (ADR-0113 §2.3). First adult to respond wins.
+ */
+export async function resolveAccessRequest(
+  id: string,
+  verdict: "granted" | "denied" | "suppressed",
+  signal?: AbortSignal,
+): Promise<import("./types").AccessRequestInfo> {
+  const data = await graphql<{ resolveaccessrequest: import("./types").AccessRequestInfo }>(
+    RESOLVE_ACCESS_REQUEST_MUTATION,
+    { id, verdict },
+    signal,
+  );
+  return data.resolveaccessrequest;
+}
+
+const EXTENSION_FIELDS =
+  "id profileID triggerSource status grantMinutes createdAt expiresAt responder";
+
+const REQUEST_EXTENSION_MUTATION = `mutation RequestExtension($remainingMinutes: Int, $triggerSource: String) { requestExtension(remainingMinutes: $remainingMinutes, triggerSource: $triggerSource) { ${EXTENSION_FIELDS} } }`;
+
+/**
+ * requestExtension — a managed Profile asks every adult for more time when a
+ * limit ends (ADR-0039 §2.1). The Profile comes from the session.
+ */
+export async function requestExtension(
+  input: { remainingMinutes?: number; triggerSource?: "schedule" | "cap" | "budget" } = {},
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ requestExtension: import("./types").ExtensionRequestInfo }>(
+    REQUEST_EXTENSION_MUTATION,
+    input,
+    signal,
+  );
+  return data.requestExtension;
+}
+
+const RESPOND_EXTENSION_MUTATION = `mutation RespondExtension($id: String!, $approve: Boolean, $grant: String) { respondExtension(id: $id, approve: $approve, grant: $grant) { ${EXTENSION_FIELDS} } }`;
+
+/**
+ * respondExtension — an adult approves (with a grant option) or denies a
+ * pending extension request; the first responder wins (ADR-0039 §2.3). `id` is
+ * the notification ref, which carries the approval nonce.
+ */
+export async function respondExtension(
+  id: string,
+  approve: boolean,
+  grant?: import("./types").ExtensionGrantOption,
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ respondExtension: import("./types").ExtensionRequestInfo }>(
+    RESPOND_EXTENSION_MUTATION,
+    { id, approve, ...(grant ? { grant } : {}) },
+    signal,
+  );
+  return data.respondExtension;
+}
+
+const EXTENSION_REQUEST_QUERY = `query ExtensionRequest($id: String!) { extensionRequest(id: $id) { ${EXTENSION_FIELDS} } }`;
+
+/** extensionRequest — read one request, so the requester sees its outcome. */
+export async function extensionRequest(
+  id: string,
+  signal?: AbortSignal,
+): Promise<import("./types").ExtensionRequestInfo> {
+  const data = await graphql<{ extensionRequest: import("./types").ExtensionRequestInfo }>(
+    EXTENSION_REQUEST_QUERY,
+    { id },
+    signal,
+  );
+  return data.extensionRequest;
 }

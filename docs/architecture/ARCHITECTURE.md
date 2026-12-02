@@ -148,6 +148,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `hostmetrics` | In-memory one-hour ring of host CPU, memory and this server's own network traffic for the console graphs; never persisted or sent off the server | — |
 | `redact` | Secret-class and personal-detail redaction for operational log text (API keys, auth headers, URL tokens, content paths, secret-named values, home-directory user names, IP addresses) | — |
 | `lyrics` | Local lyric reads for audio files: LRC and plain-text same-name sidecars through a rooted, size-bounded open, and ID3v2 SYLT/USLT frames (CORE-1638) | — |
+| `photometa` | On-the-fly removal of EXIF/XMP/IPTC location and device metadata from JPEG, PNG, WebP, HEIF/AVIF and TIFF-based photos as a seekable view; keeps orientation and the ICC profile, never writes files (CORE-3805) | — |
 | `l10n` | Server-text localization: the vendored shared locale declaration, per-locale catalogs, request locale negotiation (profile preference, `Accept-Language`, source locale) | — |
 | `logtail` | Bounded in-memory tail of the most recent operator log lines, redacted before they are kept, for the console server-log read (CORE-1716) | — |
 | `restorestage` | Staged restore from the console: decrypts a backup into the data directory and leaves a staged marker; the next start applies it under the server lock, and a restore journal left by an interrupted apply blocks later starts (CORE-1720) | 0115 |
@@ -174,6 +175,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `qbittorrent` | Integration plugin state and job support for the qBittorrent bridge | 0020 |
 | `racefixture` | Test-only deliberately racy fixture for proving the race tier | 0121 §3 |
 | `release` | Signed release manifest, trust anchor, SBOM/provenance helpers | 0013 §A |
+| `remoteart` | Registry-gated server proxy for remote directory artwork, so clients never fetch third-party images | CORE-2966 |
 | `remoteaccess` | Direct HTTPS/ACME and self-hosted relay carrier client status for Console | 0012 §1, 0018, 0025 |
 | `reveal` | The Reveal-contract surface registry only (instance-scoped, stdlib-only); see §6 | 0004 §4, 0010 §3 |
 | `scan` | Walk → fingerprint → probe → sidecar → assemble → Identification handoff; runs as jobs | 0009 |
@@ -218,13 +220,14 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `hostmetrics` | — (leaf; host CPU, memory and own-traffic sampler behind the console graphs, CORE-1195; stdlib only, no internal deps) |
 | `redact` | — (leaf; log-text redaction shared by `jobs` and `logtail`; stdlib only, no internal deps) |
 | `lyrics` | — (leaf; local lyric reads for the `mediaLyrics` graph read; stdlib only, no internal deps) |
+| `photometa` | — (leaf; strips location and device metadata from photo bytes for `mediahttp` and `photoexport`; stdlib only, no internal deps) |
 | `l10n` | — (leaf; server-text catalogs and locale negotiation, CORE-2102; stdlib and `golang.org/x/text` only) |
 | `logtail` | redact (in-memory tail of redacted operator log lines for the console server-log read, CORE-1716) |
 | `restorestage` | store, backup (staged restore, CORE-1720: `backup` decrypts the set, `store` reads the manifest and checks the restore identity; the apply runs in `cmd/beamfall` under the server lock) |
 | `causation` | — (leaf; ADR-0125 Integration Worker global-chain budget, per-worker action rate, authenticated causation tokens, and bounded/coalesced abort feed; stdlib only) |
 | `apptest` | app, config, plugin, store (in-process E2E test harness, mirrors `store/storetest` but top-level next to `app`: boots the composition root over `httptest` for the I/O E2E track. Test-support only, never imported by production code) |
 | `ioe2e` | — (I/O E2E journey package: `io_e2e`-tagged `*_test.go` journeys only — real ffmpeg ops + harness lifecycle happy-paths — plus an empty untagged `doc.go`. Test imports are arch-walk-invisible; no production imports) |
-| `store` (+ subpackages) | serverrole, partyqueue (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors and `partyqueue` for rotation order) |
+| `store` (+ subpackages) | serverrole, partyqueue, chapters (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors, `partyqueue` for rotation order, and `chapters` to recover legacy marker identities during document publication) |
 | `governor` | — |
 | `ffmpeg` | — |
 | `reveal` | — |
@@ -256,13 +259,14 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `scan` | store, jobs, ffmpeg |
 | `migrate` | store, jobs |
 | `scrape` | plugin |
+| `remoteart` | — (leaf; CORE-2966: serves only image addresses the graph registered, through a consumer-side egress-guarded `Fetcher` seam that `app` fills with the `scrape` engine; size cap, image-type sniffing, fetch budget and bounded cache) |
 | `identify` | store, artwork, scrape, plugin, jobs (CORE-1136: the Library-wide metadata refresh job handler) |
 | `ingest` | store, jobs, scan, scrape |
 | `playback` | store, auth, ffmpeg, governor, streamtoken, encderiv — CORE-1968: live HLS for an Encrypted Library starts its transcode through the encderiv loopback source, so plaintext never leaves the protected plane |
-| `mediahttp` | store, artwork, genassets, playback, streamtoken, auth |
+| `mediahttp` | store, artwork, genassets, photometa, playback, streamtoken, auth |
 | `proxytee` | store, auth, scrape, streamtoken (ADR-0052 §2.1: Stream-Token'd proxy-tee stream + provisional→archived promotion; origin fetch through `scrape`'s SSRF gate) |
 | `offlinepack` | store, auth, streamtoken, encderiv — ADR-0098 area 6: the **generic, domain-agnostic** Offline Pack substrate. Owns pack rows/items, Pack-subject Stream Token grants (a `Grant.PackID`, not a fake Media subject), per-target validation through a `TargetResolver` plugin registry, manifest building (visible-only), and the `http.HandlerFunc` manifest/key serving with the dual revoke/relock/seal byte-denial check. Carries **no** music vocabulary — the Music target resolvers live in the Music plugin, registered via a core adapter. Mounted into `server` via the `SetProxyTee`-style `http.HandlerFunc` seam, so no `server → offlinepack` edge. |
-| `photoexport` | store — ADR-0045 §2.9 mode 2 (extends the My Data export of ADR-0036): the **bulk photo-export** job substrate. A job-substrate job walks a Custodial Library plane-aware (the global catalog, or a per-Library encrypted DB when Unsealed) and emits every **byte-exact** original plus a portable, Takeout-style sidecar manifest (album membership, EXIF, Location, captions). Read-only, free (§2.7). Encrypted-Library originals are recovered from at-rest ciphertext through a composition-wired `ByteDecryptor` seam (the same `libencrypt` path the media byte route uses); a Sealed Library is absent until Unsealed. Domain-agnostic (invariant 1) — "album membership" is a generic `(relation, kind, title)` tuple. Wired into the job registry by composition (like `offlinepack.HandleBuildJob`), so no `server → photoexport` edge. The export-time step-up authorization gate is PANEL-18, not this package. |
+| `photoexport` | store, photometa — ADR-0045 §2.9 mode 2 (extends the My Data export of ADR-0036): the **bulk photo-export** job substrate. A job-substrate job walks a Custodial Library plane-aware (the global catalog, or a per-Library encrypted DB when Unsealed) and emits every **byte-exact** original plus a portable, Takeout-style sidecar manifest (album membership, EXIF, Location, captions). While `privacy.strip_photo_metadata` is on (CORE-3806), image-class originals go through `photometa` and location fields and memberships are left out of the manifest. Read-only, free (§2.7). Encrypted-Library originals are recovered from at-rest ciphertext through a composition-wired `ByteDecryptor` seam (the same `libencrypt` path the media byte route uses); a Sealed Library is absent until Unsealed. Domain-agnostic (invariant 1) — "album membership" is a generic `(relation, kind, title)` tuple. Wired into the job registry by composition (like `offlinepack.HandleBuildJob`), so no `server → photoexport` edge. The export-time step-up authorization gate is PANEL-18, not this package. |
 | `qbittorrent` | store, jobs, jsonstate |
 | `integrationhost` | causation, store, plugin — ADR-0058/0125 third-party Integration Worker runtime: verifies native worker artifacts by hash/signing key, launches them out-of-process behind a narrow local Integration Host API (UDS, fd3 capability-token handshake, rlimit/Pdeathsig hardening), enforces the closed permission vocabulary at method granularity, and admits mutating calls through the shared `causation` leaf before delegating. Domain-agnostic; imports `store` (catalog/event/secret/audit row types) and `plugin` (the closed permission vocabulary it gates on). Reveal-filtered catalog reads, event tails, jobs, ingest, and file-mutation requests reach Core through consumer-side seams the composition root adapts, so no direct edge to those packages. |
 | `webhook` | store, jsonstate |

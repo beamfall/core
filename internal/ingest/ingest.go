@@ -55,9 +55,10 @@ const DefaultPollInterval = time.Hour
 
 // Poller fetches Subscription feeds and downloads new enclosures.
 type Poller struct {
-	store  *store.Store
-	engine *scrape.Engine
-	logger *slog.Logger
+	store                  *store.Store
+	engine                 *scrape.Engine
+	logger                 *slog.Logger
+	testLoadEntryPollDates func(context.Context, store.SubscriptionID) ([]store.SubscriptionEntry, error)
 	// fault, when non-nil, is a test-only crash seam: returning an error
 	// from a named protocol boundary abandons the entry mid-protocol with no
 	// cleanup — the same on-disk and receipt state a process kill at that
@@ -74,6 +75,41 @@ type Poller struct {
 	// certification resolves a follower's ceilings when new entries are
 	// routed to its Play Queue; nil disables routing.
 	certification func([]store.ProfileCertificationCeiling) []store.CertificationConstraint
+	// containers publishes the feed's container container and artwork after each
+	// catalogue upsert; nil disables it.
+	containers       ContainerPublisher
+	notifyNewEntries func(context.Context, []store.Notification)
+	// documents fetches the remote documents feed items link (chapters,
+	// transcripts) after each catalogue upsert; nil disables it.
+	documents DocumentPublisher
+}
+
+// ContainerPublisher turns a polled feed into its container container Entity and
+// artwork (CORE-3524). It is best-effort: an error (including an incomplete
+// artwork pass) is logged and the poller drops the feed validators so the next
+// poll refetches the full feed and retries.
+type ContainerPublisher interface {
+	PublishContainer(ctx context.Context, subscription store.Subscription, document scrape.FeedDocument, entries []scrape.FeedEntry) error
+}
+
+// SetContainerPublisher wires the container publisher. Call before polling starts.
+func (p *Poller) SetContainerPublisher(containers ContainerPublisher) { p.containers = containers }
+
+// DocumentPublisher stores the remote documents a polled feed's items link
+// for their Media (CORE-2965). data is the fetched feed body. Like
+// ContainerPublisher it is best-effort: an error is logged and the poller
+// drops the feed validators so the next poll refetches and retries.
+type DocumentPublisher interface {
+	PublishDocuments(ctx context.Context, subscription store.Subscription, data []byte, document scrape.FeedDocument) error
+}
+
+// SetDocumentPublisher wires the document publisher. Call before polling starts.
+func (p *Poller) SetDocumentPublisher(documents DocumentPublisher) { p.documents = documents }
+
+// SetNewEntryNotifier wires best-effort delivery of committed inbox events.
+// Call before polling starts.
+func (p *Poller) SetNewEntryNotifier(notify func(context.Context, []store.Notification)) {
+	p.notifyNewEntries = notify
 }
 
 // SetCertificationResolver wires the resolver used when new entries are
@@ -191,6 +227,11 @@ func Handler(p *Poller) jobs.Handler {
 // backoff) and feed-move observations. Returns how many enclosures were
 // published, resumed crash residue included.
 func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscription) (int, error) {
+	// An Encrypted Library's feed entries cannot be recorded without reaching
+	// the shared catalog (CORE-0706): refuse before any fetch or download.
+	if err := p.store.SubscriptionPrivacyCheck(ctx, subscription.ID); err != nil {
+		return 0, err
+	}
 	now := p.now()
 	root, err := filepath.Abs(subscription.Root)
 	if err != nil {
@@ -215,7 +256,28 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	if err != nil {
 		return 0, err
 	}
-	result, err := p.engine.FetchFeed(ctx, subscription.FeedURL, subscription.ETag, subscription.LastModified, authHeader)
+	prevState, hasPrevState, err := p.store.SubscriptionPollState(ctx, subscription.ID)
+	if err != nil {
+		return published, err
+	}
+	stateBound := pollStateMatchesSubscription(prevState, hasPrevState, subscription)
+	requestETag, requestLastModified := subscription.ETag, subscription.LastModified
+	// Existing validators may predate document ingest. Only a full pass
+	// makes them safe to use when the publisher is enabled.
+	if !stateBound || (p.documents != nil && !prevState.DocumentsPublished) {
+		requestETag, requestLastModified = "", ""
+	}
+	if p.documents != nil && (requestETag != "" || requestLastModified != "") {
+		// Older passes could report success while leaving off-feed bodies unpublished.
+		pending, err := p.store.HasUnpublishedSubscriptionDocuments(ctx, subscription.ID)
+		if err != nil {
+			return published, err
+		}
+		if pending {
+			requestETag, requestLastModified = "", ""
+		}
+	}
+	result, err := p.engine.FetchFeed(ctx, subscription.FeedURL, requestETag, requestLastModified, authHeader)
 	if err != nil {
 		if ctx.Err() != nil {
 			return published, err
@@ -233,22 +295,64 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	if err != nil {
 		return published, err
 	}
-	next := now.Add(clampPollInterval(DefaultPollInterval))
-	if moved {
-		next = now
-	}
 	etag, lastModified := result.ETag, result.LastModified
 	// Another observation needs the full feed. A validator from a temporary
 	// destination also cannot validate the canonical URL on the next poll.
 	if candidate || result.RedirectedTemporarily {
 		etag, lastModified = "", ""
 	}
+	nextFor := func(preEntries []store.SubscriptionEntry) (time.Time, *store.SubscriptionPollState, error) {
+		if moved {
+			return now, nil, nil
+		}
+		interval, nextState, err := p.planPollSchedule(ctx, subscription, prevState, stateBound, preEntries, result, document, now)
+		if err != nil {
+			return time.Time{}, nil, err
+		}
+		return now.Add(interval), nextState, nil
+	}
 	if result.NotModified {
-		return published, p.store.RecordSubscriptionPollSuccess(ctx, subscription, etag, lastModified, now, next)
+		next, nextState, err := nextFor(nil)
+		if err != nil {
+			return published, err
+		}
+		return published, p.store.RecordSubscriptionPollSuccessWithState(ctx, subscription, etag, lastModified, nextState, now, next)
+	}
+	var preEntries []store.SubscriptionEntry
+	if !moved {
+		preEntries, err = p.loadEntryPollDates(ctx, subscription.ID)
+		if err != nil {
+			return published, err
+		}
 	}
 	selected, catalogued, err := p.catalogue(ctx, subscription, document, now)
 	if err != nil {
 		return published, err
+	}
+	next, nextState, err := nextFor(preEntries)
+	if err != nil {
+		return published, err
+	}
+	if catalogued && p.containers != nil {
+		if err := p.containers.PublishContainer(ctx, subscription, document, catalogueEntries(document)); err != nil {
+			p.logger.Warn("container publication incomplete", "subscription", subscription.ID, "error", err)
+			// An unconditional refetch next poll: a 304 would skip the
+			// retry and leave the container or its artwork missing.
+			etag, lastModified = "", ""
+		}
+	}
+	if p.documents != nil {
+		var publishErr error
+		if catalogued {
+			publishErr = p.documents.PublishDocuments(ctx, subscription, result.Data, document)
+		}
+		if publishErr != nil {
+			p.logger.Warn("item documents incomplete", "subscription", subscription.ID, "error", publishErr)
+			etag, lastModified = "", ""
+		} else if nextState != nil {
+			// Without a catalogue there are no Media to publish documents for.
+			nextState.DocumentsPublished = true
+		}
 	}
 	// A Subscription imported without a title takes the feed's own title;
 	// a stored title is never overwritten.
@@ -294,14 +398,14 @@ func (p *Poller) pollSubscription(ctx context.Context, subscription store.Subscr
 	// A partial poll keeps the healthy feed due and clears the validators,
 	// so a 304 cannot suppress retrying the entries that failed this time.
 	if firstErr != nil {
-		return published + downloaded, errors.Join(firstErr, p.store.RecordSubscriptionPollSuccess(ctx, subscription, "", "", now, now))
+		return published + downloaded, errors.Join(firstErr, p.store.RecordSubscriptionPollSuccessWithState(ctx, subscription, "", "", nextState, now, now))
 	}
 	// Only a fully clean poll sweeps: any owned staging artifact still
 	// present after recovery and this poll is no longer needed.
 	if err := sweepStaleArtifacts(subscription.Root, subscription.ID); err != nil {
 		return published + downloaded, err
 	}
-	return published + downloaded, p.store.RecordSubscriptionPollSuccess(ctx, subscription, etag, lastModified, now, next)
+	return published + downloaded, p.store.RecordSubscriptionPollSuccessWithState(ctx, subscription, etag, lastModified, nextState, now, next)
 }
 
 // ingestEntry lands one feed entry crash-durably. The payload stages first

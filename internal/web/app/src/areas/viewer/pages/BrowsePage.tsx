@@ -2,6 +2,8 @@ import { Pencil } from "lucide-react";
 import { useState } from "react";
 import { Navigate, useParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
+import { useExperienceLens } from "@/components/chrome/experienceLens";
+import { ModeLensPill } from "@/components/chrome/ModeLensPill";
 import { Button } from "@/components/ui/button";
 import { displayString } from "@/lib/display";
 import type { NavigationNode, Section } from "@/lib/graphql/types";
@@ -10,12 +12,16 @@ import { requestManifestRefresh } from "@/lib/manifestRefresh";
 import { findNodeBySlug, HOME_NODE_ID, nodePath, nodeSlug } from "@/lib/nodePath";
 import { useSession } from "@/lib/session";
 import { HomeEditor } from "../components/HomeEditor";
+import { HomeFocusSwitcher } from "../components/HomeFocusSwitcher";
+import { HomeMediaViewControl } from "../components/HomeMediaViewControl";
 import { SectionSkeleton } from "../components/HydratedSection";
+import { KaraokeLibraryView } from "../components/KaraokeLibraryView";
 import { LayoutView } from "../components/LayoutView";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { PosterSizeControl } from "../components/PosterSizeControl";
 import type { SeeAllTarget } from "../components/SectionView";
 import { ViewerActions } from "../components/ViewerActions";
+import { isKaraokeLibrary } from "../lib/karaoke";
 import { type HomeLibrarySeeAllState, seeAllTargetFor } from "../lib/seeall";
 
 // Browse view, ported from the vanilla renderNavigation / selectEntry /
@@ -31,6 +37,7 @@ export function BrowsePage() {
   const displayLocale = useDisplayLocale();
   const { nodeId } = useParams();
   const { manifest, loading } = useSession();
+  const { showModePill } = useExperienceLens();
   const [editingHome, setEditingHome] = useState(false);
   // The node whose Layout settled with nothing in it: an empty Library offers
   // no pivots into empty views (CORE-2322).
@@ -64,6 +71,8 @@ export function BrowsePage() {
   const home = node?.id === HOME_NODE_ID;
   const layout = (manifest?.layouts || []).find((l) => l.id === node?.layoutID) || null;
   const libraryID = node?.libraryID || "";
+  // A karaoke Library's own address is its Songbook (CORE-3362), not a hub.
+  const karaoke = isKaraokeLibrary(manifest, libraryID);
 
   function buildSeeAll(section: Section, homeShelfLibraryID?: string): SeeAllTarget {
     if (home && homeShelfLibraryID) {
@@ -91,8 +100,8 @@ export function BrowsePage() {
             nodeID={node.id}
             libraryID={libraryID}
             heading={displayString(node.title, displayLocale)}
-            aside={emptyNode !== node.id && <PosterSizeControl className="ml-auto" />}
-            pivots={emptyNode !== node.id}
+            aside={!karaoke && emptyNode !== node.id && <PosterSizeControl className="ml-auto" />}
+            pivots={karaoke || emptyNode !== node.id}
           />
         </div>
       ) : (
@@ -100,7 +109,20 @@ export function BrowsePage() {
       )}
       {home && !editingHome && (
         // Each Profile orders and hides its own Home shelves (CORE-1972).
-        <div className="flex justify-end pb-4">
+        <div
+          className={
+            "flex flex-wrap items-center gap-3 pb-4 " +
+            (showModePill ? "justify-between" : "justify-end")
+          }
+        >
+          <HomeMediaViewControl
+            key={`media:${manifest?.profileID}`}
+            view={layout?.focus?.mediaView ?? "all"}
+          />
+          {layout?.focus && layout.focus.modes.length > 0 && (
+            <HomeFocusSwitcher key={manifest?.profileID} focus={layout.focus} />
+          )}
+          {showModePill && !layout?.focus?.activeMode && <ModeLensPill variant="inline" />}
           <Button variant="ghost" size="sm" onClick={() => setEditingHome(true)}>
             <Pencil aria-hidden />
             {t("homeEdit")}
@@ -109,6 +131,8 @@ export function BrowsePage() {
       )}
       {home && editingHome ? (
         <HomeEditor onSaved={requestManifestRefresh} onClose={() => setEditingHome(false)} />
+      ) : karaoke ? (
+        <KaraokeLibraryView libraryID={libraryID} />
       ) : (
         <LayoutView
           layout={layout}

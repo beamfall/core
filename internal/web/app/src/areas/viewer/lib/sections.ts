@@ -1,6 +1,8 @@
+import { graphqlErrorCode } from "@/lib/api";
 import { fetchSourceItems } from "@/lib/graphql";
 import type { FieldFilters, Section, SourceItem } from "@/lib/graphql/types";
-import { groupsNewByContainer, NEW_SHELF_FETCH } from "./containerGroups";
+import { groupsShelfByContainer, NEW_SHELF_FETCH } from "./containerGroups";
+import type { GridChoices } from "./gridChoices";
 
 // The six renderable Section kinds (manifest.Section.kind), copied exactly from
 // the vanilla app.js SECTION_KINDS set. Unknown kinds are skipped, with one
@@ -34,8 +36,16 @@ export const SEEALL_PAGE = 60;
 // fills the cap offers See All, which pages through the whole Source.
 export const SECTION_GRID_CAP = 100;
 
+/** An addressed grid can be removed, sealed, or changed after the manifest was read. */
+export function isGridSourceRejection(error: unknown): boolean {
+  const code = graphqlErrorCode(error);
+  return code === "NOT_FOUND" || code === "INVALID";
+}
+
 export interface SectionFetchContext {
   libraryID: string;
+  /** Optional multi-library scope filter (used by Experience Lens views). */
+  libraryIDs?: string[];
   /** The context entity for entity-media Sources; "" elsewhere (server ignores it). */
   entityID: string;
   /** A filter-bar selection merged over the Source's declared fieldFilters; null when none. */
@@ -44,6 +54,9 @@ export interface SectionFetchContext {
   paging?: { limit: number; offset: number } | null;
   /** Hydrating Home: Libraries hidden from Home stay out of aggregate Sources (CORE-2360). */
   home?: boolean;
+  homeFocus?: boolean;
+  /** Plugin grid to resolve on the server, with any explicit view-time choices. */
+  grid?: { layoutID: string } & GridChoices;
 }
 
 /**
@@ -67,22 +80,48 @@ export async function fetchSectionItems(
     ? ctx.paging.limit
     : section.kind === "hero"
       ? 1
-      : groupsNewByContainer(section)
+      : groupsShelfByContainer(section)
         ? NEW_SHELF_FETCH
         : section.kind === "shelf"
-          ? 20
+          ? source.kind === "home-shelf"
+            ? 50
+            : 20
           : SECTION_GRID_CAP;
+  const scope = {
+    libraryID: ctx.libraryID || "",
+    ...(ctx.libraryIDs !== undefined ? { libraryIDs: ctx.libraryIDs } : {}),
+    entityID: ctx.entityID || "",
+    limit,
+    offset: ctx.paging ? ctx.paging.offset : 0,
+    ...(ctx.home ? { home: true } : {}),
+    ...(ctx.homeFocus ? { homeFocus: true } : {}),
+  };
+  if (ctx.grid) {
+    const { layoutID, progressFilter, sort } = ctx.grid;
+    return fetchSourceItems(
+      {
+        ...scope,
+        layoutID,
+        sectionID: section.id,
+        fieldFilters: ctx.extraFilters ?? null,
+        ...(progressFilter ? { progressFilter } : {}),
+        ...(sort ? { sortKey: sort.sortKey } : {}),
+        ...(sort?.sortCreditRole ? { sortCreditRole: sort.sortCreditRole } : {}),
+      },
+      signal,
+    );
+  }
   return fetchSourceItems(
     {
+      ...scope,
       kind: source.kind || "",
       entityKind: source.entityKind || "",
-      libraryID: ctx.libraryID || "",
-      entityID: ctx.entityID || "",
       fieldFilters: Object.keys(merged).length ? merged : null,
       entityFilter: source.entityFilter || null,
-      limit,
-      offset: ctx.paging ? ctx.paging.offset : 0,
-      ...(ctx.home ? { home: true } : {}),
+      ...(source.creditRole ? { creditRole: source.creditRole } : {}),
+      ...(section.progressFilter ? { progressFilter: section.progressFilter } : {}),
+      ...(section.sortKey ? { sortKey: section.sortKey } : {}),
+      ...(section.sortCreditRole ? { sortCreditRole: section.sortCreditRole } : {}),
       // A random Source's seed and a valued Source's band echo back like the
       // other Source parameters (CORE-0203); a Source that declares neither
       // sends neither.

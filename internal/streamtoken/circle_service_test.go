@@ -29,7 +29,7 @@ func TestShadowPrincipalUsesLiveOwnerPolicyAndOwnerClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownerNow := time.Date(2026, 8, 17, 10, 0, 0, 0, time.UTC) // Monday.
+	ownerNow := time.Date(2026, 8, 17, 10, 0, 0, 0, time.Local) // Monday, server-local.
 	if err := st.SetProfileAccessWindows(ctx, "profile-managed", []store.ProfileAccessWindow{{
 		Weekday: int(ownerNow.Weekday()), StartMinute: 9 * 60, EndMinute: 11 * 60,
 	}}); err != nil {
@@ -67,6 +67,59 @@ func TestShadowPrincipalUsesLiveOwnerPolicyAndOwnerClock(t *testing.T) {
 	}
 }
 
+// A managed Profile's access windows are server-local wall-clock times, as in
+// auth.enforceProfileAccessSchedule: the circle policy reads them in the owner
+// server's zone even though the owner clock it is handed is UTC.
+func TestCirclePolicyAccessWindowsAreServerLocal(t *testing.T) {
+	previous := time.Local
+	time.Local = time.FixedZone("owner-local", 9*60*60)
+	t.Cleanup(func() { time.Local = previous })
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, t.TempDir(), store.Options{SeedDevelopmentData: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetProfileOwner(ctx, "profile-default"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateCircle(ctx, "circle-local-window"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.BindShadowPrincipal(ctx, store.BindShadowPrincipalInput{
+		CircleID: "circle-local-window", RemoteProfileID: "remote-managed", RemoteProfileBinding: "binding-managed",
+		PolicyProfileID: "profile-managed", ActorProfileID: "profile-default",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 09:00-11:00 on Monday, server-local (UTC+9 here).
+	if err := st.SetProfileAccessWindows(ctx, "profile-managed", []store.ProfileAccessWindow{{
+		Weekday: int(time.Monday), StartMinute: 9 * 60, EndMinute: 11 * 60,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ownerNow := time.Date(2026, 8, 17, 1, 30, 0, 0, time.UTC) // Monday 10:30 server-local.
+	tokens := NewService([]byte("circle-local-window-key"), func() time.Time { return ownerNow })
+	tokens.SetCircleLeaseResolver(st)
+	service := NewCircleService(st, tokens, func() time.Time { return ownerNow }, nil)
+	if _, err := service.OpenSession(ctx, "circle-local-window", "remote-managed", "session-1", CurrentRevision, "spki-1"); err != nil {
+		t.Fatal(err)
+	}
+	catalogRead := AuthorizationRequest{
+		CircleID: "circle-local-window", CircleSessionID: "session-1", RemoteProfileID: "remote-managed",
+		Operation: OperationCatalogRead, LeaseScope: CircleScopeCatalogRead,
+		NegotiatedRevision: CurrentRevision, GuestServerSPKIPin: "spki-1",
+	}
+	if _, err := service.Authorize(ctx, catalogRead); err != nil {
+		t.Fatalf("authorization inside the server-local window (01:30 UTC = 10:30 local) = %v", err)
+	}
+	ownerNow = time.Date(2026, 8, 17, 10, 0, 0, 0, time.UTC) // Monday 19:00 server-local.
+	if _, err := service.Authorize(ctx, catalogRead); !errors.Is(err, ErrPolicyDenied) {
+		t.Fatalf("authorization outside the server-local window (10:00 UTC = 19:00 local) = %v, want ErrPolicyDenied", err)
+	}
+}
+
 // TestCircleOwnerClockIgnoresSkewedGuestClock supplies guest endpoints whose
 // clocks are three days ahead or behind the owner. The guest clock is consumed
 // only on the guest side because Circle requests carry no time input. A
@@ -91,7 +144,7 @@ func TestCircleOwnerClockIgnoresSkewedGuestClock(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ownerNow := time.Date(2026, 8, 17, 10, 0, 0, 0, time.UTC) // Monday.
+	ownerNow := time.Date(2026, 8, 17, 10, 0, 0, 0, time.Local) // Monday, server-local.
 	if err := st.SetProfileAccessWindows(ctx, "profile-managed", []store.ProfileAccessWindow{{
 		Weekday: int(ownerNow.Weekday()), StartMinute: 9 * 60, EndMinute: 11 * 60,
 	}}); err != nil {

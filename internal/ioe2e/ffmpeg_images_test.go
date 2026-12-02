@@ -118,6 +118,44 @@ func TestConvertJourney(t *testing.T) {
 	requireNonEmptyFile(t, src)
 }
 
+// TestConvertWithProgressJourney transcodes real media with -progress pipe:1
+// telemetry and verifies live OutTime events and output validity.
+//
+// io:ffmpeg-convert-with-progress
+func TestConvertWithProgressJourney(t *testing.T) {
+	r := newRunner(t)
+	src := fixtures(t).Path("av_basic")
+	dst := filepath.Join(t.TempDir(), "converted-progress.mp4")
+
+	preset, ok := ffmpeg.ConvertProfileByName("h264-mp4")
+	if !ok {
+		t.Fatal("h264-mp4 preset missing")
+	}
+	var events int
+	var maxOutTime int64
+	if err := r.ConvertWithProgress(ctx(t), src, dst, preset, func(p ffmpeg.ConvertProgress) {
+		events++
+		if p.OutTime.Milliseconds() > maxOutTime {
+			maxOutTime = p.OutTime.Milliseconds()
+		}
+	}); err != nil {
+		t.Fatalf("ConvertWithProgress(%s): %v", src, err)
+	}
+	if events == 0 || maxOutTime <= 0 {
+		t.Errorf("ConvertWithProgress emitted events=%d maxOutTimeMs=%d, want positive progress", events, maxOutTime)
+	}
+	requireNonEmptyFile(t, dst)
+
+	p, err := r.Probe(ctx(t), dst)
+	if err != nil {
+		t.Fatalf("Probe(converted-progress): %v", err)
+	}
+	if !p.HasVideo {
+		t.Errorf("converted output HasVideo=false, want true")
+	}
+	requireNonEmptyFile(t, src)
+}
+
 // TestDecodeVerifyJourney decodes sample windows of a clean file and reports it
 // not broken.
 //

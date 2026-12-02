@@ -7,6 +7,7 @@ import { CastControl } from "./CastControl";
 import { resetCastSdkForTests } from "./castSdk";
 import { resetCastContextForTests } from "./useCast";
 
+// feature:casting
 // No Cast device is available to the test suite: these tests drive a mocked
 // Cast framework that follows the Web Sender SDK's shape.
 

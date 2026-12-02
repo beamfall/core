@@ -78,28 +78,12 @@ func (s *Store) RestoreMarker(ctx context.Context, id MarkerID, filter LibraryFi
 }
 
 // ReplaceDetectedMarkers replaces scan/detector-owned Markers for one method
-// while preserving manual/user-promoted rows.
+// while preserving manual/user-promoted rows and soft-deleted feed chapters.
 func (s *Store) ReplaceDetectedMarkers(ctx context.Context, mediaID MediaID, method string, markers []Marker, filter LibraryFilter, now time.Time) error {
-	if mediaID == "" {
-		return ValidationError("media ID is required")
-	}
 	method = strings.TrimSpace(method)
-	if method == "" {
-		return ValidationError("marker method is required")
-	}
-	prepared := make([]Marker, 0, len(markers))
-	for i, marker := range markers {
-		marker.ID = deterministicDetectedMarkerID(mediaID, method, i)
-		marker.MediaID = mediaID
-		marker.SegmentKind = ""
-		marker.Provenance = ProvenanceDetected
-		marker.Method = method
-		marker.Confidence = 1
-		marker.CreatedByProfile = ""
-		if err := validateMarker(&marker); err != nil {
-			return err
-		}
-		prepared = append(prepared, marker)
+	prepared, err := prepareDetectedMarkers(mediaID, method, markers)
+	if err != nil {
+		return err
 	}
 
 	s.mu.RLock()
@@ -107,15 +91,76 @@ func (s *Store) ReplaceDetectedMarkers(ctx context.Context, mediaID MediaID, met
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if _, err := s.visibleMediaSQL(ctx, mediaID, filter); err != nil {
+	media, err := s.visibleMediaSQL(ctx, mediaID, filter)
+	if err != nil {
 		return err
 	}
-	createdAt := now.UTC()
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, media.LibraryID)
+	if err != nil {
+		return err
+	}
+	if plane.encrypted {
+		// Encrypted library DBs do not store catalog marker rows.
+		return nil
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := replaceDetectedMarkersTx(ctx, tx, mediaID, method, prepared, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func prepareDetectedMarkers(mediaID MediaID, method string, markers []Marker) ([]Marker, error) {
+	if mediaID == "" {
+		return nil, ValidationError("media ID is required")
+	}
+	if method == "" {
+		return nil, ValidationError("marker method is required")
+	}
+	prepared := make([]Marker, 0, len(markers))
+	for i, marker := range markers {
+		marker, err := prepareDetectedMarker(mediaID, method, i, marker)
+		if err != nil {
+			return nil, err
+		}
+		prepared = append(prepared, marker)
+	}
+	return prepared, nil
+}
+
+func prepareDetectedMarker(mediaID MediaID, method string, ordinal int, marker Marker) (Marker, error) {
+	marker.MediaID = mediaID
+	marker.SegmentKind = ""
+	marker.Provenance = ProvenanceDetected
+	marker.Method = method
+	marker.Confidence = 1
+	marker.CreatedByProfile = ""
+	if err := validateMarker(&marker); err != nil {
+		return Marker{}, err
+	}
+	if isFeedChapterMethod(method) {
+		marker.ID = detectedChapterMarkerID(marker)
+	} else {
+		marker.ID = deterministicDetectedMarkerID(mediaID, method, ordinal)
+	}
+	return marker, nil
+}
+
+func isFeedChapterMethod(method string) bool {
+	return method == ChapterDocumentMarkerMethod || method == ChapterNotesMarkerMethod
+}
+
+func detectedChapterMarkerID(marker Marker) MarkerID {
+	// Include the title so another chapter at the same start remains distinct.
+	start := strconv.FormatFloat(marker.StartSeconds+0, 'g', -1, 64)
+	return detectedMarkerID(marker.MediaID, marker.Method, start+"\x00"+marker.Title)
+}
+
+func replaceDetectedMarkersTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, method string, markers []Marker, now time.Time) error {
 	var lifecycleRuns int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM detection_run
@@ -126,20 +171,34 @@ func (s *Store) ReplaceDetectedMarkers(ctx context.Context, mediaID MediaID, met
 	if lifecycleRuns > 0 {
 		return ValidationError("lifecycle-managed markers require ApplyDetectionRun")
 	}
+	// The poller replays feed chapters, including documents published before
+	// atomic writes were introduced. Keep user deletions on a replay.
+	keepTrashed := isFeedChapterMethod(method)
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM marker
-		WHERE media_id = ? AND provenance = ? AND method = ?
-	`, mediaID, string(ProvenanceDetected), method); err != nil {
+		WHERE media_id = ? AND provenance = ? AND method = ? AND (trashed_at_ms IS NULL OR NOT ?)
+	`, mediaID, string(ProvenanceDetected), method, keepTrashed); err != nil {
 		return err
 	}
-	for _, marker := range prepared {
+	for _, marker := range markers {
+		// Legacy tombstones still have ordinal IDs. Match them by the same
+		// title and timestamp identity as new chapters, preserving restore IDs.
+		// A legacy manual override carries its original chapter's stable ID.
 		result, err := tx.ExecContext(ctx, `
 			INSERT OR IGNORE INTO marker(id, media_id, title, start_seconds, end_seconds, segment_kind, provenance, method, confidence, flavor, created_by_profile_id, created_at_ms, updated_at_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			WHERE NOT ? OR (
+				NOT EXISTS (SELECT 1 FROM marker WHERE media_id = ? AND source_marker_id = ? AND provenance = ?)
+				AND NOT EXISTS (
+					SELECT 1 FROM marker WHERE media_id = ? AND provenance = ? AND method = ?
+					AND trashed_at_ms IS NOT NULL AND title = ? AND start_seconds = ?
+				)
+			)
 		`, marker.ID, marker.MediaID, marker.Title, marker.StartSeconds,
 			nullFloat(marker.EndSeconds), nullString(marker.SegmentKind),
 			string(marker.Provenance), marker.Method, marker.Confidence, string(marker.Flavor),
-			nil, createdAt.UnixMilli(), createdAt.UnixMilli())
+			nil, now.UnixMilli(), now.UnixMilli(), keepTrashed, mediaID, marker.ID, string(ProvenanceManual),
+			mediaID, string(ProvenanceDetected), method, marker.Title, marker.StartSeconds)
 		if err != nil {
 			return err
 		}
@@ -154,7 +213,7 @@ func (s *Store) ReplaceDetectedMarkers(ctx context.Context, mediaID MediaID, met
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // SuppressSegment removes the matching segment markers and records the
@@ -269,6 +328,10 @@ func randomMarkerID() (MarkerID, error) {
 }
 
 func deterministicDetectedMarkerID(mediaID MediaID, method string, ordinal int) MarkerID {
-	sum := sha256.Sum256([]byte(string(mediaID) + "\x00" + method + "\x00" + strconv.Itoa(ordinal)))
+	return detectedMarkerID(mediaID, method, strconv.Itoa(ordinal))
+}
+
+func detectedMarkerID(mediaID MediaID, method, identity string) MarkerID {
+	sum := sha256.Sum256([]byte(string(mediaID) + "\x00" + method + "\x00" + identity))
 	return MarkerID("marker-detected-" + hex.EncodeToString(sum[:16]))
 }

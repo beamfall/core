@@ -135,7 +135,6 @@ function ProfileSwitchPin({
               ref={input}
               id={id}
               type="password"
-              inputMode="numeric"
               autoComplete="off"
               value={pin}
               onChange={(event) => setPin(event.target.value)}

@@ -4,7 +4,12 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
+import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
+import {
+  fetchNotification,
+  fetchSubscriptionNotificationSettings,
+  saveSubscriptionNotificationSettings,
+} from "@/lib/graphql/subscriptionNotifications";
 import { I18nProvider } from "@/lib/i18n";
 import {
   decidePartyRequest,
@@ -32,7 +37,22 @@ vi.mock("../player/watchPartyStore", () => ({
 vi.mock("@/lib/graphql", () => ({
   fetchNotifications: vi.fn(),
   markNotificationRead: vi.fn(),
+  respondExtension: vi.fn(),
 }));
+
+vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
+  fetchNotification: vi.fn(),
+  fetchSubscriptionNotificationSettings: vi.fn(),
+  saveSubscriptionNotificationSettings: vi.fn(),
+}));
+
+const disabledSettings = {
+  enabled: false,
+  quietStart: "",
+  quietEnd: "",
+  timeZone: "",
+  webPushKey: "",
+};
 
 const unreadNotification = {
   id: "notification-1",
@@ -89,6 +109,9 @@ const hostingParty: WatchPartyState = {
 };
 
 beforeEach(() => {
+  vi.mocked(fetchNotification).mockReset();
+  vi.mocked(fetchSubscriptionNotificationSettings).mockResolvedValue(disabledSettings);
+  vi.mocked(saveSubscriptionNotificationSettings).mockReset();
   vi.mocked(getWatchParty).mockReset();
   vi.mocked(joinWatchParty).mockReset();
   vi.mocked(decidePartyRequest).mockReset();
@@ -103,6 +126,45 @@ beforeEach(() => {
 });
 
 describe("NotificationsPage", () => {
+  it("saves the Profile opt-in", async () => {
+    const user = userEvent.setup();
+    vi.mocked(saveSubscriptionNotificationSettings).mockResolvedValue({
+      ...disabledSettings,
+      enabled: true,
+    });
+    renderNotificationsPage();
+
+    const enabled = await screen.findByRole("checkbox", { name: "Notify me about new episodes" });
+    expect(enabled).not.toBeChecked();
+    await user.click(enabled);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Notification settings saved.")).toBeVisible();
+    expect(saveSubscriptionNotificationSettings).toHaveBeenCalledWith({
+      ...disabledSettings,
+      enabled: true,
+    });
+  });
+
+  it("opens Media only after resolving the opaque push event", async () => {
+    vi.mocked(fetchNotification).mockResolvedValue({
+      kind: "subscription-new",
+      ref: "media-new",
+    });
+    renderNotificationsPage("/notifications?eventId=event-handle");
+
+    expect(await screen.findByText("player media-new")).toBeVisible();
+    expect(fetchNotification).toHaveBeenCalledWith("event-handle");
+  });
+
+  it("shows the localized fallback when an event is unavailable", async () => {
+    vi.mocked(fetchNotification).mockResolvedValue(null);
+    renderNotificationsPage("/notifications?eventId=event-handle");
+
+    expect(
+      await screen.findByText("This notification is unavailable for your current profile."),
+    ).toBeVisible();
+  });
+
   it("renders the inbox and unread count from the notification query", async () => {
     renderNotificationsPage();
 
@@ -239,6 +301,52 @@ describe("NotificationsPage", () => {
 
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
+
+  // feature:access-request-grant
+  it("lets an adult approve an extension request with a chosen grant", async () => {
+    vi.mocked(fetchNotifications).mockResolvedValue([
+      { ...unreadNotification, ref: "ext-1:nonce" },
+    ]);
+    vi.mocked(respondExtension).mockResolvedValue({
+      id: "ext-1",
+      profileID: "p2",
+      triggerSource: "schedule",
+      status: "approved",
+      grantMinutes: 30,
+      createdAt: "",
+      expiresAt: "",
+      responder: "p1",
+    });
+    vi.mocked(markNotificationRead).mockResolvedValue({ id: "notification-1", found: true });
+    const user = userEvent.setup();
+    renderNotificationsPage();
+    await user.selectOptions(await screen.findByLabelText("Extra time"), "+30");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(respondExtension).toHaveBeenCalledWith("ext-1:nonce", true, "+30");
+    await waitFor(() => expect(markNotificationRead).toHaveBeenCalledWith("notification-1"));
+  });
+
+  // feature:access-request-grant
+  it("lets an adult deny an extension request", async () => {
+    vi.mocked(fetchNotifications).mockResolvedValue([
+      { ...unreadNotification, ref: "ext-1:nonce" },
+    ]);
+    vi.mocked(respondExtension).mockResolvedValue({
+      id: "ext-1",
+      profileID: "p2",
+      triggerSource: "schedule",
+      status: "denied",
+      grantMinutes: 0,
+      createdAt: "",
+      expiresAt: "",
+      responder: "p1",
+    });
+    vi.mocked(markNotificationRead).mockResolvedValue({ id: "notification-1", found: true });
+    const user = userEvent.setup();
+    renderNotificationsPage();
+    await user.click(await screen.findByRole("button", { name: "Deny" }));
+    expect(respondExtension).toHaveBeenCalledWith("ext-1:nonce", false, undefined);
+  });
 });
 
 function WatchStub() {
@@ -246,13 +354,14 @@ function WatchStub() {
   return <p>player {id}</p>;
 }
 
-function renderNotificationsPage() {
+function renderNotificationsPage(path = "/notifications") {
   return render(
-    <MemoryRouter initialEntries={["/notifications"]}>
+    <MemoryRouter initialEntries={[path]}>
       <I18nProvider>
         <Routes>
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/watch/:id" element={<WatchStub />} />
+          <Route path="/media/:id" element={<WatchStub />} />
         </Routes>
       </I18nProvider>
     </MemoryRouter>,

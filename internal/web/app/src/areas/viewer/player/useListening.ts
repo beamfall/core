@@ -2,14 +2,28 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { getIdentityEpochSignal } from "@/lib/api";
 import { playbackDurationSeconds } from "../lib/transport";
 import {
+  type ContainerSkips,
+  effectiveSkips,
   longPauseAt,
   nextPauseStart,
   parseSilenceMap,
   type SilentSpan,
   type SleepTimer,
+  skipFirstTarget,
+  skipLastReached,
   sleepFade,
+  sleepFadeSeconds,
   sleepRemaining,
 } from "./listening";
+import type { PartPlayback } from "./partTimeline";
+import { noteSleepStop } from "./sleepStop";
+import {
+  cancelFadeAdvance,
+  dropFadeAdvance,
+  holdVolume,
+  type VolumeHold,
+  volumeHeld,
+} from "./trackFade";
 
 type VideoRef = RefObject<HTMLVideoElement | null>;
 
@@ -28,8 +42,9 @@ export function usePlaybackSpeed(videoRef: VideoRef, speed: number, enabled: boo
     video.defaultPlaybackRate = speed;
     video.playbackRate = speed;
     return () => {
-      video.defaultPlaybackRate = 1;
-      if (video.playbackRate === speed) video.playbackRate = 1;
+      const current = videoRef.current ?? video;
+      current.defaultPlaybackRate = 1;
+      if (current.playbackRate === speed) current.playbackRate = 1;
     };
   }, [videoRef, speed, enabled]);
 }
@@ -134,9 +149,78 @@ export function useLongPauseSkip(
 }
 
 /**
+ * Applies a container's skip-first and skip-last seconds to the item `mediaID`
+ * (CORE-3670) while `enabled`. Once the item is playing, a start at 0 or inside
+ * the skipped range jumps to the offset; a resume past it is left alone. Once
+ * the playhead reaches the skip-last cutoff the playhead moves to the end, so the element's own
+ * native `ended` event follows once and the queue advances as usual.
+ * Offsets that would leave nothing to play are ignored.
+ */
+export function useContainerSkips(
+  videoRef: VideoRef,
+  mediaID: string,
+  skips: ContainerSkips,
+  enabled: boolean,
+): void {
+  const { first, last } = skips;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!enabled || !video || !mediaID || (first === 0 && last === 0)) return;
+    let started = false;
+    let ended = false;
+    const check = () => {
+      // A preference changed mid-item: no `playing` event is coming, so a
+      // running playhead past the start counts as begun (without a jump).
+      if (!started && !video.paused && video.currentTime > 0) started = true;
+      if (!started) return;
+      const effective = effectiveSkips({ first, last }, video.duration);
+      if (!skipLastReached(video.currentTime, video.duration, effective.last)) {
+        ended = false;
+      } else if (!ended && !video.paused) {
+        // One ending per playback instance: the playhead goes to the end, so
+        // the element fires its own `ended` and every listener (queue advance,
+        // completion report, resume clear) sees the one native event.
+        ended = true;
+        video.currentTime = video.duration;
+      }
+    };
+    const begin = () => {
+      if (started) return;
+      started = true;
+      const effective = effectiveSkips({ first, last }, video.duration);
+      const target = skipFirstTarget(video.currentTime, effective.first);
+      if (target !== null) video.currentTime = target;
+      check();
+    };
+    const reload = () => {
+      started = false;
+      ended = false;
+    };
+    video.addEventListener("loadstart", reload);
+    video.addEventListener("playing", begin);
+    video.addEventListener("timeupdate", check);
+    return () => {
+      video.removeEventListener("loadstart", reload);
+      video.removeEventListener("playing", begin);
+      video.removeEventListener("timeupdate", check);
+    };
+  }, [videoRef, mediaID, first, last, enabled]);
+}
+
+/** How often the volume steps while the sleep timer fades it, so the fade sounds smooth. */
+export const SLEEP_FADE_STEP_MS = 50;
+/** How often the sleep timer checks the time left. */
+const SLEEP_POLL_MS = 250;
+
+/**
  * The sleep timer (CORE-2960): after a number of minutes, at the end of this
- * item or at the end of this chapter, the volume fades out over 10 seconds,
- * then playback pauses and the volume comes back. An item or chapter timer
+ * item or at the end of this chapter, the volume fades out over the last
+ * stretch (up to 45 seconds, equal power), then playback pauses and the
+ * listener's volume comes back, so the next play is not silent. A volume the
+ * listener sets, a pause or a play, or a Play now skip ends the fade cleanly:
+ * the level is theirs again, and what is left of the timer fades afresh from
+ * it, so the stop never cuts. Cancelling or changing the timer gives the level
+ * straight back. An item or chapter timer
  * ends with its item. It runs only while `enabled`; `durationSeconds` is the
  * server's duration, which a live transcode's element does not know yet.
  */
@@ -145,6 +229,7 @@ export function useSleepTimer(
   mediaID: string,
   enabled: boolean,
   durationSeconds: number | undefined,
+  multipart?: PartPlayback,
 ): {
   timer: SleepTimer | null;
   remaining: number | null;
@@ -169,55 +254,114 @@ export function useSleepTimer(
   durationRef.current = durationSeconds;
 
   useEffect(() => {
-    const video = videoRef.current;
-    if (!timer || !video || !enabled) {
+    const first = videoRef.current;
+    if (!timer || !first || !enabled) {
       setRemaining(null);
       return;
     }
-    // The volume before the fade, given back when the timer ends either way.
-    // A volume the listener sets mid-fade is theirs: the fade restarts from it.
-    let base: number | null = null;
-    let faded = 0;
+    // The element the timer fades and pauses. Try again after an error mounts a
+    // new one, and the timer moves to it (CORE-3365).
+    let video = first;
+    // The fade's hold on the volume, and the seconds left when it began: a
+    // fade the listener interrupts starts again from their level over what is left.
+    let hold: VolumeHold | null = null;
+    let from = 0;
+    // The fade's length, fixed by the time left when the timer is first measured.
+    let fadeSeconds: number | null =
+      timer.kind === "minutes" ? sleepFadeSeconds(timer.minutes * 60) : null;
     let finish: ReturnType<typeof setTimeout> | undefined;
-    const restore = () => {
-      if (base !== null && video.volume === faded) video.volume = base;
-      base = null;
+    let stepping: ReturnType<typeof setInterval> | undefined;
+    const letGo = () => {
+      clearInterval(stepping);
+      stepping = undefined;
+      hold?.release(true);
+      hold = null;
     };
-    const tick = () => {
-      clearTimeout(finish);
-      const left = sleepRemaining(timer, Date.now(), {
-        currentTime: video.currentTime,
+    const measure = () =>
+      sleepRemaining(timer, Date.now(), {
+        currentTime: multipart?.position() ?? video.currentTime,
         playbackRate: video.playbackRate,
-        duration: playbackDurationSeconds(durationRef.current, video.duration) || Number.NaN,
+        duration:
+          multipart?.durationSeconds ??
+          (playbackDurationSeconds(durationRef.current, video.duration) || Number.NaN),
       });
+    const fade = (left: number) => {
+      // The listener's own volume, or a skip's fade, ends this fade, keeping their level.
+      if (hold && (hold.theirs() || !hold.held())) {
+        hold.release(false);
+        hold = null;
+      }
+      if (fadeSeconds === null || video.paused) {
+        letGo();
+        return;
+      }
+      if (left >= fadeSeconds) {
+        // The next poll could land past the fade's start, so a short fade steps from
+        // here and still begins on time (CORE-3364).
+        if (left - SLEEP_POLL_MS / 1000 > fadeSeconds) return letGo();
+        // Back before the fade (a seek): the listener's level until it begins again.
+        hold?.release(true);
+        hold = null;
+        stepping ??= setInterval(() => fade(measure()), SLEEP_FADE_STEP_MS);
+        return;
+      }
+      if (!hold) {
+        if (volumeHeld(video)) return; // A skip is fading; this fade starts once it is done.
+        hold = holdVolume(video);
+        // One step in, so even a fade only a step or two long is heard.
+        from = Math.min(fadeSeconds, left + SLEEP_FADE_STEP_MS / 1000);
+        stepping ??= setInterval(() => fade(measure()), SLEEP_FADE_STEP_MS);
+      }
+      hold.write(sleepFade(left, from));
+    };
+    // A pause gives the level back at once; a play starts what is left of the fade afresh.
+    const playState = () => tick();
+    const bind = (next: HTMLVideoElement) => {
+      unbind();
+      letGo();
+      video = next;
+      listen();
+    };
+    const events = ["pause", "play", "timeupdate", "partended"];
+    const listen = () => {
+      for (const event of events) video.addEventListener(event, playState);
+    };
+    const unbind = () => {
+      for (const event of events) video.removeEventListener(event, playState);
+    };
+    function tick() {
+      clearTimeout(finish);
+      const mounted = videoRef.current;
+      if (mounted && mounted !== video) bind(mounted);
+      const left = measure();
       setRemaining(Number.isFinite(left) ? left : null);
       if (left <= 0) {
+        // A skip still under way would start the next item, or leave it faded, after the stop.
+        // Any element, and a load already under way: neither starts after the stop.
+        cancelFadeAdvance();
+        dropFadeAdvance(video);
+        noteSleepStop();
         video.pause();
-        restore();
+        letGo();
         setState(null);
         return;
       }
+      if (fadeSeconds === null && Number.isFinite(left)) fadeSeconds = sleepFadeSeconds(left);
       // The last moments land on a timer of their own, so a fast speed cannot
       // carry the item past its end between ticks.
       if (left < 0.5 && !video.paused) finish = setTimeout(tick, left * 1000);
-      if (base !== null && video.volume !== faded) base = null;
-      const fade = sleepFade(left);
-      if (fade < 1 && !video.paused) {
-        base ??= video.volume;
-        video.volume = base * fade;
-        faded = video.volume;
-      } else {
-        restore();
-      }
-    };
+      fade(left);
+    }
     tick();
-    const interval = setInterval(tick, 250);
+    const interval = setInterval(tick, SLEEP_POLL_MS);
+    listen();
     return () => {
       clearInterval(interval);
       clearTimeout(finish);
-      restore();
+      unbind();
+      letGo();
     };
-  }, [videoRef, timer, enabled]);
+  }, [videoRef, timer, enabled, multipart]);
 
   return { timer, remaining: timer ? remaining : null, setTimer };
 }

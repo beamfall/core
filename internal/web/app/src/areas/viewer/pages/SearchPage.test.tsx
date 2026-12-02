@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchClientPrefs, fetchSemanticCapability, searchResult } from "@/lib/graphql";
+import type { HomeMediaView } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
 import { SearchPage } from "./SearchPage";
@@ -24,10 +25,16 @@ vi.mock("@/lib/graphql", () => ({
   fetchSemanticCapability: vi.fn(),
   fetchClientPrefs: vi.fn(),
 }));
+let mediaView: HomeMediaView = "all";
+vi.mock("@/lib/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/session")>()),
+  useHomeMediaView: () => mediaView,
+}));
 
 // Radix Select drives pointer-capture / scrollIntoView APIs that jsdom does not
 // implement; stub them so the Select can be opened in tests (standard workaround).
 beforeEach(() => {
+  mediaView = "all";
   if (!Element.prototype.hasPointerCapture) {
     Element.prototype.hasPointerCapture = () => false;
   }
@@ -62,6 +69,7 @@ function renderPage(entry = "/search") {
   );
 }
 
+// feature:web-browse-search-nav (ADR-0083: search, paging and in-flight states)
 describe("SearchPage mode exposure", () => {
   it("hides the mode toggle when only keyword is available", async () => {
     renderPage();
@@ -97,6 +105,33 @@ describe("SearchPage mode exposure", () => {
     expect(screen.getByLabelText("Search")).toHaveValue("");
     expect(screen.getByText("Search across your libraries")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Search results" })).toBeNull();
+  });
+
+  it("clears an in-flight search without leaving search controls disabled", async () => {
+    let inflightSignal: AbortSignal | undefined;
+    vi.mocked(searchResult).mockImplementation((term, _mode, signal) => {
+      if (term === "hang") {
+        inflightSignal = signal;
+        return new Promise(() => {});
+      }
+      return Promise.resolve({
+        mode: "keyword",
+        items: [{ id: "m2", kind: "media", title: "Fresh Hit", mode: "keyword", score: 0 }],
+        restrictedResultsPresent: false,
+      });
+    });
+
+    const user = userEvent.setup();
+    renderPage("/search?q=hang");
+    await waitFor(() => expect(inflightSignal).toBeDefined());
+
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(inflightSignal?.aborted).toBe(true);
+    expect(screen.getByLabelText("Search")).toHaveValue("");
+    expect(screen.getByLabelText("Search")).toBeEnabled();
+
+    await user.type(screen.getByLabelText("Search"), "fresh");
+    expect(await screen.findByText("Fresh Hit")).toBeInTheDocument();
   });
 
   it("renders restricted-result empties exactly like normal no-match empties", async () => {
@@ -389,4 +424,42 @@ it("refreshes engagement on every loaded page beyond fifty results", async () =>
   expect(screen.getByText("Result 0 updated")).toBeInTheDocument();
   expect(screen.getByText("Result 50 updated")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("115 results");
+});
+
+it("replaces every loaded page when the Home media view changes", async () => {
+  vi.mocked(searchResult).mockImplementation(async (_term, _mode, _signal, page) => {
+    const offset = page?.offset ?? 0;
+    return {
+      mode: "keyword",
+      restrictedResultsPresent: false,
+      hasMore: offset === 0,
+      items: [
+        {
+          id: `${mediaView}-${offset}`,
+          kind: "media",
+          title: `${mediaView} page ${offset}`,
+          mode: "keyword",
+          score: 0,
+        },
+      ],
+    };
+  });
+  const user = userEvent.setup();
+  const page = () => (
+    <I18nProvider>
+      <MemoryRouter initialEntries={["/search?q=Quartz"]}>
+        <SearchPage />
+      </MemoryRouter>
+    </I18nProvider>
+  );
+  const screenView = render(page());
+  await screen.findByText("all page 0");
+  await user.click(screen.getByRole("button", { name: "Load more" }));
+  await screen.findByText("all page 1");
+  mediaView = "listen";
+  screenView.rerender(page());
+  expect(screen.queryByText("all page 0")).toBeNull();
+  expect(await screen.findByText("listen page 1")).toBeInTheDocument();
+  expect(screen.getByText("listen page 0")).toBeInTheDocument();
+  expect(screen.queryByText("all page 1")).toBeNull();
 });

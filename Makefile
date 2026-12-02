@@ -1,4 +1,4 @@
-.PHONY: gate gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
+.PHONY: gate gate-preflight gate-affected gate-race consumer-pin-freshness consumer-pin-freshness-prove-red crossrepo-conformance crossrepo-conformance-fixture crossrepo-conformance-prove-red crossrepo-conformance-interrupt-test image-buildability-check ffmpeg-tonemap-conforming vidparity-hdr-tonemap-gate store-release-waiver-check lint dev-run orient build test bench performance-scale mutation race-short race-full race-prove coverage coverage-ratchet release-progress release-feature-gate release-ratchet-record scenario-ledger capability-manifest-check client-drm-eme-check fixtures io-doctor io-ledger io-egress-lint io-e2e io-journeys io-fast io-gate io-smoke io-live web-build web-e2e web-e2e-full web-e2e-rerecord-goldens web-ui-e2e-smoke web-ui-e2e-runner-test ui-catalog ui-catalog-record ui-catalog-apple-a11y-check ui-catalog-native-evidence-check release source-artifact-check release-test-gates store-release-test-gates app-store-binary-firewall-check secret-scan-release release-workflow-pins-check release-toolchain-images-check flagship-visuals-photosensitivity-gate backup-fixture-generate backup-fixture-staleness backup-restore-drill backup-fixture-rc-check release-gate release-gate-evidence fuzz fuzz-active publish-wire-contract regen-wire-goldens mgmt-manifest vuln-check relay-vector-freshness relay-vector-freshness-prove
 
 # GATE-WEB-E2E-DEDUP-1 / CORE-0977: gate.sh runs web-ui-e2e-smoke exactly once,
 # first, so browser failures fail fast while every check remains under the same
@@ -132,6 +132,12 @@ web-ui-e2e-smoke:
 web-e2e-full:
 	@script/web-ui-e2e-full.sh
 
+# Re-record macOS-rendered live Playwright goldens (`e2e/goldens/`) without
+# mutating the archived parity baselines. Optional ARGS passes Playwright filters
+# (e.g. `make web-e2e-rerecord-goldens ARGS='--project=manage e2e/manage.spec.ts'`).
+web-e2e-rerecord-goldens:
+	@script/web-ui-e2e-rerecord-goldens.sh $(ARGS)
+
 web-ui-e2e-runner-test:
 	@script/web-ui-e2e-runner_test.sh
 	@node script/web-ui-state-coverage_test.mjs
@@ -150,6 +156,33 @@ coverage:
 # must be covered by the native evidence release target/artifacts.
 coverage-ratchet:
 	@go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json
+
+# Release feature gate (owner decision: a per-release scope in
+# testing/features.yaml `release:` blocks; see featurecheck's header).
+#   make release-progress RELEASE=1.0       report + JSON at the path below, exit 0
+#   make release-feature-gate RELEASE=1.0   strict: fails unless every cell is proven
+#   make release-ratchet-record RELEASE=1.0 re-record the no-regression floor/ceiling
+# The strict target is a release-cut check and stays out of `make gate`; the
+# no-regression ratchet runs in the gate through coverage-ratchet's file.
+# (release-gate is the unrelated release-evidence suite.)
+RELEASE_PROGRESS_JSON = .cache/release-progress/release-$(RELEASE).json
+
+release-progress:
+	@test -n "$(RELEASE)" || { echo "usage: make release-progress RELEASE=X.Y" >&2; exit 2; }
+	@mkdir -p $(dir $(RELEASE_PROGRESS_JSON))
+	@tmp=$$(mktemp $(RELEASE_PROGRESS_JSON).XXXXXX) \
+		&& go run ./cmd/featurecheck -release "$(RELEASE)" -json > "$$tmp" \
+		&& mv "$$tmp" $(RELEASE_PROGRESS_JSON)
+	@echo "wrote $(RELEASE_PROGRESS_JSON)"
+	@go run ./cmd/featurecheck -release "$(RELEASE)" -report
+
+release-feature-gate:
+	@test -n "$(RELEASE)" || { echo "usage: make release-feature-gate RELEASE=X.Y" >&2; exit 2; }
+	@go run ./cmd/featurecheck -release "$(RELEASE)"
+
+release-ratchet-record:
+	@test -n "$(RELEASE)" || { echo "usage: make release-ratchet-record RELEASE=X.Y" >&2; exit 2; }
+	@go run ./cmd/featurecheck -release "$(RELEASE)" -record-release-ratchet testing/feature-coverage-ratchet.json
 
 scenario-ledger:
 	@go run ./cmd/scenariocheck $(if $(STRICT),-strict,)

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -248,7 +249,7 @@ func TestBackupRestoreDrillDetectsRowChecksumCorruption(t *testing.T) {
 	}
 
 	corrupting := corruptingCatalogMigrationFS(t,
-		"0109_test_only_corrupting_row_update.sql",
+		"9999_test_only_corrupting_row_update.sql",
 		"UPDATE library SET title = title || '-corrupted' WHERE id = (SELECT id FROM library ORDER BY id LIMIT 1);\n",
 	)
 	backupDir := filepath.Join(restoreDir, "backups", "pre-migration")
@@ -328,7 +329,7 @@ func TestBackupFixtureCorpusDrill(t *testing.T) {
 		schemaFreezeCatalogMigrations, schemaFreezeEventsMigrations, schemaFreezeEncryptedLibraryMigrations)
 	var historicalQueue []fixtureQueueRow
 	if !currentSchema {
-		historicalQueue, expected.columns, err = verifyHistoricalFixture(ctx, restoreDir, descriptor.EncryptedLibraryIDs, expected)
+		historicalQueue, expected.columns, err = verifyHistoricalFixture(ctx, restoreDir, descriptor.EncryptedLibraryIDs, &expected)
 		if err != nil {
 			t.Fatalf("verify restored snapshot before migration: %v", err)
 		}
@@ -355,7 +356,7 @@ func TestBackupFixtureCorpusDrill(t *testing.T) {
 	}
 }
 
-func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedIDs []string, expected fixtureExpectations) ([]fixtureQueueRow, map[string][]fixtureSelectedColumn, error) {
+func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedIDs []string, expected *fixtureExpectations) ([]fixtureQueueRow, map[string][]fixtureSelectedColumn, error) {
 	dbDir := filepath.Join(restoreDir, "db")
 	paths := map[string]string{
 		"catalog": filepath.Join(dbDir, "catalog.db"),
@@ -385,7 +386,7 @@ func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedID
 		encryptedVersion = max(encryptedVersion, actual.SchemaVersions["encrypted:"+id])
 	}
 	actual.SchemaFingerprint = fixtureSchemaFingerprint(actual.SchemaVersions["catalog"], actual.SchemaVersions["events"], encryptedVersion)
-	if err := compareFixtureExpectations(ctx, databases, actual, expected); err != nil {
+	if err := compareFixtureExpectations(ctx, databases, actual, *expected); err != nil {
 		return nil, nil, err
 	}
 	columns := map[string][]fixtureSelectedColumn{}
@@ -399,7 +400,19 @@ func verifyHistoricalFixture(ctx context.Context, restoreDir string, encryptedID
 			if err != nil {
 				return nil, nil, err
 			}
-			columns[label+"."+table] = names
+			key := label + "." + table
+			columns[key] = names
+			if table == "media_artwork_action" && !slices.Contains(names, fixtureSelectedColumn{name: "owner_library_id"}) {
+				// The owner migration supersedes pending actions that cannot be
+				// attributed to a Library. Hash the old rows with only that change.
+				const projection = `media_id, revision, slot, source_url, plugin_id, scraper_id,
+					CASE WHEN state = 'pending' THEN 'superseded' ELSE state END, outcome, created_at_ms, completed_at_ms`
+				migrated, err := fixtureTableChecksum(ctx, db, table, projection, []string{"media_id", "revision", "slot"})
+				if err != nil {
+					return nil, nil, fmt.Errorf("%s expected owner migration: %w", key, err)
+				}
+				expected.Tables[key] = migrated
+			}
 		}
 	}
 	var queue []fixtureQueueRow
@@ -429,6 +442,12 @@ func verifyMigratedFixture(ctx context.Context, databases map[string]*sql.DB, ex
 		}
 	}
 	if expected.columns != nil {
+		if err := relocateEvacuatedFixtureRows(ctx, databases, expected.columns, actual.Tables, unchanged); err != nil {
+			return err
+		}
+		if err := reconcilePendingEvacuationMarkers(ctx, databases, expected.columns, actual.Tables, unchanged); err != nil {
+			return err
+		}
 		if err := narrowAdditiveFixtureMigration(ctx, databases, expected.columns, actual.Tables, unchanged); err != nil {
 			return err
 		}
@@ -444,16 +463,69 @@ func verifyMigratedFixture(ctx context.Context, databases map[string]*sql.DB, ex
 	return nil
 }
 
+// relocateEvacuatedFixtureRows lets the drill follow rows that unseal moved
+// from catalog.db into an Encrypted Library's protected plane (ADR-0045,
+// CORE-0769). A plane table the migration created may hold rows only when the
+// catalog table of the same name is now empty and the plane rows, hashed over
+// the catalog table's historical columns, match its historical checksum
+// exactly. The plane table then stands in for the catalog table in the diff.
+func relocateEvacuatedFixtureRows(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) error {
+	for key, got := range actual {
+		if !strings.HasPrefix(key, "encrypted:") || got.Rows == 0 {
+			continue
+		}
+		if _, existed := before[key]; existed {
+			continue
+		}
+		cut := strings.LastIndex(key, ".")
+		table := key[cut+1:]
+		source := "catalog." + table
+		want, tracked := unchanged[source]
+		old, hadColumns := before[source]
+		if !tracked || !hadColumns || actual[source].Rows != 0 {
+			continue
+		}
+		names := make([]string, len(old))
+		for index, column := range old {
+			names[index] = column.name
+		}
+		moved, err := fixtureTableChecksum(ctx, databases[key[:cut]], table, quoteFixtureIdentifiers(names), names)
+		if err != nil {
+			return err
+		}
+		if moved != want {
+			return fmt.Errorf("%s does not hold %s's historical rows: got %+v, want %+v", key, source, moved, want)
+		}
+		actual[source] = want
+		delete(actual, key)
+	}
+	return nil
+}
+
 // narrowAdditiveFixtureMigration lets an additive migration pass the drill. A
 // table that gained columns is hashed over the columns it had before, once every
 // added column is shown to hold its declared default; a table the migration
-// created must be empty. Any other schema change still fails the checksum diff.
+// created must be empty or match its declared backfill query. Any other schema
+// change still fails the checksum diff.
 func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) error {
 	for key, got := range actual {
 		if _, existed := before[key]; existed {
 			continue
 		}
-		if got.Rows != 0 {
+		if query, derived := fixtureTableBackfills[key]; derived {
+			dbLabel := key[:strings.LastIndex(key, ".")]
+			rows, err := databases[dbLabel].QueryContext(ctx, query)
+			if err != nil {
+				return fmt.Errorf("%s backfill query: %w", key, err)
+			}
+			want, err := fixtureRowsChecksum(rows)
+			if err != nil {
+				return fmt.Errorf("%s backfill checksum: %w", key, err)
+			}
+			if got != want {
+				return fmt.Errorf("%s backfill mismatch: got %+v, want %+v", key, got, want)
+			}
+		} else if got.Rows != 0 {
 			return fmt.Errorf("%s created by migration holds %d rows", key, got.Rows)
 		}
 		delete(actual, key)
@@ -496,6 +568,12 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 			return err
 		}
 		for _, column := range columns[len(old):] {
+			if fixtureIdentityBackfills[key+"."+column.name] {
+				if err := verifyFixtureIdentityBackfill(ctx, db, key, table, column); err != nil {
+					return err
+				}
+				continue
+			}
 			want := "NULL"
 			if column.defaultSQL.Valid {
 				want = column.defaultSQL.String
@@ -518,6 +596,49 @@ func narrowAdditiveFixtureMigration(ctx context.Context, databases map[string]*s
 			return err
 		}
 		actual[key] = narrowed
+	}
+	return nil
+}
+
+// Each query runs in the target table's migrated database. Return every column
+// in table order and order the rows as fixtureTableChecksum does.
+var fixtureTableBackfills = map[string]string{
+	// The migration's INSERT OR IGNORE coalesces duplicate Subscription roots.
+	"catalog.library_download_root": `
+		SELECT DISTINCT subscription.library_id, subscription.root
+		FROM subscription JOIN library ON library.id = subscription.library_id
+		WHERE library.encrypted = 0 AND subscription.root <> ''
+		ORDER BY subscription.library_id, subscription.root
+	`, // 0145_library_download_root (CORE-3652)
+	// Existing entries count as already observed so the upgrade sends no notifications.
+	"catalog.subscription_notification_seen": `
+		SELECT DISTINCT subscription_id, media_id
+		FROM subscription_entry
+		ORDER BY subscription_id, media_id
+	`, // 0146_subscription_notifications (CORE-3667)
+}
+
+// fixtureIdentityBackfills names added columns that their migration fills with
+// a fresh random identity per row, so they can never hold the declared default.
+// The drill requires every such value to differ from the default and from every
+// other row's instead.
+var fixtureIdentityBackfills = map[string]bool{
+	"catalog.profile.owner_id": true, // 0143_profile_owner_and_fixed_session (CORE-3618)
+}
+
+func verifyFixtureIdentityBackfill(ctx context.Context, db *sql.DB, key, table string, column fixtureColumn) error {
+	want := "NULL"
+	if column.defaultSQL.Valid {
+		want = column.defaultSQL.String
+	}
+	name, quoted := quoteFixtureIdentifier(column.name), quoteFixtureIdentifier(table)
+	var rows, distinct, defaulted int
+	query := "SELECT count(*), count(DISTINCT " + name + "), count(*) FILTER (WHERE " + name + " IS NULL OR " + name + " COLLATE BINARY IS (" + want + ")) FROM " + quoted //nolint:gosec // G202: identifiers are quoted names and the default is SQL from the fixture's local SQLite schema.
+	if err := db.QueryRowContext(ctx, query).Scan(&rows, &distinct, &defaulted); err != nil {
+		return err
+	}
+	if defaulted != 0 || distinct != rows {
+		return fmt.Errorf("%s.%s identity backfill holds %d default and %d duplicate values", key, column.name, defaulted, rows-distinct)
 	}
 	return nil
 }
@@ -610,12 +731,49 @@ func seedEveryDurableFixtureTable(ctx context.Context, db *sql.DB) error {
 		if count > 0 {
 			continue
 		}
+		if err := seedCompositeFixtureParents(ctx, db, table); err != nil {
+			return fmt.Errorf("%s parents: %w", table, err)
+		}
 		if err := insertFixtureRow(ctx, db, table); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 		if table == "media" {
 			if err := duplicateFixtureMediaRow(ctx, db); err != nil {
 				return fmt.Errorf("media secondary row: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// seedCompositeFixtureParents seeds the empty parent of a multi-column foreign
+// key before its child: per-column synthetic values cannot name one parent
+// row, so the child copies the parent's real columns instead.
+func seedCompositeFixtureParents(ctx context.Context, db *sql.DB, table string) error {
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT "table" FROM pragma_foreign_key_list(?) WHERE seq > 0`, table)
+	if err != nil {
+		return err
+	}
+	var parents []string
+	for rows.Next() {
+		var parent string
+		if err := rows.Scan(&parent); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		parents = append(parents, parent)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, parent := range parents {
+		var count int
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+quoteFixtureIdentifier(parent)).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 && parent != table {
+			if err := insertFixtureRow(ctx, db, parent); err != nil {
+				return fmt.Errorf("%s: %w", parent, err)
 			}
 		}
 	}
@@ -644,6 +802,8 @@ func duplicateFixtureMediaRow(ctx context.Context, db *sql.DB) error {
 	return err
 }
 
+// Download grants are intentionally cleared on restore, so they have no row
+// parity expectation in the durable backup corpus.
 func durableFixtureTables(ctx context.Context, db *sql.DB) ([]string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT name
@@ -651,6 +811,7 @@ func durableFixtureTables(ctx context.Context, db *sql.DB) ([]string, error) {
 		WHERE schema = 'main'
 		  AND type = 'table'
 		  AND name NOT LIKE 'sqlite_%'
+		  AND name <> 'offline_pack_download_grant'
 		ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -784,6 +945,7 @@ func fixtureSemanticValue(ctx context.Context, db *sql.DB, table, column string)
 		"media_operator_ordinal.sequence":           "2",
 		"media_relation_activity.before_rows":       "[]",
 		"media_relation_activity.after_rows":        "[]",
+		"activity_outbox.activity":                  `{"OperationID":"fixture-outbox-operation","OccurredAt":"2026-01-01T00:00:00Z","Action":"artwork.pin","TargetType":"media","TargetID":"fixture-media","LibraryID":"fixture-library"}`,
 		"entity_relation.operator_locked_at_ms":     int64(1700000000000),
 		"entity_relation.operator_lock_activity_id": "fixture-relation-activity",
 		"entity_relation.operator_lock_one":         1,
@@ -792,6 +954,11 @@ func fixtureSemanticValue(ctx context.Context, db *sql.DB, table, column string)
 		"party_entry.state":                         "waiting",
 		"party_screen.kind":                         "popout",
 		"party_screen.carrier":                      "local",
+		"party_screen.chosen_lead":                  0,
+		"player_controller.mode":                    "include",
+		"playback_grant.walk_up":                    0,
+		"playback_grant.ambient":                    0,
+		"playback_grant_report.seq":                 1,
 	}[table+"."+column]; ok {
 		return value, true, nil
 	}
@@ -910,16 +1077,19 @@ func fixtureValueAtOffset(ctx context.Context, db *sql.DB, table, column string,
 
 func syntheticFixtureValue(table, column, typ string) any {
 	if value, ok := map[string]any{
-		"playback_rendition.kind":         "hls",
-		"playback_rendition.status":       "ready",
-		"schedules.trigger_kind":          "daily",
-		"marker_suppression.segment_kind": "intro",
-		"segment_detection.segment_kind":  "intro",
-		"segment_detection.start_seconds": float64(0),
-		"segment_detection.end_seconds":   float64(1),
-		"segment_detection.confidence":    float64(0.5),
-		"subscription.retention_kind":     "keep-all",
-		"offline_pack_build.state":        "building",
+		"playback_rendition.kind":            "hls",
+		"playback_rendition.status":          "ready",
+		"schedules.trigger_kind":             "daily",
+		"marker_suppression.segment_kind":    "intro",
+		"segment_detection.segment_kind":     "intro",
+		"segment_detection.start_seconds":    float64(0),
+		"segment_detection.end_seconds":      float64(1),
+		"segment_detection.confidence":       float64(0.5),
+		"subscription.retention_kind":        "keep-all",
+		"offline_pack_build.state":           "building",
+		"media_identification_revision.kind": "identify",
+		"media_artwork_action.state":         "pending",
+		"media_document.kind":                "transcript",
 	}[table+"."+column]; ok {
 		return value
 	}
@@ -1032,11 +1202,78 @@ func quoteFixtureIdentifiers(names []string) string {
 
 // fixtureTableChecksum hashes the selected values of a table's rows, ordered by
 // the order columns. selected is "*" or an identifier-quoted column list.
+// reconcilePendingEvacuationMarkers accounts for a retained
+// legacy_subscription_evacuation='pending' row on an encrypted Library plane
+// when legacy subscription evacuation remains blocked on unmigrated media
+// (CORE-3516). It verifies the catalog still holds subscription rows for the
+// library and that the remaining encrypted_library_metadata rows match the
+// historical checksum exactly.
+func reconcilePendingEvacuationMarkers(ctx context.Context, databases map[string]*sql.DB, before map[string][]fixtureSelectedColumn, actual, unchanged map[string]fixtureTableExpectation) error {
+	for key, got := range actual {
+		if !strings.HasPrefix(key, "encrypted:") || !strings.HasSuffix(key, ".encrypted_library_metadata") {
+			continue
+		}
+		want, tracked := unchanged[key]
+		old, hadColumns := before[key]
+		if !tracked || !hadColumns || got.Rows != want.Rows+1 {
+			continue
+		}
+		dbLabel := strings.TrimSuffix(key, ".encrypted_library_metadata")
+		libraryID := strings.TrimPrefix(dbLabel, "encrypted:")
+		planeDB := databases[dbLabel]
+		catalogDB := databases["catalog"]
+		if planeDB == nil || catalogDB == nil {
+			continue
+		}
+		var markerCount int
+		if err := planeDB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM encrypted_library_metadata WHERE key = 'legacy_subscription_evacuation' AND value = 'pending'`,
+		).Scan(&markerCount); err != nil {
+			return err
+		}
+		if markerCount != 1 {
+			continue
+		}
+		var subCount int
+		if err := catalogDB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM subscription WHERE library_id = ?`, libraryID,
+		).Scan(&subCount); err != nil {
+			return err
+		}
+		if subCount == 0 {
+			return fmt.Errorf("%s kept pending evacuation marker without catalog subscriptions", key)
+		}
+		names := make([]string, len(old))
+		for index, column := range old {
+			names[index] = column.name
+		}
+		cols := quoteFixtureIdentifiers(names)
+		query := "SELECT " + cols + ` FROM "encrypted_library_metadata" WHERE "key" <> 'legacy_subscription_evacuation' ORDER BY ` + cols //nolint:gosec // G202: columns are quoted schema names from the test fixture.
+		rows, err := planeDB.QueryContext(ctx, query)
+		if err != nil {
+			return err
+		}
+		filtered, err := fixtureRowsChecksum(rows)
+		if err != nil {
+			return err
+		}
+		if filtered != want {
+			return fmt.Errorf("%s after excluding pending evacuation marker: got %+v, want %+v", key, filtered, want)
+		}
+		actual[key] = want
+	}
+	return nil
+}
+
 func fixtureTableChecksum(ctx context.Context, db *sql.DB, table, selected string, order []string) (fixtureTableExpectation, error) {
 	rows, err := db.QueryContext(ctx, "SELECT "+selected+" FROM "+quoteFixtureIdentifier(table)+" ORDER BY "+quoteFixtureIdentifiers(order)) //nolint:gosec // G202: table and columns are identifier-quoted names from the test fixture's local SQLite schema.
 	if err != nil {
 		return fixtureTableExpectation{}, err
 	}
+	return fixtureRowsChecksum(rows)
+}
+
+func fixtureRowsChecksum(rows *sql.Rows) (fixtureTableExpectation, error) {
 	columns, err := rows.Columns()
 	if err != nil {
 		return fixtureTableExpectation{}, errors.Join(err, rows.Close())
@@ -1185,6 +1422,66 @@ func TestNarrowAdditiveFixtureMigrationKeepsChecksumDiff(t *testing.T) {
 			err = narrowAdditiveFixtureMigration(ctx, databases, map[string][]fixtureSelectedColumn{"catalog.item": columns}, after.Tables, unchanged)
 			if err == nil {
 				err = compareFixtureTables(after.Tables, unchanged)
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNarrowAdditiveFixtureMigrationChecksDerivedRows(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, backfill, want string
+	}{
+		{name: "matching rows", backfill: "INSERT INTO library_download_root VALUES ('live', '/media/b'), ('live', '/media/a');"},
+		{name: "wrong rows at the same count", backfill: "INSERT INTO library_download_root VALUES ('live', '/media/a'), ('locked', '/private');", want: "catalog.library_download_root backfill mismatch"},
+		{name: "missing rows", want: "catalog.library_download_root backfill mismatch"},
+		{name: "undeclared rows", backfill: "CREATE TABLE activity (id INTEGER PRIMARY KEY); INSERT INTO activity VALUES (1); INSERT INTO library_download_root VALUES ('live', '/media/a'), ('live', '/media/b');", want: "catalog.activity created by migration holds 1 rows"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "catalog.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(ctx, `
+				CREATE TABLE library (id TEXT PRIMARY KEY, encrypted INTEGER NOT NULL);
+				CREATE TABLE subscription (library_id TEXT NOT NULL, root TEXT NOT NULL);
+				INSERT INTO library VALUES ('live', 0), ('locked', 1);
+				INSERT INTO subscription VALUES ('live', '/media/a'), ('live', '/media/a'),
+					('live', '/media/b'), ('live', ''), ('locked', '/private');
+			`); err != nil {
+				t.Fatal(err)
+			}
+			databases := map[string]*sql.DB{"catalog": db}
+			before, err := collectFixtureDatabaseExpectations(ctx, databases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			columns := map[string][]fixtureSelectedColumn{}
+			for _, table := range []string{"library", "subscription"} {
+				names, err := fixtureSelectedColumns(ctx, db, table)
+				if err != nil {
+					t.Fatal(err)
+				}
+				columns["catalog."+table] = names
+			}
+			if _, err := db.ExecContext(ctx, `
+				CREATE TABLE library_download_root (
+					library_id TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY (library_id, root)
+				) WITHOUT ROWID;
+			`+tc.backfill); err != nil {
+				t.Fatal(err)
+			}
+			after, err := collectFixtureDatabaseExpectations(ctx, databases)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = narrowAdditiveFixtureMigration(ctx, databases, columns, after.Tables, before.Tables)
+			if err == nil {
+				err = compareFixtureTables(after.Tables, before.Tables)
 			}
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want %q", err, tc.want)

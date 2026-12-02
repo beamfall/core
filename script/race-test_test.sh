@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+unset RACE_SHORT_ORDINARY_TIMEOUT RACE_SHORT_ORDINARY_P
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RACE_TEST="$ROOT/script/race-test.sh"
 RACE_TEST_TEST="$ROOT/script/race-test_test.sh"
@@ -435,7 +437,7 @@ run_case() {
     '["example.com/beamfall/core/internal/racefixture","github.com/beamfall/core/internal/app","github.com/beamfall/core/internal/server"]' \
     "$name (discovery evidence)"
   assert_file_eq "$args_file" \
-    $'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -json example.com/beamfall/core/internal/racefixture\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app github.com/beamfall/core/internal/server' \
+    $'test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json example.com/beamfall/core/internal/racefixture\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app github.com/beamfall/core/internal/server' \
     "$name (go test arguments)"
 
   if [[ "$expected_exit" != "0" ]]; then
@@ -608,7 +610,7 @@ EOF
   assert_exit_eq "$status" "$expected_exit" "$name (phase precedence)"
   LC_ALL=C sort -o "$args_file" "$args_file"
   assert_file_eq "$args_file" \
-    $'test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph github.com/beamfall/core/internal/playback\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -json github.com/beamfall/core/internal/foo\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app' \
+    $'test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s -json github.com/beamfall/core/internal/graph github.com/beamfall/core/internal/playback\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json github.com/beamfall/core/internal/foo\ntest -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -run '"$RACE_SHORT_HOT_TESTS"$' -json github.com/beamfall/core/internal/app' \
     "$name (all phase arguments)"
   if [[ ! -f "$parser_marker" ]]; then
     echo "FAIL $name parser phase did not execute" >&2
@@ -1050,7 +1052,7 @@ run_promoted_phase_case parser-fail-precedence 0 0 0 14 14
 run_promoted_phase_case mixed-fail-precedence 11 12 13 14 11
 run_promoted_phase_case mixed-promoted-over-focused-parser 0 12 13 14 12
 run_promoted_phase_case mixed-focused-over-parser 0 0 13 14 13
-DIFF_ORDINARY='test -race -short -count=1 -p 4 -parallel 2 -test.timeout=600s -json'
+DIFF_ORDINARY='test -race -short -count=1 -p 4 -parallel 2 -test.timeout=1800s -json'
 DIFF_PKG=github.com/beamfall/core/internal
 run_diff_scope_case diff-web-src-only web-src diff '[]' '' ''
 run_diff_scope_case diff-embed-edit embed-edit full '[]' \

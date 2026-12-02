@@ -3,15 +3,15 @@ module github.com/beamfall/core
 go 1.27.4
 
 require (
-	github.com/beamfall/plugin-audiobook v0.1.20
+	github.com/beamfall/plugin-audiobook v0.1.22
 	github.com/beamfall/plugin-enrichment v0.1.0
 	github.com/beamfall/plugin-familyarchive v0.1.18
 	github.com/beamfall/plugin-filmtv v0.1.29
-	github.com/beamfall/plugin-karaoke v0.1.13
-	github.com/beamfall/plugin-music v0.1.21
+	github.com/beamfall/plugin-karaoke v0.1.15
+	github.com/beamfall/plugin-music v0.1.22
 	github.com/beamfall/plugin-photos v0.1.16
-	github.com/beamfall/plugin-podcasts v0.1.16
-	github.com/beamfall/plugin-sdk v0.4.12
+	github.com/beamfall/plugin-podcasts v0.1.18
+	github.com/beamfall/plugin-sdk v0.5.0
 	github.com/brutella/dnssd v1.2.14
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/hashicorp/yamux v0.1.2
@@ -25,6 +25,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.45.0
 	golang.org/x/crypto v0.54.0
 	golang.org/x/mod v0.38.0
+	golang.org/x/net v0.57.0
 	golang.org/x/sys v0.47.0
 	golang.org/x/text v0.40.0
 	golang.org/x/tools v0.48.0
@@ -52,7 +53,6 @@ require (
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/otel/sdk v1.45.0 // indirect
 	go.opentelemetry.io/otel/trace v1.45.0 // indirect
-	golang.org/x/net v0.57.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 	modernc.org/libc v1.74.1 // indirect

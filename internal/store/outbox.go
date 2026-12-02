@@ -201,8 +201,8 @@ func (s *Store) ReadEventOutboxFiltered(ctx context.Context, afterSeq int64, lim
 // are reveal-gated; everything else content-free passes.
 func (s *Store) workerEventPermitted(ctx context.Context, event OutboxEvent, filter LibraryFilter) (bool, error) {
 	switch event.AggregateType {
-	case OutboxAggregateSession, OutboxAggregateGroup, OutboxAggregateExtension:
-		// Device-subscriber signals gated on a Profile a worker does not carry.
+	case OutboxAggregateSession, OutboxAggregateGroup, OutboxAggregateExtension, OutboxAggregateParty:
+		// Device-subscriber signals gated on a Profile/Session a worker does not carry.
 		return false, nil
 	case OutboxAggregateMedia:
 		if event.Kind == MediaEventDeleted {
@@ -560,6 +560,7 @@ type SessionControlPayload struct {
 	ProfileID       ProfileID `json:"profileID"`
 	MediaID         MediaID   `json:"mediaID,omitempty"`
 	PlayingMediaIDs []MediaID `json:"playingMediaIDs,omitempty"`
+	PrivateItem     bool      `json:"privateItem,omitempty"`
 	Direction       string    `json:"direction,omitempty"`
 	PositionMs      *int64    `json:"positionMs,omitempty"`
 	Volume          *int      `json:"volume,omitempty"`
@@ -620,26 +621,46 @@ func (s *Store) AppendSessionControlEvent(ctx context.Context, target SessionID,
 	if err != nil {
 		return err
 	}
+	now = normalizeTime(now)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if err := appendSessionControlEventSQL(ctx, s.eventsW, target, raw, now); err != nil {
+	playerBound, err := s.playMediaTargetsPlayerLocked(ctx, target, payload)
+	if err != nil {
 		return err
 	}
-	s.outbox.notify()
-	return nil
+	tx, err := s.eventsW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := appendSessionControlEventSQL(ctx, tx, target, raw, now); err != nil {
+		return err
+	}
+	if _, err := incrementRendererSessionRevisionSQL(ctx, tx, target, now); err != nil {
+		return err
+	}
+	if playerBound {
+		if err := recordPlayerCommandedMediaSQL(ctx, tx, target, payload.MediaID, now); err != nil {
+			return err
+		}
+	}
+	return s.commitOutboxTx(tx)
 }
 
-// AppendSessionControlEventWithActivity records the transport command and its
-// activity audit row in one events.db transaction. Use it for control surfaces
-// where publishing without the audit row would create an incomplete trail.
+// AppendSessionControlEventWithActivity records the transport command, bumps
+// the target Renderer Session's monotonic revision, and records its activity
+// audit row in one events.db transaction. Use it for control surfaces where
+// publishing without the audit row or revision bump would create an incomplete
+// trail.
 func (s *Store) AppendSessionControlEventWithActivity(ctx context.Context, target SessionID, payload SessionControlPayload, activity ActivityEntry, now time.Time) error {
 	raw, err := sessionControlPayloadJSON(target, payload)
 	if err != nil {
 		return err
 	}
+	now = normalizeTime(now)
 	if activity.OccurredAt.IsZero() {
 		activity.OccurredAt = now
 	}
@@ -651,6 +672,10 @@ func (s *Store) AppendSessionControlEventWithActivity(ctx context.Context, targe
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
+	playerBound, err := s.playMediaTargetsPlayerLocked(ctx, target, payload)
+	if err != nil {
+		return err
+	}
 	tx, err := s.eventsW.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -658,6 +683,14 @@ func (s *Store) AppendSessionControlEventWithActivity(ctx context.Context, targe
 	defer tx.Rollback()
 	if err := appendSessionControlEventSQL(ctx, tx, target, raw, now); err != nil {
 		return err
+	}
+	if _, err := incrementRendererSessionRevisionSQL(ctx, tx, target, now); err != nil {
+		return err
+	}
+	if playerBound {
+		if err := recordPlayerCommandedMediaSQL(ctx, tx, target, payload.MediaID, now); err != nil {
+			return err
+		}
 	}
 	if err := appendActivitySQL(ctx, tx, activity); err != nil {
 		return err
@@ -1003,4 +1036,56 @@ func (s *Store) AppendGroupSyncEvent(ctx context.Context, payload GroupSyncPaylo
 	}
 	now = normalizeTime(now)
 	return s.appendOutboxRow(ctx, timeToMillis(now), GroupSyncKind, OutboxAggregateGroup, payload.GroupID, string(normalizeJSON(raw)))
+}
+
+// OutboxAggregateParty is the AggregateType for party stage screen lifecycle
+// and sync signals (ADR-0240 D10). AggregateID is the screenID; the SSE
+// surface delivers events only to the auth Session that owns screenID, and
+// re-checks live host controller membership and Media eligibility before
+// delivery.
+const OutboxAggregateParty = "party"
+
+// PartyStageEventKind is the single outbox Kind for party stage screen events.
+const PartyStageEventKind = "party.stage"
+
+const (
+	PartyStageActionJoined   = "joined"
+	PartyStageActionChanged  = "changed"
+	PartyStageActionReleased = "released"
+)
+
+// PartyStageEventPayload is the JSON body of a party.stage outbox event.
+type PartyStageEventPayload struct {
+	PartySessionID string    `json:"partySessionID"`
+	ScreenID       string    `json:"screenID"`
+	AuthSessionID  SessionID `json:"authSessionID"`
+	ProfileID      ProfileID `json:"profileID"`
+	HostProfileID  ProfileID `json:"hostProfileID,omitempty"`
+	DeviceID       DeviceID  `json:"deviceID,omitempty"`
+	Action         string    `json:"action"`
+	Reason         string    `json:"reason,omitempty"`
+	MediaID        MediaID   `json:"mediaID,omitempty"`
+	Lead           bool      `json:"lead,omitempty"`
+}
+
+func appendPartyStageEventSQL(ctx context.Context, exec sqlExecer, payload PartyStageEventPayload, nowMS int64) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	_, err = exec.ExecContext(ctx,
+		"INSERT INTO event_outbox(occurred_at_ms, kind, aggregate_type, aggregate_id, payload_json) VALUES (?, ?, ?, ?, ?)",
+		nowMS, PartyStageEventKind, OutboxAggregateParty, payload.ScreenID, string(normalizeJSON(raw)),
+	)
+	return err
+}
+
+// playMediaTargetsPlayerLocked reports whether payload is a play-media command
+// addressed to a player-bound Session, whose Media must then be recorded for
+// the walk-up-off read window (ADR-0240 D7).
+func (s *Store) playMediaTargetsPlayerLocked(ctx context.Context, target SessionID, payload SessionControlPayload) (bool, error) {
+	if payload.Command != SessionCommandPlayMedia || payload.MediaID == "" {
+		return false, nil
+	}
+	return s.sessionDevicePlayerBoundLocked(ctx, target)
 }

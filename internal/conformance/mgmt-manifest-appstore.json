@@ -10,6 +10,10 @@
       "effect": "read"
     },
     {
+      "field": "acknowledgebackupbanner",
+      "effect": "write"
+    },
+    {
       "field": "acknowledgebackupkey",
       "effect": "write"
     },
@@ -35,6 +39,10 @@
     },
     {
       "field": "backupkeystatus",
+      "effect": "read"
+    },
+    {
+      "field": "backupstatus",
       "effect": "read"
     },
     {
@@ -87,6 +95,10 @@
     },
     {
       "field": "checkremoteaccessreachability",
+      "effect": "write"
+    },
+    {
+      "field": "cleardeviceplayerbinding",
       "effect": "write"
     },
     {
@@ -238,6 +250,14 @@
       "effect": "read"
     },
     {
+      "field": "playercontrollers",
+      "effect": "read"
+    },
+    {
+      "field": "playerprofiles",
+      "effect": "read"
+    },
+    {
       "field": "playhistory",
       "effect": "read"
     },
@@ -370,11 +390,19 @@
       "effect": "write"
     },
     {
+      "field": "setbackupupgradegate",
+      "effect": "write"
+    },
+    {
       "field": "setcertificationceiling",
       "effect": "write"
     },
     {
       "field": "setconsoleconfig",
+      "effect": "write"
+    },
+    {
+      "field": "setdeviceplayerbinding",
       "effect": "write"
     },
     {
@@ -407,6 +435,14 @@
     },
     {
       "field": "setlibraryshowonhome",
+      "effect": "write"
+    },
+    {
+      "field": "setplayercontrollers",
+      "effect": "write"
+    },
+    {
+      "field": "setplayerwalkup",
       "effect": "write"
     },
     {
@@ -527,6 +563,10 @@
     },
     {
       "field": "verifybackup",
+      "effect": "write"
+    },
+    {
+      "field": "verifybackupnow",
       "effect": "write"
     },
     {
@@ -683,6 +723,11 @@
       "method": "POST",
       "pattern": "/api/web/session/renew",
       "note": "Renew a web session from its device credential"
+    },
+    {
+      "method": "POST",
+      "pattern": "/api/device/session",
+      "note": "Issue a fixed device session from the device credential"
     },
     {
       "method": "POST",

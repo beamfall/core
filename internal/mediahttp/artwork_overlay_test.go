@@ -25,25 +25,26 @@ import (
 // destination ending in .png is a PNG that keeps alpha, anything else a JPEG.
 type formatArtworkScaler struct{ fakeArtworkScaler }
 
-func (formatArtworkScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	data, err := os.ReadFile(src) // #nosec G304 -- test-owned source under t.TempDir().
+func (s formatArtworkScaler) ScaleArtwork(ctx context.Context, src string, width int, overlay bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return s.NormalizeArtwork(ctx, data, width, overlay)
+}
+
+func (formatArtworkScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, overlay bool) ([]byte, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var out bytes.Buffer
-	if filepath.Ext(dst) == ".png" {
+	if overlay {
 		err = png.Encode(&out, img)
 	} else {
 		err = jpeg.Encode(&out, img, nil)
 	}
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, out.Bytes(), 0o600)
+	return out.Bytes(), err
 }
 
 func newOverlayArtworkTestHandler(t *testing.T) (*Handler, *artwork.Service) {
@@ -58,9 +59,9 @@ func newOverlayArtworkTestHandler(t *testing.T) (*Handler, *artwork.Service) {
 // right half is opaque red.
 func transparentTestPNG(t *testing.T) []byte {
 	t.Helper()
-	img := image.NewNRGBA(image.Rect(0, 0, 16, 8))
+	img := image.NewNRGBA(image.Rect(0, 0, 2000, 8))
 	for y := range 8 {
-		for x := 8; x < 16; x++ {
+		for x := 1000; x < 2000; x++ {
 			img.SetNRGBA(x, y, color.NRGBA{R: 255, A: 255})
 		}
 	}
@@ -95,7 +96,7 @@ func TestArtworkServesOverlaySlotsAsPNGWithAlphaAtEveryBucket(t *testing.T) {
 			if _, _, _, a := img.At(1, 1).RGBA(); a != 0 {
 				t.Fatalf("%s%s: transparent source pixel served with alpha %#x", slot, query, a)
 			}
-			if _, _, _, a := img.At(14, 1).RGBA(); a != 0xffff {
+			if _, _, _, a := img.At(1990, 1).RGBA(); a != 0xffff {
 				t.Fatalf("%s%s: opaque source pixel served with alpha %#x", slot, query, a)
 			}
 		}
@@ -145,7 +146,7 @@ func TestArtworkServesOpaqueSlotsAsUnchangedJPEG(t *testing.T) {
 func TestArtworkServesLegacyJPEGOverlay(t *testing.T) {
 	handler, svc := newOverlayArtworkTestHandler(t)
 	var legacy bytes.Buffer
-	if err := jpeg.Encode(&legacy, image.NewRGBA(image.Rect(0, 0, 16, 8)), nil); err != nil {
+	if err := jpeg.Encode(&legacy, image.NewRGBA(image.Rect(0, 0, 2000, 8)), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, slot := range []string{artwork.SlotLogo, artwork.SlotClearart, artwork.SlotDisc} {

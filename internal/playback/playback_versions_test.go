@@ -200,6 +200,56 @@ func TestPartsOrderedAsOneTimeline(t *testing.T) {
 	}
 }
 
+func TestMissingAudioPartKeepsPrimaryOnlyPlayback(t *testing.T) {
+	service, st, scope := capabilityTestService(t)
+	paths := partFiles(t, "first.flac", "middle.flac", "last.flac")
+	prober := &partProbingTranscoder{
+		durations: map[string]float64{paths[0]: 30, paths[1]: 30, paths[2]: 10},
+		probes:    make(map[string]int),
+	}
+	service.SetSessions(newTestSessions(t, prober, t.TempDir(), nil))
+	parts := make([]store.ImportMediaFilePart, 0, len(paths))
+	for i, path := range paths {
+		parts = append(parts, store.ImportMediaFilePart{SourceOrdinal: i + 1, File: store.ImportMediaFile{
+			LibraryID: "library-local", Path: path, Title: "Recording", Class: store.MediaClassAudio,
+			Container: "flac", Codec: "flac", ContentFingerprint: filepath.Base(path),
+			DurationSecondsHint: int(prober.durations[path]), Streams: []store.MediaFileStream{flacStream(48000, 16)},
+		}})
+	}
+	media, _, err := st.ImportMediaFileParts(t.Context(), parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := func(wantParts int, timed bool) {
+		t.Helper()
+		resp, err := service.Info(t.Context(), scope, InfoRequest{
+			MediaID: string(media.ID), CapabilityProfile: hiResProfile,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Decision != "direct-play" || len(resp.Parts) != wantParts {
+			t.Fatalf("decision = %q, Parts = %v, want direct play with %d Part descriptors", resp.Decision, resp.Parts, wantParts)
+		}
+		for i, part := range resp.Parts {
+			if part.Ordinal != i || (part.DurationSeconds != nil) != timed || (part.StartSeconds != nil) != timed {
+				t.Fatalf("Part %d = %+v, want ordinal %d, timing=%t", i, part, i, timed)
+			}
+		}
+		grant, err := service.tokens.Verify(resp.Streams[0].Token, streamtoken.TargetMediaDirect, scope)
+		if err != nil || grant.Parts != timed {
+			t.Fatalf("direct token serves Parts = %t, err = %v, want %t", grant.Parts, err, timed)
+		}
+	}
+	info(3, true)
+	for _, i := range []int{2, 1} {
+		if err := st.MarkMissingMediaFilesNotSeenSince(t.Context(), "library-local", paths[i], time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		info(i, false)
+	}
+}
+
 // TestSingleFileStillPlays guards the no-regression contract: a Media with one
 // file (the pre-1:N shape) negotiates to that single Version+Part and plays
 // exactly as before.

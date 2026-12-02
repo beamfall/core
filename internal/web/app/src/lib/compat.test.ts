@@ -1,3 +1,4 @@
+// feature:server-authoritative-compat (ADR-0063: terminal server refusals latch and the client fails closed)
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchMock = vi.fn();
@@ -52,7 +53,7 @@ describe("compatibility boot handshake", () => {
         renderingContractRevRange: [1, 1],
         renderingStamps: ["core-web-ui-v1"],
         fixedVocabularies: [],
-        requestedCapabilities: [],
+        requestedCapabilities: ["player-control"],
         developerAPIMajor: 0,
       }),
     });

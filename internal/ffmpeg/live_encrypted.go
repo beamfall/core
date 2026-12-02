@@ -96,7 +96,7 @@ func encryptedSegmentArgsContext(ctx context.Context, ep EncryptedLiveEndpoint, 
 		return nil, 0, errors.New("ffmpeg: " + reason)
 	}
 	if !rendition.adjust.IsZero() && !rendition.AudioOnly {
-		return nil, 0, errors.New("ffmpeg: an adjusted encode must be audio-only or a composed picture")
+		return nil, 0, ErrEncryptedLiveShape
 	}
 	if startSegment < 0 || segmentSeconds <= 0 {
 		return nil, 0, fmt.Errorf("ffmpeg: invalid segment start %d of %ds", startSegment, segmentSeconds)
@@ -123,6 +123,7 @@ func encryptedSegmentArgsContext(ctx context.Context, ep EncryptedLiveEndpoint, 
 			// (ADR-0236 D5). temp_file applies only to the file protocol.
 			"-method", "PUT",
 			"-protocol_whitelist", pipeProtocolAllowlist,
+			"-hls_flags", "independent_segments",
 			"-hls_segment_filename", ep.Output + "/seg%05d.m4s",
 			"--", ep.Output + "/live.m3u8",
 		},

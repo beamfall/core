@@ -15,6 +15,7 @@ var errSetupUnavailable = errors.New("live playback setup unavailable")
 type LiveBinding struct {
 	manager     *Sessions
 	session     *hlsSession
+	device      store.DeviceID
 	profile     store.ProfileID
 	library     store.LibraryID
 	stamp       DrainFence
@@ -72,6 +73,21 @@ func (s *Sessions) BindLive(key SessionKey) (*LiveBinding, error) {
 	}
 	session.binders++
 	return &LiveBinding{manager: s, session: session, stamp: s.admissionClock}, nil
+}
+
+// SetDevice binds the owning device identity to the reservation/session so
+// device revocation can still terminate its transcode after session renewal.
+func (b *LiveBinding) SetDevice(device store.DeviceID) {
+	if device == "" {
+		return
+	}
+	s := b.manager
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b.device = device
+	if b.session != nil && b.session.device == "" {
+		b.session.device = device
+	}
 }
 
 // Attach records the verified scope. The lookup runs only for an encoder start acquiring capacity.
@@ -250,7 +266,7 @@ func (b *LiveBinding) claimSetup(ctx context.Context, source sourceCapture, shap
 				return nil, err
 			}
 			replacement := newSessionReservation(h.key)
-			replacement.admitted, replacement.library, replacement.profile = true, b.library, b.profile
+			replacement.admitted, replacement.library, replacement.profile, replacement.device = true, b.library, b.profile, b.device
 			replacement.binders, h.binders = 1, h.binders-1
 			s.trackContinuationLocked(h)
 			b.session, s.sessions[h.key] = replacement, replacement
@@ -373,6 +389,9 @@ func (h *hlsSession) sourceCapture() sourceCapture {
 // Preparation builds the immutable shape off to the side. Initial promotion
 // preserves the reservation identity held by existing binders.
 func promoteReservation(reservation, prepared *hlsSession) *hlsSession {
+	if reservation.device == "" {
+		reservation.device = prepared.device
+	}
 	reservation.predecessorWait = prepared.predecessorWait
 	reservation.dir = prepared.dir
 	reservation.scratch = prepared.scratch
@@ -387,6 +406,8 @@ func promoteReservation(reservation, prepared *hlsSession) *hlsSession {
 	reservation.audioStreamIndex = prepared.audioStreamIndex
 	reservation.sourceVideo = prepared.sourceVideo
 	reservation.burnSubtitleIndex = prepared.burnSubtitleIndex
+	reservation.burnSubtitleFile = prepared.burnSubtitleFile
+	reservation.burnFontsDir = prepared.burnFontsDir
 	reservation.audioSource = prepared.audioSource
 	reservation.primed = prepared.primed
 	reservation.priority = prepared.priority

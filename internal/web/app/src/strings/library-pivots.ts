@@ -1,4 +1,5 @@
 import { feedStrings } from "./feeds";
+import { karaokeLibraryStrings } from "./karaoke-library";
 
 export const libraryPivotStrings = {
   en: {
@@ -7,6 +8,7 @@ export const libraryPivotStrings = {
     libraryPivotRecommended: "Recommended",
     libraryPivotLibrary: "Library",
     libraryPivotCollections: "Collections",
+    libraryPivotFavorites: "Favorites",
     libraryPivotCategories: "Categories",
     libraryCollectionsEmpty: "This library has no collections yet.",
     libraryCollectionsAll: "All collections",
@@ -34,12 +36,14 @@ export const libraryPivotStrings = {
     libraryBrowseFiltersDone: "Done",
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.en,
+    ...karaokeLibraryStrings.en,
   },
   fr: {
     libraryPivotsLabel: "Vues de la bibliothèque",
     libraryPivotRecommended: "Recommandé",
     libraryPivotLibrary: "Bibliothèque",
     libraryPivotCollections: "Collections",
+    libraryPivotFavorites: "Favoris",
     libraryPivotCategories: "Catégories",
     libraryCollectionsEmpty: "Cette bibliothèque n’a pas encore de collection.",
     libraryCollectionsAll: "Toutes les collections",
@@ -65,12 +69,14 @@ export const libraryPivotStrings = {
     libraryBrowseFiltersDone: "Terminé",
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.fr,
+    ...karaokeLibraryStrings.fr,
   },
   de: {
     libraryPivotsLabel: "Bibliotheksansichten",
     libraryPivotRecommended: "Empfohlen",
     libraryPivotLibrary: "Bibliothek",
     libraryPivotCollections: "Sammlungen",
+    libraryPivotFavorites: "Favoriten",
     libraryPivotCategories: "Kategorien",
     libraryCollectionsEmpty: "Diese Bibliothek hat noch keine Sammlungen.",
     libraryCollectionsAll: "Alle Sammlungen",
@@ -96,12 +102,14 @@ export const libraryPivotStrings = {
     libraryBrowseFiltersDone: "Fertig",
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.de,
+    ...karaokeLibraryStrings.de,
   },
   es: {
     libraryPivotsLabel: "Vistas de la biblioteca",
     libraryPivotRecommended: "Recomendado",
     libraryPivotLibrary: "Biblioteca",
     libraryPivotCollections: "Colecciones",
+    libraryPivotFavorites: "Favoritos",
     libraryPivotCategories: "Categorías",
     libraryCollectionsEmpty: "Esta biblioteca aún no tiene colecciones.",
     libraryCollectionsAll: "Todas las colecciones",
@@ -127,12 +135,14 @@ export const libraryPivotStrings = {
     libraryBrowseFiltersDone: "Listo",
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.es,
+    ...karaokeLibraryStrings.es,
   },
   pt: {
     libraryPivotsLabel: "Vistas da biblioteca",
     libraryPivotRecommended: "Recomendado",
     libraryPivotLibrary: "Biblioteca",
     libraryPivotCollections: "Coleções",
+    libraryPivotFavorites: "Favoritos",
     libraryPivotCategories: "Categorias",
     libraryCollectionsEmpty: "Esta biblioteca ainda não tem coleções.",
     libraryCollectionsAll: "Todas as coleções",
@@ -158,5 +168,6 @@ export const libraryPivotStrings = {
     libraryBrowseFiltersDone: "Concluído",
     // The Following pivot's own screens (CORE-2957).
     ...feedStrings.pt,
+    ...karaokeLibraryStrings.pt,
   },
 } as const;

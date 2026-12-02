@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,25 +19,16 @@ import (
 // sidecar stays comparable.
 type copyArtworkTools struct{}
 
-func (copyArtworkTools) FrameGrab(_ context.Context, _ string, _ float64, _ int, dst string) error {
-	return os.WriteFile(dst, []byte("frame"), 0o600)
+func (copyArtworkTools) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return []byte("frame"), nil
 }
 
-func (copyArtworkTools) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	in, err := os.Open(src) // #nosec G304 -- the test's own sidecar under t.TempDir().
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304 -- the artwork service's slot under t.TempDir().
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
+func (copyArtworkTools) ScaleArtwork(_ context.Context, src string, _ int, _ bool) ([]byte, error) {
+	return os.ReadFile(src) // #nosec G304 -- fixture source.
+}
+
+func (copyArtworkTools) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	return data, nil
 }
 
 // showSeasonHydrator writes the container Entities local hydration writes for

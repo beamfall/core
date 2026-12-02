@@ -546,11 +546,16 @@ gate_full_rss_start() {
 }
 
 gate_full_rss_stop() {  # gate_full_rss_stop <gate-status>
-  local status="${1:-0}" metric_status peak_rss_kb elapsed_ns ticks=40
+  # The sampler finishes its current session-wide ps sample before it sees the
+  # stop file; under host load one sample can take seconds (CORE-0940), so
+  # allow 30s by default before calling the sampler hung.
+  local status="${1:-0}" metric_status peak_rss_kb elapsed_ns
+  local ticks="${GATE_FULL_RSS_STOP_TICKS:-600}"
   local concurrency_cap=1 projected_peak_rss_kb headroom_kb swap_disabled budget_ok
   local dir="${AGENT_EVIDENCE_DIR:-$PWD/.agent-evidence}" record temporary wrote=1 kind
   local run_id="${GATE_RUN_ID:-direct-$$}"
   [ -n "$GATE_FULL_RSS_TRACKER_PID" ] || return 0
+  case "$ticks" in ''|*[!0-9]*) ticks=600 ;; esac
   printf 'stop\n' >"$GATE_FULL_RSS_STOP_FILE"
   gate_rss_track_stop "$GATE_FULL_RSS_TRACKER_PID"
   while [ "$ticks" -gt 0 ] && kill -0 "$GATE_FULL_RSS_TRACKER_PID" 2>/dev/null; do

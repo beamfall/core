@@ -75,3 +75,29 @@ docker events --since 10m --until "$(date +%s)" --filter container=Beamfall-Core
 docker inspect --format '{{json .State.Health}}' Beamfall-Core
 curl -fsS http://127.0.0.1:2326/health
 ```
+
+## Push for followed Subscriptions
+
+Set `BEAMFALL_PUSH_REGISTRATION_ENABLED=true` and restart Core after adding the
+credentials for each transport you want to serve. Keep these files in the server
+data directory under `secrets/` with mode `0600`.
+
+| File | Contents |
+| --- | --- |
+| `push-web.json` | `privateKey` (PEM PKCS#8 P-256 VAPID private key) and `subject` (the operator's VAPID contact URI) |
+| `push-apns.json` | `privateKey` (Apple's PEM .p8 key), `keyID`, `teamID`, `topic`, and `production` (boolean, defaults to the sandbox) |
+| `push-fcm.json` | The Firebase service-account JSON for the app's project |
+
+In the web viewer, turn on new-episode notifications from Notifications, enable
+push in the browser, then turn on notifications for each followed show. Browser
+push needs a secure context and an enrolled device session. Quiet hours use the
+time zone shown in the Profile settings. An event during quiet hours stays in the
+inbox and sends no delayed push.
+
+Core commits the inbox event with its new catalogue entries. Provider delivery
+is best-effort. The `subscription-new` push type carries only an opaque `eventId`.
+After sign-in, call `notification(id: eventId)` as the recipient and open its
+`ref` on the Media detail screen. The lookup returns null for an inaccessible
+or removed event destination. `mediaCount` reports how many entries arrived in
+the batch, and `ref` points to the newest eligible entry. Native clients need
+support for the new kind before they can act on the link.

@@ -21,6 +21,42 @@ func TestRequestScopeRequiresSessionHeader(t *testing.T) {
 	}
 }
 
+func TestAPITokenLibraryWritesRecheckRevocation(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	now := time.Now()
+	token, credential, err := st.CreateAPIToken(ctx, "write authorization", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope, err := NewService(st).ScopeFromAPIToken(ctx, credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := scope.LibraryWriteFilter(store.LibraryWriteManager)
+	ids := []store.MediaID{"media-alpha"}
+	fields := []store.MediaField{{Name: "summary", Type: store.EntityFieldText, Text: "token edit"}}
+	batch, err := st.BulkEditApply(ctx, ids, fields, filter, now)
+	if err != nil || batch.Affected != 1 {
+		t.Fatalf("live token edit = %+v, %v", batch, err)
+	}
+	if err := st.RevokeAPIToken(ctx, token.ID); err != nil {
+		t.Fatal(err)
+	}
+	fields[0].Text = "revoked token edit"
+	batch, err = st.BulkEditApply(ctx, ids, fields, filter, now)
+	if err == nil || batch.ID != "" || batch.Affected != 0 {
+		t.Fatalf("revoked token edit = %+v, %v", batch, err)
+	}
+	if err := st.TrashMedia(ctx, ids[0], filter); err == nil {
+		t.Fatal("revoked token trashed Media")
+	}
+	got, err := st.MediaFields(ctx, ids[0], scope.LibraryFilter())
+	if err != nil || len(got) != 1 || got[0].Name != "summary" || got[0].Text != "token edit" {
+		t.Fatalf("Media fields after refusals = %+v, %v", got, err)
+	}
+}
+
 func TestRevealedAdultScopeCanReveal(t *testing.T) {
 	service := NewService(storetest.Open(t))
 	req := authenticatedRequest("session-revealed", "device-tv", "dev-tv-secret")
@@ -434,6 +470,43 @@ func TestScopeAcceptsUnexpiredSession(t *testing.T) {
 
 	if _, err := service.Scope(context.Background(), "session-fresh"); err != nil {
 		t.Fatalf("Scope rejected unexpired session: %v", err)
+	}
+}
+
+func TestScopeRejectsBindingCycleDuringResolution(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := t.Context()
+	now := time.Unix(100, 0).UTC()
+	device := store.Device{
+		ID: "device-binding-cycle", Name: "Display", Role: store.DeviceRoleViewer,
+		SecretHash: store.HashDeviceSecret("binding-cycle-secret"),
+	}
+	session := store.Session{ID: "session-binding-cycle", DeviceID: device.ID, ProfileID: "profile-default", ExpiresAt: now.Add(time.Hour)}
+	if err := st.EnrollDevice(ctx, device, session); err != nil {
+		t.Fatal(err)
+	}
+	player, err := st.CreateProfile(ctx, "Display", store.ProfilePlayer, store.LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewServiceWithClock(st, func() time.Time { return now })
+	if _, err := service.Scope(ctx, session.ID); err != nil {
+		t.Fatalf("fixture failed to resolve scope: %v", err)
+	}
+	service.now = func() time.Time {
+		service.now = func() time.Time { return now }
+		// The expiry check runs after reading the session and before reading
+		// the Device. Advance the binding generation during that window.
+		if _, err := st.SetDevicePlayerBinding(ctx, device.ID, player.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.ClearDevicePlayerBinding(ctx, device.ID); err != nil {
+			t.Fatal(err)
+		}
+		return now
+	}
+	if _, err := service.Scope(ctx, session.ID); err == nil {
+		t.Fatal("Scope paired an ended session with the new binding generation")
 	}
 }
 

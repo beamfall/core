@@ -69,7 +69,7 @@ func TestVerifiedVersionMergeCommitFailureAndRecovery(t *testing.T) {
 				trigger = `AFTER UPDATE OF prior_state ON main.op_batch_item`
 			}
 			// The statement succeeds and only COMMIT fails. TEMP keeps the
-			// failure on this connection and lets Open exercise real recovery.
+			// failure on this connection and lets the next owner exercise recovery.
 			for _, stmt := range []string{
 				`CREATE TEMP TABLE merge_fault_parent (id INTEGER PRIMARY KEY)`,
 				`CREATE TEMP TABLE merge_fault_child (parent INTEGER REFERENCES merge_fault_parent(id) DEFERRABLE INITIALLY DEFERRED)`,
@@ -181,12 +181,21 @@ func TestVerifiedVersionMergeCommitFailureAndRecovery(t *testing.T) {
 				}
 			}
 
-			for range 2 {
+			for boot := range 2 {
 				if err := st.Close(); err != nil {
 					t.Fatal(err)
 				}
 				st, err = Open(ctx, dir, opts)
 				if err != nil {
+					t.Fatal(err)
+				}
+				if boot == 0 && failure == "events commit" {
+					if count := tableRows(t, st.eventsR, "version_merge_playback"); count == 0 {
+						t.Fatal("ordinary open cleared staged Version merge playback")
+					}
+					assertProgress(3, 12)
+				}
+				if err := st.RecoverStartup(ctx); err != nil {
 					t.Fatal(err)
 				}
 				if failure == "purge and re-import after events failure" {

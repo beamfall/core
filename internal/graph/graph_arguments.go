@@ -60,7 +60,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"adminsession": {},
 	"agentcatalog": {},
-	"ambientqueue": sourceItemsRegistryArguments(),
+	"ambientqueue": fieldArguments["ambientqueue"],
 	"apikeys":      {},
 	"apitokens":    {},
 	"approvepluginpermission": {
@@ -156,19 +156,43 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"acknowledgebackupkey": {
 		{Name: "escrowID", Kind: "string"},
 	},
+	"acknowledgebackupbanner": {
+		{Name: "banner", Kind: "string"},
+	},
+	"setbackupupgradegate": {
+		{Name: "gate", Kind: "string"},
+	},
+	"verifybackupnow": {
+		{Name: "backupKey", Kind: "string"},
+		{Name: "envelope", Kind: "string"},
+	},
 	"capabilitystates": {},
 	"channels": {
 		{Name: "libraryID", Kind: "string"},
 	},
 	"checkremoteaccessreachability": {},
 	"clearallmutes":                 {},
+	"cleardeviceplayerbinding": {
+		{Name: "deviceID", Kind: "string"},
+	},
 	"clearmute": {
 		{Name: "includeDescendants", Kind: "boolean", Optional: true},
 		{Name: "kind", Kind: "string"},
 		{Name: "targetID", Kind: "string"},
 	},
 	"clientprefs": {},
-	"homelayout":  {},
+	"homefocus":   {},
+	"homelayout":  fieldArguments["homelayout"],
+	"homeconfig": {
+		{Name: "template", Kind: "boolean", Optional: true},
+	},
+	"homefilterschema": {
+		{Name: "libraryIDs", Kind: "list", Optional: true},
+	},
+	"previewhomeshelf": {
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "shelf", Kind: "object"},
+	},
 	"collections": {
 		{Name: "includeTrashed", Kind: "boolean", Optional: true},
 		{Name: "libraryID", Kind: "string"},
@@ -178,6 +202,18 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"connectionendpoints": {},
 	"consoleconfig":       {},
+	"controlrenderersession": {
+		{Name: "command", Kind: "string"},
+		{Name: "commandID", Kind: "string"},
+		{Name: "direction", Kind: "string", Optional: true},
+		{Name: "expectedRevision", Kind: "int"},
+		{Name: "mediaID", Kind: "string", Optional: true},
+		{Name: "positionMs", Kind: "int", Optional: true},
+		{Name: "sessionID", Kind: "string"},
+		{Name: "text", Kind: "string", Optional: true},
+		{Name: "trackID", Kind: "string", Optional: true},
+		{Name: "volume", Kind: "int", Optional: true},
+	},
 	"controlsession": {
 		{Name: "command", Kind: "string"},
 		{Name: "direction", Kind: "string", Optional: true},
@@ -207,6 +243,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "libraryID", Kind: "string"},
 		{Name: "name", Kind: "string"},
 		{Name: "parentID", Kind: "string", Optional: true},
+		{Name: "private", Kind: "boolean", Optional: true},
 		{Name: "sortOrder", Kind: "int", Optional: true},
 	},
 	"createlibrary": {
@@ -303,10 +340,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"deletemarker": {
 		{Name: "markerID", Kind: "string"},
 	},
-	"deletemyengagement": {
-		{Name: "pin", Kind: "string", Optional: true},
-		{Name: "scope", Kind: "string"},
-	},
+	"deletemyengagement": fieldArguments["deletemyengagement"],
 	"deletemypacktokens": {},
 	"deleteretentionrule": {
 		{Name: "id", Kind: "string"},
@@ -387,6 +421,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "latestN", Kind: "number", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},
 	},
+	"previewfeed": {
+		{Name: "entryID", Kind: "string", Optional: true},
+		{Name: "feedURL", Kind: "string"},
+		{Name: "libraryID", Kind: "string", Optional: true},
+	},
 	"formgroup":   {},
 	"hostmetrics": {},
 	"identifyapply": {
@@ -453,7 +492,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "end", Kind: "boolean", Optional: true},
 		{Name: "partyID", Kind: "string"},
 	},
-	"libraries": {},
+	"libraries": fieldArguments["libraries"],
 	"libraryfolder": {
 		{Name: "libraryID", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},
@@ -482,10 +521,39 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "credential", Kind: "string"},
 		{Name: "service", Kind: "string"},
 	},
+	"liveschedule": {
+		{Name: "from", Kind: "string"},
+		{Name: "libraryID", Kind: "string"},
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "liveSourceIDs", Kind: "list", Optional: true},
+		{Name: "to", Kind: "string"},
+	},
 	"livesessions": {},
-	"manifest":     {},
+	"livesources": {
+		{Name: "at", Kind: "string", Optional: true},
+		{Name: "libraryID", Kind: "string"},
+	},
+	"managedlivesessions": {},
+	"offlineowner":        {},
+	"manifest":            fieldArguments["manifest"],
 	"markers": {
 		{Name: "mediaID", Kind: "string"},
+	},
+	"notification": {
+		{Name: "id", Kind: "string"},
+	},
+	"subscriptionnotificationsettings": {},
+	"setfollownotifications": {
+		{Name: "subscriptionID", Kind: "string"},
+		{Name: "on", Kind: "boolean"},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+	},
+	"setsubscriptionnotificationsettings": {
+		{Name: "enabled", Kind: "boolean"},
+		{Name: "quietStart", Kind: "string", Optional: true},
+		{Name: "quietEnd", Kind: "string", Optional: true},
+		{Name: "timeZone", Kind: "string", Optional: true},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
 	},
 	"marknotificationread": {
 		{Name: "id", Kind: "string"},
@@ -553,7 +621,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "windowDays", Kind: "int", Optional: true},
 	},
 	"mysessions":         {},
-	"navigationmanifest": {},
+	"navigationmanifest": fieldArguments["navigationmanifest"],
 	"navoverride":        {},
 	"navoverridehistory": {
 		{Name: "limit", Kind: "int", Optional: true},
@@ -613,7 +681,13 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "utcOffsetMinutes", Kind: "int", Optional: true},
 		{Name: "windowDays", Kind: "int", Optional: true},
 	},
-	"plugins": {},
+	"playerbinding": {},
+	"playercontrollers": {
+		{Name: "profileID", Kind: "string"},
+	},
+	"playerdisplays": {},
+	"playerprofiles": {},
+	"plugins":        {},
 	"pluginworker": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
@@ -656,13 +730,17 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"partymove":              fieldArguments["partymove"],
 	"partyremove":            fieldArguments["partyremove"],
 	"partyrestore":           fieldArguments["partyrestore"],
+	"partyskip":              fieldArguments["partyskip"],
 	"partyadvance":           fieldArguments["partyadvance"],
 	"partyplayback":          fieldArguments["partyplayback"],
 	"partyremoveparticipant": fieldArguments["partyremoveparticipant"],
 	"partyscreenregister":    fieldArguments["partyscreenregister"],
 	"partyscreenreport":      fieldArguments["partyscreenreport"],
 	"partyscreenticker":      fieldArguments["partyscreenticker"],
+	"partyscreendisplay":     fieldArguments["partyscreendisplay"],
 	"partyscreendrop":        fieldArguments["partyscreendrop"],
+	"partyscreenadddisplay":  fieldArguments["partyscreenadddisplay"],
+	"partyscreenlead":        fieldArguments["partyscreenlead"],
 	"playqueue":              {},
 	"queueaddmany":           fieldArguments["queueaddmany"],
 	"queuemoveentry":         fieldArguments["queuemoveentry"],
@@ -701,6 +779,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "mediaID", Kind: "string"},
 	},
 	"registerdevicepushtoken": {
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
 		{Name: "platform", Kind: "string"},
 		{Name: "token", Kind: "string"},
 	},
@@ -746,17 +825,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"endplayback": {
 		{Name: "mediaId", Kind: "string"},
 	},
-	"reportplayback": {
-		{Name: "ambient", Kind: "boolean", Optional: true},
-		{Name: "durationSeconds", Kind: "int", Optional: true},
-		{Name: "eventTimeMS", Kind: "number", Optional: true},
-		{Name: "finished", Kind: "boolean", Optional: true},
-		{Name: "mediaID", Kind: "string"},
-		{Name: "paused", Kind: "boolean", Optional: true},
-		{Name: "playbackID", Kind: "string", Optional: true},
-		{Name: "playedMS", Kind: "int", Optional: true},
-		{Name: "positionSeconds", Kind: "int", Optional: true},
-	},
+	"reportplayback": fieldArguments["reportplayback"],
 	"replayofflineengagement": {
 		{Name: "events", Kind: "list", Elem: &NestedArgument{Kind: "object", Fields: []NestedArgument{
 			{Name: "completed", Kind: "boolean"},
@@ -842,6 +911,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"revokedevice": {
 		{Name: "deviceID", Kind: "string"},
 	},
+	"issueofflinepackdownloadgrant": fieldArguments["issueofflinepackdownloadgrant"],
 	"revokeofflinepack": {
 		{Name: "id", Kind: "string"},
 	},
@@ -913,6 +983,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"search":             fieldArguments["search"],
 	"searchentities":     fieldArguments["searchentities"],
 	"searchfeeds":        fieldArguments["searchfeeds"],
+	"trendingfeeds":      fieldArguments["trendingfeeds"],
+	"feedcategories":     fieldArguments["feedcategories"],
+	"categoryfeeds":      fieldArguments["categoryfeeds"],
+	"followsuggestions":  fieldArguments["followsuggestions"],
 	"searchresult":       fieldArguments["searchresult"],
 	"semanticcapability": {},
 	"serverinfo":         {},
@@ -950,9 +1024,15 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "remoteEnrollmentEnabled", Kind: "boolean", Optional: true},
 		{Name: "remoteMaxBitrate", Kind: "number", Optional: true},
 		{Name: "sessionLifetimeDays", Kind: "number", Optional: true},
+		{Name: "stripPhotoMetadata", Kind: "boolean", Optional: true},
 		{Name: "updateCheckChannel", Kind: "string", Optional: true},
 		{Name: "updateCheckEnabled", Kind: "boolean", Optional: true},
 		{Name: "viewerPairingCodesDisabled", Kind: "boolean", Optional: true},
+	},
+	"setdeviceplayerbinding": {
+		{Name: "deviceID", Kind: "string"},
+		{Name: "displayName", Kind: "string", Optional: true},
+		{Name: "profileID", Kind: "string"},
 	},
 	"setdevicerole": {
 		{Name: "deviceID", Kind: "string"},
@@ -1011,11 +1091,22 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "kind", Kind: "string"},
 		{Name: "targetID", Kind: "string"},
 	},
-	"resethomelayout": {},
+	"resethomelayout":  {},
+	"savehomefocus":    fieldArguments["savehomefocus"],
+	"switchhomefocus":  fieldArguments["switchhomefocus"],
+	"sethomemediaview": fieldArguments["sethomemediaview"],
 	"sethomelayout": {
 		{Name: "hiddenSectionIDs", Kind: "list", Optional: true},
 		{Name: "sectionOrder", Kind: "list", Optional: true},
 	},
+	"savehomeconfig": {
+		{Name: "config", Kind: "object"},
+	},
+	"resethomeconfig": {},
+	"savedefaulthometemplate": {
+		{Name: "config", Kind: "object"},
+	},
+	"resetdefaulthometemplate": {},
 	"setnavoverride": {
 		{Name: "hiddenNodeIDs", Kind: "list", Optional: true},
 		{Name: "layoutSectionOverrides", Kind: "object", Optional: true},
@@ -1042,6 +1133,16 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "pluginID", Kind: "string"},
 		{Name: "signature", Kind: "string", Optional: true},
 		{Name: "signingKey", Kind: "string", Optional: true},
+	},
+	"setplayercontrollers": {
+		{Name: "allAdults", Kind: "boolean", Optional: true},
+		{Name: "exclude", Kind: "list", Optional: true},
+		{Name: "include", Kind: "list", Optional: true},
+		{Name: "profileID", Kind: "string"},
+	},
+	"setplayerwalkup": {
+		{Name: "enabled", Kind: "boolean"},
+		{Name: "profileID", Kind: "string"},
 	},
 	"setpreplayclips": {
 		{Name: "mediaIDs", Kind: "list"},
@@ -1150,10 +1251,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"smartcollections": {
 		{Name: "libraryID", Kind: "string"},
 	},
-	"sourceitems":     sourceItemsRegistryArguments(),
+	"sourceitems":     fieldArguments["sourceitems"],
 	"stagedrestore":   {},
 	"revealbackupkey": {},
 	"backupkeystatus": {},
+	"backupstatus":    {},
 	"stagerestore": {
 		{Name: "backupKey", Kind: "string"},
 		{Name: "envelope", Kind: "string"},
@@ -1280,6 +1382,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "sourceExpr", Kind: "string", Optional: true},
 	},
 	"updatecollection": {
+		{Name: "coverMediaID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string"},
 		{Name: "name", Kind: "string", Optional: true},
 		{Name: "parentID", Kind: "string", Optional: true},
@@ -1375,14 +1478,4 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"webhookdeliveries": {},
 	"webhooks":          {},
 	"webhooksettings":   {},
-}
-
-// sourceItemsRegistryArguments is the sourceItems resolver's argument list:
-// the wire nested-schema arguments plus home (CORE-2360), which the wire
-// nested schema leaves out because its arguments carry no boolean kind.
-// ambientQueue runs the same resolver, so it lists the same arguments.
-func sourceItemsRegistryArguments() []NestedArgument {
-	return slices.Concat(fieldArguments["sourceitems"], []NestedArgument{
-		{Name: "home", Kind: "boolean", Optional: true},
-	})
 }

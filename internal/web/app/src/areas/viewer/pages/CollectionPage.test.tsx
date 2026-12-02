@@ -1,13 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addCollectionMedia,
+  deleteCollection,
   removeCollectionMedia,
   reorderCollectionMedia,
   searchResult,
+  updateCollection,
 } from "@/lib/graphql";
 import type { CollectionInfo, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
@@ -25,9 +27,11 @@ vi.mock("@/lib/graphql", async (importOriginal) => {
   return {
     ...actual,
     addCollectionMedia: vi.fn(),
+    deleteCollection: vi.fn(),
     removeCollectionMedia: vi.fn(),
     reorderCollectionMedia: vi.fn(),
     searchResult: vi.fn(),
+    updateCollection: vi.fn(),
   };
 });
 vi.mock("../lib/collections", async (importOriginal) => {
@@ -97,6 +101,8 @@ afterEach(() => {
   vi.mocked(removeCollectionMedia).mockReset();
   vi.mocked(reorderCollectionMedia).mockReset();
   vi.mocked(searchResult).mockReset();
+  vi.mocked(updateCollection).mockReset();
+  vi.mocked(deleteCollection).mockReset();
 });
 
 describe("CollectionPage", () => {
@@ -205,12 +211,66 @@ describe("CollectionPage", () => {
     );
   });
 
+  it("renames the collection (CORE-2992)", async () => {
+    vi.mocked(updateCollection).mockResolvedValue({ ...COLLECTION, name: "Sunday set" });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const field = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(field);
+    await user.type(field, "Sunday set");
+    await user.click(screen.getByRole("button", { name: "Rename" }));
+
+    expect(updateCollection).toHaveBeenCalledWith({ id: "c1", name: "Sunday set" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Sunday set" })).toBeVisible();
+  });
+
+  it("moves the collection to the trash after a confirmation (CORE-2992)", async () => {
+    vi.mocked(deleteCollection).mockResolvedValue(undefined as never);
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Move to trash" }));
+    expect(deleteCollection).not.toHaveBeenCalled();
+    const confirm = screen.getByRole("group", { name: "Move to trash" });
+    expect(confirm).toHaveTextContent("You can restore it from Manage.");
+    await user.click(within(confirm).getByRole("button", { name: "Move to trash" }));
+
+    expect(deleteCollection).toHaveBeenCalledWith("c1");
+    expect(await screen.findByTestId("path")).toHaveTextContent("/collections");
+  });
+
   it("offers no editing on a viewer device", async () => {
     session.isManager = false;
     renderPage();
 
     await screen.findByRole("heading", { level: 1, name: "Weekend set" });
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("lets its owner edit a private collection and pick its cover on a viewer device", async () => {
+    session.isManager = false;
+    vi.mocked(fetchCollection).mockResolvedValue({ ...COLLECTION, private: true });
+    vi.mocked(updateCollection)
+      .mockResolvedValueOnce({ ...COLLECTION, private: true, coverMediaID: "m2" })
+      .mockResolvedValueOnce({ ...COLLECTION, private: true });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const cover = screen.getByRole("button", { name: "Use Middle as cover" });
+    expect(cover).toHaveAttribute("aria-pressed", "false");
+    await user.click(cover);
+    expect(updateCollection).toHaveBeenCalledWith({ id: "c1", coverMediaID: "m2" });
+    expect(await screen.findByRole("button", { name: "Middle is the cover" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Middle is the cover" }));
+    expect(updateCollection).toHaveBeenLastCalledWith({ id: "c1", coverMediaID: "" });
   });
 
   it("says when the collection is not visible", async () => {

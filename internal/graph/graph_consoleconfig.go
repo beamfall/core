@@ -56,6 +56,9 @@ type ConsoleConfigInfo struct {
 	// second, for requests that do not come from the LAN (CORE-1717). 0
 	// means no server-wide remote cap.
 	RemoteMaxBitrate int `json:"remoteMaxBitrate"`
+	// StripPhotoMetadata serves image-class Media direct bytes without EXIF,
+	// XMP and IPTC location and device metadata (CORE-3805). Default true.
+	StripPhotoMetadata bool `json:"stripPhotoMetadata"`
 	// Plugins lists every available plugin (loaded at boot) with its current
 	// Console activation state.
 	Plugins []PluginActivationInfo `json:"plugins"`
@@ -198,6 +201,7 @@ func (h *Handler) consoleConfig(ctx context.Context, _ auth.Scope, _ request) (C
 		AdminSessionMinutes:        cfg.AdminSessionMinutes,
 		ObservabilityEnabled:       cfg.ObservabilityEnabled,
 		RemoteMaxBitrate:           cfg.RemoteMaxBitrate,
+		StripPhotoMetadata:         cfg.StripPhotoMetadata,
 		Plugins:                    []PluginActivationInfo{},
 	}
 	overrides, err := h.store.PluginActivations(ctx)
@@ -355,6 +359,10 @@ func (h *Handler) setConsoleConfig(ctx context.Context, scope auth.Scope, req re
 	if number, ok := v.Number("remoteMaxBitrate"); ok {
 		limit := remoteMaxBitrateVariable(number)
 		patch.RemoteMaxBitrate = &limit
+		has = true
+	}
+	if enabled, ok := v.Bool("stripPhotoMetadata"); ok {
+		patch.StripPhotoMetadata = &enabled
 		has = true
 	}
 	libraryIcon, setLibraryIcon := v.String("libraryIcon")

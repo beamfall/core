@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 import { QrCode } from "@/components/beamfall/QrCode";
 import { Button } from "@/components/ui/button";
-import { ApiError } from "@/lib/api";
+import { ApiError, isAuthRejection } from "@/lib/api";
 import { localClockMS } from "@/lib/clockEstimate";
 import {
   calibrateWatchPartyClock,
@@ -27,6 +27,10 @@ const FOLLOW_MS = 250;
 /** Whether a stage poll failed because the server has no such live session. */
 function isPartyGone(error: unknown): boolean {
   return error instanceof ApiError && /party session not found/i.test(error.message);
+}
+
+function isScreenGone(error: unknown): boolean {
+  return error instanceof ApiError && error.message === "screen not found";
 }
 
 function storageKey(sessionID: string, kind: PartyScreenKind): string {
@@ -62,7 +66,8 @@ export function PartyStagePage() {
   const kind: PartyScreenKind = search.get("joined") === "1" ? "joined" : "popout";
   const [screenID, setScreenID] = useState<string | null>(() => readScreenID(sessionID, kind));
   const [registerFailed, setRegisterFailed] = useState(false);
-  const [stage, setStage] = useState<PartyStage | undefined>(undefined);
+  const [stageRead, setStageRead] = useState<{ screenID: string; stage: PartyStage }>();
+  const stage = stageRead?.screenID === screenID ? stageRead.stage : undefined;
   const [stageFailed, setStageFailed] = useState(false);
   // serverClock − localClock: the calibrated estimate, else the poll's serverNowMS.
   const calibratedRef = useRef<number | null>(null);
@@ -75,6 +80,13 @@ export function PartyStagePage() {
     () => localClockMS() + (calibratedRef.current ?? fallbackRef.current),
     [],
   );
+  const forgetScreen = useCallback(() => {
+    setStageRead(undefined);
+    setStageFailed(false);
+    driftRef.current = 0;
+    writeScreenID(sessionID, kind, null);
+    setScreenID(null);
+  }, [sessionID, kind]);
 
   useEffect(() => {
     if (screenID || !sessionID) return;
@@ -112,45 +124,51 @@ export function PartyStagePage() {
     async (signal) => {
       const sentAt = localClockMS();
       try {
-        const next = await fetchPartyStage(sessionID, screenID ?? undefined, signal);
+        if (!screenID) return;
+        const next = await fetchPartyStage(sessionID, screenID, signal);
+        if (signal.aborted) return;
         const receivedAt = localClockMS();
         fallbackRef.current = next.serverNowMS - (sentAt + receivedAt) / 2;
         if (calibratedRef.current === null) rttRef.current = receivedAt - sentAt;
-        setStage(next);
+        setStageRead({ screenID, stage: next });
         setStageFailed(false);
       } catch (error) {
         if (signal.aborted) throw error;
+        if (isScreenGone(error)) {
+          forgetScreen();
+          return;
+        }
         setStageFailed(true);
-        // The session ended or never existed: drop the stage so its player
-        // unmounts. Any other failure (a network blip) keeps playing.
-        if (isPartyGone(error)) setStage(undefined);
+        if (isPartyGone(error) || isAuthRejection(error)) setStageRead(undefined);
         throw error;
       }
     },
     POLL_MS,
-    sessionID !== "",
+    // ADR-0240 D10: no stage read before this screen's registration completes.
+    sessionID !== "" && screenID !== null,
+    // A stage in a background tab keeps playing, so it keeps hearing mute and pause.
+    true,
   );
 
   useEffect(() => {
     if (!screenID) return;
+    let live = true;
     const report = () => {
       partyScreenReport(screenID, driftRef.current, rttRef.current)
         .then((known) => {
           // The server no longer knows this screen (dropped or expired): register again.
-          if (!known) {
-            writeScreenID(sessionID, kind, null);
-            setScreenID(null);
-          }
+          if (live && !known) forgetScreen();
         })
         .catch(() => {});
     };
     const first = window.setTimeout(report, POLL_MS);
     const timer = window.setInterval(report, REPORT_MS);
     return () => {
+      live = false;
       window.clearTimeout(first);
       window.clearInterval(timer);
     };
-  }, [screenID, sessionID, kind]);
+  }, [screenID, forgetScreen]);
 
   const current = stage?.current ?? null;
 
@@ -168,6 +186,8 @@ export function PartyStagePage() {
             {t("partyHostStageUnavailable")}
           </p>
         ) : null
+      ) : current?.ineligible ? (
+        <StageIneligible entry={current} driftRef={driftRef} />
       ) : current ? (
         <StagePlayer
           key={current.id}
@@ -175,6 +195,8 @@ export function PartyStagePage() {
           playback={stage.playback}
           serverNow={serverNow}
           driftRef={driftRef}
+          stage={stage}
+          stale={stageFailed}
         />
       ) : (
         <StageIdle stage={stage} driftRef={driftRef} />
@@ -182,16 +204,69 @@ export function PartyStagePage() {
       {stage && current && stage.ticker && stage.upNext.length > 0 && (
         <div className="bf-party-ticker" role="region" aria-label={t("partyHostUpNext")}>
           <span className="bf-party-ticker-label">{t("partyHostUpNext")}</span>
-          <span className="truncate">
-            {stage.upNext
-              .map((entry) =>
-                t("partyHostTickerItem", { title: entry.title, name: entry.participantName }),
-              )
-              .join("  ·  ")}
-          </span>
+          <ol className="bf-party-ticker-list">
+            {stage.upNext.map((entry) => (
+              <li key={entry.id} className="bf-party-next">
+                <UpNextEntry entry={entry} />
+              </li>
+            ))}
+          </ol>
         </div>
       )}
     </main>
+  );
+}
+
+/**
+ * One up-next entry (CORE-3378): the singer, then the song and its artist, then
+ * when the singer is expected, each its own part so a song is never read as a
+ * name. The hidden separators keep it one sentence for a screen reader.
+ */
+function UpNextEntry({ entry }: { entry: PartyEntry }) {
+  const t = useT();
+  // ADR-0240: an entry this screen may not show carries only its label.
+  if (entry.ineligible) {
+    return <span className="bf-party-next-singer">{entry.label || entry.participantName}</span>;
+  }
+  const eta =
+    entry.position === 1 && entry.etaSeconds < 60
+      ? t("partyHostEtaNext")
+      : t("partyHostEta", { minutes: Math.max(1, Math.round(entry.etaSeconds / 60)) });
+  return (
+    <>
+      <span className="bf-party-next-singer">{entry.participantName}</span>
+      <span className="sr-only">: </span>
+      <span className="bf-party-next-song">
+        {entry.title}
+        {entry.subtitle !== "" && (
+          <span className="bf-party-next-artist">
+            <span aria-hidden="true"> · </span>
+            <span className="sr-only">, </span>
+            {entry.subtitle}
+          </span>
+        )}
+      </span>
+      <span className="sr-only">, </span>
+      <span className="bf-party-next-eta">{eta}</span>
+    </>
+  );
+}
+
+function StageIneligible({
+  entry,
+  driftRef,
+}: {
+  entry: PartyEntry;
+  driftRef: React.MutableRefObject<number>;
+}) {
+  const t = useT();
+  driftRef.current = 0;
+  return (
+    <p className="bf-party-stage-idle">
+      {entry.participantName
+        ? t("partyHostUpNextParticipant", { name: entry.participantName })
+        : t("partyHostUpNext")}
+    </p>
   );
 }
 
@@ -219,12 +294,12 @@ function StageIdle({
         </div>
       </div>
       {stage.upNext.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="bf-party-stage-next-wrap flex flex-col gap-2">
           <p className="bf-party-stage-kicker">{t("partyHostUpNext")}</p>
-          <ol className="flex flex-col gap-1">
+          <ol className="bf-party-stage-next-list">
             {stage.upNext.map((entry) => (
-              <li key={entry.id} className="bf-party-stage-next">
-                {t("partyHostTickerItem", { title: entry.title, name: entry.participantName })}
+              <li key={entry.id} className="bf-party-next bf-party-stage-next">
+                <UpNextEntry entry={entry} />
               </li>
             ))}
           </ol>
@@ -234,16 +309,40 @@ function StageIdle({
   );
 }
 
+/**
+ * The join QR and code in the corner the host chose for this screen, drawn
+ * over the song (CORE-3379) so latecomers can join without the idle screen.
+ */
+function CornerJoin({ stage }: { stage: PartyStage }) {
+  const t = useT();
+  return (
+    <div className="bf-party-stage-corner" data-corner={stage.qrCorner}>
+      <QrCode
+        value={`${window.location.origin}${stage.joinPath}`}
+        label={t("partyHostQRLabel", { code: stage.joinCode })}
+        className="bf-party-stage-corner-qr"
+      />
+      <p className="bf-party-stage-corner-code">{stage.joinCode}</p>
+    </div>
+  );
+}
+
 function StagePlayer({
   entry,
   playback,
   serverNow,
   driftRef,
+  stage,
+  stale,
 }: {
   entry: PartyEntry;
   playback: PartyPlayback | null;
   serverNow: () => number;
   driftRef: React.MutableRefObject<number>;
+  /** The screen's display settings: the join QR corner and mute (CORE-3379). */
+  stage: PartyStage;
+  /** The last stage read failed, so `stage` may be out of date. */
+  stale: boolean;
 }) {
   const t = useT();
   const anchor = playback && playback.entryID === entry.id ? playback : null;
@@ -252,6 +351,9 @@ function StagePlayer({
   const [startAtSeconds] = useState(() =>
     anchor ? anchorTargetMS(anchor, serverNow()) / 1000 : 0,
   );
+  const tempo = anchor?.tempo ?? 1;
+  const pitch = anchor?.pitchSemitones ?? 0;
+  const [initialAdjustment] = useState(() => ({ pitchShiftSemitones: pitch, tempo }));
   const { videoRef, state, retry, adjustment, adjust } = usePlayer(
     entry.mediaID,
     {
@@ -272,6 +374,12 @@ function StagePlayer({
       sourceEndsEarly: t("playbackSourceEndsEarly"),
     },
     startAtSeconds,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    initialAdjustment,
   );
   const [needsGesture, setNeedsGesture] = useState(false);
   const advancedRef = useRef(false);
@@ -280,8 +388,18 @@ function StagePlayer({
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  const tempo = anchor?.tempo ?? 1;
-  const pitch = anchor?.pitchSemitones ?? 0;
+  // A muted screen plays silently, which most browsers allow without a
+  // gesture; the sync loop retries play, and a browser that blocks all
+  // autoplay still gets the start button. Only the lead screen owns the room
+  // audio (ADR-0237 §2.4), so every other screen plays silently too, and so
+  // does a screen whose stage reads are failing: the host may have handed the
+  // lead to another screen since its last good read.
+  const muted = stage.muted || !stage.lead || stale;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video) video.muted = muted;
+  }, [muted, videoRef]);
+
   useEffect(() => {
     if (state.phase !== "playing") return;
     const want = { pitchShiftSemitones: pitch, tempo };
@@ -303,7 +421,20 @@ function StagePlayer({
       const drift = actualMS - targetMS;
       driftRef.current = drift;
       if (!video.ended && !video.seeking && Math.abs(drift) > SEEK_DRIFT_MS) {
+        video.playbackRate = 1;
         video.currentTime = targetMS / 1000 / rate;
+      } else if (
+        !video.ended &&
+        !video.seeking &&
+        current.state === "playing" &&
+        Math.abs(drift) > 25
+      ) {
+        // Smooth proportional rate nudging (±5% cap) closes sub-250ms drift
+        // without audible/visual seek glitches between rooms/screens.
+        const nudge = Math.max(-0.05, Math.min(0.05, -drift / 2000));
+        video.playbackRate = 1 + nudge;
+      } else if (video.playbackRate !== 1) {
+        video.playbackRate = 1;
       }
       if (current.state === "playing" && video.paused && !video.ended) {
         video.play().then(
@@ -319,7 +450,7 @@ function StagePlayer({
   }, [entry.mediaID, serverNow, videoRef, driftRef]);
 
   const onEnded = () => {
-    if (advancedRef.current) return;
+    if (!stage.lead || advancedRef.current) return;
     advancedRef.current = true;
     void partyAdvance(entry.id).catch(() => {
       advancedRef.current = false;
@@ -327,9 +458,16 @@ function StagePlayer({
   };
 
   const failed = state.phase === "message" || state.phase === "terminal";
+  const corner = stage.qrCorner;
   return (
-    <div className="bf-party-stage-player">
-      <video ref={videoRef} className="bf-party-stage-video" playsInline onEnded={onEnded} />
+    <div className="bf-party-stage-player" data-qr-corner={corner}>
+      <video
+        ref={videoRef}
+        className="bf-party-stage-video"
+        playsInline
+        muted={muted}
+        onEnded={onEnded}
+      />
       <div className="bf-party-stage-caption">
         <p className="bf-party-stage-title">{entry.title}</p>
         {entry.subtitle !== "" && <p className="bf-party-stage-singer">{entry.subtitle}</p>}
@@ -337,6 +475,7 @@ function StagePlayer({
           {t("partyHostSungBy", { name: entry.participantName })}
         </p>
       </div>
+      {corner !== "off" && <CornerJoin stage={stage} />}
       {needsGesture && !failed && (
         <div className="bf-party-stage-overlay">
           <Button

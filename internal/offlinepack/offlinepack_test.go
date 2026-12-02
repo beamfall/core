@@ -52,7 +52,7 @@ type observingDecryptSource struct {
 	maxReadSize int
 }
 
-func (s *observingDecryptSource) OpenDecryptReader(_ string, path string, _, _ string) (io.ReadSeekCloser, error) {
+func (s *observingDecryptSource) OpenDecryptReader(_ context.Context, _ string, path string, _, _ string) (io.ReadSeekCloser, error) {
 	body, ok := s.bodies[path]
 	if !ok {
 		return nil, errors.New("unknown observed decrypt path")
@@ -94,7 +94,7 @@ func (r *countingReadSeekCloser) Read(p []byte) (int, error) {
 
 func (r *countingReadSeekCloser) Close() error { return nil }
 
-func (s testDecryptSource) OpenDecryptReader(libraryID string, path string, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+func (s testDecryptSource) OpenDecryptReader(_ context.Context, libraryID string, path string, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
 	f, err := os.Open(path) //nolint:gosec // test-owned fixture path
 	if err != nil {
 		return nil, err
@@ -181,6 +181,8 @@ func newFixture(t *testing.T) (*Service, *auth.Service, *store.Store, func() tim
 	svc := NewService(st, authority, clock)
 	svc.SetPackRoot(t.TempDir())
 	svc.SetDeviceKeyAttestationVerifier(testAttester{})
+	svc.SetScopeReauthorizer(authService.ReauthorizeProfileScope)
+	svc.SetCommitWhileUnsealed(func(_ []string, commit func() error) error { return commit() })
 	deviceKey, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -1226,7 +1228,7 @@ func TestOpenContentFailsClosedWithoutObjectIdentity(t *testing.T) {
 
 	// No resolver wired at all.
 	svc.SetEncryptedContent(testDecryptSource{}, encrypted, nil)
-	if _, err := svc.openContent("library-local", "/nonexistent"); err == nil {
+	if _, err := svc.openBuildContent(t.Context(), "library-local", "/nonexistent", true); err == nil {
 		t.Fatal("encrypted open without a resolver must fail closed")
 	}
 
@@ -1234,7 +1236,7 @@ func TestOpenContentFailsClosedWithoutObjectIdentity(t *testing.T) {
 	svc.SetEncryptedContent(testDecryptSource{}, encrypted, func(id store.LibraryID, path string) (string, string, error) {
 		return "", "", errors.New("no persisted identity")
 	})
-	if _, err := svc.openContent("library-local", "/nonexistent"); err == nil {
+	if _, err := svc.openBuildContent(t.Context(), "library-local", "/nonexistent", true); err == nil {
 		t.Fatal("encrypted open without a resolvable identity must fail closed")
 	}
 }

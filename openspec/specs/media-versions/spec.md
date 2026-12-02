@@ -114,24 +114,29 @@ The scan SHALL import the file as its own Media when no such slot is free.
 ### Requirement: Content belonging to another Media imports as its own Media
 
 The scan SHALL import the file as its own Media when the file's content already belongs to another
-Media.
+Media in the scanned Library and the file cannot join the proposed Version group.
 
 #### Scenario: Content already belongs to another Media
 
-- **WHEN** a file otherwise eligible to join a Media has content that already belongs to another Media
+- **WHEN** a file otherwise eligible to join a Media has content that already belongs to another Media in the scanned Library
 - **THEN** the scan imports the file as its own Media
 
-### Requirement: A Version copied into another library detaches
+### Requirement: Imports preserve fingerprint ownership across Libraries
 
-A file whose content already belongs to a Media in another library that holds other live files SHALL
-become a Media of its own in the scanned library, in the default slot, leaving the other files where
-they are.
+An import SHALL refuse a file whose fingerprint is already owned by Media in another Library in
+the target catalog plane, including retained missing or trashed files. A multi-Part store import
+with any such Part SHALL refuse the entire write before changing any Media, files, or Markers.
+The scan SHALL warn for each conflicting file and continue importing eligible files.
 
 #### Scenario: A Version copied into another library
 
-- **WHEN** the `4K` Version's file is copied into another library and scanned there
-- **THEN** that library gets a Media holding only the copy, and the original Media keeps its other
-  Versions in its own library
+- **WHEN** a Version's file is copied into another Library and scanned there
+- **THEN** the scan records a per-file warning, leaves the source Media and Versions intact, and continues the scan
+
+#### Scenario: A submitted Part already belongs to another Library
+
+- **WHEN** a scan submits a group with a Part whose fingerprint is owned by another Library's Media
+- **THEN** the store refuses the group without changing either Library and the scan warns for the conflicting Part and retries with the eligible Parts
 
 ### Requirement: playbackInfo lists Versions and honours a selection
 
@@ -330,3 +335,36 @@ merge undo SHALL be excluded.
 - **WHEN** a user undoes the version merge
 - **THEN** both Media and their file assignments are restored
 - **AND** later scans keep the restored Media separate
+
+### Requirement: Precise grouped Media timeline
+
+The scanner SHALL calculate a grouped Media's Part offsets and total runtime by summing the Part durations at millisecond precision. The catalog SHALL preserve the precise total alongside the whole-second duration, which is rounded once after summation.
+
+#### Scenario: Chapter offsets across many Parts
+- **WHEN** the scanner imports 40 ordered Parts with fractional runtimes
+- **THEN** the last Part's chapter start is within 0.1 seconds of the expected start on the grouped timeline
+
+#### Scenario: Mixed embedded chapter coverage
+- **WHEN** at least one Part has embedded chapters and another Part has none
+- **THEN** each Part without chapters has a marker titled `Part N`, with N its one-based position, starting at its offset on the grouped timeline
+
+#### Scenario: Standalone Media
+- **WHEN** the scanner imports a single file
+- **THEN** its embedded chapter positions and existing marker behavior are preserved
+
+### Requirement: Imports preserve occupied paths across Libraries
+
+An import SHALL refuse a destination path occupied by another Library's available file in the
+target catalog plane, including a file whose Media is trashed. A missing file reserves only its
+fingerprint. A path conflict uses the same whole-transaction refusal and per-file scan recovery as
+a fingerprint conflict.
+
+#### Scenario: An occupied destination path contains changed bytes
+
+- **WHEN** a scan imports a single file, Part, or Version whose destination path is occupied by another Library's available file
+- **THEN** the scan warns for that path and the other Library's file stays available
+
+#### Scenario: An occupied path is rescanned in its own Library
+
+- **WHEN** a file contains changed bytes and its path is rescanned in the Library that owns it
+- **THEN** the import can replace the old file at that path

@@ -46,14 +46,11 @@ func resetAdminPassword(ctx context.Context, args []string, stdout io.Writer) er
 	if strings.TrimSpace(password) == "" {
 		return fmt.Errorf("admin password must not be empty")
 	}
-	if err := refuseServerLock(cfg.DataDir); err != nil {
-		return err
-	}
-	st, err := store.Open(ctx, cfg.DataDir, store.Options{RequireExisting: true})
+	st, closeStore, err := openOfflineStore(ctx, cfg.DataDir, store.Options{RequireExisting: true})
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer closeStore()
 	if err := st.SetAdminPassword(ctx, password, time.Now().UTC()); err != nil {
 		return err
 	}

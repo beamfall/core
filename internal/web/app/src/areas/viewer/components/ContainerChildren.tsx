@@ -1,5 +1,6 @@
 import { Check, Play } from "lucide-react";
 import { Link, useNavigate } from "react-router";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
@@ -17,7 +18,13 @@ import {
   useSpoilerGuard,
 } from "../lib/spoilerGuard";
 import { runtimeParts } from "../lib/viewerFields";
-import { type PlayQueueItem, playQueueOf, queueWindow } from "../lib/watchQueue";
+import {
+  navTitleFor,
+  type PlayQueueItem,
+  playQueueOf,
+  queueWindow,
+  rememberFullCatalogQueue,
+} from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
 import { MediaItemCardMenu } from "./MediaItemCardMenu";
 import { SpoilerContainerToggle, SpoilerRevealButton, SpoilerStill } from "./SpoilerGuard";
@@ -130,16 +137,21 @@ function ChildRow({
   const navigate = useNavigate();
   const path = mediaPath("media", item.id);
   function queueState() {
-    return identity && queue.length > 0
-      ? { queue: queueWindow(queue, item.id), queueIdentity: identity }
-      : {};
+    if (!identity || queue.length === 0) return {};
+    const windowed = queueWindow(queue, item.id);
+    const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
+    return {
+      queue: windowed,
+      queueIdentity: identity,
+      ...(catalogKey ? { catalogKey } : {}),
+    };
   }
   function openDetails() {
     navigate(path, { state: { ...mediaLinkState(item, identity), ...queueState() } });
   }
   function play() {
     navigate(mediaPath("watch", item.id), {
-      state: { title: item.title, ...queueState() },
+      state: { title: navTitleFor(identity, item.title), ...queueState() },
     });
   }
   const thumb = childThumbURL(item);
@@ -211,21 +223,25 @@ function ChildRow({
       {item.kind === "media" && !item.locked && (
         <div className="bf-child-actions">
           <SpoilerRevealButton itemID={item.id} title={item.title} state={guard} />
-          <button
-            type="button"
-            className="bf-row-play"
-            aria-label={t("mediaDetailPlayLabel", { title: item.title })}
-            onClick={play}
-            onPointerEnter={preloadPlayer}
-            onFocus={preloadPlayer}
-          >
-            <Play aria-hidden />
-          </button>
+          <ActionTooltip label={t("mediaDetailPlayLabel", { title: item.title })}>
+            <button
+              type="button"
+              className="bf-row-play"
+              aria-label={t("mediaDetailPlayLabel", { title: item.title })}
+              onClick={play}
+              onPointerEnter={preloadPlayer}
+              onFocus={preloadPlayer}
+            >
+              <Play aria-hidden />
+            </button>
+          </ActionTooltip>
           <MediaItemCardMenu
             title={item.title}
             primaryLabel={t("play")}
             isMedia
             isAudio={item.mediaClass === "audio"}
+            mediaClass={item.mediaClass}
+            lockState={item.locked ? "locked" : "unlocked"}
             containerID={item.container?.id}
             href={
               new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin).href

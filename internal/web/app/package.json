@@ -17,7 +17,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "strings:rerecord": "STRINGS_RERECORD=1 vitest run src/strings.test.ts -t \"rerecords the BASE\" && vitest run src/strings.test.ts",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "e2e:rerecord-goldens": "../../../script/web-ui-e2e-rerecord-goldens.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
@@ -34,7 +35,7 @@
     "lucide-react": "^0.469.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router": "^8.3.0",
+    "react-router": "^8.5.3",
     "tailwind-merge": "^2.6.0"
   },
   "devDependencies": {

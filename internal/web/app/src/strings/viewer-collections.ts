@@ -2,8 +2,7 @@ export const viewerCollectionStrings = {
   en: {
     // CORE-1684 — ordered Collections (playlists and box sets) in the web viewer.
     viewerCollectionsTitle: "Collections",
-    viewerCollectionsLead:
-      "Ordered sets to play from start to finish. Everyone in the household sees them.",
+    viewerCollectionsLead: "Ordered sets to play or browse from start to finish.",
     viewerCollectionsEmpty: "No collections yet.",
     viewerCollectionsLoadFailed: "Could not load collections.",
     viewerCollectionsNew: "New collection",
@@ -15,6 +14,20 @@ export const viewerCollectionStrings = {
     viewerCollectionPlayAll: "Play all",
     viewerCollectionEdit: "Edit",
     viewerCollectionDone: "Done",
+    viewerCollectionRename: "Rename",
+    viewerCollectionTrash: "Move to trash",
+    viewerCollectionTrashConfirm: "Move “{name}” to the trash? You can restore it from Manage.",
+    viewerCollectionCancel: "Cancel",
+    addToCollectionTitle: "Add “{title}” to a collection",
+    addToCollectionAdded: "Added to {name}.",
+    addToCollectionRemoved: "Removed from {name}.",
+    // CORE-2992 — private Collections and covers.
+    viewerCollectionsMine: "Your collections",
+    viewerCollectionsHousehold: "Shared with the household",
+    viewerCollectionsShareHousehold: "Share with the household",
+    viewerCollectionsPrivateHint: "New collections are private: only your profile sees them.",
+    viewerCollectionUseAsCover: "Use {title} as cover",
+    viewerCollectionIsCover: "{title} is the cover",
     viewerCollectionMoveUp: "Move {title} up",
     viewerCollectionMoveDown: "Move {title} down",
     viewerCollectionRemove: "Remove {title}",
@@ -30,8 +43,7 @@ export const viewerCollectionStrings = {
   },
   fr: {
     viewerCollectionsTitle: "Collections",
-    viewerCollectionsLead:
-      "Des ensembles ordonnés à lire du début à la fin. Tous les membres du foyer les voient.",
+    viewerCollectionsLead: "Des ensembles ordonnés à lire ou parcourir du début à la fin.",
     viewerCollectionsEmpty: "Aucune collection pour l’instant.",
     viewerCollectionsLoadFailed: "Impossible de charger les collections.",
     viewerCollectionsNew: "Nouvelle collection",
@@ -43,6 +55,22 @@ export const viewerCollectionStrings = {
     viewerCollectionPlayAll: "Tout lire",
     viewerCollectionEdit: "Modifier",
     viewerCollectionDone: "Terminé",
+    viewerCollectionRename: "Renommer",
+    viewerCollectionTrash: "Mettre à la corbeille",
+    viewerCollectionTrashConfirm:
+      "Mettre « {name} » à la corbeille ? Vous pourrez la restaurer depuis Gérer.",
+    viewerCollectionCancel: "Annuler",
+    addToCollectionTitle: "Ajouter « {title} » à une collection",
+    addToCollectionAdded: "Ajouté à {name}.",
+    addToCollectionRemoved: "Retiré de {name}.",
+    // CORE-2992 — private Collections and covers.
+    viewerCollectionsMine: "Vos collections",
+    viewerCollectionsHousehold: "Partagées avec le foyer",
+    viewerCollectionsShareHousehold: "Partager avec le foyer",
+    viewerCollectionsPrivateHint:
+      "Les nouvelles collections sont privées : seul votre profil les voit.",
+    viewerCollectionUseAsCover: "Utiliser {title} comme couverture",
+    viewerCollectionIsCover: "{title} est la couverture",
     viewerCollectionMoveUp: "Monter {title}",
     viewerCollectionMoveDown: "Descendre {title}",
     viewerCollectionRemove: "Retirer {title}",
@@ -59,7 +87,7 @@ export const viewerCollectionStrings = {
   de: {
     viewerCollectionsTitle: "Sammlungen",
     viewerCollectionsLead:
-      "Geordnete Reihen, die du von Anfang bis Ende abspielen kannst. Alle im Haushalt sehen sie.",
+      "Geordnete Reihen, die du von Anfang bis Ende abspielen oder durchsehen kannst.",
     viewerCollectionsEmpty: "Noch keine Sammlungen.",
     viewerCollectionsLoadFailed: "Die Sammlungen konnten nicht geladen werden.",
     viewerCollectionsNew: "Neue Sammlung",
@@ -71,6 +99,21 @@ export const viewerCollectionStrings = {
     viewerCollectionPlayAll: "Alle abspielen",
     viewerCollectionEdit: "Bearbeiten",
     viewerCollectionDone: "Fertig",
+    viewerCollectionRename: "Umbenennen",
+    viewerCollectionTrash: "In den Papierkorb",
+    viewerCollectionTrashConfirm:
+      "„{name}“ in den Papierkorb verschieben? Sie können sie unter Verwalten wiederherstellen.",
+    viewerCollectionCancel: "Abbrechen",
+    addToCollectionTitle: "„{title}“ zu einer Sammlung hinzufügen",
+    addToCollectionAdded: "Zu {name} hinzugefügt.",
+    addToCollectionRemoved: "Aus {name} entfernt.",
+    // CORE-2992 — private Collections and covers.
+    viewerCollectionsMine: "Deine Sammlungen",
+    viewerCollectionsHousehold: "Mit dem Haushalt geteilt",
+    viewerCollectionsShareHousehold: "Mit dem Haushalt teilen",
+    viewerCollectionsPrivateHint: "Neue Sammlungen sind privat: Nur dein Profil sieht sie.",
+    viewerCollectionUseAsCover: "{title} als Cover verwenden",
+    viewerCollectionIsCover: "{title} ist das Cover",
     viewerCollectionMoveUp: "{title} nach oben verschieben",
     viewerCollectionMoveDown: "{title} nach unten verschieben",
     viewerCollectionRemove: "{title} entfernen",
@@ -86,8 +129,7 @@ export const viewerCollectionStrings = {
   },
   es: {
     viewerCollectionsTitle: "Colecciones",
-    viewerCollectionsLead:
-      "Conjuntos ordenados para reproducir de principio a fin. Todos en el hogar los ven.",
+    viewerCollectionsLead: "Conjuntos ordenados para reproducir o recorrer de principio a fin.",
     viewerCollectionsEmpty: "Aún no hay colecciones.",
     viewerCollectionsLoadFailed: "No se pudieron cargar las colecciones.",
     viewerCollectionsNew: "Nueva colección",
@@ -99,6 +141,21 @@ export const viewerCollectionStrings = {
     viewerCollectionPlayAll: "Reproducir todo",
     viewerCollectionEdit: "Editar",
     viewerCollectionDone: "Hecho",
+    viewerCollectionRename: "Cambiar nombre",
+    viewerCollectionTrash: "Mover a la papelera",
+    viewerCollectionTrashConfirm:
+      "¿Mover «{name}» a la papelera? Puedes restaurarla desde Gestionar.",
+    viewerCollectionCancel: "Cancelar",
+    addToCollectionTitle: "Añadir «{title}» a una colección",
+    addToCollectionAdded: "Añadido a {name}.",
+    addToCollectionRemoved: "Quitado de {name}.",
+    // CORE-2992 — private Collections and covers.
+    viewerCollectionsMine: "Tus colecciones",
+    viewerCollectionsHousehold: "Compartidas con el hogar",
+    viewerCollectionsShareHousehold: "Compartir con el hogar",
+    viewerCollectionsPrivateHint: "Las colecciones nuevas son privadas: solo tu perfil las ve.",
+    viewerCollectionUseAsCover: "Usar {title} como portada",
+    viewerCollectionIsCover: "{title} es la portada",
     viewerCollectionMoveUp: "Subir {title}",
     viewerCollectionMoveDown: "Bajar {title}",
     viewerCollectionRemove: "Quitar {title}",
@@ -114,8 +171,7 @@ export const viewerCollectionStrings = {
   },
   pt: {
     viewerCollectionsTitle: "Coleções",
-    viewerCollectionsLead:
-      "Conjuntos ordenados para reproduzir do início ao fim. Todos na casa os veem.",
+    viewerCollectionsLead: "Conjuntos ordenados para reproduzir ou percorrer do início ao fim.",
     viewerCollectionsEmpty: "Nenhuma coleção ainda.",
     viewerCollectionsLoadFailed: "Não foi possível carregar as coleções.",
     viewerCollectionsNew: "Nova coleção",
@@ -127,6 +183,21 @@ export const viewerCollectionStrings = {
     viewerCollectionPlayAll: "Reproduzir tudo",
     viewerCollectionEdit: "Editar",
     viewerCollectionDone: "Concluído",
+    viewerCollectionRename: "Renomear",
+    viewerCollectionTrash: "Mover para a lixeira",
+    viewerCollectionTrashConfirm:
+      "Mover “{name}” para a lixeira? Você pode restaurá-la em Gerenciar.",
+    viewerCollectionCancel: "Cancelar",
+    addToCollectionTitle: "Adicionar “{title}” a uma coleção",
+    addToCollectionAdded: "Adicionado a {name}.",
+    addToCollectionRemoved: "Removido de {name}.",
+    // CORE-2992 — private Collections and covers.
+    viewerCollectionsMine: "Suas coleções",
+    viewerCollectionsHousehold: "Compartilhadas com a casa",
+    viewerCollectionsShareHousehold: "Compartilhar com a casa",
+    viewerCollectionsPrivateHint: "As novas coleções são privadas: só o seu perfil as vê.",
+    viewerCollectionUseAsCover: "Usar {title} como capa",
+    viewerCollectionIsCover: "{title} é a capa",
     viewerCollectionMoveUp: "Mover {title} para cima",
     viewerCollectionMoveDown: "Mover {title} para baixo",
     viewerCollectionRemove: "Remover {title}",

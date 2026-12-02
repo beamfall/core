@@ -26,6 +26,12 @@ type migrationSnapshotEntry struct {
 	createdAt time.Time
 }
 
+// RecordSuccessfulServerBoot advances snapshot retention once the server has
+// bound its listener. The caller must hold the data directory's server lock.
+func (s *Store) RecordSuccessfulServerBoot() error {
+	return recordSuccessfulMigrationBoot(s.dataDir)
+}
+
 func recordSuccessfulMigrationBoot(dataDir string) error {
 	backupDir := filepath.Join(dataDir, "backups", "pre-migration")
 	snapshots, err := migrationSnapshots(backupDir)

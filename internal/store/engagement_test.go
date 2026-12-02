@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -463,6 +464,14 @@ func TestAudioPlayedAtEightyPercentCountsPlay(t *testing.T) {
 	if stored.Watched {
 		t.Fatal("video at 80% marked watched; threshold is 95%")
 	}
+	video.PositionSeconds = 114
+	if err := st.UpsertPlaybackProgress(context.Background(), video, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
+		t.Fatal(err)
+	}
+	stored, _, err = st.PlaybackProgressFor(context.Background(), video.ProfileID, video.MediaID)
+	if err != nil || !stored.Watched || stored.PositionSeconds != 0 {
+		t.Fatalf("video at 95%% = %+v, err=%v; want watched with cleared resume", stored, err)
+	}
 }
 
 func TestPlayedSourceKinds(t *testing.T) {
@@ -490,6 +499,9 @@ func TestPlayedSourceKinds(t *testing.T) {
 	}
 	if len(most) != 2 || most[0].ID != "media-alpha" || most[0].Summary != "2 plays" {
 		t.Fatalf("most-played = %#v, want media-alpha first with 2 plays", most)
+	}
+	if most[0].MediaClass != MediaClassVideo {
+		t.Fatalf("most[0].MediaClass = %q, want %q", most[0].MediaClass, MediaClassVideo)
 	}
 	managedMost, err := st.SourceItems(context.Background(), filter, SourceQuery{Kind: "most-played", ProfileID: "profile-managed"})
 	if err != nil {
@@ -599,8 +611,22 @@ func TestListeningStatsProfileVisibilityAndEntityRollups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(artists) != 1 || artists[0].ID != "stats-artist" || artists[0].Summary != "3 plays" {
-		t.Fatalf("top-artists source = %#v, want visible artist rollup", artists)
+	if len(artists) != 1 || artists[0].ID != "stats-artist" || artists[0].Kind != "entity" || artists[0].Summary != "3 plays" {
+		t.Fatalf("top-artists source = %#v, want visible entity artist rollup", artists)
+	}
+	albums, err := st.SourceItems(ctx, LibraryFilter{AllLibraries: true, SealedIDs: []LibraryID{sealedLib.ID}}, SourceQuery{Kind: "top-albums", ProfileID: "profile-default", Value: "2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(albums) != 1 || albums[0].ID != "stats-album" || albums[0].Kind != "entity" {
+		t.Fatalf("top-albums source = %#v, want visible entity album rollup", albums)
+	}
+	tracks, err := st.SourceItems(ctx, LibraryFilter{AllLibraries: true, SealedIDs: []LibraryID{sealedLib.ID}}, SourceQuery{Kind: "top-tracks", ProfileID: "profile-default", Value: "2026"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tracks) == 0 || tracks[0].Kind != "media" {
+		t.Fatalf("top-tracks source = %#v, want media kind items", tracks)
 	}
 	summary, err := st.SourceItems(ctx, LibraryFilter{AllLibraries: true, SealedIDs: []LibraryID{sealedLib.ID}}, SourceQuery{Kind: "listening-summary", ProfileID: "profile-default", Value: "2026"})
 	if err != nil {
@@ -1062,6 +1088,136 @@ func TestNextUpFollowsPlayNextOrder(t *testing.T) {
 	mustReport(t, st, "profile-default", ids[2], 120, 120, true)
 	if items = nextUp(t, st, filter, "profile-default"); len(items) != 0 {
 		t.Fatalf("next-up after finishing all = %#v, want empty", items)
+	}
+}
+
+// TestNextUpFiltersByMediaClass pins CORE-3331: a "video" next-up offers the
+// next episode and never the next track, an "audio" one the reverse, no value
+// offers both, and an unknown value yields nothing. A container of mixed
+// classes contributes to each shelf only through its own class.
+func TestNextUpFiltersByMediaClass(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{AllLibraries: true}
+	registerNextUpContainerKind(t, st)
+	build := func(container EntityID, prefix string, classes ...MediaClass) []MediaID {
+		t.Helper()
+		if err := st.UpsertEntity(ctx, widgetEntity(container, "library-local")); err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]MediaID, len(classes))
+		for i, class := range classes {
+			name := fmt.Sprintf("%s%d", prefix, i)
+			media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+				LibraryID: "library-local", Path: "/media/" + name, Title: name,
+				Container: "mp4", Codec: "h264", Class: class,
+				ContentFingerprint: "sha256:" + name,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids[i] = media.ID
+			order := i + 1
+			if err := st.UpsertEntityRelation(ctx, EntityRelation{
+				FromEntityID: container, Name: "linked", ToMediaID: media.ID, SortOrder: &order,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return ids
+	}
+	season := build("entity-season", "ep-", MediaClassVideo, MediaClassVideo)
+	album := build("entity-album", "tr-", MediaClassAudio, MediaClassAudio)
+	// A video bonus after the first track must not front the audio shelf, and
+	// the album's video child must not make it a video container.
+	mixed := build("entity-mixed", "mx-", MediaClassAudio, MediaClassVideo, MediaClassAudio)
+	mustReport(t, st, "profile-default", season[0], 120, 120, true)
+	mustReport(t, st, "profile-default", album[0], 120, 120, true)
+	mustReport(t, st, "profile-default", mixed[0], 120, 120, true)
+
+	read := func(value string) map[MediaID]bool {
+		t.Helper()
+		items, err := st.SourceItems(ctx, filter, SourceQuery{Kind: "next-up", ProfileID: "profile-default", Value: value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[MediaID]bool{}
+		for _, item := range items {
+			got[item.ID] = true
+		}
+		return got
+	}
+	if got := read("video"); len(got) != 1 || !got[season[1]] {
+		t.Fatalf("video next-up = %v, want only %q", got, season[1])
+	}
+	if got := read("audio"); len(got) != 2 || !got[album[1]] || !got[mixed[2]] {
+		t.Fatalf("audio next-up = %v, want %q and %q", got, album[1], mixed[2])
+	}
+	if got := read(""); len(got) != 3 || !got[season[1]] || !got[album[1]] || !got[mixed[1]] {
+		t.Fatalf("unfiltered next-up = %v, want %q, %q and %q", got, season[1], album[1], mixed[1])
+	}
+	if got := read("image"); len(got) != 0 {
+		t.Fatalf("image next-up = %v, want empty", got)
+	}
+	if got := read("podcast"); len(got) != 0 {
+		t.Fatalf("unknown-value next-up = %v, want empty", got)
+	}
+}
+
+// TestNextUpClassScanSurvivesOtherClassPlays pins the class-filtered scan
+// (CORE-3331): more recent tracks than one nextUpRowLimit page must not push
+// an older episode out of Up Next.
+func TestNextUpClassScanSurvivesOtherClassPlays(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{AllLibraries: true}
+	registerNextUpContainerKind(t, st)
+	if err := st.UpsertEntity(ctx, widgetEntity("entity-season", "library-local")); err != nil {
+		t.Fatal(err)
+	}
+	episodes := make([]MediaID, 2)
+	for i := range episodes {
+		name := fmt.Sprintf("ep-%d", i)
+		media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: "/media/" + name, Title: name,
+			Container: "mp4", Codec: "h264", Class: MediaClassVideo, ContentFingerprint: "sha256:" + name,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		episodes[i] = media.ID
+		order := i + 1
+		if err := st.UpsertEntityRelation(ctx, EntityRelation{
+			FromEntityID: "entity-season", Name: "linked", ToMediaID: media.ID, SortOrder: &order,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustReport(t, st, "profile-default", episodes[0], 120, 120, true)
+	for i := 0; i <= nextUpRowLimit; i++ {
+		name := fmt.Sprintf("tr-%d", i)
+		media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+			LibraryID: "library-local", Path: "/music/" + name, Title: name,
+			Container: "mp4", Codec: "aac", Class: MediaClassAudio, ContentFingerprint: "sha256:" + name,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustReport(t, st, "profile-default", media.ID, 120, 120, true)
+	}
+	// Age the episode's progress so every track is strictly newer.
+	if _, err := st.eventsW.ExecContext(ctx, `
+		UPDATE playback_progress SET updated_at_ms = updated_at_ms - 60000
+		WHERE profile_id = ? AND media_id = ?
+	`, "profile-default", episodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.SourceItems(ctx, filter, SourceQuery{Kind: "next-up", ProfileID: "profile-default", Value: "video"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != episodes[1] {
+		t.Fatalf("video next-up = %v, want only %q", items, episodes[1])
 	}
 }
 
@@ -1908,19 +2064,28 @@ func TestNextUpHoldsAGroupWithAPausedUnorderedChild(t *testing.T) {
 	}
 }
 
-// TestResumableAudioFinishesOnRemainingTime: a long resume-eligible book at
-// 80% keeps its place; only the last 30 s (or an explicit finish) marks it
-// played (CORE-3008).
 func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
+	library, err := st.CreateLibrary(ctx, "Long form", false, "", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, ImportMediaFile{
+		LibraryID: library.ID, Path: "/media/recording.m4a", Title: "Recording",
+		Class: MediaClassAudio, Container: "m4a", Codec: "aac",
+		ContentFingerprint: "long-recording", DurationSecondsHint: 20 * 3600,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	resume := true
 	policy := ResumePolicy{Class: MediaClassAudio, Override: &resume}
-	book := PlaybackProgress{ProfileID: "profile-default", MediaID: "media-alpha", PositionSeconds: 16 * 3600, DurationSeconds: 20 * 3600}
+	book := PlaybackProgress{ProfileID: "profile-default", MediaID: media.ID, PositionSeconds: 16 * 3600, DurationSeconds: 20 * 3600}
 	if err := st.UpsertPlaybackProgress(ctx, book, false, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _, err := st.PlaybackProgressFor(ctx, "profile-default", "media-alpha")
+	stored, _, err := st.PlaybackProgressFor(ctx, book.ProfileID, book.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1939,8 +2104,123 @@ func TestResumableAudioFinishesOnRemainingTime(t *testing.T) {
 	if err := st.UpsertPlaybackProgress(ctx, book, false, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored, _, _ = st.PlaybackProgressFor(ctx, "profile-default", "media-alpha")
+	stored, _, err = st.PlaybackProgressFor(ctx, book.ProfileID, book.MediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !stored.Watched || stored.PlayCount != 1 || stored.PositionSeconds != 0 {
 		t.Fatalf("book with 20 s left = watched %v plays %d position %d, want played once at 0", stored.Watched, stored.PlayCount, stored.PositionSeconds)
+	}
+}
+
+func TestAudioProgressCompletionByTimeline(t *testing.T) {
+	type check struct {
+		position int
+		played   bool
+	}
+	for _, tc := range []struct {
+		name           string
+		partDurations  []int
+		markerMethod   string
+		markers        []Marker
+		alternate      bool
+		noResume       bool
+		reportDuration int
+		checks         []check
+	}{
+		{
+			name: "fractional handoffs and final Part", partDurations: []int{990, 10}, markerMethod: "part-boundary",
+			markers: []Marker{
+				{Title: "First", EndSeconds: new(float64(990))},
+				{Title: "Last", StartSeconds: 990, EndSeconds: new(float64(1000))},
+			},
+			// Both a 990.25 and a 990.4996 second handoff report 990.
+			reportDuration: 1000, checks: []check{{980, false}, {990, false}, {999, false}},
+		},
+		{
+			name: "final chapter", partDurations: []int{600}, markerMethod: "chapter-import",
+			markers:        []Marker{{Title: "Last", StartSeconds: 590, EndSeconds: new(float64(600))}},
+			reportDuration: 600, checks: []check{{560, false}, {580, false}, {590, true}},
+		},
+		{
+			name: "chapter belongs to earlier Part", partDurations: []int{590, 10}, markerMethod: "chapter-import",
+			markers:        []Marker{{Title: "Chapter", StartSeconds: 570, EndSeconds: new(float64(590))}},
+			reportDuration: 600, checks: []check{{580, false}, {590, false}, {595, false}},
+		},
+		{
+			name: "selected Version duration for non-resumable audio", partDurations: []int{800, 450},
+			alternate: true, noResume: true, reportDuration: 1000, checks: []check{{400, false}, {800, true}},
+		},
+		{name: "missing timing", partDurations: []int{590, 10}, reportDuration: 600, checks: []check{{595, false}}},
+		{name: "ambiguous Version", partDurations: []int{600}, alternate: true, reportDuration: 600, checks: []check{{595, false}}},
+		{name: "inconsistent duration", partDurations: []int{600}, reportDuration: 596, checks: []check{{595, false}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			library, err := st.CreateLibrary(ctx, "Long form", false, "", "profile-default")
+			if err != nil {
+				t.Fatal(err)
+			}
+			parts := make([]ImportMediaFilePart, 0, len(tc.partDurations))
+			for i, duration := range tc.partDurations {
+				parts = append(parts, ImportMediaFilePart{SourceOrdinal: i + 1, File: ImportMediaFile{
+					LibraryID: library.ID, Path: fmt.Sprintf("/media/part-%d.m4a", i),
+					Title: "Recording", Container: "m4a", Codec: "aac", Class: MediaClassAudio,
+					ContentFingerprint: fmt.Sprintf("part-%d", i), DurationSecondsHint: duration,
+				}})
+			}
+			var media Media
+			if len(parts) == 1 {
+				media, _, err = st.ImportMediaFile(ctx, parts[0].File)
+			} else {
+				media, _, err = st.ImportMediaFileParts(ctx, parts)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.alternate {
+				file := parts[0].File
+				file.Path, file.ContentFingerprint = "/media/alternate.m4a", "alternate"
+				if _, err := st.ImportMediaFileVersion(ctx, MediaVersionImport{MediaID: media.ID, File: file, Label: "Alternate"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.markerMethod != "" {
+				filter := LibraryFilter{AllLibraries: true}
+				if err := st.ReplaceDetectedMarkers(ctx, media.ID, tc.markerMethod, tc.markers, filter, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			policy := ResumePolicy{Class: MediaClassAudio, Override: new(!tc.noResume)}
+			report := func(position int, finished, wantPlayed bool) {
+				t.Helper()
+				progress := PlaybackProgress{
+					ProfileID: "profile-default", MediaID: media.ID,
+					PositionSeconds: position, DurationSeconds: tc.reportDuration,
+				}
+				if err := st.UpsertPlaybackProgress(ctx, progress, finished, policy); err != nil {
+					t.Fatal(err)
+				}
+				stored, found, err := st.PlaybackProgressFor(ctx, progress.ProfileID, media.ID)
+				if err != nil || !found {
+					t.Fatalf("progress read: found=%t err=%v", found, err)
+				}
+				wantPosition, wantCount := 0, 0
+				if !tc.noResume && !wantPlayed {
+					wantPosition = position
+				}
+				if wantPlayed {
+					wantCount = 1
+				}
+				if stored.Watched != wantPlayed || stored.PositionSeconds != wantPosition || stored.PlayCount != wantCount {
+					t.Fatalf("report at %d (finished=%t) = %+v, want played=%t position=%d count=%d", position, finished, stored, wantPlayed, wantPosition, wantCount)
+				}
+			}
+			for _, check := range tc.checks {
+				report(check.position, false, check.played)
+			}
+			report(tc.reportDuration, true, true)
+		})
 	}
 }

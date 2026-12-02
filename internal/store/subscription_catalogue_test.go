@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -71,6 +72,102 @@ func TestSubscriptionCatalogCommitsInitialSelectionWithRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestRestoreSubscriptionEntryInvalidatesDocumentValidators(t *testing.T) {
+	st, sub, now := catalogueFixture(t)
+	ctx := t.Context()
+	filter := LibraryFilter{AllLibraries: true, Revealed: true}
+	entries, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, catalogueEntries(1), now)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("seed catalogue: %v, %v", entries, err)
+	}
+	mediaID := entries[0].MediaID
+	if err := st.TrashMedia(ctx, mediaID, filter); err != nil {
+		t.Fatal(err)
+	}
+	testRestoreSubscriptionDocumentValidators(t, st, sub, mediaID, now, func() error {
+		return st.RestoreMedia(ctx, mediaID, filter)
+	})
+}
+
+func TestMergeUndoInvalidatesSubscriptionDocumentValidators(t *testing.T) {
+	for _, kind := range []string{opKindMerge, opKindMergeVersion} {
+		t.Run(kind, func(t *testing.T) {
+			st, sub, now := catalogueFixture(t)
+			ctx := t.Context()
+			filter := LibraryFilter{AllLibraries: true, Revealed: true}
+			var drop MediaID
+			var batchID string
+			if kind == opKindMerge {
+				root := t.TempDir()
+				if err := st.SetLibraryRoots(ctx, sub.LibraryID, []string{root}); err != nil {
+					t.Fatal(err)
+				}
+				const hash = "00000000cccc0001"
+				keep := importFileOnDisk(t, st, sub.LibraryID, filepath.Join(root, "keep.mp4"), "Keep", hash)
+				drop = importFileOnDisk(t, st, sub.LibraryID, filepath.Join(root, "drop.mp4"), "Drop", hash)
+				batch, err := st.MergeApply(ctx, sub.LibraryID, keep, filter, now)
+				if err != nil || batch.Affected != 1 {
+					t.Fatalf("duplicate merge = %+v, %v", batch, err)
+				}
+				batchID = batch.ID
+			} else {
+				keep, loser, _, _ := splitTitle(t, st)
+				result, err := st.MergeSplitVersions(ctx, sub.LibraryID, []MediaID{keep, loser}, now)
+				if err != nil || !slices.Equal(result.Merged, []MediaID{loser}) {
+					t.Fatalf("version merge = %+v, %v", result, err)
+				}
+				drop, batchID = loser, result.BatchID
+			}
+			if _, err := st.catalogW.ExecContext(ctx, `
+				INSERT INTO subscription_entry(subscription_id, guid, media_id, first_seen_at_ms)
+				VALUES (?, 'merged', ?, ?)`, sub.ID, drop, now.UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			testRestoreSubscriptionDocumentValidators(t, st, sub, drop, now, func() error {
+				_, err := st.UndoBatch(ctx, batchID, filter, now.Add(time.Minute))
+				return err
+			})
+		})
+	}
+}
+
+func testRestoreSubscriptionDocumentValidators(t *testing.T, st *Store, sub Subscription, mediaID MediaID, now time.Time, restore func() error) {
+	t.Helper()
+	ctx := t.Context()
+	if live, err := st.SubscriptionDocumentEntries(ctx, sub.ID); err != nil || len(live) != 0 {
+		t.Fatalf("trashed item in the document pass: %v, %v", live, err)
+	}
+	const etag = `"unchanged"`
+	const lastModified = "Mon, 02 Jan 2006 15:04:05 GMT"
+	state := &SubscriptionPollState{DocumentsPublished: true}
+	if err := st.RecordSubscriptionPollSuccessWithState(ctx, sub, etag, lastModified, state, now, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := st.Subscription(ctx, sub.ID)
+	if err != nil || stale.ETag != etag || stale.LastModified != lastModified {
+		t.Fatalf("seed validators = %q, %q, error %v", stale.ETag, stale.LastModified, err)
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if live, err := st.SubscriptionDocumentEntries(ctx, sub.ID); err != nil || len(live) != 1 || live[0].MediaID != mediaID {
+		t.Fatalf("restored item missing from the document pass: %v, %v", live, err)
+	}
+	assertInvalidated := func() {
+		t.Helper()
+		current, err := st.Subscription(ctx, sub.ID)
+		if err != nil || current.ETag != "" || current.LastModified != "" {
+			t.Fatalf("validators after restore = %q, %q, error %v", current.ETag, current.LastModified, err)
+		}
+	}
+	assertInvalidated()
+	// An older pass that saw the item in trash cannot restore its validators.
+	if err := st.RecordSubscriptionPollSuccessWithState(ctx, stale, etag, lastModified, state, now.Add(time.Minute), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	assertInvalidated()
 }
 
 func TestUpsertSubscriptionCatalogCreatesFileLessMediaIdempotently(t *testing.T) {
@@ -454,5 +551,63 @@ func TestRecordSubscriptionMoveObservation(t *testing.T) {
 	first, second := observe(other), observe(other)
 	if first || second || feedURL() != moved {
 		t.Fatalf("colliding move rewrote the feed URL to %q", feedURL())
+	}
+}
+
+func TestUpsertSubscriptionCatalogInsertsNewestLast(t *testing.T) {
+	st, sub, now := catalogueFixture(t)
+	ctx := context.Background()
+	entries := catalogueEntries(5) // guid-00 is the newest
+	if _, err := st.UpsertSubscriptionCatalog(ctx, sub.ID, entries, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var newest, oldest int64
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT rowid FROM media WHERE id = ?`, SubscriptionEntryMediaID(sub.LibraryID, sub.ID, "guid-00")).Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT rowid FROM media WHERE id = ?`, SubscriptionEntryMediaID(sub.LibraryID, sub.ID, "guid-04")).Scan(&oldest); err != nil {
+		t.Fatal(err)
+	}
+	if newest <= oldest {
+		t.Fatalf("newest rowid %d <= oldest rowid %d; recently-added would list oldest first", newest, oldest)
+	}
+}
+
+func TestRecentlyAddedOrdersFeedMediaByPublicationTime(t *testing.T) {
+	st, subA, now := catalogueFixture(t)
+	ctx := context.Background()
+	subB, err := st.AddSubscription(ctx, Subscription{
+		LibraryID: "library-local",
+		FeedURL:   "https://feeds.example.com/other.xml",
+		Root:      "/media/local/incoming",
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := func(guid string, published time.Time) FeedCatalogEntry {
+		return FeedCatalogEntry{GUID: guid, Title: guid, PublishedAt: published, DurationSeconds: 60,
+			EnclosureURL: "https://cdn.example.com/" + guid + ".mp3", EnclosureType: "audio/mpeg", FeedTitle: "Feed"}
+	}
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 0, 0, 0, 0, time.UTC) }
+	// Feed A is ingested first and holds the newest episode; feed B is ingested
+	// later but only holds older ones, so rowid order and publication order differ.
+	if _, err := st.UpsertSubscriptionCatalog(ctx, subA.ID, []FeedCatalogEntry{entry("a-old", day(2)), entry("a-new", day(20))}, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpsertSubscriptionCatalog(ctx, subB.ID, []FeedCatalogEntry{entry("b-mid", day(10)), entry("b-old", day(1))}, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.SourceItems(ctx, LibraryFilter{Revealed: true, AllowedIDs: []LibraryID{"library-local"}}, SourceQuery{Kind: "recently-added", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, item := range items {
+		got = append(got, item.Title)
+	}
+	want := []string{"a-new", "b-mid", "a-old", "b-old"}
+	// Seeded Media without a subscription entry follows the feed Media.
+	if len(got) < len(want) || fmt.Sprint(got[:len(want)]) != fmt.Sprint(want) {
+		t.Fatalf("recently-added order = %v, want %v", got, want)
 	}
 }

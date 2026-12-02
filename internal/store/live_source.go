@@ -1,0 +1,693 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/beamfall/core/internal/livesource"
+	"github.com/beamfall/core/internal/serverrole"
+)
+
+// ErrEncryptedLiveLibrary refuses a live lineup in an Encrypted Library, and
+// encrypting a Library that holds Live Sources (ADR-0244 D7): guide data and
+// locators would otherwise sit in the shared catalog in plaintext.
+var ErrEncryptedLiveLibrary = ValidationError("live lineups are not available in an Encrypted Library")
+
+// ErrLiveSourceNotFound reports a Live Source that does not exist or that the
+// caller's Library filter hides.
+var ErrLiveSourceNotFound = errors.New("live source not found")
+
+// ErrNotLiveLibrary refuses a live lineup in a Library that already holds
+// file-backed Media: a live Library holds only Live Sources.
+var ErrNotLiveLibrary = ValidationError("live lineups need a live Library; this Library holds file-backed Media")
+
+// LiveSource is one stored Live Source of a live Library's lineup. It is a
+// file-less Media flagged live; the locator is never part of it, see
+// LiveSourceLocator. Locked is set when a locked certification ceiling keeps
+// it visible but refuses a tune, as on every browse surface.
+type LiveSource struct {
+	MediaID    MediaID
+	LibraryID  LibraryID
+	Key        string
+	Number     string
+	Title      string
+	ArtworkRef string
+	MaxTunes   int
+	Position   int
+	Locked     bool
+}
+
+// ScheduleSlot is one stored guide row for a Live Source. It is not a Media.
+// Withheld is set on a slot whose rating the caller's certification ceiling
+// may not see (ADR-0244 D5, ADR-0087): its timing and rating stay so the guide
+// keeps its shape, and its title, subtitle, summary, tags and artwork are
+// cleared.
+type ScheduleSlot struct {
+	MediaID    MediaID
+	LibraryID  LibraryID
+	Start      time.Time
+	End        time.Time
+	Title      string
+	Subtitle   string
+	Summary    string
+	Tags       []string
+	ArtworkRef string
+	Rating     string
+	Withheld   bool
+}
+
+// LiveNowNext is the airing and the following Schedule Slot of one Live Source.
+type LiveNowNext struct {
+	MediaID MediaID
+	Now     *ScheduleSlot
+	Next    *ScheduleSlot
+}
+
+// LiveLineupResult reports what ReplaceLiveLineup stored. Restored counts Live
+// Sources that returned to the lineup after an earlier ingest trashed them for
+// leaving it. TrashSkipped counts departed Live Sources left in place because
+// trash is disabled.
+type LiveLineupResult struct {
+	Sources      int
+	Created      int
+	Restored     int
+	Trashed      int
+	TrashSkipped int
+	Slots        int
+	Schedule     livesource.ScheduleStats
+}
+
+// liveLineupChanges names the Media one ingest created, restored and trashed,
+// for the events and activity written after its commit.
+type liveLineupChanges struct {
+	created  []MediaID
+	restored []MediaID
+	trashed  []MediaID
+}
+
+// liveSourceMediaID derives a Live Source's stable Media ID from its Library
+// and key, so every ingest of the same lineup keeps the same Media.
+func liveSourceMediaID(libraryID LibraryID, key string) MediaID {
+	sum := sha256.Sum256([]byte(string(libraryID) + "\x00" + key))
+	return MediaID("media-live-" + hex.EncodeToString(sum[:])[:20])
+}
+
+// ReplaceLiveLineup stores one ingest of a live Library: the normalized
+// lineup as live, file-less Media and the Schedule Slots inside window. It
+// replaces the Library's previous lineup and slots in one transaction and
+// refuses an Encrypted Library or one that holds file-backed Media. A lineup
+// that fails normalization stores nothing.
+//
+// Live Sources that left the lineup go through the recoverable trash like the
+// scan's retire sweep (TrashMediaRetiredByScan): each gets a media.trash
+// activity entry with no actor and a media.deleted event, and keeps its
+// locator so a restore yields a tunable source; the purge cascade removes the
+// rest. A Live Source that returns while still in that trash is restored; one
+// someone trashed stays trashed. While trash is disabled the ingest still
+// stores the lineup and slots but leaves departed Live Sources in place, and
+// returns its result with ErrTrashDisabledConfirmationRequired.
+func (s *Store) ReplaceLiveLineup(ctx context.Context, libraryID LibraryID, sources []livesource.Source, slots []livesource.Slot, window livesource.Window) (LiveLineupResult, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return LiveLineupResult{}, err
+	}
+	if libraryID == "" {
+		return LiveLineupResult{}, ValidationError("library ID is required")
+	}
+	if err := window.Validate(); err != nil {
+		return LiveLineupResult{}, ValidationError(err.Error())
+	}
+	lineup, err := livesource.NormalizeLineup(sources)
+	if err != nil {
+		return LiveLineupResult{}, ValidationError(err.Error())
+	}
+	known := make(map[string]struct{}, len(lineup))
+	for _, src := range lineup {
+		known[src.Key] = struct{}{}
+	}
+	schedule, stats, err := livesource.NormalizeSchedule(slots, known, window)
+	if err != nil {
+		return LiveLineupResult{}, ValidationError(err.Error())
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return LiveLineupResult{}, err
+	}
+	now := s.now().UTC()
+	result, changes, err := s.replaceLiveLineupTx(ctx, libraryID, lineup, schedule, window, now)
+	if err != nil {
+		return LiveLineupResult{}, err
+	}
+	result.Schedule = stats
+	// Emit AFTER the catalog write committed (cross-DB ordering: see
+	// appendMediaEventLocked). A restored Media announces itself as created,
+	// as RestoreMedia does.
+	for _, id := range append(changes.created, changes.restored...) {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventCreated, id, nil, now); eventErr != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventCreated, "media", id, "error", eventErr)
+		}
+	}
+	payload := mediaDeletedPayload(libraryID)
+	for _, id := range changes.trashed {
+		if eventErr := s.appendMediaEventLocked(ctx, MediaEventDeleted, id, payload, now); eventErr != nil {
+			slog.Warn("media outbox event append failed", "kind", MediaEventDeleted, "media", id, "error", eventErr)
+		}
+		if err := appendActivitySQL(ctx, s.eventsW, ActivityEntry{
+			OccurredAt: now,
+			Action:     ActivityMediaTrash,
+			TargetType: "media",
+			TargetID:   string(id),
+			LibraryID:  libraryID,
+		}); err != nil {
+			return result, err
+		}
+	}
+	if result.TrashSkipped > 0 {
+		s.trashDisabledSweepSkips.Add(1)
+		return result, ErrTrashDisabledConfirmationRequired
+	}
+	return result, nil
+}
+
+func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, lineup []livesource.Source, schedule []livesource.Slot, window livesource.Window, now time.Time) (LiveLineupResult, liveLineupChanges, error) {
+	var changes liveLineupChanges
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	defer tx.Rollback()
+	if err := liveLibraryTargetTx(ctx, tx, libraryID); err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+
+	previous, err := liveSourceIDsTx(ctx, tx, libraryID)
+	if err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	result := LiveLineupResult{Sources: len(lineup)}
+	ids := make(map[string]MediaID, len(lineup))
+	nowMillis := timeToMillis(now)
+	for position, src := range lineup {
+		id := liveSourceMediaID(libraryID, src.Key)
+		ids[src.Key] = id
+		isNew, restored, err := upsertLiveSourceTx(ctx, tx, libraryID, id, src, position)
+		if err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		switch {
+		case isNew:
+			changes.created = append(changes.created, id)
+		case restored:
+			changes.restored = append(changes.restored, id)
+		}
+		delete(previous, id)
+	}
+	departed := make([]MediaID, 0, len(previous))
+	for id := range previous {
+		departed = append(departed, id)
+	}
+	slices.Sort(departed)
+	for _, id := range departed {
+		var trashed bool
+		if err := tx.QueryRowContext(ctx, "SELECT trashed_at_ms IS NOT NULL FROM media WHERE id = ?", id).Scan(&trashed); err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		if trashed {
+			continue
+		}
+		if s.trashDisabled {
+			result.TrashSkipped++
+			continue
+		}
+		// The shared recoverable Trash write. The live_source row and its
+		// locator stay, so a restore yields a tunable source; the slots go with
+		// the Library's slot replacement below.
+		moved, err := setMediaTrashedAt(ctx, tx, id, now)
+		if err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		if !moved {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE live_source SET departed_at_ms = ? WHERE media_id = ?", nowMillis, id); err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		changes.trashed = append(changes.trashed, id)
+	}
+
+	if _, err := tx.ExecContext(ctx, "DELETE FROM schedule_slot WHERE library_id = ?", libraryID); err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	insert, err := tx.PrepareContext(ctx, `
+		INSERT INTO schedule_slot(media_id, library_id, start_ms, end_ms, title, subtitle, summary, tags_json, artwork_ref, rating)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	defer insert.Close()
+	for _, slot := range schedule {
+		tags, err := json.Marshal(nonNilTags(slot.Tags))
+		if err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		if _, err := insert.ExecContext(ctx, ids[slot.SourceKey], libraryID, slot.Start.UnixMilli(), slot.End.UnixMilli(),
+			slot.Title, slot.Subtitle, slot.Summary, string(tags), slot.ArtworkRef, slot.Rating); err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		result.Slots++
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO live_lineup(library_id, window_from_ms, window_to_ms, updated_at_ms) VALUES (?, ?, ?, ?)
+		ON CONFLICT(library_id) DO UPDATE SET window_from_ms = excluded.window_from_ms,
+			window_to_ms = excluded.window_to_ms, updated_at_ms = excluded.updated_at_ms
+	`, libraryID, window.From.UnixMilli(), window.To.UnixMilli(), nowMillis); err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	result.Created = len(changes.created)
+	result.Restored = len(changes.restored)
+	result.Trashed = len(changes.trashed)
+	return result, changes, nil
+}
+
+// liveLibraryTargetTx refuses an ingest into a Library that is missing or
+// trashed, Encrypted (ADR-0244 D7), or holding file-backed Media. Core has no
+// Library kind for live, so a Library with any Media that is not live is the
+// one case the store can tell is not a live Library.
+func liveLibraryTargetTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) error {
+	var encrypted int
+	err := tx.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ValidationError("library not found")
+	}
+	if err != nil {
+		return err
+	}
+	if encrypted != 0 {
+		return ErrEncryptedLiveLibrary
+	}
+	var fileBacked bool
+	if err := tx.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM media WHERE library_id = ? AND live = 0)", libraryID).Scan(&fileBacked); err != nil {
+		return err
+	}
+	if fileBacked {
+		return ErrNotLiveLibrary
+	}
+	return nil
+}
+
+func liveSourceIDsTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) (map[MediaID]struct{}, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT media_id FROM live_source WHERE library_id = ?", libraryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := make(map[MediaID]struct{})
+	for rows.Next() {
+		var id MediaID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = struct{}{}
+	}
+	return ids, rows.Err()
+}
+
+// upsertLiveSourceTx writes one Live Source's Media and live_source rows. It
+// reports whether the Media row is new and whether this call restored it from
+// the trash an earlier ingest put it in for leaving the lineup. A Live Source
+// trashed any other way stays trashed.
+func upsertLiveSourceTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID, id MediaID, src livesource.Source, position int) (isNew, restored bool, err error) {
+	title := src.Title
+	if title == "" {
+		title = src.Number
+	}
+	if title == "" {
+		title = src.Key
+	}
+	var exists int
+	err = tx.QueryRowContext(ctx, "SELECT 1 FROM media WHERE id = ?", id).Scan(&exists)
+	isNew = errors.Is(err, sql.ErrNoRows)
+	if err != nil && !isNew {
+		return false, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, live)
+		VALUES (?, ?, ?, 0, '', '', ?, 'scan', 1)
+		ON CONFLICT(id) DO UPDATE SET title = excluded.title, live = 1
+	`, id, libraryID, title, MediaClassVideo); err != nil {
+		return false, false, err
+	}
+	if !isNew {
+		result, err := tx.ExecContext(ctx, `
+			UPDATE media SET trashed_at_ms = NULL
+			WHERE id = ? AND trashed_at_ms IS NOT NULL
+			  AND trashed_at_ms = (SELECT departed_at_ms FROM live_source WHERE media_id = ?)
+		`, id, id)
+		if err != nil {
+			return false, false, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return false, false, err
+		}
+		restored = affected != 0
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO live_source(media_id, library_id, source_key, locator, display_number, artwork_ref, max_tunes, position)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(media_id) DO UPDATE SET locator = excluded.locator, display_number = excluded.display_number,
+			artwork_ref = excluded.artwork_ref, max_tunes = excluded.max_tunes, position = excluded.position,
+			departed_at_ms = NULL
+	`, id, libraryID, src.Key, src.Locator, src.Number, src.ArtworkRef, src.MaxTunes, position); err != nil {
+		return false, false, err
+	}
+	return isNew, restored, nil
+}
+
+func nonNilTags(tags []string) []string {
+	if tags == nil {
+		return []string{}
+	}
+	return tags
+}
+
+// PruneScheduleSlots deletes Schedule Slots that ended before the rolling
+// window at now and reports how many it removed.
+func (s *Store) PruneScheduleSlots(ctx context.Context, now time.Time) (int64, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return 0, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, err
+	}
+	cutoff := livesource.RollingWindow(now).From.UnixMilli()
+	result, err := s.catalogW.ExecContext(ctx, "DELETE FROM schedule_slot WHERE end_ms <= ?", cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// LiveSources returns a live Library's untrashed lineup in display order,
+// without locators. A Library the filter hides reads as empty, like one that
+// does not exist, and the caller's certification ceiling composes as on every
+// browse read: a hiding ceiling drops a Live Source, a locked one flags it.
+func (s *Store) LiveSources(ctx context.Context, filter LibraryFilter, libraryID LibraryID) ([]LiveSource, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	return s.liveSourcesLocked(ctx, filter, libraryID)
+}
+
+func (s *Store) liveSourcesLocked(ctx context.Context, filter LibraryFilter, libraryID LibraryID) ([]LiveSource, error) {
+	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
+		return nil, err
+	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	args := append([]any{libraryID}, certArgs...)
+	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
+		FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL`+certClause+`
+		ORDER BY ls.position, ls.media_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LiveSource
+	for rows.Next() {
+		var src LiveSource
+		if err := rows.Scan(&src.MediaID, &src.LibraryID, &src.Key, &src.Number, &src.Title, &src.ArtworkRef, &src.MaxTunes, &src.Position); err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if filter.PlaybackGate || len(out) == 0 {
+		return out, nil
+	}
+	items := make([]SourceItem, len(out))
+	for i, src := range out {
+		items[i] = SourceItem{ID: src.MediaID, Kind: "media"}
+	}
+	if err := s.annotateLockedLocked(ctx, filter.Certification, items, filter.GrantedMediaIDs); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Locked = items[i].Locked
+	}
+	return out, nil
+}
+
+// LiveSourceLocator returns the opaque locator a tune hands back to the
+// owning plugin. It is a server-internal read and never a graph field. A tune
+// is a playback, so the caller's certification ceiling applies as at the byte
+// gate whatever filter.PlaybackGate says: a locked Live Source is refused.
+func (s *Store) LiveSourceLocator(ctx context.Context, filter LibraryFilter, mediaID MediaID) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return "", err
+	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, true, filter.GrantedMediaIDs)
+	args := append([]any{mediaID}, certArgs...)
+	var libraryID LibraryID
+	var locator string
+	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT ls.library_id, ls.locator FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.media_id = ? AND m.trashed_at_ms IS NULL`+certClause, args...).Scan(&libraryID, &locator)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrLiveSourceNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
+	if err != nil {
+		return "", err
+	}
+	if !visible {
+		return "", ErrLiveSourceNotFound
+	}
+	return locator, nil
+}
+
+// ScheduleSlots returns a live Library's Schedule Slots that overlap
+// [from, to), ordered by start and then Live Source. The span may be at most
+// livesource.MaxWindow. A Library the filter hides reads as empty, and slots
+// of a trashed Live Source or one the caller's certification ceiling hides
+// are left out.
+func (s *Store) ScheduleSlots(ctx context.Context, filter LibraryFilter, libraryID LibraryID, from, to time.Time) ([]ScheduleSlot, error) {
+	if err := (livesource.Window{From: from, To: to}).Validate(); err != nil {
+		return nil, ValidationError(err.Error())
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
+		return nil, err
+	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	args := append([]any{libraryID, from.UnixMilli(), to.UnixMilli()}, certArgs...)
+	// #nosec G202 -- only the closed certification clause is interpolated; every value is bound.
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT `+scheduleSlotColumns+` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL`+certClause+`
+		ORDER BY ss.start_ms, ss.media_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	withhold, err := s.slotWithholderLocked(ctx, filter, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	var out []ScheduleSlot
+	for rows.Next() {
+		slot, err := scanScheduleSlot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, withhold(slot))
+	}
+	return out, rows.Err()
+}
+
+// LiveNowNext returns, for each Live Source in a live Library's lineup, the
+// slot airing at at and the slot after it, in lineup order. It covers the Live
+// Sources LiveSources returns to the same filter. A Library the filter hides
+// reads as empty.
+func (s *Store) LiveNowNext(ctx context.Context, filter LibraryFilter, libraryID LibraryID, at time.Time) ([]LiveNowNext, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	sources, err := s.liveSourcesLocked(ctx, filter, libraryID)
+	if err != nil || len(sources) == 0 {
+		return nil, err
+	}
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT `+scheduleSlotColumns+` FROM (
+			SELECT *, ROW_NUMBER() OVER (PARTITION BY media_id ORDER BY start_ms) AS rn
+			FROM schedule_slot WHERE library_id = ? AND end_ms > ?
+		) ss WHERE ss.rn <= 2 ORDER BY ss.media_id, ss.start_ms`, libraryID, at.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	withhold, err := s.slotWithholderLocked(ctx, filter, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	upcoming := make(map[MediaID][]ScheduleSlot, len(sources))
+	for rows.Next() {
+		slot, err := scanScheduleSlot(rows)
+		if err != nil {
+			return nil, err
+		}
+		upcoming[slot.MediaID] = append(upcoming[slot.MediaID], withhold(slot))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]LiveNowNext, 0, len(sources))
+	for _, src := range sources {
+		entry := LiveNowNext{MediaID: src.MediaID}
+		slots := upcoming[src.MediaID]
+		if len(slots) > 0 && !slots[0].Start.After(at) {
+			entry.Now = &slots[0]
+			slots = slots[1:]
+		}
+		if len(slots) > 0 {
+			entry.Next = &slots[0]
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// slotWithholderLocked returns the redaction the caller's certification
+// ceiling applies to a live Library's Schedule Slots (ADR-0244 D5). A slot is
+// withheld when the ceiling bound to the Library's plugin does not allow its
+// rating; an unrated slot is withheld unless the ceiling admits unrated
+// content (ADR-0087 §1). A slot of a Live Source the Profile holds an
+// AccessGrant for is shown. A locked ceiling withholds too: a guide row has no
+// play gate of its own to defer the refusal to.
+func (s *Store) slotWithholderLocked(ctx context.Context, filter LibraryFilter, libraryID LibraryID) (func(ScheduleSlot) ScheduleSlot, error) {
+	keep := func(slot ScheduleSlot) ScheduleSlot { return slot }
+	if len(filter.Certification) == 0 {
+		return keep, nil
+	}
+	var pluginID sql.NullString
+	err := s.catalogR.QueryRowContext(ctx, "SELECT plugin_id FROM library WHERE id = ?", libraryID).Scan(&pluginID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !pluginID.Valid {
+		return keep, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ceiling *CertificationConstraint
+	for i := range filter.Certification {
+		if filter.Certification[i].PluginID == pluginID.String {
+			ceiling = &filter.Certification[i]
+			break
+		}
+	}
+	if ceiling == nil {
+		return keep, nil
+	}
+	granted := make(map[MediaID]bool, len(filter.GrantedMediaIDs))
+	for _, id := range filter.GrantedMediaIDs {
+		granted[id] = true
+	}
+	allowed := make(map[string]bool, len(ceiling.Allowed))
+	for _, value := range ceiling.Allowed {
+		allowed[value] = true
+	}
+	allowUnrated := ceiling.AllowUnrated
+	return func(slot ScheduleSlot) ScheduleSlot {
+		if granted[slot.MediaID] {
+			return slot
+		}
+		if slot.Rating == "" && allowUnrated || slot.Rating != "" && allowed[slot.Rating] {
+			return slot
+		}
+		return ScheduleSlot{
+			MediaID:   slot.MediaID,
+			LibraryID: slot.LibraryID,
+			Start:     slot.Start,
+			End:       slot.End,
+			Tags:      []string{},
+			Rating:    slot.Rating,
+			Withheld:  true,
+		}
+	}, nil
+}
+
+const scheduleSlotColumns = `ss.media_id, ss.library_id, ss.start_ms, ss.end_ms, ss.title, ss.subtitle, ss.summary, ss.tags_json, ss.artwork_ref, ss.rating`
+
+func scanScheduleSlot(rows *sql.Rows) (ScheduleSlot, error) {
+	var slot ScheduleSlot
+	var startMillis, endMillis int64
+	var tags string
+	if err := rows.Scan(&slot.MediaID, &slot.LibraryID, &startMillis, &endMillis, &slot.Title, &slot.Subtitle, &slot.Summary, &tags, &slot.ArtworkRef, &slot.Rating); err != nil {
+		return ScheduleSlot{}, err
+	}
+	slot.Start = time.UnixMilli(startMillis).UTC()
+	slot.End = time.UnixMilli(endMillis).UTC()
+	if err := json.Unmarshal([]byte(tags), &slot.Tags); err != nil {
+		return ScheduleSlot{}, err
+	}
+	return slot, nil
+}
+
+// MediaIsLive reports whether a Media row is a Live Source. It reads only the
+// shared catalog, where every Live Source lives (an Encrypted Library never
+// holds one), and answers false for a Media it does not hold. Callers resolve
+// visibility first.
+func (s *Store) MediaIsLive(ctx context.Context, id MediaID) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	var live bool
+	err := s.catalogR.QueryRowContext(ctx, "SELECT live FROM media WHERE id = ?", id).Scan(&live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return live, err
+}
+
+// liveSourcesExistTx reports whether a Library holds any Live Source.
+func liveSourcesExistTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) (bool, error) {
+	var one int
+	err := tx.QueryRowContext(ctx, "SELECT 1 FROM live_source WHERE library_id = ? LIMIT 1", libraryID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}

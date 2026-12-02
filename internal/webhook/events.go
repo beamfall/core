@@ -189,14 +189,15 @@ func (d *deriver) artworkURL(id store.MediaID) string {
 
 func (d *deriver) mediaNotification(kind string, m store.Media) Notification {
 	return Notification{
-		Kind:          kind,
-		AggregateType: store.OutboxAggregateMedia,
-		AggregateID:   string(m.ID),
-		MediaID:       string(m.ID),
-		Title:         m.Title,
-		MediaClass:    string(m.Class),
-		Year:          m.Year,
-		ArtworkURL:    d.artworkURL(m.ID),
+		Kind:             kind,
+		AggregateType:    store.OutboxAggregateMedia,
+		AggregateID:      string(m.ID),
+		MediaID:          string(m.ID),
+		Title:            m.Title,
+		MediaClass:       string(m.Class),
+		Year:             m.Year,
+		ArtworkURL:       d.artworkURL(m.ID),
+		artworkLibraryID: string(m.LibraryID),
 	}
 }
 

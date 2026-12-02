@@ -55,7 +55,7 @@ func (s *Store) ReplaceMediaFieldSearchPolicies(ctx context.Context, policies []
 	return nil
 }
 
-func (s *Store) metadataSearchMediaLocked(ctx context.Context, filter LibraryFilter, query string, libraries []Library) ([]rankedSourceItem, error) {
+func (s *Store) metadataSearchMediaLocked(ctx context.Context, filter LibraryFilter, query string, libraries []Library, scope archiveSearchScope) ([]rankedSourceItem, error) {
 	match := mediaFieldFTSQuery(query)
 	if match == "" {
 		return nil, nil
@@ -71,7 +71,7 @@ func (s *Store) metadataSearchMediaLocked(ctx context.Context, filter LibraryFil
 			continue
 		}
 		if db := s.encryptedDBs[library.ID]; db != nil && db.state == "unsealed-registered" && db.reader != nil {
-			items, err := metadataSearchDatabase(ctx, db.reader, filter, match, query, map[LibraryID][]string{library.ID: fields}, *library.PluginID)
+			items, err := metadataSearchDatabase(ctx, db.reader, filter, match, query, map[LibraryID][]string{library.ID: fields}, *library.PluginID, scope)
 			if err != nil {
 				return nil, err
 			}
@@ -81,7 +81,7 @@ func (s *Store) metadataSearchMediaLocked(ctx context.Context, filter LibraryFil
 		catalogPolicies[library.ID] = fields
 	}
 	if len(catalogPolicies) > 0 {
-		items, err := metadataSearchDatabase(ctx, s.catalogR, filter, match, query, catalogPolicies, "")
+		items, err := metadataSearchDatabase(ctx, s.catalogR, filter, match, query, catalogPolicies, "", scope)
 		if err != nil {
 			return nil, err
 		}
@@ -101,7 +101,7 @@ func (s *Store) searchableMediaFields(pluginID string) []string {
 	return fields
 }
 
-func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilter, match, query string, policies map[LibraryID][]string, pluginID string) ([]rankedSourceItem, error) {
+func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilter, match, query string, policies map[LibraryID][]string, pluginID string, scope archiveSearchScope) ([]rankedSourceItem, error) {
 	var policyClauses []string
 	args := []any{match}
 	ids := make([]LibraryID, 0, len(policies))
@@ -136,20 +136,22 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 		certClause, certArgs = planeCertificationFilterSQL(pluginID, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 	}
 	args = append(args, certArgs...)
+	sectionClause, sectionArgs := scope.catalogPredicate(ids)
+	args = append(args, sectionArgs...)
 	args = append(args, fuzzySearchScanLimit)
 	libraryJoin := ""
 	if pluginID == "" {
 		libraryJoin = " JOIN library l ON l.id = m.library_id"
 	}
-	// #nosec G202 -- only generated placeholders, fixed joins, and closed certification clauses are interpolated.
+	// #nosec G202 -- the generated predicates and joins use fixed SQL and bound values.
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds, group_concat(ft.value, ' ')
 		FROM media_field_fts
 		JOIN media_field_text ft ON ft.rowid = media_field_fts.rowid
 		JOIN media m ON m.id = ft.media_id`+libraryJoin+`
 		WHERE media_field_fts MATCH ?
-		  AND m.trashed_at_ms IS NULL
-		  AND (`+strings.Join(policyClauses, " OR ")+`)`+certClause+`
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
+		  AND (`+strings.Join(policyClauses, " OR ")+`)`+certClause+sectionClause+`
 		GROUP BY m.id
 		ORDER BY MIN(media_field_fts.rank), m.id
 		LIMIT ?

@@ -38,10 +38,14 @@ type OfflinePackInfo struct {
 	// pack returns empty token fields (the byte routes would deny them anyway).
 	ManifestToken string `json:"manifestToken,omitempty"`
 	KeyToken      string `json:"keyToken,omitempty"`
-	// Progress is the server-side build progress from 0 to 1 (CORE-1743). A
-	// background build reports it while building and keeps it when it fails;
+	// Progress is the server-side build progress from 0 to 1 (CORE-1743, CORE-3548).
+	// A background build reports it while building and keeps it when it fails;
 	// a sealed pack reports 1.
 	Progress float64 `json:"progress"`
+	// TranscodeSpeed is the live FFmpeg encoding speed multiplier (e.g. 14.1
+	// for 14.1x real-time) while a background build is actively transcoding a
+	// video item, and omitted otherwise (CORE-3548).
+	TranscodeSpeed float64 `json:"transcodeSpeed,omitempty"`
 	// FailureReason is a closed code naming why a background build failed
 	// (state "failed"): empty_target, unknown_target_kind, unknown_quality,
 	// device_attestation_failed, source_unavailable, transcode_failed,
@@ -126,7 +130,11 @@ func (h *Handler) offlinePacks_(ctx context.Context, scope auth.Scope) ([]Offlin
 	out := make([]OfflinePackInfo, 0, len(builds)+len(packs))
 	for _, b := range builds {
 		if !sealed[b.PackID] {
-			out = append(out, offlinePackBuildInfo(b))
+			info := offlinePackBuildInfo(b)
+			if b.State == store.OfflinePackBuildBuilding {
+				info.TranscodeSpeed = h.offlinePacks.BuildTranscodeSpeed(b.PackID)
+			}
+			out = append(out, info)
 		}
 	}
 	for _, p := range packs {
@@ -425,6 +433,46 @@ func (h *Handler) latestOfflinePack(ctx context.Context, profileID store.Profile
 	return store.OfflinePack{}, clientError("offline pack job did not produce a pack")
 }
 
+// OfflinePackDownloadGrant is the one-use credential for a single content GET.
+type OfflinePackDownloadGrant struct {
+	Grant     string `json:"grant"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+func (h *Handler) issueOfflinePackDownloadGrant(ctx context.Context, scope auth.Scope, req request) (OfflinePackDownloadGrant, error) {
+	if h.offlinePacks == nil {
+		return OfflinePackDownloadGrant{}, clientError("offline packs unavailable")
+	}
+	id := store.OfflinePackID(trimmedVariable(req, "id"))
+	if id == "" {
+		return OfflinePackDownloadGrant{}, clientError("id is required")
+	}
+	mediaID := store.MediaID(trimmedVariable(req, "mediaID"))
+	if mediaID == "" {
+		return OfflinePackDownloadGrant{}, clientError("mediaID is required")
+	}
+	part, err := optionalInt(req, "partOrdinal")
+	if err != nil {
+		return OfflinePackDownloadGrant{}, err
+	}
+	if part == nil || *part < 0 {
+		return OfflinePackDownloadGrant{}, clientError("partOrdinal must be a nonnegative integer")
+	}
+	grant, expires, err := h.offlinePacks.IssueDownloadGrant(ctx, scope, store.OfflinePackDownloadTarget{
+		PackID: id, MediaID: mediaID, PartOrdinal: *part,
+	})
+	switch {
+	case errors.Is(err, store.ErrOfflinePackNotFound):
+		return OfflinePackDownloadGrant{}, clientError("unknown offline pack item")
+	case errors.Is(err, offlinepack.ErrPackNotServable), errors.Is(err, store.ErrOfflinePackDownloadThrottled):
+		return OfflinePackDownloadGrant{}, clientError(err.Error())
+	case err != nil:
+		return OfflinePackDownloadGrant{}, err
+	default:
+		return OfflinePackDownloadGrant{Grant: grant, ExpiresAt: expires.Format(time.RFC3339Nano)}, nil
+	}
+}
+
 // revokeOfflinePack revokes a caller-owned pack. The serving layer then denies
 // further bytes/key material for it.
 func (h *Handler) revokeOfflinePack(ctx context.Context, scope auth.Scope, req request) (OfflinePackInfo, error) {
@@ -446,8 +494,9 @@ func (h *Handler) revokeOfflinePack(ctx context.Context, scope auth.Scope, req r
 }
 
 // dismissOfflinePackBuild revokes a pack that never sealed: a failed build is
-// removed from the list and reported revoked; a building one is refused. Any
-// other ID keeps the pack lookup's not-found error.
+// dismissed from the list, and an in-progress build has its live job(s)
+// cancelled and its build row removed. Any other ID keeps the pack lookup's
+// not-found error.
 func (h *Handler) dismissOfflinePackBuild(ctx context.Context, scope auth.Scope, id store.OfflinePackID, notFound error) (OfflinePackInfo, error) {
 	builds, err := h.offlinePacks.Builds(ctx, scope.ProfileID)
 	if err != nil {
@@ -457,11 +506,38 @@ func (h *Handler) dismissOfflinePackBuild(ctx context.Context, scope auth.Scope,
 		if build.PackID != id {
 			continue
 		}
-		if build.State != store.OfflinePackBuildFailed {
-			return OfflinePackInfo{}, clientError("offline pack is still building")
-		}
-		if err := h.offlinePacks.DismissBuild(ctx, id, scope.ProfileID); err != nil {
-			return OfflinePackInfo{}, err
+		if build.State == store.OfflinePackBuildFailed {
+			if err := h.offlinePacks.DismissBuild(ctx, id, scope.ProfileID); err != nil {
+				return OfflinePackInfo{}, err
+			}
+		} else {
+			if h.store != nil {
+				live, err := h.store.ListJobs(ctx, store.JobStatusQueued, store.JobStatusRunning, store.JobStatusYielded)
+				if err != nil {
+					return OfflinePackInfo{}, err
+				}
+				for _, job := range live {
+					if job.Kind != offlinepack.BuildJobKind {
+						continue
+					}
+					var payload offlinepack.BuildJobPayload
+					if json.Unmarshal(job.Payload, &payload) != nil || payload.PackID != id {
+						continue
+					}
+					prior, cancelErr := h.store.CancelJobWithPrior(ctx, job.ID, time.Now().UTC())
+					if cancelErr != nil && !errors.Is(cancelErr, store.ErrJobTerminal) && !errors.Is(cancelErr, store.ErrJobNotFound) {
+						return OfflinePackInfo{}, cancelErr
+					}
+					if cancelErr == nil && prior == store.JobStatusRunning {
+						if canceler, ok := h.jobRunner.(RunningJobCanceler); ok {
+							canceler.CancelRunning(job.ID)
+						}
+					}
+				}
+			}
+			if err := h.offlinePacks.CancelBuild(ctx, id, scope.ProfileID); err != nil {
+				return OfflinePackInfo{}, err
+			}
 		}
 		info := offlinePackBuildInfo(build)
 		info.State = string(store.OfflinePackRevoked)

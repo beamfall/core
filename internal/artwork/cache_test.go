@@ -176,7 +176,7 @@ func TestVersionCacheIsBounded(t *testing.T) {
 
 func TestArtworkVersionConcurrentUse(t *testing.T) {
 	svc := NewService(storetest.Open(t), nil, t.TempDir())
-	ids := []string{"media-a", "media-b", "media-c"}
+	ids := []string{"media-alpha", "media-archive"}
 	valid := map[string]bool{}
 	for _, id := range ids {
 		for _, body := range []string{"one " + id, "two " + id} {
@@ -225,11 +225,18 @@ func TestArtworkVersionConcurrentUse(t *testing.T) {
 }
 
 // scalerFunc adapts a function to FrameGrabber + ImageScaler.
-type scalerFunc func(ctx context.Context, src string, width int, dst string) error
+type scalerFunc func(ctx context.Context, src string, width int, png bool) ([]byte, error)
 
-func (scalerFunc) FrameGrab(context.Context, string, float64, int, string) error { return nil }
-func (f scalerFunc) ScaleImage(ctx context.Context, src string, width int, dst string) error {
-	return f(ctx, src, width, dst)
+func (scalerFunc) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, nil
+}
+
+func (f scalerFunc) ScaleArtwork(ctx context.Context, src string, width int, png bool) ([]byte, error) {
+	return f(ctx, src, width, png)
+}
+
+func (scalerFunc) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	return data, nil
 }
 
 func TestDerivativeAttemptsFailingOriginalOnce(t *testing.T) {
@@ -263,16 +270,16 @@ func TestDerivativeAttemptsFailingOriginalOnce(t *testing.T) {
 func TestDerivativeDoesNotRememberCancelledAttempts(t *testing.T) {
 	var calls atomic.Int64
 	ctx, cancel := context.WithCancel(context.Background())
-	svc := NewService(storetest.Open(t), scalerFunc(func(ctx context.Context, _ string, _ int, dst string) error {
+	svc := NewService(storetest.Open(t), scalerFunc(func(ctx context.Context, _ string, _ int, _ bool) ([]byte, error) {
 		if calls.Add(1) == 1 {
 			cancel()
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
-		return os.WriteFile(dst, []byte("scaled"), 0o600)
+		return []byte("scaled"), nil
 	}), t.TempDir())
 	writeAged(t, svc.PosterPath("media-alpha"), "full jpeg", time.Hour)
 
-	if _, err := svc.PosterDerivative(ctx, "media-alpha", "w320"); err != nil {
+	if _, err := svc.PosterDerivative(ctx, "media-alpha", "w320"); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	path, err := svc.PosterDerivative(context.Background(), "media-alpha", "w320")

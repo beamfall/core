@@ -1,12 +1,14 @@
 import { Bell } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
-import { fetchNotifications, markNotificationRead } from "@/lib/graphql";
-import type { NotificationInfo } from "@/lib/graphql/types";
+import { fetchNotifications, markNotificationRead, respondExtension } from "@/lib/graphql";
+import { fetchNotification } from "@/lib/graphql/subscriptionNotifications";
+import type { ExtensionGrantOption, NotificationInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
+import { SubscriptionNotificationSettings } from "../components/SubscriptionNotificationSettings";
 import { ViewerActions } from "../components/ViewerActions";
 import { mediaPath } from "../lib/mediaAddress";
 import {
@@ -34,6 +36,29 @@ type TFunction = ReturnType<typeof useT>;
 export function NotificationsPage() {
   const t = useT();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const eventID = params.get("eventId");
+  const [missingEvent, setMissingEvent] = useState<string | null>(null);
+  useEffect(() => {
+    if (!eventID) return;
+    let live = true;
+    void fetchNotification(eventID).then(
+      (notification) => {
+        if (!live) return;
+        if (notification?.kind === "subscription-new" && notification.ref) {
+          navigate(mediaPath("media", notification.ref), { replace: true });
+        } else {
+          setMissingEvent(eventID);
+        }
+      },
+      () => {
+        if (live) setMissingEvent(eventID);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [eventID, navigate]);
   const [notifications, setNotifications] = useState<NotificationInfo[]>([]);
   const [joiningID, setJoiningID] = useState("");
   const [loading, setLoading] = useState(true);
@@ -132,12 +157,32 @@ export function NotificationsPage() {
     if (!notification.read) void onMarkRead(notification.id);
   }
 
+  // Approve or deny a managed profile's request for more time. The ref carries
+  // the approval nonce the server checks; the first adult to answer wins.
+  async function onRespondExtension(
+    notification: NotificationInfo,
+    approve: boolean,
+    grant: ExtensionGrantOption,
+  ) {
+    setError(null);
+    try {
+      await respondExtension(notification.ref, approve, approve ? grant : undefined);
+    } catch {
+      setError(t("extensionRespondError"));
+      return;
+    }
+    if (!notification.read) void onMarkRead(notification.id);
+  }
+
   const unreadCount = notifications.filter((row) => !row.read).length;
 
   return (
     <AppShell actions={<ViewerActions />}>
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
         <IconHeading icon={Bell} title={t("notificationsTitle")} lead={t("notificationsLead")} />
+
+        <SubscriptionNotificationSettings />
+        {eventID && missingEvent === eventID && <p role="status">{t("notificationUnavailable")}</p>}
 
         <section aria-labelledby="notifications-inbox" className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
@@ -177,6 +222,7 @@ export function NotificationsPage() {
                   joining={joiningID === notification.id}
                   onJoinParty={onJoinParty}
                   onDecideRequest={onDecideRequest}
+                  onRespondExtension={onRespondExtension}
                 />
               ))}
             </ul>
@@ -193,14 +239,32 @@ function NotificationRow({
   joining,
   onJoinParty,
   onDecideRequest,
+  onRespondExtension,
 }: {
   notification: NotificationInfo;
   onMarkRead: (id: string) => void;
   joining: boolean;
   onJoinParty: (notification: NotificationInfo) => void;
   onDecideRequest: (notification: NotificationInfo, approve: boolean) => void;
+  onRespondExtension: (
+    notification: NotificationInfo,
+    approve: boolean,
+    grant: ExtensionGrantOption,
+  ) => Promise<void>;
 }) {
   const t = useT();
+  const [grant, setGrant] = useState<ExtensionGrantOption>("finish-item");
+  const [responding, setResponding] = useState(false);
+  const extension =
+    notification.kind === "extension-request" && notification.ref !== "" && !notification.read;
+  async function respond(approve: boolean) {
+    setResponding(true);
+    try {
+      await onRespondExtension(notification, approve, grant);
+    } finally {
+      setResponding(false);
+    }
+  }
   const party = useWatchPartyState();
   const joinLabel =
     party.status !== "idle" && party.partyID !== notification.ref
@@ -208,6 +272,7 @@ function NotificationRow({
       : "watchPartyJoin";
   // Requests filed before they had their own kind arrived as invites to the
   // host's own party; those are not invites.
+  const newEntries = notification.kind === "subscription-new";
   const joinable =
     notification.kind === "watch-party-invite" &&
     notification.ref !== "" &&
@@ -233,20 +298,38 @@ function NotificationRow({
         />
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--text-muted)]">
-            <span>{notificationKindLabel(notification.kind, t)}</span>
+            {!newEntries && <span>{notificationKindLabel(notification.kind, t)}</span>}
             {!notification.read && <span className="sr-only">{t("notificationsUnread")}</span>}
             <span aria-hidden>·</span>
             <span>{formatDateTime(notification.createdAt)}</span>
           </div>
           <span className="text-sm font-medium text-[var(--text-primary)]">
-            {notification.title}
+            {newEntries ? t("notificationNewEntries") : notification.title}
           </span>
+          {newEntries && (notification.mediaCount ?? 0) > 1 && (
+            <span className="text-sm text-[var(--text-secondary)]">
+              {t("notificationBatchCount", { count: notification.mediaCount ?? 0 })}
+            </span>
+          )}
           {notification.body && (
             <span className="text-sm text-[var(--text-secondary)]">{notification.body}</span>
           )}
         </div>
       </div>
       <div className="flex gap-2 self-start sm:self-center">
+        {newEntries && notification.ref && (
+          <Link className="text-sm underline" to={mediaPath("media", notification.ref)}>
+            {t("notificationOpenMedia")}
+          </Link>
+        )}
+        {notification.kind === "access-request" && notification.ref && (
+          <Link
+            className="text-sm underline"
+            to={`/console/access?request=${encodeURIComponent(notification.ref)}`}
+          >
+            {t("notificationOpenAccessRequest")}
+          </Link>
+        )}
         {joinable && (
           <Button size="sm" disabled={joining} onClick={() => onJoinParty(notification)}>
             {t(joining ? "watchPartyJoining" : joinLabel)}
@@ -266,6 +349,33 @@ function NotificationRow({
             </Button>
           </>
         )}
+        {extension && (
+          <>
+            <select
+              aria-label={t("extensionGrantLabel")}
+              className="h-8 rounded-md border border-[var(--border-subtle)] bg-transparent px-2 text-sm"
+              value={grant}
+              disabled={responding}
+              onChange={(e) => setGrant(e.target.value as ExtensionGrantOption)}
+            >
+              <option value="finish-item">{t("extensionGrantFinish")}</option>
+              <option value="+15">{t("extensionGrant15")}</option>
+              <option value="+30">{t("extensionGrant30")}</option>
+              <option value="+60">{t("extensionGrant60")}</option>
+            </select>
+            <Button size="sm" disabled={responding} onClick={() => void respond(true)}>
+              {responding ? t("extensionRespondSaving") : t("extensionRespondApprove")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={responding}
+              onClick={() => void respond(false)}
+            >
+              {t("extensionRespondDeny")}
+            </Button>
+          </>
+        )}
         {!notification.read && (
           <Button variant="outline" size="sm" onClick={() => onMarkRead(notification.id)}>
             {t("notificationsMarkRead")}
@@ -280,6 +390,8 @@ function notificationKindLabel(kind: string, t: TFunction): string {
   switch (kind) {
     case "extension-request":
       return t("notificationKindExtensionRequest");
+    case "access-request":
+      return t("notificationKindAccessRequest");
     case "watch-party-invite":
       return t("notificationKindWatchPartyInvite");
     case "watch-party-request":

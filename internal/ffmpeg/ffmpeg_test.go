@@ -548,7 +548,7 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 		{
 			name: "eac3 5.1",
 			r:    Rendition{AudioCodec: "eac3", AudioChannels: 6},
-			want: []string{"-c:a", "eac3", "-ac", "6"},
+			want: []string{"-c:a", "eac3", "-ac", "6", "-b:a", "448k"},
 		},
 		{
 			name: "passthrough copy",
@@ -558,12 +558,12 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 		{
 			name: "aac stereo downmix with loudness gain",
 			r:    Rendition{AudioCodec: "aac", AudioChannels: 2, AudioGainDB: &gain},
-			want: []string{"-c:a", "aac", "-ac", "2", "-af", "aresample=matrix_encoding=dplii,volume=-5.5dB"},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-af", "volume=-5.5dB"},
 		},
 		{
 			name: "legacy default is aac stereo downmix",
 			r:    Rendition{},
-			want: []string{"-c:a", "aac", "-ac", "2", "-af", "aresample=matrix_encoding=dplii"},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k"},
 		},
 	}
 	for _, tc := range tests {
@@ -579,7 +579,7 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 // libx264 block moved out of StartHLS into videoArgs(), so it must still emit
 // the same encoder parameters.
 func TestRenditionEncodeVideoArgs(t *testing.T) {
-	want := []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"}
+	want := []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-sc_threshold", "0", "-pix_fmt", "yuv420p"}
 	if got := (Rendition{Height: 720, VideoKbps: 4000}).videoArgs(); !equalArgs(got, want) {
 		t.Fatalf("videoArgs = %v, want %v", got, want)
 	}
@@ -685,10 +685,10 @@ func TestRenditionHEVCHardwareVideoArgs(t *testing.T) {
 		accel HWAccel
 		want  []string
 	}{
-		{"qsv", HWAccelQSV, []string{"-c:v", "hevc_qsv"}},
-		{"vaapi", HWAccelVAAPI, []string{"-c:v", "hevc_vaapi"}},
-		{"nvenc", HWAccelNVENC, []string{"-c:v", "hevc_nvenc"}},
-		{"videotoolbox", HWAccelVideoToolbox, []string{"-c:v", "hevc_videotoolbox"}},
+		{"qsv", HWAccelQSV, []string{"-c:v", "hevc_qsv", "-tag:v", "hvc1"}},
+		{"vaapi", HWAccelVAAPI, []string{"-c:v", "hevc_vaapi", "-tag:v", "hvc1"}},
+		{"nvenc", HWAccelNVENC, []string{"-c:v", "hevc_nvenc", "-tag:v", "hvc1"}},
+		{"videotoolbox", HWAccelVideoToolbox, []string{"-c:v", "hevc_videotoolbox", "-tag:v", "hvc1"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -710,39 +710,55 @@ func TestRenditionRateControlArgsPerEncoder(t *testing.T) {
 		want  []string
 	}{
 		{"software", "", "h264", []string{"-maxrate", "6000k", "-bufsize", "12000k"}},
-		{"nvenc", HWAccelNVENC, "h264", []string{"-preset", "p4", "-forced-idr", "1", "-rc", "vbr", "-b:v", "6000k", "-maxrate", "6000k", "-bufsize", "12000k"}},
-		{"nvenc hevc", HWAccelNVENC, "hevc", []string{"-preset", "p4", "-forced-idr", "1", "-rc", "vbr", "-b:v", "6000k", "-maxrate", "6000k", "-bufsize", "12000k"}},
+		{"nvenc", HWAccelNVENC, "h264", []string{"-preset", "p4", "-forced-idr", "1", "-spatial-aq", "1", "-temporal-aq", "1", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "6000k", "-bufsize", "12000k"}},
+		{"nvenc hevc", HWAccelNVENC, "hevc", []string{"-preset", "p4", "-forced-idr", "1", "-spatial-aq", "1", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-maxrate", "6000k", "-bufsize", "12000k"}},
 		{"vaapi", HWAccelVAAPI, "h264", []string{"-rc_mode", "VBR", "-b:v", "6000k", "-maxrate", "6000k", "-bufsize", "12000k"}},
-		{"qsv", HWAccelQSV, "h264", []string{"-preset", "veryfast", "-b:v", "6000k", "-maxrate", "6001k", "-bufsize", "12000k"}},
-		{"videotoolbox", HWAccelVideoToolbox, "h264", []string{"-b:v", "6000k", "-maxrate", "6000k", "-bufsize", "12000k"}},
+		{"qsv", HWAccelQSV, "h264", []string{"-preset", "veryfast", "-forced_idr", "1", "-b:v", "6000k", "-maxrate", "6001k", "-bufsize", "12000k"}},
+		{"videotoolbox", HWAccelVideoToolbox, "h264", []string{"-profile:v", "high", "-realtime", "1", "-b:v", "6000k", "-maxrate", "6000k", "-bufsize", "12000k"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			r := Rendition{VideoCodec: tc.codec, VideoKbps: 6000, hwAccel: tc.accel}
-			if got := r.rateControlArgs(); !equalArgs(got, tc.want) {
+			got := r.rateControlArgs()
+			if !equalArgs(got, tc.want) {
 				t.Fatalf("rateControlArgs = %v, want %v", got, tc.want)
+			}
+			if tc.accel == HWAccelQSV {
+				for _, arg := range got {
+					if arg == "-extbrc" {
+						t.Fatalf("QSV rateControlArgs must not force -extbrc: %v", got)
+					}
+				}
 			}
 		})
 	}
-	if got := (Rendition{hwAccel: HWAccelVAAPI}).rateControlArgs(); len(got) != 0 {
-		t.Fatalf("uncapped VAAPI rateControlArgs = %v, want none", got)
+	if got, want := (Rendition{hwAccel: HWAccelVAAPI}).rateControlArgs(), []string{"-rc_mode", "CQP", "-qp", "23"}; !equalArgs(got, want) {
+		t.Fatalf("uncapped VAAPI rateControlArgs = %v, want %v", got, want)
 	}
-	if got, want := (Rendition{hwAccel: HWAccelNVENC}).rateControlArgs(), []string{"-preset", "p4", "-forced-idr", "1"}; !equalArgs(got, want) {
+	if got, want := (Rendition{hwAccel: HWAccelNVENC}).rateControlArgs(), []string{"-preset", "p4", "-forced-idr", "1", "-spatial-aq", "1", "-temporal-aq", "1", "-rc", "vbr", "-cq", "23", "-b:v", "0"}; !equalArgs(got, want) {
 		t.Fatalf("uncapped NVENC rateControlArgs = %v, want %v", got, want)
 	}
 }
 
 func TestRenditionHardwareUploadFilters(t *testing.T) {
 	qsv := Rendition{Height: 720, hwAccel: HWAccelQSV}.args()
-	if want := []string{"-vf", "scale=-2:min(ih\\,720),format=nv12", "-preset", "veryfast"}; !equalArgs(qsv, want) {
+	if want := []string{"-vf", "scale=-2:min(ih\\,720),format=nv12", "-preset", "veryfast", "-forced_idr", "1", "-global_quality", "23"}; !equalArgs(qsv, want) {
 		t.Fatalf("QSV args = %v, want %v", qsv, want)
 	}
 	vaapi := Rendition{Height: 720, hwAccel: HWAccelVAAPI}
 	if want := []string{"-vaapi_device", vaapiDevicePath()}; !equalArgs(vaapi.inputArgs(), want) {
 		t.Fatalf("VAAPI inputArgs = %v, want %v", vaapi.inputArgs(), want)
 	}
-	if got, want := vaapi.args(), []string{"-vf", "scale=-2:min(ih\\,720),format=nv12,hwupload"}; !equalArgs(got, want) {
+	if got, want := vaapi.args(), []string{"-vf", "scale=-2:min(ih\\,720),format=nv12,hwupload", "-rc_mode", "CQP", "-qp", "23"}; !equalArgs(got, want) {
 		t.Fatalf("VAAPI args = %v, want %v", got, want)
+	}
+}
+
+func TestAudioAdjustRubberbandFilter(t *testing.T) {
+	adj := AudioAdjust{PitchSemitones: 2, Tempo: 0.9}
+	got := adj.FiltersWithRubberband(true)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "rubberband=pitch=") || !strings.Contains(got[0], ":tempo=0.9:formant=preserved") {
+		t.Fatalf("FiltersWithRubberband(true) = %v", got)
 	}
 }
 

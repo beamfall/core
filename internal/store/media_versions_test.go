@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -116,10 +117,59 @@ func TestImportMediaFileVersionReplacedInPlace(t *testing.T) {
 	}
 }
 
-// TestImportMediaFileDetachesVersionCopiedToAnotherLibrary: a Version's bytes
-// scanned in another Library become a Media of their own there; the source
-// Media and its other Version stay in their Library.
-func TestImportMediaFileDetachesVersionCopiedToAnotherLibrary(t *testing.T) {
+func TestImportsRefusePathOwnedByAnotherLibrary(t *testing.T) {
+	for _, method := range []string{"single", "Parts", "Version"} {
+		t.Run(method, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := t.Context()
+			root := t.TempDir()
+			source := versionImport("library-local", filepath.Join(root, "occupied.mkv"), "Source")
+			sourceMedia, sourceFile, err := st.ImportMediaFile(ctx, source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			anchor := versionImport("library-archive", filepath.Join(root, "anchor.mkv"), "Destination")
+			anchorMedia, _, err := st.ImportMediaFile(ctx, anchor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement := versionImport(anchor.LibraryID, source.Path, "Replacement")
+			replacement.ContentFingerprint = HashMediaFilePath(source.Path + "#new-bytes")
+
+			switch method {
+			case "single":
+				_, _, err = st.ImportMediaFile(ctx, replacement)
+			case "Parts":
+				_, _, err = st.ImportMediaFilePartsResettingMarkers(ctx, []ImportMediaFilePart{
+					{File: anchor, SourceOrdinal: 1},
+					{File: replacement, SourceOrdinal: 2},
+				}, []string{"part-boundary"})
+			case "Version":
+				_, err = st.ImportMediaFileVersion(ctx, MediaVersionImport{
+					MediaID: anchorMedia.ID, File: replacement, Label: "Alternate",
+					AnchorFingerprint: anchor.ContentFingerprint, AnchorLabel: "Original",
+				})
+			}
+			var conflict *FingerprintOwnedByOtherLibraryError
+			if !errors.As(err, &conflict) || !slices.Equal(conflict.Paths, []string{source.Path}) {
+				t.Errorf("import error = %v, want ownership refusal for %q", err, source.Path)
+			}
+			sourceFiles, err := st.MediaFilesForMedia(ctx, sourceMedia.ID, LibraryFilter{AllowedIDs: []LibraryID{source.LibraryID}})
+			if err != nil || len(sourceFiles) != 1 || sourceFiles[0].Path != sourceFile.Path || sourceFiles[0].ContentFingerprint != sourceFile.ContentFingerprint {
+				t.Errorf("source files = %+v, %v; want %q at %q still available", sourceFiles, err, sourceFile.ContentFingerprint, sourceFile.Path)
+			}
+			anchorFiles, err := st.MediaFilesForMedia(ctx, anchorMedia.ID, LibraryFilter{AllowedIDs: []LibraryID{anchor.LibraryID}, Revealed: true})
+			if err != nil || len(anchorFiles) != 1 || anchorFiles[0].VersionLabel != "" || anchorFiles[0].ContentFingerprint != anchor.ContentFingerprint {
+				t.Errorf("destination files = %+v, %v; want only the unchanged anchor", anchorFiles, err)
+			}
+			if _, found, err := st.MediaFileExistsByFingerprint(ctx, replacement.ContentFingerprint); err != nil || found {
+				t.Errorf("replacement fingerprint exists = %t, %v; want false, nil", found, err)
+			}
+		})
+	}
+}
+
+func TestImportMediaFileRefusesVersionCopiedToAnotherLibrary(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	root := t.TempDir()
@@ -136,27 +186,56 @@ func TestImportMediaFileDetachesVersionCopiedToAnotherLibrary(t *testing.T) {
 	}
 
 	copied := versionImport("library-archive", filepath.Join(root, "archive", "Night Harbor (2004) - 1080p.mkv"), "Night Harbor")
-	// The anchor's own fingerprint derives the source Media's ID, so the
-	// detached Media needs another.
-	copied.ContentFingerprint = anchor.ContentFingerprint
-	moved, file, err := st.ImportMediaFile(ctx, copied)
+	for _, fingerprint := range []string{anchor.ContentFingerprint, uhd.ContentFingerprint} {
+		copied.ContentFingerprint = fingerprint
+		var conflict *FingerprintOwnedByOtherLibraryError
+		if _, _, err := st.ImportMediaFile(ctx, copied); !errors.As(err, &conflict) {
+			t.Fatalf("copy import error = %v, want fingerprint refusal", err)
+		}
+	}
+	labels := versionLabels(t, st, media.ID)
+	if labels[filepath.Base(anchor.Path)] != "1080p" || labels[filepath.Base(uhd.Path)] != "4K" || len(labels) != 2 {
+		t.Fatalf("source Media files = %v; want both original Versions", labels)
+	}
+}
+
+func TestImportMediaFileRefusesRetainedFingerprintInAnotherLibrary(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	source := versionImport("library-archive", "/archive/retained.mkv", "Retained")
+	media, _, err := st.ImportMediaFile(ctx, source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if moved.ID == media.ID || moved.LibraryID != "library-archive" || file.VersionLabel != "" {
-		t.Fatalf("copied Version = %+v / %+v, want a new archive Media in the default slot", moved, file)
+	filter := LibraryFilter{AllowedIDs: []LibraryID{source.LibraryID}, Revealed: true}
+	if err := st.TrashMedia(ctx, media.ID, filter); err != nil {
+		t.Fatal(err)
 	}
-	archived, err := st.MediaFilesForMedia(ctx, moved.ID, LibraryFilter{AllowedIDs: []LibraryID{"library-archive"}, Revealed: true})
-	if err != nil || len(archived) != 1 {
-		t.Fatalf("archive Media files = %+v, %v; want only the copied file", archived, err)
-	}
-	source, err := st.MediaFilesForMedia(ctx, media.ID, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}})
-	if err != nil || len(source) != 1 || source[0].ContentFingerprint != uhd.ContentFingerprint {
-		t.Fatalf("source Media files = %+v, %v; want the 4K file left behind", source, err)
-	}
-	// A re-scan of the archive copy keeps its new Media.
-	if again, _, err := st.ImportMediaFile(ctx, copied); err != nil || again.ID != moved.ID {
-		t.Fatalf("archive re-scan = %+v, %v; want Media %s", again, err, moved.ID)
+	copy := source
+	copy.LibraryID, copy.Path = "library-local", "/local/copied.mkv"
+	for _, missing := range []bool{false, true} {
+		if missing {
+			if err := st.MarkMediaFileMissing(ctx, source.LibraryID, source.Path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var conflict *FingerprintOwnedByOtherLibraryError
+		if _, _, err := st.ImportMediaFile(ctx, copy); !errors.As(err, &conflict) {
+			t.Fatalf("single import error for missing=%t = %v, want fingerprint refusal", missing, err)
+		}
+		if _, _, err := st.ImportMediaFileParts(ctx, []ImportMediaFilePart{{File: copy, SourceOrdinal: 1}}); !errors.As(err, &conflict) {
+			t.Fatalf("group import error for missing=%t = %v, want fingerprint refusal", missing, err)
+		}
+		var owner LibraryID
+		var path string
+		var trashed, storedMissing bool
+		err := st.catalogR.QueryRowContext(ctx, `
+			SELECT m.library_id, f.path, m.trashed_at_ms IS NOT NULL, f.missing_at_ms IS NOT NULL
+			FROM media_file f JOIN media m ON m.id = f.media_id
+			WHERE f.content_fingerprint = ?`, source.ContentFingerprint).Scan(&owner, &path, &trashed, &storedMissing)
+		if err != nil || owner != source.LibraryID || path != source.Path || !trashed || storedMissing != missing {
+			t.Fatalf("retained file owner=%q path=%q trashed=%t missing=%t, err=%v", owner, path, trashed, storedMissing, err)
+		}
 	}
 }
 

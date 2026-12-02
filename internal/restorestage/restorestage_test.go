@@ -31,7 +31,7 @@ func newStageFixture(t *testing.T) stageFixture {
 	ctx := context.Background()
 	backupDir := t.TempDir()
 	dataDir := t.TempDir()
-	st, err := store.Open(ctx, dataDir, store.Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
+	st, err := store.OpenOwner(ctx, dataDir, store.Options{SeedDevelopmentData: true, AllowedRoots: []string{backupDir}})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

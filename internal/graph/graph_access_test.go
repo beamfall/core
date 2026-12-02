@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/store"
@@ -205,9 +206,13 @@ func TestRevokeAccessGrantRejectsManagedProfile(t *testing.T) {
 func TestRequestAccessManagedProfileSucceeds(t *testing.T) {
 	st := storetest.Open(t)
 	handler := newTestHandlerWithStore(st)
+	fixture := setupAccessRequestCeiling(t, st, handler)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/graphql",
-		bytes.NewReader([]byte(`{"query":"mutation { requestAccess { id profileID mediaID status } }","variables":{"mediaID":"media-alpha"}}`)))
+	body, _ := json.Marshal(map[string]any{
+		"query":     `mutation { requestAccess { id profileID mediaID status } }`,
+		"variables": map[string]any{"mediaID": string(fixture.locked)},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/graphql", bytes.NewReader(body))
 	authorizeManaged(req)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -238,12 +243,12 @@ func TestAccessRequestStorePusherMinimalPayload(t *testing.T) {
 	st := storetest.Open(t)
 	ctx := context.Background()
 	if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{
-		DeviceID: "device-mac", ProfileID: "profile-default", Platform: "apns", Token: "adult-token",
+		DeviceID: "device-mac", ProfileID: "profile-default", Platform: "fcm", Token: "adult-token",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertDevicePushToken(ctx, store.DevicePushToken{
-		DeviceID: "device-tv", ProfileID: "profile-managed", Platform: "fcm", Token: "managed-token",
+		DeviceID: "device-tv", ProfileID: "profile-managed", Platform: "apns", Token: "managed-token",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -254,18 +259,312 @@ func TestAccessRequestStorePusherMinimalPayload(t *testing.T) {
 		push.PlatformAPNs: apns,
 		push.PlatformFCM:  fcm,
 	})
-	pusher := NewAccessRequestStorePusher(st, dispatcher)
+	handler := newTestHandlerWithStore(st)
+	handler.accessRequestPusher = NewAccessRequestStorePusher(st, dispatcher)
+	request := store.AccessRequest{ID: "private-access-request-id", ProfileID: "profile-managed"}
+	if err := handler.notifyAdultsOfAccessRequest(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	assertRequestPush(t, st, fcm.payloads, "access_request", request.ID, request.ID)
+	if len(apns.payloads) != 0 {
+		t.Fatalf("managed device was pushed %d times; target map must stay per-recipient", len(apns.payloads))
+	}
+}
 
-	if err := pusher.Push(ctx, []PushNotificationTarget{{ProfileID: "profile-default", NotificationID: "note-access"}}); err != nil {
-		t.Fatalf("Push: %v", err)
+// accessRequestCeiling is a managed Profile on a "low" ceiling over one
+// certified Library: locked is visible but blocked, hidden sits in a hide-mode
+// Library, and playable is within the ceiling.
+type accessRequestCeiling struct {
+	locked, hidden, playable store.MediaID
+}
+
+func setupAccessRequestCeiling(t *testing.T, st *store.Store, h *Handler) accessRequestCeiling {
+	t.Helper()
+	ctx := context.Background()
+	lockLib, err := st.CreateLibraryWithRoots(ctx, "Locked Library", false, "demo", "profile-default", []string{t.TempDir()}, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(apns.payloads) != 1 {
-		t.Fatalf("adult APNs got %d payloads, want 1", len(apns.payloads))
+	hideLib, err := st.CreateLibraryWithRoots(ctx, "Hidden Library", false, "hush", "profile-default", []string{t.TempDir()}, "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := apns.payloads[0]; got.Type != "access_request" || got.EventID != "note-access" {
-		t.Fatalf("payload = %+v, want type=access_request eventId=note-access", got)
+	media := func(lib store.LibraryID, title, cert string) store.MediaID {
+		id, err := st.CreateManualMedia(ctx, store.ManualMedia{LibraryID: lib, Title: title})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetMediaFields(ctx, id, []store.MediaField{{Name: "certification", Type: store.EntityFieldText, Text: cert}}); err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
-	if len(fcm.payloads) != 0 {
-		t.Fatalf("managed device was pushed %d times; target map must stay per-recipient", len(fcm.payloads))
+	out := accessRequestCeiling{
+		locked:   media(lockLib.ID, "Locked Film", "high"),
+		hidden:   media(hideLib.ID, "Hidden Film", "high"),
+		playable: media(lockLib.ID, "Playable Film", "low"),
+	}
+	h.auth.SetCertificationScales(map[string][]string{"demo": {"low", "high"}, "hush": {"low", "high"}})
+	if _, err := st.SetProfileLibraries(ctx, "profile-managed", []store.LibraryID{"library-local", lockLib.ID, hideLib.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ceiling := range []store.ProfileCertificationCeiling{
+		{PluginID: "demo", Ceiling: "low", FilterVisibility: "locked"},
+		{PluginID: "hush", Ceiling: "low", FilterVisibility: "hide"},
+	} {
+		if _, err := st.SetProfileCertificationCeiling(ctx, "profile-managed", ceiling); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// TestRequestAccessIsNotAnExistenceOracle is CORE-3797: an unknown id, a
+// hide-mode id, an id in a Library the Profile is not granted (here the
+// restricted archive) and an already-playable id all answer the same error
+// and write no request.
+func TestRequestAccessIsNotAnExistenceOracle(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	fixture := setupAccessRequestCeiling(t, st, handler)
+
+	for name, id := range map[string]string{
+		"unknown":   "media-does-not-exist",
+		"hide-mode": string(fixture.hidden),
+		"ungranted": "media-archive",
+		"playable":  string(fixture.playable),
+		"unrated":   "media-alpha",
+	} {
+		t.Run(name, func(t *testing.T) {
+			body, _ := json.Marshal(map[string]any{
+				"query":     `mutation { requestAccess { id } }`,
+				"variables": map[string]any{"mediaID": id},
+			})
+			got := firstAccessError(accessPost(t, handler, string(body), authorizeManaged))
+			if got != string(errMediaNotRequestable) {
+				t.Fatalf("error = %q, want %q", got, errMediaNotRequestable)
+			}
+		})
+	}
+	pending, err := st.PendingAccessRequestsForProfile(context.Background(), "profile-managed", false, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("pending requests = %#v, want none written", pending)
+	}
+}
+
+// TestRequestAccessRefusesUnrequestableMediaIdentically is the CORE-3797
+// oracle check: an unknown id, an item hidden by a hide-mode ceiling, an
+// item in an unrevealed restricted Library and an item the managed Profile
+// can already play all get the same error, and none writes a row. Before
+// the fix the media_id foreign key told an unknown id apart from a hidden
+// one, and a hidden or playable item was recorded.
+func TestRequestAccessRefusesUnrequestableMediaIdentically(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) (*Handler, *store.Store, store.MediaID)
+	}{
+		{"unknown", func(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+			handler, st, _ := lockedAccessFixture(t)
+			return handler, st, "media-does-not-exist"
+		}},
+		{"hide-mode ceiling", func(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+			return accessFixture(t, "hide", false)
+		}},
+		{"unrevealed restricted library", func(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+			// Locked mode: the ceiling alone would make this requestable,
+			// so only the browse-filter check refuses it.
+			return accessFixture(t, "locked", true)
+		}},
+		{"playable", func(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+			handler, st, _ := lockedAccessFixture(t)
+			return handler, st, "media-alpha"
+		}},
+		{"granted", func(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+			handler, st, id := lockedAccessFixture(t)
+			created, err := st.CreateAccessRequest(t.Context(), store.AccessRequestInput{ProfileID: "profile-managed", MediaID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.ResolveAccessRequest(t.Context(), created.ID, "profile-default", store.AccessVerdictGranted, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			return handler, st, id
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, st, id := tc.setup(t)
+			before := accessRequestRows(t, st)
+			body, _ := json.Marshal(map[string]any{
+				"query":     `mutation { requestAccess { id profileID mediaID status } }`,
+				"variables": map[string]any{"mediaID": string(id)},
+			})
+			resp := accessPost(t, handler, string(body), authorizeManaged)
+			if len(resp.Errors) != 1 {
+				t.Fatalf("errors = %+v, want exactly one", resp.Errors)
+			}
+			// The whole error must match, not only the message: a differing
+			// extensions.code or reason would still tell the cases apart
+			// (CORE-3801).
+			got := resp.Errors[0]
+			if got.Message != string(errMediaNotRequestable) {
+				t.Fatalf("error = %q, want %q", got.Message, errMediaNotRequestable)
+			}
+			if wantCode := errorCode(errMediaNotRequestable); got.Extensions.Code != wantCode {
+				t.Fatalf("extensions.code = %q, want %q", got.Extensions.Code, wantCode)
+			}
+			if got.Extensions.Code == ErrorCodeInternal {
+				t.Fatalf("extensions.code = %q, want a client error code", got.Extensions.Code)
+			}
+			if got.Extensions.Reason != "" {
+				t.Fatalf("extensions.reason = %q, want none", got.Extensions.Reason)
+			}
+			if after := accessRequestRows(t, st); after != before {
+				t.Fatalf("access request rows = %d, want %d (no row written)", after, before)
+			}
+		})
+	}
+}
+
+// requestAccessAs runs requestAccess for id as the managed Profile and
+// returns the result and the first error message.
+func requestAccessAs(t *testing.T, handler *Handler, id store.MediaID) (AccessRequestInfo, string) {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"query":     `mutation { requestAccess { id profileID mediaID status } }`,
+		"variables": map[string]any{"mediaID": string(id)},
+	})
+	resp := accessPost(t, handler, string(body), authorizeManaged)
+	if msg := firstAccessError(resp); msg != "" {
+		return AccessRequestInfo{}, msg
+	}
+	raw, err := json.Marshal(resp.Data["requestAccess"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var info AccessRequestInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatal(err)
+	}
+	return info, ""
+}
+
+// accessRequestRows counts the managed Profile's pending access requests. A
+// successful requestAccess always leaves a pending row, so an unchanged count
+// shows a refused call wrote nothing.
+func accessRequestRows(t *testing.T, st *store.Store) int {
+	t.Helper()
+	list, err := st.PendingAccessRequestsForProfile(t.Context(), "profile-managed", false, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(list)
+}
+
+// lockedAccessFixture builds one item above a locked ceiling for both the
+// managed and a second managed Profile.
+func lockedAccessFixture(t *testing.T) (*Handler, *store.Store, store.MediaID) {
+	t.Helper()
+	return accessFixture(t, "locked", false)
+}
+
+// accessFixture builds one item rated above the managed Profile's "mid"
+// ceiling. visibility is the ceiling's FilterVisibility (locked|hide).
+// restricted puts the item in a restricted Library, which a managed Profile
+// can never be granted or reveal, so its ceiling would Lock an item it
+// cannot see.
+func accessFixture(t *testing.T, visibility string, restricted bool) (*Handler, *store.Store, store.MediaID) {
+	t.Helper()
+	st := storetest.Open(t)
+	handler := certTestHandler(t, st)
+	ctx := context.Background()
+	library, err := st.CreateLibrary(ctx, "Entries", restricted, "starlog", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: "/entries/high.mp4", Title: "Entry high",
+		Container: "mp4", Codec: "h264", ContentFingerprint: "fp-high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMediaFields(ctx, media.ID, []store.MediaField{
+		{Name: "certification", Type: store.EntityFieldText, Text: "high"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	libraries := []store.LibraryID{"library-local"}
+	if !restricted {
+		libraries = append(libraries, library.ID)
+	}
+	if _, err := st.SetProfileLibraries(ctx, "profile-managed", libraries); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SetProfileCertificationCeiling(ctx, "profile-managed", store.ProfileCertificationCeiling{
+		PluginID: "starlog", Ceiling: "mid", FilterVisibility: visibility,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return handler, st, media.ID
+}
+
+const mediaAccessQuery = `query($id:String!){ media(id:$id){ id locked accessRequest { id status verdict profileID } } }`
+
+func mediaAccess(t *testing.T, handler *Handler, id store.MediaID, auth func(*http.Request)) MediaInfo {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"query": mediaAccessQuery, "variables": map[string]any{"id": string(id)}})
+	resp := accessPost(t, handler, string(body), auth)
+	if len(resp.Errors) != 0 {
+		t.Fatalf("errors = %#v", resp.Errors)
+	}
+	raw, err := json.Marshal(resp.Data["media"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var media MediaInfo
+	if err := json.Unmarshal(raw, &media); err != nil {
+		t.Fatal(err)
+	}
+	return media
+}
+
+// TestMediaReadFlagsLockedForManagedOnly: a direct media read carries locked
+// for the managed caller whose ceiling blocks the item and not for an adult.
+func TestMediaReadFlagsLockedForManagedOnly(t *testing.T) {
+	handler, _, id := lockedAccessFixture(t)
+	if got := mediaAccess(t, handler, id, authorizeManaged); !got.Locked || got.AccessRequest != nil {
+		t.Fatalf("managed media = %+v, want locked with no request", got)
+	}
+	if got := mediaAccess(t, handler, id, authorizeViewer); got.Locked {
+		t.Fatalf("adult media = %+v, want not locked", got)
+	}
+}
+
+// TestMediaReadCarriesOwnLatestAccessRequest: pending then denied verdicts
+// surface on the requester's read, and never on another managed Profile's.
+func TestMediaReadCarriesOwnLatestAccessRequest(t *testing.T) {
+	handler, st, id := lockedAccessFixture(t)
+	ctx := context.Background()
+	created, err := st.CreateAccessRequest(ctx, store.AccessRequestInput{ProfileID: "profile-managed", MediaID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mediaAccess(t, handler, id, authorizeManaged); got.AccessRequest == nil || got.AccessRequest.Status != "pending" {
+		t.Fatalf("pending read = %+v", got.AccessRequest)
+	}
+	if _, err := st.ResolveAccessRequest(ctx, created.ID, "profile-default", store.AccessVerdictDenied, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got := mediaAccess(t, handler, id, authorizeManaged)
+	if got.AccessRequest == nil || got.AccessRequest.Status != "resolved" || got.AccessRequest.Verdict != "denied" || got.AccessRequest.ProfileID != "profile-managed" {
+		t.Fatalf("denied read = %+v", got.AccessRequest)
+	}
+	// An adult read never carries a requester's row.
+	if adult := mediaAccess(t, handler, id, authorizeViewer); adult.AccessRequest != nil {
+		t.Fatalf("adult read leaked request %+v", adult.AccessRequest)
 	}
 }

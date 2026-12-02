@@ -4,12 +4,14 @@ import { Link, useLocation } from "react-router";
 import { ServerActivity } from "@/components/beamfall/ServerActivity";
 import { Dialog as DialogPrimitive } from "@/components/ui/astryx-primitives";
 import { Badge } from "@/components/ui/badge";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import { getBeamfallHost } from "@/lib/beamfallHost";
 import { useHeadingDocumentTitle } from "@/lib/documentTitle";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { findNodeBySlug } from "@/lib/nodePath";
 import { useRegister } from "@/lib/register";
 import { formatServerBuild, useServerBuild } from "@/lib/serverBuild";
+import { useServerConnectionState } from "@/lib/serverConnection";
 import { useSession } from "@/lib/session";
 import { AccountMenu } from "./AccountMenu";
 import { LibrarySidebar, type SidebarGroup, sidebarGroupId } from "./LibrarySidebar";
@@ -91,6 +93,7 @@ export function AppShell({
   const location = useLocation();
   const { register } = useRegister();
   const { session, manifest, isManager, revealed, needsEnroll } = useSession();
+  const connectionState = useServerConnectionState();
   // Cached across remounts: every route mounts its own AppShell, and the bell
   // must not refetch the inbox on each navigation.
   const unreadNotifications = useUnreadNotifications(
@@ -204,18 +207,20 @@ export function AppShell({
       <SkipLink />
       <header className={"bf-header" + (revealed ? " is-revealed" : "")}>
         {hasSidebar && (
-          <button
-            ref={menuButtonRef}
-            type="button"
-            className="bf-icon-button bf-menu-button"
-            aria-label={t("navLabel")}
-            aria-haspopup={phone ? "dialog" : undefined}
-            aria-controls={!phone || drawerOpen ? sidebarId : undefined}
-            aria-expanded={phone ? drawerOpen : !collapsed}
-            onClick={toggleSidebar}
-          >
-            <Menu aria-hidden className="size-5" />
-          </button>
+          <ActionTooltip label={t("navLabel")} side="bottom">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              className="bf-icon-button bf-menu-button"
+              aria-label={t("navLabel")}
+              aria-haspopup={phone ? "dialog" : undefined}
+              aria-controls={!phone || drawerOpen ? sidebarId : undefined}
+              aria-expanded={phone ? drawerOpen : !collapsed}
+              onClick={toggleSidebar}
+            >
+              <Menu aria-hidden className="size-5" />
+            </button>
+          </ActionTooltip>
         )}
         <Link to="/" className="bf-brand" aria-label={t("brand")}>
           <span aria-hidden className="bf-mark" />
@@ -230,8 +235,8 @@ export function AppShell({
               {t("revealed")}
             </Badge>
           )}
-          {isManager && <ServerActivity />}
-          {canOpenConsole && (
+          {!phone && isManager && <ServerActivity />}
+          {!phone && canOpenConsole && (
             <Link
               to="/console"
               className={
@@ -243,23 +248,24 @@ export function AppShell({
             </Link>
           )}
           {register === "viewer" && session && !needsEnroll && (
-            <Link
-              to="/notifications"
-              className={
-                "bf-icon-button" + (location.pathname === "/notifications" ? " is-active" : "")
-              }
-              aria-label={t("notificationsUnreadAria", { count: unreadLabel })}
-              title={t("notifications")}
-            >
-              <Bell aria-hidden className="size-[18px]" />
-              {unreadNotifications > 0 && (
-                <span className="bf-notification-count" aria-hidden>
-                  {unreadLabel}
-                </span>
-              )}
-            </Link>
+            <ActionTooltip label={t("notifications")} side="bottom">
+              <Link
+                to="/notifications"
+                className={
+                  "bf-icon-button" + (location.pathname === "/notifications" ? " is-active" : "")
+                }
+                aria-label={t("notificationsUnreadAria", { count: unreadLabel })}
+              >
+                <Bell aria-hidden className="size-[18px]" />
+                {unreadNotifications > 0 && (
+                  <span className="bf-notification-count" aria-hidden>
+                    {unreadLabel}
+                  </span>
+                )}
+              </Link>
+            </ActionTooltip>
           )}
-          {session && <AccountMenu />}
+          {session && <AccountMenu showActivity={phone} />}
         </div>
       </header>
 
@@ -320,10 +326,16 @@ export function AppShell({
           />
         )}
         <div className="bf-content">
-          {needsEnroll && (
+          {needsEnroll ? (
             <div role="status" className="bf-banner">
               {t("enrollLead")}
             </div>
+          ) : (
+            connectionState === "reconnecting" && (
+              <div role="status" aria-live="polite" className="bf-banner">
+                {t("reconnecting")}
+              </div>
+            )
           )}
 
           <main id={MAIN_CONTENT_ID} tabIndex={-1} className="bf-main px-4 py-6">

@@ -20,34 +20,35 @@ import (
 // ending in .png is a PNG that keeps alpha, anything else is a JPEG.
 type formatScaler struct{ fakeGrabber }
 
-func (*formatScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	data, err := os.ReadFile(src) // #nosec G304 -- test-owned source under t.TempDir().
+func (s *formatScaler) ScaleArtwork(ctx context.Context, src string, width int, overlay bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return s.NormalizeArtwork(ctx, data, width, overlay)
+}
+
+func (*formatScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, overlay bool) ([]byte, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var out bytes.Buffer
-	if filepath.Ext(dst) == ".png" {
+	if overlay {
 		err = png.Encode(&out, img)
 	} else {
 		err = jpeg.Encode(&out, img, nil)
 	}
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(dst, out.Bytes(), 0o600)
+	return out.Bytes(), err
 }
 
 // transparentPNG is a PNG whose left half is fully transparent and whose right
 // half is opaque red.
 func transparentPNG(t *testing.T) []byte {
 	t.Helper()
-	img := image.NewNRGBA(image.Rect(0, 0, 16, 8))
+	img := image.NewNRGBA(image.Rect(0, 0, 2000, 8))
 	for y := range 8 {
-		for x := 8; x < 16; x++ {
+		for x := 1000; x < 2000; x++ {
 			img.SetNRGBA(x, y, color.NRGBA{R: 255, A: 255})
 		}
 	}
@@ -102,7 +103,7 @@ func TestOverlaySlotsKeepAlphaAtEveryBucket(t *testing.T) {
 			if _, _, _, a := img.At(1, 1).RGBA(); a != 0 {
 				t.Fatalf("%s/%s lost transparency: alpha %#x at a transparent source pixel", slot, bucket, a)
 			}
-			if _, _, _, a := img.At(14, 1).RGBA(); a != 0xffff {
+			if _, _, _, a := img.At(1990, 1).RGBA(); a != 0xffff {
 				t.Fatalf("%s/%s opaque source pixel has alpha %#x", slot, bucket, a)
 			}
 		}
@@ -139,7 +140,7 @@ func writeLegacyOverlay(t *testing.T, dir, slot string) string {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 16, 8)), nil); err != nil {
+	if err := jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2000, 8)), nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, slot+".jpg")

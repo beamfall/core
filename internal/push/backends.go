@@ -9,8 +9,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -114,10 +116,10 @@ func (b *apnsBackend) Send(ctx context.Context, token string, payload Payload) e
 	if err != nil {
 		return err
 	}
-	url := b.host() + "/3/device/" + token
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	endpoint := b.host() + "/3/device/" + url.PathEscape(token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return errors.New("apns: transport request failed")
 	}
 	req.Header.Set("authorization", "bearer "+jwt)
 	req.Header.Set("apns-topic", b.cfg.Topic)
@@ -126,7 +128,7 @@ func (b *apnsBackend) Send(ctx context.Context, token string, payload Payload) e
 	req.Header.Set("content-type", "application/json")
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("apns: transport request failed")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {

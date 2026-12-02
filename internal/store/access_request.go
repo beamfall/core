@@ -369,6 +369,58 @@ func (s *Store) PendingAccessRequestsForProfile(ctx context.Context, profileID P
 	return out, rows.Err()
 }
 
+// LatestAccessRequestForProfileMedia returns the Profile's most recent access
+// request for one Media item, pending or resolved, or ErrAccessRequestNotFound
+// when it never asked. Lazy suppression applies as in
+// PendingAccessRequestsForProfile. The lookup is keyed by the caller's own
+// ProfileID, so it cannot read another Profile's request.
+func (s *Store) LatestAccessRequestForProfileMedia(ctx context.Context, profileID ProfileID, mediaID MediaID, now time.Time) (AccessRequest, error) {
+	if profileID == "" || mediaID == "" {
+		return AccessRequest{}, ValidationError("profile and media IDs are required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return AccessRequest{}, err
+	}
+	var (
+		req                  AccessRequest
+		profID, mID, status  string
+		verdict, responder   string
+		createdMS, expiresMS int64
+	)
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT id, profile_id, media_id, status, verdict,
+		       created_at_ms, ttl_expires_at_ms, responder_profile_id
+		FROM access_request
+		WHERE profile_id = ? AND media_id = ?
+		ORDER BY created_at_ms DESC, rowid DESC
+		LIMIT 1
+	`, string(profileID), string(mediaID)).Scan(
+		&req.ID, &profID, &mID, &status, &verdict, &createdMS, &expiresMS, &responder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AccessRequest{}, ErrAccessRequestNotFound
+	}
+	if err != nil {
+		return AccessRequest{}, err
+	}
+	req.ProfileID = ProfileID(profID)
+	req.MediaID = MediaID(mID)
+	req.Status = AccessStatus(status)
+	req.Verdict = AccessVerdict(verdict)
+	req.CreatedAt = millisToTime(createdMS)
+	req.TTLExpiresAt = millisToTime(expiresMS)
+	req.Responder = ProfileID(responder)
+	if req.Status == AccessPending && !now.Before(req.TTLExpiresAt) {
+		req.Status = AccessResolved
+		req.Verdict = AccessVerdictSuppressed
+	}
+	return req, nil
+}
+
 // GCExpiredAccessRequests marks pending access requests whose TTL has passed as
 // resolved/suppressed. This is the write-side complement to the lazy-suppression
 // reads. It is safe to run periodically; affected rows are those still pending

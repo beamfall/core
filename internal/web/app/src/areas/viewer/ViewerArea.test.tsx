@@ -205,6 +205,55 @@ describe("ViewerArea Profile scope", () => {
     expect(mocks.sessionState.refresh).toHaveBeenCalledOnce();
   });
 
+  it("shows reconnecting and auto-retries transient session errors with exponential backoff across remounts", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.sessionState = {
+        ...mocks.sessionState,
+        error: "current session failed",
+        session: null,
+      };
+      const view = render(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <ViewerArea />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+      expect(mocks.sessionState.refresh).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mocks.sessionState.refresh).toHaveBeenCalledTimes(1);
+
+      // Simulate real refresh() clearing error -> ViewerSessionPending -> re-failing
+      mocks.sessionState = { ...mocks.sessionState, error: null, session: null };
+      view.rerender(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <ViewerArea />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+      mocks.sessionState = { ...mocks.sessionState, error: "still down", session: null };
+      view.rerender(
+        <I18nProvider initialLocale="en">
+          <MemoryRouter initialEntries={["/"]}>
+            <ViewerArea />
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mocks.sessionState.refresh).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(mocks.sessionState.refresh).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not mount a no-profile route between overlapping identity epochs", () => {
     const view = render(
       <MemoryRouter initialEntries={["/"]}>

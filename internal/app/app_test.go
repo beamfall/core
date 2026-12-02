@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -57,6 +59,7 @@ import (
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/remoteaccess"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/store"
@@ -466,10 +469,12 @@ func TestAppWiresRoutesAndSurfaces(t *testing.T) {
 	// (CORE-2070), the GPL FFmpeg source route (CORE-2497) and the three
 	// profile picture routes (CORE-1240), and the three online subtitle
 	// search and download routes (CORE-1690), the five watch party routes
-	// (CORE-1662) and the seven media upload routes (CORE-3192).
+	// (CORE-1662), the seven media upload routes (CORE-3192) and the
+	// device session issue route (CORE-3618) and the remote directory artwork
+	// route (CORE-2966).
 	// This constant is rebase-hidden coupling: git keeps it as common context,
 	// so every lane that adds a route must bump it explicitly.
-	if got, want := len(beamfall.Routes()), 88; got != want {
+	if got, want := len(beamfall.Routes()), 90; got != want {
 		t.Fatalf("len(Routes) = %d, want %d", got, want)
 	}
 	if got := len(beamfall.Surfaces().All()); got < 5 {
@@ -1476,10 +1481,10 @@ func TestDatabaseBackupHandlerPrunesToKeepN(t *testing.T) {
 	defer st.Close()
 	st.SetSnapshotSealer(backupcore.NewDirectorySealer(dataDir))
 
-	handler := databaseBackupHandler(st, dest, nil)
+	handler := databaseBackupHandler(st, dataDir, dest, nil)
 	// Run the scheduled handler more times than the retention floor; each run
-	// writes a distinct set and then prunes so only databaseBackupKeepN remain.
-	for i := range databaseBackupKeepN + 3 {
+	// writes a distinct set and then prunes so only store.BackupDailyKeep remain.
+	for i := range store.BackupDailyKeep + 3 {
 		if _, err := handler(ctx, store.Job{ID: store.JobID("backup-job"), Kind: databaseBackupJobKind}); err != nil {
 			t.Fatalf("handler run %d: %v", i, err)
 		}
@@ -1491,8 +1496,8 @@ func TestDatabaseBackupHandlerPrunesToKeepN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(history) != databaseBackupKeepN {
-		t.Fatalf("retained %d backup sets, want keep-N %d", len(history), databaseBackupKeepN)
+	if len(history) != store.BackupDailyKeep {
+		t.Fatalf("retained %d backup sets, want keep-N %d", len(history), store.BackupDailyKeep)
 	}
 }
 
@@ -1508,7 +1513,7 @@ func TestDatabaseBackupHandlerReturnsBackupError(t *testing.T) {
 	// A dest outside the sanctioned allowlist makes the backup itself fail; the
 	// handler must surface that error (unlike a prune failure, which is
 	// non-fatal after a successful backup).
-	handler := databaseBackupHandler(st, t.TempDir(), nil)
+	handler := databaseBackupHandler(st, "", t.TempDir(), nil)
 	if _, err := handler(ctx, store.Job{ID: "backup-job", Kind: databaseBackupJobKind}); err == nil {
 		t.Fatal("handler swallowed a backup failure")
 	}
@@ -1533,7 +1538,7 @@ func TestScheduledDatabaseBackupEnqueuesAndWritesThroughWorker(t *testing.T) {
 	defer beamfall.Close()
 
 	// New's Reconcile seeded the backup Schedule with LastCompletedEnqueue=now
-	// (Daily(3,0)). Tick well past the next daily fire so the Schedule is DUE and
+	// (a jittered daily trigger, 02:00-03:29). Tick well past the next daily fire so the Schedule is DUE and
 	// the real scheduler enqueues the database-backup job.
 	due := time.Now().UTC().Add(48 * time.Hour)
 	if err := beamfall.schedule.Tick(ctx, due); err != nil {
@@ -3189,13 +3194,14 @@ func TestAdvertisedEndpointsAreConnectableWithAdvertisedScheme(t *testing.T) {
 	cfg.RemoteAccess.DirectHTTPS.ACMETermsAccepted = true
 	cfg.RemoteAccess.DirectHTTPS.ACMECacheDir = filepath.Join(cfg.DataDir, "acme")
 	acmeCertPEM := writeDirectHTTPSCache(t, cfg.RemoteAccess.DirectHTTPS.ACMECacheDir, domain)
-	// Self-hosted relay configured so ResolveEndpoints deterministically emits a
-	// self-hosted-relay https endpoint (no dependency on host NICs). The carrier
-	// dials out in the background and never blocks/fails boot, so an unreachable
-	// endpoint here is harmless to Run.
-	cfg.RemoteAccess.Relay.Endpoint = "relay.example.com:7443"
+	// Self-hosted relay connected to a live stub carrier so ResolveEndpoints
+	// deterministically emits a self-hosted-relay https endpoint only when the
+	// carrier is connected.
+	stubRelay := startAppStubRelay(t)
+	cfg.RemoteAccess.Relay.Endpoint = stubRelay.endpoint
 	cfg.RemoteAccess.Relay.PublicHost = relayHost
-	writeRelayToken(t, cfg.DataDir, "relay-carrier-token-abc123")
+	cfg.RemoteAccess.Relay.CAFile = stubRelay.caFile
+	writeRelayToken(t, cfg.DataDir, "carrier-secret")
 
 	beamfall, err := New(context.Background(), cfg, discardLogger(), nil)
 	if err != nil {
@@ -3238,8 +3244,23 @@ func TestAdvertisedEndpointsAreConnectableWithAdvertisedScheme(t *testing.T) {
 		t.Fatal("GAP A: LAN enrollment pinned the ACME identity, but overlay/relay serve self-signed")
 	}
 
+	// Wait for the relay carrier to connect before inspecting Endpoints so
+	// self-hosted-relay is advertised iff the carrier is live.
+	relayDeadline := time.After(5 * time.Second)
+	for {
+		state, _ := beamfall.relay.Status()
+		if state == remoteaccess.RelayConnected {
+			break
+		}
+		select {
+		case <-relayDeadline:
+			t.Fatalf("relay never connected; last state = %q", state)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
 	// The advertised set the app actually publishes: direct (FQDN) active, relay
-	// configured (deterministic), overlay resolved from host NICs. Build the
+	// connected (deterministic), overlay resolved from host NICs. Build the
 	// provider exactly as app.Run wires it.
 	beamfall.directTLSActive.Store(true)
 	provider := remoteAccessProvider{
@@ -3325,6 +3346,246 @@ func writeRelayToken(t *testing.T, dataDir, token string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "relay-token"), []byte(token), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoteAccessEndpointsOmitRelayWhenDisconnected(t *testing.T) {
+	dir := t.TempDir()
+	ra := config.RemoteAccessConfig{Relay: config.RelayConfig{
+		Endpoint:   "relay.example.com:7443",
+		PublicHost: "relay.example.com",
+	}}
+	rc, err := remoteaccess.NewRelayClient(ra, dir)
+	if err != nil {
+		t.Fatalf("NewRelayClient: %v", err)
+	}
+	provider := remoteAccessProvider{relay: rc, lanPort: 0}
+	if eps := provider.Endpoints(context.Background()); len(eps) != 0 {
+		t.Fatalf("disconnected relay advertised endpoints = %+v, want none", eps)
+	}
+	// Missing token moves state to RelayError; still must not advertise.
+	_, _ = rc.Connect(context.Background())
+	if eps := provider.Endpoints(context.Background()); len(eps) != 0 {
+		t.Fatalf("error-state relay advertised endpoints = %+v, want none", eps)
+	}
+}
+
+func TestStartupWithLegacyUploadAndNoFFmpeg(t *testing.T) {
+	for _, state := range []string{"intact", "unverified"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfig(t)
+			cfg.SeedDevelopmentData = true
+			st := storetest.OpenAt(t, cfg.DataDir)
+			art := artwork.NewService(st, nil, cfg.DataDir)
+			const id = store.MediaID("media-alpha")
+			const owner = store.LibraryID("library-local")
+			original := []byte("legacy upload")
+			source := artwork.UploadedSourceURL(original)
+			if err := art.KeepUploadedCandidate(ctx, id, original); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+				WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+				MediaID:     id, Slot: artwork.SlotPoster, SourceURL: source,
+				Activity: store.ActivityEntry{LibraryID: owner},
+				WithPublication: storetest.StagedPublication(func() (func() error, error) {
+					return func() error { return nil }, art.ImportManualArtwork(ctx, id, artwork.SlotPoster, original)
+				}),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			candidateID := store.ArtworkCandidateID(id, artwork.SlotPoster, source)
+			if candidate, err := st.ArtworkCandidate(ctx, candidateID, store.LibraryFilter{AllLibraries: true}); err != nil || !candidate.Applied {
+				t.Fatalf("legacy candidate = %+v, %v", candidate, err)
+			}
+			dst := art.PosterPath(id)
+			if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, original) { // #nosec G304 -- artwork fixture is inside the test directory.
+				t.Fatalf("legacy poster before startup = %q, %v", got, err)
+			}
+			if state == "intact" {
+				marker := fmt.Sprintf("%s:%x", candidateID, sha256.Sum256(original))
+				if err := os.WriteFile(dst+".selection", []byte(marker), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// Simulate a replacement interrupted before updating provenance.
+				old := time.Now().Add(-time.Hour)
+				for _, marker := range []string{dst + ".manual", dst + ".imported"} {
+					if err := os.Chtimes(marker, old, old); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(dst, []byte("interrupted fallback"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", t.TempDir())
+			if _, err := exec.LookPath("ffmpeg"); !errors.Is(err, exec.ErrNotFound) {
+				t.Fatalf("FFmpeg lookup = %v, want executable not found", err)
+			}
+			app, err := New(ctx, cfg, discardLogger(), nil)
+			if err != nil {
+				t.Fatalf("startup without FFmpeg: %v", err)
+			}
+			t.Cleanup(func() { _ = app.Close() })
+			if state == "unverified" {
+				// Serving and Entity inheritance must have no active poster to read.
+				if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unverified poster after startup: %v, want absent", err)
+				}
+				worker := artwork.NewService(app.store, copyArtworkTools{}, cfg.DataDir)
+				now := time.Now()
+				job, err := artwork.NewSelectedSweepJob([]store.MediaID{id}, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := app.store.EnqueueJob(ctx, job); err != nil {
+					t.Fatal(err)
+				}
+				registry := jobs.NewRegistry(app.store, "artwork-retry")
+				registry.Register(artwork.SweepJobKind, artwork.SweepHandler(worker))
+				if _, err := registry.RunOne(ctx, []store.JobClass{store.JobClassBackground}, now); err != nil {
+					t.Fatalf("retrying artwork repair: %v", err)
+				}
+			}
+			if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, original) { // #nosec G304 -- artwork fixture is inside the test directory.
+				t.Fatalf("active poster = %q, %v, want %q", got, err, original)
+			}
+		})
+	}
+}
+
+func TestStartupFailsWhenCommittedArtworkCannotBeRecovered(t *testing.T) {
+	ctx := t.Context()
+	cfg := testConfig(t)
+	cfg.SeedDevelopmentData = true
+	st := storetest.OpenAt(t, cfg.DataDir)
+	art := artwork.NewService(st, nil, cfg.DataDir)
+	const id = store.MediaID("media-alpha")
+	const owner = store.LibraryID("library-local")
+	const source = "https://img.example.test/replacement.jpg"
+	if err := art.ImportArtwork(ctx, id, artwork.SlotPoster, []byte("previous")); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := errors.New("fixture interrupted publication after committing")
+	err := st.ApplyArtworkCandidate(ctx, store.ArtworkCandidateApply{
+		WriteFilter: store.LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     id, Slot: artwork.SlotPoster, SourceURL: source,
+		Activity: store.ActivityEntry{LibraryID: owner},
+		WithPublication: func(ctx context.Context, apply func(store.ArtworkFilePublication) error) error {
+			return art.WithArtworkPublication(ctx, id, owner, artwork.SlotPoster, source, []byte("replacement"), true, func(pub store.ArtworkFilePublication) error {
+				pub.Finish = func() error { return interrupted }
+				return apply(pub)
+			})
+		},
+	})
+	if !errors.Is(err, interrupted) {
+		t.Fatalf("staging replacement = %v, want post-commit interruption", err)
+	}
+	candidateID := store.ArtworkCandidateID(id, artwork.SlotPoster, source)
+	if candidate, err := st.ArtworkCandidate(ctx, candidateID, store.LibraryFilter{AllLibraries: true}); err != nil || !candidate.Applied {
+		t.Fatalf("committed candidate = %+v, %v", candidate, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journalDir := filepath.Join(filepath.Dir(art.PosterPath(id)), ".artwork-selections")
+	entries, err := os.ReadDir(journalDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("publication journal = %v, %v", entries, err)
+	}
+	journal := filepath.Join(journalDir, entries[0].Name())
+	raw, err := os.ReadFile(journal) // #nosec G304 -- journal is inside the test data directory.
+	if err != nil || !json.Valid(raw) {
+		t.Fatalf("staged journal did not encode successfully: %v", err)
+	}
+	if err := os.WriteFile(journal, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app, err := New(ctx, cfg, discardLogger(), nil)
+	if app != nil {
+		_ = app.Close()
+		t.Fatal("startup exposed the application with a failed publication")
+	}
+	var invalidJournal *json.SyntaxError
+	if !errors.As(err, &invalidJournal) || !strings.Contains(err.Error(), "recovering artwork publications") {
+		t.Fatalf("startup error = %v, want the recovery failure", err)
+	}
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "previous" {
+		t.Fatalf("poster after failed startup = %q, %v", got, err)
+	}
+	if err := os.WriteFile(journal, raw, 0o600); err != nil { // #nosec G703 -- journal is inside the test data directory.
+		t.Fatal(err)
+	}
+	app, err = New(ctx, cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatalf("startup with a repaired journal: %v", err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	if got, err := os.ReadFile(art.PosterPath(id)); err != nil || string(got) != "replacement" {
+		t.Fatalf("poster before workers start = %q, %v", got, err)
+	}
+}
+
+func TestStartupWithOneBadModeLibraryBundleServesHealthyLibraries(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Discovery.Enabled = false
+	ctx := context.Background()
+
+	st, err := store.Open(ctx, cfg.DataDir, store.Options{SeedDevelopmentData: true})
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	badLib, err := st.CreateLibrary(ctx, "Bad Mode Vault", false, "", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, badLib.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	goodLib, err := st.CreateLibrary(ctx, "Healthy Vault", false, "", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryBacking(ctx, goodLib.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	secrets := secretFiles{dir: filepath.Join(cfg.DataDir, "secrets"), dataDir: cfg.DataDir}
+	mgr := libencrypt.NewManagerWithParams(secrets, libencrypt.ProdArgon2Params)
+	if _, err := mgr.Provision(string(badLib.ID), libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatalf("Provision badLib: %v", err)
+	}
+	if _, err := mgr.Provision(string(goodLib.ID), libencrypt.UnsealModeAuto, ""); err != nil {
+		t.Fatalf("Provision goodLib: %v", err)
+	}
+
+	// Make badLib's v2 bundle mode 0644 so secretFiles rejects it.
+	sum := sha256.Sum256([]byte(badLib.ID))
+	badBundlePath := filepath.Join(cfg.DataDir, "secrets", "libenc-v2-"+hex.EncodeToString(sum[:])+"-bundle")
+	if err := os.Chmod(badBundlePath, 0o644); err != nil { //nolint:gosec // intentionally wide permissions to simulate a bad-mode secret bundle
+		t.Fatalf("Chmod badBundlePath: %v", err)
+	}
+
+	beamfall, err := New(ctx, cfg, discardLogger(), nil)
+	if err != nil {
+		t.Fatalf("New aborted on one bad-mode bundle: %v", err)
+	}
+	defer func() { _ = beamfall.store.Close() }()
+
+	if beamfall.libEncrypt == nil {
+		t.Fatal("libEncrypt manager not wired")
+	}
+	if !beamfall.libEncrypt.Sealed(string(badLib.ID)) || !beamfall.libEncrypt.Provisioned(string(badLib.ID)) {
+		t.Fatalf("bad-mode library must stay sealed and provisioned")
+	}
+	if beamfall.libEncrypt.Sealed(string(goodLib.ID)) {
+		t.Fatalf("healthy auto-mode library stayed sealed")
 	}
 }
 

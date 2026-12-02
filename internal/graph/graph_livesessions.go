@@ -92,6 +92,28 @@ func (h *Handler) playDelivery(s store.ActiveSession) (method, reason string, bi
 // grant or progress report within store.LiveSessionActivityWindow (CORE-2305,
 // CORE-2346), and Transcoding follows the reported play method so the two
 // fields never disagree.
+func (h *Handler) liveSessionInfo(s store.ActiveSession) LiveSessionInfo {
+	method, reason, bitrate := h.playDelivery(s)
+	return LiveSessionInfo{
+		SessionID:       string(s.SessionID),
+		DeviceID:        string(s.DeviceID),
+		DeviceName:      s.DeviceName,
+		DeviceRole:      string(s.DeviceRole),
+		ProfileID:       string(s.ProfileID),
+		ProfileName:     s.ProfileName,
+		MediaID:         string(s.MediaID),
+		Title:           s.Title,
+		LibraryID:       string(s.LibraryID),
+		Transcoding:     method == "transcode",
+		PlayMethod:      method,
+		PlayReason:      reason,
+		Bitrate:         bitrate,
+		PositionSeconds: s.PositionSeconds,
+		DurationSeconds: s.DurationSeconds,
+		ExpiresAt:       s.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+}
+
 func (h *Handler) liveSessions(ctx context.Context, scope auth.Scope) ([]LiveSessionInfo, error) {
 	now := time.Now().UTC()
 	sessions, err := h.store.ActiveSessions(ctx, now, scope.LibraryFilter())
@@ -100,25 +122,39 @@ func (h *Handler) liveSessions(ctx context.Context, scope auth.Scope) ([]LiveSes
 	}
 	out := make([]LiveSessionInfo, 0, len(sessions))
 	for _, s := range sessions {
-		method, reason, bitrate := h.playDelivery(s)
-		out = append(out, LiveSessionInfo{
-			SessionID:       string(s.SessionID),
-			DeviceID:        string(s.DeviceID),
-			DeviceName:      s.DeviceName,
-			DeviceRole:      string(s.DeviceRole),
-			ProfileID:       string(s.ProfileID),
-			ProfileName:     s.ProfileName,
-			MediaID:         string(s.MediaID),
-			Title:           s.Title,
-			LibraryID:       string(s.LibraryID),
-			Transcoding:     method == "transcode",
-			PlayMethod:      method,
-			PlayReason:      reason,
-			Bitrate:         bitrate,
-			PositionSeconds: s.PositionSeconds,
-			DurationSeconds: s.DurationSeconds,
-			ExpiresAt:       s.ExpiresAt.UTC().Format(time.RFC3339),
-		})
+		out = append(out, h.liveSessionInfo(s))
+	}
+	return out, nil
+}
+
+// managedLiveSessions returns active playback sessions belonging to managed
+// (child) Profiles for any adult Profile (ADR-0242 §2.3), without requiring
+// Admin Session re-auth. Non-adult callers are refused; other adult Profiles'
+// sessions are never returned; ProfileTied rows are dropped; and Reveal
+// filtering uses the calling adult's scope.LibraryFilter().
+func (h *Handler) managedLiveSessions(ctx context.Context, scope auth.Scope) ([]LiveSessionInfo, error) {
+	if scope.ProfileID == "" || scope.Profile != store.ProfileAdult {
+		return nil, clientError("only an adult profile can view managed live sessions")
+	}
+	profiles, err := h.store.Profiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kinds := make(map[store.ProfileID]store.ProfileKind, len(profiles))
+	for _, p := range profiles {
+		kinds[p.ID] = p.Kind
+	}
+	now := time.Now().UTC()
+	sessions, err := h.store.ActiveSessions(ctx, now, scope.LibraryFilter())
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LiveSessionInfo, 0, len(sessions))
+	for _, s := range sessions {
+		if s.ProfileTied || kinds[s.ProfileID] != store.ProfileManaged {
+			continue
+		}
+		out = append(out, h.liveSessionInfo(s))
 	}
 	return out, nil
 }
@@ -143,6 +179,11 @@ func (h *Handler) endPlayback(ctx context.Context, scope auth.Scope, req request
 	// The transcodes are detached under the binding lock, and their teardown,
 	// which waits for the encoder to exit, is joined after it is released so a
 	// slow encoder does not stall every Profile switch.
+	var origProfileID store.ProfileID
+	var hasOrig bool
+	if scope.IsPlayerBound() {
+		origProfileID, hasOrig = h.store.ActiveGrantOriginatorForSession(ctx, scope.SessionID, store.MediaID(mediaID), time.Now().UTC())
+	}
 	wait := func() {}
 	if err := h.whileScopeProfile(ctx, scope, func() error {
 		if err := h.store.EndPlayback(ctx, scope.SessionID, store.MediaID(mediaID)); err != nil {
@@ -156,6 +197,11 @@ func (h *Handler) endPlayback(ctx context.Context, scope auth.Scope, req request
 		return err
 	}
 	wait()
+	h.clearPlaybackPaused(scope, store.MediaID(mediaID))
+	h.flushPlaybackInvalidation(ctx, scope)
+	if hasOrig {
+		h.flushPlaybackInvalidation(ctx, auth.Scope{ProfileID: origProfileID})
+	}
 	return nil
 }
 
@@ -246,7 +292,7 @@ func (h *Handler) revokeDevice(ctx context.Context, scope auth.Scope, req reques
 	if err != nil {
 		return RevokeDeviceResult{}, err
 	}
-	aborted := h.abortDeviceTranscodes(byDevice[store.DeviceID(id)])
+	aborted := h.abortTranscodesForDevice(store.DeviceID(id), byDevice[store.DeviceID(id)])
 	if err := h.logActivity(ctx, scope, store.ActivityDeviceRevoke, "device", id, ""); err != nil {
 		return RevokeDeviceResult{}, err
 	}
@@ -302,6 +348,20 @@ func activeSessionIDsByDevice(active []store.ActiveSession) map[store.DeviceID][
 		byDevice[session.DeviceID] = append(byDevice[session.DeviceID], session.SessionID)
 	}
 	return byDevice
+}
+
+type deviceTranscodeTerminator interface {
+	TerminateDevice(deviceID store.DeviceID) int
+}
+
+// abortTranscodesForDevice terminates every pre-grouped session as well as any
+// in-flight transcode still bound to deviceID after session renewal.
+func (h *Handler) abortTranscodesForDevice(deviceID store.DeviceID, sessionIDs []store.SessionID) int {
+	aborted := h.abortDeviceTranscodes(sessionIDs)
+	if dt, ok := h.transcodeTerminator.(deviceTranscodeTerminator); ok && deviceID != "" {
+		aborted += dt.TerminateDevice(deviceID)
+	}
+	return aborted
 }
 
 // abortDeviceTranscodes terminates each pre-grouped Session once. Returns the

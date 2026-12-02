@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -1387,6 +1389,17 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	defer st.Close()
 
 	libraryID := LibraryID("library-local")
+	shared, _, err := st.ImportMediaFile(ctx, encryptedImport(libraryID, "sha256:reconcile-shared", "/shared/reconcile.mkv"))
+	if err != nil {
+		t.Fatalf("ImportMediaFile shared: %v", err)
+	}
+	const uploadSource = UploadedArtworkSourcePrefix + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := st.UpsertArtworkCandidate(ctx, shared.ID, "poster", uploadSource, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertArtworkCandidate(ctx, "media-archive", "poster", uploadSource, "", ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
 		t.Fatalf("SetLibraryBacking: %v", err)
 	}
@@ -1397,6 +1410,29 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	mediaA, _, err := st.ImportMediaFile(ctx, first)
 	if err != nil {
 		t.Fatalf("ImportMediaFile a: %v", err)
+	}
+	if err := st.UpsertArtworkCandidate(ctx, mediaA.ID, "poster", uploadSource, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertArtworkCandidate(ctx, mediaA.ID, "poster", "https://images.example.test/poster.jpg", "scraper", "lookup"); err != nil {
+		t.Fatal(err)
+	}
+	strandedID := ArtworkCandidateID(mediaA.ID, "backdrop", uploadSource)
+	if _, err := st.catalogW.ExecContext(ctx, `
+		INSERT INTO artwork_candidate(id, media_id, slot, source_url, created_at_ms)
+		VALUES (?, ?, 'backdrop', ?, 0)`, strandedID, mediaA.ID, uploadSource); err != nil {
+		t.Fatalf("seed stranded candidate: %v", err)
+	}
+	alternate := QualityCandidate{
+		ContentFingerprint: "sha256:reconcile-alternate",
+		Path:               "/enc/reconcile-alternate.mkv",
+		VideoHeight:        1080,
+	}
+	if promoted, err := st.MergeKeepAsVersion(ctx, libraryID, mediaA.ID, 720, alternate, time.Now()); err != nil || !promoted {
+		t.Fatalf("MergeKeepAsVersion: promoted=%t, err=%v", promoted, err)
+	}
+	if moved, err := setMediaTrashedAt(ctx, st.encryptedDBs[libraryID].writer, mediaA.ID, time.Now()); err != nil || !moved {
+		t.Fatalf("trash protected Media: moved=%t, err=%v", moved, err)
 	}
 	second := encryptedImport(libraryID, "sha256:reconcile-b", "/enc/reconcile-b.mkv")
 	mediaB, _, err := st.ImportMediaFile(ctx, second)
@@ -1419,21 +1455,32 @@ func TestEncryptedLibraryUnsealFiresDerivativeReconcileWithSnapshotInventory(t *
 	if call.libraryID != libraryID {
 		t.Fatalf("reconcile libraryID = %q, want %q", call.libraryID, libraryID)
 	}
-	got := map[MediaID][]string{}
+	got := map[MediaID]MediaDerivativeKey{}
 	for _, key := range call.liveKeys {
-		got[key.MediaID] = key.Fingerprints
+		got[key.MediaID] = key
 	}
-	if _, okA := got[mediaA.ID]; len(got) != 2 || !okA {
-		t.Fatalf("reconcile inventory = %v, want {%q, %q}", call.liveKeys, mediaA.ID, mediaB.ID)
+	want := map[MediaID][]string{
+		mediaA.ID:     {"sha256:reconcile-a", alternate.ContentFingerprint},
+		mediaB.ID:     {"sha256:reconcile-b"},
+		shared.ID:     {"sha256:reconcile-shared"},
+		"media-alpha": nil, // Shared Media without files still owns artwork.
 	}
-	// The snapshot must carry each Media's content fingerprint so the reconciler
-	// can address the fingerprint-keyed derivative classes (generated assets,
-	// subtitle sidecars) it otherwise could not join back to this Library.
-	if fps := got[mediaA.ID]; len(fps) != 1 || fps[0] != "sha256:reconcile-a" {
-		t.Fatalf("mediaA fingerprints = %v, want [sha256:reconcile-a]", fps)
+	if len(call.liveKeys) != len(want) {
+		t.Errorf("reconcile inventory = %v, want %v", call.liveKeys, want)
 	}
-	if fps := got[mediaB.ID]; len(fps) != 1 || fps[0] != "sha256:reconcile-b" {
-		t.Fatalf("mediaB fingerprints = %v, want [sha256:reconcile-b]", fps)
+	for mediaID, fingerprints := range want {
+		if actual, ok := got[mediaID]; !ok || !slices.Equal(actual.Fingerprints, fingerprints) {
+			t.Errorf("fingerprints for %q = %v (present=%t), want %v", mediaID, actual.Fingerprints, ok, fingerprints)
+		}
+	}
+	wantCandidates := map[MediaID][]string{
+		mediaA.ID: {ArtworkCandidateID(mediaA.ID, "poster", uploadSource), strandedID},
+		shared.ID: {ArtworkCandidateID(shared.ID, "poster", uploadSource)},
+	}
+	for mediaID, key := range got {
+		if !slices.Equal(key.UploadedCandidateIDs, wantCandidates[mediaID]) {
+			t.Errorf("uploaded candidates for %q = %v, want %v", mediaID, key.UploadedCandidateIDs, wantCandidates[mediaID])
+		}
 	}
 }
 
@@ -1606,5 +1653,67 @@ func TestWipeOrRemoveFileSurfacesOpenErrorButStillRemoves(t *testing.T) {
 	}
 	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
 		t.Fatalf("file must still be removed despite failed wipe, stat err=%v", statErr)
+	}
+}
+
+const walCrashHelperEnv = "BEAMFALL_TEST_WAL_CRASH_DIR"
+
+// TestHelperEncryptedWALCrash opens the encrypted working DB in WAL mode,
+// commits a row without closing or checkpointing, and exits abruptly so the
+// committed row sits solely in working.db-wal.
+func TestHelperEncryptedWALCrash(t *testing.T) {
+	dir := os.Getenv(walCrashHelperEnv)
+	if dir == "" {
+		return
+	}
+	w, err := openEncryptedLibrarySQLiteWriter(filepath.Join(dir, "working.db"))
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	if _, err := w.Exec(`PRAGMA wal_autocheckpoint = 0; CREATE TABLE wal_crash_marker (id TEXT PRIMARY KEY); INSERT INTO wal_crash_marker(id) VALUES ('from-wal')`); err != nil {
+		t.Fatalf("seed wal: %v", err)
+	}
+	os.Exit(0)
+}
+
+// CORE-3516 #1: quarantine repair recovers and checkpoints committed WAL
+// frames before sealing so an abrupt crash leaves no evacuated rows behind.
+func TestEncryptedLibraryQuarantineRepairCheckpointsUnclosedWAL(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	libraryID := LibraryID("library-crash-wal")
+	workingDir := filepath.Join(dataDir, "db", "encrypted-library-working", string(libraryID))
+	if err := os.MkdirAll(workingDir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperEncryptedWALCrash$") // #nosec G204 G702 -- re-runs this test binary
+	cmd.Env = append(os.Environ(), walCrashHelperEnv+"="+workingDir, helperCoverDirEnv(t))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("wal crash helper: %v\n%s", err, out)
+	}
+	walInfo, err := os.Stat(filepath.Join(workingDir, "working.db-wal"))
+	if err != nil || walInfo.Size() == 0 {
+		t.Fatalf("working.db-wal after abrupt exit = %+v, err=%v", walInfo, err)
+	}
+	st, err := Open(ctx, dataDir, Options{EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	if _, ok := st.EncryptedLibraryDBQuarantine(libraryID); !ok {
+		t.Fatal("leftover WAL was not quarantined at startup")
+	}
+	if err := st.RepairEncryptedLibraryDBQuarantine(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatalf("RepairEncryptedLibraryDBQuarantine: %v", err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatalf("UnsealEncryptedLibraryDB: %v", err)
+	}
+	var marker string
+	if err := st.encryptedDBs[libraryID].reader.QueryRowContext(ctx, `SELECT id FROM wal_crash_marker`).Scan(&marker); err != nil {
+		t.Fatalf("query recovered WAL row: %v", err)
+	}
+	if marker != "from-wal" {
+		t.Fatalf("recovered marker = %q, want from-wal", marker)
 	}
 }

@@ -102,13 +102,13 @@ func TestProfileSessionsRevealSuppressesRestrictedMedia(t *testing.T) {
 	if len(got) != 1 || got[0].SessionID != "session-default" {
 		t.Fatalf("unrevealed listed = %#v, want session-default", got)
 	}
-	if got[0].Title != "" || got[0].LibraryID != "" {
-		t.Errorf("unrevealed caller leaked restricted media identity: %q/%q", got[0].Title, got[0].LibraryID)
+	if got[0].MediaID != "" || got[0].Title != "" || got[0].LibraryID != "" {
+		t.Errorf("unrevealed caller leaked restricted media identity: %q/%q/%q", got[0].MediaID, got[0].Title, got[0].LibraryID)
 	}
 
 	// A revealed same-Profile caller (session-revealed) sees the Media identity.
 	data, errs = post(t, handler,
-		`{"query":"query { profileSessions { sessionID mediaID title } }"}`,
+		`{"query":"query { profileSessions { sessionID mediaID title libraryID } }"}`,
 		authorizeRevealed)
 	if len(errs) != 0 {
 		t.Fatalf("revealed profileSessions errors = %#v", errs)
@@ -116,8 +116,8 @@ func TestProfileSessionsRevealSuppressesRestrictedMedia(t *testing.T) {
 	if err := json.Unmarshal(data["profileSessions"], &got); err != nil {
 		t.Fatalf("decode revealed profileSessions: %v", err)
 	}
-	if len(got) != 1 || got[0].Title != "Archive Media" {
-		t.Fatalf("revealed caller media = %#v, want Archive Media title present", got)
+	if len(got) != 1 || got[0].MediaID != "media-archive" || got[0].Title != "Archive Media" || got[0].LibraryID == "" {
+		t.Fatalf("revealed caller media = %#v, want media-archive/Archive Media/libraryID present", got)
 	}
 }
 
@@ -351,6 +351,84 @@ func TestProfileSessionsExcludeIdlePlaybacksButControlReachesThem(t *testing.T) 
 	}
 	if _, errs := controlSessionPost(t, handler, "session-default", "pause", authorizeManager); len(errs) != 0 {
 		t.Fatalf("controlSession after progress errors = %#v", errs)
+	}
+}
+
+func TestControlSessionAdultToManagedBoundedCommands(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+
+	adult2, err := st.CreateProfile(t.Context(), "Adult Two", store.ProfileAdult, store.LibraryFilter{AllLibraries: true})
+	if err != nil {
+		t.Fatalf("CreateProfile adult2: %v", err)
+	}
+	if _, errs := post(t, handler,
+		`{"query":"mutation($id: String!) { switchProfile(profileID: $id) { id } }","variables":{"id":"`+string(adult2.ID)+`"}}`,
+		authorizeManager); len(errs) != 0 {
+		t.Fatalf("switchProfile adult2 errs = %#v", errs)
+	}
+
+	recordActive(t, st, "session-managed", "profile-managed", "device-tv", "media-direct", "media-alpha", false)
+	recordActive(t, st, "session-manager", adult2.ID, "device-tv", "media-direct", "media-alpha", false)
+
+	for _, cmd := range []string{"pause", "resume", "stop"} {
+		if _, errs := controlSessionPost(t, handler, "session-managed", cmd, authorizeViewer); len(errs) != 0 {
+			t.Fatalf("adult->managed %s errs = %#v", cmd, errs)
+		}
+	}
+	if _, errs := post(t, handler,
+		`{"query":"mutation { controlSession(sessionID: \"session-managed\", command: \"display-message\", text: \"Dinner in 5\") { sessionID command } }"}`,
+		authorizeViewer); len(errs) != 0 {
+		t.Fatalf("adult->managed display-message errs = %#v", errs)
+	}
+
+	if _, errs := post(t, handler,
+		`{"query":"mutation { controlSession(sessionID: \"session-managed\", command: \"set-volume\", volume: 10) { sessionID } }"}`,
+		authorizeViewer); len(errs) == 0 || !strings.Contains(errs[0].Message, "command not permitted") {
+		t.Fatalf("adult->managed set-volume errs = %#v, want command not permitted", errs)
+	}
+
+	if _, errs := controlSessionPost(t, handler, "session-manager", "pause", authorizeViewer); len(errs) == 0 || !strings.Contains(errs[0].Message, "unknown session") {
+		t.Fatalf("adult->adult2 pause errs = %#v, want unknown session", errs)
+	}
+}
+
+func TestControlSessionAfterProfileSwitchExcludesPriorProfileMedia(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	ctx := t.Context()
+
+	zeta, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID:          "library-local",
+		Path:               "/media/zeta.mp4",
+		Title:              "Zeta Media",
+		Container:          "mp4",
+		Codec:              "h264",
+		Class:              store.MediaClassVideo,
+		ContentFingerprint: "sha256:sc-zeta",
+	})
+	if err != nil {
+		t.Fatalf("ImportMediaFile: %v", err)
+	}
+
+	recordActive(t, st, "session-default", "profile-default", "device-tv", "media-direct", "media-alpha", false)
+	if err := st.SetSessionProfile(ctx, "session-default", "profile-managed"); err != nil {
+		t.Fatalf("SetSessionProfile: %v", err)
+	}
+	recordActive(t, st, "session-default", "profile-managed", "device-tv", "media-direct", zeta.ID, false)
+
+	if _, errs := controlSessionPost(t, handler, "session-default", "pause", authorizeManaged); len(errs) != 0 {
+		t.Fatalf("controlSession errors = %#v", errs)
+	}
+	payloads := sessionControlPayloads(t, st)
+	if len(payloads) != 1 {
+		t.Fatalf("payloads = %d, want 1", len(payloads))
+	}
+	if payloads[0].ProfileID != "profile-managed" {
+		t.Fatalf("payload.ProfileID = %q, want profile-managed", payloads[0].ProfileID)
+	}
+	if len(payloads[0].PlayingMediaIDs) != 1 || payloads[0].PlayingMediaIDs[0] != zeta.ID {
+		t.Fatalf("payload.PlayingMediaIDs = %v, want [%s]", payloads[0].PlayingMediaIDs, zeta.ID)
 	}
 }
 

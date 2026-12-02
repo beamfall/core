@@ -123,6 +123,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodDelete, Pattern: "/api/profiles/picture/{id}", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodGet, Pattern: "/api/profiles/picture/{id}", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/entity/artwork/", RevealClass: reveal.ContentBytes},
+		{Method: http.MethodGet, Pattern: "/api/remote-artwork/{key}", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/hls/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/assets/", RevealClass: reveal.ContentBytes},
 		{Method: http.MethodGet, Pattern: "/api/media/subtitle/", RevealClass: reveal.ContentBytes},
@@ -144,6 +145,7 @@ func TestRoutesAreRecorded(t *testing.T) {
 		{Method: http.MethodPost, Pattern: "/api/web/logout", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/promote", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/session/renew", RevealClass: reveal.ContentJSON},
+		{Method: http.MethodPost, Pattern: "/api/device/session", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/admin-signin", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/web/signin-security", RevealClass: reveal.ContentJSON},
 		{Method: http.MethodPost, Pattern: "/api/setup", RevealClass: reveal.ContentJSON},
@@ -442,6 +444,58 @@ func TestManifestRoute(t *testing.T) {
 	}
 	if len(doc.Libraries) != 1 {
 		t.Fatalf("len(Libraries) = %d, want 1", len(doc.Libraries))
+	}
+}
+
+func TestManifestRouteHomeFocusTimeZone(t *testing.T) {
+	srv, _ := newTestServerWithStore(t)
+	ctx := context.Background()
+	scope, err := srv.auth.Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.manifest.SaveHomeFocus(ctx, scope,
+		[]store.HomeFocusMode{{ID: "night", Name: "Night"}},
+		[]store.HomeFocusWindow{{ModeID: "night", Days: []int{3}, Start: 19 * 60, End: 20 * 60}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query  string
+		status int
+		zone   *time.Location
+	}{
+		{"", http.StatusOK, time.Local},
+		{"?timeZone=America%2FToronto", http.StatusOK, time.FixedZone("EST", -5*3600)},
+		{"?timeZone=UTC", http.StatusOK, time.UTC},
+		{"?timeZone=Local", http.StatusBadRequest, nil},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/manifest"+tc.query, nil)
+		authorizeViewer(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != tc.status {
+			t.Fatalf("manifest %q status = %d, want %d: %s", tc.query, rec.Code, tc.status, rec.Body)
+		}
+		if tc.zone == nil {
+			continue
+		}
+		var doc manifest.Document
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(0, 0).In(tc.zone)
+		wantActive := at.Weekday() == time.Wednesday && at.Hour() == 19
+		var focus *manifest.HomeFocusState
+		for _, layout := range doc.Layouts {
+			if layout.ID == manifest.HomeLayoutID {
+				focus = layout.Focus
+			}
+		}
+		if focus == nil || focus.NextChangeAt == nil || (focus.ActiveMode != nil) != wantActive {
+			t.Fatalf("manifest %q focus = %+v, want active = %v", tc.query, focus, wantActive)
+		}
 	}
 }
 
@@ -847,6 +901,7 @@ func TestCORSExemptsOnlyOrdinaryAPIContentByteGETRoutes(t *testing.T) {
 		want := route.Pattern != "/api/pack/key/" &&
 			route.Pattern != "/api/media/artwork/" &&
 			route.Pattern != "/api/entity/artwork/" &&
+			route.Pattern != remoteArtworkPattern &&
 			route.Pattern != "/api/profiles/picture/{id}" &&
 			route.Pattern != subscriptionExportPath
 		if got := tokenByteGETPath(req); got != want {
@@ -1619,11 +1674,20 @@ func newTestServer(t *testing.T) *Server {
 func newTestServerWithMediaFile(t *testing.T, mediaID store.MediaID, body []byte) *Server {
 	t.Helper()
 	st := storetest.Open(t)
-	path := filepath.Join(t.TempDir(), "media.bin")
+	ctx := context.Background()
+	libraryID, err := st.MediaLibrary(ctx, mediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := st.SetLibraryRoots(ctx, libraryID, []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "media.bin")
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetPrimaryMediaFile(context.Background(), mediaID, path); err != nil {
+	if err := st.SetPrimaryMediaFile(ctx, mediaID, path); err != nil {
 		t.Fatal(err)
 	}
 	authService := auth.NewServiceWithClock(st, func() time.Time { return time.Unix(0, 0).UTC() })

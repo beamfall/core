@@ -49,8 +49,11 @@ type scratchPath struct {
 // Sessions.mu protects its revocation.
 type scratchAllocation struct {
 	key     SessionKey
+	device  store.DeviceID
 	library store.LibraryID
 	revoked bool
+	// An encrypted setup's watcher follows the exact instance after publication.
+	published *hlsSession
 }
 
 // SessionsOption configures a session manager before its startup sweep.

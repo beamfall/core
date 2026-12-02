@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   EmptyState,
   ErrorState,
@@ -25,6 +25,9 @@ import {
   fetchAccessSchedule,
   fetchEnforcedFilters,
   fetchLibraries,
+  fetchMedia,
+  pendingAccessRequests,
+  resolveAccessRequest,
   revokeAccessGrant,
   setAccessSchedule,
   setCertificationCeiling,
@@ -35,6 +38,7 @@ import {
 } from "@/lib/graphql";
 import type {
   AccessGrantInfo,
+  AccessRequestInfo,
   AccessWindowInput,
   EnforcedFilterPlugin,
   LibraryInfo,
@@ -75,6 +79,19 @@ export function ProfilesAccess() {
     (p) => (p.certificationScale?.length ?? 0) > 0,
   );
   const [profileID, setProfileID] = useState("");
+  // A notification deep-links here with ?request=<id>: select that request's profile.
+  const requestParam = new URLSearchParams(window.location.search).get("request");
+  useEffect(() => {
+    if (!requestParam) return;
+    const controller = new AbortController();
+    pendingAccessRequests(controller.signal)
+      .then((rows) => {
+        const match = rows.find((r) => r.id === requestParam);
+        if (match) setProfileID(match.profileID);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [requestParam]);
 
   const selectedProfile = profiles.find((p) => p.id === profileID);
 
@@ -159,23 +176,37 @@ export function ProfilesAccess() {
   );
 }
 
-function LibraryGrantEditor({
+export function LibraryGrantEditor({
   profileID,
   granted,
   libraries,
   failed,
   onChanged,
+  noRestricted = false,
 }: {
   profileID: string;
   granted: string[];
   libraries: LibraryInfo[];
   failed: boolean;
   onChanged: () => void;
+  /** A Player Profile can never hold a restricted Library (ADR-0240). */
+  noRestricted?: boolean;
 }) {
   const t = useT();
   const { revealed } = useSession();
-  const [selected, setSelected] = useState<string[]>(granted);
+  // A Player Profile can hold only Libraries this owner can see that are not
+  // restricted; the server refuses a save naming any other ID, so those grants
+  // (made before a Library became restricted, or hidden until Reveal) are
+  // dropped from the editor and removed by the next save.
+  const grantable = noRestricted
+    ? new Set(libraries.filter((l) => !l.restricted).map((l) => l.id))
+    : null;
+  const dropped = grantable ? granted.filter((id) => !grantable.has(id)) : [];
+  const [selected, setSelected] = useState<string[]>(() =>
+    grantable ? granted.filter((id) => grantable.has(id)) : granted,
+  );
   const [busy, setBusy] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   function toggle(id: string, checked: boolean) {
     setSelected((current) =>
@@ -185,9 +216,12 @@ function LibraryGrantEditor({
 
   async function save() {
     setBusy(true);
+    setSaveFailed(false);
     try {
       await setProfileLibraries(profileID, selected);
       onChanged();
+    } catch {
+      setSaveFailed(true);
     } finally {
       setBusy(false);
     }
@@ -205,6 +239,7 @@ function LibraryGrantEditor({
         <p className="text-xs text-muted-foreground">{t("accessHelpLibraryAccessHint")}</p>
       </div>
       {libraries.map((library) => {
+        if (noRestricted && library.restricted) return null;
         const disabled = library.restricted && !revealed;
         return (
           <label key={library.id} className="flex items-center gap-2 text-sm">
@@ -222,6 +257,14 @@ function LibraryGrantEditor({
           </label>
         );
       })}
+      {dropped.length > 0 && (
+        <p className="m-0 text-xs text-muted-foreground">{t("libraryAccessRestrictedDropped")}</p>
+      )}
+      {saveFailed && (
+        <p role="alert" className="m-0 text-sm text-[var(--state-danger)]">
+          {t("libraryAccessSaveFailed")}
+        </p>
+      )}
       <Button size="sm" disabled={busy} onClick={() => void save()}>
         {t("libraryAccessSave")}
       </Button>
@@ -461,6 +504,8 @@ function ManagedPolicyControls({
   onChanged: () => void;
 }) {
   const t = useT();
+  // Bumped when a request is answered, so the grant list reloads at once.
+  const [grantsVersion, setGrantsVersion] = useState(0);
   const [cap, setCap] = useState("");
   const [capApplied, setCapApplied] = useState(false);
   const bitrate = useBitratePresets();
@@ -594,18 +639,24 @@ function ManagedPolicyControls({
         )}
       </Advanced>
 
-      {managed && <AccessGrantList profileID={profileID} />}
+      {managed && (
+        <AccessRequestList
+          profileID={profileID}
+          onResolved={() => setGrantsVersion((v) => v + 1)}
+        />
+      )}
+      {managed && <AccessGrantList profileID={profileID} version={grantsVersion} />}
     </div>
   );
 }
 
 // AccessGrantList shows the active per-title access grants for a managed Profile
 // (ACCESS-3, ADR-0113 §2.3) and lets an adult revoke individual grants.
-function AccessGrantList({ profileID }: { profileID: string }) {
+function AccessGrantList({ profileID, version }: { profileID: string; version: number }) {
   const t = useT();
   const { data, failed, refresh } = useAsync(
     (signal) => accessGrantsForProfile(profileID, signal),
-    [profileID],
+    [profileID, version],
   );
   const [revoking, setRevoking] = useState<string | null>(null);
 
@@ -655,6 +706,103 @@ function AccessGrantList({ profileID }: { profileID: string }) {
             </ConfirmButton>
           </div>
         ))}
+    </div>
+  );
+}
+
+// MediaTitle names a pending request row by its Media's title (CORE-3801);
+// the raw id shows only while the title loads or when the read fails.
+function MediaTitle({ mediaID }: { mediaID: string }) {
+  const { data } = useAsync((signal) => fetchMedia(mediaID, signal), [mediaID]);
+  const title = data?.title;
+  return (
+    <span className={title ? "min-w-0 break-words text-sm" : "min-w-0 break-all font-mono text-xs"}>
+      {title || mediaID}
+    </span>
+  );
+}
+
+// AccessRequestList is the adult's pending-request inbox for one managed Profile
+// (ADR-0113 §2.2): each row is granted or denied; the first adult to answer wins.
+function AccessRequestList({
+  profileID,
+  onResolved,
+}: {
+  profileID: string;
+  onResolved: () => void;
+}) {
+  const t = useT();
+  const { data, failed, refresh } = useAsync(
+    (signal) => pendingAccessRequests(signal),
+    [profileID],
+  );
+  const [resolving, setResolving] = useState<string | null>(null);
+  const [resolveFailed, setResolveFailed] = useState(false);
+  const rows = (data ?? []).filter(
+    (request) => request.profileID === profileID && request.status === "pending",
+  );
+
+  async function resolve(request: AccessRequestInfo, verdict: "granted" | "denied") {
+    setResolving(request.id);
+    setResolveFailed(false);
+    try {
+      await resolveAccessRequest(request.id, verdict);
+    } catch {
+      setResolveFailed(true);
+    } finally {
+      setResolving(null);
+    }
+    onResolved();
+    await refresh();
+  }
+
+  if (failed) {
+    return (
+      <div className="border-t border-[var(--border-subtle)] pt-4">
+        <p className="text-xs text-muted-foreground">{t("accessRequestsUnavailable")}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2">
+      <div className="space-y-1">
+        <Label className="text-xs">{t("accessRequestsHeading")}</Label>
+        <p className="text-xs text-muted-foreground">{t("accessRequestsHint")}</p>
+      </div>
+      {data && rows.length === 0 && (
+        <p className="text-xs text-muted-foreground">{t("accessRequestsEmpty")}</p>
+      )}
+      {resolveFailed && (
+        <p role="alert" className="text-xs text-destructive">
+          {t("accessRequestResolveFailed")}
+        </p>
+      )}
+      {rows.map((request) => (
+        <div
+          key={request.id}
+          className="flex items-center justify-between gap-2 rounded border border-[var(--border-subtle)] px-3 py-2"
+        >
+          <MediaTitle mediaID={request.mediaID} />
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={resolving === request.id}
+              onClick={() => resolve(request, "granted")}
+            >
+              {resolving === request.id ? t("accessRequestResolving") : t("accessRequestGrant")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={resolving === request.id}
+              onClick={() => resolve(request, "denied")}
+            >
+              {t("accessRequestDeny")}
+            </Button>
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

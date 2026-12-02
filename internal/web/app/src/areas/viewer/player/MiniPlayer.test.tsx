@@ -1,10 +1,14 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor } from "@testing-library/react";
-import { createRef } from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Mic } from "lucide-react";
+import { createRef, type RefObject } from "react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MediaCredit } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { MiniPlayer } from "./MiniPlayer";
 import { loadWaveform, resetWaveformCache, type WaveformInput } from "./useWaveform";
+import * as viewerIntent from "./viewerIntent";
 
 beforeEach(() => resetWaveformCache());
 afterEach(() => vi.restoreAllMocks());
@@ -20,21 +24,30 @@ function mockWaveformFetch(byURL: Record<string, number[]>) {
 function Mini({
   mediaID,
   waveform,
+  durationSeconds,
+  videoRef = createRef<HTMLVideoElement>(),
+  artworkURL = "",
+  fallbackIcon,
 }: {
+  artworkURL?: string;
+  fallbackIcon?: typeof Mic;
   mediaID: string;
   waveform?: Omit<WaveformInput, "mediaID">;
+  durationSeconds?: number;
+  videoRef?: RefObject<HTMLVideoElement | null>;
 }) {
-  const videoRef = createRef<HTMLVideoElement>();
   return (
     <I18nProvider initialLocale="en">
       <video ref={videoRef} />
       <MiniPlayer
         videoRef={videoRef}
         title="Long Weekend"
-        artist=""
-        artworkURL=""
+        credits={[]}
+        artworkURL={artworkURL}
+        fallbackIcon={fallbackIcon}
         mediaID={mediaID}
         songScale={1}
+        durationSeconds={durationSeconds}
         onOpen={() => {}}
         onStop={() => {}}
         waveform={waveform}
@@ -49,7 +62,7 @@ describe("MiniPlayer waveform strip (CORE-2404)", () => {
     await loadWaveform("a", "/w/a");
     render(<Mini mediaID="a" waveform={{ infoMediaID: "a", url: "/w/a" }} />);
 
-    const bar = screen.getByRole("progressbar", { name: "Playback position" });
+    const bar = screen.getByRole("slider", { name: "Playback position" });
     expect(bar).toHaveClass("has-waveform");
     expect(screen.getByTestId("scrubber-waveform")).not.toHaveClass("is-placeholder");
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -59,7 +72,7 @@ describe("MiniPlayer waveform strip (CORE-2404)", () => {
     mockWaveformFetch({});
     render(<Mini mediaID="a" waveform={{ infoMediaID: "a", url: "/w/a" }} />);
     await waitFor(() => expect(screen.queryByTestId("scrubber-waveform")).not.toBeInTheDocument());
-    expect(screen.getByRole("progressbar", { name: "Playback position" })).not.toHaveClass(
+    expect(screen.getByRole("slider", { name: "Playback position" })).not.toHaveClass(
       "has-waveform",
     );
   });
@@ -80,5 +93,103 @@ describe("MiniPlayer waveform strip (CORE-2404)", () => {
   it("keeps the plain strip without a waveform", () => {
     render(<Mini mediaID="v" />);
     expect(screen.queryByTestId("scrubber-waveform")).not.toBeInTheDocument();
+  });
+});
+
+describe("MiniPlayer seek strip (CORE-3340)", () => {
+  it("seeks within the server's length, not a live transcode's encoded prefix, and marks viewer intent", () => {
+    const intent = vi.spyOn(viewerIntent, "markViewerIntent");
+    const videoRef = createRef<HTMLVideoElement>();
+    render(<Mini mediaID="a" durationSeconds={200} videoRef={videoRef} />);
+    const video = videoRef.current as HTMLVideoElement;
+    Object.defineProperty(video, "duration", { configurable: true, value: 20 });
+    fireEvent(video, new Event("durationchange"));
+
+    const bar = screen.getByRole("slider", { name: "Playback position" });
+    expect(bar).toHaveAttribute("aria-valuemax", "200");
+    fireEvent.keyDown(bar, { key: "End" });
+    expect(video.currentTime).toBe(200);
+    expect(intent).toHaveBeenCalled();
+  });
+});
+
+describe("MiniPlayer artist and album links (CORE-3349)", () => {
+  const credits: MediaCredit[] = [
+    {
+      entityID: "p1",
+      title: "Bon Iver",
+      kind: "artist",
+      archetype: "person",
+      relation: "performer",
+    },
+    { entityID: "p2", title: "Guest", kind: "artist", archetype: "person", relation: "performer" },
+    {
+      entityID: "c1",
+      title: "22, A Million",
+      kind: "album",
+      archetype: "container",
+      relation: "in",
+    },
+  ];
+
+  function Linked({ credits }: { credits: MediaCredit[] }) {
+    const videoRef = createRef<HTMLVideoElement>();
+    return (
+      <MemoryRouter>
+        <I18nProvider initialLocale="en">
+          <video ref={videoRef} />
+          <MiniPlayer
+            videoRef={videoRef}
+            title="10 dEAThbREasT"
+            credits={credits}
+            artworkURL="/art.jpg"
+            mediaID="m"
+            songScale={1}
+            onOpen={() => {}}
+            onStop={() => {}}
+          />
+        </I18nProvider>
+      </MemoryRouter>
+    );
+  }
+
+  it("links every credited person and the album, and the artwork to the album", () => {
+    const { container } = render(<Linked credits={credits} />);
+    expect(screen.getByRole("link", { name: "Bon Iver" })).toHaveAttribute("href", "/entity/p1");
+    expect(screen.getByRole("link", { name: "Guest" })).toHaveAttribute("href", "/entity/p2");
+    const albumLinks = screen.getAllByRole("link", { name: "22, A Million" });
+    expect(albumLinks).toHaveLength(2);
+    for (const link of albumLinks) expect(link).toHaveAttribute("href", "/entity/c1");
+    const artwork = container.querySelector("a.bf-mini-artwork");
+    expect(albumLinks).toContain(artwork);
+    expect(artwork).toHaveAttribute("tabindex", "-1");
+    expect(artwork).not.toHaveAttribute("aria-hidden");
+  });
+
+  it("keeps names plain when a credit names no Entity", () => {
+    const { container } = render(
+      <Linked credits={credits.map((credit) => ({ ...credit, entityID: "" }))} />,
+    );
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByText("Bon Iver")).toBeInTheDocument();
+    expect(container.querySelector("a.bf-mini-artwork")).toBeNull();
+  });
+});
+
+describe("MiniPlayer artwork fallback", () => {
+  it("draws the fallback icon when there is no artwork", () => {
+    const { container } = render(<Mini mediaID="a" fallbackIcon={Mic} />);
+    expect(container.querySelector(".bf-mini-artwork .bf-mini-artwork-icon")).not.toBeNull();
+  });
+
+  it("prefers the artwork over the fallback icon", () => {
+    const { container } = render(<Mini mediaID="a" artworkURL="/a.jpg" fallbackIcon={Mic} />);
+    expect(container.querySelector(".bf-mini-artwork img")).not.toBeNull();
+    expect(container.querySelector(".bf-mini-artwork-icon")).toBeNull();
+  });
+
+  it("leaves the square empty without a fallback icon", () => {
+    const { container } = render(<Mini mediaID="a" />);
+    expect(container.querySelector(".bf-mini-artwork")?.childElementCount).toBe(0);
   });
 });

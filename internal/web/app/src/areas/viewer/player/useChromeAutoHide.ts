@@ -13,11 +13,17 @@ export function useChromeAutoHide({
   stageRef,
   videoRef,
   menuOpen,
+  mounted = true,
 }: {
   stageRef: React.RefObject<HTMLElement | null>;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   /** True while any track menu / overlay is open — suppresses hiding. */
   menuOpen: boolean;
+  /**
+   * Whether the stage and video are rendered. A playback error swaps the stage
+   * for a message and a retry mounts new nodes: the listeners rebind on change.
+   */
+  mounted?: boolean;
 }): { chromeHidden: boolean; reveal: () => void } {
   const [chromeHidden, setChromeHidden] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -63,31 +69,57 @@ export function useChromeAutoHide({
   useEffect(() => {
     const stage = stageRef.current;
     const video = videoRef.current;
-    if (!stage || !video) return;
+    if (!mounted || !stage || !video) return;
+    // The top bar (.bf-player-bar) sits inside <main> beside .bf-player-stage;
+    // listen on the parent container so keyboard focus or taps on Back wake it too.
+    const parent = stage.parentElement;
+    const target =
+      parent && parent !== document.body && parent !== document.documentElement ? parent : stage;
+    reveal();
     const onActivity = () => reveal();
     const onPause = () => {
       setChromeHidden(false);
       clearTimer();
     };
-    stage.addEventListener("pointermove", onActivity);
+    target.addEventListener("pointermove", onActivity);
     // A click with no move before it (the pointer parked where a control sat
     // when the chrome faded, or a tap) must also bring the chrome back
     // (CORE-2322); capture runs it before the control's own handler.
-    stage.addEventListener("pointerdown", onActivity, true);
-    stage.addEventListener("focusin", onActivity);
+    target.addEventListener("pointerdown", onActivity, true);
+    target.addEventListener("focusin", onActivity);
     window.addEventListener("keydown", onActivity);
     video.addEventListener("play", onActivity);
     video.addEventListener("pause", onPause);
     return () => {
-      stage.removeEventListener("pointermove", onActivity);
-      stage.removeEventListener("pointerdown", onActivity, true);
-      stage.removeEventListener("focusin", onActivity);
+      target.removeEventListener("pointermove", onActivity);
+      target.removeEventListener("pointerdown", onActivity, true);
+      target.removeEventListener("focusin", onActivity);
       window.removeEventListener("keydown", onActivity);
       video.removeEventListener("play", onActivity);
       video.removeEventListener("pause", onPause);
       clearTimer();
     };
-  }, [stageRef, videoRef, reveal, clearTimer]);
+  }, [mounted, stageRef, videoRef, reveal, clearTimer]);
 
   return { chromeHidden, reveal };
+}
+
+/**
+ * The stage class for the idle state. Video hides its chrome; the music stage
+ * dims it instead (CORE-3351), unless Ambient mode runs its own idle.
+ */
+export function idleChromeClass({
+  playing,
+  chromeHidden,
+  audioStage,
+  ambient,
+}: {
+  playing: boolean;
+  chromeHidden: boolean;
+  audioStage: boolean;
+  ambient: boolean;
+}): string {
+  if (!playing || !chromeHidden) return "";
+  if (!audioStage) return " is-chrome-hidden";
+  return ambient ? "" : " is-chrome-dim";
 }

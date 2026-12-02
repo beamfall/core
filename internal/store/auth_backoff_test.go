@@ -272,7 +272,7 @@ func TestIntegrationAttemptsSurviveCatalogUpgradeWithoutReplay(t *testing.T) {
 	}
 
 	opts := Options{SeedDevelopmentData: true}
-	st, err := Open(ctx, dataDir, opts)
+	st, err := OpenOwner(ctx, dataDir, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestIntegrationAttemptsSurviveCatalogUpgradeWithoutReplay(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := Open(ctx, dataDir, opts)
+	reopened, err := OpenOwner(ctx, dataDir, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

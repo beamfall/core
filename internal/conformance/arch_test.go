@@ -33,26 +33,30 @@ var archWhitelist = map[string][]string{
 	"conductor":         {"store"},                            // Ambient Group Conductor (ADR-0035 §8, AV-4): in-memory ephemeral group registry + NTP/drift math; imports store only for its id/time types
 	"decodeverify":      {"store", "jobs"},                    // decode-verify sampling job (FEAT-8 / ADR-0009 §9): flags corrupt/truncated files broken; the ffmpeg DecodeVerify seam is a consumer-side interface, so no ffmpeg edge (same shape as genassets)
 	"discovery":         {},
-	"hostmetrics":       {},                           // leaf; in-memory one-hour ring of host CPU, memory and this server's own network traffic for the console (CORE-1195), stdlib only, never persisted or sent off the server
-	"redact":            {},                           // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
-	"lyrics":            {},                           // leaf; local lyric reads (LRC and plain sidecars, ID3v2 SYLT/USLT) for the mediaLyrics graph read (CORE-1638), stdlib only
-	"l10n":              {},                           // leaf; server-text locale negotiation and catalogs over the vendored shared locale declaration (CORE-2102)
-	"logtail":           {"redact"},                   // in-memory tail of redacted operator log lines for the console server-log read (CORE-1716)
-	"restorestage":      {"store", "backup"},          // staged restore (CORE-1720): backup decrypts the set, store reads the manifest and checks the restore identity; the apply runs in cmd/beamfall under the server lock
-	"graphquery":        {},                           // leaf; pure GraphQL operation selection and top-level field parsing for the hand-written graph dispatcher
-	"graphshape":        {},                           // leaf; generic JSON-shape reflection walker used by graph's nested schema artifact
-	"jsonstate":         {},                           // leaf; atomic JSON file load/save helper for private state stores
-	"ffmpeg":            {},                           // leaf; the ONE FFmpeg boundary
-	"filmtvintegration": {},                           // ORG-52: core-side integration test for the Film & TV migration sources (now in beamfall-plugin-filmtv). Only a doc.go package clause + a *_test.go (test imports — jobs/store/migrate + the plugin module — are skipped by the arch walk); no production imports.
-	"governor":          {},                           // leaf; resource arbitration counters
-	"causation":         {},                           // leaf; ADR-0125 server-global Integration Worker chain budget, per-worker action rate, and bounded/coalesced abort surface
-	"backup":            {"libencrypt"},               // leaf; ZK off-site backup transport (ADR-0115 §1/§2/§4/§5, BACKUP-1): BBK1 envelope (ephemeral DEK wrapped under BackupKey) + BucketClient seam; domain-agnostic, no store/graph/entitlement; depends only on libencrypt for the AES-256-GCM DEK wrap + EncryptStream/DecryptStream
-	"encderiv":          {"libencrypt"},               // ADR-0235: Encrypted Library derivative builder — loopback-only per-job source endpoint, pipe-fed fMP4 encrypted under an ephemeral per-job key into owner-only staging; domain-agnostic, no store/graph
-	"libencrypt":        {},                           // leaf; per-Encrypted-Library key model (ADR-0045 §2.4, ENC-2) — DEK/KEK/passphrase-KDF/Recovery-Key + Sealed/Unsealed; domain-agnostic crypto over stdlib + x/crypto, persists via a consumer-side SecretStore seam (no internal deps)
-	"store":             {"serverrole", "partyqueue"}, // the only importer of the SQLite driver; imports serverrole for the ADR-0123 §2 attached-authority guard on catalog/engagement authors
-	"racefixture":       {},                           // leaf; test-only deliberately-racy RED-proving fixture for the -race tier (ADR-0121 §3, TEST-CORE-1). Only a doc.go package clause + a *_test.go; no production imports.
-	"push":              {},                           // leaf; ADR-0039 push primitive — persisting registrar + APNs/FCM/Web-Push dispatcher (owns its store/HTTP/credential seams, no internal deps)
-	"release":           {},                           // leaf; supply-chain integrity core (PANEL-11 / ADR-0013 §A) — signed release manifest, ed25519 sign/verify, pinned trust anchor, SBOM/provenance builders; stdlib only, no internal deps
+	"hostmetrics":       {},                                                     // leaf; in-memory one-hour ring of host CPU, memory and this server's own network traffic for the console (CORE-1195), stdlib only, never persisted or sent off the server
+	"redact":            {},                                                     // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
+	"chapters":          {},                                                     // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
+	"livesource":        {},                                                     // leaf; lineup and Schedule Slot normalization and now/next for the ADR-0244 live-source seam (CORE-3772), stdlib only
+	"liveguide":         {"store", "jobs", "livesource", "redact"},              // ADR-0244 D2/D3 guide refresh job (CORE-3773): pulls lineup and schedule through a consumer-side Provider seam and writes them through store; provider errors are logged redacted
+	"lyrics":            {},                                                     // leaf; local lyric reads (LRC and plain sidecars, ID3v2 SYLT/USLT) for the mediaLyrics graph read (CORE-1638), stdlib only
+	"photometa":         {},                                                     // leaf; on-the-fly removal of location and device metadata from served and exported photo bytes (CORE-3805, CORE-3806), stdlib only
+	"l10n":              {},                                                     // leaf; server-text locale negotiation and catalogs over the vendored shared locale declaration (CORE-2102)
+	"logtail":           {"redact"},                                             // in-memory tail of redacted operator log lines for the console server-log read (CORE-1716)
+	"restorestage":      {"store", "backup"},                                    // staged restore (CORE-1720): backup decrypts the set, store reads the manifest and checks the restore identity; the apply runs in cmd/beamfall under the server lock
+	"graphquery":        {},                                                     // leaf; pure GraphQL operation selection and top-level field parsing for the hand-written graph dispatcher
+	"graphshape":        {},                                                     // leaf; generic JSON-shape reflection walker used by graph's nested schema artifact
+	"jsonstate":         {},                                                     // leaf; atomic JSON file load/save helper for private state stores
+	"ffmpeg":            {},                                                     // leaf; the ONE FFmpeg boundary
+	"filmtvintegration": {},                                                     // ORG-52: core-side integration test for the Film & TV migration sources (now in beamfall-plugin-filmtv). Only a doc.go package clause + a *_test.go (test imports — jobs/store/migrate + the plugin module — are skipped by the arch walk); no production imports.
+	"governor":          {},                                                     // leaf; resource arbitration counters
+	"causation":         {},                                                     // leaf; ADR-0125 server-global Integration Worker chain budget, per-worker action rate, and bounded/coalesced abort surface
+	"backup":            {"libencrypt"},                                         // leaf; ZK off-site backup transport (ADR-0115 §1/§2/§4/§5, BACKUP-1): BBK1 envelope (ephemeral DEK wrapped under BackupKey) + BucketClient seam; domain-agnostic, no store/graph/entitlement; depends only on libencrypt for the AES-256-GCM DEK wrap + EncryptStream/DecryptStream
+	"encderiv":          {"libencrypt"},                                         // ADR-0235: Encrypted Library derivative builder — loopback-only per-job source endpoint, pipe-fed fMP4 encrypted under an ephemeral per-job key into owner-only staging; domain-agnostic, no store/graph
+	"libencrypt":        {},                                                     // leaf; per-Encrypted-Library key model (ADR-0045 §2.4, ENC-2) — DEK/KEK/passphrase-KDF/Recovery-Key + Sealed/Unsealed; domain-agnostic crypto over stdlib + x/crypto, persists via a consumer-side SecretStore seam (no internal deps)
+	"store":             {"serverrole", "partyqueue", "chapters", "livesource"}, // owns SQLite, attached-authority guards (ADR-0123 §2), legacy marker identity recovery during document publication, and Live Source normalization (ADR-0244)
+	"racefixture":       {},                                                     // leaf; test-only deliberately-racy RED-proving fixture for the -race tier (ADR-0121 §3, TEST-CORE-1). Only a doc.go package clause + a *_test.go; no production imports.
+	"push":              {},                                                     // leaf; ADR-0039 push primitive — persisting registrar + APNs/FCM/Web-Push dispatcher (owns its store/HTTP/credential seams, no internal deps)
+	"release":           {},                                                     // leaf; supply-chain integrity core (PANEL-11 / ADR-0013 §A) — signed release manifest, ed25519 sign/verify, pinned trust anchor, SBOM/provenance builders; stdlib only, no internal deps
 	"reveal":            {},
 	"skins":             {},                              // leaf; user-authored color Skins (ADR-0125) — server-side WCAG-2.2 contrast math for hard-role validation, stdlib only, no internal deps
 	"compat":            {"store", "auth"},               // ADR-0171 §2.2/§2.4 Jellyfin compat route group (JFCOMPAT-3): default-off, integration-session auth via auth, store for session/lookup; no other internal deps
@@ -71,16 +75,17 @@ var archWhitelist = map[string][]string{
 	"identify":          {"store", "artwork", "scrape", "plugin", "jobs"}, // jobs: the Library-wide metadata refresh handler (CORE-1136)
 	"ingest":            {"store", "jobs", "scan", "scrape"},
 	"playback":          {"store", "auth", "ffmpeg", "governor", "streamtoken", "encderiv"},
-	"mediahttp":         {"store", "artwork", "genassets", "playback", "streamtoken", "auth"},
+	"mediahttp":         {"store", "artwork", "genassets", "photometa", "playback", "streamtoken", "auth"},
 	"proxytee":          {"store", "auth", "scrape", "streamtoken"},   // ADR-0052 §2.1: Stream-Token'd proxy-tee stream + provisional→archived promotion; origin fetch through scrape's SSRF gate
 	"offlinepack":       {"store", "auth", "streamtoken", "encderiv"}, // ADR-0098 area 6: generic, domain-agnostic Offline Pack substrate — pack rows, Pack-subject Stream Token grants, target validation, manifest building + http.HandlerFunc serving with revoke/relock/seal byte denial. Music target resolvers live in the Music plugin, registered via a core adapter; never here.
-	"photoexport":       {"store"},                                    // ADR-0045 §2.9 mode 2: bulk photo-export job substrate — emits byte-exact Custodial-Library originals + a Takeout-style sidecar manifest. Reads the plane-aware store walk; decrypts Encrypted-Library bytes through a composition-wired ByteDecryptor seam. Domain-agnostic (invariant 1): album membership is a generic (relation, kind, title) tuple.
+	"photoexport":       {"store", "photometa"},                       // ADR-0045 §2.9 mode 2: bulk photo-export job substrate — emits Custodial-Library originals (photometa strips location and device metadata while privacy.strip_photo_metadata is on, CORE-3806) + a Takeout-style sidecar manifest. Reads the plane-aware store walk; decrypts Encrypted-Library bytes through a composition-wired ByteDecryptor seam. Domain-agnostic (invariant 1): album membership is a generic (relation, kind, title) tuple.
 
 	"plugin":          {"capabilities"}, // near-leaf; package manifests validate capability IDs against the flat namespace (PLUGCONTRACT-CHAIN-1)
 	"qbittorrent":     {"store", "jobs", "jsonstate"},
 	"integrationhost": {"causation", "store", "plugin"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
 	"webhook":         {"store", "jsonstate"},           // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
 	"scrape":          {"plugin"},
+	"remoteart":       {}, // leaf; CORE-2966 registry-gated remote artwork proxy: fetches only server-registered image addresses through a consumer-side egress-guarded fetcher (scrape.Engine, adapted by app)
 
 	"watcher":      {"store"},
 	"schedule":     {"store"},

@@ -12,13 +12,17 @@ const HEADING_ID = "bf-media-chapters";
 // An audio Media's chapters on its detail page (CORE-3014): each opens the
 // player at its start, and the one holding the saved position is marked
 // current. Nothing renders until the markers arrive, or when there are none;
-// a failed read leaves the page without the list.
+// a failed read leaves the page without the list. With `playable` false (a
+// Locked item a managed Profile may only ask for, CORE-3801) the chapters are
+// listed without links, since the player would refuse them.
 export function MediaChapters({
   mediaID,
   positionSeconds,
+  playable = true,
 }: {
   mediaID: string;
   positionSeconds?: number;
+  playable?: boolean;
 }) {
   const t = useT();
   const [markers, setMarkers] = useState<{ mediaID: string; markers: PlaybackMarker[] } | null>(
@@ -48,18 +52,29 @@ export function MediaChapters({
         <span>{t("chapters")}</span>
       </h2>
       <ol className="bf-detail-chapters">
-        {chapters.map((chapter, index) => (
-          <li key={chapter.startSeconds} aria-current={chapter.current ? "true" : undefined}>
-            <Link to={`${mediaPath("watch", mediaID)}?t=${Math.floor(chapter.startSeconds)}`}>
+        {chapters.map((chapter, index) => {
+          const content = (
+            <>
               <span className="bf-detail-chapter-title">
                 {chapter.title || t("chapterNumber", { number: index + 1 })}
               </span>
               <span className="bf-detail-chapter-start">
                 {formatDuration(chapter.startSeconds) || "0:00"}
               </span>
-            </Link>
-          </li>
-        ))}
+            </>
+          );
+          return (
+            <li key={chapter.startSeconds} aria-current={chapter.current ? "true" : undefined}>
+              {playable ? (
+                <Link to={`${mediaPath("watch", mediaID)}?t=${Math.floor(chapter.startSeconds)}`}>
+                  {content}
+                </Link>
+              ) : (
+                <div className="bf-detail-chapter-row">{content}</div>
+              )}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

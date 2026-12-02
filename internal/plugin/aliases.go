@@ -20,6 +20,7 @@ type (
 	SectionSpec          = sdk.SectionSpec
 	FilterOption         = sdk.FilterOption
 	SourceSpec           = sdk.SourceSpec
+	CreditRoleSpec       = sdk.CreditRoleSpec
 	EntityFilter         = sdk.EntityFilter
 	MediaFieldRoute      = sdk.MediaFieldRoute
 	ScraperSpec          = sdk.ScraperSpec
@@ -32,6 +33,10 @@ type (
 	Candidate            = sdk.Candidate
 	ParsedMedia          = sdk.ParsedMedia
 	MatchScorer          = sdk.MatchScorer
+	LiveSourceProvider   = sdk.LiveSourceProvider
+	LiveSource           = sdk.LiveSource
+	ScheduleSlot         = sdk.ScheduleSlot
+	ScheduleWindow       = sdk.ScheduleWindow
 )
 
 func ArtworkSlots() []string                 { return sdk.ArtworkSlots() }
@@ -44,17 +49,22 @@ func SourceKinds() []string                  { return sdk.SourceKinds() }
 func AvailabilityValues() []string           { return sdk.AvailabilityValues() }
 func WatchedByAnyProfileValues() []string    { return sdk.WatchedByAnyProfileValues() }
 func ValuedSourceKinds() map[string][]string { return sdk.ValuedSourceKinds() }
-func FieldTypes() []string                   { return sdk.FieldTypes() }
-func AuthStyleForms() []string               { return sdk.AuthStyleForms() }
-func TransformKinds() []string               { return sdk.TransformKinds() }
-func FilterableSourceKinds() []string        { return sdk.FilterableSourceKinds() }
-func PermissionKinds() []string              { return sdk.PermissionKinds() }
+
+// OptionalValueSourceKinds re-exports the SDK's optional-value Source kinds
+// (next-up's media class).
+func OptionalValueSourceKinds() map[string][]string { return sdk.OptionalValueSourceKinds() }
+func FieldTypes() []string                          { return sdk.FieldTypes() }
+func AuthStyleForms() []string                      { return sdk.AuthStyleForms() }
+func TransformKinds() []string                      { return sdk.TransformKinds() }
+func FilterableSourceKinds() []string               { return sdk.FilterableSourceKinds() }
+func PermissionKinds() []string                     { return sdk.PermissionKinds() }
 
 const (
 	IdentificationPolicyQueue = sdk.IdentificationPolicyQueue
 	MediaFieldKeyPrefix       = sdk.MediaFieldKeyPrefix
 	MediaKindName             = sdk.MediaKindName
 	FeatureAudioStation       = sdk.FeatureAudioStation
+	FeatureLiveSource         = sdk.FeatureLiveSource
 )
 
 func L(value string) LocaleString { return sdk.L(value) }

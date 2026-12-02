@@ -138,4 +138,52 @@ package store
 // entity-query hot path.
 // CORE-2968 adds 0135_subscription_seen_feed_position for Subscription
 // retention ranking and audit recovery, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 131
+// CORE-3310 adds 0136_player_profile_binding for durable Device player bindings
+// and Player Profile walk-up policy, off the entity-query hot path.
+// CORE-3311 adds 0137_player_controllers for Player Profile controller lists
+// and display last-seen tracking, off the entity-query hot path.
+// CORE-3313 adds 0138_reveal_generation on auth_session for restricted streams.
+// Home customization adds 0139_home_config for per-Profile and template Home layouts.
+// CORE-0706 adds 0140_subscription_entry_collision, the durable review queue
+// for a feed GUID offered for a second file, off the entity-query hot path.
+// CORE-0706 adds 0141_identification_revision, the immutable per-Media
+// identification revisions and idempotency receipts, written by identification
+// commits and read by their replay check, off the entity-query hot path.
+// CORE-0706 adds 0142_artwork_action, the pending post-commit artwork actions
+// written by identification commits and drained by the artwork worker and its
+// restart replay, off the entity-query hot path.
+// CORE-3618 adds 0143_profile_owner_and_fixed_session: immutable per-Profile
+// owner_id, retired_profile_id table, and auth_session.profile_fixed with
+// immutability triggers, off the entity-query hot path.
+// CORE-3647 adds 0144_multipart_duration for the precise grouped Media runtime.
+// CORE-3652 adds 0145_library_download_root, the roots Subscriptions downloaded
+// into, read by Library on the direct byte route's open, off the entity-query
+// hot path.
+// CORE-3667 adds 0146 subscription notification preferences, inbox batch size
+// and a receipt ledger scoped to the catalogue write path.
+// CORE-2654 adds 0147 to cover the per-device auth session lookup.
+// CORE-3736 adds 0148 for single-use Offline Pack ciphertext download grants.
+// CORE-3736 adds 0149 to bind download grants to frozen Parts and member
+// Libraries and scope relock invalidation, off the entity-query hot path.
+// CORE-3736 adds 0150 to revoke outstanding grants on Library restriction,
+// off the entity-query hot path.
+// CORE-2965 adds 0151_media_document, the chapters and transcript documents
+// feed items link, written by the subscription poller and read by the lyrics
+// read, off the entity-query hot path.
+// CORE-2965 adds 0152_media_document_publication to retry legacy document
+// rows whose derived data may be missing, off the entity-query hot path.
+// CORE-2965 adds 0153_marker_source_identity for feed chapter overrides,
+// off the entity-query hot path.
+// CORE-2794 adds 0154_artwork_action_owner to bind pending artwork actions to
+// the Library that queued them, off the entity-query hot path.
+// CORE-3748 adds 0155_activity_outbox, audit rows committed with an artwork
+// pick and appended to the events log from there, off the entity-query hot
+// path.
+// CORE-3772 adds 0156_live_source: the media.live flag, the live_lineup window,
+// live_source rows holding opaque locators and rolling schedule_slot rows.
+// CORE-3773 adds 0157_live_refresh, one guide refresh outcome row per live
+// Library read by Library health, off the entity-query hot path.
+// CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
+// chosen cover of a static Collection, read only by Collection reads and the
+// collection Source, off the entity-query hot path.
+const schemaFreezeCatalogMigrations = 154

@@ -33,6 +33,9 @@ const (
 	LibraryBrowseSortAudienceScore = "audience-score"
 	// LibraryBrowseSortPlays orders by the requesting Profile's play count.
 	LibraryBrowseSortPlays = "plays"
+	// LibraryBrowseSortField orders by the text Media field SortField names,
+	// then by title; items without a value sort last (CORE-3362).
+	LibraryBrowseSortField = "field"
 )
 
 // releaseDateField is the core-conventional Media date field a client renders
@@ -50,9 +53,13 @@ const (
 // LibraryBrowseQuery selects, filters, sorts and pages every Media of one
 // Library the caller may see.
 type LibraryBrowseQuery struct {
-	LibraryID  LibraryID
-	ProfileID  ProfileID
-	Sort       string
+	LibraryID LibraryID
+	ProfileID ProfileID
+	Sort      string
+	// SortField is the text Media field a "field" sort orders and
+	// letter-indexes by. The caller checks the Library's plugin declares it
+	// Sortable; the store reads it as stored.
+	SortField  string
 	Descending bool
 	// Seed keys the "random" sort; the same seed always yields the same order.
 	Seed string
@@ -71,21 +78,41 @@ type LibraryBrowseQuery struct {
 	// Text keeps only items whose title or sort title holds every word of
 	// it, ignoring case, accents and punctuation (CORE-2568); "" keeps all.
 	Text string
+	// TextFields names text Media fields Text also matches: an item matches
+	// when every word is in its title, or in its title and these fields'
+	// values together (CORE-3362). The caller passes only Searchable fields.
+	TextFields []string
 	// FacetEntityKinds names the Entity Kinds whose titles are reported as
 	// facet values, in this order. Empty reports none.
 	FacetEntityKinds []string
 	// FacetMembers retains membership only for category browse-unit counts.
 	FacetMembers bool
-	Limit        int
-	Offset       int
+	// FieldFilters AND-composes exact text Media field values: an item stays
+	// when, for every named field, one of its values equals the given one
+	// (CORE-3369). The caller passes only Filterable text fields.
+	FieldFilters map[string]string
+	// FacetFields names text Media fields whose values are reported as facet
+	// values, in this order, counted over the Library before any filter.
+	FacetFields []string
+	Limit       int
+	Offset      int
 }
 
 // LibraryBrowseFacets are the filter values present in the Library's visible
 // set, before any filter is applied, so a client offers only choices that exist.
 type LibraryBrowseFacets struct {
 	Entities  []LibraryBrowseEntityFacet
+	Fields    []LibraryBrowseFieldFacet
 	Decades   []int
 	Qualities []string
+}
+
+// LibraryBrowseFieldFacet is one text Media field's values in the Library,
+// most items first then by value, with the item count of each.
+type LibraryBrowseFieldFacet struct {
+	Field  string
+	Values []string
+	Counts []int
 }
 
 // LibraryBrowseEntityFacet is the titles of one Entity Kind that the visible
@@ -106,7 +133,8 @@ type LibraryBrowseResult struct {
 	Items  []SourceItem
 	Facets LibraryBrowseFacets
 	// Letters is where each title initial starts in the filtered set, for a
-	// title sort only; any other order leaves it empty.
+	// title sort, or each field-value initial for a field sort; any other
+	// order leaves it empty.
 	Letters []LibraryBrowseLetter
 }
 
@@ -129,6 +157,10 @@ type libraryBrowseCandidate struct {
 	plays    int64
 	// sortTitle is the admin- or provider-set sort title, "" when none is set.
 	sortTitle string
+	// field is the SortField value, "" when the item has none; fieldText the
+	// TextFields values Text also matches.
+	field     string
+	fieldText []string
 }
 
 // titleKey is the title a candidate sorts and letter-indexes by: its sort
@@ -146,7 +178,7 @@ func ValidLibraryBrowseSort(sortKey string) bool {
 	case "", LibraryBrowseSortTitle, LibraryBrowseSortYear, LibraryBrowseSortAdded,
 		LibraryBrowseSortDuration, LibraryBrowseSortLastWatched, LibraryBrowseSortRandom,
 		LibraryBrowseSortRating, LibraryBrowseSortReleaseDate, LibraryBrowseSortAudienceScore,
-		LibraryBrowseSortPlays:
+		LibraryBrowseSortPlays, LibraryBrowseSortField:
 		return true
 	}
 	return false
@@ -212,7 +244,14 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		}
 		result.Facets.Entities = append(result.Facets.Entities, facet)
 	}
+	candidates, result.Facets.Fields, err = libraryBrowseFieldFacets(ctx, reader, visible, query, candidates)
+	if err != nil {
+		return empty, err
+	}
 
+	if err := libraryBrowseTextFields(ctx, reader, visible, query, candidates); err != nil {
+		return empty, err
+	}
 	candidates = filterLibraryBrowseText(candidates, query.Text)
 	for i := range query.EntityFilters {
 		related, err := libraryBrowseCandidates(ctx, reader, certify, visible, &query.EntityFilters[i], nil)
@@ -232,8 +271,13 @@ func (s *Store) LibraryBrowse(ctx context.Context, filter LibraryFilter, query L
 		return !libraryBrowseMatches(c, query)
 	})
 	sortLibraryBrowse(candidates, query)
-	if query.Sort == "" || query.Sort == LibraryBrowseSortTitle {
-		result.Letters = libraryBrowseLetters(candidates)
+	switch query.Sort {
+	case "", LibraryBrowseSortTitle:
+		result.Letters = libraryBrowseLetters(candidates, libraryBrowseCandidate.titleKey)
+	case LibraryBrowseSortField:
+		// Items without a value trail the order and open no bucket.
+		valued := candidates[:len(candidates)-countBlankField(candidates)]
+		result.Letters = libraryBrowseLetters(valued, func(c libraryBrowseCandidate) string { return c.field })
 	}
 
 	result.Total = len(candidates)
@@ -342,7 +386,15 @@ func (s *Store) libraryBrowseUnmutedLocked(ctx context.Context, relations *sql.D
 	return slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool { return !keep[c.item.ID] }), nil
 }
 
-func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID ProfileID, candidates []libraryBrowseCandidate) error {
+type browseProgress struct {
+	watched     bool
+	inProgress  bool
+	lastWatched int64
+	lastPlayed  int64
+	plays       int64
+}
+
+func (s *Store) browseProgressLocked(ctx context.Context, profileID ProfileID) (map[MediaID]browseProgress, error) {
 	rows, err := s.eventsR.QueryContext(ctx, `
 		SELECT media_id, watched, position_seconds, channel_context,
 		       last_played_at_ms, updated_at_ms, play_count
@@ -350,23 +402,17 @@ func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID Profi
 		WHERE profile_id = ?
 	`, profileID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	type progress struct {
-		watched     bool
-		inProgress  bool
-		lastWatched int64
-		plays       int64
-	}
-	byMedia := map[MediaID]progress{}
+	byMedia := map[MediaID]browseProgress{}
 	for rows.Next() {
 		var id MediaID
 		var watched, position, channelContext int
 		var played sql.NullInt64
 		var updated, plays int64
 		if err := rows.Scan(&id, &watched, &position, &channelContext, &played, &updated, &plays); err != nil {
-			return err
+			return nil, err
 		}
 		// A real play time always counts. Without one the row's update time
 		// stands in, unless nothing is watched on it: that is a cleared mark.
@@ -377,14 +423,20 @@ func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID Profi
 		case watched != 0 || position != 0:
 			last = updated
 		}
-		byMedia[id] = progress{
+		byMedia[id] = browseProgress{
 			watched:     watched != 0,
 			inProgress:  watched == 0 && position >= resumeFloorSeconds && channelContext == 0,
 			lastWatched: last,
+			lastPlayed:  played.Int64,
 			plays:       max(plays, 0),
 		}
 	}
-	if err := rows.Err(); err != nil {
+	return byMedia, rows.Err()
+}
+
+func (s *Store) libraryBrowseProgressLocked(ctx context.Context, profileID ProfileID, candidates []libraryBrowseCandidate) error {
+	byMedia, err := s.browseProgressLocked(ctx, profileID)
+	if err != nil {
 		return err
 	}
 	for i := range candidates {
@@ -517,31 +569,36 @@ func libraryBrowseAudienceScores(ctx context.Context, reader *sql.DB, visible []
 
 // libraryBrowseRatingsLocked attaches the Profile's own Media ratings.
 func (s *Store) libraryBrowseRatingsLocked(ctx context.Context, profileID ProfileID, candidates []libraryBrowseCandidate) error {
-	rows, err := s.eventsR.QueryContext(ctx, `
-		SELECT target_id, rating
-		FROM item_rating
-		WHERE profile_id = ? AND target_kind = ?
-	`, profileID, ItemTargetMedia)
+	byMedia, err := s.browseRatingsLocked(ctx, profileID, ItemTargetMedia)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	byMedia := map[MediaID]int{}
-	for rows.Next() {
-		var id MediaID
-		var rating int
-		if err := rows.Scan(&id, &rating); err != nil {
-			return err
-		}
-		byMedia[id] = rating
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for i := range candidates {
 		candidates[i].rating = byMedia[candidates[i].item.ID]
 	}
 	return nil
+}
+
+func (s *Store) browseRatingsLocked(ctx context.Context, profileID ProfileID, kind string) (map[MediaID]int, error) {
+	rows, err := s.eventsR.QueryContext(ctx, `
+		SELECT target_id, rating
+		FROM item_rating
+		WHERE profile_id = ? AND target_kind = ?
+	`, profileID, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ratings := map[MediaID]int{}
+	for rows.Next() {
+		var id MediaID
+		var rating int
+		if err := rows.Scan(&id, &rating); err != nil {
+			return nil, err
+		}
+		ratings[id] = rating
+	}
+	return ratings, rows.Err()
 }
 
 // libraryBrowseEntityTitles lists the Entities of one kind that at least one
@@ -685,7 +742,10 @@ func filterLibraryBrowseText(candidates []libraryBrowseCandidate, text string) [
 		return true
 	}
 	return slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool {
-		return !holdsAll(c.item.Title) && (c.sortTitle == "" || !holdsAll(c.sortTitle))
+		if holdsAll(c.item.Title) || (c.sortTitle != "" && holdsAll(c.sortTitle)) {
+			return false
+		}
+		return len(c.fieldText) == 0 || !holdsAll(c.item.Title+" "+strings.Join(c.fieldText, " "))
 	})
 }
 
@@ -768,6 +828,9 @@ func sortLibraryBrowse(candidates []libraryBrowseCandidate, query LibraryBrowseQ
 		key = func(c libraryBrowseCandidate) int64 { return c.audience }
 	case LibraryBrowseSortPlays:
 		key = func(c libraryBrowseCandidate) int64 { return c.plays }
+	case LibraryBrowseSortField:
+		sortLibraryBrowseField(candidates, query.Descending, byTitle)
+		return
 	}
 	slices.SortFunc(candidates, func(a, b libraryBrowseCandidate) int {
 		if key == nil {
@@ -892,4 +955,172 @@ func (s *Store) libraryVisibleSetLocked(ctx context.Context, filter LibraryFilte
 	}
 	set.candidates = candidates
 	return set, nil
+}
+
+// libraryBrowseTextFields attaches the text Media field values a field sort
+// orders by and a text filter also matches. It reads nothing when the query
+// needs neither.
+func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []LibraryID, query LibraryBrowseQuery, candidates []libraryBrowseCandidate) error {
+	at := make(map[MediaID]int, len(candidates))
+	for i, c := range candidates {
+		at[c.item.ID] = i
+	}
+	if query.Sort == LibraryBrowseSortField && query.SortField != "" {
+		err := libraryBrowseFieldRows(ctx, reader, "media_field_text", "value", query.SortField, visible, func(rows *sql.Rows) error {
+			var id MediaID
+			var value string
+			if err := rows.Scan(&id, &value); err != nil {
+				return err
+			}
+			if i, ok := at[id]; ok {
+				candidates[i].field = strings.TrimSpace(value)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(query.Text) == "" {
+		return nil
+	}
+	for _, field := range query.TextFields {
+		err := libraryBrowseFieldRows(ctx, reader, "media_field_text", "value", field, visible, func(rows *sql.Rows) error {
+			var id MediaID
+			var value string
+			if err := rows.Scan(&id, &value); err != nil {
+				return err
+			}
+			if i, ok := at[id]; ok && value != "" {
+				candidates[i].fieldText = append(candidates[i].fieldText, value)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sortLibraryBrowseField orders candidates by their field value, ignoring
+// case, then by title in the same direction. Items without a value sort last
+// in both directions, by title.
+func sortLibraryBrowseField(candidates []libraryBrowseCandidate, descending bool, byTitle func(a, b libraryBrowseCandidate) int) {
+	keys := make(map[MediaID]string, len(candidates))
+	for _, c := range candidates {
+		keys[c.item.ID] = strings.ToLower(c.field)
+	}
+	slices.SortFunc(candidates, func(a, b libraryBrowseCandidate) int {
+		ka, kb := keys[a.item.ID], keys[b.item.ID]
+		switch {
+		case ka == "" && kb == "":
+			return byTitle(a, b)
+		case ka == "":
+			return 1
+		case kb == "":
+			return -1
+		}
+		cmp := strings.Compare(ka, kb)
+		if cmp == 0 {
+			cmp = byTitle(a, b)
+		}
+		if descending {
+			return -cmp
+		}
+		return cmp
+	})
+}
+
+func countBlankField(candidates []libraryBrowseCandidate) int {
+	n := 0
+	for _, c := range candidates {
+		if c.field == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// maxLibraryBrowseFieldFacetValues caps the values one field facet reports,
+// most items first, so a free-text field cannot make the facet Library-sized.
+const maxLibraryBrowseFieldFacetValues = 50
+
+// topLibraryBrowseFieldValues orders a field's values most items first, then
+// by value, keeping at most maxLibraryBrowseFieldFacetValues.
+func topLibraryBrowseFieldValues(counts map[string]int) ([]string, []int) {
+	values := make([]string, 0, len(counts))
+	for value := range counts {
+		values = append(values, value)
+	}
+	slices.SortFunc(values, func(a, b string) int {
+		if counts[a] != counts[b] {
+			return counts[b] - counts[a]
+		}
+		return strings.Compare(a, b)
+	})
+	if len(values) > maxLibraryBrowseFieldFacetValues {
+		values = values[:maxLibraryBrowseFieldFacetValues]
+	}
+	counted := make([]int, len(values))
+	for i, value := range values {
+		counted[i] = counts[value]
+	}
+	return values, counted
+}
+
+// libraryBrowseFieldFacets reports query.FacetFields over candidates, then
+// drops the candidates query.FieldFilters rule out. It reads each named
+// field once and nothing when the query names none.
+func libraryBrowseFieldFacets(ctx context.Context, reader *sql.DB, visible []LibraryID, query LibraryBrowseQuery, candidates []libraryBrowseCandidate) ([]libraryBrowseCandidate, []LibraryBrowseFieldFacet, error) {
+	facets := []LibraryBrowseFieldFacet{}
+	if len(query.FacetFields) == 0 && len(query.FieldFilters) == 0 {
+		return candidates, facets, nil
+	}
+	fields := slices.Clone(query.FacetFields)
+	for field := range query.FieldFilters {
+		if !slices.Contains(fields, field) {
+			fields = append(fields, field)
+		}
+	}
+	values := make(map[string]map[MediaID][]string, len(fields))
+	for _, field := range fields {
+		byMedia := map[MediaID][]string{}
+		err := libraryBrowseFieldRows(ctx, reader, "media_field_text", "value", field, visible, func(rows *sql.Rows) error {
+			var id MediaID
+			var value string
+			if err := rows.Scan(&id, &value); err != nil {
+				return err
+			}
+			byMedia[id] = append(byMedia[id], value)
+			return nil
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		values[field] = byMedia
+	}
+	for _, field := range query.FacetFields {
+		counts := map[string]int{}
+		for _, c := range candidates {
+			for _, value := range slices.Compact(slices.Sorted(slices.Values(values[field][c.item.ID]))) {
+				if strings.TrimSpace(value) != "" {
+					counts[value]++
+				}
+			}
+		}
+		ranked, counted := topLibraryBrowseFieldValues(counts)
+		facets = append(facets, LibraryBrowseFieldFacet{Field: field, Values: ranked, Counts: counted})
+	}
+	if len(query.FieldFilters) > 0 {
+		candidates = slices.DeleteFunc(candidates, func(c libraryBrowseCandidate) bool {
+			for field, want := range query.FieldFilters {
+				if !slices.Contains(values[field][c.item.ID], want) {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	return candidates, facets, nil
 }

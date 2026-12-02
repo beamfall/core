@@ -1,9 +1,10 @@
 import { ChevronRight, Folder } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
+import { useEngagementEpoch } from "../actions";
 import { LibraryDisplayToggle, useLibraryViewMode } from "../components/LibraryDisplayToggle";
 import { LibraryHeader } from "../components/LibraryPivots";
 import { MediaItemCard } from "../components/MediaItemCard";
@@ -45,24 +46,52 @@ export function LibraryFolders({
   const [loadingMore, setLoadingMore] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
   const [viewMode, chooseViewMode] = useLibraryViewMode(libraryID);
+  const engagementEpoch = useEngagementEpoch();
+  const folderKey = `${libraryID}\n${path}\n${retryTick}`;
+  const seenFolderKeyRef = useRef(folderKey);
+  const pageRef = useRef<LibraryFolderPage | null>(null);
+  pageRef.current = page;
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
+    loadSeqRef.current += 1;
+    const sameFolder = seenFolderKeyRef.current === folderKey;
+    seenFolderKeyRef.current = folderKey;
+    const loadedCount = sameFolder ? (pageRef.current?.items.length ?? 0) : 0;
+    if (!sameFolder) {
+      pageRef.current = null;
+      setPage(null);
+      setFailed(false);
+    }
     const controller = new AbortController();
-    setPage(null);
-    setFailed(false);
-    fetchLibraryFolder(
-      { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: 0 },
-      controller.signal,
-    )
-      .then(setPage)
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
+    (async () => {
+      const first = await fetchLibraryFolder(
+        { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: 0 },
+        controller.signal,
+      );
+      const items = [...first.items];
+      const target = Math.min(loadedCount, first.total);
+      while (items.length > 0 && items.length < target && !controller.signal.aborted) {
+        const next = await fetchLibraryFolder(
+          { libraryID, path, limit: LIBRARY_FOLDER_PAGE, offset: items.length },
+          controller.signal,
+        );
+        if (next.items.length === 0) break;
+        items.push(...next.items);
+      }
+      if (!controller.signal.aborted) {
+        setPage({ ...first, items });
+        setFailed(false);
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted && !pageRef.current) setFailed(true);
+    });
     return () => controller.abort();
-  }, [libraryID, path, retryTick]);
+  }, [folderKey, libraryID, path, engagementEpoch]);
 
   async function loadMore() {
     if (!page) return;
+    const loadSeq = loadSeqRef.current;
     setLoadingMore(true);
     try {
       const next = await fetchLibraryFolder({
@@ -71,13 +100,14 @@ export function LibraryFolders({
         limit: LIBRARY_FOLDER_PAGE,
         offset: page.items.length,
       });
+      if (loadSeq !== loadSeqRef.current) return;
       setPage((current) =>
         current && current.path === next.path
           ? { ...current, total: next.total, items: [...current.items, ...next.items] }
           : current,
       );
     } catch {
-      setFailed(true);
+      if (loadSeq === loadSeqRef.current) setFailed(true);
     } finally {
       setLoadingMore(false);
     }
@@ -99,7 +129,7 @@ export function LibraryFolders({
 
   return (
     <AppShell actions={<ViewerActions />}>
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-4">
         <LibraryHeader
           nodeID={nodeID}
           libraryID={libraryID}
@@ -116,28 +146,31 @@ export function LibraryFolders({
             </p>
           }
         />
-        {switcher}
 
-        <nav aria-label={t("libraryFoldersPathLabel")}>
-          <ol className="bf-crumbs">
-            {/* The root list is a step back only when it lists more than one root. */}
-            {(page ? page.rootCount > 1 || !page.path : !path) && (
-              <Crumb
-                label={t("libraryFoldersAll")}
-                search={folderSearch()}
-                current={page ? !page.path : !path}
-              />
-            )}
-            {crumbs.map((crumb, index) => (
-              <Crumb
-                key={crumb.path}
-                label={crumb.name}
-                search={folderSearch(crumb.path)}
-                current={index === crumbs.length - 1}
-              />
-            ))}
-          </ol>
-        </nav>
+        <div className="bf-folder-toolbar">
+          {switcher}
+          {switcher && <span aria-hidden="true" className="bf-folder-toolbar-sep" />}
+          <nav aria-label={t("libraryFoldersPathLabel")}>
+            <ol className="bf-crumbs">
+              {/* The root list is a step back only when it lists more than one root. */}
+              {(page ? page.rootCount > 1 || !page.path : !path) && (
+                <Crumb
+                  label={t("libraryFoldersAll")}
+                  search={folderSearch()}
+                  current={page ? !page.path : !path}
+                />
+              )}
+              {crumbs.map((crumb, index) => (
+                <Crumb
+                  key={crumb.path}
+                  label={crumb.name}
+                  search={folderSearch(crumb.path)}
+                  current={index === crumbs.length - 1}
+                />
+              ))}
+            </ol>
+          </nav>
+        </div>
 
         {failed && (
           <div role="alert" className="bf-empty flex flex-col gap-3">
@@ -158,12 +191,14 @@ export function LibraryFolders({
             {page.folders.map((folder) => (
               <li key={folder.path}>
                 <Link to={{ search: folderSearch(folder.path) }} className="bf-folder">
-                  <Folder aria-hidden className="size-5 shrink-0" />
-                  <span className="bf-folder-name">{folder.name}</span>
+                  <Folder aria-hidden className="bf-folder-icon size-4 shrink-0" />
+                  <span className="bf-folder-name">
+                    <span>{folder.name}</span>
+                  </span>
                   <span className="bf-folder-count">
                     {t("libraryBrowseCount", { count: folder.mediaCount })}
                   </span>
-                  <ChevronRight aria-hidden className="size-4 shrink-0" />
+                  <ChevronRight aria-hidden className="bf-folder-chevron size-4 shrink-0" />
                 </Link>
               </li>
             ))}

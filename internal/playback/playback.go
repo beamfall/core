@@ -342,9 +342,13 @@ type InfoResponse struct {
 	Streams             []StreamChoice `json:"streams"`
 	Timeline            Timeline       `json:"timeline"`
 	// Parts is the negotiated Version's ordered Parts, which play
-	// back-to-back as one timeline. A single-file item carries one Part; clients
-	// that ignore it play the first (primary) Part as today. Omitted when the
-	// item is unavailable.
+	// back-to-back as one timeline. Present only for a multi-Part Version (and
+	// an image's single Part); clients that ignore it play the first (primary)
+	// Part only. When every Part direct-plays for this client, each Part
+	// carries its duration and book-wide start offset and streams from the
+	// direct-play URL plus "/parts/" and its selector (CORE-3636); otherwise
+	// neither, and only the primary file streams. Omitted when the item is
+	// unavailable.
 	Parts []PartInfo `json:"parts,omitempty"`
 	// Versions lists the Media's Versions when it has two or more, marking the
 	// negotiated one selected, so a client can offer a version picker. Omitted
@@ -429,6 +433,10 @@ type InfoResponse struct {
 	// (the streams then play unadjusted). Stream positions are then song
 	// positions divided by the tempo; Timeline stays in song positions.
 	Adjustment *PlaybackAdjustment `json:"adjustment,omitempty"`
+	// GrantID is the server-issued playback grant ID for player-bound displays
+	// (ADR-0240 D5). Displays pass it back on progress/completion reports so
+	// reports are fenced per grant and attributed server-side.
+	GrantID string `json:"grantID,omitempty"`
 }
 
 // CaptionTrack is one caption track surfaced in playbackInfo. Sidecar tracks use
@@ -627,26 +635,37 @@ type Timeline struct {
 	// PositionSeconds is the Profile's resume point; zero when unwatched,
 	// watched, or unknown.
 	PositionSeconds int `json:"positionSeconds,omitempty"`
+	// ResumableAudio reports the owning plugin's resume posture for audio.
+	ResumableAudio bool `json:"resumableAudio,omitempty"`
+	// PausedAtMS is the pausing client's Unix millisecond timestamp, retained
+	// for compatibility. Use PausedForMS to compute the rewind.
+	PausedAtMS int64 `json:"pausedAtMS,omitempty"`
+	// PausedForMS is the server-measured age of the saved pause, when known.
+	PausedForMS *int64 `json:"pausedForMS,omitempty"`
 }
 
 // Service owns playbackInfo decisions.
 type Service struct {
-	store         *store.Store
-	tokens        *streamtoken.Service
-	now           func() time.Time
-	sessions      *Sessions
-	assets        AssetsLocator
-	roster        PartyRoster
-	selector      *SelectorService
-	sealed        SealedPredicate
-	quirks        QuirkDB
-	composer      PictureComposer
-	composedCache string
-	observed      observations
+	store          *store.Store
+	auth           *auth.Service
+	tokens         *streamtoken.Service
+	now            func() time.Time
+	sessions       *Sessions
+	assets         AssetsLocator
+	roster         PartyRoster
+	selector       *SelectorService
+	sealed         SealedPredicate
+	resumableAudio func(context.Context, store.LibraryID) bool
+	quirks         QuirkDB
+	composer       PictureComposer
+	composedCache  string
+	observed       observations
 
 	decisionLookup decisionLookup
 	feedStreams    FeedStreamRegistrar
 	feedEntries    feedEntryLookup
+	feedPreviews   FeedPreviewLookup
+	partDurations  partDurationCache
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -715,6 +734,11 @@ func (s *Service) SetSealed(sealed SealedPredicate) {
 	s.sealed = sealed
 }
 
+// SetResumableAudio supplies the owning plugin's resume posture at composition.
+func (s *Service) SetResumableAudio(resumable func(context.Context, store.LibraryID) bool) {
+	s.resumableAudio = resumable
+}
+
 // SetAssets wires the Generated Assets locator so playbackInfo can advertise
 // trickplay, preview clip, and Marker thumbnail URLs. Optional; nil (the
 // default) omits the assets block.
@@ -740,6 +764,15 @@ func (s *Service) SetSessions(sessions *Sessions) {
 // nil (the default) leaves the capacity refusal unchanged.
 func (s *Service) SetPartyRoster(roster PartyRoster) {
 	s.roster = roster
+	if s.sessions != nil {
+		s.sessions.SetPartyRoster(roster)
+	}
+}
+
+// SetAuth wires the auth service for becoming-current originator playback
+// authorization checks on Player displays (ADR-0240 D4, D5).
+func (s *Service) SetAuth(authService *auth.Service) {
+	s.auth = authService
 }
 
 // SetQuirks installs a device-quirks database, replacing the
@@ -849,6 +882,14 @@ type decision struct {
 	// adjustment is the pitch shift and tempo change the streams encode; zero
 	// when none was requested or it does not apply to this decision.
 	adjustment ffmpeg.AudioAdjust
+	// credentialExpiresAt is when the decision's primary credential expires,
+	// zero where it decides none. A player's persisted grant lives at least
+	// as long, even when the timeline runtime that would otherwise set it is
+	// unknown (CORE-3636).
+	credentialExpiresAt time.Time
+	// grantID is the server-issued playback_grant ID when serving a player
+	// display (ADR-0240 D5).
+	grantID string
 }
 
 // PartInfo is one ordered Part of the negotiated Version. Parts play
@@ -857,13 +898,24 @@ type decision struct {
 // position without exposing any path or content fingerprint, and resolves to the
 // file plane only server-side under current authorization. Ordinal is its
 // 0-based timeline position. The raw content fingerprint is never client-visible.
+//
+// When every Part of the Version direct-plays (CORE-3636), a client streams a
+// Part by appending "/parts/" + Selector to the direct-play stream URL;
+// DurationSeconds is the Part's own runtime and StartSeconds its offset on
+// the book-wide timeline (the sum of the earlier Parts' durations), so a
+// client can lay the Parts out as one timeline. Otherwise both are omitted
+// and the Part route refuses the selector.
 type PartInfo struct {
-	Ordinal  int    `json:"ordinal"`
-	Selector string `json:"selector"`
+	Ordinal         int      `json:"ordinal"`
+	Selector        string   `json:"selector"`
+	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
+	StartSeconds    *float64 `json:"startSeconds,omitempty"`
 	// versionLabel and partOrdinal are the internal coordinates the selector is
 	// minted from; they are never marshaled (the selector is the only wire form).
 	versionLabel string
 	partOrdinal  int
+	// file is the Part's catalog file, probed for its runtime; never marshaled.
+	file store.MediaFile
 }
 
 // mintSelectors stamps each Part's opaque Selector from its internal coordinates,
@@ -952,6 +1004,7 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 		// item it fetched.
 		BehaviorFlags: ov.flags,
 		Adjustment:    playbackAdjustment(main.adjustment),
+		GrantID:       main.grantID,
 	}
 	if main.overlayApplied {
 		resp.AppliedQuirks = ov.overrideIDs
@@ -964,7 +1017,8 @@ func (s *Service) Info(ctx context.Context, scope auth.Scope, req InfoRequest) (
 	resp.Loudness = main.loudnessInfo
 	resp.SelectedSubtitleTrack = main.subtitles.selection
 	resp.SubtitlesUnavailableReason = main.subtitles.unavailableReason
-	if nextID := strings.TrimSpace(req.NextMediaID); nextID != "" {
+	// Commanded and party eligibility is evaluated when an item becomes current.
+	if nextID := strings.TrimSpace(req.NextMediaID); nextID != "" && (!scope.IsPlayerBound() || scope.WalkUpEnabled) {
 		// Best-effort: any next item that cannot be served — unknown,
 		// outside the session scope, or with no playable file — is silently
 		// omitted; current playback is never affected.
@@ -1029,7 +1083,17 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 	if mediaID == "" {
 		return PreviewInfoResponse{}, ErrInvalidRequest
 	}
-	media, err := s.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
+	filter := scope.LibraryFilter()
+	var previewBinding string
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		var err error
+		previewBinding, err = s.store.PlayerPreviewBinding(ctx, scope.PlayerProfileID, scope.SessionID, store.MediaID(mediaID), scope.PlayerBindingGeneration, s.playerOriginatorPolicy())
+		if err != nil || previewBinding == "" {
+			return PreviewInfoResponse{}, err
+		}
+		filter = scope.PlaybackFilter()
+	}
+	media, err := s.store.Media(ctx, store.MediaID(mediaID), filter)
 	if err != nil {
 		var validation store.ValidationError
 		if errors.As(err, &validation) {
@@ -1041,7 +1105,7 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 	if s.sealed != nil && s.sealed(media.LibraryID) {
 		return PreviewInfoResponse{}, nil
 	}
-	file, err := s.store.PrimaryMediaFile(ctx, media.ID, scope.LibraryFilter())
+	file, err := s.store.PrimaryMediaFile(ctx, media.ID, filter)
 	if err != nil {
 		return PreviewInfoResponse{MediaID: string(media.ID)}, nil
 	}
@@ -1051,12 +1115,13 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 	}
 	expiresAt := s.now().Add(time.Hour).UTC()
 	assets, err := s.assetsInfo(ctx, streamtoken.Grant{
-		MediaID:    media.ID,
-		DeviceID:   scope.DeviceID,
-		SessionID:  scope.SessionID,
-		ProfileID:  scope.ProfileID,
-		Restricted: restricted,
-		ExpiresAt:  expiresAt,
+		MediaID:              media.ID,
+		DeviceID:             scope.DeviceID,
+		SessionID:            scope.SessionID,
+		ProfileID:            scope.ProfileID,
+		PlayerPreviewBinding: previewBinding,
+		Restricted:           restricted,
+		ExpiresAt:            expiresAt,
 	}, file.ContentFingerprint, false, expiresAt)
 	if err != nil {
 		return PreviewInfoResponse{}, err
@@ -1078,13 +1143,43 @@ func (s *Service) PreviewInfo(ctx context.Context, scope auth.Scope, req Preview
 // adjust is the requested pitch shift and tempo change; it applies only to an
 // audio Media served through a transcode, which it then forces.
 func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope, mediaID, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust) (dec decision, err error) {
-	media, err := s.decisionLookup.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
+	lookupFilter := scope.LibraryFilter()
+	var commandRevision int64
+	if scope.IsPlayerBound() {
+		lookupFilter = scope.PlaybackFilter()
+		if suffix == mainSuffix && s.store != nil {
+			commandRevision, err = s.store.RendererSessionRevision(ctx, scope.SessionID)
+			if err != nil {
+				return decision{}, err
+			}
+		}
+	}
+	media, err := s.decisionLookup.Media(ctx, store.MediaID(mediaID), lookupFilter)
 	if err != nil {
 		var validation store.ValidationError
 		if errors.As(err, &validation) {
 			return unavailableDecision(), nil
 		}
 		return decision{}, err
+	}
+	resumeProfileID := scope.ProfileID
+	var playerGrant *store.PlaybackGrant
+	originatorPolicy := s.playerOriginatorPolicy()
+	if scope.IsPlayerBound() {
+		resumeProfileID = ""
+		if suffix == mainSuffix {
+			grant, allowed, err := s.preparePlayerPlaybackGrant(ctx, scope, media, commandRevision, originatorPolicy)
+			if err != nil {
+				return decision{}, err
+			}
+			if !allowed {
+				return unavailableDecision(), nil
+			}
+			playerGrant = grant
+			if grant != nil {
+				resumeProfileID = grant.OriginatorProfileID
+			}
+		}
 	}
 	parent := ctx
 	var op *libraryOperation
@@ -1100,9 +1195,17 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 		ctx = s.sessions.libraryProbeContext(op)
 	}
 	batch := &decisionGrants{}
+	if playerGrant != nil {
+		batch.grantID = playerGrant.GrantID
+	}
 	ctx = context.WithValue(ctx, decisionGrantsKey{}, batch)
-	dec, err = s.decideMedia(ctx, op, batch, scope, media, suffix, profile, policy, priority, selectedSubtitleIndex, selectedAudioIndex, selectedVersion, ov, adjust)
+	dec, err = s.decideMedia(ctx, op, batch, scope, resumeProfileID, media, suffix, profile, policy, priority, selectedSubtitleIndex, selectedAudioIndex, selectedVersion, ov, adjust)
 	if err == nil {
+		if dec.verdict == "unavailable" {
+			dec.timeline.ResumableAudio = false
+			dec.timeline.PausedAtMS = 0
+			dec.timeline.PausedForMS = nil
+		}
 		dec.loudnessInfo = s.loudnessInfo(dec, profile)
 		if suffix == mainSuffix && dec.media.ID != "" {
 			dec.restrictedOrigin, err = s.decisionRestricted(ctx, dec.media.LibraryID)
@@ -1126,6 +1229,26 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	if suffix != mainSuffix && dec.verdict == "unavailable" {
 		return dec, nil
 	}
+	if playerGrant != nil && dec.verdict != "unavailable" {
+		now := s.now().UTC()
+		tokenLifetime := max(time.Hour, 2*time.Duration(max(dec.media.DurationSeconds, dec.timeline.DurationSeconds))*time.Second)
+		grantToSave := *playerGrant
+		grantToSave.LastPositionSeconds = dec.timeline.PositionSeconds
+		grantToSave.LastDurationSeconds = dec.timeline.DurationSeconds
+		grantToSave.CreatedAt = now
+		grantToSave.ExpiresAt = now.Add(tokenLifetime)
+		if dec.credentialExpiresAt.After(grantToSave.ExpiresAt) {
+			grantToSave.ExpiresAt = dec.credentialExpiresAt
+		}
+		published, err := s.store.CreatePlaybackGrant(parent, grantToSave, commandRevision, originatorPolicy)
+		if err != nil {
+			return decision{}, err
+		}
+		if !published {
+			return unavailableDecision(), nil
+		}
+		dec.grantID = grantToSave.GrantID
+	}
 	for _, record := range batch.records {
 		record(parent)
 	}
@@ -1135,16 +1258,100 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	return dec, nil
 }
 
-func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *decisionGrants, scope auth.Scope, media store.Media, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust) (dec decision, err error) {
+func (s *Service) playerOriginatorPolicy() store.PlayerOriginatorPolicy {
+	policy := store.PlayerOriginatorPolicy{Now: s.now}
+	if s.auth != nil {
+		policy.CertificationConstraints = s.auth.CertificationConstraints
+	}
+	return policy
+}
+
+func (s *Service) preparePlayerPlaybackGrant(ctx context.Context, scope auth.Scope, media store.Media, revision int64, policy store.PlayerOriginatorPolicy) (*store.PlaybackGrant, bool, error) {
+	if s.store == nil {
+		return nil, true, nil
+	}
+	now := s.now().UTC()
+	party, err := s.store.IsPlayerPartyCurrentMedia(ctx, scope.SessionID, media.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	var attr store.PlayerCommandedAttribution
+	var walkUp bool
+	if !party {
+		var commanded bool
+		attr, commanded, err = s.store.ActivePlayerCommandedAttribution(ctx, scope.SessionID, media.ID, now)
+		if err != nil {
+			return nil, false, err
+		}
+		if commanded {
+			allowed := false
+			if attr.PlayerBindingGeneration == scope.PlayerBindingGeneration {
+				allowed, err = s.store.PlayerOriginatorPlaybackAllowed(ctx, scope.PlayerProfileID, attr.OriginatorProfileID, attr.OriginatorSessionID, media.ID, policy)
+				if err != nil {
+					return nil, false, err
+				}
+			}
+			if !allowed {
+				return nil, false, s.store.SkipPlayerCommandedAttribution(ctx, scope.SessionID, media.ID, revision)
+			}
+		} else {
+			if !scope.WalkUpEnabled {
+				return nil, false, nil
+			}
+			walkUp = true
+		}
+	}
+
+	grantID, err := store.NewPlaybackGrantID()
+	if err != nil {
+		return nil, false, err
+	}
+	return &store.PlaybackGrant{
+		GrantID:                 grantID,
+		SessionID:               scope.SessionID,
+		DeviceID:                scope.DeviceID,
+		ProfileID:               scope.ProfileID,
+		MediaID:                 media.ID,
+		OriginatorProfileID:     attr.OriginatorProfileID,
+		OriginatorSessionID:     attr.OriginatorSessionID,
+		PlayerBindingGeneration: scope.PlayerBindingGeneration,
+		WalkUp:                  walkUp,
+	}, true, nil
+}
+
+func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *decisionGrants, scope auth.Scope, resumeProfileID store.ProfileID, media store.Media, suffix string, profile CapabilityProfile, policy store.Profile, priority Priority, selectedSubtitleIndex, selectedAudioIndex *int, selectedVersion string, ov quirkOverlay, adjust ffmpeg.AudioAdjust) (dec decision, err error) {
 	// A Sealed Library gets no stream, no selector-bearing Parts, and no asset
 	// advertisement (ADR-0098 area 2). Indistinguishable from unavailable on the
 	// wire, exactly like a Library the scope cannot see (Reveal contract).
 	if s.sealed != nil && s.sealed(media.LibraryID) {
 		return unavailableDecision(), nil
 	}
+	if media.Class != store.MediaClassAudio && policy.TranscodeAllowed && textSubtitleBurnInSupported(ctx) {
+		// Styled (ASS/SSA) burn-in needs a libass-capable FFmpeg, and an
+		// encrypted Library refuses every burn-in, so it keeps the flattened
+		// sidecar (openspec change styled-subtitle-burn-in). Audio media has
+		// no picture to burn into, and a Profile that may not transcode could
+		// never receive the burn, so both keep the sidecar too.
+		encrypted, err := s.store.LibraryEncrypted(ctx, media.LibraryID)
+		if err != nil {
+			return decision{}, err
+		}
+		ov.styledSubtitleBurnIn = !encrypted
+	}
 	timeline := Timeline{DurationSeconds: media.DurationSeconds}
-	if progress, ok, err := s.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID); err == nil && ok && !progress.Watched {
-		timeline.PositionSeconds = progress.PositionSeconds
+	timeline.ResumableAudio = media.Class == store.MediaClassAudio && s.resumableAudio != nil &&
+		s.resumableAudio(ctx, media.LibraryID)
+	if resumeProfileID != "" {
+		if progress, ok, err := s.store.PlaybackProgressFor(ctx, resumeProfileID, media.ID); err == nil && ok && !progress.Watched {
+			timeline.PositionSeconds = progress.PositionSeconds
+			if timeline.ResumableAudio {
+				pausedAt, receivedAt, err := s.store.PlaybackPauseTimesMS(ctx, progress)
+				if err == nil && receivedAt > 0 {
+					timeline.PausedAtMS = pausedAt
+					timeline.PausedForMS = new(max(0, s.now().UnixMilli()-receivedAt))
+				}
+			}
+		}
 	}
 	// 1:N files: fetch every available file, group into Versions
 	// (alternate encodes) and Parts (timeline segments), then negotiate the best
@@ -1176,7 +1383,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	if err != nil {
 		return decision{}, err
 	}
-	file, streams, parts, versions, err := s.negotiateVersion(ctx, media, files, profile, selectedSubtitleIndex, selectedVersion, factsFingerprint, ov)
+	file, streams, parts, versions, err := s.negotiateVersion(ctx, media, files, profile, selectedVersion, factsFingerprint, ov)
 	if err != nil {
 		return decision{}, err
 	}
@@ -1205,13 +1412,46 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		// Every rung below judges the negotiated Version by its own file facts.
 		media = versionFacts(media, file, streams, !alternate)
 	}
-	// The catalog runtime belongs to the primary Version. Probe single-Part
-	// alternatives and files whose runtime is missing on demand (CORE-2314).
-	if alternate {
-		media.DurationSeconds = 0
+	// A source no full transcode can re-encode (Dolby Vision profile 5, an
+	// unproven tone-map) could never receive a burn, so its styled track keeps
+	// the sidecar and the source keeps any direct-play or remux rung.
+	if ov.styledSubtitleBurnIn && VideoSignalFromStreams(streams).fullTranscodeRefusal(ctx) != "" {
+		ov.styledSubtitleBurnIn = false
 	}
-	if media.DurationSeconds <= 0 && len(parts) <= 1 {
-		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate)
+	// The catalog runtime belongs to the primary Version, and for a multi-Part
+	// Version it is the whole book's (ImportMediaFileParts stores the sum).
+	// So the negotiated file's own runtime is probed on demand for a
+	// single-Part alternative, for a multi-Part Version's primary Part and for
+	// a file whose runtime is missing (CORE-2314, CORE-3636). Delivered Parts
+	// put the probed book runtime back on the timeline below. A primary Part
+	// whose runtime stays unknown keeps the book runtime as an upper bound on
+	// its credentials' lifetime only, never on its timeline.
+	// A Version is multi-Part by its catalog, missing Parts included: the
+	// live Part list decides only what is delivered.
+	partCount, err := s.store.MediaVersionPartCount(ctx, media.ID, file.VersionLabel)
+	if err != nil {
+		return decision{}, err
+	}
+	multipart := partCount > 1 || file.PartOrdinal > 0
+	incompleteAudioParts := media.Class == store.MediaClassAudio && multipart && len(parts) != partCount
+	partsToDeliver := parts
+	if incompleteAudioParts {
+		partsToDeliver = nil
+		if len(parts) == 0 {
+			// Keep the primary-only response identifiable as a multipart
+			// fallback even when only one file is available.
+			parts = []PartInfo{{Ordinal: file.PartOrdinal, versionLabel: file.VersionLabel, partOrdinal: file.PartOrdinal, file: file}}
+		}
+	}
+	expirySeconds := 0
+	if !alternate && multipart {
+		expirySeconds = media.DurationSeconds
+	}
+	if alternate || multipart || media.DurationSeconds <= 0 {
+		media.DurationSeconds = s.probedDuration(ctx, op, media, file, !alternate, multipart)
+	}
+	if media.DurationSeconds > 0 {
+		expirySeconds = media.DurationSeconds
 	}
 	timeline.DurationSeconds = media.DurationSeconds
 	barred := unknownHeightBarred(media, profile, alternate || versioned || len(versions) > 0)
@@ -1268,11 +1508,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// range requests against the same URL for the whole runtime (plus pauses and
 	// seeks). Revocation and relock are enforced live on every byte request via
 	// the session scope, so a long expiry only bounds URL replay, not access.
-	tokenLifetime := max(time.Hour, 2*time.Duration(media.DurationSeconds)*time.Second)
+	tokenLifetime := max(time.Hour, 2*time.Duration(expirySeconds)*time.Second)
 	expiresAt := s.now().Add(tokenLifetime).UTC()
 	// Stamp each Part's opaque selector now that the grant expiry is known, so the
 	// selector and Stream Token share one expiry boundary (ADR-0098 area 2).
 	parts = s.mintSelectors(parts, media.ID, scope.ProfileID, expiresAt)
+	defer func() { dec.credentialExpiresAt = expiresAt }()
 	receiverBound := isReceiverCapabilityProfile(profile)
 	grant := streamtoken.Grant{
 		MediaID:                 media.ID,
@@ -1286,12 +1527,14 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		Foreground:              priority == PriorityForeground,
 		ExpiresAt:               expiresAt,
 	}
-	// A Media with several Versions binds the negotiated file into every token
-	// minted from this grant, the primary's included, so the byte routes serve
-	// exactly the bytes negotiated here. Unbound, a primary-file token would
-	// follow PrimaryMediaFile to another Version once its file went missing.
-	// A single-Version Media leaves it empty and keeps the primary-file path.
-	if len(versions) > 0 {
+	// A Media with several Versions, or a Version split into Parts, binds the
+	// negotiated file into every token minted from this grant, the primary's
+	// included, so the byte routes serve exactly the bytes negotiated here.
+	// Unbound, a primary-file token would follow PrimaryMediaFile to another
+	// Version, or to a later Part this decision never judged, once its file
+	// went missing. A single-file Media leaves it empty and keeps the
+	// primary-file path.
+	if len(versions) > 0 || multipart {
 		grant.FileFingerprint = file.ContentFingerprint
 	}
 	if burnSubtitleIndex := selectedBurnSubtitleIndex(streams, profile, selectedSubtitleIndex, ov); burnSubtitleIndex >= 0 {
@@ -1356,7 +1599,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// discovered next to the chosen Version's primary file at scan, advertised as
 	// token-bearing WebVTT URLs so the client lists them in the track menu
 	// alongside the muxed subtitle tracks it reads from the stream.
-	captionTracks, err := s.muxedCaptionTracksInfo(ctx, grant, file.ContentFingerprint, streams, suffix)
+	captionTracks, err := s.muxedCaptionTracksInfo(ctx, grant, file.ContentFingerprint, streams, suffix, ov, profile)
 	if err != nil {
 		return decision{}, err
 	}
@@ -1407,7 +1650,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// capacity admit; otherwise the item plays unadjusted.
 	// A build without the adjustment's filters (or the audio encoder) declines
 	// the adjustment rather than offer a stream that fails to start.
-	if !adjust.IsZero() && media.Class == store.MediaClassAudio && sourceHasAudio && transcodeRefusal == "" && s.sessions != nil &&
+	if !adjust.IsZero() && (media.Class == store.MediaClassAudio || media.Class == store.MediaClassVideo) && sourceHasAudio && transcodeRefusal == "" && s.sessions != nil &&
 		audioAdjustSupported(ctx, adjustedAudioRendition(hlsAudio, adjust)) {
 		grant = withAudioAdjustGrant(grant, adjust)
 	} else {
@@ -1444,7 +1687,13 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		}, nil
 	}
 	if !adjust.IsZero() {
-		adjusted, err := s.adjustedAudioChoice(ctx, grant, suffix, hlsAudio, audioSource, expiresAt)
+		var adjusted StreamChoice
+		var err error
+		if media.Class == store.MediaClassVideo {
+			adjusted, err = s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+		} else {
+			adjusted, err = s.adjustedAudioChoice(ctx, grant, suffix, hlsAudio, audioSource, expiresAt)
+		}
 		if err != nil {
 			return decision{}, err
 		}
@@ -1461,12 +1710,25 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			adjustment:     adjust,
 		}, nil
 	}
-	directPlay := !barred && !audio.overridesDefault() && canDirectPlay(media, file, streams, profile, selectedSubtitleIndex, ov)
+	chosenStreams := audio.chosenStreams(streams)
+	directPlay := !barred && !audio.overridesDefault() && canDirectPlay(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	p7BaseLayer := !barred && !directPlay && !audio.overridesDefault() &&
-		dolbyVisionP7BaseLayer(media, file, streams, profile, selectedSubtitleIndex, ov)
+		dolbyVisionP7BaseLayer(media, file, chosenStreams, profile, selectedSubtitleIndex, ov)
 	if directPlay || p7BaseLayer {
 		grant.Target = streamtoken.TargetMediaDirect
-		token, err := s.issueDecisionGrant(ctx, grant)
+		direct, directExpiry := grant, expiresAt
+		// A multi-Part Version streams its Parts (CORE-3636) only when every
+		// Part provably direct-plays; then, and only then, the timeline and the
+		// direct credential run the whole book, and the grant carries the Parts
+		// flag the Part route requires. Otherwise it plays exactly as before:
+		// the primary file alone, on its own runtime.
+		if delivered, ok := s.deliverableParts(ctx, media, file, partsToDeliver, profile, selectedSubtitleIndex, ov); ok {
+			timeline.DurationSeconds = partsRuntimeSeconds(delivered)
+			directExpiry = s.now().Add(max(time.Hour, 2*time.Duration(timeline.DurationSeconds)*time.Second)).UTC()
+			parts = s.mintSelectors(delivered, media.ID, scope.ProfileID, directExpiry)
+			direct.Parts, direct.ExpiresAt = true, directExpiry
+		}
+		token, err := s.issueDecisionGrant(ctx, direct)
 		if err != nil {
 			return decision{}, err
 		}
@@ -1476,7 +1738,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 				Kind:      "direct-play",
 				URL:       "/api/media/direct/" + token,
 				Token:     token,
-				ExpiresAt: expiresAt.Format(time.RFC3339),
+				ExpiresAt: directExpiry.Format(time.RFC3339),
 			},
 		}
 		// ADR-0010 §8: a manual rendition pin is offered on direct-playable
@@ -1548,6 +1810,23 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			s.roster.SessionInWatchPartyForMedia(scope.SessionID, media.ID) {
 			var hls StreamChoice
 			var err error
+			if s.sessions != nil && s.sessions.HasSharedEncoder(media.ID, file.ContentFingerprint) {
+				hls, err = s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
+				if err != nil {
+					return decision{}, err
+				}
+				return decision{
+					media:          media,
+					verdict:        "transcode",
+					reason:         "shared-party-stream",
+					streams:        []StreamChoice{hls},
+					timeline:       timeline,
+					parts:          parts,
+					assets:         assets,
+					captionTracks:  captionTracks,
+					overlayApplied: true,
+				}, nil
+			}
 			if !barred && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) {
 				// Video direct-plays; only audio needs transcode — copy the video and
 				// transcode only the audio, lighter than a re-encode.
@@ -1704,7 +1983,7 @@ func (s *Service) imageDecision(ctx context.Context, scope auth.Scope, media sto
 //
 // A single-file Media has one Version with one Part, so this returns that file
 // unchanged and no Version list: existing behaviour is preserved.
-func (s *Service) negotiateVersion(ctx context.Context, media store.Media, files []store.MediaFile, profile CapabilityProfile, selectedSubtitleIndex *int, selectedVersion, factsFingerprint string, ov quirkOverlay) (store.MediaFile, []store.MediaFileStream, []PartInfo, []VersionInfo, error) {
+func (s *Service) negotiateVersion(ctx context.Context, media store.Media, files []store.MediaFile, profile CapabilityProfile, selectedVersion, factsFingerprint string, ov quirkOverlay) (store.MediaFile, []store.MediaFileStream, []PartInfo, []VersionInfo, error) {
 	versions := groupVersions(files)
 	streams := make([][]store.MediaFileStream, len(versions))
 	for i, version := range versions {
@@ -1726,14 +2005,17 @@ func (s *Service) negotiateVersion(ctx context.Context, media store.Media, files
 			}
 		}
 	}
+	// A selected subtitle index names a stream of the Version that advertised
+	// it, so the choice ignores the selection: a burn the selection needs must
+	// not move playback to a sibling Version where that index is absent.
 	eligible := func(i int) bool {
 		trusted := versions[i][0].ContentFingerprint == factsFingerprint
 		if len(versions) < 2 && trusted {
-			return directPlayEligible(media, versions[i][0], streams[i], profile, selectedSubtitleIndex, ov)
+			return directPlayEligible(media, versions[i][0], streams[i], profile, nil, ov)
 		}
 		facts := versionFacts(media, versions[i][0], streams[i], trusted)
 		return !unknownHeightBarred(facts, profile, true) &&
-			directPlayEligible(facts, versions[i][0], streams[i], profile, selectedSubtitleIndex, ov)
+			directPlayEligible(facts, versions[i][0], streams[i], profile, nil, ov)
 	}
 	if !selected && !eligible(0) {
 		// Look for a Version whose primary Part the client can play as-is (or whose
@@ -1756,7 +2038,7 @@ func (s *Service) negotiateVersion(ctx context.Context, media store.Media, files
 	}
 	parts := make([]PartInfo, len(version))
 	for i, part := range version {
-		parts[i] = PartInfo{Ordinal: part.PartOrdinal, versionLabel: part.VersionLabel, partOrdinal: part.PartOrdinal}
+		parts[i] = PartInfo{Ordinal: part.PartOrdinal, versionLabel: part.VersionLabel, partOrdinal: part.PartOrdinal, file: part}
 	}
 	return version[0], streams[chosen], parts, infos, nil
 }
@@ -1922,22 +2204,30 @@ func precomputedAudioCompatible(wanted ffmpeg.AudioProfile) bool {
 	if wanted.Codec == "" {
 		wanted.Codec = "aac"
 	}
+	// Mono/stereo AAC stream-copy (marked by Channels 1..2 on Codec=="copy")
+	// is compatible with a precomputed stereo AAC rendition; bitstream
+	// passthrough and surround/AC-3/E-AC-3 copy leave Channels==0 and bypass
+	// precomputed renditions so clients keep their native audio track.
+	if wanted.Codec == "copy" {
+		return wanted.Channels > 0 && wanted.Channels <= 2
+	}
 	if wanted.Channels <= 0 {
 		wanted.Channels = 2
 	}
 	return normalizedAudioCodec(wanted.Codec) == "aac" && wanted.Channels <= 2
 }
 
-// clientLadderCeiling is the decode-height ceiling the advertised transcode
-// ladder is clipped to (ADR-0010 §8: honest twice over — honest to the source
-// and to the client). It is the smallest non-zero VideoCodecCap.MaxHeight the
-// profile declares across its video codecs: the transcode may target any codec
-// the client supports, so the ladder must stay within the tightest decode bound
-// any of them imposes, never advertising a rung the client could not play on
-// some path. 0 — no VideoCodecs envelope, or every declared codec leaves
-// MaxHeight unset (no ceiling) — means "no client ceiling", so the ladder falls
-// back to source-only rungs, byte-identical to the prior rungsFor behaviour.
+// clientLadderCeiling is the decode-height ceiling the H.264 transcode ladder
+// is clipped to (ADR-0010 §8: honest twice over — honest to the source and to
+// the client). When the profile declares an explicit h264 VideoCodecCap with
+// MaxHeight > 0, that ceiling governs directly (so a lower decode cap on an
+// unrelated codec such as AV1 does not cap H.264 transcodes). Otherwise it
+// falls back to the smallest non-zero VideoCodecCap.MaxHeight across declared
+// video codecs; 0 means "no client ceiling".
 func clientLadderCeiling(profile CapabilityProfile) int {
+	if cap, ok := videoCodecCap(profile.VideoCodecs, "h264"); ok && cap.MaxHeight > 0 {
+		return cap.MaxHeight
+	}
 	ceiling := 0
 	for _, c := range profile.VideoCodecs {
 		if c.MaxHeight <= 0 {
@@ -2209,8 +2499,23 @@ func hlsAudioProfile(profile CapabilityProfile, streams []store.MediaFileStream,
 	if passthroughAudioDeclared(streams, chosen, profile) && !ov.vetoesAudioPassthrough(streams) && ov.MaxAudioChannels <= 0 {
 		return ffmpeg.AudioProfile{Codec: "copy"}
 	}
+	source := chosenAudioStream(streams, chosen)
+	if !loudnessOK && hlsCopyableAudioStream(source, profile, ov) {
+		copied := ffmpeg.AudioProfile{Codec: "copy"}
+		if audioCodecFamily(source.Codec) == "aac" && source.Channels > 0 && source.Channels <= 2 {
+			copied.Channels = source.Channels
+		}
+		return copied
+	}
+	sourceChannels := 0
+	if source != nil {
+		sourceChannels = source.Channels
+	}
 	audio := ffmpeg.AudioProfile{Codec: "aac", Channels: 2}
-	if hlsAudioSupportsEAC3(profile) && !ov.deniesAudioCodec("eac3") {
+	if sourceChannels == 1 {
+		audio.Channels = 1
+	}
+	if hlsAudioSupportsEAC3(profile) && !ov.deniesAudioCodec("eac3") && (sourceChannels == 0 || sourceChannels > 2) {
 		audio.Codec = "eac3"
 		audio.Channels = 6
 	}
@@ -2222,6 +2527,42 @@ func hlsAudioProfile(profile CapabilityProfile, streams []store.MediaFileStream,
 		audio.GainDB = &gain
 	}
 	return audio
+}
+
+func chosenAudioStream(streams []store.MediaFileStream, chosen int) *store.MediaFileStream {
+	var first *store.MediaFileStream
+	for i := range streams {
+		s := &streams[i]
+		if s.Type != "audio" {
+			continue
+		}
+		if chosen >= 0 && s.Index == chosen {
+			return s
+		}
+		if first == nil {
+			first = s
+		}
+	}
+	return first
+}
+
+// hlsCopyableAudioStream reports whether the chosen audio stream can be
+// stream-copied into CMAF fMP4 HLS without re-encoding (preserving Atmos/E-AC-3,
+// AC-3, and AAC when the client declares native support).
+func hlsCopyableAudioStream(source *store.MediaFileStream, profile CapabilityProfile, ov quirkOverlay) bool {
+	if source == nil || len(profile.AudioCodecs) == 0 || source.DecodedSamples > 0 {
+		return false
+	}
+	switch audioCodecFamily(source.Codec) {
+	case "aac", "ac3", "eac3":
+	default:
+		return false
+	}
+	if ov.MaxAudioChannels > 0 && (source.Channels <= 0 || source.Channels > ov.MaxAudioChannels) {
+		return false
+	}
+	single := []store.MediaFileStream{*source}
+	return audioDirectPlayable(single, profile) && !ov.vetoesAudioPassthrough(single)
 }
 
 // ceilingBindsAudio reports whether a video transcode runs on a ceiling-bound
@@ -2348,7 +2689,16 @@ func isMuxedTextSubtitleCodec(codec string) bool {
 // transcoded rung cannot read the muxed track from the HLS output, so the URL
 // is the only delivery path for it. The token is revoked with the session on
 // every fetch exactly like the other byte targets.
-func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.Grant, fileFingerprint string, streams []store.MediaFileStream, suffix string) ([]CaptionTrack, error) {
+//
+// A styled ASS/SSA track this decision would burn in (CORE-3448) gets no
+// WebVTT URL: a stream index without a URL is how a native client knows its
+// only route is to re-request with the track selected, as for a bitmap track.
+// Offering the flattened sidecar beside it would present the signs and
+// positioning the viewer chose to see as plain bottom-centre text. A profile
+// that declares `webvtt` keeps the URL: it names itself a sidecar consumer
+// (a Cast receiver), whose sender cannot request burn-in, and the flattened
+// text is better than no subtitles.
+func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.Grant, fileFingerprint string, streams []store.MediaFileStream, suffix string, ov quirkOverlay, profile CapabilityProfile) ([]CaptionTrack, error) {
 	var tracks []CaptionTrack
 	for _, stream := range streams {
 		if stream.Type != "subtitle" {
@@ -2368,6 +2718,10 @@ func (s *Service) muxedCaptionTracksInfo(ctx context.Context, grant streamtoken.
 	}
 	for i := range tracks {
 		if !isMuxedTextSubtitleCodec(tracks[i].Format) {
+			continue
+		}
+		if ov.subtitleDelivery(tracks[i].Format, profile) == ffmpeg.SubtitleBurnIn &&
+			!declaresSubtitleFormat(ov.subtitleFormats(profile.SubtitleFormats), "webvtt") {
 			continue
 		}
 		if fileFingerprint == "" {
@@ -3094,7 +3448,7 @@ func subtitleFormatsCompatible(streams []store.MediaFileStream, profile Capabili
 	if !ok {
 		return true
 	}
-	return ffmpeg.ResolveSubtitleDelivery(stream.Codec, ov.subtitleFormats(profile.SubtitleFormats)) != ffmpeg.SubtitleBurnIn
+	return ov.subtitleDelivery(stream.Codec, profile) != ffmpeg.SubtitleBurnIn
 }
 
 func selectedBurnSubtitleIndex(streams []store.MediaFileStream, profile CapabilityProfile, selectedSubtitleIndex *int, ov quirkOverlay) int {
@@ -3102,7 +3456,7 @@ func selectedBurnSubtitleIndex(streams []store.MediaFileStream, profile Capabili
 	if !ok {
 		return -1
 	}
-	if ffmpeg.ResolveSubtitleDelivery(stream.Codec, ov.subtitleFormats(profile.SubtitleFormats)) != ffmpeg.SubtitleBurnIn {
+	if ov.subtitleDelivery(stream.Codec, profile) != ffmpeg.SubtitleBurnIn {
 		return -1
 	}
 	return stream.Index
@@ -3174,6 +3528,14 @@ func audioCodecFamily(codec string) string {
 	name := normalizedAudioCodec(codec)
 	if strings.HasPrefix(name, "pcm-") && name != "pcm-alaw" && name != "pcm-mulaw" {
 		return "pcm"
+	}
+	switch name {
+	case "ac-3":
+		return "ac3"
+	case "eac-3", "e-ac-3", "ec3":
+		return "eac3"
+	case "dca":
+		return "dts"
 	}
 	return name
 }

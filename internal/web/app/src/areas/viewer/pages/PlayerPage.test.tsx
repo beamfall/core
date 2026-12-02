@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   MemoryRouter,
   type NavigateFunction,
@@ -29,6 +29,7 @@ import {
   fetchMedia,
   fetchNotifications,
   fetchPlaybackAdjustmentRanges,
+  fetchPlaybackMarkers,
   fetchPrePlayQueue,
   leaveWatchParty,
   leaveWatchPartyKeepalive,
@@ -44,6 +45,7 @@ import { RegisterProvider } from "@/lib/register";
 import { clearViewerCache } from "@/lib/viewerCache";
 import { STRINGS } from "@/strings";
 import { TrackList } from "../components/TrackList";
+import { mediaPath } from "../lib/mediaAddress";
 import {
   fetchMedia as fetchAddressMedia,
   fetchMediaDetailFields,
@@ -61,7 +63,12 @@ import { readVersionChoice, writeVersionChoice } from "../lib/versionChoice";
 import { PlayerHost } from "../player/PlayerHost";
 import { PlayerTransport } from "../player/PlayerTransport";
 import { attachCaptionElements, captionElement, showCaptionElement } from "../player/streamTracks";
-import { useGaplessAudio } from "../player/useGaplessAudio";
+import {
+  rejoinSkip,
+  START_LOOKAHEAD_SECONDS,
+  skipJoin,
+  useGaplessAudio,
+} from "../player/useGaplessAudio";
 import type { PlayerState } from "../player/usePlayer";
 import { DEFAULT_ADJUSTMENT, usePlayer } from "../player/usePlayer";
 import {
@@ -77,7 +84,7 @@ import {
 import { deliverPlayerCommand } from "../remote/remoteControl";
 import { MediaDetailPage } from "./MediaDetailPage";
 import { NotificationsPage } from "./NotificationsPage";
-import { buildTimestampedLink, PlayerPage } from "./PlayerPage";
+import { buildTimestampedLink, HostedPlayer, PlayerPage } from "./PlayerPage";
 
 const viewer = vi.hoisted(() => ({
   profileID: "profile-a",
@@ -93,8 +100,10 @@ vi.mock("@/lib/session", () => ({
     refresh: viewer.refresh,
   }),
   useViewerIdentity: () => viewer.identity,
+  useHomeMediaView: () => "all",
 }));
-vi.mock("@/lib/graphql", () => ({
+vi.mock("@/lib/graphql", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/graphql")>()),
   fetchClientPrefs: vi.fn().mockResolvedValue([]),
   setClientPref: vi.fn().mockResolvedValue(undefined),
   fetchItemState: vi.fn().mockResolvedValue(null),
@@ -117,6 +126,14 @@ vi.mock("@/lib/graphql", () => ({
   requestWatchPartyTransport: vi.fn(),
   watchPartyAutoSkip: vi.fn(),
   watchPartyTransport: vi.fn(),
+}));
+// Notifications renders the subscription settings form (CORE-3667); keep its
+// load pending so it adds nothing to the Watch Party flows under test.
+vi.mock("@/lib/graphql/subscriptionNotifications", () => ({
+  fetchNotification: vi.fn(() => new Promise(() => {})),
+  fetchSubscriptionNotificationSettings: vi.fn(() => new Promise(() => {})),
+  saveSubscriptionNotificationSettings: vi.fn(),
+  registerBrowserPush: vi.fn(),
 }));
 vi.mock("../lib/mediaDetail", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/mediaDetail")>()),
@@ -148,7 +165,13 @@ vi.mock("../player/usePlayer", async (importOriginal) => ({
 vi.mock("../player/PlayerTransport", () => ({ PlayerTransport: vi.fn(() => null) }));
 vi.mock("../player/useGaplessAudio", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../player/useGaplessAudio")>();
-  return { ...actual, useGaplessAudio: vi.fn(actual.useGaplessAudio) };
+  return {
+    ...actual,
+    handBack: vi.fn(actual.handBack),
+    rejoinSkip: vi.fn(actual.rejoinSkip),
+    skipJoin: vi.fn(actual.skipJoin),
+    useGaplessAudio: vi.fn(actual.useGaplessAudio),
+  };
 });
 vi.mock("../player/watchPartyStore", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../player/watchPartyStore")>()),
@@ -234,6 +257,19 @@ function presentFirstFrame(): HTMLVideoElement {
   const video = stageVideo();
   fireEvent.loadedData(video);
   return video;
+}
+
+// Plays the element, heard, into the last seconds of a 200 s track, where the
+// Playing next card shows and Play now fades out before it skips. The page is
+// muted under test (jsdom makes no sound); the fade reads the element's volume.
+function playAudibly(video: HTMLMediaElement) {
+  Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+  Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+  video.volume = 0.8;
+  act(() => {
+    video.currentTime = 195;
+    video.dispatchEvent(new Event("timeupdate"));
+  });
 }
 
 describe("PlayerPage timestamp links", () => {
@@ -1529,8 +1565,7 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
       }),
       { title: "Alpha" },
     );
-    await waitFor(() => expect(vi.mocked(fetchMedia)).toHaveBeenCalled());
-    await act(async () => {});
+    await screen.findByRole("heading", { name: "Alpha", level: 1 });
     fireEvent.ended(stageVideo());
     await act(async () => {});
     expect(lastPlayedID()).not.toBe("media-t2");
@@ -1548,7 +1583,8 @@ describe("PlayerPage class-narrowed queue (CORE-1490, CORE-1309)", () => {
     });
     const stage = document.querySelector(".bf-audio-stage");
     expect(stage).not.toBeNull();
-    expect(stage).toHaveTextContent("Alpha");
+    // The history title stays off until the media read settles on the item.
+    expect(stage).not.toHaveTextContent("Alpha");
     expect(stage?.querySelector("[data-visualizer-slot]")).not.toBeNull();
     // Only the track remains, so there is no "1 of 2" and no next to declare.
     expect(vi.mocked(usePlayer).mock.calls.at(-1)?.[3]).toBe("");
@@ -1607,7 +1643,13 @@ describe("PlayerPage server Play Queue", () => {
     return null;
   }
 
-  function renderQueue(id = b.id, nextID = c.id, search = "?playQueue=profile-a", hosted = false) {
+  function renderQueue(
+    id = b.id,
+    nextID = c.id,
+    search = "?playQueue=profile-a",
+    hosted = false,
+    navState?: Record<string, unknown>,
+  ) {
     const videoRef: { current: HTMLVideoElement | null } = { current: null };
     vi.mocked(usePlayer).mockImplementation((mediaID) => ({
       videoRef,
@@ -1639,9 +1681,12 @@ describe("PlayerPage server Play Queue", () => {
         <Route path="/search" element={<p>Search results</p>} />
       </Routes>
     );
+    const initialEntry = navState
+      ? { pathname: `/watch/${id}`, search, state: { skipPrePlay: true, ...navState } }
+      : `/watch/${id}${search}`;
     const tree = () => (
       <I18nProvider>
-        <MemoryRouter initialEntries={[`/watch/${id}${search}`]}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <LocationProbe />
           {hosted ? <PlayerHost>{routes()}</PlayerHost> : routes()}
         </MemoryRouter>
@@ -1694,6 +1739,188 @@ describe("PlayerPage server Play Queue", () => {
     expect(vi.mocked(usePlayer).mock.lastCall?.[3]).toBe(b.id);
   });
 
+  it("Play now on the Playing next card advances at once, on the same stage, with the next art and artist", async () => {
+    // Once the card is up, queue reads hang: Play now must not wait on one.
+    let queueHangs = false;
+    graphql.mockImplementation(async (query, variables) => {
+      if (!query.startsWith("query MusicQueueMedia")) {
+        return queueHangs ? new Promise<never>(() => {}) : readQueue();
+      }
+      const id = (variables as { id: string }).id;
+      return {
+        media: {
+          id,
+          title: id === c.id ? "C" : "B",
+          favorited: false,
+          artworkSlots: { poster: `/art/${id}.jpg` },
+          credits: [
+            {
+              entityID: `artist-${id}`,
+              title: id === c.id ? "Cee" : "Bee",
+              kind: "artist",
+              archetype: "person",
+              relation: "by",
+            },
+          ],
+        },
+        currentSession: serverSession,
+      };
+    });
+    renderQueue();
+    await screen.findByRole("heading", { name: "B" });
+    const stage = document.querySelector(".bf-audio-stage");
+    const video = document.querySelector("video");
+    expect(stage).not.toBeNull();
+    expect(video).not.toBeNull();
+    if (!video) return;
+    // The last seconds of B bring up the card.
+    Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+    video.currentTime = 195;
+    act(() => {
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+    const card = await screen.findByRole("region", { name: "Playing next: C by Cee" });
+    expect(card.querySelector(".bf-playing-next-art")).toHaveAttribute("src", `/art/${c.id}.jpg`);
+    expect(within(card).getByText("Cee")).toBeInTheDocument();
+
+    queueHangs = true;
+    vi.mocked(skipJoin).mockClear();
+    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    expect(screen.queryByRole("region", { name: /Playing next/ })).toBeNull();
+    // A gapless join already scheduled for C's start would play B out first
+    // (CORE-3352): the skip retires it and takes the sound back to the element.
+    expect(skipJoin).toHaveBeenCalledWith(video, b.id);
+    await waitFor(() => expect(playingID()).toBe(c.id));
+    await screen.findByRole("heading", { name: "C" });
+    // The stage, and the visuals on it, stay mounted across the advance.
+    expect(document.querySelector(".bf-audio-stage")).toBe(stage);
+  });
+
+  it("drops a Play now still fading out when the identity relocks under it", async () => {
+    graphql.mockImplementation(async (query, variables) => {
+      if (!query.startsWith("query MusicQueueMedia")) return readQueue();
+      const id = (variables as { id: string }).id;
+      return {
+        media: { id, title: id === c.id ? "C" : "B", favorited: false, credits: [] },
+        currentSession: serverSession,
+      };
+    });
+    const epoch = new AbortController();
+    setIdentityEpochSignal(epoch.signal);
+    renderQueue();
+    await screen.findByRole("heading", { name: "B" });
+    const video = stageVideo();
+    playAudibly(video);
+    const card = await screen.findByRole("region", { name: /Playing next: C/ });
+    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    // The relock lands mid-fade, before anything renders again.
+    epoch.abort();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(playingID()).toBe(b.id);
+    setIdentityEpochSignal();
+  });
+
+  async function playNowThenLoseC(): Promise<HTMLVideoElement> {
+    graphql.mockImplementation(async (query, variables) => {
+      if (!query.startsWith("query MusicQueueMedia")) return readQueue();
+      const id = (variables as { id: string }).id;
+      return {
+        media: { id, title: id === c.id ? "C" : "B", favorited: false, credits: [] },
+        currentSession: serverSession,
+      };
+    });
+    renderQueue();
+    await screen.findByRole("heading", { name: "B" });
+    const video = stageVideo();
+    playAudibly(video);
+    const card = await screen.findByRole("region", { name: /Playing next: C/ });
+    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    vi.mocked(rejoinSkip).mockClear();
+    return video;
+  }
+
+  it("declines a Play now whose item a queue read mid-fade locks: the track fades back in (CORE-3361)", async () => {
+    const video = await playNowThenLoseC();
+    // Another device locks C mid-fade, and a read lands before the skip does.
+    rows = [a, b, { ...locked, id: c.id, title: c.title }];
+    act(() => controls()?.onMusicQueueOpenChange?.(true));
+    await waitFor(() => expect(controls()?.onNextInQueue).toBeUndefined());
+    // The fade reaches its skip, which declines: B may join its next one again (CORE-3360).
+    await waitFor(() => expect(rejoinSkip).toHaveBeenCalledWith(video, b.id));
+    // B plays on, faded back to the listener's level.
+    await waitFor(() => expect(video.volume).toBeCloseTo(0.8));
+    expect(playingID()).toBe(b.id);
+    expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === c.id)).toBe(false);
+  });
+
+  it("leaves the track's end to act as usual when Play now's item is gone (CORE-3361)", async () => {
+    const d = { id: "track-d", title: "D", mediaClass: "audio" };
+    const video = await playNowThenLoseC();
+    rows = [a, b, d];
+    act(() => controls()?.onMusicQueueOpenChange?.(true));
+    await waitFor(() => expect(controls()?.onNextInQueue).toBeTypeOf("function"));
+    // B ends under the fade: the declined skip does not swallow the end, whose own read picks D.
+    fireEvent.ended(video);
+    await waitFor(() => expect(playingID()).toBe(d.id));
+    expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === c.id)).toBe(false);
+  });
+
+  it("reads the card afresh each time it shows, and the held title links to its own track (CORE-3353)", async () => {
+    const reads: string[] = [];
+    let holdC: Promise<never> | null = null;
+    graphql.mockImplementation(async (query, variables) => {
+      if (!query.startsWith("query MusicQueueMedia")) return readQueue();
+      const id = (variables as { id: string }).id;
+      reads.push(id);
+      if (id === c.id && holdC) return holdC;
+      return {
+        media: {
+          id,
+          title: id === c.id ? "C" : "B",
+          favorited: false,
+          artworkSlots: { poster: `/art/${id}.jpg` },
+          credits: [],
+        },
+        currentSession: serverSession,
+      };
+    });
+    renderQueue();
+    await screen.findByRole("heading", { name: "B" });
+    const video = document.querySelector("video");
+    if (!video) throw new Error("no media element");
+    const art = () => document.querySelector(".bf-playing-next-art");
+    Object.defineProperty(video, "duration", { configurable: true, value: 200 });
+    const seek = (to: number) =>
+      act(() => {
+        video.currentTime = to;
+        video.dispatchEvent(new Event("timeupdate"));
+      });
+    seek(195);
+    await screen.findByRole("region", { name: /Playing next: C/ });
+    await waitFor(() => expect(art()).toHaveAttribute("src", `/art/${c.id}.jpg`));
+    seek(100);
+    await waitFor(() => expect(screen.queryByRole("region", { name: /Playing next/ })).toBeNull());
+    // The card comes back with its read still out: it shows no earlier read's picture.
+    holdC = new Promise<never>(() => {});
+    seek(195);
+    await screen.findByRole("region", { name: /Playing next: C/ });
+    await waitFor(() => expect(reads.filter((id) => id === c.id)).toHaveLength(2));
+    expect(art()).toBeNull();
+
+    // C's own read never returns: the stage keeps B, and B's title still leads to B.
+    fireEvent.click(
+      within(screen.getByRole("region", { name: /Playing next: C/ })).getByRole("button", {
+        name: "Play now",
+      }),
+    );
+    await waitFor(() => expect(playingID()).toBe(c.id));
+    const title = document.querySelector(".bf-audio-title a");
+    expect(title).toHaveAccessibleName("B");
+    expect(title).toHaveAttribute("href", mediaPath("media", b.id));
+  });
+
   it("waits for scoped metadata when starting a queue on the currently playing track", async () => {
     const catalogInfo = { id: a.id, title: "Catalog track title", favorited: false, credits: [] };
     vi.mocked(fetchMedia).mockResolvedValueOnce(catalogInfo);
@@ -1702,10 +1929,9 @@ describe("PlayerPage server Play Queue", () => {
       query.startsWith("query MusicQueueMedia") ? readMedia.promise : readQueue(),
     );
     renderQueue(a.id, b.id, "?t=0");
-    await screen.findByRole("heading", { name: catalogInfo.title });
+    await screen.findByRole("heading", { name: catalogInfo.title, level: 1 });
     act(() => controls()?.onPlayMusicQueue?.());
     await waitFor(() => expect(location.search).toBe("?playQueue=profile-a"));
-    expect(screen.queryByRole("heading", { name: catalogInfo.title })).toBeNull();
     // The scoped read starts only after the queue read returns, which can land
     // after the route change (CORE-2890).
     await waitFor(() =>
@@ -1713,6 +1939,7 @@ describe("PlayerPage server Play Queue", () => {
         true,
       ),
     );
+    await screen.findByRole("heading", { name: STRINGS.en.brand, level: 1 });
     expect(screen.queryByRole("heading", { name: catalogInfo.title })).toBeNull();
     await act(async () =>
       readMedia.resolve({
@@ -1720,7 +1947,7 @@ describe("PlayerPage server Play Queue", () => {
         currentSession: serverSession,
       }),
     );
-    expect(screen.getByRole("heading", { name: "Scoped title" })).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Scoped title", level: 1 });
   });
 
   it("waits for a successful queue read before starting the requested route", async () => {
@@ -1917,7 +2144,7 @@ describe("PlayerPage server Play Queue", () => {
           }),
         );
         if (keepCurrent) {
-          expect(start).toHaveBeenCalledExactlyOnceWith(6, 0, 2);
+          expect(start).toHaveBeenCalledExactlyOnceWith(6 + START_LOOKAHEAD_SECONDS, 0, 2);
           expect(location.pathname).toBe(`/watch/${c.id}`);
         } else {
           expect(start).not.toHaveBeenCalled();
@@ -2082,6 +2309,51 @@ describe("PlayerPage server Play Queue", () => {
     expect(await screen.findByText(STRINGS.en.musicQueueEmpty)).toBeInTheDocument();
   });
 
+  it("falls back to the live album tracks in the Play Queue panel when the server queue is empty (CORE-3601)", async () => {
+    await mockWithRealTransport();
+    rows = [];
+    const albumTracks = [
+      { id: a.id, title: "Album Track 1", mediaClass: "audio" },
+      { id: b.id, title: "Album Track 2", mediaClass: "audio" },
+      { id: c.id, title: "Album Track 3", mediaClass: "audio" },
+    ];
+    renderQueue(a.id, b.id, "", false, {
+      title: "Album Track 1",
+      queue: albumTracks,
+      queueIdentity: viewer.identity,
+    });
+    expect(readQueue).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole("button", { name: STRINGS.en.musicQueueTitle }));
+    const panel = await screen.findByRole("dialog", { name: STRINGS.en.musicQueueTitle });
+    expect(await within(panel).findByText("Album Track 1")).toHaveAttribute("aria-current", "true");
+    expect(within(panel).getByText("Album Track 1").closest("li")).toHaveAttribute(
+      "data-current",
+      "true",
+    );
+    expect(
+      within(panel)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["Album Track 1", "Album Track 2", "Album Track 3"]);
+    expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
+    expect(within(panel).queryByRole("button", { name: STRINGS.en.musicQueuePlay })).toBeNull();
+    expect(
+      within(panel).queryByRole("button", { name: STRINGS.en.musicQueueClearUpcoming }),
+    ).toBeNull();
+
+    // Auto-advancing to track 2 keeps all three album tracks listed and moves the current highlight.
+    fireEvent.ended(stageVideo());
+    await waitFor(() => expect(playingID()).toBe(b.id));
+    expect(within(panel).getByText("Album Track 2")).toHaveAttribute("aria-current", "true");
+    expect(within(panel).getByText("Album Track 2").closest("li")).toHaveAttribute(
+      "data-current",
+      "true",
+    );
+    expect(within(panel).getByText("Album Track 1")).not.toHaveAttribute("aria-current");
+    expect(within(panel).queryByText(STRINGS.en.musicQueueEmpty)).toBeNull();
+  });
+
   it("keeps the docked track and retries when the ended read fails", async () => {
     renderQueue(b.id, c.id, "?playQueue=profile-a", true);
     await waitFor(() => expect(playingID()).toBe(b.id));
@@ -2203,6 +2475,638 @@ describe("PlayerPage server Play Queue", () => {
   );
 });
 
+describe("PlayerPage multipart audio (CORE-3011)", () => {
+  const catalogMedia = {
+    id: "media-alpha",
+    title: "Recording",
+    durationSeconds: 181,
+    favorited: false,
+    credits: [],
+  };
+  const info: PlaybackInfo = {
+    mediaClass: "audio",
+    decision: "direct-play",
+    streams: [{ kind: "direct-play", url: "/api/media/direct/book-grant" }],
+    timeline: { durationSeconds: 181 },
+    parts: [
+      { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 60.25 },
+      { ordinal: 1, selector: "two", startSeconds: 60.25, durationSeconds: 59.5 },
+      { ordinal: 2, selector: "three", startSeconds: 119.75, durationSeconds: 60.5 },
+    ],
+  };
+  let paused: WeakSet<HTMLMediaElement>;
+  let ready: WeakSet<HTMLMediaElement>;
+  let played: WeakMap<HTMLMediaElement, { start: number; end: number }>;
+  let created: HTMLVideoElement[];
+  let graphql: MockInstance<typeof api.graphql>;
+
+  beforeEach(async () => {
+    const actual =
+      await vi.importActual<typeof import("../player/usePlayer")>("../player/usePlayer");
+    const transport = await vi.importActual<typeof import("../player/PlayerTransport")>(
+      "../player/PlayerTransport",
+    );
+    vi.mocked(usePlayer).mockImplementation(actual.usePlayer);
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(PlayerTransport).mockImplementation((props) => (
+      <transport.PlayerTransport {...props} />
+    ));
+    vi.mocked(fetchPlaybackInfo).mockReset().mockResolvedValue(info);
+    vi.mocked(fetchAddressMedia).mockResolvedValue(catalogMedia);
+    vi.mocked(fetchPlaybackMarkers).mockResolvedValue([
+      { segmentKind: "", title: "The crossing", startSeconds: 0, endSeconds: 75.25 },
+      { segmentKind: "", title: "The arrival", startSeconds: 75.25, endSeconds: 180.25 },
+    ]);
+    graphql = vi
+      .spyOn(api, "graphql")
+      .mockResolvedValue({ reportPlayback: { mediaID: "media-alpha" } });
+    paused = new WeakSet();
+    ready = new WeakSet();
+    played = new WeakMap();
+    created = [];
+    const create = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((name, options) => {
+      const element = create(name, options);
+      if (element instanceof HTMLVideoElement) {
+        created.push(element);
+        paused.add(element);
+      }
+      return element;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      ready.delete(this);
+      played.delete(this);
+      this.currentTime = 0;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      return ready.has(this) ? HTMLMediaElement.HAVE_ENOUGH_DATA : HTMLMediaElement.HAVE_NOTHING;
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      return (
+        info.parts?.find(({ selector }) => this.src.endsWith(`/parts/${selector}`))
+          ?.durationSeconds ?? 60
+      );
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      return paused.has(this);
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "played", "get").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      const range = played.get(this);
+      return { length: range ? 1 : 0, start: () => range?.start ?? 0, end: () => range?.end ?? 0 };
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      paused.delete(this);
+      return Promise.resolve();
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      paused.add(this);
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    writeVersionChoice("profile-a", "media-alpha", "");
+    vi.restoreAllMocks();
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport)
+      .mockReset()
+      .mockImplementation(() => null as never);
+    vi.mocked(fetchPlaybackMarkers).mockResolvedValue([]);
+    vi.mocked(fetchAddressMedia).mockReset();
+  });
+
+  function getPart(selector: string) {
+    const video = created.find((element) =>
+      element.getAttribute("src")?.endsWith(`/parts/${selector}`),
+    );
+    if (!video) throw new Error(`Part ${selector} has no stream`);
+    return video;
+  }
+
+  async function open() {
+    render(
+      <I18nProvider>
+        <MemoryRouter
+          initialEntries={[{ pathname: "/watch/media-alpha", state: { skipPrePlay: true } }]}
+        >
+          <Routes>
+            <Route path="/watch/*" element={<PlayerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    return screen.findByRole("slider", { name: "Playback position" });
+  }
+
+  function loadPart(video: HTMLVideoElement) {
+    ready.add(video);
+    fireEvent.loadedMetadata(video);
+    fireEvent.loadedData(video);
+    fireEvent.canPlay(video);
+  }
+
+  function endPart(video: HTMLVideoElement) {
+    video.currentTime = video.duration;
+    paused.add(video);
+    fireEvent.ended(video);
+  }
+
+  function playPartTo(video: HTMLVideoElement, seconds: number) {
+    expect(video.paused).toBe(false);
+    played.set(video, { start: video.currentTime, end: seconds });
+    video.currentTime = seconds;
+    fireEvent.timeUpdate(video);
+  }
+
+  it("opens a saved position in Part 3 of the negotiated Version", async () => {
+    writeVersionChoice("profile-a", "media-alpha", "alternate-version");
+    vi.mocked(fetchPlaybackInfo).mockImplementation(
+      async (_mediaID, _next, _adjustment, version) =>
+        version === "alternate-version"
+          ? { ...info, timeline: { ...info.timeline, positionSeconds: 125 } }
+          : { decision: "unavailable" },
+    );
+    await open();
+    const video = getPart("three");
+    expect(video).toBe(stageVideo());
+    loadPart(video);
+    expect(video.currentTime).toBe(5.25);
+    expect(document.querySelector("input.bf-scrubber-visual")).toHaveAttribute("max", "180.25");
+    expect(document.querySelector("input.bf-scrubber-visual")).toHaveValue("125");
+    fireEvent.seeked(video);
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("mutation ReportPlayback"),
+        expect.objectContaining({ positionSeconds: 125, durationSeconds: 181, finished: false }),
+        expect.any(AbortSignal),
+      ),
+    );
+  });
+
+  it("seeks a chapter tap into Part 2 and keeps the whole-book scrubber", async () => {
+    await open();
+    loadPart(getPart("one"));
+    const second = getPart("two");
+    loadPart(second);
+    fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+    const chapter = screen.getByRole("button", { name: /The arrival/ });
+    fireEvent.click(chapter);
+    expect(second.currentTime).toBe(15);
+    fireEvent.timeUpdate(second);
+    expect(chapter).toHaveAttribute("aria-current", "true");
+    expect(document.querySelector("input.bf-scrubber-visual")).toHaveValue("75.25");
+    expect(document.querySelector(".bf-time.is-start")).toHaveTextContent("1:15");
+    expect(document.querySelector(".bf-time.is-end")).toHaveTextContent("-1:45");
+  });
+
+  it("starts the preloaded Part at 1.5x and emits only a final-Part finish", async () => {
+    await open();
+    const first = getPart("one");
+    const second = getPart("two");
+    expect(second.preload).toBe("auto");
+    loadPart(first);
+    loadPart(second);
+    first.defaultPlaybackRate = 1.5;
+    first.playbackRate = 1.5;
+    first.preservesPitch = false;
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    const settingsAtPlay: Array<[number, number, boolean]> = [];
+    play.mockImplementationOnce(function (this: HTMLMediaElement) {
+      settingsAtPlay.push([this.playbackRate, this.defaultPlaybackRate, this.preservesPitch]);
+      paused.delete(this);
+      return Promise.resolve();
+    });
+    endPart(first);
+    expect(play.mock.contexts.at(-1)).toBe(second);
+    expect(settingsAtPlay).toEqual([[1.5, 1.5, false]]);
+    expect(second.playbackRate).toBe(1.5);
+    expect(second.preservesPitch).toBe(false);
+    await waitFor(() =>
+      expect(graphql.mock.calls.some(([, vars]) => vars?.positionSeconds === 60)).toBe(true),
+    );
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+
+    const third = getPart("three");
+    loadPart(third);
+    endPart(second);
+    await waitFor(() =>
+      expect(graphql.mock.calls.some(([, vars]) => vars?.positionSeconds === 119)).toBe(true),
+    );
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+    endPart(third);
+    await waitFor(() =>
+      expect(
+        graphql.mock.calls.filter(([, vars]) => vars?.finished).map(([, vars]) => vars),
+      ).toEqual([expect.objectContaining({ positionSeconds: 180, durationSeconds: 181 })]),
+    );
+  });
+
+  it.each([
+    { browserDuration: 990.25, partDuration: 990.25, tail: 10 },
+    { browserDuration: 990.4996, partDuration: 990.5, tail: 9.5 },
+  ])(
+    "keeps a resumable position at the $browserDuration-second handoff",
+    async ({ browserDuration, partDuration, tail }) => {
+      const timedInfo = {
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: partDuration },
+          { ordinal: 1, selector: "two", startSeconds: partDuration, durationSeconds: tail },
+        ],
+        timeline: { positionSeconds: 980, durationSeconds: 1000 },
+      };
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce(timedInfo);
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(browserDuration);
+      await open();
+      const first = getPart("one");
+      loadPart(first);
+      // Browsers can emit pause at EOF before ended fires.
+      first.currentTime = first.duration;
+      paused.add(first);
+      fireEvent.pause(first);
+      fireEvent.ended(first);
+      await waitFor(() => {
+        const reports = graphql.mock.calls.filter(([query]) =>
+          query.includes("mutation ReportPlayback"),
+        );
+        expect(reports.map(([, vars]) => vars)).toEqual([
+          expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+          expect.objectContaining({ positionSeconds: 990, durationSeconds: 1000, finished: false }),
+        ]);
+      });
+
+      cleanup();
+      created.length = 0;
+      const saved = graphql.mock.calls.at(-1)?.[1]?.positionSeconds as number;
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...timedInfo,
+        timeline: { ...timedInfo.timeline, positionSeconds: saved },
+      });
+      await open();
+      const reopened = getPart("one");
+      expect(reopened).toBe(stageVideo());
+      loadPart(reopened);
+      expect(reopened.currentTime).toBe(990);
+    },
+  );
+
+  it.each(["stop", "pagehide", "pause after a seek"] as const)(
+    "keeps playback resumable on %s when final-Part autoplay is rejected",
+    async (edge) => {
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990 },
+          { ordinal: 1, selector: "two", startSeconds: 990, durationSeconds: 10 },
+        ],
+        timeline: { durationSeconds: 1000 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockImplementation(function (
+        this: HTMLMediaElement,
+      ) {
+        return this.src.endsWith("/parts/one") ? 990 : 10;
+      });
+      const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
+      await open();
+      const first = getPart("one");
+      const last = getPart("two");
+      loadPart(first);
+      loadPart(last);
+      const play = vi.mocked(HTMLMediaElement.prototype.play);
+      play.mockRejectedValueOnce(new DOMException("Autoplay blocked", "NotAllowedError"));
+      endPart(first);
+      expect(play.mock.contexts.at(-1)).toBe(last);
+      expect(last.paused).toBe(true);
+      expect(last.currentTime).toBe(0);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 990,
+          finished: false,
+        }),
+      );
+
+      await act(async () => {
+        if (edge === "stop") cleanup();
+        else if (edge === "pagehide") fireEvent(window, new Event("pagehide"));
+        else {
+          last.currentTime = 5;
+          fireEvent.pause(last);
+        }
+      });
+      if (edge === "pause after a seek") {
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 995,
+          finished: false,
+        });
+      }
+      expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+      expect(
+        keepalive.mock.calls.some(([, body]) => JSON.stringify(body).includes("ReportPlayback")),
+      ).toBe(false);
+    },
+  );
+
+  it.each(["play", "seek", "cross-Part chapter seek and stop", "Version switch"] as const)(
+    "reports ordinary progress after a near-end pause followed by %s",
+    async (action) => {
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        timeline: { positionSeconds: 169, durationSeconds: 181 },
+      });
+      if (action === "cross-Part chapter seek and stop") {
+        vi.mocked(fetchPlaybackMarkers).mockResolvedValueOnce([
+          { segmentKind: "", title: "The arrival", startSeconds: 60.25, endSeconds: 180.25 },
+        ]);
+      }
+      await open();
+      const last = getPart("three");
+      loadPart(last);
+      playPartTo(last, 170 - 119.75);
+      paused.add(last);
+      fireEvent.pause(last);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 170,
+          finished: true,
+        }),
+      );
+
+      if (action === "play") {
+        paused.delete(last);
+        fireEvent.play(last);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 170,
+            paused: false,
+            finished: false,
+          }),
+        );
+      } else if (action === "cross-Part chapter seek and stop") {
+        fireEvent.click(await screen.findByRole("button", { name: "Chapters" }));
+        fireEvent.click(screen.getByRole("button", { name: /The arrival/ }));
+        const second = getPart("two");
+        expect(second.currentTime).toBe(0);
+        expect(second.paused).toBe(true);
+        await act(async () => cleanup());
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 60,
+            paused: true,
+            finished: false,
+          }),
+        );
+        return;
+      } else if (action === "Version switch") {
+        vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+          ...info,
+          streams: [{ kind: "direct-play", url: "/api/media/direct/alternate-grant" }],
+          timeline: { durationSeconds: 220 },
+          parts: [
+            ...info.parts!.slice(0, 2),
+            { ordinal: 2, selector: "three", startSeconds: 119.75, durationSeconds: 100 },
+          ],
+        });
+        vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(100);
+        act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onSelectVersion?.("v-alt"));
+        await waitFor(() =>
+          expect(stageVideo()).toHaveAttribute(
+            "src",
+            "/api/media/direct/alternate-grant/parts/three",
+          ),
+        );
+        const alternate = stageVideo();
+        loadPart(alternate);
+        paused.add(alternate);
+        fireEvent.pause(alternate);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 170,
+            durationSeconds: 220,
+            paused: true,
+            finished: false,
+          }),
+        );
+        return;
+      }
+
+      last.currentTime = 120 - 119.75;
+      fireEvent.seeking(last);
+      fireEvent.seeked(last);
+      paused.add(last);
+      fireEvent.pause(last);
+      await waitFor(() =>
+        expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+          positionSeconds: 120,
+          paused: true,
+          finished: false,
+        }),
+      );
+    },
+  );
+
+  it.each(["pause", "stop", "pagehide"] as const)(
+    "reports completion at 999/1000 during %s in the final Part",
+    async (edge) => {
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1002 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: [
+          { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 990.25 },
+          { ordinal: 1, selector: "two", startSeconds: 990.25, durationSeconds: 10 },
+        ],
+        timeline: { positionSeconds: 998, durationSeconds: 1000 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(10);
+      const keepalive = vi.spyOn(api, "postKeepalive").mockImplementation(() => {});
+      vi.spyOn(api, "getExpectedProfile").mockReturnValue("profile-a");
+      await open();
+      const last = getPart("two");
+      loadPart(last);
+      expect(last.currentTime).toBe(7.75);
+      playPartTo(last, 8.75);
+      const progress = expect.objectContaining({
+        positionSeconds: 999,
+        durationSeconds: 1000,
+        finished: true,
+      });
+      if (edge === "pagehide") {
+        vi.spyOn(Date, "now").mockReturnValue(Date.now());
+        fireEvent.seeked(last);
+        const earlierEventTime = Number(graphql.mock.calls.at(-1)?.[1]?.eventTimeMS);
+        fireEvent(window, new Event("pagehide"));
+        expect(keepalive).toHaveBeenCalledWith(
+          "/api/graphql",
+          {
+            query: expect.stringContaining("mutation ReportPlayback"),
+            variables: progress,
+          },
+          "profile-a",
+        );
+        const body = keepalive.mock.calls.at(-1)?.[1] as { variables: { eventTimeMS: number } };
+        expect(body.variables.eventTimeMS).toBeGreaterThan(earlierEventTime);
+        return;
+      }
+      if (edge === "stop") {
+        cleanup();
+      } else {
+        paused.add(last);
+        fireEvent.pause(last);
+      }
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation ReportPlayback"),
+          progress,
+          expect.any(AbortSignal),
+        ),
+      );
+      if (edge === "pause") {
+        paused.delete(last);
+        fireEvent.play(last);
+        expect(last.currentTime).toBe(8.75);
+        expect(fetchPlaybackInfo).toHaveBeenCalledTimes(1);
+        endPart(last);
+        await waitFor(() =>
+          expect(graphql.mock.calls.at(-1)?.[1]).toMatchObject({
+            positionSeconds: 1000,
+            finished: true,
+          }),
+        );
+      }
+    },
+  );
+
+  it.each(["timed", "fallback"] as const)(
+    "keeps resume after 991.2 seconds through the %s stream",
+    async (mode) => {
+      const timed = mode === "timed";
+      const parts = [
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 330.4 },
+        { ordinal: 1, selector: "two", startSeconds: 330.4, durationSeconds: 330.4 },
+        { ordinal: 2, selector: "three", startSeconds: 660.8, durationSeconds: 330.4 },
+        { ordinal: 3, selector: "four", startSeconds: 991.2, durationSeconds: 10 },
+      ];
+      vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+      vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+        ...info,
+        parts: timed ? parts : parts.map(({ ordinal, selector }) => ({ ordinal, selector })),
+        timeline: { positionSeconds: 980, durationSeconds: timed ? 1001 : 991 },
+      });
+      vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(
+        timed ? 330.4 : 991.2,
+      );
+      await open();
+      const current = timed ? getPart("three") : stageVideo();
+      const advance = vi.fn();
+      current.addEventListener("ended", advance);
+      loadPart(current);
+      endPart(current);
+      await waitFor(() => {
+        const reports = graphql.mock.calls.filter(([query]) =>
+          query.includes("mutation ReportPlayback"),
+        );
+        expect(reports.map(([, vars]) => vars)).toEqual([
+          expect.objectContaining({
+            positionSeconds: 991,
+            durationSeconds: timed ? 1001 : 991,
+            finished: false,
+          }),
+        ]);
+      });
+      if (timed) expect(getPart("four")).not.toBe(current);
+      expect(advance).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports 40% and 80% against the selected Version's duration", async () => {
+    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1250 });
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+      ...info,
+      parts: [
+        { ordinal: 0, selector: "one", startSeconds: 0, durationSeconds: 900 },
+        { ordinal: 1, selector: "two", startSeconds: 900, durationSeconds: 100 },
+      ],
+      timeline: { durationSeconds: 1000 },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(900);
+    await open();
+    const first = getPart("one");
+    loadPart(first);
+    paused.add(first);
+    for (const positionSeconds of [400, 800]) {
+      first.currentTime = positionSeconds;
+      fireEvent.pause(first);
+      await waitFor(() =>
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation ReportPlayback"),
+          expect.objectContaining({ positionSeconds, durationSeconds: 1000, finished: false }),
+          expect.any(AbortSignal),
+        ),
+      );
+    }
+  });
+
+  it("keeps the primary fallback when only one Part of the Version is available", async () => {
+    vi.mocked(fetchAddressMedia).mockResolvedValue({ ...catalogMedia, durationSeconds: 1000 });
+    vi.mocked(fetchPlaybackInfo).mockResolvedValueOnce({
+      ...info,
+      parts: [{ ordinal: 0, selector: "one" }],
+      timeline: { durationSeconds: 991 },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(990.25);
+    await open();
+    const primary = stageVideo();
+    expect(primary.getAttribute("src")).toBe("/api/media/direct/book-grant");
+    const advance = vi.fn();
+    primary.addEventListener("ended", advance);
+    loadPart(primary);
+    endPart(primary);
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("mutation ReportPlayback"),
+        expect.objectContaining({ positionSeconds: 990, durationSeconds: 991, finished: false }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+    expect(advance).not.toHaveBeenCalled();
+  });
+
+  it("stops at a chapter end inside a later Part", async () => {
+    await open();
+    const first = getPart("one");
+    const second = getPart("two");
+    loadPart(first);
+    loadPart(second);
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sleep timer" }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "When this chapter ends" }));
+    endPart(first);
+    expect(second.paused).toBe(false);
+    second.currentTime = 14.9;
+    fireEvent.timeUpdate(second);
+    expect(second.paused).toBe(false);
+    second.currentTime = 15;
+    fireEvent.timeUpdate(second);
+    expect(second.paused).toBe(true);
+    expect(graphql.mock.calls.some(([, vars]) => vars?.finished)).toBe(false);
+  });
+});
+
 describe("PlayerPage audio advance (CORE-2363)", () => {
   const queue = [
     { id: "media-prev", title: "Before" },
@@ -2249,7 +3153,11 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
         : Promise.resolve(track("media-alpha", "Alpha", "Ann")),
     );
   });
-  afterEach(() => vi.mocked(fetchMedia).mockResolvedValue(null));
+  afterEach(() => {
+    vi.mocked(fetchMedia).mockResolvedValue(null);
+    // Shuffle and repeat persist: a test that toggles them must not reorder the next one's queue.
+    window.localStorage.clear();
+  });
 
   // The queue reports no classes, so only the playing item's info names it a track.
   function renderAdvance() {
@@ -2330,6 +3238,114 @@ describe("PlayerPage audio advance (CORE-2363)", () => {
     });
     rerender();
     expect(document.querySelector(".bf-audio-stage")).toBeNull();
+  });
+
+  async function playNowAudibly(): Promise<HTMLVideoElement> {
+    renderAdvance();
+    const stage = document.querySelector<HTMLElement>(".bf-audio-stage");
+    if (!stage) throw new Error("no audio stage");
+    expect(await within(stage).findByText("Ann")).toBeInTheDocument();
+    const video = presentFirstFrame();
+    playAudibly(video);
+    const card = await screen.findByRole("region", { name: /Playing next/ });
+    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    return video;
+  }
+  const playingNow = () => vi.mocked(usePlayer).mock.calls.at(-1)?.[0];
+
+  it("moves a Play now still fading out on at once, once, when the track ends under it", async () => {
+    const video = await playNowAudibly();
+    act(() => {
+      video.dispatchEvent(new Event("ended"));
+    });
+    // The end moves the listener's skip on, not the queue's own next.
+    await waitFor(() => expect(playingNow()).toBe("media-next"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+    const ids = vi.mocked(usePlayer).mock.calls.map(([id]) => id);
+    expect(ids.slice(ids.indexOf("media-next"))).not.toContain("media-alpha");
+    expect(playingNow()).toBe("media-next");
+  });
+
+  it("plays the named item once when the tab hides during a Play now and the track ends (CORE-3356)", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.3);
+    try {
+      const video = await playNowAudibly();
+      // Shuffle mid-fade (this seed) would make the outgoing track's end play media-prev.
+      act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.shuffle?.onToggle());
+      // A hidden tab runs no animation frames: the skip cannot wait for them.
+      hidden.mockReturnValue(true);
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        video.dispatchEvent(new Event("ended"));
+      });
+      await waitFor(() => expect(playingNow()).toBe("media-next"));
+      hidden.mockReturnValue(false);
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+      const ids = vi.mocked(usePlayer).mock.calls.map(([id]) => id);
+      expect(ids.slice(ids.indexOf("media-next"))).not.toContain("media-alpha");
+      expect(playingNow()).toBe("media-next");
+      expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === "media-prev")).toBe(false);
+    } finally {
+      random.mockRestore();
+      hidden.mockRestore();
+    }
+  });
+
+  it("drops a Play now when a Watch Party takes the lead under it (CORE-3352)", async () => {
+    const rerender = renderAdvance();
+    const stage = document.querySelector<HTMLElement>(".bf-audio-stage");
+    if (!stage) throw new Error("no audio stage");
+    expect(await within(stage).findByText("Ann")).toBeInTheDocument();
+    const video = presentFirstFrame();
+    playAudibly(video);
+    const card = await screen.findByRole("region", { name: /Playing next/ });
+    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    await waitFor(() => expect(video.volume).toBeLessThan(0.8));
+    // Joining a party mid-fade withdraws the player's own Up next: the item
+    // stays, back at the listener's level at once.
+    vi.mocked(watchPartyDefersUpNext).mockReturnValue(true);
+    vi.mocked(rejoinSkip).mockClear();
+    try {
+      rerender();
+      expect(video.volume).toBe(0.8);
+      // The item stays, so it joins its next one again (CORE-3360).
+      expect(rejoinSkip).toHaveBeenCalledWith(video, "media-alpha");
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === "media-next")).toBe(false);
+    } finally {
+      vi.mocked(watchPartyDefersUpNext).mockReturnValue(false);
+    }
+  });
+
+  it("plays the item the card named when the order changes under a Play now (CORE-3352)", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.3);
+    try {
+      await playNowAudibly();
+      // Shuffle mid-fade (this seed) puts media-prev next; the skip keeps the one named.
+      act(() => vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.shuffle?.onToggle());
+      await waitFor(() => expect(playingNow()).toBe("media-next"));
+      expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === "media-prev")).toBe(false);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("drops a Play now still fading out when the identity relocks under it", async () => {
+    const epoch = new AbortController();
+    setIdentityEpochSignal(epoch.signal);
+    const video = await playNowAudibly();
+    epoch.abort();
+    // The track ends before the relock renders: its end does not play the old queue's next.
+    fireEvent.ended(video);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    expect(playingNow()).toBe("media-alpha");
+    setIdentityEpochSignal();
   });
 
   it("shows a small cue, not a cover, while an audio item loads", () => {
@@ -2617,26 +3633,27 @@ describe("PlayerPage karaoke key and tempo controls", () => {
   });
 
   it("hides the controls when the server does not advertise the capability", async () => {
-    vi.mocked(fetchPlaybackAdjustmentRanges).mockResolvedValue(null);
+    const readRanges = deferred<Awaited<ReturnType<typeof fetchPlaybackAdjustmentRanges>>>();
+    vi.mocked(fetchPlaybackAdjustmentRanges).mockClear().mockReturnValue(readRanges.promise);
     renderPlayer(playerState({ phase: "playing", info: karaokeInfo }));
     await waitFor(() => expect(fetchPlaybackAdjustmentRanges).toHaveBeenCalled());
-    await act(async () => {});
+    await act(async () => readRanges.resolve(null));
     expect(screen.queryByRole("group", { name: "Key and tempo" })).not.toBeInTheDocument();
   });
 
   it("hides the controls for a Media that is not a karaoke song", async () => {
-    renderPlayer(
-      playerState({
-        phase: "playing",
-        info: {
-          mediaClass: "video",
-          reason: "direct-play",
-          streams: [],
-        } as unknown as PlaybackInfo,
-      }),
-    );
-    await waitFor(() => expect(fetchPlaybackAdjustmentRanges).toHaveBeenCalled());
-    await act(async () => {});
+    await act(async () => {
+      renderPlayer(
+        playerState({
+          phase: "playing",
+          info: {
+            mediaClass: "video",
+            reason: "direct-play",
+            streams: [],
+          } as unknown as PlaybackInfo,
+        }),
+      );
+    });
     expect(screen.queryByRole("group", { name: "Key and tempo" })).not.toBeInTheDocument();
   });
 
@@ -2917,8 +3934,8 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     expect(stageVideo()).toBe(video);
     expect(document.querySelector("main")).not.toBeVisible();
     expect(within(region).getByText("Track One")).toBeInTheDocument();
-    expect(within(region).getByRole("progressbar", { name: "Playback position" })).toBeVisible();
-    for (const name of ["Play", "Next", "Open player", "Stop and close player"]) {
+    expect(within(region).getByRole("slider", { name: "Playback position" })).toBeVisible();
+    for (const name of ["Play", /^Next: /, "Open player", "Stop and close player"]) {
       expect(within(region).getByRole("button", { name })).toBeEnabled();
     }
 
@@ -3017,7 +4034,27 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
       return found;
     });
 
-    fireEvent.click(within(region).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(region).getByRole("button", { name: /^Next: / }));
+    await waitFor(() =>
+      expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === "media-next")).toBe(true),
+    );
+    expect(screen.getByText("search route")).toBeInTheDocument();
+    expect(within(miniPlayer() as HTMLElement).getByText("Track Two")).toBeInTheDocument();
+  });
+
+  it("keeps a Play now still fading out when the player docks under it (CORE-3352)", async () => {
+    renderHosted({ mediaClass: "audio" });
+    const video = await waitFor(() => {
+      const found = stageVideo();
+      if (!found) throw new Error("no stage");
+      return found;
+    });
+    playAudibly(video);
+    const card = await screen.findByRole("region", { name: /Playing next/ });
+    fireEvent.click(within(card).getByRole("button", { name: "Play now" }));
+    act(() => {
+      void go("/search");
+    });
     await waitFor(() =>
       expect(vi.mocked(usePlayer).mock.calls.some(([id]) => id === "media-next")).toBe(true),
     );
@@ -3355,6 +4392,7 @@ describe("PlayerPage in the player host (CORE-1633)", () => {
     } finally {
       resetWatchPartyForTest();
       stream.mockRestore();
+      vi.mocked(calibrateWatchPartyClock).mockRejectedValue(new Error("not on the home network"));
     }
   });
 
@@ -3908,5 +4946,1686 @@ describe("PlayerPage in a Watch Party (CORE-1766)", () => {
       { title: "Alpha", queue, queueIdentity: "viewer-1" },
     );
     expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onNextInQueue).toBeTypeOf("function");
+  });
+
+  it("inserts Play next after the currently playing item in a catalogue-started session (CORE-3250)", async () => {
+    let entries: { id: string; mediaID: string }[] = [];
+    let currentEntryID: string | null = null;
+    let seq = 0;
+    const rowsFor = () => {
+      const seen = new Set<string>();
+      const out: { id: string; title: string; mediaClass: string }[] = [];
+      for (const e of entries) {
+        if (seen.has(e.mediaID)) continue;
+        seen.add(e.mediaID);
+        out.push({
+          id: e.mediaID,
+          title: e.mediaID === "media-inserted" ? "Inserted" : e.mediaID,
+          mediaClass: "audio",
+        });
+      }
+      return out;
+    };
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return {
+          currentSession: { profileID: "profile-a", revealed: true },
+          media: null,
+        };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return {
+          currentSession: { profileID: "profile-a", revealed: true },
+          sourceItems: rowsFor(),
+          playQueue: { currentEntryID, entries },
+        };
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        const added = (vars.mediaIDs as string[]).map((id) => ({ id: `e-${++seq}`, mediaID: id }));
+        entries = [...entries, ...added];
+        currentEntryID ??= entries[0]?.id ?? null;
+        return { queueAddMany: { currentEntryID, entries } };
+      }
+      return {};
+    });
+
+    try {
+      const { dispatchPlayNextToActivePlayer, resetPlayNextForTest } = await import(
+        "../lib/watchQueue"
+      );
+      const { resetQueueCoordinatorForTest } = await import("../lib/musicQueue");
+      try {
+        renderPlayer(
+          playerState({ phase: "playing", info: { mediaClass: "audio" } as PlayerState["info"] }),
+          { title: "Alpha", queue, queueIdentity: "viewer-1" },
+        );
+        expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.nextTitle).toBe("After");
+
+        await act(async () => {
+          const handled = await dispatchPlayNextToActivePlayer(
+            { id: "media-inserted", title: "Inserted", mediaClass: "audio" },
+            "viewer-1",
+          );
+          expect(handled).toBe(true);
+        });
+
+        expect(graphql).toHaveBeenCalledWith(
+          expect.stringContaining("mutation QueueAddManyEnd"),
+          {
+            mediaIDs: ["media-alpha", "media-inserted", "media-next", "media-prev"],
+            expectedProfileID: "profile-a",
+          },
+          expect.any(AbortSignal),
+        );
+        const props = vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0];
+        expect(props?.nextTitle).toBe("Inserted");
+      } finally {
+        resetPlayNextForTest();
+        resetQueueCoordinatorForTest();
+      }
+    } finally {
+      graphql.mockRestore();
+    }
+  });
+});
+
+describe("PlayerPage autoskip.ad and container skip interval", () => {
+  beforeEach(() => {
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+    vi.mocked(fetchClientPrefs).mockReset().mockResolvedValue([]);
+    vi.mocked(setClientPref).mockReset().mockResolvedValue({ key: "" });
+  });
+
+  afterEach(() => {
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.restoreAllMocks();
+  });
+
+  it("wires autoskip.ad into useAutoSkip to skip ad markers (ADR-0193)", async () => {
+    const readPrefs = deferred<Awaited<ReturnType<typeof fetchClientPrefs>>>();
+    vi.mocked(fetchClientPrefs).mockReturnValue(readPrefs.promise);
+    renderPlayer(
+      playerState({
+        phase: "playing",
+        markers: [{ title: "Ad", startSeconds: 10, endSeconds: 40, segmentKind: "ad" }],
+      }),
+    );
+
+    await act(async () => readPrefs.resolve([{ key: "autoskip.ad", value: "on" }]));
+    const video = stageVideo();
+    act(() => {
+      video.currentTime = 15;
+      fireEvent.timeUpdate(video);
+    });
+    expect(video.currentTime).toBe(40);
+  });
+
+  it("keys the skip-interval override by container entity ID so it carries across items", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Part 1",
+      favorited: false,
+      credits: [
+        {
+          entityID: "container-series-1",
+          title: "Series One",
+          kind: "series",
+          archetype: "container",
+          relation: "part-of",
+        },
+      ],
+    });
+    renderPlayer(playerState({ phase: "playing" }));
+
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.showSkipIntervalCollection).toBe(
+        "Series One",
+      ),
+    );
+    await act(async () => {
+      vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.onShowSkipIntervalChange?.("30");
+    });
+    expect(setClientPref).toHaveBeenCalledWith(
+      "playback.skip-interval.show.container-series-1",
+      "30",
+    );
+    expect(vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]).toMatchObject({
+      skipBack: 30,
+      skipForward: 30,
+    });
+  });
+
+  // CORE-3012: a book (resumable audio) keeps its own speed per Media, so a
+  // speed chosen here roams to the Profile's other clients for that book only.
+  it("stores a speed chosen on resumable audio under the item's own Media key", async () => {
+    vi.mocked(fetchClientPrefs).mockResolvedValue([
+      { key: "playback.speed-default", value: "1.2" },
+    ]);
+    const info = { mediaClass: "audio", timeline: { resumableAudio: true } };
+    renderPlayer(playerState({ phase: "playing", info: info as PlayerState["info"] }));
+    type Controls = { speed: number; onSpeed: (speed: number) => void };
+    const controls = () =>
+      (
+        vi.mocked(PlayerTransport).mock.calls.at(-1)?.[0]?.listening?.({ current: null }, "left") as
+          | { props: Controls }
+          | undefined
+      )?.props;
+
+    await waitFor(() => expect(controls()?.speed).toBe(1.2));
+    await act(async () => controls()?.onSpeed(1.75));
+    await waitFor(() =>
+      expect(setClientPref).toHaveBeenCalledWith("playback.speed.media.media-alpha", "1.75"),
+    );
+    expect(setClientPref).not.toHaveBeenCalledWith("playback.speed-default", expect.anything());
+    expect(controls()?.speed).toBe(1.75);
+  });
+
+  it("shows no history title for an item the read finds unavailable", async () => {
+    viewer.revealed = false;
+    const readMedia = deferred<Awaited<ReturnType<typeof fetchMedia>>>();
+    vi.mocked(fetchMedia).mockReturnValue(readMedia.promise);
+    renderPlayer(playerState({ phase: "playing" }), { title: "Restricted Title" });
+
+    await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
+    await act(async () => readMedia.reject(new ApiError("unknown media", 200)));
+    expect(document.body.textContent).not.toContain("Restricted Title");
+    expect(document.title).not.toContain("Restricted Title");
+  });
+
+  it("shows no history title while the media read is still pending", async () => {
+    viewer.revealed = false;
+    vi.mocked(fetchMedia).mockReturnValue(new Promise(() => undefined));
+    renderPlayer(playerState({ phase: "playing" }), { title: "Pending Title" });
+
+    await waitFor(() => expect(fetchMedia).toHaveBeenCalled());
+    expect(document.body.textContent).not.toContain("Pending Title");
+    expect(document.title).not.toContain("Pending Title");
+  });
+});
+
+describe("PlayerPage standalone playsAlone audio vs music Play Queue", () => {
+  beforeEach(() => {
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+    vi.mocked(fetchClientPrefs).mockReset().mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.restoreAllMocks();
+  });
+
+  it("suppresses onPlayMusicQueue for standalone playsAlone audio items", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Audiobook One",
+      favorited: false,
+      playsAlone: true,
+    });
+    renderPlayer(
+      playerState({
+        phase: "playing",
+        info: { mediaClass: "audio", streams: [], assets: {} } as never,
+      }),
+    );
+
+    await screen.findByRole("heading", { name: "Audiobook One", level: 1 });
+    expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onPlayMusicQueue).toBeUndefined();
+  });
+
+  it("keeps onPlayMusicQueue enabled for non-playsAlone audio items", async () => {
+    vi.mocked(fetchMedia).mockResolvedValue({
+      id: "media-alpha",
+      title: "Track One",
+      favorited: false,
+      playsAlone: false,
+    });
+    renderPlayer(
+      playerState({
+        phase: "playing",
+        info: { mediaClass: "audio", streams: [], assets: {} } as never,
+      }),
+    );
+
+    await screen.findByRole("heading", { name: "Track One", level: 1 });
+    expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onPlayMusicQueue).toBeTypeOf("function");
+  });
+});
+
+describe("PlayerPage CORE-2845 catalog conversion and serialization", () => {
+  let loc: ReturnType<typeof useLocation>;
+  function RouteProbe() {
+    loc = useLocation();
+    return null;
+  }
+
+  function renderAudioAt(path: string, navState: Record<string, unknown>, playingMediaID: string) {
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({
+        phase: "playing",
+        mediaID: playingMediaID,
+        info: { mediaClass: "audio", streams: [], assets: {} } as never,
+      }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    return render(
+      <I18nProvider>
+        <MemoryRouter
+          initialEntries={[
+            (() => {
+              const [pathname, rawSearch] = path.split("?");
+              return {
+                pathname,
+                ...(rawSearch ? { search: `?${rawSearch}` } : {}),
+                state: { skipPrePlay: true, ...navState },
+              };
+            })(),
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/watch/*"
+              element={
+                <>
+                  <PlayerPage />
+                  <RouteProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+  }
+
+  function createServerQueueHarness() {
+    let entries: { id: string; mediaID: string }[] = [];
+    let currentEntryID: string | null = null;
+    let seq = 0;
+    const rows = () => {
+      const seen = new Set<string>();
+      const out: { id: string; title: string; mediaClass: string }[] = [];
+      for (const entry of entries) {
+        if (seen.has(entry.mediaID)) continue;
+        seen.add(entry.mediaID);
+        out.push({ id: entry.mediaID, title: `Track ${entry.mediaID}`, mediaClass: "audio" });
+      }
+      return out;
+    };
+    const applyAdd = (mediaID: string, position?: number) => {
+      entries = entries.filter((e) => e.mediaID !== mediaID);
+      const next = { id: `e-${++seq}`, mediaID };
+      if (position === undefined || position >= entries.length) {
+        entries.push(next);
+      } else {
+        entries.splice(Math.max(0, position), 0, next);
+      }
+      currentEntryID ??= entries[0]?.id ?? null;
+    };
+    const applyMany = (mediaIDs: string[]) => {
+      for (const id of mediaIDs) applyAdd(id);
+    };
+    return {
+      get rows() {
+        return rows();
+      },
+      seed(ids: string[]) {
+        entries = [];
+        currentEntryID = null;
+        applyMany(ids);
+      },
+      snapshot(offset = 0, limit = 200) {
+        const allRows = rows();
+        return {
+          currentSession: { profileID: "profile-a", revealed: true },
+          sourceItems: allRows.slice(offset, offset + limit),
+          playQueue: { currentEntryID, entries: [...entries] },
+        };
+      },
+      applyAdd,
+      applyMany,
+    };
+  }
+
+  beforeEach(() => {
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.mocked(usePlayer).mockReset();
+    vi.mocked(PlayerTransport).mockClear();
+    vi.mocked(fetchMedia).mockReset().mockResolvedValue(null);
+    vi.mocked(fetchClientPrefs).mockReset().mockResolvedValue([]);
+  });
+
+  afterEach(async () => {
+    const { resetPlayNextForTest } = await import("../lib/watchQueue");
+    const { resetQueueCoordinatorForTest } = await import("../lib/musicQueue");
+    const { leavePlayQueue, playQueueHandle } = await import("../lib/playQueue");
+    leavePlayQueue(playQueueHandle());
+    resetPlayNextForTest();
+    resetQueueCoordinatorForTest();
+    viewer.revealed = true;
+    viewer.profileID = "profile-a";
+    viewer.identity = "viewer-1";
+    vi.restoreAllMocks();
+  });
+
+  it("converts >500-row albums once, keeps track 520, preserves startID, and uses server edits afterwards", async () => {
+    const {
+      dispatchAddToQueueToActivePlayer,
+      dispatchPlayNextToActivePlayer,
+      queueWindow,
+      rememberFullCatalogQueue,
+    } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      if (query.startsWith("mutation QueueAddAt")) {
+        server.applyAdd(vars.mediaID as string, vars.position as number | undefined);
+        return { queueAdd: { id: vars.mediaID } };
+      }
+      return {};
+    });
+
+    const fullAlbum = Array.from({ length: 520 }, (_, i) => ({
+      id: `alb-${i}`,
+      title: `Track ${i}`,
+      mediaClass: "audio",
+    }));
+    const windowed = queueWindow(fullAlbum, "alb-0");
+    expect(windowed).toHaveLength(500);
+    const catalogKey = rememberFullCatalogQueue("viewer-1", windowed, fullAlbum);
+
+    renderAudioAt(
+      "/watch/alb-0",
+      {
+        title: "Track 0",
+        queue: windowed,
+        queueIdentity: "viewer-1",
+        catalogKey,
+        startID: "start-keep-1",
+      },
+      "alb-0",
+    );
+    expect(vi.mocked(usePlayer).mock.lastCall?.[6]).toBe("start-keep-1");
+
+    await act(async () => {
+      await dispatchAddToQueueToActivePlayer(
+        { id: "extra-end", title: "Extra End", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    expect(loc.search).toBe("?playQueue=profile-a");
+    // Preserves effectiveStartID so usePlayer does not restart audio across navigation.
+    expect(vi.mocked(usePlayer).mock.lastCall?.[6]).toBe("start-keep-1");
+    expect(server.rows).toHaveLength(521);
+    expect(server.rows[519]?.id).toBe("alb-519");
+    expect(server.rows[520]?.id).toBe("extra-end");
+
+    const batchCountAfterConversion = graphql.mock.calls.filter(([q]) =>
+      q.startsWith("mutation QueueAddManyEnd"),
+    ).length;
+    expect(batchCountAfterConversion).toBe(2);
+
+    // Subsequent edit edits the server queue rather than re-converting.
+    await act(async () => {
+      await dispatchPlayNextToActivePlayer(
+        { id: "extra-next", title: "Extra Next", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+    expect(
+      graphql.mock.calls.filter(([q]) => q.startsWith("mutation QueueAddManyEnd")).length,
+    ).toBe(batchCountAfterConversion);
+    expect(graphql).toHaveBeenCalledWith(
+      expect.stringContaining("mutation QueueAddAt"),
+      expect.objectContaining({ mediaID: "extra-next", position: 1 }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("converts a multi-page Play all run including track 201+ on first explicit edit", async () => {
+    const { startPlayQueue } = await import("../lib/playQueue");
+    const { dispatchPlayNextToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    const playAllIDs = Array.from({ length: 205 }, (_, i) => `pa-${i}`);
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.includes("libraryItems(")) {
+        const offset = typeof vars.offset === "number" ? vars.offset : 0;
+        const limit = typeof vars.limit === "number" ? vars.limit : 200;
+        return {
+          libraryItems: {
+            total: playAllIDs.length,
+            items: playAllIDs
+              .slice(offset, offset + limit)
+              .map((id) => ({ id, kind: "media", title: `Title ${id}`, mediaClass: "audio" })),
+            facets: { groupings: [], decades: [], qualities: [], fields: [] },
+            letters: [],
+          },
+        };
+      }
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    await startPlayQueue({
+      libraryID: "lib-a",
+      state: {
+        query: "",
+        sort: "title",
+        direction: "asc",
+        watch: "",
+        quality: "",
+        minRating: 0,
+        decade: 0,
+        yearFrom: 0,
+        yearTo: 0,
+        groups: {},
+      },
+    });
+
+    renderAudioAt("/watch/pa-0", { title: "Title pa-0" }, "pa-0");
+
+    await act(async () => {
+      const ok = await dispatchPlayNextToActivePlayer(
+        { id: "pa-inserted", title: "Inserted", mediaClass: "audio" },
+        "viewer-1",
+      );
+      expect(ok).toBe(true);
+    });
+
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expect(server.rows.slice(0, 3).map((r) => r.id)).toEqual(["pa-0", "pa-inserted", "pa-1"]);
+    expect(server.rows.at(-1)?.id).toBe("pa-204");
+    expect(server.rows).toHaveLength(206);
+  });
+
+  it("serializes delayed Add to queue across Next and rereads cleanly after partial import failure", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    const conversion = deferred<void>();
+    let holdConvert = true;
+    let partialBatchCount = 0;
+    let failSecondChunk = false;
+
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        if (holdConvert) await conversion.promise;
+        partialBatchCount++;
+        if (failSecondChunk && partialBatchCount === 2) {
+          throw new Error("chunk 2 lost");
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    // 1. Delayed Add to queue (conversion) while user clicks Next: Next waits for conversion & reread.
+    renderAudioAt(
+      "/watch/s-1",
+      {
+        title: "One",
+        queue: [
+          { id: "s-1", title: "One", mediaClass: "audio" },
+          { id: "s-2", title: "Two", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+      },
+      "s-1",
+    );
+
+    let editDone = false;
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = dispatchAddToQueueToActivePlayer(
+        { id: "s-tail", title: "Tail", mediaClass: "audio" },
+        "viewer-1",
+      ).then((ok) => {
+        editDone = true;
+        return ok;
+      });
+    });
+
+    await waitFor(() =>
+      expect(
+        graphql.mock.calls.some(([query]) => query.startsWith("mutation QueueAddManyEnd")),
+      ).toBe(true),
+    );
+    // Trigger Next while conversion is still waiting on server response.
+    act(() => {
+      vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue?.();
+    });
+    await Promise.resolve();
+    expect(editDone).toBe(false);
+    expect(loc.pathname).toBe("/watch/s-1");
+
+    await act(async () => {
+      holdConvert = false;
+      conversion.resolve();
+      await editPromise;
+    });
+
+    await waitFor(() => expect(loc.pathname).toBe("/watch/s-2"));
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expect(server.rows.map((r) => r.id)).toEqual(["s-1", "s-2", "s-tail"]);
+
+    // 2. Partial import failure on >500 album commits batch 1 and syncs player to reread without replay.
+    cleanup();
+    server.seed([]);
+    partialBatchCount = 0;
+    failSecondChunk = true;
+    const bigAlbum = Array.from({ length: 550 }, (_, i) => ({
+      id: `p-${i}`,
+      title: `P${i}`,
+      mediaClass: "audio",
+    }));
+    renderAudioAt("/watch/p-0", { title: "P0", queue: bigAlbum, queueIdentity: "viewer-1" }, "p-0");
+
+    await act(async () => {
+      await expect(
+        dispatchAddToQueueToActivePlayer(
+          { id: "p-end", title: "End", mediaClass: "audio" },
+          "viewer-1",
+        ),
+      ).rejects.toThrow("chunk 2 lost");
+    });
+
+    expect(partialBatchCount).toBe(2);
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expect(server.rows).toHaveLength(500);
+  });
+
+  it("preserves timestamp params (?t=0) and suspends gapless handoff during pending catalog conversion", async () => {
+    const { dispatchPlayNextToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let releaseWrite = () => {};
+    let holdWrite = true;
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        if (holdWrite) {
+          await new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          });
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    renderAudioAt(
+      "/watch/t-1?t=0",
+      {
+        title: "Track 1",
+        queue: [
+          { id: "t-1", title: "Track 1", mediaClass: "audio" },
+          { id: "t-2", title: "Track 2", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+        startID: "start-t1",
+      },
+      "t-1",
+    );
+
+    expect(vi.mocked(usePlayer).mock.lastCall?.[2]).toBe(0);
+    expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.waitForAdvance).toBe(false);
+
+    let convertPromise!: Promise<boolean>;
+    act(() => {
+      convertPromise = dispatchPlayNextToActivePlayer(
+        { id: "t-next", title: "Next", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    await waitFor(() =>
+      expect(vi.mocked(useGaplessAudio).mock.lastCall?.[0]?.waitForAdvance).toBe(true),
+    );
+    expect(holdWrite).toBe(true);
+
+    await act(async () => {
+      holdWrite = false;
+      releaseWrite();
+      await convertPromise;
+    });
+
+    const params = new URLSearchParams(loc.search);
+    expect(params.get("t")).toBe("0");
+    expect(params.get("playQueue")).toBe("profile-a");
+    expect(vi.mocked(usePlayer).mock.lastCall?.[2]).toBe(0);
+    expect(vi.mocked(usePlayer).mock.lastCall?.[6]).toBe("start-t1");
+  });
+
+  it("does not deadlock when an edit arrives while an explicit Next queue read is in flight", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    server.seed(["q-1", "q-2"]);
+    let holdAdvanceRead = false;
+    let releaseAdvanceRead = () => {};
+    let readCount = 0;
+
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        readCount++;
+        if (holdAdvanceRead && readCount === 2) {
+          await new Promise<void>((resolve) => {
+            releaseAdvanceRead = resolve;
+          });
+        }
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddAt")) {
+        server.applyAdd(vars.mediaID as string, vars.position as number | undefined);
+        return { queueAdd: { id: vars.mediaID } };
+      }
+      return {};
+    });
+
+    renderAudioAt("/watch/q-1?playQueue=profile-a", {}, "q-1");
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue).toBeTypeOf("function"),
+    );
+
+    // Start explicit Next whose queue read pauses in flight, then enqueue an edit mid-read.
+    holdAdvanceRead = true;
+    act(() => {
+      vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue?.();
+    });
+    await waitFor(() => expect(readCount).toBe(2));
+
+    let editSettled = false;
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = dispatchAddToQueueToActivePlayer(
+        { id: "q-3", title: "Track 3", mediaClass: "audio" },
+        "viewer-1",
+      ).then((ok) => {
+        editSettled = true;
+        return ok;
+      });
+    });
+
+    await Promise.resolve();
+    expect(editSettled).toBe(false);
+
+    // Unblocking the advance read completes Next (q-1 -> q-2) and then unblocks q-3 without deadlocking.
+    await act(async () => {
+      holdAdvanceRead = false;
+      releaseAdvanceRead();
+      await editPromise;
+    });
+
+    expect(editSettled).toBe(true);
+    await waitFor(() => expect(loc.pathname).toBe("/watch/q-2"));
+    expect(server.rows.map((r) => r.id)).toEqual(["q-1", "q-2", "q-3"]);
+    expect(graphql).toHaveBeenCalledWith(
+      expect.stringContaining("mutation QueueAddAt"),
+      expect.objectContaining({ mediaID: "q-3", expectedProfileID: "profile-a" }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("places Play next after the newly playing track when queued behind an in-flight Next advance", async () => {
+    const { dispatchPlayNextToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    server.seed(["q-1", "q-2", "q-4"]);
+    let holdAdvanceRead = false;
+    let releaseAdvanceRead = () => {};
+    let readCount = 0;
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        readCount++;
+        if (holdAdvanceRead && readCount === 2) {
+          await new Promise<void>((resolve) => {
+            releaseAdvanceRead = resolve;
+          });
+        }
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddAt")) {
+        server.applyAdd(vars.mediaID as string, vars.position as number | undefined);
+        return { queueAdd: { id: vars.mediaID } };
+      }
+      return {};
+    });
+
+    renderAudioAt("/watch/q-1?playQueue=profile-a", {}, "q-1");
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue).toBeTypeOf("function"),
+    );
+
+    holdAdvanceRead = true;
+    act(() => {
+      vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue?.();
+    });
+    await waitFor(() => expect(readCount).toBe(2));
+
+    let playNextPromise!: Promise<boolean>;
+    act(() => {
+      playNextPromise = dispatchPlayNextToActivePlayer(
+        { id: "q-3", title: "Track 3", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    await act(async () => {
+      holdAdvanceRead = false;
+      releaseAdvanceRead();
+      await playNextPromise;
+    });
+
+    // q-3 must be placed after q-2 (new playing track), producing [q-1, q-2, q-3, q-4], NOT [q-1, q-3, q-2, q-4].
+    await waitFor(() => expect(loc.pathname).toBe("/watch/q-2"));
+    expect(server.rows.map((r) => r.id)).toEqual(["q-1", "q-2", "q-3", "q-4"]);
+  });
+
+  it("still advances a waiting Next even if a second edit arrives after conversion renders", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let holdFirstBatch = false;
+    let releaseFirstBatch = () => {};
+    let holdSecondWrite = false;
+    let releaseSecondWrite = () => {};
+    let addManyCount = 0;
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        addManyCount++;
+        if (addManyCount === 1 && holdFirstBatch) {
+          await new Promise<void>((resolve) => {
+            releaseFirstBatch = resolve;
+          });
+        } else if (addManyCount > 1 && holdSecondWrite) {
+          await new Promise<void>((resolve) => {
+            releaseSecondWrite = resolve;
+          });
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      if (query.startsWith("mutation QueueAddAt")) {
+        if (holdSecondWrite) {
+          await new Promise<void>((resolve) => {
+            releaseSecondWrite = resolve;
+          });
+        }
+        server.applyAdd(vars.mediaID as string, vars.position as number | undefined);
+        return { queueAdd: { id: vars.mediaID } };
+      }
+      return {};
+    });
+
+    renderAudioAt(
+      "/watch/s-1",
+      {
+        title: "One",
+        queue: [
+          { id: "s-1", title: "One", mediaClass: "audio" },
+          { id: "s-2", title: "Two", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+      },
+      "s-1",
+    );
+
+    holdFirstBatch = true;
+    holdSecondWrite = true;
+    let edit1!: Promise<boolean>;
+    let edit2!: Promise<boolean>;
+    act(() => {
+      edit1 = dispatchAddToQueueToActivePlayer(
+        { id: "s-3", title: "Three", mediaClass: "audio" },
+        "viewer-1",
+      );
+      edit2 = dispatchAddToQueueToActivePlayer(
+        { id: "s-4", title: "Four", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+    await waitFor(() => expect(addManyCount).toBe(1));
+
+    // User clicks Next (captures pre-conversion runCatalogAdvance).
+    act(() => {
+      vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue?.();
+    });
+
+    // Finish edit1 (conversion commits and renders ?playQueue=profile-a), while edit2 keeps
+    // hasPendingQueueEdits() true across conversion's React commit!
+    await act(async () => {
+      holdFirstBatch = false;
+      releaseFirstBatch();
+      await edit1;
+    });
+
+    // React has now rendered ?playQueue=profile-a (clearing convertedProfileRef), while edit2 is still holding Next.
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expect(loc.pathname).toBe("/watch/s-1");
+
+    await act(async () => {
+      holdSecondWrite = false;
+      releaseSecondWrite();
+      await edit2;
+    });
+
+    await waitFor(() => expect(loc.pathname).toBe("/watch/s-2"));
+    expect(server.rows.map((r) => r.id)).toEqual(["s-1", "s-2", "s-3", "s-4"]);
+  });
+
+  it("keeps resumed Next alive if conversion route commits mid-read", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let holdEdit = false;
+    let releaseEdit = () => {};
+    let holdPostConvertRead = false;
+    let releasePostConvertRead = () => {};
+    let musicQueueReads = 0;
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        musicQueueReads++;
+        if (holdPostConvertRead && musicQueueReads === 3) {
+          await new Promise<void>((resolve) => {
+            releasePostConvertRead = resolve;
+          });
+        }
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        if (holdEdit) {
+          await new Promise<void>((resolve) => {
+            releaseEdit = resolve;
+          });
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    renderAudioAt(
+      "/watch/c-1",
+      {
+        title: "One",
+        queue: [
+          { id: "c-1", title: "One", mediaClass: "audio" },
+          { id: "c-2", title: "Two", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+      },
+      "c-1",
+    );
+
+    holdEdit = true;
+    holdPostConvertRead = true;
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = dispatchAddToQueueToActivePlayer(
+        { id: "c-3", title: "Three", mediaClass: "audio" },
+        "viewer-1",
+      );
+      vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onNextInQueue?.();
+    });
+
+    // Release conversion without wrapping React commit yet, then commit and release post-convert read.
+    await act(async () => {
+      holdEdit = false;
+      releaseEdit();
+      await editPromise;
+    });
+
+    // Now flush post-conversion read after ?playQueue=profile-a route commit already ran cleanup.
+    await act(async () => {
+      holdPostConvertRead = false;
+      releasePostConvertRead();
+    });
+
+    await waitFor(() => expect(loc.pathname).toBe("/watch/c-2"));
+    expect(loc.search).toBe("?playQueue=profile-a");
+  });
+
+  it("does not convert video Play all sessions into the music Play Queue", async () => {
+    const { startPlayQueue } = await import("../lib/playQueue");
+    const { dispatchPlayNextToActivePlayer } = await import("../lib/watchQueue");
+    const videoIDs = ["v-1", "v-2", "v-3"];
+    const graphql = vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.includes("libraryItems(")) {
+        const offset = typeof vars.offset === "number" ? vars.offset : 0;
+        const limit = typeof vars.limit === "number" ? vars.limit : 200;
+        return {
+          libraryItems: {
+            total: videoIDs.length,
+            items: videoIDs
+              .slice(offset, offset + limit)
+              .map((id) => ({ id, kind: "media", title: `Film ${id}`, mediaClass: "video" })),
+            facets: { groupings: [], decades: [], qualities: [], fields: [] },
+            letters: [],
+          },
+        };
+      }
+      return {};
+    });
+
+    await startPlayQueue({
+      libraryID: "lib-videos",
+      state: {
+        query: "",
+        sort: "title",
+        direction: "asc",
+        watch: "",
+        quality: "",
+        minRating: 0,
+        decade: 0,
+        yearFrom: 0,
+        yearTo: 0,
+        groups: {},
+      },
+    });
+
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({
+        phase: "playing",
+        mediaID: "v-1",
+        info: { mediaClass: "video", streams: [], assets: {} } as never,
+      }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    render(
+      <I18nProvider>
+        <MemoryRouter
+          initialEntries={[
+            { pathname: "/watch/v-1", state: { skipPrePlay: true, title: "Film v-1" } },
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/watch/*"
+              element={
+                <>
+                  <PlayerPage />
+                  <RouteProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await act(async () => {
+      const handled = await dispatchPlayNextToActivePlayer(
+        { id: "v-inserted", title: "Film Inserted", mediaClass: "video" },
+        "viewer-1",
+      );
+      expect(handled).toBe(true);
+    });
+
+    expect(loc.search).toBe("");
+    expect(graphql.mock.calls.some(([q]) => q.startsWith("mutation Queue"))).toBe(false);
+  });
+
+  it("advances from the last catalog track when it ends while conversion is in flight", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let holdWrite = true;
+    let releaseWrite = () => {};
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        if (holdWrite) {
+          await new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          });
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({
+        phase: "playing",
+        mediaID: "last-1",
+        info: { mediaClass: "audio", streams: [], assets: {} } as never,
+      }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+    render(
+      <I18nProvider>
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: "/watch/last-1",
+              state: {
+                skipPrePlay: true,
+                title: "Last Track",
+                queue: [{ id: "last-1", title: "Last Track", mediaClass: "audio" }],
+                queueIdentity: "viewer-1",
+              },
+            },
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/watch/*"
+              element={
+                <>
+                  <PlayerPage />
+                  <RouteProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = dispatchAddToQueueToActivePlayer(
+        { id: "added-b", title: "Added B", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    // Track ends while conversion is still pending on a single-track/last-track catalog session.
+    const renderedVideo = document.querySelector("video");
+    expect(renderedVideo).not.toBeNull();
+    act(() => {
+      renderedVideo?.dispatchEvent(new Event("ended"));
+    });
+    expect(loc.pathname).toBe("/watch/last-1");
+
+    await act(async () => {
+      holdWrite = false;
+      releaseWrite();
+      await editPromise;
+    });
+
+    await waitFor(() => expect(loc.pathname).toBe("/watch/added-b"));
+    expect(loc.search).toBe("?playQueue=profile-a");
+  });
+
+  it("advances on repeat-all when a single-track catalog ends while conversion is in flight", async () => {
+    const { DEFAULT_PLAY_MODES, writePlayModes } = await import("../player/nowPlaying");
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let holdWrite = true;
+    let releaseWrite = () => {};
+    const restart = vi.fn();
+
+    writePlayModes({ ...DEFAULT_PLAY_MODES, repeat: "all" });
+    try {
+      vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+        const vars = (variables ?? {}) as Record<string, unknown>;
+        if (query.startsWith("query MusicQueueMedia")) {
+          return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+        }
+        if (query.startsWith("query MusicQueue")) {
+          return server.snapshot(
+            typeof vars.offset === "number" ? vars.offset : 0,
+            typeof vars.limit === "number" ? vars.limit : 200,
+          );
+        }
+        if (query.startsWith("mutation QueueAddManyEnd")) {
+          if (holdWrite) {
+            await new Promise<void>((resolve) => {
+              releaseWrite = resolve;
+            });
+          }
+          server.applyMany(vars.mediaIDs as string[]);
+          return {
+            queueAddMany: {
+              currentEntryID: server.snapshot().playQueue.currentEntryID,
+              entries: [],
+            },
+          };
+        }
+        return {};
+      });
+
+      vi.mocked(usePlayer).mockReturnValue({
+        videoRef: { current: null },
+        hlsRef: { current: null },
+        state: playerState({
+          phase: "playing",
+          mediaID: "solo-1",
+          info: { mediaClass: "audio", streams: [], assets: {} } as never,
+        }),
+        retry: vi.fn(),
+        restart,
+        switchToHls: vi.fn(() => false as const),
+        adjustment: DEFAULT_ADJUSTMENT,
+        adjust: vi.fn(),
+      });
+      render(
+        <I18nProvider>
+          <MemoryRouter
+            initialEntries={[
+              {
+                pathname: "/watch/solo-1",
+                state: {
+                  skipPrePlay: true,
+                  title: "Solo Track",
+                  queue: [{ id: "solo-1", title: "Solo Track", mediaClass: "audio" }],
+                  queueIdentity: "viewer-1",
+                },
+              },
+            ]}
+          >
+            <Routes>
+              <Route
+                path="/watch/*"
+                element={
+                  <>
+                    <PlayerPage />
+                    <RouteProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </I18nProvider>,
+      );
+
+      let editPromise!: Promise<boolean>;
+      act(() => {
+        editPromise = dispatchAddToQueueToActivePlayer(
+          { id: "solo-2", title: "Added Track", mediaClass: "audio" },
+          "viewer-1",
+        );
+      });
+
+      const renderedVideo = document.querySelector("video");
+      expect(renderedVideo).not.toBeNull();
+      act(() => {
+        renderedVideo?.dispatchEvent(new Event("ended"));
+      });
+      expect(restart).not.toHaveBeenCalled();
+
+      await act(async () => {
+        holdWrite = false;
+        releaseWrite();
+        await editPromise;
+      });
+
+      await waitFor(() => expect(loc.pathname).toBe("/watch/solo-2"));
+      expect(loc.search).toBe("?playQueue=profile-a");
+    } finally {
+      writePlayModes(DEFAULT_PLAY_MODES);
+    }
+  });
+
+  it("preserves detail-page selected version across catalog conversion and lets explicit Play queue beat pending ended", async () => {
+    const { dispatchAddToQueueToActivePlayer, dispatchPlayNextToActivePlayer } = await import(
+      "../lib/watchQueue"
+    );
+    const server = createServerQueueHarness();
+    let holdWrite = false;
+    let releaseWrite = () => {};
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      if (query.startsWith("mutation QueueAddAt")) {
+        if (holdWrite) {
+          await new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          });
+        }
+        server.applyAdd(vars.mediaID as string, vars.position as number | undefined);
+        return { queueAdd: { id: vars.mediaID } };
+      }
+      return {};
+    });
+
+    // 1. Detail page selected version v-sent is kept across conversion when storage cannot save it.
+    renderAudioAt(
+      "/watch/ver-1",
+      {
+        title: "Versioned Track",
+        queue: [
+          { id: "ver-1", title: "Versioned Track", mediaClass: "audio" },
+          { id: "ver-2", title: "Track Two", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+        tracks: { mediaID: "ver-1", versionID: "v-sent" },
+        startID: "start-v",
+      },
+      "ver-1",
+    );
+    expect(vi.mocked(usePlayer).mock.lastCall?.[4]).toBe("v-sent");
+
+    await act(async () => {
+      await dispatchPlayNextToActivePlayer(
+        { id: "ver-next", title: "Next", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expect(vi.mocked(usePlayer).mock.lastCall?.[4]).toBe("v-sent");
+
+    // 2. Explicit "Play queue" clicked while an edit is pending is not overridden by track end.
+    cleanup();
+    server.seed(["a", "b", "c"]);
+    holdWrite = true;
+    renderAudioAt("/watch/b?playQueue=profile-a", {}, "b");
+    await waitFor(() =>
+      expect(vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onPlayMusicQueue).toBeTypeOf(
+        "function",
+      ),
+    );
+
+    const renderedVideo = document.querySelector("video");
+    expect(renderedVideo).not.toBeNull();
+
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = dispatchAddToQueueToActivePlayer(
+        { id: "d", title: "D", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    act(() => {
+      vi.mocked(PlayerTransport).mock.lastCall?.[0]?.onPlayMusicQueue?.();
+      renderedVideo?.dispatchEvent(new Event("ended"));
+    });
+    expect(loc.pathname).toBe("/watch/b");
+
+    await act(async () => {
+      holdWrite = false;
+      releaseWrite();
+      await editPromise;
+    });
+
+    await waitFor(() => expect(loc.pathname).toBe("/watch/a"));
+  });
+
+  it("coordinates an Up Next pick behind pending catalog conversion so added tracks stay in the active queue", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let holdWrite = true;
+    let releaseWrite = () => {};
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        if (holdWrite) {
+          await new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          });
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    renderAudioAt(
+      "/watch/pick-a",
+      {
+        title: "Track A",
+        queue: [
+          { id: "pick-a", title: "Track A", mediaClass: "audio" },
+          { id: "pick-b", title: "Track B", mediaClass: "audio" },
+        ],
+        queueIdentity: "viewer-1",
+      },
+      "pick-a",
+    );
+
+    let editPromise!: Promise<boolean>;
+    act(() => {
+      editPromise = dispatchAddToQueueToActivePlayer(
+        { id: "pick-added", title: "Track Added", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Play Track B" }));
+    expect(loc.pathname).toBe("/watch/pick-a");
+
+    await act(async () => {
+      holdWrite = false;
+      releaseWrite();
+      await editPromise;
+    });
+
+    await waitFor(() => expect(loc.pathname).toBe("/watch/pick-b"));
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expect(server.rows.map((r) => r.id)).toEqual(["pick-a", "pick-b", "pick-added"]);
+  });
+
+  it("uses live docked/expanded mode in onConverted when dock state toggles mid-conversion", async () => {
+    const { dispatchAddToQueueToActivePlayer } = await import("../lib/watchQueue");
+    const server = createServerQueueHarness();
+    let releaseWrite = () => {};
+    let holdWrite = true;
+
+    vi.spyOn(api, "graphql").mockImplementation(async (query, variables) => {
+      const vars = (variables ?? {}) as Record<string, unknown>;
+      if (query.startsWith("query MusicQueueMedia")) {
+        return { currentSession: { profileID: "profile-a", revealed: true }, media: null };
+      }
+      if (query.startsWith("query MusicQueue")) {
+        return server.snapshot(
+          typeof vars.offset === "number" ? vars.offset : 0,
+          typeof vars.limit === "number" ? vars.limit : 200,
+        );
+      }
+      if (query.startsWith("mutation QueueAddManyEnd")) {
+        if (holdWrite) {
+          await new Promise<void>((resolve) => {
+            releaseWrite = resolve;
+          });
+        }
+        server.applyMany(vars.mediaIDs as string[]);
+        return {
+          queueAddMany: { currentEntryID: server.snapshot().playQueue.currentEntryID, entries: [] },
+        };
+      }
+      return {};
+    });
+
+    vi.mocked(usePlayer).mockReturnValue({
+      videoRef: { current: null },
+      hlsRef: { current: null },
+      state: playerState({
+        phase: "playing",
+        mediaID: "dock-a",
+        info: { mediaClass: "audio", streams: [], assets: {} } as never,
+      }),
+      retry: vi.fn(),
+      restart: vi.fn(),
+      switchToHls: vi.fn(() => false as const),
+      adjustment: DEFAULT_ADJUSTMENT,
+      adjust: vi.fn(),
+    });
+
+    const entry = {
+      mediaId: "dock-a",
+      search: "",
+      state: {
+        skipPrePlay: true,
+        title: "Track A",
+        queue: [{ id: "dock-a", title: "Track A", mediaClass: "audio" }],
+        queueIdentity: "viewer-1",
+      },
+    };
+    const onAdvanceDocked = vi.fn();
+    const onAudioChange = vi.fn();
+    const onStop = vi.fn();
+
+    // 1. Start conversion undocked -> dock while conversion is in flight -> calls onAdvanceDocked, keeps current browse URL.
+    const view = render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/library"]}>
+          <HostedPlayer
+            entry={entry}
+            docked={false}
+            onAudioChange={onAudioChange}
+            onAdvanceDocked={onAdvanceDocked}
+            onStop={onStop}
+          />
+          <RouteProbe />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    let edit1!: Promise<boolean>;
+    act(() => {
+      edit1 = dispatchAddToQueueToActivePlayer(
+        { id: "dock-added", title: "Track Added", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    // User leaves /watch into mini-player (docked becomes true) while QueueAddManyEnd is pending.
+    view.rerender(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/library"]}>
+          <HostedPlayer
+            entry={entry}
+            docked={true}
+            onAudioChange={onAudioChange}
+            onAdvanceDocked={onAdvanceDocked}
+            onStop={onStop}
+          />
+          <RouteProbe />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await act(async () => {
+      holdWrite = false;
+      releaseWrite();
+      await edit1;
+    });
+
+    expect(onAdvanceDocked).toHaveBeenCalledWith({
+      mediaId: "dock-a",
+      state: { selectPartyTitle: false },
+      search: "?playQueue=profile-a",
+    });
+    expect(loc.pathname).toBe("/library");
+    view.unmount();
+
+    // 2. Start conversion docked -> expand to full watch page while conversion is in flight -> navigates instead of onAdvanceDocked.
+    server.seed([]);
+    onAdvanceDocked.mockClear();
+    holdWrite = true;
+    const expandView = render(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/watch/dock-a"]}>
+          <HostedPlayer
+            entry={entry}
+            docked={true}
+            onAudioChange={onAudioChange}
+            onAdvanceDocked={onAdvanceDocked}
+            onStop={onStop}
+          />
+          <RouteProbe />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    let edit2!: Promise<boolean>;
+    act(() => {
+      edit2 = dispatchAddToQueueToActivePlayer(
+        { id: "dock-added-2", title: "Track Added 2", mediaClass: "audio" },
+        "viewer-1",
+      );
+    });
+
+    expandView.rerender(
+      <I18nProvider>
+        <MemoryRouter initialEntries={["/watch/dock-a"]}>
+          <HostedPlayer
+            entry={entry}
+            docked={false}
+            onAudioChange={onAudioChange}
+            onAdvanceDocked={onAdvanceDocked}
+            onStop={onStop}
+          />
+          <RouteProbe />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await act(async () => {
+      holdWrite = false;
+      releaseWrite();
+      await edit2;
+    });
+
+    expect(onAdvanceDocked).not.toHaveBeenCalled();
+    expect(loc.pathname).toBe("/watch/dock-a");
+    expect(loc.search).toBe("?playQueue=profile-a");
+    expandView.unmount();
   });
 });

@@ -42,7 +42,7 @@ export const partyHostStrings = {
     partyHostStageStartSound: "Start sound",
     partyHostStageRetry: "Try again",
     partyHostUpNext: "Up next",
-    partyHostTickerItem: "{title} · {name}",
+    partyHostUpNextParticipant: "Up next: {name}",
     partyHostSungBy: "Sung by {name}",
   },
   fr: {
@@ -88,7 +88,7 @@ export const partyHostStrings = {
     partyHostStageStartSound: "Activer le son",
     partyHostStageRetry: "Réessayer",
     partyHostUpNext: "À suivre",
-    partyHostTickerItem: "{title} · {name}",
+    partyHostUpNextParticipant: "À suivre : {name}",
     partyHostSungBy: "Chanté par {name}",
   },
   de: {
@@ -134,7 +134,7 @@ export const partyHostStrings = {
     partyHostStageStartSound: "Ton starten",
     partyHostStageRetry: "Erneut versuchen",
     partyHostUpNext: "Als Nächstes",
-    partyHostTickerItem: "{title} · {name}",
+    partyHostUpNextParticipant: "Als Nächstes: {name}",
     partyHostSungBy: "Gesungen von {name}",
   },
   es: {
@@ -179,7 +179,7 @@ export const partyHostStrings = {
     partyHostStageStartSound: "Activar sonido",
     partyHostStageRetry: "Reintentar",
     partyHostUpNext: "A continuación",
-    partyHostTickerItem: "{title} · {name}",
+    partyHostUpNextParticipant: "A continuación: {name}",
     partyHostSungBy: "Canta {name}",
   },
   pt: {
@@ -224,7 +224,7 @@ export const partyHostStrings = {
     partyHostStageStartSound: "Ativar som",
     partyHostStageRetry: "Tentar de novo",
     partyHostUpNext: "A seguir",
-    partyHostTickerItem: "{title} · {name}",
+    partyHostUpNextParticipant: "A seguir: {name}",
     partyHostSungBy: "Canta {name}",
   },
 };

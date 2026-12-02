@@ -103,15 +103,13 @@ type Config struct {
 	// purges. Changing it requires a restart (v1 — no live toggle).
 	TrashEnabled bool
 
-	// PushRegistrationEnabled gates push-token registration.
-	// Default OFF: APNs/FCM dispatch needs operator-configured credentials (an
-	// Apple push key + a Firebase project) that are explicitly deferred, so the
-	// server refuses to accept device push tokens until the operator opts in.
-	// The in-app notification inbox (ADR-0039 §2.5 fallback) works fully
-	// regardless of this flag — clients poll it on foreground. Flipping this on
-	// today only enables the no-op registration seam (push.NoopRegistrar); no
-	// real network dispatch exists yet.
+	// PushRegistrationEnabled enables device push registration and dispatch
+	// through the transports configured in the server's protected secrets directory.
+	// The in-app inbox works independently of this default-off flag.
 	PushRegistrationEnabled bool
+	// PodcastAppleChart opts the server into the top-shows chart in the
+	// Trending directory (CORE-3554). Default false: no outbound chart request.
+	PodcastAppleChart bool
 
 	// --- qBittorrent ingest ---
 	// QBittorrentURL is the qBittorrent Web API base, e.g.
@@ -389,6 +387,18 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, error) 
 
 // LoadWithOutput resolves configuration and writes flag help to output.
 func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output io.Writer) (Config, error) {
+	cfg, err := Parse(args, lookupEnv, output)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := cfg.PrepareDataDir(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Parse resolves configuration without creating any files or directories.
+func Parse(args []string, lookupEnv func(string) (string, bool), output io.Writer) (Config, error) {
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
 	}
@@ -574,6 +584,13 @@ func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output
 		}
 		cfg.QBittorrentRouting = routing
 	}
+	if value, ok := lookupEnv("BEAMFALL_PODCAST_APPLE_CHART"); ok && value != "" {
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_PODCAST_APPLE_CHART: %w", err)
+		}
+		cfg.PodcastAppleChart = enabled
+	}
 	if value, ok := lookupEnv("BEAMFALL_PUBLIC_DOMAIN"); ok {
 		cfg.RemoteAccess.DirectHTTPS.PublicDomain = strings.TrimSpace(value)
 	}
@@ -631,7 +648,7 @@ func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output
 	fs.Int64Var(&cfg.PlaybackCacheBudgetBytes, "playback-cache-budget-bytes", cfg.PlaybackCacheBudgetBytes, "disk budget for the precomputed playback rendition cache in bytes (default 20 GiB; 0 disables the cache, ADR-0057)")
 	fs.Int64Var(&cfg.HotSegmentCacheBytes, "hot-segment-cache-bytes", cfg.HotSegmentCacheBytes, "RAM budget for the hot HLS segment fan-out cache in bytes (0 keeps segments disk-served, ADR-0057)")
 	fs.BoolVar(&cfg.TrashEnabled, "trash-enabled", cfg.TrashEnabled, "server-side trash (disabling skips autonomous deletion; restart required)")
-	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens (ADR-0039; APNs/FCM dispatch deferred — inbox polling works regardless)")
+	fs.BoolVar(&cfg.PushRegistrationEnabled, "push-registration-enabled", cfg.PushRegistrationEnabled, "accept device push tokens and enable configured push transports (ADR-0039)")
 	fs.BoolVar(&cfg.JellyfinCompat.Enabled, "jellyfin-compat-enabled", cfg.JellyfinCompat.Enabled, "enable the local Jellyfin API compatibility route group")
 	var jellyfinCompatCIDRsFlag string
 	var jellyfinCompatTrustedProxiesFlag string
@@ -692,15 +709,27 @@ func LoadWithOutput(args []string, lookupEnv func(string) (string, bool), output
 	if err != nil {
 		return Config{}, err
 	}
-	if len(cfg.StreamTokenKey) == 0 {
-		key, err := loadOrCreateStreamTokenKey(cfg.DataDir)
-		if err != nil {
-			return Config{}, err
-		}
-		cfg.StreamTokenKey = key
-	}
 	cfg.RemoteAccess = cfg.RemoteAccess.normalize(cfg.DataDir)
 	return cfg, nil
+}
+
+// PrepareDataDir checks the explicit scratch directory and loads or creates
+// the stream token key. Serve calls it while holding the final directory lock.
+func (cfg *Config) PrepareDataDir() error {
+	if cfg.TranscodeScratchDirExplicit {
+		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
+			return err
+		}
+	}
+	if len(cfg.StreamTokenKey) != 0 {
+		return nil
+	}
+	key, err := loadOrCreateStreamTokenKey(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	cfg.StreamTokenKey = key
+	return nil
 }
 
 // normalize resolves the relative defaults that depend on DataDir: the ACME
@@ -751,13 +780,31 @@ func validate(cfg Config) (Config, error) {
 	if cfg.DataDir == "" {
 		return Config{}, errors.New("data-dir is required")
 	}
+	absDataDir, err := filepath.Abs(cfg.DataDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("resolve data-dir %q: %w", cfg.DataDir, err)
+	}
+	cfg.DataDir = absDataDir
 	if cfg.TranscodeCap < 1 {
 		return Config{}, errors.New("transcode-cap must be at least 1")
 	}
 	cfg.TranscodeScratchDir = strings.TrimSpace(cfg.TranscodeScratchDir)
 	if cfg.TranscodeScratchDir != "" {
-		if err := ValidateTranscodeScratchDir(cfg.TranscodeScratchDir); err != nil {
-			return Config{}, err
+		// Resolve a relative path to its physical directory before validating
+		// it, and keep that resolved path. Abs and Clean are lexical, so
+		// "alias/.." under a symlink would collapse to a different directory,
+		// and keeping the alias would let a retargeted symlink redirect the
+		// startup sweep of session-* entries. Absolute paths stay verbatim.
+		if !filepath.IsAbs(cfg.TranscodeScratchDir) {
+			wd, err := os.Getwd()
+			if err != nil {
+				return Config{}, fmt.Errorf("resolve transcode-tmp %q: %w", cfg.TranscodeScratchDir, err)
+			}
+			resolved, err := filepath.EvalSymlinks(wd + string(filepath.Separator) + cfg.TranscodeScratchDir)
+			if err != nil {
+				return Config{}, fmt.Errorf("invalid transcode scratch dir %q: %w", cfg.TranscodeScratchDir, err)
+			}
+			cfg.TranscodeScratchDir = resolved
 		}
 	} else {
 		cfg.TranscodeScratchDir = filepath.Join(cfg.DataDir, "transcode")

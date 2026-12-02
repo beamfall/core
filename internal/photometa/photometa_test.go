@@ -1,0 +1,355 @@
+package photometa
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"testing"
+)
+
+// gpsMarker sits in the GPS latitude value of exifBlob; no stripped output may
+// contain it.
+const gpsMarker = "GPSLAT01GPSLAT02GPSLAT03"
+
+// exifBlob is a little-endian TIFF structure with Make, Orientation and a GPS
+// IFD holding a latitude reference and value.
+func exifBlob(orientation uint16) []byte {
+	le := binary.LittleEndian
+	b := []byte{'I', 'I', 42, 0, 8, 0, 0, 0}
+	entry := func(tag, typ uint16, count, value uint32) {
+		b = le.AppendUint16(b, tag)
+		b = le.AppendUint16(b, typ)
+		b = le.AppendUint32(b, count)
+		b = le.AppendUint32(b, value)
+	}
+	b = le.AppendUint16(b, 3)
+	entry(0x010F, 2, 6, 50)
+	entry(tagOrientation, 3, 1, uint32(orientation))
+	entry(tagGPSIFD, 4, 1, 56)
+	b = le.AppendUint32(b, 0)
+	b = append(b, "Canon\x00"...)
+	b = le.AppendUint16(b, 2)
+	entry(0x0001, 2, 2, uint32('N'))
+	entry(0x0002, 5, 3, 86)
+	b = le.AppendUint32(b, 0)
+	return append(b, gpsMarker...)
+}
+
+func strip(t *testing.T, in []byte) []byte {
+	t.Helper()
+	v, err := Strip(bytes.NewReader(in), int64(len(in)))
+	if err != nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	if v == nil {
+		t.Fatal("Strip returned no view")
+	}
+	out, err := io.ReadAll(v)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if int64(len(out)) != v.Size() {
+		t.Fatalf("read %d bytes, Size %d", len(out), v.Size())
+	}
+	// Every window read after a seek matches the full output.
+	for _, w := range [][2]int{{0, 1}, {1, 7}, {len(out) / 3, len(out) / 2}, {len(out) - 3, 3}} {
+		if w[0] < 0 || w[0]+w[1] > len(out) {
+			continue
+		}
+		if _, err := v.Seek(int64(w[0]), io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, w[1])
+		if _, err := io.ReadFull(v, got); err != nil {
+			t.Fatalf("window %v: %v", w, err)
+		}
+		if !bytes.Equal(got, out[w[0]:w[0]+w[1]]) {
+			t.Fatalf("window %v mismatch", w)
+		}
+	}
+	if bytes.Contains(out, []byte("GPS")) {
+		t.Fatalf("output still carries GPS bytes")
+	}
+	return out
+}
+
+func tinyImage() image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i)
+	}
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	return img
+}
+
+func jpegSegment(marker byte, body string) []byte {
+	return append([]byte{0xFF, marker, byte((len(body) + 2) >> 8), byte(len(body) + 2)}, body...) //nolint:gosec // G115: test segments are short.
+}
+
+func TestStripJPEG(t *testing.T) {
+	var enc bytes.Buffer
+	if err := jpeg.Encode(&enc, tinyImage(), nil); err != nil {
+		t.Fatal(err)
+	}
+	real := enc.Bytes()
+	app0 := jpegSegment(0xE0, "JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+	icc := jpegSegment(0xE2, "ICC_PROFILE\x00\x01\x01ICCDATA")
+	var in []byte
+	in = append(in, 0xFF, 0xD8)
+	in = append(in, app0...)
+	in = append(in, jpegSegment(0xE1, "Exif\x00\x00"+string(exifBlob(6)))...)
+	in = append(in, jpegSegment(0xE1, "http://ns.adobe.com/xap/1.0/\x00<x>GPSXMP</x>")...)
+	in = append(in, icc...)
+	in = append(in, jpegSegment(0xED, "Photoshop 3.0\x00GPSIPTC")...)
+	in = append(in, jpegSegment(0xFE, "GPS comment")...)
+	in = append(in, real[2:]...)
+	in = append(in, "MPF GPS trailing image"...)
+
+	out := strip(t, in)
+
+	var want []byte
+	want = append(want, 0xFF, 0xD8)
+	want = append(want, app0...)
+	want = append(want, jpegSegment(0xE1, "Exif\x00\x00"+string(orientationTIFF(6)))...)
+	want = append(want, icc...)
+	want = append(want, real[2:]...)
+	if !bytes.Equal(out, want) {
+		t.Fatalf("stripped JPEG differs:\n got %x\nwant %x", out, want)
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(out)); err != nil {
+		t.Fatalf("stripped JPEG does not decode: %v", err)
+	}
+	if o := exifOrientation(out[2+len(app0)+4:]); o != 6 {
+		t.Fatalf("orientation = %d, want 6", o)
+	}
+}
+
+func TestStripJPEGDefaultOrientationAndProgressiveScans(t *testing.T) {
+	var in []byte
+	in = append(in, 0xFF, 0xD8)
+	in = append(in, jpegSegment(0xE1, "Exif\x00\x00"+string(exifBlob(1)))...)
+	in = append(in, jpegSegment(0xDB, "\x00Q")...)
+	in = append(in, jpegSegment(0xDA, "\x01")...)
+	in = append(in, 0x11, 0xFF, 0x00, 0x22, 0xFF, 0xD0, 0x33)
+	in = append(in, jpegSegment(0xFE, "GPS between scans")...)
+	in = append(in, jpegSegment(0xC4, "\x10H")...)
+	in = append(in, jpegSegment(0xDA, "\x02")...)
+	in = append(in, 0x44, 0xFF, 0xD9)
+
+	out := strip(t, in)
+
+	var want []byte
+	want = append(want, 0xFF, 0xD8)
+	want = append(want, jpegSegment(0xDB, "\x00Q")...)
+	want = append(want, jpegSegment(0xDA, "\x01")...)
+	want = append(want, 0x11, 0xFF, 0x00, 0x22, 0xFF, 0xD0, 0x33)
+	want = append(want, jpegSegment(0xC4, "\x10H")...)
+	want = append(want, jpegSegment(0xDA, "\x02")...)
+	want = append(want, 0x44, 0xFF, 0xD9)
+	if !bytes.Equal(out, want) {
+		t.Fatalf("stripped JPEG differs:\n got %x\nwant %x", out, want)
+	}
+}
+
+func pngWithChunks(t *testing.T, extra ...[]byte) []byte {
+	t.Helper()
+	var enc bytes.Buffer
+	if err := png.Encode(&enc, tinyImage()); err != nil {
+		t.Fatal(err)
+	}
+	raw := enc.Bytes()
+	ihdrEnd := 8 + 12 + 13
+	out := append([]byte{}, raw[:ihdrEnd]...)
+	for _, c := range extra {
+		out = append(out, c...)
+	}
+	return append(out, raw[ihdrEnd:]...)
+}
+
+func TestStripPNG(t *testing.T) {
+	iccp := pngChunk("iCCP", []byte("prof\x00\x00ICCDATA"))
+	in := pngWithChunks(t,
+		iccp,
+		pngChunk("eXIf", exifBlob(8)),
+		pngChunk("tEXt", []byte("Comment\x00GPS text")),
+		pngChunk("iTXt", []byte("XML:com.adobe.xmp\x00\x00\x00\x00\x00<x>GPS</x>")),
+		pngChunk("tIME", []byte{7, 234, 11, 30, 12, 0, 0}),
+	)
+	in = append(in, "GPS after IEND"...)
+
+	out := strip(t, in)
+
+	want := pngWithChunks(t, iccp, pngChunk("eXIf", orientationTIFF(8)))
+	if !bytes.Equal(out, want) {
+		t.Fatalf("stripped PNG differs:\n got %x\nwant %x", out, want)
+	}
+	if _, err := png.Decode(bytes.NewReader(out)); err != nil {
+		t.Fatalf("stripped PNG does not decode: %v", err)
+	}
+}
+
+func riffChunk(fourcc string, data []byte) []byte {
+	b := append([]byte(fourcc), binary.LittleEndian.AppendUint32(nil, uint32(len(data)))...) //nolint:gosec // G115: test chunks are short.
+	b = append(b, data...)
+	if len(data)%2 == 1 {
+		b = append(b, 0)
+	}
+	return b
+}
+
+func webp(chunks ...[]byte) []byte {
+	var body []byte
+	for _, c := range chunks {
+		body = append(body, c...)
+	}
+	b := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(4+len(body)))...) //nolint:gosec // G115: test files are small.
+	return append(append(b, "WEBP"...), body...)
+}
+
+func TestStripWebP(t *testing.T) {
+	vp8x := func(flags byte) []byte {
+		return riffChunk("VP8X", []byte{flags, 0, 0, 0, 7, 0, 0, 7, 0, 0})
+	}
+	iccp := riffChunk("ICCP", []byte("icc!"))
+	image := riffChunk("VP8L", []byte("vp8l1"))
+	in := webp(vp8x(0x20|webpFlagEXIF|webpFlagXMP), iccp, image,
+		riffChunk("EXIF", append([]byte("Exif\x00\x00"), exifBlob(3)...)),
+		riffChunk("XMP ", []byte("<x>GPS</x>")))
+
+	out := strip(t, in)
+
+	want := webp(vp8x(0x20|webpFlagEXIF), iccp, image, riffChunk("EXIF", orientationTIFF(3)))
+	if !bytes.Equal(out, want) {
+		t.Fatalf("stripped WebP differs:\n got %x\nwant %x", out, want)
+	}
+
+	t.Run("default orientation clears the EXIF flag", func(t *testing.T) {
+		in := webp(vp8x(webpFlagEXIF), image, riffChunk("EXIF", exifBlob(1)))
+		out := strip(t, in)
+		if want := webp(vp8x(0), image); !bytes.Equal(out, want) {
+			t.Fatalf("got %x\nwant %x", out, want)
+		}
+	})
+	t.Run("simple WebP is unchanged", func(t *testing.T) {
+		in := webp(riffChunk("VP8 ", []byte("simple")))
+		if out := strip(t, in); !bytes.Equal(out, in) {
+			t.Fatalf("simple WebP changed")
+		}
+	})
+}
+
+func isoBox(typ string, payload ...[]byte) []byte {
+	var body []byte
+	for _, p := range payload {
+		body = append(body, p...)
+	}
+	b := binary.BigEndian.AppendUint32(nil, uint32(8+len(body))) //nolint:gosec // G115: test boxes are small.
+	return append(append(b, typ...), body...)
+}
+
+func infe(id uint16, itemType, contentType string) []byte {
+	b := []byte{2, 0, 0, 0}
+	b = binary.BigEndian.AppendUint16(b, id)
+	b = append(b, 0, 0)
+	b = append(b, itemType...)
+	b = append(b, 0)
+	if itemType == "mime" {
+		b = append(b, contentType...)
+		b = append(b, 0)
+	}
+	return isoBox("infe", b)
+}
+
+// heif builds ftyp + meta + mdat. The image (item 1) and the Exif blob
+// (item 2) live in mdat; an XMP packet (item 3) lives in idat.
+func heif() (file []byte, imageData, xmp []byte) {
+	imageData = []byte("IMAGEDATA")
+	exif := append([]byte{0, 0, 0, 6}, append([]byte("Exif\x00\x00"), exifBlob(1)...)...)
+	xmp = []byte("<x:xmpmeta>GPSXMP</x:xmpmeta>")
+	ftyp := isoBox("ftyp", []byte("heic\x00\x00\x00\x00mif1heic"))
+	iinf := isoBox("iinf", []byte{0, 0, 0, 0, 0, 3},
+		infe(1, "hvc1", ""), infe(2, "Exif", ""), infe(3, "mime", "application/rdf+xml"))
+	idat := isoBox("idat", xmp)
+	iloc := func(mdat uint32) []byte {
+		b := []byte{1, 0, 0, 0, 0x44, 0x00, 0, 3}
+		item := func(id, method uint16, off, n uint32) {
+			b = binary.BigEndian.AppendUint16(b, id)
+			b = binary.BigEndian.AppendUint16(b, method)
+			b = append(b, 0, 0, 0, 1)
+			b = binary.BigEndian.AppendUint32(b, off)
+			b = binary.BigEndian.AppendUint32(b, n)
+		}
+		item(1, 0, mdat, uint32(len(imageData)))                   //nolint:gosec // G115: test payloads are small.
+		item(2, 0, mdat+uint32(len(imageData)), uint32(len(exif))) //nolint:gosec // G115: test payloads are small.
+		item(3, 1, 0, uint32(len(xmp)))                            //nolint:gosec // G115: test payloads are small.
+		return isoBox("iloc", b)
+	}
+	metaLen := len(isoBox("meta", []byte{0, 0, 0, 0}, iinf, iloc(0), idat))
+	mdatStart := uint32(len(ftyp) + metaLen + 8) //nolint:gosec // G115: test files are small.
+	meta := isoBox("meta", []byte{0, 0, 0, 0}, iinf, iloc(mdatStart), idat)
+	mdat := isoBox("mdat", imageData, exif)
+	return append(append(ftyp, meta...), mdat...), imageData, xmp
+}
+
+func TestStripHEIF(t *testing.T) {
+	in, imageData, xmp := heif()
+	out := strip(t, in)
+	if len(out) != len(in) {
+		t.Fatalf("HEIF length changed: %d -> %d", len(in), len(out))
+	}
+	if !bytes.Contains(out, imageData) {
+		t.Fatal("image data was touched")
+	}
+	if bytes.Contains(out, xmp) || bytes.Contains(out, []byte("Canon")) {
+		t.Fatal("metadata item survived")
+	}
+}
+
+func TestStripTIFF(t *testing.T) {
+	in := exifBlob(1)
+	out := strip(t, in)
+	if len(out) != len(in) || !bytes.Contains(out, []byte("Canon\x00")) {
+		t.Fatalf("TIFF lost non-location data")
+	}
+	if exifOrientation(out) != 1 {
+		t.Fatal("IFD0 no longer parses")
+	}
+}
+
+func TestStripUnchangedAndMalformed(t *testing.T) {
+	for _, in := range [][]byte{[]byte("GIF89a GPS"), []byte("BM GPS"), nil} {
+		v, err := Strip(bytes.NewReader(in), int64(len(in)))
+		if v != nil || err != nil {
+			t.Fatalf("%q: got view=%v err=%v, want unchanged", in, v != nil, err)
+		}
+	}
+	jpg := append([]byte{0xFF, 0xD8}, jpegSegment(0xE1, "Exif\x00\x00GPS")[:6]...)
+	tif := []byte{'I', 'I', 42, 0, 0xFF, 0xFF, 0, 0}
+	pngTrunc := append(append([]byte{}, pngSignature...), 0, 0, 0, 99, 'I', 'H', 'D', 'R')
+	for name, in := range map[string][]byte{"jpeg": jpg, "tiff": tif, "png": pngTrunc} {
+		if _, err := Strip(bytes.NewReader(in), int64(len(in))); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: err = %v, want ErrMalformed", name, err)
+		}
+	}
+}
+
+func TestSeekerReaderAt(t *testing.T) {
+	in := pngWithChunks(t, pngChunk("tEXt", []byte("a\x00GPS")))
+	ra, size, err := NewSeekerReaderAt(bytes.NewReader(in))
+	if err != nil || size != int64(len(in)) {
+		t.Fatalf("size %d err %v", size, err)
+	}
+	v, err := Strip(ra, size)
+	if err != nil || v == nil {
+		t.Fatalf("Strip: %v", err)
+	}
+	out, err := io.ReadAll(v)
+	if err != nil || bytes.Contains(out, []byte("GPS")) {
+		t.Fatalf("read %v, GPS present %v", err, bytes.Contains(out, []byte("GPS")))
+	}
+}

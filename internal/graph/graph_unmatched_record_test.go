@@ -317,7 +317,7 @@ func TestPreparedUploadedArtworkAppliesAndAudits(t *testing.T) {
 	upload := []byte("uploaded poster bytes")
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := applyUploadedArtworkForTest(
-			ctx, handler, st, managerScope(), mediaID, artwork.SlotPoster, upload,
+			ctx, handler, st, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, upload,
 		); err != nil {
 			t.Fatalf("apply uploaded artwork attempt %d: %v", attempt, err)
 		}
@@ -356,8 +356,9 @@ func TestPreparedUploadedArtworkAppliesAndAudits(t *testing.T) {
 
 type uploadedArtworkTestImporter struct {
 	*fakeArtworkImporter
-	dir string
-	err error
+	dir    string
+	err    error
+	stages int
 }
 
 func applyUploadedArtworkForTest(
@@ -380,6 +381,16 @@ func (i *uploadedArtworkTestImporter) ArtworkPath(mediaID store.MediaID, slot st
 	return filepath.Join(i.dir, string(mediaID), slot+".jpg")
 }
 
+func (i *uploadedArtworkTestImporter) WithArtworkPublication(ctx context.Context, id store.MediaID, _ store.LibraryID, slot, _ string, data []byte, _ bool, apply func(store.ArtworkFilePublication) error) error {
+	return apply(store.ArtworkFilePublication{
+		Stage: func() (func() error, error) {
+			i.stages++
+			return func() error { return nil }, i.err
+		},
+		Finish: func() error { return i.ImportArtwork(ctx, id, slot, data) },
+	})
+}
+
 func (i *uploadedArtworkTestImporter) ImportArtwork(
 	ctx context.Context,
 	mediaID store.MediaID,
@@ -399,7 +410,7 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 	if err := os.Remove(path + ".generated"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	derivatives, err := uploadedArtworkDerivativePaths(path)
+	derivatives, err := filepath.Glob(filepath.Join(filepath.Dir(path), slot+".*.jpg"))
 	if err != nil {
 		return err
 	}
@@ -408,12 +419,13 @@ func (i *uploadedArtworkTestImporter) ImportArtwork(
 			return err
 		}
 	}
-	return i.err
+	return nil
 }
 
 func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *testing.T) {
 	handler, st := newIdentifyTestHandler(t)
 	ctx := context.Background()
+	scope := artworkManagerScope(t, handler)
 	recordID := queueTestRecord(t, st, "/media/retry-artwork.mkv")
 	injected := errors.New("injected artwork failure")
 	importer := &uploadedArtworkTestImporter{
@@ -425,7 +437,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 	upload := []byte("retry artwork bytes")
 
 	if _, err := handler.CreateMediaFromUnmatchedArtwork(
-		ctx, managerScope(), recordID, "library-local", "Retry Artwork", 2001, upload,
+		ctx, scope, recordID, "library-local", "Retry Artwork", 2001, upload,
 	); !errors.Is(err, injected) {
 		t.Fatalf("failed artwork create = %v, want %v", err, injected)
 	}
@@ -445,7 +457,7 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 
 	importer.err = nil
 	mediaID, err := handler.CreateMediaFromUnmatchedArtwork(
-		ctx, managerScope(), recordID, "library-local", "Retry Artwork", 2001, upload,
+		ctx, scope, recordID, "library-local", "Retry Artwork", 2001, upload,
 	)
 	if err != nil {
 		t.Fatalf("retry artwork create: %v", err)
@@ -473,13 +485,13 @@ func TestCreateMediaFromUnmatchedArtworkResolvesOnlyAfterArtworkSucceeds(t *test
 		t.Fatal(err)
 	}
 	replayedID, err := handler.CreateMediaFromUnmatchedArtwork(
-		ctx, managerScope(), recordID, "library-local", "Retry Artwork", 2001, upload,
+		ctx, scope, recordID, "library-local", "Retry Artwork", 2001, upload,
 	)
 	if err != nil || replayedID != mediaID {
 		t.Fatalf("lost-response retry media=%q err=%v, want %q", replayedID, err, mediaID)
 	}
-	if len(importer.imports) != 2 {
-		t.Fatalf("artwork imports = %d, want failed attempt plus successful retry only", len(importer.imports))
+	if importer.stages != 2 || len(importer.imports) != 1 {
+		t.Fatalf("artwork stages=%d publications=%d, want failed stage and one successful publication", importer.stages, len(importer.imports))
 	}
 	candidates, err := st.ArtworkCandidates(
 		ctx, store.MediaID(mediaID), artwork.SlotPoster, store.LibraryFilter{AllLibraries: true},
@@ -534,7 +546,7 @@ func TestPreparedUploadedArtworkFailureLeavesNoPartialState(t *testing.T) {
 		}
 	}
 	err = applyUploadedArtworkForTest(
-		ctx, handler, st, managerScope(), mediaID, artwork.SlotPoster, []byte("partially written artwork"),
+		ctx, handler, st, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, []byte("partially written artwork"),
 	)
 	if !errors.Is(err, injected) {
 		t.Fatalf("apply uploaded artwork error = %v, want injected failure", err)
@@ -608,13 +620,13 @@ func TestPreparedUploadedArtworkFailureRestoresLatestSerializedState(t *testing.
 		}
 	}
 	first, err := handler.PrepareUploadedArtwork(
-		ctx, managerScope(), mediaID, artwork.SlotPoster, []byte("first replacement"),
+		ctx, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, []byte("first replacement"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, err := handler.PrepareUploadedArtwork(
-		ctx, managerScope(), mediaID, artwork.SlotPoster, []byte("failed second replacement"),
+		ctx, artworkManagerScope(t, handler), mediaID, artwork.SlotPoster, []byte("failed second replacement"),
 	)
 	if err != nil {
 		t.Fatal(err)

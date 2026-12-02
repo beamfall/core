@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { searchResult } from "@/lib/graphql";
-import type { SearchMode, SearchResultItem } from "@/lib/graphql/types";
+import type { HomeMediaView, SearchMode, SearchResultItem } from "@/lib/graphql/types";
+import { useHomeMediaView } from "@/lib/session";
 import { useEngagementEpoch } from "../actions/engagementSync";
 import { mergeSearchPages } from "./searchRows";
 
@@ -26,6 +27,7 @@ export interface LiveSearch {
 }
 
 interface Settled {
+  mediaView?: HomeMediaView;
   hasMore?: boolean;
   nextOffset: number;
   items: SearchResultItem[] | null;
@@ -45,8 +47,12 @@ const NOTHING: Settled = {
 // Search as the user types. Each change waits out a short debounce, and both the
 // timer and any in-flight request are cancelled when the query moves on, so an
 // older, slower response can never replace a newer one.
-export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
+export function useLiveSearch(query: string, mode: SearchMode, libraryIDs?: string[]): LiveSearch {
   const term = query.trim();
+  const libraryKey = libraryIDs === undefined ? "" : libraryIDs.join(",");
+  const mediaView = useHomeMediaView();
+  const requestScope = JSON.stringify([term, mode, libraryKey]);
+  const pageSpan = useRef({ scope: requestScope, offset: 0 });
   const [settled, setSettled] = useState<Settled>(NOTHING);
   const [pending, setPending] = useState("");
   const [loadingMore, setLoadingMore] = useState(false);
@@ -54,6 +60,8 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
   const moreController = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (pageSpan.current.scope !== requestScope)
+      pageSpan.current = { scope: requestScope, offset: 0 };
     moreController.current?.abort();
     moreController.current = null;
     setLoadingMore(false);
@@ -63,26 +71,47 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
       setPending("");
       return;
     }
-    const request = `${mode}\n${term}`;
+    const request = `${requestScope}\n${mediaView}`;
     setPending(request);
     const controller = new AbortController();
     const settle = (next: Settled) => {
       if (controller.signal.aborted) return;
-      setSettled(next);
+      setSettled({ ...next, mediaView });
       setPending((current) => (current === request ? "" : current));
     };
+    async function loadShown() {
+      let res =
+        libraryIDs === undefined
+          ? await searchResult(term, mode, controller.signal)
+          : await searchResult(term, mode, controller.signal, undefined, libraryIDs);
+      let items = res.items;
+      let offset = items.length;
+      while (
+        !controller.signal.aborted &&
+        res.mode === "keyword" &&
+        res.hasMore &&
+        res.items.length > 0 &&
+        offset < pageSpan.current.offset
+      ) {
+        res =
+          libraryIDs === undefined
+            ? await searchResult(term, "keyword", controller.signal, { offset })
+            : await searchResult(term, "keyword", controller.signal, { offset }, libraryIDs);
+        items = mergeSearchPages(items, res.items);
+        offset += res.items.length;
+      }
+      settle({
+        items,
+        resultTerm: term,
+        servedMode: res.mode,
+        failed: false,
+        hasMore: res.hasMore,
+        nextOffset: offset,
+      });
+    }
     const timer = setTimeout(() => {
-      searchResult(term, mode, controller.signal).then(
-        (res) =>
-          settle({
-            items: res.items,
-            resultTerm: term,
-            servedMode: res.mode,
-            failed: false,
-            hasMore: res.hasMore,
-            nextOffset: res.items.length,
-          }),
-        () => settle({ ...NOTHING, items: [], resultTerm: term, failed: true }),
+      void loadShown().catch(() =>
+        settle({ ...NOTHING, items: [], resultTerm: term, failed: true }),
       );
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -90,7 +119,9 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
       controller.abort();
       moreController.current?.abort();
     };
-  }, [term, mode]);
+    // libraryKey serializes libraryIDs deterministically across renders.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [term, mode, requestScope, mediaView]);
 
   // A watched, watchlist or rating change leaves the shown rows stale. Ask again
   // and swap each row in place, keeping the order on screen; a failure keeps
@@ -112,7 +143,16 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
       let offset = 0;
       let requestMode = mode;
       do {
-        const res = await searchResult(term, requestMode, controller.signal, { offset, limit: 50 });
+        const res =
+          libraryIDs === undefined
+            ? await searchResult(term, requestMode, controller.signal, { offset, limit: 50 })
+            : await searchResult(
+                term,
+                requestMode,
+                controller.signal,
+                { offset, limit: 50 },
+                libraryIDs,
+              );
         if (controller.signal.aborted) return;
         for (const item of res.items) fresh.set(rowKey(item), item);
         offset += res.items.length;
@@ -127,11 +167,13 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
     }
     void refreshLoadedPages().catch(() => {});
     return () => controller.abort();
-  }, [epoch, term, mode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch, term, mode, libraryKey, mediaView]);
 
   function loadMore() {
     if (
       pending ||
+      settled.mediaView !== mediaView ||
       loadingMore ||
       !settled.hasMore ||
       settled.resultTerm !== term ||
@@ -144,10 +186,15 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
     setLoadingMore(true);
     setMoreFailed(false);
     const offset = settled.nextOffset;
-    searchResult(term, "keyword", controller.signal, { offset })
+    const req =
+      libraryIDs === undefined
+        ? searchResult(term, "keyword", controller.signal, { offset })
+        : searchResult(term, "keyword", controller.signal, { offset }, libraryIDs);
+    req
       .then(
         (res) => {
           if (controller.signal.aborted) return;
+          pageSpan.current.offset = Math.max(pageSpan.current.offset, offset + res.items.length);
           setSettled((prev) => ({
             ...prev,
             items: mergeSearchPages(prev.items ?? [], res.items),
@@ -164,7 +211,15 @@ export function useLiveSearch(query: string, mode: SearchMode): LiveSearch {
       });
   }
 
-  return { term, loading: pending !== "", ...settled, loadingMore, moreFailed, loadMore };
+  const inView = settled.mediaView === mediaView;
+  return {
+    term,
+    loading: pending !== "" || Boolean(term && settled.mediaView && !inView),
+    ...(inView ? settled : NOTHING),
+    loadingMore: inView && loadingMore,
+    moreFailed: inView && moreFailed,
+    loadMore,
+  };
 }
 
 function rowKey(item: SearchResultItem): string {

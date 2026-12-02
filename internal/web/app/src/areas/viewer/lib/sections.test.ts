@@ -68,3 +68,34 @@ describe("fetchSectionItems Source seed and value", () => {
     expect(vars).not.toHaveProperty("value");
   });
 });
+
+it("echoes declared credit and grid options on every requested page", async () => {
+  const grid: Section = {
+    ...section,
+    kind: "grid",
+    source: { kind: "all-items" },
+    progressFilter: "in-progress",
+    sortKey: "person-relation",
+    sortCreditRole: "lead",
+  };
+  for (const offset of [0, 60]) {
+    await fetchSectionItems(grid, {
+      libraryID: "lib-a",
+      entityID: "",
+      paging: { limit: 60, offset },
+    });
+  }
+  await fetchSectionItems(
+    { ...section, source: { kind: "entity-items", entityKind: "maker", creditRole: "lead" } },
+    { libraryID: "lib-a", entityID: "" },
+  );
+  const [[first], [second], [credits]] = vi.mocked(fetchSourceItems).mock.calls;
+  expect(first).toMatchObject({
+    progressFilter: "in-progress",
+    sortKey: "person-relation",
+    sortCreditRole: "lead",
+  });
+  expect(second).toEqual({ ...first, offset: 60 });
+  expect(credits).toMatchObject({ creditRole: "lead" });
+  expect(credits).not.toHaveProperty("progressFilter");
+});

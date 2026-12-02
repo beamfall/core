@@ -453,16 +453,18 @@ type snapshotScaler struct {
 	release chan struct{}
 }
 
-func (s *snapshotScaler) ScaleImage(_ context.Context, src string, _ int, dst string) error {
-	// #nosec G304 -- src is a test-owned poster path.
-	data, err := os.ReadFile(src)
+func (s *snapshotScaler) ScaleArtwork(_ context.Context, src string, _ int, _ bool) ([]byte, error) {
+	data, err := os.ReadFile(src) // #nosec G304 -- fixture source.
 	if err != nil {
-		return err
+		return nil, err
 	}
 	close(s.started)
 	<-s.release
-	// #nosec G703 -- dst is a test-owned derivative path.
-	return os.WriteFile(dst, data, 0o600)
+	return data, nil
+}
+
+func (*snapshotScaler) NormalizeArtwork(_ context.Context, data []byte, _ int, _ bool) ([]byte, error) {
+	return data, nil
 }
 
 // A bucket being scaled from the old inherited poster while the poster is
@@ -478,7 +480,7 @@ func TestInheritedPosterChangeWaitsForDerivativeInFlight(t *testing.T) {
 			if !ok {
 				return errors.New("fixture: candidate not usable")
 			}
-			_, err := s.copyInheritedPoster(context.Background(), dst, c, info)
+			_, err := s.copyInheritedPoster(context.Background(), "entity-box", dst, c, info)
 			return err
 		}},
 		{"remove", func(s *Service, dst string, _ posterCandidate) error {

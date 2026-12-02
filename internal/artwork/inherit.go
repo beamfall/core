@@ -195,7 +195,7 @@ read:
 		}
 	}
 	if first != nil {
-		wrote, err := s.copyInheritedPoster(ctx, dst, *first, firstInfo)
+		wrote, err := s.copyInheritedPoster(ctx, ref.ID, dst, *first, firstInfo)
 		if err != nil || !wrote {
 			return false, err
 		}
@@ -222,7 +222,7 @@ read:
 // The poster directory's derivative lock is held across the replacement and
 // the derivative removal, so a bucket being scaled from the old poster is
 // published before the removal, never after it.
-func (s *Service) copyInheritedPoster(ctx context.Context, dst string, candidate posterCandidate, info os.FileInfo) (bool, error) {
+func (s *Service) copyInheritedPoster(ctx context.Context, id store.EntityID, dst string, candidate posterCandidate, info os.FileInfo) (bool, error) {
 	// #nosec G304 -- the source is a poster path this service built under its artwork root.
 	data, err := os.ReadFile(candidate.path)
 	if err != nil {
@@ -231,12 +231,12 @@ func (s *Service) copyInheritedPoster(ctx context.Context, dst string, candidate
 	if len(data) == 0 {
 		return false, nil
 	}
-	return s.publishInheritedPoster(ctx, dst, data, inheritedSource{Source: s.sourceName(candidate.path), Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()})
+	return s.publishInheritedPoster(ctx, id, dst, data, inheritedSource{Source: s.sourceName(candidate.path), Size: info.Size(), ModTimeNS: info.ModTime().UnixNano()})
 }
 
 // publishInheritedPoster writes data as the Entity's inherited poster with
 // the mark recording where it came from; see copyInheritedPoster.
-func (s *Service) publishInheritedPoster(ctx context.Context, dst string, data []byte, source inheritedSource) (bool, error) {
+func (s *Service) publishInheritedPoster(ctx context.Context, id store.EntityID, dst string, data []byte, source inheritedSource) (bool, error) {
 	record, err := json.Marshal(source)
 	if err != nil {
 		return false, err
@@ -256,6 +256,21 @@ func (s *Service) publishInheritedPoster(ctx context.Context, dst string, data [
 		// The Entity's own poster arrived while the sources were being read.
 		return false, nil
 	}
+	var wrote bool
+	err = s.entityArtworkGuard(ctx, id)(func() error {
+		var err error
+		wrote, err = writeInheritedPoster(dst, marker, data, record, hasPoster, marked)
+		return err
+	})
+	if errors.Is(err, store.ErrArtworkProtected) {
+		return false, nil
+	}
+	return wrote, err
+}
+
+// writeInheritedPoster is publishInheritedPoster's filesystem write, run
+// under the directory lock and the Entity artwork guard.
+func writeInheritedPoster(dst, marker string, data, record []byte, hasPoster, marked bool) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return false, err
 	}
@@ -264,15 +279,15 @@ func (s *Service) publishInheritedPoster(ctx context.Context, dst string, data [
 		if current, err := os.ReadFile(dst); err == nil && bytes.Equal(current, data) {
 			// Same picture from a new or rewritten source: keep the poster
 			// and its derivatives, and re-point the mark.
-			return false, writeAtomicFile(marker, record, nil)
+			return false, writeAtomicFile(marker, record)
 		}
 	}
 	if !marked {
-		if err := writeAtomicFile(marker, nil, nil); err != nil {
+		if err := writeAtomicFile(marker, nil); err != nil {
 			return false, err
 		}
 	}
-	if err := writeAtomicFile(dst, data, nil); err != nil {
+	if err := writeAtomicFile(dst, data); err != nil {
 		if !hasPoster {
 			_ = os.Remove(marker)
 		}
@@ -281,7 +296,7 @@ func (s *Service) publishInheritedPoster(ctx context.Context, dst string, data [
 	for bucket := range bucketWidths {
 		_ = os.Remove(filepath.Join(filepath.Dir(dst), SlotPoster+"."+bucket+".jpg"))
 	}
-	return true, writeAtomicFile(marker, record, nil)
+	return true, writeAtomicFile(marker, record)
 }
 
 // removeInheritedPoster drops an inherited poster whose sources no longer

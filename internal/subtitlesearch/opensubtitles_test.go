@@ -187,3 +187,28 @@ func TestLooksLikeSRT(t *testing.T) {
 		}
 	}
 }
+
+type stubProvider struct{ results []Result }
+
+func (stubProvider) ID() string                 { return "stub" }
+func (stubProvider) Ready(context.Context) bool { return true }
+func (s stubProvider) Search(context.Context, Query) ([]Result, error) {
+	return append([]Result(nil), s.results...), nil
+}
+func (stubProvider) Download(context.Context, string) ([]byte, error) { return nil, nil }
+
+// TestServiceOrdersByDownloadsWithoutOverflow pins that the download-count
+// comparator cannot wrap: a provider-supplied count at either end of the int
+// range must still sort the larger count first.
+func TestServiceOrdersByDownloadsWithoutOverflow(t *testing.T) {
+	const maxInt = int(^uint(0) >> 1)
+	const minInt = -maxInt - 1
+	in := []Result{{FileID: "low", Downloads: minInt}, {FileID: "high", Downloads: maxInt}, {FileID: "mid", Downloads: 5}}
+	got, err := NewService(stubProvider{results: in}).Search(context.Background(), Query{Title: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[0].FileID != "high" || got[1].FileID != "mid" || got[2].FileID != "low" {
+		t.Fatalf("want high, mid, low; got %+v", got)
+	}
+}

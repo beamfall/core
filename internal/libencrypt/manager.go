@@ -162,7 +162,7 @@ func (b keyBundle) atRestFormat() int {
 
 // Manager owns the per-library key model: it provisions DEKs + the three wraps,
 // seals/unseals, and holds unsealed DEKs in memory keyed by library id. It is
-// safe for concurrent use. The in-memory DEK map IS the Sealed/Unsealed state:
+// safe for concurrent use. The active key generation map is the Sealed/Unsealed state:
 // a library whose id is absent is Sealed; present is Unsealed.
 type Manager struct {
 	secrets   SecretStore
@@ -171,8 +171,16 @@ type Manager struct {
 	leasing   sync.Mutex
 	leases    map[string]*libraryLease
 
-	mu       sync.RWMutex
-	unsealed map[string][]byte // library id -> plaintext DEK (in memory only)
+	mu               sync.RWMutex
+	unsealed         map[string]activeKeyGeneration // library id -> plaintext DEK (in memory only)
+	knownProvisioned map[string]bool                // libraries provisioned/observed in this process
+	liveRevocations  map[string]chan struct{}
+}
+
+// The format and DEK are installed together from the same committed bundle.
+type activeKeyGeneration struct {
+	dek    []byte
+	format int
 }
 
 // RewrapCipher rewrites ciphertext from the current DEK to the freshly generated
@@ -214,10 +222,11 @@ func NewManager(secrets SecretStore) *Manager {
 // pass TestArgon2Params for speed — never in production).
 func NewManagerWithParams(secrets SecretStore, params Argon2Params) *Manager {
 	return &Manager{
-		secrets:  secrets,
-		argon2:   params,
-		leases:   map[string]*libraryLease{},
-		unsealed: map[string][]byte{},
+		secrets:          secrets,
+		argon2:           params,
+		leases:           map[string]*libraryLease{},
+		unsealed:         map[string]activeKeyGeneration{},
+		knownProvisioned: map[string]bool{},
 	}
 }
 
@@ -381,17 +390,12 @@ func (m *Manager) rewrapLocked(libraryID string, mode UnsealMode, passphrase str
 	// Committed. Leave journal/backups to the idempotent recovery path: after the
 	// commit record no fallible filesystem/secure-store tail may delay or turn
 	// the one-shot Recovery-Key response into a false failure.
-	m.mu.Lock()
-	if oldDEK, ok := m.unsealed[libraryID]; ok {
-		zero(oldDEK)
-	}
 	if sealAfterCommit {
 		zero(newDEK)
-		delete(m.unsealed, libraryID)
+		m.sealLocked(libraryID)
 	} else {
-		m.unsealed[libraryID] = newDEK
+		m.storeDEK(libraryID, newDEK, bundle.atRestFormat())
 	}
-	m.mu.Unlock()
 	return recovery, nil
 }
 
@@ -424,7 +428,7 @@ func (m *Manager) autoUnsealLocked(libraryID string) error {
 	if err != nil {
 		return err
 	}
-	m.storeDEK(libraryID, dek)
+	m.storeDEK(libraryID, dek, bundle.atRestFormat())
 	return nil
 }
 
@@ -453,7 +457,7 @@ func (m *Manager) passphraseUnsealLocked(libraryID, passphrase string) error {
 	if err != nil {
 		return err
 	}
-	m.storeDEK(libraryID, dek)
+	m.storeDEK(libraryID, dek, bundle.atRestFormat())
 	return nil
 }
 
@@ -480,7 +484,7 @@ func (m *Manager) recoveryUnsealLocked(libraryID, recoveryKey string) error {
 	if err != nil {
 		return err
 	}
-	m.storeDEK(libraryID, dek)
+	m.storeDEK(libraryID, dek, bundle.atRestFormat())
 	return nil
 }
 
@@ -490,8 +494,9 @@ func (m *Manager) recoveryUnsealLocked(libraryID, recoveryKey string) error {
 func (m *Manager) sealLocked(libraryID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if dek, ok := m.unsealed[libraryID]; ok {
-		zero(dek)
+	m.revokeLiveLocked(libraryID)
+	if key, ok := m.unsealed[libraryID]; ok {
+		zero(key.dek)
 		delete(m.unsealed, libraryID)
 	}
 }
@@ -510,17 +515,26 @@ func (m *Manager) sealedLocked(libraryID string) bool {
 // library returns ErrSealed. Copying prevents Seal from zeroing key material
 // while an active caller is still using it.
 func (m *Manager) dekCopyLocked(libraryID string) ([]byte, error) {
+	key, err := m.copyActiveKeyLocked(libraryID)
+	return key.dek, err
+}
+
+func (m *Manager) copyActiveKeyLocked(libraryID string) (activeKeyGeneration, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	dek, ok := m.unsealed[libraryID]
+	key, ok := m.unsealed[libraryID]
 	if !ok {
-		return nil, ErrSealed
+		return activeKeyGeneration{}, ErrSealed
 	}
-	return append([]byte(nil), dek...), nil
+	key.dek = append([]byte(nil), key.dek...)
+	return key, nil
 }
 
 // Provisioned reports whether a key bundle exists for the library.
 func (m *Manager) provisionedLocked(libraryID string) bool {
+	if m.isKnownProvisioned(libraryID) {
+		return true
+	}
 	_, err := m.loadBundle(libraryID)
 	// Only a genuinely missing bundle (ErrNotProvisioned) is absence. A read
 	// failure, corrupt bundle, or exact-ref ownership mismatch still reports the
@@ -595,10 +609,30 @@ func (m *Manager) BootUnseal(libraryIDs []string) (sealed []string) {
 	return sealed
 }
 
-func (m *Manager) storeDEK(libraryID string, dek []byte) {
+func (m *Manager) storeDEK(libraryID string, dek []byte, format int) {
 	m.mu.Lock()
-	m.unsealed[libraryID] = dek
+	zero(m.unsealed[libraryID].dek)
+	m.unsealed[libraryID] = activeKeyGeneration{dek: dek, format: format}
+	m.knownProvisioned[libraryID] = true
 	m.mu.Unlock()
+}
+
+func (m *Manager) markKnownProvisioned(libraryID string) {
+	m.mu.Lock()
+	m.knownProvisioned[libraryID] = true
+	m.mu.Unlock()
+}
+
+func (m *Manager) forgetKnownProvisioned(libraryID string) {
+	m.mu.Lock()
+	delete(m.knownProvisioned, libraryID)
+	m.mu.Unlock()
+}
+
+func (m *Manager) isKnownProvisioned(libraryID string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.knownProvisioned[libraryID]
 }
 
 func (m *Manager) storeBundle(libraryID string, b keyBundle) error {
@@ -768,11 +802,15 @@ func (m *Manager) newBundle(mode UnsealMode, passphrase string, dek, kek []byte,
 }
 
 // loadBundle reads + parses the key bundle. A missing bundle is ErrNotProvisioned
-// so callers can distinguish "never set up" from a real read error.
+// for never-provisioned libraries, but stays an error (not ErrNotProvisioned)
+// when this process already knows the library was provisioned.
 func (m *Manager) loadBundle(libraryID string) (keyBundle, error) {
 	raw, err := m.readOwnerSecret(libraryID, secretKindBundle)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			if m.isKnownProvisioned(libraryID) {
+				return keyBundle{}, fmt.Errorf("libencrypt: key bundle missing for provisioned library: %w", err)
+			}
 			return keyBundle{}, ErrNotProvisioned
 		}
 		return keyBundle{}, err
@@ -781,6 +819,10 @@ func (m *Manager) loadBundle(libraryID string) (keyBundle, error) {
 	if err := json.Unmarshal([]byte(raw), &b); err != nil {
 		return keyBundle{}, fmt.Errorf("libencrypt: corrupt key bundle: %w", err)
 	}
+	if format := b.atRestFormat(); format != atRestFormatV1 && format != atRestFormatV2 {
+		return keyBundle{}, ErrCorrupt
+	}
+	m.markKnownProvisioned(libraryID)
 	return b, nil
 }
 

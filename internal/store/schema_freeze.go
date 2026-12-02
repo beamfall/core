@@ -119,9 +119,62 @@ package store
 // Encrypted-library 0012 (CORE-3152) adds the entity_relation writer column.
 // Encrypted-library 0013 (CORE-3131) keeps relation locks and recovery rows
 // in the owning Library plane.
+// Encrypted-library 0016 (CORE-0706) adds media_external_id,
+// artwork_candidate and unmatched_queue to the owning Library plane, off the
+// entity-query hot path.
 // Events 0029 (CORE-2958) adds the per-follow new-entry route, read by the
 // subscription-new Source and the poller, without changing entity queries.
+// Events 0030 (CORE-3309) adds renderer_session_revision and the 24h
+// renderer_session_command ledger for revision-checked session control, off the
+// entity-query hot path.
+// Events 0031 (CORE-3310) adds player_commanded_media for play-media command
+// authorization on player-bound Sessions with walk-up disabled, off the
+// entity-query hot path.
+// Events 0032 (CORE-3312) extends player_commanded_media with originator/generation
+// attribution and adds playback_grant + playback_grant_report for server-bound
+// display playback attribution and idempotent report handling, off the
+// entity-query hot path.
+// Events 0033 (CORE-3313) adds auth_session_id, device_id,
+// binding_generation, and chosen_lead to party_screen for session-bound
+// stage reads, player display joining, and release tracking, off the
+// entity-query hot path.
+// Events 0034 (CORE-3379) adds party_screen.qr_corner and muted, the host's
+// per-screen join-QR corner and sound setting, read only by party reads, off
+// the entity-query hot path.
+// Encrypted-library 0014 (CORE-0768) mirrors catalog 0078's collection and
+// collection_media in the owning Library plane, read only by Collection reads
+// and the collection Source, off the entity-query hot path.
+// Encrypted-library 0015 (CORE-0769) mirrors the catalog saved_filter,
+// smart_collection, saved_station and channel tables in the owning Library
+// plane, read by their own by-ID and per-Library list reads, export and My
+// Data, off the entity-query hot path.
+// Encrypted-library 0017 (CORE-0706) mirrors catalog 0094's unmatched_record
+// and 0102's unmatched_suppression in the owning Library plane, read only by
+// the review inbox and the re-scan suppression check, off the entity-query hot
+// path.
+// Encrypted-library 0018 (CORE-0706) mirrors catalog 0113/0119 provenance,
+// 0132's operator ordinal and 0140's identification revisions in the owning
+// Library plane, written by identification commits and read by Fix Match and
+// provenance reads, off the entity-query hot path.
+// Encrypted-library 0019 (CORE-0706) mirrors catalog 0141's pending artwork
+// actions in the owning Library plane, written by identification commits and
+// read by the post-commit artwork worker and its restart replay.
+// Encrypted-library 0020 (CORE-0706) adds holding tables for legacy
+// Subscription and item-state import rows evacuated once at unseal; nothing
+// reads them on a request path.
+// Encrypted-library 0021 (CORE-3647) stores the precise grouped Media runtime
+// in the owning Library plane.
+// Events 0035 (CORE-3667) persists per-follow notification opt-in, used by polls only.
+// Encrypted-library 0022 (CORE-2794) records the Library of pending artwork actions.
+// Events 0036 (CORE-2654) covers the per-device retained grant session lookup.
+// Events 0037 (CORE-3619) adds the per-owner history token, erased deletion IDs
+// and the report event ledger; each is a point lookup by primary key, so no
+// benchmarked query shape changes.
+// Encrypted-library 0023 (CORE-3748) mirrors catalog 0155's activity outbox in
+// the owning Library plane, read only before activity reads.
+// Encrypted-library 0024 (CORE-2992) mirrors catalog 0158's Collection owner
+// and cover columns, read only by Collection reads.
 const (
-	schemaFreezeEventsMigrations           = 29
-	schemaFreezeEncryptedLibraryMigrations = 13
+	schemaFreezeEventsMigrations           = 37
+	schemaFreezeEncryptedLibraryMigrations = 24
 )

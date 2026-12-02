@@ -103,6 +103,7 @@ export interface RemotePlayerTarget {
   stop?: () => void;
   /** Sets this player up afresh at a position in seconds (undefined: saved progress). */
   restart?: (atSeconds?: number) => void;
+  seek?: (seconds: number) => void;
   /**
    * Song seconds per stream second under an applied tempo (CORE-1659); 1 or
    * absent when unadjusted. Remote positions are song time.
@@ -177,6 +178,10 @@ export function applyPlayerCommand(
       // Before metadata the player's own opening seek is still to come; seek
       // after it so the newer position wins.
       cancelDeferredSeek();
+      if (target.seek) {
+        target.seek(songSeconds);
+        return true;
+      }
       if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
         video.currentTime = songSeconds / songScaleOf(target);
         return true;
@@ -186,7 +191,8 @@ export function applyPlayerCommand(
       const listener = () => {
         deferredSeek = null;
         const current = active?.current.video() === video ? active.current : target;
-        video.currentTime = songSeconds / songScaleOf(current);
+        if (current.seek) current.seek(songSeconds);
+        else video.currentTime = songSeconds / songScaleOf(current);
       };
       deferredSeek = { video, listener };
       video.addEventListener("loadedmetadata", listener, { once: true });

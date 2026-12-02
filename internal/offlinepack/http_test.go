@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +234,21 @@ func TestManifestRouteDeniesAfterCallerLosesMemberLibraryAccess(t *testing.T) {
 	visiblePart1Rec := serveContent(t, handlers, visibleToken, string(secondMedia.ID)+"/1")
 	if visiblePart1Rec.Code != http.StatusOK || !bytes.HasPrefix(visiblePart1Rec.Body.Bytes(), []byte("BFOP")) {
 		t.Fatalf("post-loss visiblePack content part 1 = %d, want 200 with BFOP bytes", visiblePart1Rec.Code)
+	}
+	for part, legacy := range []*httptest.ResponseRecorder{visibleContentRec, visiblePart1Rec} {
+		grant, _, err := svc.IssueDownloadGrant(ctx, scopeFor(t, authService, "session-default"), store.OfflinePackDownloadTarget{
+			PackID: visiblePack.ID, MediaID: secondMedia.ID, PartOrdinal: part,
+		})
+		if err != nil {
+			t.Fatalf("issue Part %d grant: %v", part, err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/pack/content/"+string(visiblePack.ID)+"/"+string(secondMedia.ID)+"/"+strconv.Itoa(part), nil)
+		req.Header.Set(DownloadGrantHeader, grant)
+		rec := httptest.NewRecorder()
+		handlers.Content(rec, req)
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), legacy.Body.Bytes()) {
+			t.Fatalf("grant Part %d status=%d; want its frozen ciphertext", part, rec.Code)
+		}
 	}
 }
 

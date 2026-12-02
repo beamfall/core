@@ -171,6 +171,14 @@ type SourceItem struct {
 	// Media play alone: a client starts it with a one-item queue and never
 	// auto-advances into or out of it. Absent otherwise (CORE-3147).
 	PlaysAlone bool `json:"playsAlone,omitempty"`
+	// PlaceholderIcon names, from the Library icon vocabulary, the icon the
+	// item's Library plugin declares: a client draws it in place of missing
+	// artwork instead of its media-class glyph. Absent otherwise (CORE-3336).
+	PlaceholderIcon string `json:"placeholderIcon,omitempty"`
+	// SelectPlays is true when the item's Library plugin declares that its
+	// Media are picked by title to play: a client starts it on Select rather
+	// than opening its detail. Absent otherwise (CORE-3307).
+	SelectPlays bool `json:"selectPlays,omitempty"`
 	// Byline names the person-archetype Entities linked to audio Media or
 	// audio containers, in link order, so a card credits them under its title
 	// (CORE-2362). Absent for every other item.
@@ -291,22 +299,9 @@ type ArtworkCandidateFetcher interface {
 }
 
 type ArtworkCandidateImporter interface {
-	ImportArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error
-}
-
-// manualArtworkImporter is the optional importer capability for an operator
-// pick: a manual pick outranks every lock, sidecar locks included (ADR-0072).
-type manualArtworkImporter interface {
-	ImportManualArtwork(ctx context.Context, id store.MediaID, slot string, data []byte) error
-}
-
-// importPickedArtwork stores artwork an admin chose (a pinned candidate or an
-// upload) as a manual pick when the importer supports it.
-func importPickedArtwork(ctx context.Context, importer ArtworkCandidateImporter, id store.MediaID, slot string, data []byte) error {
-	if manual, ok := importer.(manualArtworkImporter); ok {
-		return manual.ImportManualArtwork(ctx, id, slot, data)
-	}
-	return importer.ImportArtwork(ctx, id, slot, data)
+	WithArtworkPublication(context.Context, store.MediaID, store.LibraryID, string, string, []byte, bool, func(store.ArtworkFilePublication) error) error
+	WithArtworkRevert(context.Context, store.MediaID, store.LibraryID, string, func(ctx context.Context, journal func() (string, error)) error) error
+	WithMediaArtworkMutation(context.Context, store.MediaID, func(context.Context) error) error
 }
 
 // ScanObserver receives the Library/root pair after a scan enqueue succeeds.
@@ -447,11 +442,13 @@ type Options struct {
 	PlaybackCache                PlaybackCacheController
 	Governor                     GovernorStatusProvider
 	FeedSearcher                 FeedSearcher
+	RemoteArtwork                RemoteArtworkRegistrar
 	PrePlayPolicy                PrePlayPolicy
 	AssetSweep                   func(context.Context)
 	SonicAnalysisAvailable       func() bool
 	SonicAnalysisSweep           func(context.Context)
 	SubscriptionSecrets          SubscriptionSecretStore
+	SubscriptionStreamRevoker    SubscriptionStreamRevoker
 	ScraperCredentialStore       ScraperCredentialStore
 	ScraperCredentialInvalidator ScraperCredentialInvalidator
 	PushRegistrar                PushRegistrar
@@ -488,6 +485,12 @@ type Handler struct {
 	// leadWatch holds the pending silence check of each playing lead party
 	// (graph_groupconductor.go watchLeadLocked). Guarded by partyMu.
 	leadWatch map[string]*time.Timer
+	// historyDeleteLocks holds one *sync.Mutex per Profile owner: a
+	// deleteMyEngagement holds it from its history-token check through the
+	// PIN accounting and the token rotation (mydata.go), so a token another
+	// deletion rotates in between cannot fail a delete after its PIN attempt
+	// was counted.
+	historyDeleteLocks sync.Map
 
 	manifest        *manifest.Service
 	auth            *auth.Service
@@ -523,9 +526,11 @@ type Handler struct {
 	transcodeConfigMu sync.Mutex
 	// scanPreviews holds the single-use rescan preview tokens (CORE-1054).
 	scanPreviews scanPreviewTokens
-	// mutationAuditAppend is a test seam for the request-level audit lifecycle.
+	// mutationAuditAppend is a test seam for mutation audit records.
 	// Nil uses store.AppendActivity in production.
 	mutationAuditAppend func(context.Context, store.ActivityEntry) error
+	// deviceTranscodeSessionIDs lets tests inject a lookup failure after revoke.
+	deviceTranscodeSessionIDs func(context.Context, store.DeviceID) ([]store.SessionID, error)
 	// audit records every admin-scoped GraphQL operation, including reads and
 	// authorization refusals. It never records arguments, values, or error text.
 	audit observability.AuditRecorder
@@ -544,7 +549,9 @@ type Handler struct {
 	jobRunner       JobRunner
 	governor        GovernorStatusProvider
 	feedSearcher    FeedSearcher
+	remoteArtwork   RemoteArtworkRegistrar
 	feedProber      FeedProber
+	feedPreviewer   FeedPreviewer
 	feedErrorClass  func(error) store.FeedErrorClass
 	feedPoller      SubscriptionPoller
 	// feedCatalogue overrides the store's feed-catalogue reads and writes;
@@ -644,6 +651,9 @@ type Handler struct {
 	// secure store wired cannot accept a private-feed credential — the mutation
 	// rejects an inbound header rather than persisting it plaintext.
 	subscriptionSecrets SubscriptionSecretStore
+	// subscriptionStreamRevoker drops any in-memory proxy-tee stream
+	// registrations and cached credentials when a Subscription is removed.
+	subscriptionStreamRevoker SubscriptionStreamRevoker
 	// scraperCredentials is the read/write seam for plugin-declared scraper
 	// AuthRefs (ADR-0003/0061, invariant #5). It is separate from
 	// subscriptionSecrets so callers that only need private-feed writes do not
@@ -689,7 +699,8 @@ type Handler struct {
 	// back to the polled inbox. The seam takes a token + platform only; the
 	// resolver supplies the calling session's own Profile/Device, so a session
 	// can never register a token for another device.
-	pushRegistrar PushRegistrar
+	pushRegistrar    PushRegistrar
+	webPushPublicKey string
 	// extensionPusher fans a parental extension request out to every adult
 	// Profile's devices. Nil (the default) or a dormant
 	// dispatcher makes the push a no-op — the request, the adults' inbox
@@ -727,6 +738,20 @@ type Handler struct {
 	// backupKeyEscrow reveals and confirms the backup key (CORE-2032). Nil
 	// means nothing is pending.
 	backupKeyEscrow BackupKeyEscrow
+	// backupOps reads scheduled-backup state and runs restore drills
+	// (CORE-0778). Nil means the build has none.
+	backupOps BackupOps
+
+	// playbackInvalidationMu guards playbackInvalidation and playbackPaused so
+	// periodic playback reports are throttled while pause/finish/end transitions
+	// invalidate promptly (CORE-1308).
+	playbackInvalidationMu sync.Mutex
+	playbackInvalidation   map[store.ProfileID]playbackInvalidationState
+	playbackPaused         map[playbackStreamKey]time.Time
+	playerPresenceMu       sync.Mutex
+	playerStreams          map[store.SessionID]playerStreamPresence
+	nowFunc                func() time.Time
+	afterFunc              func(time.Duration, func()) func() bool
 }
 
 // OfflinePackService is the consumer-side seam for the Offline Pack substrate
@@ -741,12 +766,15 @@ type OfflinePackService interface {
 	Packs(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
 	SyncProgress(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, bytesReady, bytesTotal int64) (store.OfflinePack, error)
 	IssuePackGrant(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (string, error)
+	IssueDownloadGrant(ctx context.Context, scope auth.Scope, target store.OfflinePackDownloadTarget) (string, time.Time, error)
 	// Background builds that have not sealed yet (CORE-1743).
 	TrackBuild(ctx context.Context, payload []byte) (store.OfflinePackBuild, error)
 	Builds(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)
+	BuildTranscodeSpeed(id store.OfflinePackID) float64
 	RetryBuild(ctx context.Context, scope auth.Scope, id store.OfflinePackID) (store.OfflinePackBuild, []byte, error)
 	FailBuild(ctx context.Context, id store.OfflinePackID, reason string) error
 	DismissBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
+	CancelBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
 	// BuildJobCanceled fails the build an operator-cancelled job was running.
 	BuildJobCanceled(ctx context.Context, payload []byte) error
 }
@@ -803,6 +831,12 @@ type ScraperCredentialInvalidator interface {
 	InvalidateCredential(ref string)
 }
 
+// SubscriptionStreamRevoker drops any in-memory proxy-tee stream registrations
+// and cached credentials belonging to a removed Subscription.
+type SubscriptionStreamRevoker interface {
+	RevokeSubscription(id store.SubscriptionID)
+}
+
 // UpdateChecker performs the opt-in version check: given the
 // opt-in flag, channel, and running version, it returns the comparison result.
 // Defined at the consumer (ADR-0016 §seams); *updatecheck.Service satisfies it.
@@ -811,13 +845,15 @@ type UpdateChecker interface {
 	Check(ctx context.Context, enabled bool, channel, currentVersion string) (UpdateStatusInfo, error)
 }
 
-// TranscodeTerminator aborts in-flight transcodes: every one owned by one auth
-// Session (device revocation), or the ones one Session holds for one Media
-// (endPlayback, CORE-2345). Defined at the consumer (ADR-0016 §seams); the
-// playback Sessions manager satisfies it. Both return how many transcodes they
-// stopped so the mutations can report propagation honestly.
+// TranscodeTerminator aborts in-flight transcodes for a device, an auth
+// Session, or one Session's playback of a Media. Defined at the consumer
+// (ADR-0016 §seams), it is satisfied by the playback Sessions manager.
+// The methods return counts so mutations can report how many transcodes stopped.
 type TranscodeTerminator interface {
 	TerminateSession(sessionID store.SessionID) int
+	// RevokeDeviceTranscodes detaches and signals transcodes matching the device
+	// or any of its session IDs. The returned wait joins their teardown.
+	RevokeDeviceTranscodes(deviceID store.DeviceID, sessionIDs []store.SessionID) (int, func())
 	// DetachPlayback detaches one Session's transcodes for one Media and
 	// returns a wait that joins their teardown, so a caller can detach under a
 	// lock and wait after releasing it.
@@ -849,11 +885,12 @@ type QueryEmbedder interface {
 // NewHandler creates a GraphQL handler. plugins may be nil (no overrides).
 func NewHandler(manifests *manifest.Service, authService *auth.Service, st *store.Store, plugins *plugin.Registry, options ...Options) *Handler {
 	h := &Handler{
-		manifest: manifests,
-		auth:     authService,
-		store:    st,
-		plugins:  plugins,
-		audit:    observability.NewAuditLogger(nil),
+		manifest:                  manifests,
+		auth:                      authService,
+		store:                     st,
+		plugins:                   plugins,
+		audit:                     observability.NewAuditLogger(nil),
+		deviceTranscodeSessionIDs: st.DeviceTranscodeSessionIDs,
 	}
 	h.engagementContainers = make(map[store.EngagementContainerKey]store.EngagementContainerRelations)
 	for _, id := range plugins.IDs() {
@@ -904,11 +941,13 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 	h.playbackCache = o.PlaybackCache
 	h.governor = o.Governor
 	h.feedSearcher = o.FeedSearcher
+	h.remoteArtwork = o.RemoteArtwork
 	h.prePlayPolicy = o.PrePlayPolicy
 	h.assetSweep = o.AssetSweep
 	h.sonicAnalysisAvailable = o.SonicAnalysisAvailable
 	h.sonicAnalysisSweep = o.SonicAnalysisSweep
 	h.subscriptionSecrets = o.SubscriptionSecrets
+	h.subscriptionStreamRevoker = o.SubscriptionStreamRevoker
 	h.scraperCredentials = o.ScraperCredentialStore
 	h.scraperCredentialInvalidator = o.ScraperCredentialInvalidator
 	h.pushRegistrar = o.PushRegistrar
@@ -1065,6 +1104,12 @@ type FeedSearcher interface {
 	SearchFeeds(context.Context, string) ([]FeedSearchResult, error)
 }
 
+// ErrFeedSearchThrottled reports that the directory could not admit a request.
+var ErrFeedSearchThrottled = clientError("feed search throttled")
+
+// ErrFeedSearchInvalidURL reports a malformed URL entered for feed discovery.
+var ErrFeedSearchInvalidURL = clientError("invalid feed discovery URL")
+
 type feedSearchFunc func(context.Context, string) ([]FeedSearchResult, error)
 
 func (fn feedSearchFunc) SearchFeeds(ctx context.Context, query string) ([]FeedSearchResult, error) {
@@ -1086,6 +1131,12 @@ func (h *Handler) SetAssetSweep(fn func(context.Context)) {
 // Authorization header is rejected rather than persisted plaintext.
 func (h *Handler) SetSubscriptionSecrets(store SubscriptionSecretStore) {
 	h.subscriptionSecrets = store
+}
+
+// SetSubscriptionStreamRevoker wires proxy-tee stream revocation on
+// Subscription removal so cached credentials stop being sent for unexpired tokens.
+func (h *Handler) SetSubscriptionStreamRevoker(revoker SubscriptionStreamRevoker) {
+	h.subscriptionStreamRevoker = revoker
 }
 
 // SetScraperCredentialStore wires the secure-store seam for plugin-declared
@@ -1180,6 +1231,7 @@ func (h *Handler) annotateCardsForProfile(ctx context.Context, profileID store.P
 	}
 	h.annotateScoreLabels(ctx, items)
 	h.annotatePlaysAlone(ctx, items)
+	h.annotatePlaceholderIcon(ctx, items)
 	return h.store.AnnotateEngagement(ctx, profileID, filter, items, h.engagementContainers)
 }
 
@@ -1294,6 +1346,8 @@ func basicSourceItem(item store.SourceItem, revealed bool) SourceItem {
 		AudienceScoreLabel: plugin.LocaleString(item.AudienceScoreLabel),
 		AudienceScoreVotes: item.AudienceScoreVotes,
 		PlaysAlone:         item.PlaysAlone,
+		PlaceholderIcon:    item.PlaceholderIcon,
+		SelectPlays:        item.SelectPlays,
 	}
 	if revealed {
 		resp.Restricted = item.Restricted
@@ -1367,6 +1421,23 @@ func requestCarriesScopedKey(r *http.Request) bool {
 	return strings.HasPrefix(strings.TrimSpace(bearer), store.ScopedKeyPrefix)
 }
 
+// extensionRequestOnlyOperation reports whether an operation asks for nothing
+// but requestExtension or extensionRequest. Only such an operation resolves a
+// managed session outside its access schedule (CORE-3794): the viewer whose
+// window ended may ask for more time and read the answer, and any other field
+// in the same operation keeps the whole operation behind the schedule.
+func extensionRequestOnlyOperation(fields map[string]bool) bool {
+	if len(fields) == 0 {
+		return false
+	}
+	for name := range fields {
+		if name != "requestextension" && name != "extensionrequest" {
+			return false
+		}
+	}
+	return true
+}
+
 // ServeHTTP implements the starter GraphQL JSON-over-HTTP contract.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -1395,6 +1466,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fields := plan.fields()
+	if extensionRequestOnlyOperation(fields) {
+		r = r.WithContext(auth.WithExtensionRequestOnly(r.Context()))
+	}
+	if fields["issueofflinepackdownloadgrant"] {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	privilegedNames := requestedPrivilegedOperationFields(plan)
 	var scope auth.Scope
 	if requiresScope(fields) || requestCarriesScopedKey(r) {
@@ -1955,24 +2032,132 @@ func readField[T any](ctx context.Context, data map[string]any, errs *[]graphErr
 // their top container, so a TV genre shelf lists shows, not episodes. Every
 // other feed lists Media as themselves (nil).
 func (h *Handler) genreRollUp(kind string, entityFilter *store.EntityFilter) *store.ContainerRollUp {
-	if kind != "all-items" || entityFilter == nil {
+	if kind != "all-items" || entityFilter == nil || h.plugins == nil {
 		return nil
 	}
 	members, parents := h.plugins.ContainerRollUpRelations()
-	if len(members) == 0 || len(parents) == 0 {
+	direct := h.plugins.ContainerRollUpDirectRelations()
+	if (len(members) == 0 || len(parents) == 0) && len(direct) == 0 {
 		return nil
 	}
-	return &store.ContainerRollUp{MemberRelations: members, ParentRelations: parents}
+	return &store.ContainerRollUp{MemberRelations: members, ParentRelations: parents, DirectRelations: direct}
+}
+
+// playedFilterVars reads the History filters for the played Source kinds:
+// the search text and the RFC 3339 bounds on the last play, playedAfter
+// inclusive and playedBefore exclusive. A malformed bound is a client error
+// rather than a silently widened feed.
+func playedFilterVars(req request, queryText string) (store.PlayedFilter, error) {
+	after, err := playedBound("playedAfter", req.Variables["playedAfter"])
+	if err != nil {
+		return store.PlayedFilter{}, err
+	}
+	before, err := playedBound("playedBefore", req.Variables["playedBefore"])
+	if err != nil {
+		return store.PlayedFilter{}, err
+	}
+	return store.PlayedFilter{Query: queryText, PlayedAfter: after, PlayedBefore: before}, nil
+}
+
+// playedBound parses one RFC 3339 bound to Unix milliseconds; absent, null or
+// blank is 0, unbounded; the epoch itself and any non-string value are client
+// errors, since 0 means unbounded. Plays
+// are stored in whole milliseconds, so a sub-millisecond bound rounds up: the
+// inclusive lower bound and the exclusive upper bound both stay exact.
+func playedBound(name string, value any) (int64, error) {
+	if value == nil {
+		return 0, nil
+	}
+	raw, ok := value.(string)
+	if !ok {
+		return 0, clientError(name + " must be an RFC 3339 time")
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	at, err := time.Parse(time.RFC3339, raw)
+	if err != nil || at.UnixMilli() <= 0 {
+		return 0, clientError(name + " must be an RFC 3339 time")
+	}
+	ms := at.UnixMilli()
+	if at.Nanosecond()%int(time.Millisecond) != 0 {
+		ms++
+	}
+	return ms, nil
 }
 
 func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
 	if h.store == nil {
 		return []SourceItem{}, nil
 	}
-	entityKind := trimmedVariable(req, "entityKind")
+	reqLibraryIDs, hasLibraryIDs, err := requestedLibraryIDs(req)
+	if err != nil {
+		return nil, err
+	}
+	filter := scope.LibraryFilter()
+	if hasLibraryIDs {
+		var ok bool
+		filter, ok = narrowLibraryFilter(filter, reqLibraryIDs)
+		if !ok {
+			return []SourceItem{}, nil
+		}
+	}
+	grid, err := h.sectionSourceSettings(ctx, filter, req)
+	if err != nil {
+		return nil, err
+	}
+	var settings gridSourceSettings
+	if grid != nil {
+		settings = *grid
+	} else {
+		settings = gridSourceSettings{
+			source: manifest.SourceSpec{
+				Kind:         stringVar(req, "kind"),
+				EntityKind:   trimmedVariable(req, "entityKind"),
+				CreditRole:   stringVar(req, "creditRole"),
+				FieldFilters: anyMapVar(req, "fieldFilters"),
+				// An opaque seed is echoed without trimming.
+				Seed:  stringVar(req, "seed"),
+				Value: sourceValueVar(req),
+			},
+			progressFilter: stringVar(req, "progressFilter"),
+			sort: manifest.SortKeySpec{
+				SortKey:        stringVar(req, "sortKey"),
+				SortCreditRole: stringVar(req, "sortCreditRole"),
+			},
+		}
+		if raw := stringMapVar(req, "entityFilter"); raw != nil {
+			settings.source.EntityFilter = &manifest.EntityFilter{Kind: raw["kind"], Name: raw["name"]}
+		}
+	}
+	source := settings.source
 	libraryID := trimmedVariable(req, "libraryID")
 	entityID := trimmedVariable(req, "entityID")
-	kind := stringVar(req, "kind")
+	kind := source.Kind
+	focusLibrary := kind == manifest.FocusLibrarySource
+	if focusLibrary || kind == "home-shelf" || boolVar(req, "home") || boolVar(req, "homeFocus") {
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, source)
+		if err != nil {
+			return nil, err
+		}
+		if len(filter.AllowedIDs) == 0 && !filter.AllLibraries {
+			return []SourceItem{}, nil
+		}
+	}
+	if focusLibrary {
+		var ok bool
+		if source.Value == "" {
+			return []SourceItem{}, nil
+		}
+		filter, ok = sourceItemsLibraryFilter(filter, store.LibraryID(source.Value))
+		if !ok {
+			return []SourceItem{}, nil
+		}
+		// Keep the query aggregate so Home visibility is enforced on the
+		// already narrowed Library filter, even for a stale manifest.
+		kind, libraryID = "recently-added", ""
+	}
 	queryText := trimmedVariable(req, "query")
 	if kind == "entity-media" && entityID == "" {
 		return nil, clientError("entityID is required")
@@ -1983,21 +2168,25 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	// filtered shelf to the whole catalog. A well-formed filter naming an
 	// entity that doesn't exist (or is hidden) yields an empty list.
 	var entityFilter *store.EntityFilter
-	if raw := stringMapVar(req, "entityFilter"); raw != nil {
-		filterKind := strings.TrimSpace(raw["kind"])
-		filterName := strings.TrimSpace(raw["name"])
+	if declared := source.EntityFilter; declared != nil {
+		filterKind := strings.TrimSpace(declared.Kind)
+		filterName := strings.TrimSpace(declared.Name)
 		if filterKind == "" || filterName == "" {
 			return nil, clientError("entityFilter requires kind and name")
 		}
 		entityFilter = &store.EntityFilter{Kind: filterKind, Name: filterName}
 	}
-	if kind == "all-items" && queryText != "" {
+	layout := h.layoutSourceOptions(settings)
+	// Addressed grids stay on the Source path so the declared predicates and
+	// pagination apply to searches as well as to non-search reads.
+	if grid == nil && kind == "all-items" && queryText != "" &&
+		(layout.ProgressFilter == "" || layout.ProgressFilter == "any") && layout.SortKey == "" {
 		mode, err := parseSearchMode(req)
 		if err != nil {
 			return nil, err
 		}
 		if mode == SearchModeSemantic || mode == SearchModeAuto {
-			semanticFilter, ok := sourceItemsLibraryFilter(scope.LibraryFilter(), store.LibraryID(libraryID))
+			semanticFilter, ok := sourceItemsLibraryFilter(filter, store.LibraryID(libraryID))
 			if !ok {
 				return []SourceItem{}, nil
 			}
@@ -2023,7 +2212,31 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 			}
 		}
 	}
-	filter := scope.LibraryFilter()
+	// Only the played kinds take the History bounds; the rest ignore them.
+	var played store.PlayedFilter
+	if kind == "recently-played" || kind == "most-played" {
+		var err error
+		if played, err = playedFilterVars(req, queryText); err != nil {
+			return nil, err
+		}
+	}
+	if kind == "home-shelf" {
+		items, err := h.sourceItemsHomeShelf(ctx, scope, filter, trimmedVariable(req, "value"), boundedIntVar(req, "limit", 50, 200), nonNegativeIntVar(req, "offset"))
+		if err != nil {
+			return nil, err
+		}
+		if err := h.store.AnnotateMuted(ctx, scope.ProfileID, scope.LibraryFilter(), items); err != nil {
+			return nil, err
+		}
+		if err := h.annotateCards(ctx, scope, items); err != nil {
+			return nil, err
+		}
+		resp := make([]SourceItem, len(items))
+		for i, item := range items {
+			resp[i] = h.sourceItem(item, scope.Revealed)
+		}
+		return resp, nil
+	}
 	if kind == "subscription-new" {
 		// New entries reach Profiles across Libraries, so a Sealed Library's
 		// entries must drop out the moment it seals (CORE-2958).
@@ -2038,24 +2251,28 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		Limit:                 boundedIntVar(req, "limit", 50, 200),
 		Offset:                nonNegativeIntVar(req, "offset"),
 		ProfileID:             scope.ProfileID,
+		Layout:                layout,
+		SectionAddressed:      grid != nil,
 		Query:                 queryText,
-		EntityKind:            entityKind,
+		EntityKind:            source.EntityKind,
 		EntityID:              store.EntityID(entityID),
 		ExcludeEditionGroupOf: store.MediaID(trimmedVariable(req, "excludeEditionGroupOf")),
 		LibraryID:             store.LibraryID(libraryID),
 		// home marks an aggregate request as a Home shelf, which leaves out
 		// Libraries a manager hid from Home (CORE-2360).
-		Home:         boolVar(req, "home"),
-		FieldFilters: anyMapVar(req, "fieldFilters"),
+		Home:         focusLibrary || boolVar(req, "home"),
+		FieldFilters: source.FieldFilters,
 		EntityFilter: entityFilter,
 		RollUp:       h.genreRollUp(kind, entityFilter),
 		// seed parameterizes the "random" Source kind; an opaque token, not
 		// trimmed (distinct seeds must stay distinct). Empty is a valid seed.
-		Seed: stringVar(req, "seed"),
+		Seed: source.Seed,
 		// value selects a valued predicate Source's band (resume-progress /
 		// availability, ADR-0052 §2.6); echoed back from the manifest like the
 		// other Source parameters. An unrecognized value yields an empty feed.
-		Value: trimmedVariable(req, "value"),
+		Value: source.Value,
+		// The History page searches and narrows the played kinds (CORE-3333).
+		Played: played,
 	})
 	if err != nil {
 		return nil, err
@@ -2088,6 +2305,61 @@ func sourceItemsLibraryFilter(filter store.LibraryFilter, libraryID store.Librar
 	}
 	filter.AllowedIDs = []store.LibraryID{libraryID}
 	return filter, true
+}
+
+func requestedLibraryIDs(req request) ([]store.LibraryID, bool, error) {
+	v := newVars(req)
+	raw, ok := v.StringList("libraryIDs", "library IDs")
+	if err := v.Err(); err != nil {
+		return nil, false, err
+	}
+	if !ok {
+		return nil, false, nil
+	}
+	seen := make(map[store.LibraryID]bool, len(raw))
+	ids := make([]store.LibraryID, 0, len(raw))
+	for _, entry := range raw {
+		id := store.LibraryID(strings.TrimSpace(entry))
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	return ids, true, nil
+}
+
+// narrowLibraryFilter restricts base to requested without ever widening grants.
+// An explicit empty requested slice closes visibility (returns ok=false).
+func narrowLibraryFilter(base store.LibraryFilter, requested []store.LibraryID) (store.LibraryFilter, bool) {
+	if len(requested) == 0 {
+		return store.LibraryFilter{}, false
+	}
+	if len(base.AllowedIDs) == 0 {
+		if !base.AllLibraries {
+			return store.LibraryFilter{}, false
+		}
+		out := base
+		out.AllLibraries = false
+		out.AllowedIDs = slices.Clone(requested)
+		return out, true
+	}
+	allowedSet := make(map[store.LibraryID]bool, len(base.AllowedIDs))
+	for _, id := range base.AllowedIDs {
+		allowedSet[id] = true
+	}
+	var merged []store.LibraryID
+	for _, id := range requested {
+		if allowedSet[id] {
+			merged = append(merged, id)
+		}
+	}
+	if len(merged) == 0 {
+		return store.LibraryFilter{}, false
+	}
+	out := base
+	out.AllowedIDs = merged
+	return out, true
 }
 
 // ambientQueue assembles the Ambient Queue on demand from the
@@ -2347,6 +2619,12 @@ type ProfileInfo struct {
 	// CertificationCeilings are the Profile's per-plugin certification
 	// ceilings.
 	CertificationCeilings []CertificationCeilingInfo `json:"certificationCeilings"`
+	// WalkUpEnabled reports whether a Player Profile allows walk-up browsing
+	// on bound display Sessions (ADR-0240 D7).
+	WalkUpEnabled bool `json:"walkUpEnabled"`
+	// PlayerControllers holds the owner-visible controllers policy on a Player
+	// Profile (ADR-0240 D4).
+	PlayerControllers *PlayerControllersInfo `json:"playerControllers,omitempty"`
 }
 
 // CertificationCeilingInfo is the wire shape for one Profile certification
@@ -2388,6 +2666,7 @@ func profileInfo(profile store.Profile) ProfileInfo {
 		PreferSDH:             profile.PreferSDH,
 		RemoteMaxBitrate:      profile.RemoteMaxBitrate,
 		CertificationCeilings: ceilings,
+		WalkUpEnabled:         profile.WalkUpEnabled,
 	}
 }
 
@@ -2440,7 +2719,9 @@ func profilePictureURL(id store.ProfileID, version int64) string {
 // Profiles are hidden — they refuse new sessions and profile switches alike.
 // The list is in the manager-chosen picker order (CORE-2477).
 func (h *Handler) profiles(ctx context.Context) ([]ProfileSummary, error) {
-	return h.profileSummaries(ctx, func(profile store.Profile) bool { return !profile.Disabled })
+	return h.profileSummaries(ctx, func(profile store.Profile) bool {
+		return !profile.Disabled && profile.Kind != store.ProfilePlayer
+	})
 }
 
 // profileSummaries builds the picker shape for every Profile include accepts,
@@ -2551,6 +2832,14 @@ func (h *Handler) setProfileAvatar(ctx context.Context, scope auth.Scope, req re
 // switch), and the returned session reflects the new binding so clients can
 // re-render without a second round trip.
 func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req request) (SessionInfo, error) {
+	if scope.IsPlayerBound() {
+		return SessionInfo{}, clientError("bound player device cannot switch profiles")
+	}
+	if scope.SessionFixed {
+		// A fixed session never changes Profile (CORE-3618, C3); the Device
+		// enters another Profile through the session issue route instead.
+		return SessionInfo{}, clientError("fixed session cannot switch profiles")
+	}
 	profileID := trimmedVariable(req, "profileID")
 	if profileID == "" {
 		return SessionInfo{}, clientError("profileID is required")
@@ -2559,6 +2848,9 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 	profile, err := h.store.Profile(ctx, targetID)
 	if err != nil {
 		return SessionInfo{}, err
+	}
+	if profile.Kind == store.ProfilePlayer {
+		return SessionInfo{}, store.ValidationError("profile not found")
 	}
 	adult := profile.Kind == store.ProfileAdult
 	attemptKey := pinAttemptKey(targetID, scope.DeviceID)
@@ -2598,6 +2890,9 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
 			return SessionInfo{}, clientError(switchErr.Error())
+		}
+		if errors.Is(switchErr, store.ErrSessionProfileFixed) {
+			return SessionInfo{}, clientError("fixed session cannot switch profiles")
 		}
 		return SessionInfo{}, switchErr
 	}
@@ -2644,7 +2939,7 @@ func (h *Handler) createProfile(ctx context.Context, scope auth.Scope, req reque
 			return ProfileInfo{}, err
 		}
 	}
-	return profileInfo(profile), nil
+	return h.profileInfoForScope(ctx, scope, profile)
 }
 
 // updateProfile applies a partial Profile policy write (Admin Session gated
@@ -2698,7 +2993,10 @@ func (h *Handler) updateProfile(ctx context.Context, scope auth.Scope, req reque
 			return ProfileInfo{}, err
 		}
 	}
-	info := profileInfo(profile)
+	info, err := h.profileInfoForScope(ctx, scope, profile)
+	if err != nil {
+		return ProfileInfo{}, err
+	}
 	if !scope.Admin {
 		// Only the own-track-preference write (CORE-1937) runs without an
 		// Admin Session. Its reply lists only the Library grants the caller
@@ -2770,7 +3068,7 @@ func (h *Handler) setProfileLibraries(ctx context.Context, scope auth.Scope, req
 	if err := h.emitAccessCeilingInvalidation(ctx, profileID); err != nil {
 		return ProfileInfo{}, err
 	}
-	return profileInfo(profile), nil
+	return h.profileInfoForScope(ctx, scope, profile)
 }
 
 // setCertificationCeiling pins or clears a Profile's certification ceiling
@@ -2778,7 +3076,7 @@ func (h *Handler) setProfileLibraries(ctx context.Context, scope auth.Scope, req
 // An absent or empty ceiling clears the constraint; a set ceiling must be a
 // value of the plugin's declared scale. allowUnrated overrides the
 // fail-closed unrated-blocked default.
-func (h *Handler) setCertificationCeiling(ctx context.Context, req request) (ProfileInfo, error) {
+func (h *Handler) setCertificationCeiling(ctx context.Context, scope auth.Scope, req request) (ProfileInfo, error) {
 	profileID := trimmedVariable(req, "profileID")
 	pluginID := trimmedVariable(req, "pluginID")
 	if profileID == "" || pluginID == "" {
@@ -2800,7 +3098,7 @@ func (h *Handler) setCertificationCeiling(ctx context.Context, req request) (Pro
 		if err := h.emitAccessCeilingInvalidation(ctx, store.ProfileID(profileID)); err != nil {
 			return ProfileInfo{}, err
 		}
-		return profileInfo(profile), nil
+		return h.profileInfoForScope(ctx, scope, profile)
 	}
 	ceiling = strings.TrimSpace(ceiling)
 	if h.plugins == nil {
@@ -2826,7 +3124,7 @@ func (h *Handler) setCertificationCeiling(ctx context.Context, req request) (Pro
 	if err := h.emitAccessCeilingInvalidation(ctx, store.ProfileID(profileID)); err != nil {
 		return ProfileInfo{}, err
 	}
-	return profileInfo(profile), nil
+	return h.profileInfoForScope(ctx, scope, profile)
 }
 
 // profileSettingsFromVariables reads the optional Profile policy variables.
@@ -2915,6 +3213,12 @@ type LibraryInfo struct {
 	Icon        string `json:"icon,omitempty"`
 	IconChoice  string `json:"iconChoice,omitempty"`
 	DefaultIcon string `json:"defaultIcon,omitempty"`
+	// MediaClasses, Presentation, and Capabilities mirror the bound plugin's
+	// declared modality contract so clients derive experience modes without
+	// inspecting plugin IDs. Omitted for unbound libraries.
+	MediaClasses []string                `json:"mediaClasses,omitempty"`
+	Presentation *PluginPresentationInfo `json:"presentation,omitempty"`
+	Capabilities []string                `json:"capabilities,omitempty"`
 }
 
 // createLibrary inserts a Library granted to the manager's Profile, or to the
@@ -2965,6 +3269,9 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	// Refuse a folder the server cannot use before anything is created, so a
 	// bad path leaves no half-made Library behind (CORE-1598).
 	if err := store.CheckLibraryRoots(roots); err != nil {
+		return LibraryInfo{}, localizeLibraryRootError(err)
+	}
+	if err := h.store.CheckLibraryRootsOverlap(ctx, "", nil, roots); err != nil {
 		return LibraryInfo{}, localizeLibraryRootError(err)
 	}
 	var library store.Library
@@ -3027,7 +3334,8 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 	if err != nil {
 		return LibraryInfo{}, err
 	}
-	mediaClasses := h.libraryMediaClasses(library)
+	mediaClasses, presentation, capabilities, _ := h.libraryBundleMetadata(library.PluginID)
+	declaredIcon, _ := h.libraryIconBasis(library)
 	// A stored name this build no longer knows is reported as no choice, so
 	// the three icon fields always agree.
 	iconChoice := library.Icon
@@ -3045,14 +3353,25 @@ func (h *Handler) libraryInfo(ctx context.Context, library store.Library) (Libra
 		FamilyScope:  library.FamilyScope,
 		Custodial:    library.Custodial,
 		Encrypted:    library.Encrypted,
-		Icon:         library.EffectiveIcon(mediaClasses),
+		Icon:         library.EffectiveIcon(declaredIcon, mediaClasses),
 		IconChoice:   iconChoice,
-		DefaultIcon:  store.DefaultLibraryIcon(mediaClasses),
+		DefaultIcon:  store.DefaultLibraryIcon(declaredIcon, mediaClasses),
+		MediaClasses: mediaClasses,
+		Presentation: presentation,
+		Capabilities: capabilities,
 	}, nil
 }
 
-func (h *Handler) libraries(ctx context.Context, scope auth.Scope) ([]LibraryInfo, error) {
-	libraries, err := h.store.Libraries(ctx, scope.LibraryFilter())
+func (h *Handler) libraries(ctx context.Context, scope auth.Scope, req request) ([]LibraryInfo, error) {
+	filter := scope.LibraryFilter()
+	if boolVar(req, "homeFocus") {
+		var err error
+		filter, err = h.homeMediaFilter(ctx, scope, req, filter, manifest.SourceSpec{})
+		if err != nil {
+			return nil, err
+		}
+	}
+	libraries, err := h.store.Libraries(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -3092,6 +3411,9 @@ func (h *Handler) setLibraryRoots(ctx context.Context, scope auth.Scope, req req
 		return LibraryInfo{}, err
 	}
 	if err := store.CheckAddedLibraryRoots(saved, roots); err != nil {
+		return LibraryInfo{}, localizeLibraryRootError(err)
+	}
+	if err := h.store.CheckLibraryRootsOverlap(ctx, store.LibraryID(libraryID), saved, roots); err != nil {
 		return LibraryInfo{}, localizeLibraryRootError(err)
 	}
 	if err := h.store.SetLibraryRoots(ctx, store.LibraryID(libraryID), roots); err != nil {
@@ -3711,6 +4033,9 @@ func (h *Handler) removeSubscription(ctx context.Context, scope auth.Scope, req 
 	if removed.AuthRef != "" && h.subscriptionSecrets != nil {
 		_ = h.subscriptionSecrets.SetSecret(removed.AuthRef, "")
 	}
+	if h.subscriptionStreamRevoker != nil {
+		h.subscriptionStreamRevoker.RevokeSubscription(removed.ID)
+	}
 	return h.subscriptionBaseInfo(ctx, scope, removed)
 }
 
@@ -3748,10 +4073,11 @@ func (h *Handler) subscriptions(ctx context.Context, scope auth.Scope, req reque
 // viewer sessions. (The private-feed credential itself is never in
 // SubscriptionInfo at all — it lives in the secure store.)
 type FollowInfo struct {
-	ID            string `json:"id"`
-	Title         string `json:"title"`
-	Followed      bool   `json:"followed"`
-	NewEntryRoute string `json:"newEntryRoute"`
+	ID                    string `json:"id"`
+	Title                 string `json:"title"`
+	Followed              bool   `json:"followed"`
+	NewEntryRoute         string `json:"newEntryRoute"`
+	NewEntryNotifications bool   `json:"newEntryNotifications"`
 }
 
 func (h *Handler) setFollow(ctx context.Context, scope auth.Scope, req request) (FollowInfo, error) {
@@ -3791,7 +4117,11 @@ func (h *Handler) followInfo(ctx context.Context, scope auth.Scope, subscription
 	if err != nil {
 		return FollowInfo{}, err
 	}
-	return FollowInfo{ID: string(subscription.ID), Title: subscription.Title, Followed: followed, NewEntryRoute: route}, nil
+	on, err := h.store.FollowNotifications(ctx, scope.ProfileID, subscription.ID)
+	if err != nil {
+		return FollowInfo{}, err
+	}
+	return FollowInfo{ID: string(subscription.ID), Title: subscription.Title, Followed: followed, NewEntryRoute: route, NewEntryNotifications: on}, nil
 }
 
 // followNewEntryRoute is the caller's route; a scope without a Profile reads
@@ -3918,7 +4248,11 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 // search returns reveal-filtered Media title matches for the session scope.
 func (h *Handler) search(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
 	text := stringVar(req, "query")
-	items, err := h.store.SearchMedia(ctx, scope.LibraryFilter(), text, 50)
+	filter, err := h.homeMediaFilter(ctx, scope, req, scope.LibraryFilter(), manifest.SourceSpec{})
+	if err != nil {
+		return nil, err
+	}
+	items, err := h.store.SearchMedia(ctx, filter, text, 50)
 	if err != nil {
 		return nil, err
 	}
@@ -3949,6 +4283,12 @@ func (h *Handler) searchFeeds(ctx context.Context, scope auth.Scope, req request
 		return []FeedSearchResult{}, nil
 	}
 	results, err := h.feedSearcher.SearchFeeds(ctx, query)
+	if errors.Is(err, ErrFeedSearchThrottled) {
+		return nil, &l10n.Error{Key: l10n.FeedSearchThrottled, Err: ErrFeedSearchThrottled}
+	}
+	if errors.Is(err, ErrFeedSearchInvalidURL) {
+		return nil, &l10n.Error{Key: l10n.FeedSearchInvalidURL, Err: ErrFeedSearchInvalidURL}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -3959,6 +4299,7 @@ func (h *Handler) searchFeeds(ctx context.Context, scope auth.Scope, req request
 			continue
 		}
 		seen[result.FeedURL] = true
+		result.ArtworkURL = h.serverArtworkURL(result.ArtworkURL)
 		deduped = append(deduped, result)
 	}
 	return deduped, nil
@@ -3999,7 +4340,7 @@ type RevealState struct {
 const (
 	revealAttemptAction       = "reveal"
 	revealAttemptWindow       = 5 * time.Minute
-	profileEntryAttemptAction = "profile-entry"
+	profileEntryAttemptAction = store.ProfileEntryAttemptAction
 )
 
 // pinAttemptKey is the throttle lane for PIN guesses against one Profile from
@@ -4008,7 +4349,7 @@ const (
 // (CORE-2108). Keeping the Device in the key stops one Device from locking a
 // Profile's PIN for the rest of the household.
 func pinAttemptKey(profile store.ProfileID, device store.DeviceID) string {
-	return string(profile) + ":" + string(device)
+	return store.ProfileEntryAttemptKey(profile, device)
 }
 
 // revealBackoff is the Reveal-PIN lane's exponential-backoff curve (ADR-0012
@@ -4022,12 +4363,9 @@ var revealBackoff = store.AuthBackoff{
 	MaxDelay:     revealAttemptWindow,
 }
 
-var profileEntryBackoff = store.AuthBackoff{
-	Window:       revealAttemptWindow,
-	FreeAttempts: 5,
-	BaseDelay:    2 * time.Second,
-	MaxDelay:     revealAttemptWindow,
-}
+// profileEntryBackoff is shared with the session issue route, so both entry
+// paths throttle one lane alike (CORE-3618).
+var profileEntryBackoff = store.ProfileEntryBackoff
 
 // APITokenInfo is the wire shape for one admin API token —
 // list metadata only; no secret material in any form.
@@ -4062,6 +4400,12 @@ type BackupHistoryEntry struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	Valid     bool   `json:"valid"`
 	Error     string `json:"error,omitempty"`
+	// KeyFingerprint is the public wrap-key fingerprint the set was sealed to
+	// (empty for a plaintext set). KeyState is "current" when it matches the
+	// data directory's wrap key, "archived" when it names an earlier key, and
+	// empty when either fingerprint is unknown (BKUP-14 key-to-archive map).
+	KeyFingerprint string `json:"keyFingerprint"`
+	KeyState       string `json:"keyState"`
 }
 
 // VerifyBackupInfo is the result of the admin verifyBackup mutation: whether the
@@ -4105,6 +4449,7 @@ func (h *Handler) backupHistory(ctx context.Context, req request) ([]BackupHisto
 	if err != nil {
 		return nil, err
 	}
+	currentKey := h.currentBackupKeyFingerprint()
 	entries := make([]BackupHistoryEntry, 0, len(summaries))
 	for _, summary := range summaries {
 		createdAt := ""
@@ -4117,6 +4462,9 @@ func (h *Handler) backupHistory(ctx context.Context, req request) ([]BackupHisto
 			SizeBytes: summary.SizeBytes,
 			Valid:     summary.Valid,
 			Error:     summary.Error,
+
+			KeyFingerprint: summary.KeyFingerprint,
+			KeyState:       backupKeyState(summary.KeyFingerprint, currentKey),
 		})
 	}
 	return entries, nil
@@ -4131,8 +4479,12 @@ func (h *Handler) verifyBackup(ctx context.Context, req request) (VerifyBackupIn
 		return VerifyBackupInfo{}, clientError("manifest is required")
 	}
 	if err := h.store.VerifyBackupSet(ctx, manifestPath); err != nil {
+		if store.IsConfinedBackupIntegrityError(err) {
+			h.recordManualBackupIntegrityFailure(manifestPath)
+		}
 		return VerifyBackupInfo{OK: false, Error: err.Error()}, nil
 	}
+	h.recordManualBackupVerified(manifestPath)
 	return VerifyBackupInfo{OK: true}, nil
 }
 
@@ -4353,7 +4705,7 @@ func scopedAPIKeyInfo(key store.ScopedAPIKey) ScopedAPIKeyInfo {
 // code, token, or path. Reveal/relock entries carry no target: they must
 // never name restricted content in their payload.
 func (h *Handler) logActivity(ctx context.Context, scope auth.Scope, action, targetType, targetID string, libraryID store.LibraryID) error {
-	err := h.store.AppendActivity(ctx, store.ActivityEntry{
+	err := h.appendMutationAudit(ctx, store.ActivityEntry{
 		OccurredAt: time.Now().UTC(),
 		Action:     action,
 		SessionID:  scope.SessionID,
@@ -4429,10 +4781,20 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 		data["reveal"] = RevealState{Revealed: true, RevealPinSet: true}
 	}
 	if fields["relock"] {
+		var restrictedMedia []store.MediaID
+		if h.transcodeTerminator != nil {
+			restrictedMedia, _ = h.store.SessionRestrictedStreamMediaIDs(ctx, scope.SessionID)
+		}
 		if err := h.whileScopeProfile(ctx, scope, func() error {
 			return h.store.SetSessionRevealed(ctx, scope.SessionID, false)
 		}); err != nil {
 			return nil, err
+		}
+		if h.transcodeTerminator != nil {
+			for _, mediaID := range restrictedMedia {
+				_, wait := h.transcodeTerminator.DetachPlayback(scope.SessionID, mediaID)
+				wait()
+			}
 		}
 		if err := h.logActivity(ctx, scope, store.ActivityRelock, "", "", ""); err != nil {
 			return nil, err
@@ -4492,7 +4854,7 @@ func (h *Handler) trashMedia(ctx context.Context, scope auth.Scope, req request)
 	if err != nil {
 		return nil, clientError("unknown media")
 	}
-	if err := h.store.TrashMedia(ctx, store.MediaID(mediaID), scope.LibraryFilter()); err != nil {
+	if err := h.store.TrashMedia(ctx, store.MediaID(mediaID), scope.LibraryWriteFilter(store.LibraryWriteManager)); err != nil {
 		return nil, clientError("unknown media")
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", mediaID, media.LibraryID); err != nil {
@@ -4732,6 +5094,22 @@ type PlaybackReport struct {
 	MediaID         string `json:"mediaID"`
 	PositionSeconds int    `json:"positionSeconds"`
 	Watched         bool   `json:"watched"`
+	// Duplicate is true when the report's eventID was already applied for
+	// this owner and Device: nothing was written and the fields echo the
+	// stored state (CORE-3619, C6).
+	Duplicate bool `json:"duplicate"`
+}
+
+// rejectReport marks a reportPlayback refusal a retry cannot change: it keeps
+// its code and carries REPORT_REJECTED (CORE-3619, C10).
+func rejectReport(message clientError) error {
+	return reasonedClientError{message: message, reason: ErrorReasonReportRejected}
+}
+
+// historyMismatch is the HISTORY_MISMATCH refusal: the named history token is
+// not the owner's current one (CORE-3619, C6, C7).
+func historyMismatch() error {
+	return reasonedClientError{message: clientError("history token does not match"), reason: ErrorReasonHistoryMismatch}
 }
 
 // reportPlayback records the session Profile's playback position for a Media
@@ -4745,10 +5123,20 @@ type PlaybackReport struct {
 // any engagement projection. An ambient report still reveal-resolves the Media
 // (so it cannot probe hidden items) and echoes the stored state back, but
 // performs NO write: the engagement DB is left untouched.
+//
+// A report that names eventID and expectedHistoryToken (an offline report,
+// CORE-3619) is checked against the owner's history token before anything
+// else, so a stale token answers HISTORY_MISMATCH even when the Media is gone
+// (O1). The store compares it again in the writing transaction and records
+// eventID in the owner and Device ledger there; a repeat answers Duplicate.
 func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req request) (PlaybackReport, error) {
+	history, err := h.reportHistoryGuard(ctx, scope, req)
+	if err != nil {
+		return PlaybackReport{}, err
+	}
 	mediaID := trimmedVariable(req, "mediaID")
 	if mediaID == "" {
-		return PlaybackReport{}, clientError("mediaID is required")
+		return PlaybackReport{}, rejectReport("mediaID is required")
 	}
 	positionSeconds := intVar(req, "positionSeconds")
 	durationSeconds := intVar(req, "durationSeconds")
@@ -4773,7 +5161,7 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	if raw, ok := req.Variables["playedMS"]; ok && raw != nil {
 		v, ok := playedMSVar(raw)
 		if !ok {
-			return PlaybackReport{}, clientError("playedMS must be a non-negative integer")
+			return PlaybackReport{}, rejectReport("playedMS must be a non-negative integer")
 		}
 		playedMS = &v
 	}
@@ -4783,11 +5171,27 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	// It is checked exactly as sent, never trimmed (store.ValidatePlaybackID).
 	playbackID := stringVar(req, "playbackID")
 	if err := store.ValidatePlaybackID(playbackID); err != nil {
-		return PlaybackReport{}, clientError(err.Error())
+		return PlaybackReport{}, rejectReport(clientError(err.Error()))
 	}
+	grantID := trimmedVariable(req, "grantID")
+	var sequence *int64
+	if raw, ok := req.Variables["sequence"]; ok && raw != nil {
+		v, ok := playedMSVar(raw)
+		if !ok {
+			return PlaybackReport{}, rejectReport("sequence must be a non-negative integer")
+		}
+		sequence = &v
+	}
+	// REPORT_REJECTED is for refusals a retry cannot change: a missing or
+	// hidden Media (the store answers a ValidationError) or a bad argument. A
+	// store failure stays a plain error the client retries.
 	media, err := h.store.Media(ctx, store.MediaID(mediaID), scope.PlaybackFilter())
+	var invalid store.ValidationError
+	if errors.As(err, &invalid) {
+		return PlaybackReport{}, rejectReport("unknown media")
+	}
 	if err != nil {
-		return PlaybackReport{}, clientError("unknown media")
+		return PlaybackReport{}, err
 	}
 	if durationSeconds <= 0 {
 		durationSeconds = media.DurationSeconds
@@ -4798,6 +5202,9 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		// EXISTING stored state for the Media unchanged — an ambient play never
 		// creates, advances, or clears a progress row. With no prior row the
 		// zero value (unwatched, position 0) is returned.
+		if scope.IsPlayerBound() {
+			return PlaybackReport{MediaID: string(media.ID)}, nil
+		}
 		progress, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 		if err != nil {
 			return PlaybackReport{}, err
@@ -4808,15 +5215,42 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 			Watched:         progress.Watched,
 		}, nil
 	}
-	progress, err := h.recordPlaybackProgress(ctx, scope, media, store.PlaybackProgress{
+	progress, err := h.reportPlaybackForScope(ctx, scope, media, store.PlaybackProgress{
 		PositionSeconds: positionSeconds,
 		DurationSeconds: durationSeconds,
 		EventTimeMS:     eventTimeMS,
 		Paused:          paused,
 		PlaybackID:      playbackID,
 		PlayedMS:        playedMS,
+		GrantID:         grantID,
+		ReportSequence:  sequence,
+		History:         history,
 	}, finished)
-	if err != nil {
+	switch {
+	case errors.Is(err, store.ErrHistoryMismatch):
+		return PlaybackReport{}, historyMismatch()
+	case errors.Is(err, store.ErrHistoryLedgerUnkeyed):
+		return PlaybackReport{}, rejectReport("offline report has no Device or session")
+	case errors.Is(err, store.ErrHistoryOwnerGone) && history.EventID != "":
+		// A guarded report answers a gone owner as the precheck does, so the
+		// client recovers the same way whichever side of the deletion it hit.
+		return PlaybackReport{}, historyMismatch()
+	case errors.Is(err, store.ErrHistoryOwnerGone):
+		return PlaybackReport{}, rejectReport("the Profile's history was deleted")
+	case errors.As(err, &invalid):
+		return PlaybackReport{}, rejectReport(clientError(invalid.Error()))
+	case errors.Is(err, store.ErrHistoryEventDuplicate):
+		stored, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+		if err != nil {
+			return PlaybackReport{}, err
+		}
+		return PlaybackReport{
+			MediaID:         string(media.ID),
+			PositionSeconds: stored.PositionSeconds,
+			Watched:         stored.Watched,
+			Duplicate:       true,
+		}, nil
+	case err != nil:
 		return PlaybackReport{}, err
 	}
 	return PlaybackReport{
@@ -4824,6 +5258,41 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		PositionSeconds: progress.PositionSeconds,
 		Watched:         progress.Watched,
 	}, nil
+}
+
+// reportHistoryGuard reads reportPlayback's eventID and expectedHistoryToken.
+// Neither present (absent or null): no guard. A present field, even an empty
+// or non-string one, makes the report guarded, so a malformed guard is
+// refused rather than written unguarded. A guarded report needs both as
+// non-empty strings, a player-bound session cannot name them (it has no owner
+// history), and the token must be the owner's current one.
+func (h *Handler) reportHistoryGuard(ctx context.Context, scope auth.Scope, req request) (store.HistoryGuard, error) {
+	rawEvent, rawExpected := req.Variables["eventID"], req.Variables["expectedHistoryToken"]
+	if rawEvent == nil && rawExpected == nil {
+		return store.HistoryGuard{}, nil
+	}
+	if scope.IsPlayerBound() {
+		return store.HistoryGuard{}, rejectReport("a player-bound report cannot name a history token")
+	}
+	eventID, eventOK := rawEvent.(string)
+	expected, expectedOK := rawExpected.(string)
+	if !eventOK || !expectedOK || eventID == "" || expected == "" {
+		return store.HistoryGuard{}, rejectReport("eventID and expectedHistoryToken must be sent together")
+	}
+	ok, err := h.store.HistoryTokenMatches(ctx, scope.OwnerID, expected)
+	if err != nil {
+		return store.HistoryGuard{}, err
+	}
+	if !ok {
+		return store.HistoryGuard{}, historyMismatch()
+	}
+	if err := store.ValidateHistoryEventID(eventID); err != nil {
+		return store.HistoryGuard{}, rejectReport(clientError(err.Error()))
+	}
+	if int64Var(req, "eventTimeMS") <= 0 {
+		return store.HistoryGuard{}, rejectReport("a report naming eventID must send eventTimeMS")
+	}
+	return store.HistoryGuard{OwnerID: scope.OwnerID, EventID: eventID, ExpectedToken: expected, SessionID: scope.SessionID}, nil
 }
 
 // RecordPlaybackProgress records a playback position reported through the
@@ -4841,7 +5310,53 @@ func (h *Handler) RecordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 		report.DurationSeconds = media.DurationSeconds
 	}
 	h.notePlaybackActivity(ctx, scope, media.ID)
-	return h.recordPlaybackProgress(ctx, scope, media, report, finished)
+	return h.reportPlaybackForScope(ctx, scope, media, report, finished)
+}
+
+func (h *Handler) reportPlaybackForScope(ctx context.Context, scope auth.Scope, media store.Media, report store.PlaybackProgress, finished bool) (store.PlaybackProgress, error) {
+	if !scope.IsPlayerBound() {
+		return h.recordPlaybackProgress(ctx, scope, media, report, finished)
+	}
+	report.GrantID = strings.TrimSpace(report.GrantID)
+	if strings.Contains(report.GrantID, ".") && h.tokens != nil {
+		for _, target := range []streamtoken.Target{streamtoken.TargetMediaDirect, streamtoken.TargetMediaHLS} {
+			if tokGrant, err := h.tokens.Verify(report.GrantID, target, scope); err == nil && tokGrant.MediaID == media.ID && tokGrant.GrantID != "" {
+				report.GrantID = tokGrant.GrantID
+				break
+			}
+		}
+	}
+	report.MediaID = media.ID
+	report.PlayMethod = h.heldPlayMethod(scope.SessionID, media.ID)
+	res, err := h.store.RecordPlayerPlaybackReport(
+		ctx,
+		scope.SessionID,
+		scope.DeviceID,
+		scope.ProfileID,
+		scope.PlayerBindingGeneration,
+		report,
+		finished,
+		h.resumePolicy(ctx, media),
+		h.now().UTC(),
+	)
+	if err != nil {
+		return store.PlaybackProgress{}, err
+	}
+	if !res.Accepted {
+		if res.Ended {
+			h.clearPlaybackPaused(scope, media.ID)
+		}
+		return store.PlaybackProgress{MediaID: media.ID}, nil
+	}
+	attributionScope := auth.Scope{
+		ProfileID: res.OriginatorProfileID,
+		DeviceID:  scope.DeviceID,
+		SessionID: scope.SessionID,
+	}
+	seq, prevDirty := h.stagePlaybackDirty(attributionScope.ProfileID)
+	paused := report.Paused != nil && *report.Paused && !finished
+	h.publishPlaybackProgress(ctx, attributionScope, media, res.PriorProgress, res.Progress, paused, finished, true, seq, prevDirty)
+	return res.Progress, nil
 }
 
 // notePlaybackActivity keeps the calling session's playback of a Media on the
@@ -4878,7 +5393,8 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 	// TRANSITION below: the scrobble observer must fire exactly
 	// once per item, not on every position report past the threshold. A missing
 	// prior row reads as unwatched (the zero value), which is correct.
-	priorProgress, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+	seqBefore := h.playbackSeq(scope.ProfileID)
+	priorProgress, priorExists, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 	if err != nil {
 		return store.PlaybackProgress{}, err
 	}
@@ -4893,22 +5409,308 @@ func (h *Handler) recordPlaybackProgress(ctx context.Context, scope auth.Scope, 
 		PlaybackID:      report.PlaybackID,
 		Paused:          report.Paused,
 		PlayedMS:        report.PlayedMS,
+		History:         report.History,
 	}, finished, h.resumePolicy(ctx, media)); err != nil {
 		return store.PlaybackProgress{}, err
 	}
+	paused := report.Paused != nil && *report.Paused && !finished
+	seq, prevDirty := h.stagePlaybackDirty(scope.ProfileID)
 	progress, _, err := h.store.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
 	if err != nil {
+		if !paused {
+			h.clearPlaybackPaused(scope, media.ID)
+		}
+		h.retainPlaybackDirty(scope.ProfileID, h.now().UTC())
 		return store.PlaybackProgress{}, err
 	}
-	// Scrobble: on the unwatched→watched transition, notify the
-	// observer (the Scrobble Integration Plugin). It is best-effort and
-	// non-blocking (the plugin enqueues and returns) — a third-party service must
-	// never slow or fail the playback write. External IDs are resolved here (the
-	// generic identity handles); the plugin maps them to each service.
+	// Another report for this Profile staged between our prior read and our
+	// write: the readback can match the stale prior while other pages already
+	// display that report's value, so this write must still invalidate them.
+	raced := scope.ProfileID != "" && seq != seqBefore+1
+	changed := raced || !priorExists ||
+		progress.PositionSeconds != priorProgress.PositionSeconds ||
+		progress.DurationSeconds != priorProgress.DurationSeconds ||
+		progress.Watched != priorProgress.Watched
+	h.publishPlaybackProgress(ctx, scope, media, priorProgress, progress, paused, finished, changed, seq, prevDirty)
+	return progress, nil
+}
+
+func (h *Handler) publishPlaybackProgress(ctx context.Context, scope auth.Scope, media store.Media, priorProgress, progress store.PlaybackProgress, paused, finished, changed bool, seq, prevDirty uint64) {
+	// The scrobble observer handles the unwatched→watched transition under the
+	// credited Profile and must never slow or fail the durable playback write.
 	if h.watchedObserver != nil && progress.Watched && !priorProgress.Watched {
 		h.notifyWatched(ctx, scope.ProfileID, media)
 	}
-	return progress, nil
+	now := h.now().UTC()
+	pausedEdge := h.notePlaybackPaused(scope, media.ID, paused, now)
+	immediate := finished || progress.Watched != priorProgress.Watched || pausedEdge
+	if !immediate && !changed {
+		h.unstagePlaybackDirty(scope.ProfileID, seq, prevDirty)
+		return
+	}
+	if !h.notifyPlaybackProgressAt(ctx, scope, seq, immediate, now) && pausedEdge {
+		h.clearPlaybackPaused(scope, media.ID)
+	}
+}
+
+const (
+	playbackInvalidationCooldown = 60 * time.Second
+	playbackPausedTTL            = time.Hour
+	playbackPausedPruneAt        = 256
+)
+
+type playbackStreamKey struct {
+	profileID store.ProfileID
+	sessionID store.SessionID
+	mediaID   store.MediaID
+}
+
+type playbackInvalidationState struct {
+	lastEmitted time.Time
+	seq         uint64
+	dirtySeq    uint64
+	emittedSeq  uint64
+	inFlight    int
+	timerSeq    uint64
+	stopTimer   func() bool
+}
+
+func (s playbackInvalidationState) dirty() bool {
+	return s.dirtySeq > s.emittedSeq
+}
+
+func (h *Handler) now() time.Time {
+	if h.nowFunc != nil {
+		return h.nowFunc()
+	}
+	return time.Now()
+}
+
+func (h *Handler) scheduleAfter(d time.Duration, fn func()) func() bool {
+	if h.afterFunc != nil {
+		return h.afterFunc(d, fn)
+	}
+	return time.AfterFunc(d, fn).Stop
+}
+
+func (h *Handler) notePlaybackPaused(scope auth.Scope, mediaID store.MediaID, paused bool, now time.Time) bool {
+	if scope.ProfileID == "" {
+		return false
+	}
+	key := playbackStreamKey{
+		profileID: scope.ProfileID,
+		sessionID: scope.SessionID,
+		mediaID:   mediaID,
+	}
+	h.playbackInvalidationMu.Lock()
+	defer h.playbackInvalidationMu.Unlock()
+	if !paused {
+		delete(h.playbackPaused, key)
+		return false
+	}
+	if h.playbackPaused == nil {
+		h.playbackPaused = make(map[playbackStreamKey]time.Time)
+	} else if len(h.playbackPaused) >= playbackPausedPruneAt {
+		for k, at := range h.playbackPaused {
+			if now.Sub(at) > playbackPausedTTL {
+				delete(h.playbackPaused, k)
+			}
+		}
+	}
+	_, wasPaused := h.playbackPaused[key]
+	h.playbackPaused[key] = now
+	return !wasPaused
+}
+
+func (h *Handler) clearPlaybackPaused(scope auth.Scope, mediaID store.MediaID) {
+	if scope.ProfileID == "" {
+		return
+	}
+	h.playbackInvalidationMu.Lock()
+	delete(h.playbackPaused, playbackStreamKey{
+		profileID: scope.ProfileID,
+		sessionID: scope.SessionID,
+		mediaID:   mediaID,
+	})
+	h.playbackInvalidationMu.Unlock()
+}
+
+func cancelPlaybackTimerLocked(state *playbackInvalidationState) {
+	state.timerSeq++
+	if state.stopTimer != nil {
+		state.stopTimer()
+		state.stopTimer = nil
+	}
+}
+
+// playbackSeq reports the Profile's latest staged report sequence.
+func (h *Handler) playbackSeq(profileID store.ProfileID) uint64 {
+	h.playbackInvalidationMu.Lock()
+	defer h.playbackInvalidationMu.Unlock()
+	return h.playbackInvalidation[profileID].seq
+}
+
+// advancePlaybackSeq marks an engagement write outside reportPlayback, without
+// staging dirty state: that write emits its own invalidation.
+func (h *Handler) advancePlaybackSeq(profileID store.ProfileID) {
+	if profileID == "" {
+		return
+	}
+	h.playbackInvalidationMu.Lock()
+	defer h.playbackInvalidationMu.Unlock()
+	if h.playbackInvalidation == nil {
+		h.playbackInvalidation = make(map[store.ProfileID]playbackInvalidationState)
+	}
+	state := h.playbackInvalidation[profileID]
+	state.seq++
+	h.playbackInvalidation[profileID] = state
+}
+
+func (h *Handler) stagePlaybackDirty(profileID store.ProfileID) (uint64, uint64) {
+	if profileID == "" {
+		return 0, 0
+	}
+	h.playbackInvalidationMu.Lock()
+	defer h.playbackInvalidationMu.Unlock()
+	if h.playbackInvalidation == nil {
+		h.playbackInvalidation = make(map[store.ProfileID]playbackInvalidationState)
+	}
+	state := h.playbackInvalidation[profileID]
+	prevDirty := state.dirtySeq
+	state.seq++
+	state.dirtySeq = state.seq
+	h.playbackInvalidation[profileID] = state
+	return state.seq, prevDirty
+}
+
+func (h *Handler) retainPlaybackDirty(profileID store.ProfileID, now time.Time) {
+	if profileID == "" {
+		return
+	}
+	h.playbackInvalidationMu.Lock()
+	if h.playbackInvalidation[profileID].dirty() {
+		h.schedulePlaybackFlushLocked(profileID, now)
+	}
+	h.playbackInvalidationMu.Unlock()
+}
+
+func (h *Handler) unstagePlaybackDirty(profileID store.ProfileID, seq, prevDirty uint64) {
+	if profileID == "" {
+		return
+	}
+	h.playbackInvalidationMu.Lock()
+	state, ok := h.playbackInvalidation[profileID]
+	if ok && state.dirtySeq == seq {
+		state.dirtySeq = prevDirty
+		if !state.dirty() {
+			cancelPlaybackTimerLocked(&state)
+		}
+		h.playbackInvalidation[profileID] = state
+	}
+	h.playbackInvalidationMu.Unlock()
+}
+
+func (h *Handler) schedulePlaybackFlushLocked(profileID store.ProfileID, now time.Time) {
+	state := h.playbackInvalidation[profileID]
+	if !state.dirty() || state.stopTimer != nil {
+		return
+	}
+	delay := playbackInvalidationCooldown
+	if !state.lastEmitted.IsZero() {
+		if remaining := playbackInvalidationCooldown - now.Sub(state.lastEmitted); remaining > 0 {
+			delay = remaining
+		}
+	}
+	state.timerSeq++
+	timerID := state.timerSeq
+	state.stopTimer = h.scheduleAfter(delay, func() {
+		h.playbackInvalidationMu.Lock()
+		st := h.playbackInvalidation[profileID]
+		if st.timerSeq != timerID {
+			h.playbackInvalidationMu.Unlock()
+			return
+		}
+		st.stopTimer = nil
+		h.playbackInvalidation[profileID] = st
+		h.playbackInvalidationMu.Unlock()
+		h.flushPlaybackInvalidation(context.Background(), auth.Scope{ProfileID: profileID})
+	})
+	h.playbackInvalidation[profileID] = state
+}
+
+// notifyPlaybackProgressAt emits a Profile-scoped engagement-changed
+// invalidation after a playback write. Pause/finish/watched-transition edges
+// invalidate immediately; periodic reports are throttled per Profile and
+// schedule a trailing flush so open viewer pages catch up if the client stays
+// paused or silent.
+func (h *Handler) notifyPlaybackProgressAt(ctx context.Context, scope auth.Scope, seq uint64, immediate bool, now time.Time) bool {
+	if scope.ProfileID == "" {
+		return false
+	}
+	h.playbackInvalidationMu.Lock()
+	state := h.playbackInvalidation[scope.ProfileID]
+	if state.emittedSeq >= seq {
+		h.playbackInvalidationMu.Unlock()
+		return true
+	}
+	emit := immediate || (state.inFlight == 0 && (state.lastEmitted.IsZero() || now.Sub(state.lastEmitted) >= playbackInvalidationCooldown))
+	if !emit {
+		h.schedulePlaybackFlushLocked(scope.ProfileID, now)
+		h.playbackInvalidationMu.Unlock()
+		return false
+	}
+	state.inFlight++
+	h.playbackInvalidation[scope.ProfileID] = state
+	h.playbackInvalidationMu.Unlock()
+	return h.emitPlaybackInvalidation(ctx, scope.ProfileID, seq, now)
+}
+
+// flushPlaybackInvalidation emits any engagement invalidation held back by
+// periodic progress throttling or a failed outbox append.
+func (h *Handler) flushPlaybackInvalidation(ctx context.Context, scope auth.Scope) {
+	if scope.ProfileID == "" {
+		return
+	}
+	now := h.now().UTC()
+	h.playbackInvalidationMu.Lock()
+	state, ok := h.playbackInvalidation[scope.ProfileID]
+	if !ok || !state.dirty() {
+		h.playbackInvalidationMu.Unlock()
+		return
+	}
+	seq := state.dirtySeq
+	state.inFlight++
+	h.playbackInvalidation[scope.ProfileID] = state
+	h.playbackInvalidationMu.Unlock()
+	h.emitPlaybackInvalidation(ctx, scope.ProfileID, seq, now)
+}
+
+func (h *Handler) emitPlaybackInvalidation(ctx context.Context, profileID store.ProfileID, seq uint64, now time.Time) bool {
+	err := h.store.AppendInvalidationEvent(ctx, store.InvalidationPayload{
+		ProfileID: profileID,
+		Reason:    store.InvalidationReasonEngagementChanged,
+	}, now)
+
+	h.playbackInvalidationMu.Lock()
+	state := h.playbackInvalidation[profileID]
+	state.inFlight--
+	if err == nil {
+		if state.lastEmitted.IsZero() || now.After(state.lastEmitted) {
+			state.lastEmitted = now
+		}
+		if seq > state.emittedSeq {
+			state.emittedSeq = seq
+		}
+		if !state.dirty() {
+			cancelPlaybackTimerLocked(&state)
+		}
+	}
+	h.playbackInvalidation[profileID] = state
+	if state.dirty() {
+		h.schedulePlaybackFlushLocked(profileID, now)
+	}
+	h.playbackInvalidationMu.Unlock()
+	return err == nil
 }
 
 // heldPlayMethod is the play method the server decided for this session's
@@ -5177,6 +5979,10 @@ type MediaInfo struct {
 	// LibraryID names the owning Library so a client can build a readable
 	// address for the item (CORE-2329); filled only by the media(id) read.
 	LibraryID string `json:"libraryID,omitempty"`
+	// Live marks a Live Source: a file-less Media a live Library's lineup
+	// holds, played by tuning rather than from a file (ADR-0244 D2); filled
+	// only by the media(id) read.
+	Live bool `json:"live,omitempty"`
 	// ArtworkSlots maps each present artwork slot to its URL; filled by the
 	// media(id) and mediaRelations reads, omitted when the item carries no
 	// artwork.
@@ -5202,6 +6008,12 @@ type MediaInfo struct {
 	// PlaysAlone is as on SourceItem (CORE-3147); filled only by the
 	// media(id) read.
 	PlaysAlone bool `json:"playsAlone,omitempty"`
+	// PlaceholderIcon is as on SourceItem (CORE-3336); filled only by the
+	// media(id) read.
+	PlaceholderIcon string `json:"placeholderIcon,omitempty"`
+	// SelectPlays is as on SourceItem (CORE-3307); filled only by the
+	// media(id) read.
+	SelectPlays bool `json:"selectPlays,omitempty"`
 	// Sequence and Index are the item's stored ordinals, as on SourceItem;
 	// Headline renders the plugin's MediaSubtitle segments that name no
 	// ordinal (the item's own title when stored), ClassLabel is the plugin's
@@ -5214,6 +6026,18 @@ type MediaInfo struct {
 	ClassLabel  plugin.LocaleString `json:"classLabel,omitempty"`
 	VideoWidth  int                 `json:"videoWidth,omitempty"`
 	VideoHeight int                 `json:"videoHeight,omitempty"`
+	// Locked is as on SourceItem: the caller's certification ceiling blocks
+	// this item in locked mode, so playback is refused. Filled only by the
+	// media(id) read, so a direct link can offer "Ask a parent" without a
+	// browse card (CORE-3790). A locked read withholds Credits and
+	// MetadataAttribution, which a browse card never carries.
+	Locked bool `json:"locked,omitempty"`
+	// AccessRequest is the calling managed Profile's latest per-title access
+	// request for this item, pending or resolved (granted, denied or
+	// suppressed). Filled only by the media(id) read, only for a managed
+	// Profile, and only from that Profile's own rows; absent when it never
+	// asked (CORE-3790, ADR-0113 §2.2).
+	AccessRequest *AccessRequestInfo `json:"accessRequest,omitempty"`
 }
 
 // MediaCreditInfo is one Entity a Media item is linked to, with the declared
@@ -5226,10 +6050,13 @@ type MediaCreditInfo struct {
 	Title           string              `json:"title"`
 	Kind            string              `json:"kind"`
 	KindDisplayName plugin.LocaleString `json:"kindDisplayName,omitempty"`
-	Archetype       string              `json:"archetype,omitempty"`
-	Relation        string              `json:"relation"`
-	Attributes      map[string]string   `json:"attributes,omitempty"`
-	ArtworkSlots    map[string]string   `json:"artworkSlots,omitempty"`
+	// KindPluralDisplayName is the kind's declared plural display name, so a
+	// client can head a row of these credits with it (CORE-3337).
+	KindPluralDisplayName plugin.LocaleString `json:"kindPluralDisplayName,omitempty"`
+	Archetype             string              `json:"archetype,omitempty"`
+	Relation              string              `json:"relation"`
+	Attributes            map[string]string   `json:"attributes,omitempty"`
+	ArtworkSlots          map[string]string   `json:"artworkSlots,omitempty"`
 }
 
 func (h *Handler) mediaInfo(ctx context.Context, scope auth.Scope, media store.Media) (MediaInfo, error) {
@@ -5251,6 +6078,9 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	if mediaID == "" {
 		return MediaInfo{}, clientError("id is required")
 	}
+	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, mediaID); err != nil {
+		return MediaInfo{}, err
+	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
 		return MediaInfo{}, clientError("unknown media")
@@ -5263,6 +6093,9 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 	info.DurationSeconds = media.DurationSeconds
 	info.MediaClass = string(media.Class)
 	info.LibraryID = string(media.LibraryID)
+	if live, err := h.store.MediaIsLive(ctx, media.ID); err == nil {
+		info.Live = live
+	}
 	info.Credits = h.mediaCredits(ctx, scope, media.ID)
 	info.MetadataAttribution = h.mediaMetadataAttribution(ctx, media.ID)
 	if fields, err := h.store.MediaFields(ctx, media.ID, scope.LibraryFilter()); err == nil {
@@ -5272,8 +6105,13 @@ func (h *Handler) media(ctx context.Context, scope auth.Scope, req request) (Med
 		}
 	}
 	info.VideoWidth, info.VideoHeight = media.VideoWidth, media.VideoHeight
-	info.PlaysAlone = h.libraryPlaysAlone(ctx, media.LibraryID)
+	flags := h.librarySelectFlags(ctx, media.LibraryID)
+	info.PlaysAlone, info.SelectPlays = flags.playsAlone, flags.selectPlays
+	info.PlaceholderIcon = h.libraryPlaceholderIcon(ctx, media.LibraryID)
 	h.describeOrderedMedia(ctx, media, &info)
+	if err := h.annotateMediaAccess(ctx, scope, &info); err != nil {
+		return MediaInfo{}, err
+	}
 	return info, nil
 }
 
@@ -5330,14 +6168,15 @@ func (h *Handler) mediaCredits(ctx context.Context, scope auth.Scope, mediaID st
 				seenEntity[id] = true
 				spec := kinds[item.Entity.Kind]
 				credits = append(credits, MediaCreditInfo{
-					EntityID:        id,
-					Title:           item.Entity.Title,
-					Kind:            item.Entity.Kind,
-					KindDisplayName: spec.DisplayName,
-					Archetype:       spec.Archetype,
-					Relation:        relation.Name,
-					Attributes:      nonEmptyAttributes(item.Attributes),
-					ArtworkSlots:    h.entityArtworkSlots(item.Entity.ID),
+					EntityID:              id,
+					Title:                 item.Entity.Title,
+					Kind:                  item.Entity.Kind,
+					KindDisplayName:       spec.DisplayName,
+					KindPluralDisplayName: spec.PluralDisplayName,
+					Archetype:             spec.Archetype,
+					Relation:              relation.Name,
+					Attributes:            nonEmptyAttributes(item.Attributes),
+					ArtworkSlots:          h.entityArtworkSlots(item.Entity.ID),
 				})
 			}
 		}
@@ -5445,17 +6284,68 @@ func (h *Handler) identifyApply(ctx context.Context, scope auth.Scope, req reque
 	if mediaID == "" || pluginID == "" || scraperID == "" || candidateID == "" {
 		return MediaInfo{}, clientError("mediaID, pluginID, scraperID, and candidateID are required")
 	}
-	if _, err := h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter()); err != nil {
-		return MediaInfo{}, clientError("unknown media")
-	}
-	if err := h.identify.Apply(ctx, store.MediaID(mediaID), pluginID, scraperID, candidateID); err != nil {
-		return MediaInfo{}, err
-	}
 	media, err := h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
 	if err != nil {
 		return MediaInfo{}, clientError("unknown media")
 	}
+	if err := h.identify.Apply(store.WithArtworkOwner(ctx, media.LibraryID), store.MediaID(mediaID), pluginID, scraperID, candidateID); err != nil {
+		return MediaInfo{}, err
+	}
+	media, err = h.store.Media(ctx, store.MediaID(mediaID), scope.LibraryFilter())
+	if err != nil {
+		return MediaInfo{}, clientError("unknown media")
+	}
 	return h.mediaInfo(ctx, scope, media)
+}
+
+// PluginPresentationInfo describes a plugin's media-presentation and engagement
+// posture so clients derive experience modes without inspecting plugin IDs.
+type PluginPresentationInfo struct {
+	ResumeMedia         *bool    `json:"resumeMedia,omitempty"`
+	PlaysAlone          bool     `json:"playsAlone,omitempty"`
+	SelectPlays         bool     `json:"selectPlays,omitempty"`
+	InteractiveSidecars []string `json:"interactiveSidecars,omitempty"`
+	DefaultIcon         string   `json:"defaultIcon,omitempty"`
+}
+
+func pluginPresentationOf(bundle plugin.Bundle) *PluginPresentationInfo {
+	if bundle.Engagement.ResumeMedia == nil &&
+		!bundle.Engagement.PlaysAlone &&
+		!bundle.Engagement.SelectPlays &&
+		len(bundle.InteractiveSidecars) == 0 &&
+		bundle.LibraryDefaults.Icon == "" {
+		return nil
+	}
+	var resume *bool
+	if bundle.Engagement.ResumeMedia != nil {
+		v := *bundle.Engagement.ResumeMedia
+		resume = &v
+	}
+	return &PluginPresentationInfo{
+		ResumeMedia:         resume,
+		PlaysAlone:          bundle.Engagement.PlaysAlone,
+		SelectPlays:         bundle.Engagement.SelectPlays,
+		InteractiveSidecars: slices.Clone(bundle.InteractiveSidecars),
+		DefaultIcon:         bundle.LibraryDefaults.Icon,
+	}
+}
+
+func pluginCapabilitiesOf(bundle plugin.Bundle) []string {
+	if len(bundle.FeatureEligibility) == 0 {
+		return nil
+	}
+	return slices.Clone(bundle.FeatureEligibility)
+}
+
+func (h *Handler) libraryBundleMetadata(pluginID *string) ([]string, *PluginPresentationInfo, []string, string) {
+	if pluginID == nil || h.plugins == nil {
+		return nil, nil, nil, ""
+	}
+	bundle, ok := h.plugins.Bundle(plugin.ID(*pluginID))
+	if !ok {
+		return nil, nil, nil, ""
+	}
+	return slices.Clone(bundle.MediaClasses), pluginPresentationOf(bundle), pluginCapabilitiesOf(bundle), bundle.Accent
 }
 
 // PluginInfo describes one activated plugin bundle for clients (the Manager's
@@ -5473,7 +6363,12 @@ type PluginInfo struct {
 	// screen offers as a managed Profile's ceiling; omitted when the plugin
 	// declares no scale. The values are plugin data, never core domain vocab.
 	CertificationScale []string `json:"certificationScale,omitempty"`
-	libraryDefaults    plugin.LibraryDefaults
+	// MediaClasses, Presentation, and Capabilities carry the plugin's declared
+	// modality and capability contract cleanly to clients.
+	MediaClasses    []string                `json:"mediaClasses,omitempty"`
+	Presentation    *PluginPresentationInfo `json:"presentation,omitempty"`
+	Capabilities    []string                `json:"capabilities,omitempty"`
+	libraryDefaults plugin.LibraryDefaults
 }
 
 func (p PluginInfo) MarshalJSON() ([]byte, error) {
@@ -5502,6 +6397,9 @@ func (h *Handler) pluginInfos() []PluginInfo {
 			MediaLabel:         bundle.MediaLabel,
 			MediaClassLabels:   bundle.MediaClassLabels,
 			CertificationScale: bundle.CertificationScale,
+			MediaClasses:       slices.Clone(bundle.MediaClasses),
+			Presentation:       pluginPresentationOf(bundle),
+			Capabilities:       pluginCapabilitiesOf(bundle),
 			libraryDefaults:    bundle.LibraryDefaults,
 		})
 	}
@@ -5698,6 +6596,9 @@ func (h *Handler) entitiesForMedia(ctx context.Context, scope auth.Scope, req re
 	if mediaID == "" {
 		return nil, clientError("mediaID is required")
 	}
+	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, mediaID); err != nil {
+		return nil, err
+	}
 	related, err := h.store.EntitiesForMedia(ctx, mediaID, relation, scope.LibraryFilter())
 	if err != nil {
 		return nil, clientError("unknown media")
@@ -5730,6 +6631,9 @@ func (h *Handler) mediaFieldsQuery(ctx context.Context, scope auth.Scope, req re
 	mediaID := trimmedVariable(req, "mediaID")
 	if mediaID == "" {
 		return nil, clientError("mediaID is required")
+	}
+	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, store.MediaID(mediaID)); err != nil {
+		return nil, err
 	}
 	fields, err := h.store.MediaFields(ctx, store.MediaID(mediaID), scope.LibraryFilter())
 	if err != nil {
@@ -5840,33 +6744,42 @@ func (h *Handler) pinArtworkCandidate(ctx context.Context, scope auth.Scope, req
 	if h.candidateImport == nil {
 		return ArtworkCandidateInfo{}, clientError("artwork candidate pin unavailable")
 	}
-	candidate, err := h.store.ArtworkCandidate(ctx, candidateID, scope.LibraryFilter())
+	candidate, libraryID, err := h.store.ArtworkCandidateWithOwner(ctx, candidateID, scope.LibraryFilter())
 	if err != nil || candidate.MediaID != mediaID || candidate.Slot != slot {
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
-	media, err := h.store.Media(ctx, candidate.MediaID, scope.LibraryFilter())
+	data, err := h.artworkCandidateBytes(ctx, candidate, libraryID)
 	if err != nil {
+		return ArtworkCandidateInfo{}, err
+	}
+	current, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
+	if err != nil || current.LibraryID != libraryID {
 		return ArtworkCandidateInfo{}, clientError("unknown artwork candidate")
 	}
-	data, err := h.artworkCandidateBytes(ctx, candidate)
-	if err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := importPickedArtwork(ctx, h.candidateImport, candidate.MediaID, candidate.Slot, data); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.store.MarkArtworkCandidateApplied(ctx, candidate.ID); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	// A pin is a manual edit: lock the slot so a refresh or rescan keeps it.
-	if _, err := h.store.SetMediaFieldLock(ctx, candidate.MediaID, store.ArtworkLockField(candidate.Slot), true, scope.LibraryFilter()); err != nil {
-		return ArtworkCandidateInfo{}, err
-	}
-	if err := h.logActivity(ctx, scope, store.ActivityArtworkPin, "media", string(candidate.MediaID), media.LibraryID); err != nil {
-		return ArtworkCandidateInfo{}, err
+	apply := h.artworkCandidateApply(scope, current, slot, candidate.SourceURL, data, true)
+	apply.WriteFilter = scope.LibraryWriteFilter(store.LibraryWriteManager | store.LibraryWriteAdult)
+	if err := h.store.ApplyArtworkCandidate(ctx, apply); err != nil {
+		return ArtworkCandidateInfo{}, artworkApplyError(err)
 	}
 	candidate.Applied = true
 	return h.artworkCandidateInfo(ctx, scope, candidate)
+}
+
+// artworkSlotChangedMessage answers a pick the store refused because the
+// slot changed while the pick was normalized (CORE-3748). Nothing was
+// written; the client may pick again.
+const artworkSlotChangedMessage = "artwork changed while the pick was prepared; try again"
+
+// artworkApplyError maps the store's artwork-apply refusals to client errors.
+func artworkApplyError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrArtworkProtected):
+		return clientError("artwork candidate pin unavailable")
+	case errors.Is(err, store.ErrArtworkSlotChanged):
+		return clientError("artwork changed while the pick was prepared; try again")
+	default:
+		return err
+	}
 }
 
 func (h *Handler) artworkCandidateInfo(ctx context.Context, scope auth.Scope, candidate store.ArtworkCandidate) (ArtworkCandidateInfo, error) {
@@ -5949,10 +6862,16 @@ func (h *Handler) markersQuery(ctx context.Context, scope auth.Scope, req reques
 	if mediaID == "" {
 		return nil, clientError("mediaID is required")
 	}
+	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, store.MediaID(mediaID)); err != nil {
+		return nil, err
+	}
 	markers, err := h.store.MarkersForMedia(ctx, store.MediaID(mediaID), scope.LibraryFilter())
 	if err != nil {
 		return nil, clientError("unknown media")
 	}
+	// One chapter list per item: the best chapter source present wins
+	// (CORE-2965).
+	markers = store.PreferredChapterMarkers(markers)
 	infos := make([]MarkerInfo, len(markers))
 	for i, marker := range markers {
 		infos[i] = markerInfo(marker)
@@ -6171,7 +7090,7 @@ func (h *Handler) mediaForEntity(ctx context.Context, scope auth.Scope, req requ
 		return nil, clientError("unknown entity")
 	}
 	if boolVar(req, "rollUp") {
-		if items, err = h.rollUpContainers(ctx, store.EntityID(entityID), items); err != nil {
+		if items, err = h.rollUpContainers(ctx, scope.LibraryFilter(), store.EntityID(entityID), items); err != nil {
 			return nil, err
 		}
 	}
@@ -6519,6 +7438,9 @@ func formatOptionalTime(value time.Time) string {
 
 // queryFields are the scoped top-level fields that only read state.
 var queryFields = map[string]bool{
+	"notification":                     true,
+	"subscriptionnotificationsettings": true,
+
 	"connectionendpoints":    true,
 	"navigationmanifest":     true,
 	"manifest":               true,
@@ -6556,6 +7478,10 @@ var queryFields = map[string]bool{
 	"semanticcapability":     true,
 	"searchentities":         true,
 	"searchfeeds":            true,
+	"trendingfeeds":          true,
+	"feedcategories":         true,
+	"categoryfeeds":          true,
+	"followsuggestions":      true,
 	"preplayqueue":           true, // CORE-1701: items to play before a feature
 	"preplayclips":           true, // CORE-1701: the Owner's pre-play clip list
 	"media":                  true,
@@ -6568,7 +7494,11 @@ var queryFields = map[string]bool{
 	"encryptedlibrarystatus": true, // ENC-2 (ADR-0045 §2.4): credential-free Sealed/Unsealed + mode read
 	"accessschedule":         true,
 	"clientprefs":            true,
+	"homefocus":              true, // CORE-3664: read the session Profile's Focus settings
 	"homelayout":             true, // CORE-1972: the session Profile's Home layout
+	"homeconfig":             true, // Home customization: read effective Home config or owner template
+	"homefilterschema":       true, // Home customization: dynamic filter vocabulary and pinnables
+	"previewhomeshelf":       true, // Home customization: live preview of an unsaved shelf
 	"identifysearch":         true,
 	"identifylookup":         true, // METAPARITY-4 (ADR-0068 §A): paste-an-id direct fetch, read-only
 	"fixmatchcandidates":     true, // METAPARITY-4 (ADR-0068 §A): scored candidate list, read-only
@@ -6619,6 +7549,7 @@ var queryFields = map[string]bool{
 	"diagnosticsbundle":      true, // CORE-2097: runtime diagnostics and text profiles
 	"stagedrestore":          true, // CORE-1720: the restore staged for the next start
 	"backupkeystatus":        true, // CORE-2032: whether the backup key still has to be saved
+	"backupstatus":           true, // CORE-0778: backup banners, update gate and last drill
 	"libraryhealthitems":     true,
 	"libraryduplicategroups": true,
 	"metadataexport":         true,
@@ -6645,6 +7576,8 @@ var queryFields = map[string]bool{
 	"updatestatus":           true,
 	"transcodeconfig":        true,
 	"livesessions":           true,
+	"managedlivesessions":    true,
+	"offlineowner":           true,
 	"hostmetrics":            true,
 	"playhistory":            true,
 	"playstats":              true,
@@ -6657,6 +7590,8 @@ var queryFields = map[string]bool{
 	"collections":            true,
 	"smartcollections":       true,
 	"channels":               true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
+	"livesources":            true, // ADR-0244 D2: a live Library's lineup with now/next
+	"liveschedule":           true, // ADR-0244 D2: bounded guide-window read
 	"retentionrules":         true, // ADR-0051 RET-2; admin-gated (see adminFields)
 	// Stations (MUSIC-5, ADR-0098 area 5): saved-Station reads + the read-only
 	// generation preview (computes a rolling window, mutates nothing).
@@ -6670,10 +7605,17 @@ var queryFields = map[string]bool{
 	// filesystem browse for the first-run wizard's root field.
 	"browseserverfolders": true,
 	"pathpicker":          true,
+	"playerbinding":       true,
+	"playercontrollers":   true,
+	"playerdisplays":      true,
+	"playerprofiles":      true,
 }
 
 // mutationFields are the scoped top-level fields that write or command state.
 var mutationFields = map[string]bool{
+	"setfollownotifications":              true,
+	"setsubscriptionnotificationsettings": true,
+
 	"switchprofile":                true,
 	"precomputeplaybackrenditions": true,
 	"evictplaybackrenditioncache":  true,
@@ -6706,6 +7648,7 @@ var mutationFields = map[string]bool{
 	"partyreview":                        true,
 	"partymove":                          true,
 	"partyremove":                        true,
+	"partyskip":                          true,
 	"partyrestore":                       true,
 	"partyadvance":                       true,
 	"partyplayback":                      true,
@@ -6713,7 +7656,10 @@ var mutationFields = map[string]bool{
 	"partyscreenregister":                true,
 	"partyscreenreport":                  true,
 	"partyscreenticker":                  true,
+	"partyscreendisplay":                 true,
 	"partyscreendrop":                    true,
+	"partyscreenadddisplay":              true,
+	"partyscreenlead":                    true,
 	"queueaddmany":                       true,
 	"queuemoveentry":                     true,
 	"queueremoveentry":                   true,
@@ -6731,8 +7677,15 @@ var mutationFields = map[string]bool{
 	"linkscrobble":                       true, // SCROBBLE-1 (ADR-0049 §2.2): link own Profile to a scrobble service
 	"unlinkscrobble":                     true, // SCROBBLE-1 (ADR-0049 §2.9): unlink own Profile from a scrobble service
 	"setclientpref":                      true,
+	"savehomefocus":                      true, // CORE-3664: save modes and the schedule
+	"switchhomefocus":                    true, // CORE-3664: switch the active mode
+	"sethomemediaview":                   true, // CORE-3664: select the device's Home media view
 	"sethomelayout":                      true, // CORE-1972: save the session Profile's Home layout
 	"resethomelayout":                    true, // CORE-1972: clear the session Profile's Home layout
+	"savehomeconfig":                     true, // Home customization: save session Profile's Home config
+	"resethomeconfig":                    true, // Home customization: reset session Profile's Home config
+	"savedefaulthometemplate":            true, // Home customization: save server-wide default Home template
+	"resetdefaulthometemplate":           true, // Home customization: clear server-wide default Home template
 	"setfollow":                          true,
 	"setfollownewentryroute":             true, // CORE-2958: per-follow new-entry route (own Profile)
 	"associatesubscriptionentry":         true,
@@ -6818,6 +7771,9 @@ var mutationFields = map[string]bool{
 	"cancelstagedrestore":                true, // CORE-1720: drop a staged restore
 	"revealbackupkey":                    true, // CORE-2032: reveal the backup key to save
 	"acknowledgebackupkey":               true, // CORE-2032: confirm the backup key is saved
+	"acknowledgebackupbanner":            true, // CORE-0778: dismiss a backup failure banner
+	"setbackupupgradegate":               true, // CORE-0778: soft or hard update gate
+	"verifybackupnow":                    true, // CORE-0778: run the restore drill
 	"scanlibrary":                        true,
 	"refreshlibrarymetadata":             true, // CORE-1136: queue a Library-wide metadata refresh
 	"scanpreview":                        true, // CORE-1054: plan a rescan and mint a single-use token
@@ -6827,6 +7783,7 @@ var mutationFields = map[string]bool{
 	"setsubscriptionretention":           true,
 	"setsubscriptiondownloadpolicy":      true, // CORE-2957: manager-gated download policy
 	"followfeed":                         true, // CORE-2953: adult or manager follows a public feed
+	"previewfeed":                        true, // CORE-3672: adult previews a public feed and registers one entry stream, no Subscription
 	"refreshsubscription":                true, // CORE-2955: follower manual feed refresh, rate-limited
 	"refreshallsubscriptions":            true, // CORE-2955: Manager refresh of every feed
 	"runjob":                             true,
@@ -6870,6 +7827,11 @@ var mutationFields = map[string]bool{
 	"revokedevice":                       true,
 	"revokealldevices":                   true,
 	"setdevicerole":                      true,
+	"controlrenderersession":             true,
+	"setdeviceplayerbinding":             true,
+	"cleardeviceplayerbinding":           true,
+	"setplayerwalkup":                    true,
+	"setplayercontrollers":               true,
 	"controlsession":                     true,
 	// Ambient Group Conductor: session-scoped, same-Profile-
 	// gated group lifecycle + sync. NOT admin-gated — like controlSession these
@@ -6917,6 +7879,9 @@ var mutationFields = map[string]bool{
 	"createchannel":          true, // ADR-0158 CHAN-1: Library Channels edited via the collection-editor surface
 	"updatechannel":          true,
 	"deletechannel":          true,
+
+	"issueofflinepackdownloadgrant": true,
+
 	// Retention rules: Console-authored leaving-soon policy.
 	"createretentionrule":       true, // admin-gated (see adminFields)
 	"updateretentionrule":       true, // admin-gated
@@ -7007,6 +7972,11 @@ var adminFields = map[string]bool{
 	"backupkeystatus":      true,
 	"revealbackupkey":      true,
 	"acknowledgebackupkey": true,
+	// Backup operations (CORE-0778): banners, update gate and restore drill.
+	"backupstatus":            true,
+	"acknowledgebackupbanner": true,
+	"setbackupupgradegate":    true,
+	"verifybackupnow":         true,
 	// Authorized native→server import transport (apple ADR-0003 §1/§3,
 	// POWERTOOLS-6B): the Admin Session tier the loopback bearer authenticates as
 	// — only the native Companion authority can register a source token or import.
@@ -7041,6 +8011,10 @@ var adminFields = map[string]bool{
 	"reorderprofiles":         true,
 	"setprofileavatar":        true,
 	"setprofilelibraries":     true,
+	"setplayerwalkup":         true,
+	"playercontrollers":       true,
+	"playerprofiles":          true,
+	"setplayercontrollers":    true,
 	"setcertificationceiling": true,
 	"accessschedule":          true,
 	"setaccessschedule":       true,
@@ -7096,9 +8070,11 @@ var adminFields = map[string]bool{
 	// Operations — device-key revocation propagation
 	"revokedevice": true,
 	// Device administration — list + revoke-all
-	"devices":          true,
-	"revokealldevices": true,
-	"setdevicerole":    true,
+	"devices":                  true,
+	"revokealldevices":         true,
+	"setdevicerole":            true,
+	"setdeviceplayerbinding":   true,
+	"cleardeviceplayerbinding": true,
 	// Operations — remote access / watcher / ingest status (§4 server settings
 	// + §5 real-time monitoring)
 	"remoteaccess":                  true,

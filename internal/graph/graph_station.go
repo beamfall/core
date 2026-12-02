@@ -204,6 +204,9 @@ func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope)
 		Certification:   scope.Certification,
 		GrantedMediaIDs: scope.GrantedMediaIDs,
 		PlaybackGate:    true,
+		// A private Collection (CORE-2992) is visible only to its owner, so the
+		// rebuilt filter keeps the viewer the scope's filter names.
+		ViewerProfileID: scope.ProfileID,
 	}, nil
 }
 
@@ -449,7 +452,7 @@ func (h *Handler) collectSonicStationCandidates(ctx context.Context, filter stor
 func (h *Handler) stationEntityMedia(ctx context.Context, scope auth.Scope, filter store.LibraryFilter, entityID store.EntityID, keep func(store.SourceItem) bool) ([]store.SourceItem, error) {
 	var out []store.SourceItem
 	for offset := 0; len(out) < stationEntityReadCap && offset < stationEntityScanCap; offset += stationEntityReadPage {
-		page, err := h.store.SourceItems(ctx, filter, store.SourceQuery{
+		page, err := h.readSourceItems(ctx, filter, store.SourceQuery{
 			Kind:          "entity-media",
 			EntityID:      entityID,
 			Limit:         stationEntityReadPage,

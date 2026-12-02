@@ -50,7 +50,8 @@ type ScopeReader interface {
 // It appends its media.updated rows only when it returns no error; the Host
 // releases the rows' causation bindings on an error.
 type MetadataWriter interface {
-	BulkEditApply(ctx context.Context, ids []store.MediaID, fields []store.MediaField, filter store.LibraryFilter, now time.Time) (store.BulkOpBatch, error)
+	SnapshotLibraryWriteFilter(ctx context.Context, filter store.LibraryFilter) (store.LibraryFilter, error)
+	BulkEditApplyAll(ctx context.Context, ids []store.MediaID, fields []store.MediaField, filter store.LibraryFilter, now time.Time) (store.BulkOpBatch, error)
 }
 
 // CollectionWriter creates collections and adds media (write-collections).
@@ -287,12 +288,16 @@ func (h *Host) WriteMetadata(ctx context.Context, rawIDs []string, rawFields []M
 	if err != nil {
 		return store.BulkOpBatch{}, err
 	}
+	sc.filter, err = h.deps.Metadata.SnapshotLibraryWriteFilter(ctx, sc.filter.WithWriteScope(sc.profile, "", 0))
+	if err != nil {
+		return store.BulkOpBatch{}, err
+	}
 	library, err := h.visibleLibrary(ctx, sc, ids)
 	if err != nil {
 		return store.BulkOpBatch{}, err
 	}
 	now, release, err := h.admitWrite(ctx, methodWriteMetadata, func(now time.Time) []string {
-		// BulkEditApply appends one media.updated row per id, stamped now.
+		// BulkEditApplyAll appends one media.updated row per id, stamped now.
 		keys := make([]string, len(ids))
 		for i, id := range ids {
 			keys[i] = descendantKey(store.OutboxAggregateMedia, string(id), now)
@@ -305,7 +310,7 @@ func (h *Host) WriteMetadata(ctx context.Context, rawIDs []string, rawFields []M
 	if err := h.auditThenWrite(ctx, store.ActivityPluginMetadataWrite, sc, library, release); err != nil {
 		return store.BulkOpBatch{}, err
 	}
-	batch, err := h.deps.Metadata.BulkEditApply(ctx, ids, fields, sc.filter, now)
+	batch, err := h.deps.Metadata.BulkEditApplyAll(ctx, ids, fields, sc.filter, now)
 	if err != nil {
 		release()
 	}
@@ -398,7 +403,7 @@ func (h *Host) SetArtwork(ctx context.Context, mediaID, slot string, image []byt
 	if err := h.auditThenWrite(ctx, store.ActivityPluginArtworkWrite, sc, library, release); err != nil {
 		return err
 	}
-	return h.deps.Artwork.ImportArtwork(ctx, store.MediaID(mediaID), slot, image)
+	return h.deps.Artwork.ImportArtwork(store.WithArtworkOwner(ctx, library), store.MediaID(mediaID), slot, image)
 }
 
 // SetWatched marks one visible media item watched or unwatched for the grant's

@@ -103,7 +103,10 @@ func libraryBrowsePlanFor(bundle plugin.Bundle) libraryBrowsePlan {
 		}
 		for _, section := range layout.Sections {
 			source := section.Source
-			if len(source.FieldFilters) > 0 || source.EntityFilter != nil {
+			progressNarrowed := (section.ProgressFilter != "" && section.ProgressFilter != "any") ||
+				(len(section.ProgressFilterOptions) > 0 && !slices.Contains(section.ProgressFilterOptions, "any"))
+			if len(source.FieldFilters) > 0 || source.EntityFilter != nil || source.CreditRole != "" ||
+				progressNarrowed {
 				continue
 			}
 			switch {
@@ -205,6 +208,10 @@ func (h *Handler) libraryEntities(ctx context.Context, scope auth.Scope, req req
 	browse, err := libraryItemsQuery(scope, req)
 	if err != nil {
 		return LibraryEntitiesResponse{}, err
+	}
+	if browse.Sort == store.LibraryBrowseSortField {
+		// Entities carry no Media fields to order by.
+		return LibraryEntitiesResponse{}, clientError("sort is not a supported library sort")
 	}
 	libraryID := browse.LibraryID
 	limit, offset := intVar(req, "limit"), intVar(req, "offset")

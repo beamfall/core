@@ -77,7 +77,7 @@ type Options struct {
 	// RequireExisting refuses to open a data directory that holds no Beamfall
 	// database, and creates nothing there (CORE-1599). Offline commands that
 	// only make sense against an existing server (pairing-code,
-	// reset-admin-password, the capabilities overrides) set it so a mistyped --data-dir is
+	// reset-admin-password) set it so a mistyped --data-dir is
 	// reported instead of silently becoming a new, empty server.
 	RequireExisting bool
 }
@@ -122,27 +122,94 @@ const (
 const AcceptanceSeedVersion = "acceptance-2"
 
 // Open creates or opens the durable Beamfall store under dataDir.
+// It does not run startup recovery.
 func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
-	if dataDir == "" {
-		return nil, errors.New("data-dir is required")
-	}
-	// SQLite opens a file: URI built from this path, and a relative path there
-	// parses as a URI authority ("invalid uri authority"), so resolve it against
-	// the working directory first (CORE-1599). Absolute paths are unchanged.
+	return open(ctx, dataDir, opts, false)
+}
+
+// OpenCatalogForInspection opens the existing catalog for read queries only.
+// It reads the live WAL and leaves migrations and recovery to the owner.
+func OpenCatalogForInspection(ctx context.Context, dataDir string) (*Store, error) {
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve data-dir: %w", err)
 	}
+	if err := refuseInterruptedRestorePublish(dataDir); err != nil {
+		return nil, err
+	}
+	if err := RequireExistingDataDir(ctx, dataDir); err != nil {
+		return nil, err
+	}
+	if err := guardDataDirPlacement(dataDir, false); err != nil {
+		return nil, err
+	}
+	catalogPath := filepath.Join(dataDir, "db", "catalog.db")
+	dsn := sqliteDSN(catalogPath, []string{"query_only(1)", "busy_timeout(10000)"}, "") + "&mode=ro"
+	catalog, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := catalog.PingContext(ctx); err != nil {
+		_ = catalog.Close()
+		return nil, err
+	}
+	return &Store{catalogR: catalog}, nil
+}
+
+func refuseInterruptedRestorePublish(dataDir string) error {
+	_, err := os.Lstat(filepath.Join(dataDir, restorePublishTransactionName)) // #nosec G703 -- the data directory the operator named; fixed file name
+	if err == nil {
+		return errRestorePublishInterrupted
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// OpenOwner opens the store and completes startup recovery. The caller must
+// hold server.lock for the lifetime of the store, or own a private data directory.
+func OpenOwner(ctx context.Context, dataDir string, opts Options) (*Store, error) {
+	st, err := open(ctx, dataDir, opts, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.RecoverStartup(ctx); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+func open(ctx context.Context, dataDir string, opts Options, owner bool) (*Store, error) {
+	if dataDir == "" {
+		return nil, errors.New("data-dir is required")
+	}
+	catalogSet, eventsSet, err := loadEmbeddedMigrations()
+	if err != nil {
+		return nil, err
+	}
+	// SQLite opens a file: URI built from this path, and a relative path there
+	// parses as a URI authority ("invalid uri authority"), so resolve it against
+	// the working directory first (CORE-1599). Absolute paths are unchanged.
+	dataDir, err = filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve data-dir: %w", err)
+	}
 	if opts.RequireExisting {
-		if err := requireExistingDataDir(ctx, dataDir); err != nil {
+		if err := RequireExistingDataDir(ctx, dataDir); err != nil {
 			return nil, err
 		}
 	}
 	if err := guardDataDirPlacement(dataDir, opts.AllowNetworkDataDir); err != nil {
 		return nil, err
 	}
-	if err := recoverRestorePublish(dataDir); err != nil {
-		return nil, fmt.Errorf("recover interrupted restore publish: %w", err)
+	if owner {
+		if err := recoverRestorePublish(dataDir); err != nil {
+			return nil, fmt.Errorf("recover interrupted restore publish: %w", err)
+		}
+	} else if err := refuseInterruptedRestorePublish(dataDir); err != nil {
+		return nil, err
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -176,8 +243,10 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	st.allowedRoots = allowedRoots
-	if err := st.sweepBackupIngestPlainScratch(); err != nil {
-		return nil, err
+	if owner {
+		if err := st.sweepBackupIngestPlainScratch(); err != nil {
+			return nil, err
+		}
 	}
 	if err := st.reconcileEncryptedLibraryDBs(ctx); err != nil {
 		return nil, err
@@ -198,12 +267,12 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		return nil, err
 	}
 
-	catalogApplied, err := migrateCounted(ctx, logger, st.catalogW, catalogPath, "catalog", catalogMigrations, "migrate/catalog", backupDir)
+	catalogApplied, err := catalogSet.migrate(ctx, logger, st.catalogW, catalogPath, "catalog", backupDir, backupDatabase)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	eventsApplied, err := migrateCounted(ctx, logger, st.eventsW, eventsPath, "events", eventsMigrations, "migrate/events", backupDir)
+	eventsApplied, err := eventsSet.migrate(ctx, logger, st.eventsW, eventsPath, "events", backupDir, backupDatabase)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -232,32 +301,36 @@ func Open(ctx context.Context, dataDir string, opts Options) (*Store, error) {
 		_ = st.Close()
 		return nil, err
 	}
-	if err := st.recoverVersionCopyEngagement(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("recover Version merge engagement: %w", err)
-	}
-	if err := st.importIntegrationAuthAttempts(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("import integration auth attempts: %w", err)
-	}
-	if err := st.resumeProfileFootprintDeletes(ctx); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("resume profile-footprint deletion: %w", err)
-	}
-	if err := recordSuccessfulMigrationBoot(dataDir); err != nil {
-		_ = st.Close()
-		return nil, fmt.Errorf("record successful migration boot: %w", err)
-	}
 	logger.InfoContext(ctx, "store opened", "dataDir", dataDir)
 	return st, nil
 }
 
-// requireExistingDataDir reports ErrNoDataDir unless dataDir holds a Beamfall
-// catalog database or an interrupted restore publish that Open will recover.
+// RecoverStartup settles pending work after both databases are open. The
+// caller must have exclusive ownership and call this before exposing the store
+// to other callers.
+func (s *Store) RecoverStartup(ctx context.Context) error {
+	if err := s.recoverVersionCopyEngagement(ctx); err != nil {
+		return fmt.Errorf("recover Version merge engagement: %w", err)
+	}
+	if err := s.importIntegrationAuthAttempts(ctx); err != nil {
+		return fmt.Errorf("import integration auth attempts: %w", err)
+	}
+	if err := s.resumeProfileFootprintDeletes(ctx); err != nil {
+		return fmt.Errorf("resume profile-footprint deletion: %w", err)
+	}
+	return nil
+}
+
+// RequireExistingDataDir reports ErrNoDataDir unless dataDir holds a Beamfall
+// catalog database or an interrupted restore publish that its owner can recover.
 // It only reads: a catalog.db that is empty or is not a Beamfall catalog is
 // refused before Open creates or modifies anything (CORE-1599).
-func requireExistingDataDir(ctx context.Context, dataDir string) error {
-	_, err := os.Stat(filepath.Join(dataDir, restorePublishTransactionName)) // #nosec G703 -- the data directory the operator named; fixed file name
+func RequireExistingDataDir(ctx context.Context, dataDir string) error {
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return fmt.Errorf("resolve data-dir: %w", err)
+	}
+	_, err = os.Stat(filepath.Join(dataDir, restorePublishTransactionName)) // #nosec G703 -- the data directory the operator named; fixed file name
 	if err == nil {
 		return nil
 	}
@@ -1181,9 +1254,13 @@ func insertSeedCatalog(ctx context.Context, tx *sql.Tx, seed seedData) error {
 		}
 	}
 	for _, profile := range seed.profiles {
+		ownerID, err := newProfileOwnerID()
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO profile(id, name, kind, reveal_pin_hash) VALUES (?, ?, ?, ?)",
-			profile.ID, profile.Name, profile.Kind, seedRevealPINHash(profile.Kind),
+			"INSERT INTO profile(id, owner_id, name, kind, reveal_pin_hash) VALUES (?, ?, ?, ?, ?)",
+			profile.ID, ownerID, profile.Name, profile.Kind, seedRevealPINHash(profile.Kind),
 		); err != nil {
 			return err
 		}
@@ -1536,15 +1613,17 @@ func (s *Store) deviceSQL(ctx context.Context, id DeviceID) (Device, error) {
 func readDevice(ctx context.Context, q queryRower, id DeviceID) (Device, error) {
 	var device Device
 	var revoked int
+	var playerProfileID string
 	err := q.QueryRowContext(ctx,
-		"SELECT id, name, role, distribution_class, device_surface, secret_hash, revoked FROM device WHERE id = ?", id,
-	).Scan(&device.ID, &device.Name, &device.Role, &device.DistributionClass, &device.Surface, &device.SecretHash, &revoked)
+		"SELECT id, name, role, distribution_class, device_surface, secret_hash, revoked, COALESCE(player_profile_id, ''), player_display_name, player_binding_generation FROM device WHERE id = ?", id,
+	).Scan(&device.ID, &device.Name, &device.Role, &device.DistributionClass, &device.Surface, &device.SecretHash, &revoked, &playerProfileID, &device.PlayerDisplayName, &device.PlayerBindingGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Device{}, errors.New("device not found")
+		return Device{}, ErrDeviceNotFound
 	}
 	if err != nil {
 		return Device{}, err
 	}
+	device.PlayerProfileID = ProfileID(playerProfileID)
 	device.Revoked = revoked != 0
 	return device, nil
 }
@@ -1555,14 +1634,14 @@ func (s *Store) sessionSQL(ctx context.Context, id SessionID) (Session, error) {
 
 func readSession(ctx context.Context, q queryRower, id SessionID) (Session, error) {
 	var session Session
-	var revealed int
+	var revealed, profileFixed int
 	var deviceID, kind sql.NullString
 	var expires sql.NullInt64
 	var adminUntil sql.NullInt64
 	var integrationScopes string
 	err := q.QueryRowContext(ctx,
-		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes FROM auth_session WHERE id = ?", id,
-	).Scan(&session.ID, &deviceID, &session.ProfileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes)
+		"SELECT id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind, integration_scopes, profile_fixed FROM auth_session WHERE id = ?", id,
+	).Scan(&session.ID, &deviceID, &session.ProfileID, &revealed, &expires, &adminUntil, &kind, &integrationScopes, &profileFixed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}
@@ -1596,6 +1675,7 @@ func readSession(ctx context.Context, q queryRower, id SessionID) (Session, erro
 		return Session{}, errors.New("unknown session kind")
 	}
 	session.Revealed = revealed != 0
+	session.ProfileFixed = profileFixed != 0
 	if expires.Valid {
 		session.ExpiresAt = millisToTime(expires.Int64)
 	}
@@ -1612,16 +1692,16 @@ func (s *Store) profileSQL(ctx context.Context, id ProfileID) (Profile, error) {
 func readProfile(ctx context.Context, q sqlReader, id ProfileID) (Profile, error) {
 	var profile Profile
 	var maxStreams sql.NullInt64
-	var transcodeAllowed, disabled, preferSDH, isOwner, integrationSignIn int
+	var transcodeAllowed, disabled, preferSDH, isOwner, integrationSignIn, walkUpEnabled int
 	var audioLanguages, subtitleLanguages string
 	err := q.QueryRowContext(ctx, `
-		SELECT id, name, kind, max_concurrent_streams, transcode_allowed,
+		SELECT id, owner_id, name, kind, max_concurrent_streams, transcode_allowed,
 		       disabled, audio_languages, subtitle_languages, subtitle_mode, prefer_sdh,
-		       created_at_ms, is_owner, integration_sign_in, remote_max_bitrate
+		       created_at_ms, is_owner, integration_sign_in, remote_max_bitrate, walk_up_enabled
 		FROM profile WHERE id = ?`, id,
-	).Scan(&profile.ID, &profile.Name, &profile.Kind, &maxStreams, &transcodeAllowed,
+	).Scan(&profile.ID, &profile.OwnerID, &profile.Name, &profile.Kind, &maxStreams, &transcodeAllowed,
 		&disabled, &audioLanguages, &subtitleLanguages, &profile.SubtitleMode, &preferSDH,
-		&profile.CreatedAtMs, &isOwner, &integrationSignIn, &profile.RemoteMaxBitrate)
+		&profile.CreatedAtMs, &isOwner, &integrationSignIn, &profile.RemoteMaxBitrate, &walkUpEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Profile{}, ValidationError("profile not found")
 	}
@@ -1637,6 +1717,7 @@ func readProfile(ctx context.Context, q sqlReader, id ProfileID) (Profile, error
 	profile.PreferSDH = preferSDH != 0
 	profile.IsOwner = isOwner != 0
 	profile.IntegrationSignIn = integrationSignIn != 0
+	profile.WalkUpEnabled = walkUpEnabled != 0
 	if profile.AudioLanguages, err = decodeLanguages(audioLanguages); err != nil {
 		return Profile{}, err
 	}
@@ -1860,10 +1941,10 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 	}
 	args := append([]any{id}, certArgs...)
 	err = db.QueryRowContext(ctx, `
-		SELECT m.id, m.library_id, m.title, m.summary, m.year, m.duration_seconds, m.container, m.codec, m.video_width, m.video_height, m.media_class, m.mutated_by
+		SELECT `+visibleMediaColumns+`
 		FROM media m
 		WHERE m.id = ? AND m.trashed_at_ms IS NULL`+certClause+`
-	`, args...).Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy)
+	`, args...).Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy, &media.MultiPartDurationMillis)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Media{}, ValidationError("media not found")
 	}
@@ -1888,8 +1969,9 @@ func (s *Store) visibleMediaSQLFrom(ctx context.Context, db *sql.DB, id MediaID,
 }
 
 type mediaReaders struct {
-	catalog   rowsQueryer
-	encrypted func(LibraryID) rowsQueryer
+	skipShared bool
+	catalog    rowsQueryer
+	encrypted  func(LibraryID) rowsQueryer
 }
 
 func (s *Store) encryptedMediaReaderLocked(id LibraryID) rowsQueryer {
@@ -1920,14 +2002,14 @@ func visibleMediaBatch(ctx context.Context, readers mediaReaders, ids []MediaID,
 
 // visibleMediaIDsSQL answers which of ids visibleMediaBatchSQL would return,
 // reading only each Media's id and Library.
-func (s *Store) visibleMediaIDsSQL(ctx context.Context, ids []MediaID, filter LibraryFilter) (map[MediaID]struct{}, error) {
-	visible := make(map[MediaID]struct{}, len(ids))
+func (s *Store) visibleMediaIDsSQL(ctx context.Context, ids []MediaID, filter LibraryFilter) (map[MediaID]LibraryID, error) {
+	visible := make(map[MediaID]LibraryID, len(ids))
 	err := eachVisibleMedia(ctx, s.mediaReadersLocked(), ids, filter, "m.id, m.library_id", func(rows *sql.Rows) (Media, error) {
 		var media Media
 		err := rows.Scan(&media.ID, &media.LibraryID)
 		return media, err
 	}, func(media Media) {
-		visible[media.ID] = struct{}{}
+		visible[media.ID] = media.LibraryID
 	})
 	if err != nil {
 		return nil, err
@@ -1935,14 +2017,14 @@ func (s *Store) visibleMediaIDsSQL(ctx context.Context, ids []MediaID, filter Li
 	return visible, nil
 }
 
-const visibleMediaColumns = `m.id, m.library_id, m.title, m.summary, m.year, m.duration_seconds, m.container, m.codec, m.video_width, m.video_height, m.media_class, m.mutated_by`
+const visibleMediaColumns = `m.id, m.library_id, m.title, m.summary, m.year, m.duration_seconds, m.container, m.codec, m.video_width, m.video_height, m.media_class, m.mutated_by, m.multipart_duration_ms`
 
 func scanVisibleMedia(rows *sql.Rows) (Media, error) {
 	var media Media
 	var summary sql.NullString
 	var year sql.NullInt64
 	var mutatedBy sql.NullString
-	if err := rows.Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy); err != nil {
+	if err := rows.Scan(&media.ID, &media.LibraryID, &media.Title, &summary, &year, &media.DurationSeconds, &media.Container, &media.Codec, &media.VideoWidth, &media.VideoHeight, &media.Class, &mutatedBy, &media.MultiPartDurationMillis); err != nil {
 		return Media{}, err
 	}
 	media.Summary = summary.String
@@ -1995,25 +2077,27 @@ func eachVisibleMedia(ctx context.Context, readers mediaReaders, ids []MediaID, 
 	for start := 0; start < len(ids); start += chunkSize {
 		chunk := ids[start:min(start+chunkSize, len(ids))]
 		placeholders := sqlPlaceholders(len(chunk))
-		args := make([]any, 0, len(chunk)+len(certArgs))
-		for _, id := range chunk {
-			args = append(args, id)
-		}
-		args = append(args, certArgs...)
-		// #nosec G202 -- columns is a fixed column list; only generated placeholders and closed certification SQL are interpolated.
-		err := read(readers.catalog, `
-			SELECT `+columns+`
-			FROM media m
-			WHERE m.id IN (`+placeholders+`)
-			  AND m.trashed_at_ms IS NULL`+certClause+`
-		`, args, func(media Media) bool { return visibleLibraries[media.LibraryID] })
-		if err != nil {
-			return err
+		if !readers.skipShared {
+			args := make([]any, 0, len(chunk)+len(certArgs))
+			for _, id := range chunk {
+				args = append(args, id)
+			}
+			args = append(args, certArgs...)
+			// #nosec G202 -- columns is a fixed column list; only generated placeholders and closed certification SQL are interpolated.
+			err := read(readers.catalog, `
+				SELECT `+columns+`
+				FROM media m
+				WHERE m.id IN (`+placeholders+`)
+				  AND m.trashed_at_ms IS NULL`+certClause+`
+			`, args, func(media Media) bool { return visibleLibraries[media.LibraryID] })
+			if err != nil {
+				return err
+			}
 		}
 
 		for _, library := range libraries {
 			libraryID := library.ID
-			if !library.Encrypted || !visibleLibraries[libraryID] {
+			if readers.encrypted == nil || !library.Encrypted || !visibleLibraries[libraryID] {
 				continue
 			}
 			reader := readers.encrypted(libraryID)
@@ -2411,44 +2495,108 @@ func entityRelationFilterSQL(filter *EntityFilter, visible []LibraryID, liveOnly
 // containerRollUpSQL wraps the "all-items" candidate query matched so each
 // Media held by a member container whose parent container is live and in a
 // visible Library is listed once as that parent Entity; every other Media is
-// listed as itself. Both kinds sort together by title. placeholders and
-// visible are the visible-Library binds matched already uses; the returned
-// args follow matched's, before LIMIT and OFFSET.
+// listed as itself. placeholders and visible are the visible-Library binds
+// matched already uses; the returned args follow matched's.
 func containerRollUpSQL(matched string, rollUp *ContainerRollUp, placeholders []string, visible []LibraryID) (string, []any) {
-	members := make([]string, len(rollUp.MemberRelations))
-	parents := make([]string, len(rollUp.ParentRelations))
-	args := make([]any, 0, len(members)+len(parents)+len(visible))
-	for i, relation := range rollUp.MemberRelations {
-		members[i] = "?"
-		args = append(args, relation)
-	}
-	for i, relation := range rollUp.ParentRelations {
-		parents[i] = "?"
-		args = append(args, relation)
-	}
-	for _, id := range visible {
-		args = append(args, id)
-	}
+	paths, args := containerRollUpPathsSQL(rollUp, placeholders, visible, true)
 	return `
 		WITH matched AS (` + matched + `),
-		tops AS (
-			SELECT mt.id AS media_id, t.id AS top_id, t.title AS top_title, t.library_id AS top_library_id
-			FROM matched mt
-			JOIN entity_relation c ON c.to_media_id = mt.id
-			  AND c.relation IN (` + strings.Join(members, ", ") + `)
-			JOIN entity sn ON sn.id = c.from_entity_id AND sn.trashed_at_ms IS NULL
-			JOIN entity_relation p ON p.from_entity_id = c.from_entity_id
-			  AND p.relation IN (` + strings.Join(parents, ", ") + `)
-			JOIN entity t ON t.id = p.to_entity_id AND t.trashed_at_ms IS NULL
-			  AND t.library_id IN (` + strings.Join(placeholders, ", ") + `)
-		)
+		` + paths + `
 		SELECT id, kind, title, library_id, duration_seconds, '' AS members FROM matched
 		WHERE id NOT IN (SELECT media_id FROM tops)
 		UNION ALL
 		SELECT top_id, 'entity', top_title, top_library_id, 0, group_concat(media_id, char(31)) FROM tops
-		GROUP BY top_id, top_title, top_library_id
-		ORDER BY 3 COLLATE NOCASE, 1
-		LIMIT ? OFFSET ?`, args
+		GROUP BY top_id, top_title, top_library_id`, args
+}
+
+// containerRollUpPathsSQL returns the live, visible paths from matched Media
+// to containers. When selecting cards, climbed paths take precedence over
+// direct paths, and single-item audio containers stay unrolled.
+func containerRollUpPathsSQL(rollUp *ContainerRollUp, placeholders []string, visible []LibraryID, selectCards bool) (string, []any) {
+	hasClimbed := len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0
+	hasDirect := len(rollUp.DirectRelations) > 0
+
+	args := make([]any, 0, len(rollUp.MemberRelations)+len(rollUp.ParentRelations)+len(rollUp.DirectRelations)*2+len(visible)*3)
+	var ctes []string
+	var topParts []string
+
+	if hasClimbed {
+		members := sqlPlaceholders(len(rollUp.MemberRelations))
+		parents := sqlPlaceholders(len(rollUp.ParentRelations))
+		for _, relation := range rollUp.MemberRelations {
+			args = append(args, relation)
+		}
+		for _, relation := range rollUp.ParentRelations {
+			args = append(args, relation)
+		}
+		for _, id := range visible {
+			args = append(args, id)
+		}
+		ctes = append(ctes, `climbed AS (
+			SELECT mt.id AS media_id, t.id AS top_id, t.title AS top_title, t.library_id AS top_library_id
+			FROM matched mt
+			JOIN entity_relation c ON c.to_media_id = mt.id
+			  AND c.relation IN (`+members+`)
+			JOIN entity sn ON sn.id = c.from_entity_id AND sn.trashed_at_ms IS NULL
+			JOIN entity_relation p ON p.from_entity_id = c.from_entity_id
+			  AND p.relation IN (`+parents+`)
+			JOIN entity t ON t.id = p.to_entity_id AND t.trashed_at_ms IS NULL
+			  AND t.library_id IN (`+strings.Join(placeholders, ", ")+`)
+			  AND sn.library_id IN (`+strings.Join(placeholders, ", ")+`)
+		)`)
+		topParts = append(topParts, `SELECT media_id, top_id, top_title, top_library_id FROM climbed`)
+		for _, id := range visible {
+			args = append(args, id)
+		}
+	}
+
+	if hasDirect {
+		direct := sqlPlaceholders(len(rollUp.DirectRelations))
+		libs := strings.Join(placeholders, ", ")
+		for _, relation := range rollUp.DirectRelations {
+			args = append(args, relation)
+		}
+		for _, id := range visible {
+			args = append(args, id)
+		}
+		var eligibility string
+		if selectCards {
+			for _, relation := range rollUp.DirectRelations {
+				args = append(args, relation)
+			}
+			for _, id := range visible {
+				args = append(args, id)
+			}
+			eligibility = `WHERE (mt_m.media_class != 'audio' OR (
+				SELECT COUNT(DISTINCT mc.to_media_id)
+				FROM entity_relation mc
+				JOIN media mm ON mm.id = mc.to_media_id
+				WHERE mc.from_entity_id = t.id
+				  AND mc.relation IN (` + direct + `)
+				  AND mm.trashed_at_ms IS NULL
+				  AND mm.library_id IN (` + libs + `)
+			) >= 2)`
+			if hasClimbed {
+				eligibility += " AND mt.id NOT IN (SELECT media_id FROM climbed)"
+			}
+		}
+		ctes = append(ctes, `direct AS (
+			SELECT mt.id AS media_id, t.id AS top_id, t.title AS top_title, t.library_id AS top_library_id
+			FROM matched mt
+			JOIN media mt_m ON mt_m.id = mt.id
+			JOIN entity_relation c ON c.to_media_id = mt.id
+			  AND c.relation IN (`+direct+`)
+			JOIN entity t ON t.id = c.from_entity_id AND t.trashed_at_ms IS NULL
+			  AND t.library_id IN (`+libs+`)
+			`+eligibility+`
+		)`)
+		topParts = append(topParts, `SELECT media_id, top_id, top_title, top_library_id FROM direct`)
+	}
+
+	return strings.Join(ctes, ",\n\t\t") + `,
+		tops AS (
+			` + strings.Join(topParts, "\n\t\t\tUNION ALL\n\t\t\t") + `
+		)`, args
 }
 
 func (s *Store) sourceItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilters map[string]any, entityFilter *EntityFilter, limit, offset int) ([]SourceItem, error) {
@@ -2488,14 +2636,30 @@ func (s *Store) sourceItemsSQL(ctx context.Context, filter LibraryFilter, fieldF
 	// turning a 50-row page into an 80k-row sort (~36ms on the bench fixture vs
 	// ~0.1ms here). rowid cannot be indexed by a secondary index, so the scan is
 	// the only plan that streams the ORDER BY and short-circuits at LIMIT.
+	// Libraries holding feed-catalogue Media order by publication time instead
+	// (CORE-3537): ingest order is not publication order after a backfill or
+	// when feeds are followed in a different order. Subscription Media sort
+	// first by entry time, the rest follow in rowid order.
+	// CROSS JOIN pins the probe to scan subscription_entry (empty or small), never media.
+	var hasEntries bool
+	if err := s.catalogR.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM subscription_entry e CROSS JOIN media m ON m.id = e.media_id
+		               WHERE m.library_id IN (`+strings.Join(placeholders, ", ")+`))`, args[:len(visible)]...).Scan(&hasEntries); err != nil {
+		return nil, err
+	}
+	fromClause, orderClause := "media m NOT INDEXED", "m.rowid DESC"
+	if hasEntries {
+		fromClause = "media m"
+		orderClause = "(SELECT MAX(" + subscriptionEntryTimeSQL + ") FROM subscription_entry e WHERE e.media_id = m.id) DESC NULLS LAST, m.rowid DESC"
+	}
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds
-		FROM media m NOT INDEXED
+		FROM `+fromClause+`
 		WHERE m.library_id IN (`+strings.Join(placeholders, ", ")+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
 		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+filterClause+entityClause+certClause+`
-		ORDER BY m.rowid DESC
+		ORDER BY `+orderClause+`
 		LIMIT ? OFFSET ?
 	`, args...)
 	if err != nil {
@@ -2545,21 +2709,36 @@ func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, lim
 		placeholders[i] = "?"
 		args = append(args, id)
 	}
-	serverToday := s.serverNow()
+	days, err := s.onThisDayRangesLocked(ctx, s.serverNow())
+	if err != nil {
+		return nil, err
+	}
+	if len(days) == 0 {
+		return []SourceItem{}, nil
+	}
+	dayRows := make([]string, len(days))
+	dayArgs := make([]any, 0, 2*len(days))
+	for i, day := range days {
+		dayRows[i] = "(?, ?)"
+		dayArgs = append(dayArgs, day[0], day[1])
+	}
+	args = append(dayArgs, args...)
 	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args = append(args, serverToday.Format("01-02"), serverToday.Format("2006"))
 	args = append(args, certArgs...)
 	args = append(args, limit, offset)
+	// One index range probe per prior year on media_field_date(field,
+	// value_ms) instead of evaluating strftime over every capture date; CROSS
+	// JOIN keeps SQLite driving from the day ranges.
 	rows, err := s.catalogR.QueryContext(ctx, `
+		WITH day(lo, hi) AS (VALUES `+strings.Join(dayRows, ", ")+`)
 		SELECT m.id, m.title, m.library_id, m.duration_seconds
-		FROM media m
-		JOIN media_field_date fd ON fd.media_id = m.id AND fd.field = 'capture-date'
+		FROM day
+		CROSS JOIN media_field_date fd ON fd.field = 'capture-date' AND fd.value_ms >= day.lo AND fd.value_ms < day.hi
+		JOIN media m ON m.id = fd.media_id
 		WHERE m.library_id IN (`+strings.Join(placeholders, ", ")+`)
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (NOT EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id)
-		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))
-		  AND strftime('%m-%d', fd.value_ms / 1000, 'unixepoch') = ?
-		  AND strftime('%Y', fd.value_ms / 1000, 'unixepoch') < ?`+certClause+`
+		       OR EXISTS (SELECT 1 FROM media_file f WHERE f.media_id = m.id AND f.missing_at_ms IS NULL))`+certClause+`
 		ORDER BY fd.value_ms DESC, m.id
 		LIMIT ? OFFSET ?
 	`, args...)
@@ -2590,6 +2769,32 @@ func (s *Store) onThisDayItemsSQL(ctx context.Context, filter LibraryFilter, lim
 	return items, nil
 }
 
+// onThisDayRangesLocked returns the [lo, hi) millisecond bounds of today's
+// server-local month and day, read as a UTC calendar day, in every year from
+// the oldest capture date up to last year. A year without the date (29
+// February outside a leap year) has no range.
+func (s *Store) onThisDayRangesLocked(ctx context.Context, today time.Time) ([][2]int64, error) {
+	var oldest sql.NullInt64
+	if err := s.catalogR.QueryRowContext(ctx, `
+		SELECT MIN(value_ms) FROM media_field_date WHERE field = 'capture-date'
+	`).Scan(&oldest); err != nil {
+		return nil, err
+	}
+	if !oldest.Valid {
+		return nil, nil
+	}
+	month, dayOfMonth := today.Month(), today.Day()
+	var days [][2]int64
+	for year := time.UnixMilli(oldest.Int64).UTC().Year(); year < today.Year(); year++ {
+		start := time.Date(year, month, dayOfMonth, 0, 0, 0, 0, time.UTC)
+		if start.Month() != month {
+			continue
+		}
+		days = append(days, [2]int64{start.UnixMilli(), start.AddDate(0, 0, 1).UnixMilli()})
+	}
+	return days, nil
+}
+
 func (s *Store) insertDeviceSession(ctx context.Context, device Device, session Session) error {
 	distributionClass, err := NormalizeDeviceDistributionClass(device.DistributionClass)
 	if err != nil {
@@ -2615,15 +2820,19 @@ func (s *Store) insertDeviceSession(ctx context.Context, device Device, session 
 // insertDeviceSessionTx inserts a normalized Device and its enrolled Session
 // inside tx.
 func insertDeviceSessionTx(ctx context.Context, tx *sql.Tx, device Device, session Session) error {
+	var playerProfileID any
+	if device.PlayerProfileID != "" {
+		playerProfileID = string(device.PlayerProfileID)
+	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked),
+		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration,
 	); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx,
-		"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, kind) VALUES (?, ?, ?, ?, ?, ?)",
-		session.ID, session.DeviceID, session.ProfileID, boolInt(session.Revealed), nullableMillis(session.ExpiresAt), SessionKindEnrolled,
+		"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		session.ID, session.DeviceID, session.ProfileID, boolInt(session.Revealed), nullableMillis(session.ExpiresAt), nullableMillis(session.AdminUntil), SessionKindEnrolled,
 	)
 	return err
 }
@@ -2709,10 +2918,28 @@ func (s *Store) redeemPairingCode(ctx context.Context, code string, consumedAt t
 		return PairingCode{}, errors.New("device role mismatch")
 	}
 	// A Profile disabled after the code was minted still refuses enrollment.
-	if disabled, err := profileDisabled(ctx, tx, session.ProfileID); err != nil {
+	var profileKind ProfileKind
+	var disabled int
+	err = tx.QueryRowContext(ctx, "SELECT kind, disabled FROM profile WHERE id = ?", session.ProfileID).Scan(&profileKind, &disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PairingCode{}, errors.New("profile not found")
+	}
+	if err != nil {
 		return PairingCode{}, err
-	} else if disabled {
+	}
+	if disabled != 0 {
 		return PairingCode{}, ErrProfileDisabled
+	}
+	if profileKind == ProfilePlayer {
+		device.PlayerProfileID = session.ProfileID
+		if strings.TrimSpace(device.PlayerDisplayName) == "" {
+			device.PlayerDisplayName = device.Name
+		}
+		if device.PlayerBindingGeneration <= 0 {
+			device.PlayerBindingGeneration = 1
+		}
+		session.Revealed = false
+		session.AdminUntil = time.Time{}
 	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
@@ -2720,9 +2947,13 @@ func (s *Store) redeemPairingCode(ctx context.Context, code string, consumedAt t
 	); err != nil {
 		return PairingCode{}, err
 	}
+	var playerProfileID any
+	if device.PlayerProfileID != "" {
+		playerProfileID = string(device.PlayerProfileID)
+	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked),
+		"INSERT INTO device(id, name, role, distribution_class, device_surface, secret_hash, revoked, player_profile_id, player_display_name, player_binding_generation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		device.ID, device.Name, device.Role, device.DistributionClass, device.Surface, device.SecretHash, boolInt(device.Revoked), playerProfileID, device.PlayerDisplayName, device.PlayerBindingGeneration,
 	); err != nil {
 		return PairingCode{}, err
 	}
@@ -2749,6 +2980,32 @@ func (s *Store) redeemPairingCodeForDevice(ctx context.Context, code string, con
 		// Leave the code unconsumed: it still grants what it was minted for.
 		return PairingCode{}, ErrPairingCodeRoleMismatch
 	}
+	var boundProfileID string
+	var revoked int
+	err = tx.QueryRowContext(ctx, "SELECT revoked, COALESCE(player_profile_id, '') FROM device WHERE id = ?", deviceID).Scan(&revoked, &boundProfileID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && revoked != 0) {
+		return PairingCode{}, errors.New("device not found or revoked")
+	}
+	if err != nil {
+		return PairingCode{}, err
+	}
+	if boundProfileID != "" {
+		var disabled int
+		var kind ProfileKind
+		err = tx.QueryRowContext(ctx, "SELECT kind, disabled FROM profile WHERE id = ?", boundProfileID).Scan(&kind, &disabled)
+		if err != nil {
+			return PairingCode{}, err
+		}
+		if disabled != 0 {
+			return PairingCode{}, ErrProfileDisabled
+		}
+		if kind != ProfilePlayer {
+			return PairingCode{}, ValidationError("bound profile is not kind player")
+		}
+		newSession.ProfileID = ProfileID(boundProfileID)
+		newSession.Revealed = false
+		newSession.AdminUntil = time.Time{}
+	}
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE pairing_code SET consumed_at_ms = ? WHERE code = ?",
 		timeToMillis(consumedAt), code,
@@ -2770,8 +3027,8 @@ func (s *Store) redeemPairingCodeForDevice(ctx context.Context, code string, con
 		return PairingCode{}, errors.New("device not found or revoked")
 	}
 	result, err = tx.ExecContext(ctx,
-		"DELETE FROM auth_session WHERE id = ? AND device_id = ? AND profile_id = ?",
-		oldSessionID, deviceID, newSession.ProfileID,
+		"DELETE FROM auth_session WHERE id = ? AND device_id = ?",
+		oldSessionID, deviceID,
 	)
 	if err != nil {
 		return PairingCode{}, err
@@ -2803,6 +3060,10 @@ func (s *Store) updateDeviceRevoked(ctx context.Context, id DeviceID, revoked bo
 	}
 	if affected == 0 {
 		return errors.New("device not found")
+	}
+	if revoked {
+		nowMS := timeToMillis(s.serverNow())
+		_, _ = s.eventsW.ExecContext(ctx, `UPDATE party_screen SET dropped_at_ms = ? WHERE device_id = ? AND dropped_at_ms IS NULL`, nowMS, id)
 	}
 	return nil
 }
@@ -3043,6 +3304,23 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	}
 	defer tx.Rollback()
 
+	if !imported.managedAdmission {
+		_, foreign, err := importFingerprintOwnerTx(ctx, tx, imported)
+		if err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+		if foreign {
+			return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
+		}
+	}
+	pathConflict, err := importPathOwnedByOtherLibraryTx(ctx, tx, imported)
+	if err != nil {
+		return Media{}, MediaFile{}, false, err
+	}
+	if pathConflict {
+		return Media{}, MediaFile{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, pathConflict: true}
+	}
+
 	var mediaID MediaID
 	var versionLabel string
 	var partOrdinal int
@@ -3050,12 +3328,25 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 		SELECT f.media_id, f.version_label, f.part_ordinal
 		FROM media_file f JOIN media m ON m.id = f.media_id
 		WHERE f.content_fingerprint = ? AND (f.missing_at_ms IS NULL OR (
-		  f.path = ? AND f.version_label <> '' AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  f.path = ? AND m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND (
+		    f.version_label <> ''
+		    OR f.part_ordinal > 0
+		    OR f.content_fingerprint NOT GLOB 'sha256:*'
+		    OR EXISTS (
+		      SELECT 1 FROM media_file peer
+		      WHERE peer.media_id = f.media_id AND peer.id <> f.id
+		    )
+		    OR EXISTS (
+		      SELECT 1 FROM media_field_provenance p
+		      WHERE p.media_id = f.media_id AND p.field = ?
+		    )
+		  )
 		  AND NOT EXISTS (SELECT 1 FROM media_file live
 		    WHERE live.media_id = f.media_id AND live.version_label = f.version_label
 		      AND live.part_ordinal = f.part_ordinal AND live.missing_at_ms IS NULL AND live.path <> f.path)
 		))
-	`, imported.ContentFingerprint, imported.Path, imported.LibraryID).Scan(&mediaID, &versionLabel, &partOrdinal)
+	`, imported.ContentFingerprint, imported.Path, imported.LibraryID, legacyPartReservationField).Scan(&mediaID, &versionLabel, &partOrdinal)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Media{}, MediaFile{}, false, err
 	}
@@ -3078,20 +3369,6 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 					return Media{}, MediaFile{}, false, err
 				}
 			}
-		}
-	}
-	// Bytes that turn up in another Library leave their Versions behind: moving
-	// the whole Media would carry its other files into a Library their viewers
-	// may not see. The file detaches into a Media of its own instead.
-	detachedFrom := MediaID("")
-	if mediaID != "" {
-		shared, err := mediaHoldsOtherFilesInAnotherLibraryTx(ctx, tx, mediaID, imported)
-		if err != nil {
-			return Media{}, MediaFile{}, false, err
-		}
-		if shared {
-			detachedFrom, mediaID = mediaID, ""
-			versionLabel, partOrdinal = "", 0
 		}
 	}
 	// A file a Subscription downloaded to its recorded target path joins the
@@ -3119,16 +3396,25 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			}
 		} else {
 			mediaID = mediaIDForFingerprint(imported.ContentFingerprint)
-			if mediaID == detachedFrom {
-				mediaID = mediaIDForFingerprint(HashMediaFilePath(imported.ContentFingerprint + "\x00" + string(imported.LibraryID)))
-			}
 		}
 	}
 	// A re-imported file that is not its Media's first Version leaves the row's
 	// probe facts alone: they describe that first Version (see
 	// firstVersionFingerprintSQL), whose file playback trusts them for.
 	keepTitle, keepProbeFacts := false, false
-	if mediaID != "" && detachedFrom == "" {
+	splitReserved := 0
+	if mediaID != "" {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS(SELECT 1 FROM media_field_provenance WHERE media_id = ? AND field = ?)
+		`, mediaID, legacyPartReservationField).Scan(&splitReserved); err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+		if splitReserved != 0 {
+			// Split standalone reservations keep non-zero version/part slots only
+			// while offline; reconnect restores the default standalone slot so
+			// firstVersionFingerprintSQL and playback lookups match immediately.
+			versionLabel, partOrdinal = "", 0
+		}
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
 		if err != nil {
 			return Media{}, MediaFile{}, false, err
@@ -3158,6 +3444,13 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 	if err := upsertMediaFileTx(ctx, tx, file, now); err != nil {
 		return Media{}, MediaFile{}, false, err
 	}
+	if !strings.HasPrefix(imported.ContentFingerprint, "sha256:") {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM media_field_provenance WHERE media_id = ? AND field = ?
+		`, mediaID, legacyPartReservationField); err != nil {
+			return Media{}, MediaFile{}, false, err
+		}
+	}
 	if boundEntry {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE subscription_entry SET download_state = 'downloaded'
@@ -3166,9 +3459,9 @@ func (s *Store) importMediaFileSQL(ctx context.Context, plane catalogPlane, impo
 			return Media{}, MediaFile{}, false, err
 		}
 	}
-	if detachedFrom != "" {
-		// A detached file is the only file of its new Media: it takes the
-		// default slot whatever Version it held before.
+	if splitReserved != 0 {
+		// A split-reconnected standalone file takes the default slot whatever
+		// Version/Part it held before.
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE media_file SET version_label = '', part_ordinal = 0 WHERE content_fingerprint = ?",
 			imported.ContentFingerprint); err != nil {
@@ -3222,20 +3515,36 @@ func subscriptionEntryMediaForPathTx(ctx context.Context, tx *sql.Tx, libraryID 
 	return mediaID, err
 }
 
-// mediaHoldsOtherFilesInAnotherLibraryTx reports whether mediaID belongs to a
-// Library other than imported's and holds a live file other than imported's.
-func mediaHoldsOtherFilesInAnotherLibraryTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, imported ImportMediaFile) (bool, error) {
-	var found int
+// importFingerprintOwnerTx checks ownership even for retained missing or
+// trashed rows. Only an available file can anchor a Part group.
+func importFingerprintOwnerTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (MediaID, bool, error) {
+	var mediaID MediaID
+	var foreign, available bool
 	err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM media m JOIN media_file f ON f.media_id = m.id
-		WHERE m.id = ? AND m.library_id <> ? AND f.content_fingerprint <> ? AND f.missing_at_ms IS NULL
-		LIMIT 1`,
-		mediaID, imported.LibraryID, imported.ContentFingerprint,
-	).Scan(&found)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		SELECT f.media_id, m.library_id <> ?, f.missing_at_ms IS NULL
+		FROM media_file f JOIN media m ON m.id = f.media_id
+		WHERE f.content_fingerprint = ?`,
+		imported.LibraryID, imported.ContentFingerprint,
+	).Scan(&mediaID, &foreign, &available)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
 	}
-	return err == nil, err
+	if !available {
+		mediaID = ""
+	}
+	return mediaID, foreign, nil
+}
+
+// importPathOwnedByOtherLibraryTx checks the available row a replacement
+// would mark missing. The caller's write transaction keeps that owner stable.
+func importPathOwnedByOtherLibraryTx(ctx context.Context, tx *sql.Tx, imported ImportMediaFile) (bool, error) {
+	var foreign bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM media_file f JOIN media m ON m.id = f.media_id
+			WHERE f.path = ? AND f.missing_at_ms IS NULL AND m.library_id <> ?
+		)`, imported.Path, imported.LibraryID).Scan(&foreign)
+	return foreign, err
 }
 
 // checkManagedAdmissionFingerprintTx rejects a managed admission whose content is
@@ -3262,8 +3571,11 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 	if err != nil {
 		return "", err
 	}
+	if libraryID != imported.LibraryID {
+		return "", &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}, retained: missingAt.Valid || trashed}
+	}
 	legacy := fingerprint == imported.legacyFingerprint
-	if path == imported.Path && libraryID == imported.LibraryID {
+	if path == imported.Path {
 		if missingAt.Valid && !legacy {
 			return "", nil
 		}
@@ -3279,10 +3591,14 @@ func checkManagedAdmissionFingerprintTx(ctx context.Context, tx *sql.Tx, importe
 // file. keepProbeFacts leaves an existing row's duration, container, codec and
 // frame size as they are.
 func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, imported ImportMediaFile, encrypted, keepTitle, keepProbeFacts bool) (Media, bool, error) {
-	var existed int
-	err := tx.QueryRowContext(ctx, "SELECT 1 FROM media WHERE id = ?", mediaID).Scan(&existed)
+	var owner LibraryID
+	err := tx.QueryRowContext(ctx, "SELECT library_id FROM media WHERE id = ?", mediaID).Scan(&owner)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Media{}, false, err
+	}
+	// A derived Media ID can already exist even when the file has no row.
+	if err == nil && owner != imported.LibraryID {
+		return Media{}, false, &FingerprintOwnedByOtherLibraryError{Paths: []string{imported.Path}}
 	}
 	created := errors.Is(err, sql.ErrNoRows)
 	media := Media{
@@ -3309,7 +3625,6 @@ func upsertMediaRowForImportTx(ctx context.Context, tx *sql.Tx, mediaID MediaID,
 		INSERT INTO media(id, library_id, title, summary, year, duration_seconds, container, codec, video_width, video_height, media_class, mutated_by, extra)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scan', ?)
 		ON CONFLICT(id) DO UPDATE SET
-		  library_id = excluded.library_id,
 		  title = CASE WHEN ? OR media.title_identified = 1 THEN media.title ELSE excluded.title END,
 		  summary = CASE WHEN media.summary_identified = 1 THEN media.summary
 		                 WHEN excluded.summary <> ''       THEN excluded.summary
@@ -3378,20 +3693,30 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	defer tx.Rollback()
 
 	var mediaID MediaID
+	var foreignPaths []string
+	var pathConflict bool
 	for _, part := range ordered {
-		err = tx.QueryRowContext(ctx,
-			"SELECT media_id FROM media_file WHERE content_fingerprint = ? AND missing_at_ms IS NULL",
-			part.File.ContentFingerprint,
-		).Scan(&mediaID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
+		owner, foreign, err := importFingerprintOwnerTx(ctx, tx, part.File)
 		if err != nil {
 			return Media{}, nil, false, err
 		}
-		if mediaID != "" {
-			break
+		if foreign {
+			foreignPaths = append(foreignPaths, part.File.Path)
+			continue
 		}
+		occupied, err := importPathOwnedByOtherLibraryTx(ctx, tx, part.File)
+		if err != nil {
+			return Media{}, nil, false, err
+		}
+		if occupied {
+			pathConflict = true
+			foreignPaths = append(foreignPaths, part.File.Path)
+		} else if mediaID == "" {
+			mediaID = owner
+		}
+	}
+	if len(foreignPaths) > 0 {
+		return Media{}, nil, false, &FingerprintOwnedByOtherLibraryError{Paths: foreignPaths, pathConflict: pathConflict}
 	}
 	if mediaID == "" {
 		if plane.encrypted {
@@ -3405,6 +3730,33 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	}
 
 	primary := ordered[0].File
+	mediaPrimary := primary
+	totalDuration, allDurationKnown := sumPartDurationHints(ordered)
+	var durationMillis int64
+	if err := tx.QueryRowContext(ctx, "SELECT multipart_duration_ms FROM media WHERE id = ?", mediaID).Scan(&durationMillis); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Media{}, nil, false, err
+	}
+	changed := false
+	if len(resetMethods) > 0 || durationMillis > 0 {
+		expected := make([]string, 0, len(ordered))
+		for _, part := range ordered {
+			expected = append(expected, part.File.ContentFingerprint)
+		}
+		current, err := mediaPartFingerprintsTx(ctx, tx, mediaID, 0)
+		if err != nil {
+			return Media{}, nil, false, err
+		}
+		changed = !slices.Equal(current, expected)
+		if changed {
+			durationMillis = 0
+		}
+	}
+	if durationMillis > 0 {
+		totalDuration, allDurationKnown = roundedPartDurationSeconds(durationMillis), true
+	}
+	if allDurationKnown {
+		mediaPrimary.DurationSecondsHint = totalDuration
+	}
 	keepProbeFacts := false
 	if primary.KeepProbeFacts {
 		first, err := firstVersionFingerprintSQL(ctx, tx, mediaID)
@@ -3413,19 +3765,20 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 		}
 		keepProbeFacts = first == primary.ContentFingerprint
 	}
-	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, primary, plane.encrypted, false, keepProbeFacts)
+	media, created, err := upsertMediaRowForImportTx(ctx, tx, mediaID, mediaPrimary, plane.encrypted, false, keepProbeFacts)
 	if err != nil {
 		return Media{}, nil, false, err
 	}
-	if !created && len(resetMethods) > 0 {
-		changed, err := mediaPartsDifferTx(ctx, tx, mediaID, ordered)
-		if err != nil {
+	media.MultiPartDurationMillis = durationMillis
+	if allDurationKnown && media.DurationSeconds != totalDuration {
+		if _, err := tx.ExecContext(ctx, `UPDATE media SET duration_seconds = ? WHERE id = ?`, totalDuration, media.ID); err != nil {
 			return Media{}, nil, false, err
 		}
-		if changed {
-			if err := resetGroupMarkersTx(ctx, tx, plane, mediaID, resetMethods); err != nil {
-				return Media{}, nil, false, err
-			}
+		media.DurationSeconds = totalDuration
+	}
+	if !created && changed {
+		if err := resetGroupTimelineTx(ctx, tx, plane, mediaID, resetMethods); err != nil {
+			return Media{}, nil, false, err
 		}
 	}
 	if len(resetMethods) > 0 {
@@ -3437,7 +3790,7 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 			return Media{}, nil, false, err
 		}
 		for _, source := range sources {
-			if err := resetGroupMarkersTx(ctx, tx, plane, source, resetMethods); err != nil {
+			if err := resetGroupTimelineTx(ctx, tx, plane, source, resetMethods); err != nil {
 				return Media{}, nil, false, err
 			}
 		}
@@ -3477,14 +3830,18 @@ func (s *Store) importMediaFilePartsSQL(ctx context.Context, plane catalogPlane,
 	return media, files, created, nil
 }
 
-// partSourceMediaTx lists the Media other than mediaID that currently own one
-// of the ordered Parts' files, each once, in Part order.
+// partSourceMediaTx lists the Media other than mediaID, in mediaID's Library,
+// that currently own one of the ordered Parts' files, each once, in Part order.
+// A scan never resets another Library's timeline.
 func partSourceMediaTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered []ImportMediaFilePart) ([]MediaID, error) {
 	var sources []MediaID
 	for _, part := range ordered {
 		rows, err := tx.QueryContext(ctx,
-			"SELECT DISTINCT media_id FROM media_file WHERE content_fingerprint = ? AND media_id <> ?",
-			part.File.ContentFingerprint, mediaID,
+			`SELECT DISTINCT mf.media_id FROM media_file mf
+			JOIN media src ON src.id = mf.media_id
+			JOIN media dst ON dst.id = ?
+			WHERE mf.content_fingerprint = ? AND mf.media_id <> ? AND src.library_id = dst.library_id`,
+			mediaID, part.File.ContentFingerprint, mediaID,
 		)
 		if err != nil {
 			return nil, err
@@ -3509,10 +3866,12 @@ func partSourceMediaTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered
 	return sources, nil
 }
 
-// resetGroupMarkersTx drops a regrouped Media's detected Markers of methods in
-// the import transaction. Markers live only in the catalog database; an
-// encrypted library's plane has no marker table, so there is nothing to reset.
-func resetGroupMarkersTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, mediaID MediaID, methods []string) error {
+// resetGroupTimelineTx invalidates the precise total and derived Markers
+// together with the membership change. Encrypted planes have no Markers.
+func resetGroupTimelineTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, mediaID MediaID, methods []string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE media SET multipart_duration_ms = 0 WHERE id = ? AND multipart_duration_ms <> 0`, mediaID); err != nil {
+		return err
+	}
 	if plane.encrypted {
 		return nil
 	}
@@ -3527,32 +3886,27 @@ func resetGroupMarkersTx(ctx context.Context, tx *sql.Tx, plane catalogPlane, me
 	return nil
 }
 
-func mediaPartsDifferTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, ordered []ImportMediaFilePart) (bool, error) {
+func mediaPartFingerprintsTx(ctx context.Context, tx *sql.Tx, mediaID MediaID, observedAtMillis int64) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT content_fingerprint
 		FROM media_file
 		WHERE media_id = ? AND version_label = '' AND missing_at_ms IS NULL
+		  AND (? = 0 OR last_seen_at_ms = ?)
 		ORDER BY part_ordinal ASC
-	`, mediaID)
+	`, mediaID, observedAtMillis, observedAtMillis)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer rows.Close()
-	i := 0
+	var fingerprints []string
 	for rows.Next() {
 		var fingerprint string
 		if err := rows.Scan(&fingerprint); err != nil {
-			return false, err
+			return nil, err
 		}
-		if i >= len(ordered) || ordered[i].File.ContentFingerprint != fingerprint {
-			return true, nil
-		}
-		i++
+		fingerprints = append(fingerprints, fingerprint)
 	}
-	if err := rows.Err(); err != nil {
-		return false, err
-	}
-	return i != len(ordered), nil
+	return fingerprints, rows.Err()
 }
 
 func upsertMediaFilePartTx(ctx context.Context, tx *sql.Tx, file MediaFile, now time.Time) error {
@@ -3840,7 +4194,7 @@ func nullableMillis(value time.Time) any {
 	return timeToMillis(value)
 }
 
-func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilters map[string]any, entityFilter *EntityFilter, rollUp *ContainerRollUp, limit, offset int) ([]SourceItem, error) {
+func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, query SourceQuery, limit, offset int) ([]SourceItem, error) {
 	libraries, err := loadLibraries(ctx, s.catalogR)
 	if err != nil {
 		return nil, err
@@ -3851,73 +4205,62 @@ func (s *Store) allItemsSQL(ctx context.Context, filter LibraryFilter, fieldFilt
 			visible = append(visible, library.ID)
 		}
 	}
+	cert, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	return allItemsFrom(ctx, s.catalogR, visible, query, cert, certArgs, limit, offset)
+}
+
+func allItemsFrom(ctx context.Context, reader *sql.DB, visible []LibraryID, source SourceQuery, certClause string, certArgs []any, limit, offset int) ([]SourceItem, error) {
 	if len(visible) == 0 {
 		return []SourceItem{}, nil
 	}
-	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible)+1)
-	for i, id := range visible {
-		placeholders[i] = "?"
-		args = append(args, id)
-	}
-	filterClause, filterArgs, err := mediaFieldFilterSQL(fieldFilters)
+	statement, args, err := allItemsSelection(visible, source, certClause, certArgs)
 	if err != nil {
 		return nil, err
 	}
-	args = append(args, filterArgs...)
-	entityClause, entityArgs := entityRelationFilterSQL(entityFilter, visible, false)
-	args = append(args, entityArgs...)
-	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-	args = append(args, certArgs...)
-	matched := `
-		SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds
-		FROM media m
-		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
-		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
-	// #nosec G202 -- only generated placeholders and closed filter clauses are interpolated; every value is bound.
-	query := matched + `
-		ORDER BY m.title COLLATE NOCASE, m.id
-		LIMIT ? OFFSET ?`
-	rolling := rollUp != nil && len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0
-	if rolling {
-		var rollUpArgs []any
-		query, rollUpArgs = containerRollUpSQL(matched, rollUp, placeholders, visible)
-		args = append(args, rollUpArgs...)
-	}
-	args = append(args, limit, offset)
-	rows, err := s.catalogR.QueryContext(ctx, query, args...)
+	// #nosec G202 -- the selection contains only generated predicates and bound values.
+	rows, err := reader.QueryContext(ctx, statement+`
+		ORDER BY 3 COLLATE NOCASE, 1 LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	items := []SourceItem{}
 	for rows.Next() {
-		var id MediaID
-		var kind, title, members string
-		var libraryID LibraryID
-		var durationSeconds int
-		dest := []any{&id, &kind, &title, &libraryID, &durationSeconds}
-		if rolling {
-			dest = append(dest, &members)
-		}
-		if err := rows.Scan(dest...); err != nil {
+		item, err := scanLayoutSourceItem(rows, source.RollUp)
+		if err != nil {
 			return nil, err
-		}
-		item := SourceItem{ID: id, Kind: kind, Title: title, LibraryID: libraryID}
-		if kind == "media" {
-			item.Summary = mediaDurationSummary(durationSeconds)
-		}
-		if members != "" {
-			for _, member := range strings.Split(members, "\x1f") {
-				item.rollUpMembers = append(item.rollUpMembers, MediaID(member))
-			}
 		}
 		items = append(items, item)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	return items, rows.Err()
+}
+
+func allItemsSelection(visible []LibraryID, source SourceQuery, certClause string, certArgs []any) (string, []any, error) {
+	placeholders := make([]string, len(visible))
+	args := make([]any, 0, len(visible))
+	for i, id := range visible {
+		placeholders[i] = "?"
+		args = append(args, id)
 	}
-	return items, nil
+	filterClause, filterArgs, err := mediaFieldFilterSQL(source.FieldFilters)
+	if err != nil {
+		return "", nil, err
+	}
+	args = append(args, filterArgs...)
+	entityClause, entityArgs := entityRelationFilterSQL(source.EntityFilter, visible, false)
+	args = append(args, entityArgs...)
+	args = append(args, certArgs...)
+	matched := `
+		SELECT m.id, 'media' AS kind, m.title, m.library_id, m.duration_seconds
+		FROM media m
+		WHERE m.library_id IN (` + strings.Join(placeholders, ", ") + `)
+		  AND m.trashed_at_ms IS NULL` + mediaExcludeExtrasClause + filterClause + entityClause + certClause
+	rollUp := source.RollUp
+	if rollUp != nil && ((len(rollUp.MemberRelations) > 0 && len(rollUp.ParentRelations) > 0) || len(rollUp.DirectRelations) > 0) {
+		statement, rollUpArgs := containerRollUpSQL(matched, rollUp, placeholders, visible)
+		return statement, append(args, rollUpArgs...), nil
+	}
+	return `SELECT matched.*, '' AS members FROM (` + matched + `) matched`, args, nil
 }
 
 // randomItemsSQL backs the "random" Source kind: a seeded shuffle
@@ -4010,4 +4353,18 @@ func (s *Store) randomItemsSQL(ctx context.Context, filter LibraryFilter, seed s
 		items = append(items, c.item)
 	}
 	return items, nil
+}
+
+func sumPartDurationHints(parts []ImportMediaFilePart) (int, bool) {
+	if len(parts) == 0 {
+		return 0, false
+	}
+	total := 0
+	for _, part := range parts {
+		if part.File.DurationSecondsHint <= 0 {
+			return 0, false
+		}
+		total += part.File.DurationSecondsHint
+	}
+	return total, true
 }

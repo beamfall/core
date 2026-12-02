@@ -455,8 +455,12 @@ func TestT4DrainJoinsOnlyTargetEncryptedRevocationPoll(t *testing.T) {
 	s.revocationPoll = time.Millisecond
 	entered, release := scratchLatch(t)
 	defer release.open()
+	var blockPoll atomic.Bool
 	source := testEncryptedSource(nil)
 	source.Revoked = func() bool {
+		if !blockPoll.Load() {
+			return false
+		}
 		close(entered)
 		<-release.ch
 		return true
@@ -465,6 +469,7 @@ func TestT4DrainJoinsOnlyTargetEncryptedRevocationPoll(t *testing.T) {
 	if _, err := encryptedFilePath(s, key, source, 120, -1, false, masterPlaylistName); err != nil {
 		t.Fatal(err)
 	}
+	blockPoll.Store(true)
 	waitScratchSignal(t, entered)
 	library := store.LibraryID(source.LibraryID)
 	s.mu.Lock()

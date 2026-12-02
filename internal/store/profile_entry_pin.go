@@ -139,13 +139,6 @@ func (s *Store) SetProfileEntryPIN(ctx context.Context, profileID ProfileID, pin
 	if profileID == "" {
 		return ValidationError("profile ID is required")
 	}
-	if pin == "" {
-		return ValidationError("profile entry PIN is required")
-	}
-	verifier, err := newProfileEntryPINVerifier(pin)
-	if err != nil {
-		return err
-	}
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -167,6 +160,13 @@ func (s *Store) SetProfileEntryPIN(ctx context.Context, profileID ProfileID, pin
 	}
 	if kind != ProfileAdult {
 		return ErrNoProfileEntryPIN
+	}
+	if err := validateEnrollmentPIN(pin); err != nil {
+		return err
+	}
+	verifier, err := newProfileEntryPINVerifier(pin)
+	if err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO server_config(key, value, updated_at_ms)
@@ -244,12 +244,24 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	}
 	defer tx.Rollback()
 
-	var sessionExists int
-	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM auth_session WHERE id = ?`, sessionID).Scan(&sessionExists); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return errors.New("session not found")
-		}
+	var boundProfileID string
+	var profileFixed int
+	err = tx.QueryRowContext(ctx, `
+		SELECT COALESCE(d.player_profile_id, ''), s.profile_fixed
+		FROM auth_session s
+		LEFT JOIN device d ON d.id = s.device_id
+		WHERE s.id = ?`, sessionID).Scan(&boundProfileID, &profileFixed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("session not found")
+	}
+	if err != nil {
 		return err
+	}
+	if profileFixed != 0 {
+		return ErrSessionProfileFixed
+	}
+	if boundProfileID != "" {
+		return ValidationError("bound player device cannot switch profiles")
 	}
 	var (
 		kind     ProfileKind
@@ -268,6 +280,9 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	if err != nil {
 		return err
 	}
+	if kind == ProfilePlayer {
+		return ValidationError("profile not found")
+	}
 	if disabled != 0 {
 		return ErrProfileDisabled
 	}
@@ -277,9 +292,7 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 		}
 	}
 
-	result, err := tx.ExecContext(ctx,
-		`UPDATE auth_session SET profile_id = ?, revealed = 0, admin_until_ms = NULL WHERE id = ?`,
-		profileID, sessionID)
+	result, err := tx.ExecContext(ctx, setSessionProfileSQL, profileID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -290,7 +303,12 @@ func (s *Store) SetSessionProfileWithEntryPIN(ctx context.Context, sessionID Ses
 	if affected != 1 {
 		return errors.New("session not found")
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	_, _ = s.eventsW.ExecContext(ctx, `DELETE FROM stream_token_ledger WHERE session_id = ?`, sessionID)
+	_, _ = s.eventsW.ExecContext(ctx, `UPDATE party_screen SET profile_id = ? WHERE auth_session_id = ? AND dropped_at_ms IS NULL`, profileID, sessionID)
+	return nil
 }
 
 // ProfileEntryPINsSet reports which adult Profiles have an entry PIN, so a

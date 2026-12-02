@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"strings"
 )
 
 // compatBindingKey is the private context key carrying compatBinding.
@@ -40,28 +41,51 @@ func CompatBindingFromContext(ctx context.Context) (generation, subject, decisio
 // skip validation. An unnamed compatibility binding always forces no-store.
 // Only an unbound request can use the immutable cache, when the caller allows it.
 func VersionedResponseNotModified(w http.ResponseWriter, r *http.Request, version string, allowImmutable bool) bool {
-	generation, subject, decisionID, bound := CompatBindingFromContext(r.Context())
-	if bound && (generation == "" || subject == "" || decisionID == "") {
-		w.Header().Set("Cache-Control", "no-store")
+	cacheControl, etag := versionedCacheHeaders(r.Context(), version, allowImmutable)
+	if cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+	}
+	if etag == "" {
 		return false
 	}
+	w.Header().Set("ETag", etag)
+	if ifNoneMatchMatches(r.Header.Values("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return true
+	}
+	return false
+}
+
+func versionedCacheHeaders(ctx context.Context, version string, allowImmutable bool) (cacheControl, etag string) {
+	generation, subject, decisionID, bound := CompatBindingFromContext(ctx)
+	if bound && (generation == "" || subject == "" || decisionID == "") {
+		return "no-store", ""
+	}
 	if version == "" {
-		return false
+		return "", ""
 	}
 
 	validator := version
-	cacheControl := "private, no-cache"
+	cacheControl = "private, no-cache"
 	if bound {
 		validator += "-" + compatCacheTag(generation, subject, decisionID)
 	} else if allowImmutable {
 		cacheControl = "private, max-age=31536000, immutable"
 	}
-	etag := `"` + validator + `"`
-	w.Header().Set("Cache-Control", cacheControl)
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return true
+	return cacheControl, `"` + validator + `"`
+}
+
+// ifNoneMatchMatches evaluates RFC 9110 §13.1.2 weak ETag comparison across
+// multiple header lines, comma-separated tag lists, weak W/ prefixes, and *.
+func ifNoneMatchMatches(headers []string, etag string) bool {
+	target := strings.TrimPrefix(etag, "W/")
+	for _, h := range headers {
+		for _, part := range strings.Split(h, ",") {
+			token := strings.TrimSpace(part)
+			if token == "*" || strings.TrimPrefix(token, "W/") == target {
+				return true
+			}
+		}
 	}
 	return false
 }

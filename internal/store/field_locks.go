@@ -113,6 +113,19 @@ func (s *Store) MediaFieldLocks(ctx context.Context, id MediaID, filter LibraryF
 // record so the next of those fills the field again. An unknown field or a
 // hidden/unknown Media is rejected before any write.
 func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter) ([]MediaFieldLock, error) {
+	return s.setMediaFieldLock(ctx, id, field, locked, filter, "", nil)
+}
+
+// RevertArtworkFieldLock clears the lock and applied selection together.
+// journal, when set, runs only after the write is authorized and only for a
+// plaintext Library. It returns the revert's identity, which the same
+// transaction records, so recovery replays a journal only for a revert the
+// catalog committed. It must not call back into the Store.
+func (s *Store) RevertArtworkFieldLock(ctx context.Context, id MediaID, slot string, filter LibraryFilter, journal func() (string, error)) ([]MediaFieldLock, error) {
+	return s.setMediaFieldLock(ctx, id, ArtworkLockField(slot), false, filter, slot, journal)
+}
+
+func (s *Store) setMediaFieldLock(ctx context.Context, id MediaID, field string, locked bool, filter LibraryFilter, revertSlot string, journal func() (string, error)) ([]MediaFieldLock, error) {
 	if id == "" {
 		return nil, ValidationError("media ID is required")
 	}
@@ -128,21 +141,71 @@ func (s *Store) SetMediaFieldLock(ctx context.Context, id MediaID, field string,
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.visibleMediaSQLFrom(ctx, plane.reader, id, filter); err != nil {
-		return nil, err
-	}
-	tx, err := plane.writer.BeginTx(ctx, nil)
+	catalog, tx, release, err := s.beginCatalogPlaneWrite(ctx, plane)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer release()
+	live, err := s.liveLibraryWriteFilter(ctx, catalog, filter)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := visibleLibraryWriteMedia(ctx, plane.writeMediaReaders(catalog, tx), []MediaID{id}, filter, live)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := visible[id]; !ok {
+		return nil, errPlaneMediaNotFound
+	}
+	if owner := ExpectedArtworkOwner(ctx); owner != "" {
+		if err := checkArtworkOwnerLive(ctx, catalog, tx, plane, id, owner); err != nil {
+			return nil, err
+		}
+	}
 	if err := setMediaFieldLockTx(ctx, tx, id, field, locked, false); err != nil {
 		return nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	if revertSlot != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE artwork_candidate SET applied = 0 WHERE media_id = ? AND slot = ?
+		`, id, revertSlot); err != nil {
+			return nil, err
+		}
+	}
+	if journal != nil {
+		if err := journalArtworkRevert(ctx, catalog, tx, plane, id, revertSlot, journal); err != nil {
+			return nil, err
+		}
+	}
+	if hook := s.libraryWriteCommitHook; hook != nil {
+		hook()
+	}
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return nil, err
 	}
 	return mediaFieldLocksFrom(ctx, plane.reader, id)
+}
+
+// journalArtworkRevert journals a revert only when the Library's flag, read
+// under the catalog writer, still says plaintext, and records the journal's
+// identity in the transaction that commits the clear.
+func journalArtworkRevert(ctx context.Context, catalog, tx *sql.Tx, plane catalogPlane, id MediaID, slot string, journal func() (string, error)) error {
+	var encrypted bool
+	if err := catalog.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", plane.libraryID).Scan(&encrypted); err != nil {
+		return err
+	}
+	if plane.encrypted || encrypted {
+		return nil
+	}
+	revertID, err := journal()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO artwork_revert (media_id, slot, revert_id) VALUES (?, ?, ?)
+		ON CONFLICT (media_id, slot) DO UPDATE SET revert_id = excluded.revert_id
+	`, id, slot, revertID)
+	return err
 }
 
 func setMediaFieldLockTx(ctx context.Context, tx *sql.Tx, id MediaID, field string, locked, onlyManual bool) error {

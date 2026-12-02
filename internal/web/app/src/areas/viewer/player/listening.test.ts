@@ -1,20 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { containerSpeedKey, PREF_KEYS, resolvePreferences } from "../lib/preferences";
+import {
+  containerSkipKey,
+  containerSpeedKey,
+  mediaSpeedKey,
+  PREF_KEYS,
+  parseContainerSkip,
+  resolvePreferences,
+} from "../lib/preferences";
 import {
   chapterEndAt,
   chapterSleep,
   clampSpeed,
+  effectiveSkips,
   hasChapters,
   minutesAndSeconds,
   nextPauseStart,
   parseSilenceMap,
   pauseSkipTarget,
+  resolveContainerSkips,
   resolveSpeed,
+  skipFirstTarget,
+  skipLastReached,
   sleepFade,
+  sleepFadeSeconds,
   sleepRemaining,
   speedValue,
 } from "./listening";
 
+// feature:audiobooks-playback (per-book speed)
 describe("speed", () => {
   it("clamps to 0.5–3 in 0.05 steps and stores a short form", () => {
     expect(clampSpeed(0.1)).toBe(0.5);
@@ -30,13 +43,46 @@ describe("speed", () => {
       { key: PREF_KEYS.playbackSpeedDefault, value: "1.2" },
       { key, value: "1.75" },
     ];
-    expect(resolveSpeed(prefs, "entity/1")).toEqual({ speed: 1.75, fromContainer: true });
-    expect(resolveSpeed(prefs, "other")).toEqual({ speed: 1.2, fromContainer: false });
+    expect(resolveSpeed(prefs, "entity/1")).toEqual({
+      speed: 1.75,
+      fromMedia: false,
+      fromContainer: true,
+    });
+    expect(resolveSpeed(prefs, "other")).toEqual({
+      speed: 1.2,
+      fromMedia: false,
+      fromContainer: false,
+    });
     expect(resolveSpeed([{ key, value: "7" }], "entity/1")).toEqual({
       speed: 1,
+      fromMedia: false,
       fromContainer: false,
     });
     expect(containerSpeedKey("x".repeat(200))).toBe("");
+  });
+
+  it("prefers the item's own Media speed; other items keep the default (CORE-3012)", () => {
+    const key = mediaSpeedKey("media/book-1");
+    expect(key).toBe("playback.speed.media.media%2Fbook-1");
+    const prefs = [
+      { key: PREF_KEYS.playbackSpeedDefault, value: "1.2" },
+      { key: containerSpeedKey("series/1"), value: "1.5" },
+      { key, value: "2.25" },
+    ];
+    expect(resolveSpeed(prefs, "series/1", "media/book-1")).toEqual({
+      speed: 2.25,
+      fromMedia: true,
+      fromContainer: false,
+    });
+    expect(resolveSpeed(prefs, "", "media/book-2")).toEqual({
+      speed: 1.2,
+      fromMedia: false,
+      fromContainer: false,
+    });
+    expect(resolveSpeed(prefs, "series/1", "media/book-2").speed).toBe(1.5);
+    expect(resolveSpeed([{ key, value: "fast" }], "", "media/book-1").speed).toBe(1);
+    expect(mediaSpeedKey("")).toBe("");
+    expect(mediaSpeedKey("x".repeat(200))).toBe("");
   });
 
   it("honours any stored default speed in range", () => {
@@ -114,9 +160,52 @@ describe("sleep timer", () => {
     expect(sleepRemaining({ kind: "chapter", end: 120 }, 0, media)).toBe(10);
   });
 
-  it("fades over the last ten seconds", () => {
-    expect(sleepFade(30)).toBe(1);
-    expect(sleepFade(5)).toBe(0.5);
-    expect(sleepFade(0)).toBe(0);
+  it("fades over at most 10 seconds, or a quarter of a short timer", () => {
+    expect(sleepFadeSeconds(15 * 60)).toBe(10);
+    expect(sleepFadeSeconds(40)).toBe(10);
+    expect(sleepFadeSeconds(20)).toBe(5);
+    expect(sleepFadeSeconds(0)).toBe(0);
+  });
+
+  it("fades with equal power from where the fade began", () => {
+    expect(sleepFade(11, 10)).toBe(1);
+    expect(sleepFade(10, 10)).toBe(1);
+    expect(sleepFade(5, 10)).toBeCloseTo(Math.SQRT1_2);
+    expect(sleepFade(0, 10)).toBeCloseTo(0);
+    expect(sleepFade(5, 0)).toBe(1);
+  });
+});
+
+describe("container skips (CORE-3670)", () => {
+  it("reads whole-second offsets from the container's keys, 0 when absent or malformed", () => {
+    const prefs = [
+      { key: containerSkipKey("first", "e/1"), value: "30", updatedAt: "" },
+      { key: containerSkipKey("last", "e/1"), value: "abc", updatedAt: "" },
+    ];
+    expect(resolveContainerSkips(prefs, "e/1")).toEqual({ first: 30, last: 0 });
+    expect(resolveContainerSkips(prefs, "other")).toEqual({ first: 0, last: 0 });
+    expect(parseContainerSkip("-5")).toBe(0);
+    expect(parseContainerSkip("99999")).toBe(0);
+  });
+
+  it("ignores offsets as long as the item", () => {
+    expect(effectiveSkips({ first: 30, last: 20 }, 600)).toEqual({ first: 30, last: 20 });
+    expect(effectiveSkips({ first: 30, last: 20 }, 50)).toEqual({ first: 0, last: 0 });
+    expect(effectiveSkips({ first: 90, last: 0 }, 60)).toEqual({ first: 0, last: 0 });
+    expect(effectiveSkips({ first: 30, last: 0 }, Number.NaN)).toEqual({ first: 0, last: 0 });
+  });
+
+  it("jumps only from 0 or inside the skipped range", () => {
+    expect(skipFirstTarget(0, 30)).toBe(30);
+    expect(skipFirstTarget(12, 30)).toBe(30);
+    expect(skipFirstTarget(30, 30)).toBeNull();
+    expect(skipFirstTarget(400, 30)).toBeNull();
+    expect(skipFirstTarget(0, 0)).toBeNull();
+  });
+
+  it("ends the item at duration minus the skip-last offset", () => {
+    expect(skipLastReached(569, 600, 30)).toBe(false);
+    expect(skipLastReached(570, 600, 30)).toBe(true);
+    expect(skipLastReached(599, 600, 0)).toBe(false);
   });
 });

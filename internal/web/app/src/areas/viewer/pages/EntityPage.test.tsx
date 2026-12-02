@@ -10,6 +10,8 @@ import {
   fetchMedia,
   fetchMediaForEntity,
   fetchSourceItems,
+  fetchSubscriptionFollow,
+  setFollow,
 } from "@/lib/graphql";
 import { fetchMediaRows, type MediaRow } from "@/lib/graphql/browse";
 import type { EntityInfo, Layout, Section, SourceItem } from "@/lib/graphql/types";
@@ -40,6 +42,10 @@ vi.mock("@/lib/graphql", () => ({
   fetchMedia: vi.fn(),
   fetchMediaForEntity: vi.fn(),
   fetchSourceItems: vi.fn(),
+  fetchSubscriptionEntries: vi.fn(),
+  fetchSubscriptionFollow: vi.fn(),
+  setFollow: vi.fn(),
+  setFollowNewEntryRoute: vi.fn(),
 }));
 vi.mock("@/lib/graphql/browse", () => ({
   fetchMediaRow: vi.fn().mockResolvedValue(null),
@@ -76,6 +82,21 @@ const MENU_WAIT = { timeout: 10_000 };
 // A test that waits on the menu needs a budget above that wait plus its render: at Vitest's
 // 5s default, a slow menu timed out the whole test before the wait could finish (CORE-2883).
 const MENU_TEST_TIMEOUT = 15_000;
+
+// Under gate load a More click can land on a row that is re-rendered as the page's data settles,
+// so the menu never opens and a single long wait times out (CORE-3063). Click, give the menu a
+// short wait, and click a freshly queried trigger again until the MENU_WAIT budget runs out.
+async function openMenuItem(trigger: () => HTMLElement | Promise<HTMLElement>, name: string) {
+  const deadline = Date.now() + MENU_WAIT.timeout;
+  for (;;) {
+    fireEvent.click(await trigger());
+    try {
+      return await screen.findByRole("menuitem", { name }, { timeout: 2_000 });
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+    }
+  }
+}
 
 const related: SourceItem = {
   id: "m1",
@@ -606,8 +627,10 @@ describe.each([false, true])("EntityPage child navigation (detail layout: %s)", 
     async () => {
       const queueWindow = vi.spyOn(watchQueue, "queueWindow");
       renderEntity();
-      fireEvent.click(await screen.findByRole("button", { name: "More actions for Related item" }));
-      const details = await screen.findByRole("menuitem", { name: "Details" }, MENU_WAIT);
+      const details = await openMenuItem(
+        () => screen.findByRole("button", { name: "More actions for Related item" }),
+        "Details",
+      );
       expect(queueWindow).not.toHaveBeenCalled();
       fireEvent.click(details);
       expect(screen.getByRole("status", { name: "detail" })).toHaveTextContent("m1");
@@ -624,10 +647,11 @@ describe.each([false, true])("EntityPage child navigation (detail layout: %s)", 
         { ...related, id: "m2", title: "Video child", mediaClass: "video" },
       ]);
       renderEntity();
-      fireEvent.click(await screen.findByRole("button", { name: "More actions for Related item" }));
-
       expect(
-        await screen.findByRole("menuitem", { name: "Mark played" }, MENU_WAIT),
+        await openMenuItem(
+          () => screen.findByRole("button", { name: "More actions for Related item" }),
+          "Mark played",
+        ),
       ).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Mark watched" })).toBeNull();
     },
@@ -643,8 +667,16 @@ describe.each([false, true])("EntityPage child navigation (detail layout: %s)", 
       const row = within(link.closest("li")!);
       expect(queueWindow).not.toHaveBeenCalled();
       if (entry === "menu") {
-        fireEvent.click(row.getByRole("button", { name: "More actions for Related item" }));
-        fireEvent.click(await screen.findByRole("menuitem", { name: "Play" }, MENU_WAIT));
+        fireEvent.click(
+          await openMenuItem(
+            () =>
+              within(screen.getByRole("link", { name: /Related item/ }).closest("li")!).getByRole(
+                "button",
+                { name: "More actions for Related item" },
+              ),
+            "Play",
+          ),
+        );
       } else {
         fireEvent.click(row.getByRole("button", { name: "Play Related item" }));
       }
@@ -790,9 +822,11 @@ describe.each(["list", "grid"] as const)(
           fireEvent.click(link.querySelector("img")!);
         } else {
           fireEvent.click(
-            within(children).getByRole("button", { name: "More actions for Related item" }),
+            await openMenuItem(
+              () => within(children).getByRole("button", { name: "More actions for Related item" }),
+              entry,
+            ),
           );
-          fireEvent.click(await screen.findByRole("menuitem", { name: entry }, MENU_WAIT));
         }
 
         const destination = entry === "Play" ? "player" : "detail";
@@ -992,8 +1026,15 @@ describe("EntityPage audio container order", () => {
         expect(link).toHaveAttribute("href", "/media/d2t1");
         fireEvent.click(within(link).getByText("Second Disc Opener"));
       } else {
-        fireEvent.click(disc.getByRole("button", { name: "More actions for Second Disc Opener" }));
-        fireEvent.click(await screen.findByRole("menuitem", { name: "Details" }, MENU_WAIT));
+        fireEvent.click(
+          await openMenuItem(
+            () =>
+              within(screen.getByRole("list", { name: "Disc 2" })).getByRole("button", {
+                name: "More actions for Second Disc Opener",
+              }),
+            "Details",
+          ),
+        );
       }
 
       const output = screen.getByRole("status", { name: "detail" }).textContent!;
@@ -1915,5 +1956,67 @@ describe("EntityPage rolled-up Media (CORE-3058)", () => {
     const grid = screen.getByRole("list", { name: "Appears in" });
     expect(within(grid).getByRole("link", { name: /A Whole/ })).toBeInTheDocument();
     expect(fetchSourceItems).not.toHaveBeenCalled();
+  });
+
+  it("shows Follow for an unfollowed feed show, reads back through subscriptionFollow on follow, and shows Play latest unplayed when followed (CORE-3248)", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchEntity).mockResolvedValue({
+      ...entity,
+      id: "e1",
+      title: "Morning Notes",
+      archetype: "container",
+      audioForm: "feed",
+      subscriptionID: "sub-1",
+    });
+    vi.mocked(fetchMediaForEntity).mockResolvedValue([
+      {
+        id: "ep-2",
+        kind: "media",
+        title: "Episode 2",
+        mediaClass: "audio",
+        engagement: { completed: false },
+      },
+      {
+        id: "ep-1",
+        kind: "media",
+        title: "Episode 1",
+        mediaClass: "audio",
+        engagement: { completed: true },
+      },
+    ]);
+    vi.mocked(fetchSubscriptionFollow)
+      .mockResolvedValueOnce({
+        id: "sub-1",
+        title: "Morning Notes",
+        followed: false,
+        newEntryRoute: "new",
+      })
+      .mockResolvedValueOnce({
+        id: "sub-1",
+        title: "Morning Notes",
+        followed: true,
+        newEntryRoute: "queue-end",
+      });
+    vi.mocked(setFollow).mockResolvedValue({
+      id: "sub-1",
+      title: "Morning Notes",
+      followed: true,
+      newEntryRoute: "new",
+    });
+
+    renderEntity();
+    const followButton = await screen.findByRole("button", { name: "Follow" });
+    expect(screen.queryByRole("button", { name: "Play latest unplayed" })).toBeNull();
+
+    await user.click(followButton);
+    expect(setFollow).toHaveBeenCalledWith("sub-1", true);
+    expect(fetchSubscriptionFollow).toHaveBeenCalledTimes(2);
+    expect(fetchSubscriptionFollow).toHaveBeenLastCalledWith("sub-1");
+
+    const playLatest = await screen.findByRole("button", { name: "Play latest unplayed" });
+    expect(screen.getByLabelText("New entries go to")).toHaveValue("queue-end");
+
+    await user.click(playLatest);
+    expect(screen.getByRole("status", { name: "player" })).toHaveTextContent("ep-2");
   });
 });

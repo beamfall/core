@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/playback"
@@ -121,6 +124,7 @@ type v1PlaybackInfoResponse struct {
 	DurationSeconds     int                `json:"durationSeconds"`
 	PositionSeconds     int                `json:"positionSeconds,omitempty"`
 	CaptionTracks       []v1CaptionTrack   `json:"captionTracks,omitempty"`
+	GrantID             string             `json:"grantID,omitempty"`
 }
 
 type v1PlaybackStream struct {
@@ -178,6 +182,7 @@ func v1PlaybackInfoFrom(resp playback.InfoResponse) v1PlaybackInfoResponse {
 		Streams:             make([]v1PlaybackStream, 0, min(len(resp.Streams), v1PlaybackStreamLimit)),
 		DurationSeconds:     resp.Timeline.DurationSeconds,
 		PositionSeconds:     resp.Timeline.PositionSeconds,
+		GrantID:             resp.GrantID,
 	}
 	for _, stream := range resp.Streams[:min(len(resp.Streams), v1PlaybackStreamLimit)] {
 		item := v1PlaybackStream{
@@ -243,6 +248,10 @@ func (s *Server) v1PlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// v1HistoryGuardRefusal answers a /v1 progress report that names an
+// eventID or expectedHistoryToken (CORE-3619).
+const v1HistoryGuardRefusal = "eventID and expectedHistoryToken are accepted only by GraphQL reportPlayback"
+
 type v1ProgressRequest struct {
 	// PositionSeconds is required: a pointer tells a missing or null value
 	// from 0, so an empty report cannot reset the resume point.
@@ -258,6 +267,10 @@ type v1ProgressRequest struct {
 	// groups a play by it (CORE-1703). Optional, validated exactly as sent
 	// (store.ValidatePlaybackID), the same as GraphQL reportPlayback.
 	PlaybackID string `json:"playbackID,omitempty"`
+	// GrantID and Sequence bind a player-display report to its server-issued
+	// playback grant and deduplicate per (grantID, sequence) (ADR-0240 D5).
+	GrantID  string `json:"grantID,omitempty"`
+	Sequence *int64 `json:"sequence,omitempty"`
 	// Paused says whether the player was paused when it reported; a client
 	// that omits it reads as playing.
 	Paused *bool `json:"paused,omitempty"`
@@ -291,17 +304,41 @@ func (s *Server) v1ReportProgress(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "mediaID is required")
 		return
 	}
-	var req v1ProgressRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
 		writeDecodeError(w, r, err)
 		return
+	}
+	var req v1ProgressRequest
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); err != nil {
+		writeDecodeError(w, r, err)
+		return
+	}
+	// An offline report's history guard (CORE-3619 C6) is GraphQL-only. A
+	// client that sends it here is refused rather than written unguarded. A
+	// present field is refused whatever its value (an empty string or a
+	// number too); only an absent or null one passes. Keys match case-
+	// insensitively, as encoding/json matches them, so "EventId" is a guard.
+	var guard map[string]json.RawMessage
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&guard); err != nil {
+		writeError(w, r, http.StatusBadRequest, "invalid progress body")
+		return
+	}
+	for key, raw := range guard {
+		if !strings.EqualFold(key, "eventID") && !strings.EqualFold(key, "expectedHistoryToken") {
+			continue
+		}
+		if string(bytes.TrimSpace(raw)) != "null" {
+			writeError(w, r, http.StatusBadRequest, v1HistoryGuardRefusal)
+			return
+		}
 	}
 	if req.PositionSeconds == nil {
 		writeError(w, r, http.StatusBadRequest, "positionSeconds is required")
 		return
 	}
-	if *req.PositionSeconds < 0 || req.DurationSeconds < 0 || req.EventTimeMS < 0 || (req.PlayedMS != nil && *req.PlayedMS < 0) {
-		writeError(w, r, http.StatusBadRequest, "positionSeconds, durationSeconds, eventTimeMS and playedMS must not be negative")
+	if *req.PositionSeconds < 0 || req.DurationSeconds < 0 || req.EventTimeMS < 0 || (req.PlayedMS != nil && *req.PlayedMS < 0) || (req.Sequence != nil && *req.Sequence < 0) {
+		writeError(w, r, http.StatusBadRequest, "positionSeconds, durationSeconds, eventTimeMS, playedMS and sequence must not be negative")
 		return
 	}
 	if err := store.ValidatePlaybackID(req.PlaybackID); err != nil {
@@ -318,9 +355,15 @@ func (s *Server) v1ReportProgress(w http.ResponseWriter, r *http.Request) {
 		DurationSeconds: req.DurationSeconds,
 		EventTimeMS:     req.EventTimeMS,
 		PlaybackID:      req.PlaybackID,
+		GrantID:         strings.TrimSpace(req.GrantID),
+		ReportSequence:  req.Sequence,
 		Paused:          req.Paused,
 		PlayedMS:        req.PlayedMS,
 	}, req.Finished)
+	if errors.Is(err, store.ErrHistoryOwnerGone) {
+		writeError(w, r, http.StatusConflict, "the Profile's history was deleted")
+		return
+	}
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "progress unavailable", err)
 		return

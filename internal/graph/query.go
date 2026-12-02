@@ -90,18 +90,29 @@ func prepareOperation(req request) (operationPlan, error) {
 // resolver must see one set: an argument bound to a variable of any name
 // (`profileID: $id`) counts under the argument's name, and an operation
 // variable no argument of this field references counts for nothing, even
-// when it shares an argument's name.
+// when it shares an argument's name. partyStage's screenID is required since
+// wire 3.0.0 (CORE-3399), so a stage read must bind it, not inherit it.
 var argumentBoundFields = map[string]bool{
+	"partystage":    true,
 	"updateprofile": true,
 }
 
-// effectiveArguments is an argument-bound field's explicit argument
-// bindings; every other field keeps the full input.
+// effectiveArguments uses explicit bindings for argument-bound fields and
+// addressed grids, and keeps the legacy input for other reads.
 func effectiveArguments(occurrence graphquery.Occurrence) map[string]any {
-	if !argumentBoundFields[occurrence.Canonical] {
-		return occurrence.Input
+	if argumentBoundFields[occurrence.Canonical] {
+		return occurrence.Arguments
 	}
-	return occurrence.Arguments
+	if occurrence.Canonical == "sourceitems" || occurrence.Canonical == "ambientqueue" {
+		// Addressed grids use only this field's choices. An operation-wide
+		// variable used by a different grid cannot replace the defaults here.
+		if occurrence.Arguments["layoutID"] != nil || occurrence.Arguments["sectionID"] != nil {
+			return occurrence.Arguments
+		}
+		delete(occurrence.Input, "layoutID")
+		delete(occurrence.Input, "sectionID")
+	}
+	return occurrence.Input
 }
 
 // oneTimeSecretFields return a credential exactly once. A later mutation
@@ -230,6 +241,18 @@ func stringVar(req request, name string) string {
 // every ID-carrying mutation argument uses.
 func trimmedVariable(req request, name string) string {
 	return strings.TrimSpace(stringVar(req, name))
+}
+
+// sourceValueVar reads sourceItems' value variable, trimmed. A value of only
+// whitespace stays as sent rather than trimming to empty: an empty value means
+// "no band" (every Media class on next-up), while a blank one is unrecognized
+// and must yield an empty feed like any other unknown value (CORE-3342).
+func sourceValueVar(req request) string {
+	value := stringVar(req, "value")
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		return trimmed
+	}
+	return value
 }
 
 // boolVar reads a boolean variable.

@@ -16,9 +16,17 @@ import (
 
 // fakeStore is an in-memory Store: a Library is an ordered list of ExportItems,
 // each item's files point at real on-disk paths the test wrote.
+// strip is the privacy.strip_photo_metadata setting; the zero value is off, so
+// the byte-exact tests below describe the setting-off export.
 type fakeStore struct {
-	order []store.MediaID
-	items map[store.MediaID]store.ExportItem
+	order    []store.MediaID
+	items    map[store.MediaID]store.ExportItem
+	strip    bool
+	stripErr error
+}
+
+func (f *fakeStore) StripPhotoMetadata(ctx context.Context) (bool, error) {
+	return f.strip, f.stripErr
 }
 
 func (f *fakeStore) MediaIDsForLibrary(ctx context.Context, libraryID store.LibraryID) ([]store.MediaID, error) {

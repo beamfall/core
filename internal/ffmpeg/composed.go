@@ -103,6 +103,9 @@ func (r *Runner) startComposedHLSSegments(ctx context.Context, audioSrc, dir str
 	}
 	conf := dirConfinement(audioSrc, dir)
 	rendition = r.withQuality(rendition)
+	if !rendition.adjust.IsZero() && rendition.adjust.PitchSemitones != 0 && rubberbandSupported(ctx) {
+		rendition = rendition.withRubberband(true)
+	}
 	cmd := r.hardenedCommand(ctx, ffmpegPath, conf.ReadOnly, conf.ReadWrite, composedSegmentArgs(audioSrc, dir, picture, startSegment, segmentSeconds, rendition))
 	process, err := startComposedProcess(ctx, cmd, audioSrc, picture, rendition, startSegment*segmentSeconds)
 	if err != nil {
@@ -372,7 +375,7 @@ func composedEncodeArgs(audioSrc string, picture ComposedPicture, rendition Rend
 	args = append(args, "-i", audioSrc,
 		"-map", "0:v:0", "-map", audioMap,
 		"-vf", strings.Join(filters, ","),
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", rendition.softwareCRF(), "-pix_fmt", "yuv420p",
+		"-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-crf", rendition.softwareCRF(), "-sc_threshold", "0", "-pix_fmt", "yuv420p",
 		"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", segmentSeconds),
 	)
 	if rendition.VideoKbps > 0 {

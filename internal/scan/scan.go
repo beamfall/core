@@ -415,13 +415,14 @@ type ImportedFile struct {
 }
 
 type parsedPartImport struct {
-	key           string
-	imported      store.ImportMediaFile
-	parsed        ParsedMedia
-	refresh       store.ParserFieldRefresh
-	markerTitle   string
-	probeChapters []ffmpeg.ProbeChapter
-	probed        bool
+	key            string
+	imported       store.ImportMediaFile
+	parsed         ParsedMedia
+	refresh        store.ParserFieldRefresh
+	markerTitle    string
+	probeChapters  []ffmpeg.ProbeChapter
+	durationMillis int64
+	probed         bool
 	// hydrate is set when the part is new or changed on disk, as a single
 	// file must be to hydrate; tags are then its embedded metadata. The group
 	// hydrates from its first part's.

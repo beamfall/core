@@ -72,7 +72,7 @@ func (s *Store) BrowseServerFolders(ctx context.Context, path string, depth int)
 }
 
 func directoryReadable(path string) bool {
-	dir, err := os.Open(filepath.Clean(path))
+	dir, err := os.Open(filepath.Clean(path)) // #nosec G703 -- probes readability of an admin-chosen folder; nothing is read from it
 	if err != nil {
 		return false
 	}

@@ -8,6 +8,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  dispatchAddToQueueToActivePlayer,
+  dispatchPlayNextToActivePlayer,
+  type PlayQueueItem,
+} from "../lib/watchQueue";
 import { LazyHostedPlayer } from "./LazyPlayerPage";
 import "./mini-player.css";
 
@@ -35,6 +40,8 @@ export interface PlayerHostControls {
   detach: () => void;
   /** Ends playback (a pre-play queue starting, the mini player's Stop, a terminal block). */
   stop: () => void;
+  /** Inserts an item immediately after the currently playing item (CORE-3250). */
+  playNext?: (item: PlayQueueItem, identity: string | null) => Promise<boolean>;
 }
 
 /** What the host hands the player it mounts. */
@@ -60,24 +67,43 @@ export function PlayerHost({ children }: { children: ReactNode }) {
   const [entry, setEntry] = useState<WatchEntry | null>(null);
   const [attached, setAttached] = useState(false);
   const audioRef = useRef(false);
+  const entryRef = useRef<WatchEntry | null>(null);
+  entryRef.current = entry;
 
   const attach = useCallback((next: WatchEntry) => {
+    entryRef.current = next;
     setEntry(next);
     setAttached(true);
   }, []);
   const stop = useCallback(() => {
     audioRef.current = false;
+    entryRef.current = null;
     setEntry(null);
     setAttached(false);
   }, []);
   const detach = useCallback(() => {
     setAttached(false);
-    if (!audioRef.current) setEntry(null);
+    if (!audioRef.current) {
+      entryRef.current = null;
+      setEntry(null);
+    }
   }, []);
   const onAudioChange = useCallback((audio: boolean) => {
     audioRef.current = audio;
   }, []);
-  const controls = useMemo(() => ({ attach, detach, stop }), [attach, detach, stop]);
+  const playNext = useCallback(async (item: PlayQueueItem, identity: string | null) => {
+    if (!entryRef.current) return false;
+    return dispatchPlayNextToActivePlayer(item, identity);
+  }, []);
+  const addToQueue = useCallback(async (item: PlayQueueItem, identity: string | null) => {
+    if (!entryRef.current) return false;
+    return dispatchAddToQueueToActivePlayer(item, identity);
+  }, []);
+
+  const controls = useMemo(
+    () => ({ attach, detach, stop, playNext, addToQueue }),
+    [attach, detach, stop, playNext, addToQueue],
+  );
   const docked = !!entry && !attached;
 
   return (

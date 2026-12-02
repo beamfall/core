@@ -83,6 +83,11 @@ export const SETTINGS_INDEX: SettingsPage[] = [
         help: "libraryRestrictedTip",
         opener: "console.libraries.list",
       },
+      {
+        id: "console.libraries.stripPhotoMetadata",
+        label: "stripPhotoMetadata",
+        help: "stripPhotoMetadataHelp",
+      },
     ],
   },
   {

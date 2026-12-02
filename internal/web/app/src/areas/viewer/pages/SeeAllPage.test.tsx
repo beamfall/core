@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Section, SourceItem } from "@/lib/graphql/types";
+import type { Layout, Section, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries } from "@/lib/graphql/viewer";
 import { I18nProvider } from "@/lib/i18n";
 import { notifyEngagementChanged } from "../actions/engagementSync";
@@ -41,9 +41,10 @@ const recent: Section = {
   kind: "shelf",
   source: { kind: "recently-added" },
 };
-const manifest = {
+let manifest = {
+  generatedAt: "t0",
   navigation: [{ id: "home", layoutID: "home", view: "layout" }],
-  layouts: [{ id: "home", sections: [recent] }],
+  layouts: [{ id: "home", sections: [recent] }] as Layout[],
 };
 let identity = "revealed";
 const rows = Array.from<unknown, SourceItem>({ length: 120 }, (_, index) => ({
@@ -75,6 +76,7 @@ function renderSeeAll(state: SeeAllContext | HomeLibrarySeeAllState) {
 afterEach(() => {
   cleanup();
   identity = "revealed";
+  manifest = { ...manifest, generatedAt: "t0", layouts: [{ id: "home", sections: [recent] }] };
   vi.mocked(fetchHomeLibraries).mockReset();
   vi.mocked(fetchSectionItems).mockReset();
   vi.restoreAllMocks();
@@ -295,6 +297,49 @@ describe("See All rendering contract", () => {
     );
   }, 15_000);
 
+  it("reads all loaded pages again when the Home media view changes", async () => {
+    vi.mocked(fetchHomeLibraries).mockResolvedValue([{ id: "lib", title: "Library" }]);
+    vi.mocked(fetchSectionItems)
+      .mockResolvedValueOnce(rows.slice(0, 60))
+      .mockResolvedValueOnce(rows.slice(60, 61))
+      .mockResolvedValueOnce(rows.slice(1, 61))
+      .mockResolvedValueOnce(rows.slice(61, 62));
+    const user = userEvent.setup();
+    const view = renderSeeAll(scopedHome);
+    await screen.findByRole("link", { name: "Item 0" });
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(fetchSectionItems).toHaveBeenCalledTimes(2));
+
+    manifest = {
+      ...manifest,
+      generatedAt: "t1",
+      layouts: [
+        {
+          id: "home",
+          sections: [recent],
+          focus: { mediaView: "listen", manual: false, modes: [] },
+        },
+      ],
+    };
+    view.rerender(
+      <I18nProvider>
+        <MemoryRouter initialEntries={[{ pathname: "/seeall/source", state: scopedHome }]}>
+          <Routes>
+            <Route path="/seeall/:sourceId" element={<SeeAllPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await screen.findByRole("link", { name: "Item 1" });
+    expect(screen.queryByRole("link", { name: "Item 0" })).toBeNull();
+    expect(vi.mocked(fetchSectionItems).mock.calls[2]?.[1]).toMatchObject({
+      paging: { limit: 60, offset: 0 },
+    });
+    expect(vi.mocked(fetchSectionItems).mock.calls[3]?.[1]).toMatchObject({
+      paging: { limit: 60, offset: 60 },
+    });
+  });
+
   it.each([
     { name: "hidden", libraries: [{ id: "lib", title: "Library", showOnHome: false }] },
     { name: "missing", libraries: [{ id: "other", title: "Other library" }] },
@@ -366,4 +411,43 @@ describe("See All rendering contract", () => {
     expect(fetchHomeLibraries).toHaveBeenCalledTimes(2);
     expect(fetchSectionItems).toHaveBeenCalledTimes(1);
   });
+
+  it("mounts only the on-screen rows of a long non-Home See All grid on a tall viewport", async () => {
+    const many = Array.from<unknown, SourceItem>({ length: 200 }, (_, index) => ({
+      id: `media-${index}`,
+      kind: "media",
+      title: `Item ${index}`,
+      artwork: { poster: "" },
+    }));
+    vi.stubGlobal("innerHeight", 2500);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains("bf-grid")) return { top: 0 } as DOMRect;
+      return { height: 200 } as DOMRect;
+    });
+    vi.mocked(fetchSectionItems)
+      .mockResolvedValueOnce(many.slice(0, 60))
+      .mockResolvedValueOnce(many.slice(60, 120))
+      .mockResolvedValueOnce(many.slice(120, 180))
+      .mockResolvedValueOnce(many.slice(180, 200));
+    const user = userEvent.setup();
+    renderSeeAll(context);
+
+    await screen.findByRole("link", { name: "Item 0" });
+    const grid = screen.getByRole("list");
+    grid.style.gridTemplateColumns = "110px ".repeat(12).trim();
+    grid.style.rowGap = "20px";
+    for (let page = 0; page < 3; page += 1) {
+      await user.click(screen.getByRole("button", { name: "Load more" }));
+    }
+    await waitFor(() => expect(fetchSectionItems).toHaveBeenCalledTimes(4));
+    fireEvent.resize(window);
+
+    await waitFor(() => {
+      const cards = document.querySelectorAll(".bf-card");
+      expect(cards.length).toBe(144); // 12 on-screen rows, not all 200 cards
+      expect(document.querySelector(".bf-grid-spacer")).not.toBeNull();
+    });
+  }, 15_000);
 });

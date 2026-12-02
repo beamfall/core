@@ -41,6 +41,7 @@ import (
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/libencrypt"
+	"github.com/beamfall/core/internal/liveguide"
 	"github.com/beamfall/core/internal/logtail"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/mediahttp"
@@ -59,6 +60,7 @@ import (
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/qbittorrent"
 	"github.com/beamfall/core/internal/remoteaccess"
+	"github.com/beamfall/core/internal/remoteart"
 	"github.com/beamfall/core/internal/restorestage"
 	"github.com/beamfall/core/internal/reveal"
 	scanpkg "github.com/beamfall/core/internal/scan"
@@ -78,9 +80,10 @@ var scanHandlerWithWorkerGovernor = scanpkg.HandlerWithWorkerGovernor
 
 // App contains the wired Beamfall process.
 type App struct {
-	cfg     config.Config
-	store   *store.Store
-	plugins *plugin.Registry
+	cfg        config.Config
+	store      *store.Store
+	libEncrypt *libencrypt.Manager
+	plugins    *plugin.Registry
 	// shippedPlugins is every plugin this server ships, including bundles a
 	// Console override keeps out of plugins.
 	shippedPlugins  *plugin.Registry
@@ -89,12 +92,14 @@ type App struct {
 	jobs            *jobs.Registry
 	hls             *playback.Sessions
 	hostMetrics     *hostmetrics.Sampler
+	identify        *identify.Service
 	governor        *governor.Governor
 	surfaces        *reveal.Registry
 	watcher         *watcher.Service
 	watcherDisabled bool
 	schedule        *schedulepkg.Service
 	proxyTee        *proxytee.Service
+	feedPreviews    *feedPreviewer
 	// webhook is the Webhook Emitter Integration Plugin and its console
 	// management surface. Endpoints are opt-in (ADR-0003): with none enabled
 	// the emitter idles. Run drives it as a long-lived goroutine.
@@ -235,6 +240,7 @@ var (
 	assertIntegrationHostPermissionVocabulary = integrationhost.AssertPermissionVocabularyInSync
 	closeOwnedWatcher                         = func(service *watcher.Service) error { return service.Close() }
 	newWatcherService                         = watcher.NewService
+	newScrapeEngine                           = scrape.New
 )
 
 // conformanceStreamTokenKey is the fixed 32-byte HMAC key the conformance seed
@@ -280,6 +286,7 @@ func renderNodeReports(nodes []ffmpeg.RenderNode) []config.RenderNodeReport {
 
 // New wires the server capabilities. A nil logger defaults to slog.Default();
 // bundles are the executable-owned plugin set — invalid bundles fail boot.
+// The caller must hold the server lock or own a private data directory.
 // The optional Hooks value carries compiled plugin-module behavior from the
 // executable composition root; callers that need only declarative bundles may
 // omit it. More than one Hooks value is invalid.
@@ -313,7 +320,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if len(cfg.StreamTokenKey) == 0 {
 		return nil, errors.New("stream token key is required")
 	}
-	st, err := store.Open(ctx, cfg.DataDir, store.Options{
+	st, err := store.OpenOwner(ctx, cfg.DataDir, store.Options{
 		SeedDevelopmentData:               cfg.SeedDevelopmentData,
 		SeedProfile:                       store.SeedProfile(cfg.SeedProfile),
 		AllowNetworkDataDir:               cfg.AllowNetworkDataDir,
@@ -496,6 +503,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	ffmpeg.SetGroupSurvivorReporter(func(err error) {
 		logger.Error("ffmpeg process group survived SIGKILL", "error", err)
 	})
+	var startupHW ffmpeg.HardwareEncode
 	if !conformanceMode {
 		var configured ffmpeg.HWAccel
 		if accel, ok := ffmpeg.HWAccelFromString(transcodePolicy.Device); ok {
@@ -513,7 +521,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 		probe := ffmpeg.ProbeHardwareAccel(ctx, ffmpeg.HWAccelOptions{ConfiguredPreference: configured})
 		selected := ffmpeg.SelectHWAccel(probe, configured)
-		ffmpegRunner.SetHardwareEncode(probe.HardwareEncode(selected))
+		startupHW = probe.HardwareEncode(selected)
+		ffmpegRunner.SetHardwareEncode(startupHW)
 		cfg.HardwareAcceleration = hardwareAccelReport(probe)
 		cfg.HardwareAcceleration.RenderNodes = renderNodeReports(renderNodes)
 		cfg.HardwareAcceleration.RenderNode = renderNode.Path
@@ -568,6 +577,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// filesystem confinement. Empty (tests, or an unresolvable executable) leaves
 	// hardening off so a non-server process never re-execs itself.
 	ffmpegRunner.SetHardeningShim(cfg.FFmpegHardeningShimPath)
+	if !conformanceMode {
+		ffmpeg.PrewarmHardwareProbes(ctx, startupHW, graph.TranscodeEncodePolicy(transcodePolicy))
+	}
 	consoleConfig, err := st.ConsoleConfigWithDefaults(ctx, store.ConsoleConfig{
 		BackgroundWorkers:   cfg.GenerationWorkers,
 		EventsRetentionDays: cfg.EventsRetentionDays,
@@ -624,7 +636,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Scraper credentials: the owner's saved secrets, then any defaults an
 	// official build bundled (BundledCredentials).
 	scraperCredentials := withBundledCredentials(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, BundledCredentials)
-	scrapeEngine := scrape.New(
+	scrapeEngine := newScrapeEngine(
+		scrape.WithReleaseVersion(capabilities.ReleaseVersion),
 		scrape.WithCredentials(scraperCredentials),
 		scrape.WithConfigSource(pluginConfigWithDefaults{saved: st, bundles: executablePlugins}),
 	)
@@ -730,7 +743,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// old rows whose fingerprint is no longer reachable.
 	jobRegistry.Register(jobs.SubtitleOffsetPruneJobKind, jobs.SubtitleOffsetPruneHandler(st, subtitleSidecarGuard{}, time.Now))
 	jobRegistry.Register(eventsCompactionJobKind, eventsCompactionHandler(st, logger))
-	jobRegistry.Register(databaseBackupJobKind, databaseBackupHandler(st, filepath.Join(cfg.DataDir, "backups"), func() store.EncryptedLibraryDBCipher {
+	jobRegistry.Register(databaseBackupJobKind, databaseBackupHandler(st, cfg.DataDir, filepath.Join(cfg.DataDir, "backups"), func() store.EncryptedLibraryDBCipher {
 		if encryptedBackupCipher == nil {
 			return nil
 		}
@@ -830,10 +843,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// issues Stream Tokens — issuance stays main-side. Main keeps issuing.
 	tokenService.SetRole(cfg.Role)
 	// Record issued Stream Tokens in the transparency ledger so the My Data
-	// panel can present a Profile its own outstanding tokens. The
-	// ledger never authorizes bytes — that stays the signed grant's job.
+	// panel can present a Profile its own outstanding tokens.
 	tokenService.SetRecorder(st)
+	tokenService.SetStreamGenerationResolver(st)
+	tokenService.SetPlaybackGrantResolver(st)
 	playbackInfo := playback.NewService(st, tokenService, readClock)
+	playbackInfo.SetAuth(authService)
+	playbackInfo.SetResumableAudio(func(ctx context.Context, libraryID store.LibraryID) bool {
+		id, err := st.LibraryPluginID(ctx, libraryID)
+		if err != nil {
+			return false
+		}
+		bundle, ok := plugins.Bundle(plugin.ID(id))
+		return ok && (store.ResumePolicy{Class: store.MediaClassAudio, Override: bundle.Engagement.ResumeMedia}).Eligible()
+	})
 	// Console resource graphs: an in-memory ring of host samples, never persisted.
 	hostSampler := hostmetrics.New(hostmetrics.DefaultInterval, hostmetrics.DefaultWindow)
 	var hlsSessions *playback.Sessions
@@ -869,7 +892,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Opaque selected-file selector (ADR-0098 area 2): minted from the same root
 	// Stream Token key under a domain-separated derivation, so playbackInfo
 	// advertises a selector instead of a raw content fingerprint.
-	playbackInfo.SetSelector(playback.NewSelectorService(cfg.StreamTokenKey, readClock))
+	// One selector service both mints Part selectors in playbackInfo and
+	// resolves them on the direct route's Part requests (CORE-3636).
+	partSelectors := playback.NewSelectorService(cfg.StreamTokenKey, readClock)
+	playbackInfo.SetSelector(partSelectors)
 	pairingService := pairing.NewService(st, readClock)
 	setupToken, err := bootstrapAppSetupToken(ctx, st, pairingService)
 	if err != nil {
@@ -881,6 +907,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		}
 	}
 	mediaHTTP := mediahttp.NewHandler(st, authService, tokenService, artworkService, hlsSessions)
+	mediaHTTP.SetSelectors(partSelectors)
 	mediaHTTP.SetAssets(assetService)
 	mediaHTTP.SetSubtitles(ffmpegRunner, filepath.Join(cfg.DataDir, "subtitles"))
 	// Bounded RAM hot-segment fan-out cache: only enabled when the
@@ -917,6 +944,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	subscriptionPoller := ingest.NewPoller(st, scrapeEngine)
 	subscriptionPoller.SetCertificationResolver(authService.CertificationConstraints)
 	subscriptionPoller.SetLogger(logger)
+	subscriptionPoller.SetContainerPublisher(newSubscriptionContainers(st, executablePlugins, artworkService, scrapeEngine, logger))
+	subscriptionPoller.SetDocumentPublisher(newSubscriptionDocuments(st, executablePlugins, scrapeEngine, logger))
 	pollHandler := ingest.Handler(subscriptionPoller)
 	jobRegistry.Register(ingest.PollJobKind, pollHandler)
 	// qBittorrent ingest: a poll job pulls completed downloads,
@@ -974,6 +1003,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, err
 	}
 	proxyTeeOwned := true
+	mediaHTTP.SetProxyArchiveRoot(proxyTee.ArchiveDir())
 	defer func() {
 		if proxyTeeOwned {
 			_ = proxyTee.Close()
@@ -997,6 +1027,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	scheduleService := schedulepkg.NewService(wakingScheduleStore{Store: st, wake: jobWake})
 	scheduleService.SetLogger(logger)
 	registerBuiltInSchedules(ctx, st, scheduleService, precomputeCacheRoot, cfg.PlaybackCacheBudgetBytes, composers != nil)
+	// Live guide refresh (ADR-0244 D3): seeded only when a plugin hook provides
+	// live sources; each run enqueues one refresh per Library it serves.
+	liveProviders := liveGuideProviders{st: st, registry: executablePlugins, factories: hooks.LiveSourceProviders}
+	if len(hooks.LiveSourceProviders) > 0 {
+		scheduleService.Register(liveProviders.scheduleSpec())
+	}
 	if assetService.SonicAnalysisActive() {
 		enqueueSonicSweep(ctx, st, logger, jobWake)
 	}
@@ -1057,6 +1093,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if len(refMigration.Orphans) != 0 {
 		logger.Warn("libencrypt secure-store refs have no Library owner; retained for recovery", "orphan_refs", refMigration.Orphans)
 	}
+	if len(refMigration.Unreadable) != 0 {
+		logger.Warn("libencrypt secure-store refs unreadable; affected libraries stay sealed", "unreadable_refs", refMigration.Unreadable)
+	}
 	if err := libEncryptManager.RecoverProvisionJournals(ownerIDs, func(owner string) error {
 		return st.AbortEncryptedLibraryDBProvision(ctx, store.LibraryID(owner))
 	}); err != nil {
@@ -1094,6 +1133,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	playbackInfo.SetSealed(sealedPredicate)
 	mediaHTTP.SetSealed(sealedPredicate)
+	mediaHTTP.SetEncryptedLiveRevocation(func(libraryID store.LibraryID) <-chan struct{} {
+		return libEncryptManager.LiveRevocation(string(libraryID))
+	})
 	mediaHTTP.SetEncryptedBytes(appLibEncryptDBCipher{manager: libEncryptManager})
 	mediaHTTP.SetEncryptedSubtitles(encryptedSubtitleExtractor{content: appLibEncryptDBCipher{manager: libEncryptManager}, runner: ffmpegRunner}, appLibEncryptDBCipher{manager: libEncryptManager})
 	assetService.SetSealed(sealedPredicate)
@@ -1117,6 +1159,28 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// fails the unseal closed (Library stays Sealed),
 	// never serving a plane with unaccounted derivatives.
 	st.SetEncryptedDerivativeReconciler(newEncryptedDerivativeReconciler(artworkService, assetService, mediaHTTP, hlsSessions, precomputeCacheRoot))
+	// Import scratch and backup staging may hold plaintext uploads, secrets
+	// and catalog snapshots. Startup refuses to serve (and so to encrypt or
+	// unseal any Library) until both are erased (CORE-3741, CORE-3740).
+	if err := artworkService.ClearImportStaging(); err != nil {
+		return nil, fmt.Errorf("refusing to start: artwork import scratch may hold plaintext uploads and could not be erased; fix its permissions or remove it, then restart: %w", err)
+	}
+	if err := st.ClearBackupStaging(); err != nil {
+		return nil, fmt.Errorf("refusing to start: backup staging may hold a plaintext snapshot and could not be erased; fix its permissions or remove it, then restart: %w", err)
+	}
+	if err := st.ReconcileArtworkCandidatePreviews(ctx); err != nil {
+		return nil, fmt.Errorf("reconciling artwork candidate previews: %w", err)
+	}
+	// A Sealed Library's plane Entities are in no open catalog, so their
+	// plaintext artwork from before CORE-3788 goes now, not at unseal.
+	if err := st.ReconcileUnlistedEntityArtwork(ctx); err != nil {
+		return nil, fmt.Errorf("reconciling unlisted entity artwork: %w", err)
+	}
+	// Entity inheritance reads poster files directly, so settle committed
+	// replacements before workers can copy an older poster.
+	if err := artworkService.RecoverArtworkPublications(ctx); err != nil {
+		return nil, fmt.Errorf("recovering artwork publications: %w", err)
+	}
 	// Auto-unseal at boot: each auto-mode encrypted Library is
 	// unsealed via its KEK; passphrase-mode Libraries stay Sealed until the
 	// operator unseals them (absent from search/Sources, like Reveal-filtering).
@@ -1151,27 +1215,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		queueHydrationTagBackfills(ctx, st, metadataHydrators, jobWake, logger)
 	}
 	backfillHydration(ctx)
-	// Device push-token registration: the persisting
-	// registrar replaces the old no-op seam. It is gated by the same default-off
-	// flag the seam used (config.PushRegistrationEnabled) and persists the token
-	// against the enrolled-device record so a later credential configure can
-	// dispatch without re-enrollment. The token is an opaque routing handle, not
-	// an invariant-#5 secret. Dispatch (APNs/FCM/Web-Push) is a separate,
-	// operator-credential-gated layer built in internal/push; it stays dormant
-	// until credentials are configured.
+	pushDispatcher := push.NewDispatcher(nil)
+	var webPush *push.ProtectedWebPush
+	var webPushPublicKey string
+	if cfg.PushRegistrationEnabled {
+		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger)
+	}
 	graphPushRegistrar := pushRegistrarAdapter{
 		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
+		webPush:   webPush,
 	}
-	// Parental extension-request push fan-out: an
-	// approval-pending request is pushed to every adult Profile's enrolled
-	// devices through the push.Dispatcher. The dispatcher is built from whatever
-	// operator backends are configured; APNs/FCM/Web-Push credentials are still
-	// deferred, so it is DORMANT (no backends → Configured()==false) and the
-	// fan-out is a best-effort no-op today — the request, the adults' inbox
-	// notifications, and the managed Profile's SSE outcome all still fire, and a
-	// later credential configure activates real push without touching this wiring.
-	// The payload carries only {type, eventId} (invariant #5).
-	pushDispatcher := push.NewDispatcher(nil)
+	subscriptionPoller.SetNewEntryNotifier(func(ctx context.Context, notifications []store.Notification) {
+		sendSubscriptionNotifications(ctx, st, pushDispatcher, logger, notifications)
+	})
 	extensionPusher := graph.NewExtensionStorePusher(st, pushDispatcher)
 	accessRequestPusher := graph.NewAccessRequestStorePusher(st, pushDispatcher)
 	// Ambient Group Conductor: the in-memory registry of
@@ -1233,7 +1289,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		updateOpts = append(updateOpts, updatecheck.WithBaseURL(baseURL))
 	}
 	graphUpdateChecker := updateCheckAdapter{service: updatecheck.New(updateOpts...)}
-	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")})
+	graphFeedSearcher := activeFeedSearcher(executablePlugins, hooks.FeedSearcher, scrapeEngine,
+		secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, filepath.Join(cfg.DataDir, "feed-directory-budget.json"), FeedSearcherOptions{AppleChart: cfg.PodcastAppleChart})
+	// Directory artwork reaches clients only through the server (CORE-2966):
+	// the graph registers each remote image address and hands out a
+	// server-relative path, fetched through the same egress-guarded engine.
+	remoteArtwork := remoteart.New(scrapeEngine, time.Now)
+	// The guide refresh is a network-bound sweep behind the resource governor;
+	// it stores only artwork the remote artwork proxy would serve.
+	jobRegistry.Register(liveguide.JobKind, governedSweep(resourceGovernor, logger,
+		liveguide.Handler(st, liveProviders.resolve, remoteArtwork.Allowed, time.Now, logger)))
 	// Remote access (ADR-0012 §1 direct HTTPS + ACME; ADR-0018/0025 self-hosted
 	// relay carrier). Both paths are off by default (LAN-only). The relay token
 	// lives in <DataDir>/secrets/relay-token (0600, invariant 5).
@@ -1320,17 +1385,19 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		ArtworkCandidateFetcher:      scrapeEngine,
 		ArtworkCandidateImporter:     artworkService,
 		ScanObserver:                 scanObserverAdapter{service: watcherService},
-		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger},
+		LibraryMutationObserver:      libraryMutationObserver{store: st, watcher: watcherService, schedule: scheduleService, precompute: precomputeSchedules, artwork: artworkService, wake: jobWake, logger: logger, liveGuide: liveProviders},
 		ScheduleUpdater:              scheduleService,
 		JobRunner:                    jobRegistry,
 		PlaybackCache:                graphPlaybackCache,
 		Governor:                     resourceGovernor,
 		FeedSearcher:                 graphFeedSearcher,
+		RemoteArtwork:                remoteArtwork,
 		PrePlayPolicy:                activePrePlayPolicy(executablePlugins, hooks.PrePlayPolicy, st),
 		AssetSweep:                   func(ctx context.Context) { enqueueAssetSweep(ctx, st, logger, jobWake) },
 		SonicAnalysisAvailable:       assetService.SonicAnalysisActive,
 		SonicAnalysisSweep:           func(ctx context.Context) { enqueueSonicSweep(ctx, st, logger, jobWake) },
 		SubscriptionSecrets:          secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
+		SubscriptionStreamRevoker:    proxyTee,
 		ScraperCredentialStore:       scraperCredentials,
 		ScraperCredentialInvalidator: scrapeEngine,
 		PushRegistrar:                graphPushRegistrar,
@@ -1405,6 +1472,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, err
 	}
 	srv.SetModeration(moderationService)
+	// The session issue route (CORE-3618) ends the replaced sessions' transcodes.
+	srv.SetSessionTranscodeTerminator(hlsSessions)
+	srv.SetGroupSyncHub(conductorRegistry.SyncHub())
 	// Seed /health with the runtime capability state: apply the
 	// operator's persisted Workflow toggle overrides so a flipped capability is
 	// reflected. A read error degrades to the compiled-in default rather than
@@ -1489,11 +1559,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// frozen into a pack manifest and a member sealed AFTER issue is denied at
 	// serve time.
 	offlinePacks.SetSealed(sealedPredicate)
+	offlinePacks.SetSealPending(func(id store.LibraryID) bool { return libEncryptManager.SealPending(string(id)) })
+	offlinePackContent := appEncryptedContentSource{manager: libEncryptManager}
+	offlinePacks.SetCommitWhileUnsealed(offlinePackContent.CommitWhileUnsealed)
 	// The pack byte route resolves each encrypted member's immutable identity
 	// from its persisted media-file row (content fingerprint keyed by the
 	// library's file inventory) — the path is only the lookup key, never the
 	// identity.
-	offlinePacks.SetEncryptedContent(appEncryptedContentSource{manager: libEncryptManager}, encryptedPredicate, func(libraryID store.LibraryID, path string) (string, string, error) {
+	offlinePacks.SetEncryptedContent(offlinePackContent, encryptedPredicate, func(libraryID store.LibraryID, path string) (string, string, error) {
 		files, err := st.MediaFilesForLibrary(context.Background(), libraryID)
 		if err != nil {
 			return "", "", err
@@ -1549,6 +1622,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// ADR-0146 §8 job-queue-age SLI: the store answers "how long has the oldest
 	// waiting job sat", derived from its durable server-clock timestamps.
 	srv.SetJobQueueSource(st)
+	if relayClient != nil {
+		srv.SetRelayMetricsSource(relayClient)
+	}
 	for _, surface := range srv.Surfaces() {
 		surfaces.Register(surface)
 	}
@@ -1568,8 +1644,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	// Console staged restore (CORE-1720): the next start applies it before
 	// the store opens (cmd/beamfall applyStagedRestore).
-	graphHandler.SetRestoreStager(restorestage.New(cfg.DataDir, st))
+	restoreStager := restorestage.New(cfg.DataDir, st)
+	graphHandler.SetRestoreStager(restoreStager)
 	graphHandler.SetBackupKeyEscrow(backupKeyEscrow{dataDir: cfg.DataDir})
+	// Console backup operations (CORE-0778): banners, update gate and the
+	// restore drill, which waits for realtime transcodes to finish.
+	graphHandler.SetBackupOps(backupOps{
+		dataDir: cfg.DataDir,
+		stager:  restoreStager,
+		idle:    func() bool { return resourceGovernor.ActiveTranscodes() == 0 },
+	})
 	// Scrobble Integration Plugin: an opt-in consumer of the
 	// unwatched→watched transition (the graph playback path, NOT a new SSE event
 	// kind). Dormant unless the operator has activated an adapter in
@@ -1623,14 +1707,23 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	}
 	graphHandler.SetJellyfinCompatController(compatSettings)
 	srv.SetProxyTee(proxyTee.ServeProxy)
-	playbackInfo.SetFeedStreams(feedStreamRegistrar{tee: proxyTee})
+	srv.SetRemoteArtwork(remoteArtwork)
+	playbackInfo.SetFeedStreams(feedStreamRegistrar{
+		tee:     proxyTee,
+		secrets: secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},
+	})
 	feedHookAdapter := feedHooks{poller: subscriptionPoller, logger: logger}
 	graphHandler.SetFeedProber(feedHookAdapter)
+	previewer := newFeedPreviewer(subscriptionPoller, st, proxyTee)
+	graphHandler.SetFeedPreviewer(previewer)
+	playbackInfo.SetFeedPreviews(previewer)
 	graphHandler.SetSubscriptionPoller(feedHookAdapter)
+	graphHandler.SetWebPushPublicKey(webPushPublicKey)
 	graphHandler.SetFeedErrorClassifier(ingest.ClassifyFeedError)
 	app := &App{
 		cfg:                    cfg,
 		store:                  st,
+		libEncrypt:             libEncryptManager,
 		plugins:                plugins,
 		shippedPlugins:         shippedPlugins,
 		server:                 srv,
@@ -1638,12 +1731,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		jobs:                   jobRegistry,
 		hls:                    hlsSessions,
 		hostMetrics:            hostSampler,
+		identify:               identifyService,
 		governor:               resourceGovernor,
 		surfaces:               surfaces,
 		watcher:                watcherService,
 		watcherDisabled:        watcherDisabled,
 		schedule:               scheduleService,
 		proxyTee:               proxyTee,
+		feedPreviews:           previewer,
 		webhook:                webhookManager,
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
@@ -1890,7 +1985,9 @@ func (p remoteAccessProvider) Endpoints(ctx context.Context) []graph.RemoteEndpo
 		in.DirectDomain = p.direct.Domain()
 	}
 	if p.relay != nil {
-		in.SelfHostedRelayPublicHost = p.relay.PublicHost()
+		if state, _ := p.relay.Status(); state == remoteaccess.RelayConnected {
+			in.SelfHostedRelayPublicHost = p.relay.PublicHost()
+		}
 	}
 	resolved := remoteaccess.ResolveEndpoints(in)
 	out := make([]graph.RemoteEndpoint, 0, len(resolved))
@@ -2086,6 +2183,17 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 		defer jobsDone.Done()
 		a.hostMetrics.Run(jobsCtx)
 	}()
+	// Artwork actions an identification committed before the last stop but
+	// never fetched complete now, each exactly once (CORE-0706).
+	if a.identify != nil {
+		jobsDone.Add(1)
+		go func() {
+			defer jobsDone.Done()
+			if _, err := a.identify.ReplayArtworkActions(jobsCtx); err != nil && jobsCtx.Err() == nil {
+				slog.Warn("identify: artwork action replay failed", "error", err.Error())
+			}
+		}()
+	}
 	// Webhook Emitter: a long-lived consumer of the event outbox. It idles
 	// while no endpoint is enabled, so endpoints added in the console start
 	// without a restart. It shares the jobsCtx lifecycle so it stops and is
@@ -2191,6 +2299,11 @@ func (a *App) Run(ctx context.Context) (resultErr error) {
 	if err != nil {
 		a.logger.Error("http server failed", "error", err)
 		return err
+	}
+	if ctx.Err() == nil {
+		if err := a.store.RecordSuccessfulServerBoot(); err != nil {
+			a.logger.Error("record successful migration boot", "error", err)
+		}
 	}
 	a.addrMu.Lock()
 	a.addr = listener.Addr().String()
@@ -2447,7 +2560,10 @@ const (
 	relayCarrierBackoffMin = time.Second
 	relayCarrierBackoffMax = 60 * time.Second
 	// A carrier session must survive this long before the backoff resets.
-	relayCarrierHealthyDuration = 30 * time.Second
+	relayCarrierHealthyDuration  = 30 * time.Second
+	relayCarrierHealthyRedialMax = 250 * time.Millisecond
+	relayCarrierInvalidHelloMin  = 5 * time.Minute
+	relayCarrierInvalidHelloMax  = 10 * time.Minute
 	// relayCarrierRotateEvery is how long after each registration a
 	// same-identity replacement carrier is registered with a fresh token. A
 	// minted token's signed lifetime is 5m, backdated 30s, so the relay closes
@@ -2468,6 +2584,10 @@ type relayCarrier interface {
 // runRelayCarrierLoop is runRelayCarrier with an injectable carrier and timer
 // source (after) so rotation and redial timing can be tested without waiting.
 func runRelayCarrierLoop(ctx context.Context, carrier relayCarrier, logger *slog.Logger, after func(time.Duration) <-chan time.Time) {
+	runRelayCarrierLoopWithClock(ctx, carrier, logger, time.Now, after)
+}
+
+func runRelayCarrierLoopWithClock(ctx context.Context, carrier relayCarrier, logger *slog.Logger, now func() time.Time, after func(time.Duration) <-chan time.Time) {
 	var carries sync.WaitGroup
 	defer carries.Wait()
 	backoff := relayCarrierBackoffMin
@@ -2475,21 +2595,30 @@ func runRelayCarrierLoop(ctx context.Context, carrier relayCarrier, logger *slog
 		if ctx.Err() != nil {
 			return
 		}
+		var delay time.Duration
+		advanceBackoff := true
 		session, err := carrier.Connect(ctx)
 		if err != nil {
 			logger.Warn("relay carrier connect failed", "endpoint", carrier.Endpoint(), "error", err)
-			if !relayCarrierShouldRetry(err) {
-				return
+			if errors.Is(err, remoteaccess.ErrRelayInvalidHello) {
+				delay = relayCarrierInvalidHelloDelay(rand.Int63n)
+				advanceBackoff = false
+			} else {
+				delay = relayCarrierBackoffDelay(backoff, rand.Int63n)
 			}
 		} else {
 			logger.Info("relay carrier connected", "endpoint", carrier.Endpoint(), "publicHost", carrier.PublicHost(), "transport", carrier.Transport())
-			carryStart := time.Now()
+			carryStart := now()
 			carryRelayGenerations(ctx, carrier, logger, after, session, &carries)
 			// Reset the backoff only after a session that actually stayed up:
 			// resetting on dial success alone lets a flapping relay (accepts,
 			// then drops immediately) pin the loop at backoffMin forever.
-			if time.Since(carryStart) >= relayCarrierHealthyDuration {
+			if now().Sub(carryStart) >= relayCarrierHealthyDuration {
 				backoff = relayCarrierBackoffMin
+				delay = relayCarrierHealthyRedialDelay(rand.Int63n)
+				advanceBackoff = false
+			} else {
+				delay = relayCarrierBackoffDelay(backoff, rand.Int63n)
 			}
 		}
 		if ctx.Err() != nil {
@@ -2498,10 +2627,12 @@ func runRelayCarrierLoop(ctx context.Context, carrier relayCarrier, logger *slog
 		select {
 		case <-ctx.Done():
 			return
-		case <-after(relayCarrierBackoffDelay(backoff, rand.Int63n)):
+		case <-after(delay):
 		}
-		if backoff *= 2; backoff > relayCarrierBackoffMax {
-			backoff = relayCarrierBackoffMax
+		if advanceBackoff {
+			if backoff *= 2; backoff > relayCarrierBackoffMax {
+				backoff = relayCarrierBackoffMax
+			}
 		}
 	}
 }
@@ -2552,10 +2683,10 @@ func carryRelayGenerations(ctx context.Context, carrier relayCarrier, logger *sl
 			next, err := carrier.Connect(ctx)
 			if err != nil {
 				logger.Warn("relay carrier rotation failed", "endpoint", carrier.Endpoint(), "error", err)
-				if !relayCarrierShouldRetry(err) {
-					// Keep carrying until the current session ends; the
-					// redial then reports the terminal error.
-					rotate = nil
+				if errors.Is(err, remoteaccess.ErrRelayInvalidHello) {
+					// Keep carrying until the current session drains; retry
+					// rotation on the slow invalid-hello schedule.
+					rotate = after(relayCarrierInvalidHelloDelay(rand.Int63n))
 					continue
 				}
 				rotate = after(relayCarrierBackoffDelay(retry, rand.Int63n))
@@ -2572,25 +2703,22 @@ func carryRelayGenerations(ctx context.Context, carrier relayCarrier, logger *sl
 	}
 }
 
-func relayCarrierShouldRetry(err error) bool {
-	return !errors.Is(err, remoteaccess.ErrRelayInvalidHello)
-}
-
-// relayCarrierBackoffDelay returns d with up to +/-20% full jitter applied.
+// relayCarrierBackoffDelay returns a uniformly distributed delay in [0, d]
+// (full jitter) so reconnects spread across the window after a relay restart.
 func relayCarrierBackoffDelay(d time.Duration, randInt63n func(int64) int64) time.Duration {
 	if d <= 0 {
 		return 0
 	}
-	span := d / 5
-	if span <= 0 {
-		return d
-	}
-	delta := time.Duration(randInt63n(int64(2*span))) - span
-	out := d + delta
-	if out < 0 {
-		return 0
-	}
-	return out
+	return time.Duration(randInt63n(int64(d) + 1))
+}
+
+func relayCarrierHealthyRedialDelay(randInt63n func(int64) int64) time.Duration {
+	return time.Duration(randInt63n(int64(relayCarrierHealthyRedialMax) + 1))
+}
+
+func relayCarrierInvalidHelloDelay(randInt63n func(int64) int64) time.Duration {
+	span := relayCarrierInvalidHelloMax - relayCarrierInvalidHelloMin
+	return relayCarrierInvalidHelloMin + time.Duration(randInt63n(int64(span)+1))
 }
 
 // loopbackOnly reports whether addr accepts connections from this host alone.
@@ -2746,6 +2874,11 @@ func runRetentionPurge(ctx context.Context, st *store.Store, art *artwork.Servic
 			logger.Info("subscription seen entries reconciled", "entries", resolved)
 		}
 	}
+	if expired, err := st.TrashExpiredPreviewMedia(ctx, time.Now().UTC().Add(-store.PreviewMediaTTL), time.Now().UTC()); err != nil {
+		logger.Warn("feed preview expiry failed", "error", err)
+	} else if expired > 0 {
+		logger.Info("expired feed previews trashed", "media", expired)
+	}
 	if trashed, skipped, err := st.ApplySubscriptionRetentionPolicies(ctx); trashDisabledConfirmationRequired(skipped, err) {
 		// One line per sweep, not per item (hard invariant 6: autonomous
 		// destruction requires human confirmation while trash is disabled).
@@ -2879,35 +3012,6 @@ func eventsCompactionHandler(st *store.Store, logger *slog.Logger) jobs.Handler 
 			"oldOutboxEvents", res.OldOutboxEvents,
 			"oldFinishedJobs", res.OldFinishedJobs,
 			"vacuumed", res.Vacuumed)
-		return jobs.Result{}, nil
-	}
-}
-
-// databaseBackupKeepN is the retention floor for the scheduled database backup:
-// keep the newest N published sets under the destination and prune older ones
-// after a successful backup. Pruning old backup *copies* is not a media delete
-// (invariant #6); the live data + trash are untouched and PruneBackups never
-// wipes the set entirely (keep >= 1).
-const databaseBackupKeepN = 14
-
-func databaseBackupHandler(st *store.Store, dest string, encryptedBackupCipher func() store.EncryptedLibraryDBCipher) jobs.Handler {
-	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
-		var backupErr error
-		if encryptedBackupCipher != nil {
-			_, backupErr = st.BackupWithOptions(ctx, dest, store.BackupOptions{EncryptedLibraryDBCipher: encryptedBackupCipher()})
-		} else {
-			_, backupErr = st.Backup(ctx, dest)
-		}
-		if backupErr != nil {
-			return jobs.Result{}, backupErr
-		}
-		// Retention pruning runs only after a successful backup and is
-		// non-fatal: a prune error is logged but does not fail the job, so a
-		// cleanup failure can never trigger a retry that writes another full
-		// backup (Gate-A MED). The backup itself already succeeded.
-		if _, pruneErr := st.PruneBackups(ctx, dest, databaseBackupKeepN); pruneErr != nil {
-			slog.WarnContext(ctx, "backup retention prune failed", "dest", dest, "keep", databaseBackupKeepN, "error", pruneErr)
-		}
 		return jobs.Result{}, nil
 	}
 }
@@ -3806,7 +3910,7 @@ type qbittorrentIngestAdapter struct {
 
 func (a qbittorrentIngestAdapter) Config(ctx context.Context) (graph.QBittorrentConfig, bool) {
 	// An inert ingestor (no endpoint configured) reports unconfigured even
-	// though it exists, so the Console read shows "ingest disabled" honestly
+	// though it exists, so the Console read containers "ingest disabled" honestly
 	// until setQBittorrentIngest sets an endpoint.
 	if a.ingestor == nil || !a.ingestor.Configured() {
 		return graph.QBittorrentConfig{}, false
@@ -3999,9 +4103,19 @@ func (s pushTokenStore) UpsertDevicePushToken(ctx context.Context, t push.TokenR
 // the default-off gate and the validation live in the registrar.
 type pushRegistrarAdapter struct {
 	registrar *push.Registrar
+	webPush   *push.ProtectedWebPush
 }
 
 func (a pushRegistrarAdapter) Register(ctx context.Context, deviceID, profileID, platform, token string) error {
+	if platform == string(push.PlatformWebPush) {
+		if a.webPush == nil {
+			return push.ErrPushNotConfigured{Platform: push.PlatformWebPush}
+		}
+		var err error
+		if token, err = a.webPush.SealSubscription(token); err != nil {
+			return err
+		}
+	}
 	return a.registrar.Register(ctx, push.Registration{
 		ProfileID: profileID,
 		DeviceID:  deviceID,
@@ -4294,7 +4408,7 @@ func enqueueAssetCatchUp(ctx context.Context, st *store.Store, logger *slog.Logg
 
 func registerBuiltInSchedules(ctx context.Context, st *store.Store, service *schedulepkg.Service, precomputeCacheRoot string, precomputeBudgetBytes int64, composesPictures bool) {
 	service.Register(singleJobSchedule(retentionSweepJobKind, schedulepkg.Daily(4, 0)))
-	service.Register(singleJobSchedule(databaseBackupJobKind, schedulepkg.Daily(3, 0)))
+	service.Register(singleJobSchedule(databaseBackupJobKind, backupScheduleTrigger(rand.Intn)))
 	// CORE-2570: trickplay runs off-peak, one item at a time, never on the scan path.
 	service.Register(singleJobSchedule(genassets.SweepJobKind, schedulepkg.Daily(3, 0)))
 	// Events.db retention compaction: 03:30 daily, just after
@@ -4402,8 +4516,16 @@ type appEncryptedContentSource struct {
 	manager *libencrypt.Manager
 }
 
-func (s appEncryptedContentSource) OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
-	return s.manager.OpenDecryptReader(libraryID, ciphertextPath, libencrypt.ObjectContext{
+func (s appEncryptedContentSource) CommitWhileUnsealed(libraryIDs []string, commit func() error) error {
+	err := s.manager.CommitWhileUnsealed(libraryIDs, commit)
+	if errors.Is(err, libencrypt.ErrSealed) {
+		return store.ErrOfflinePackAuthorizationChanged
+	}
+	return err
+}
+
+func (s appEncryptedContentSource) OpenDecryptReader(ctx context.Context, libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return s.manager.OpenDecryptReaderContext(ctx, libraryID, ciphertextPath, libencrypt.ObjectContext{
 		LibraryID:         libraryID,
 		ObjectClass:       libencrypt.ObjectClass(objectClass),
 		ImmutableObjectID: immutableObjectID,
@@ -4423,20 +4545,19 @@ type appLibEncryptDBCipher struct {
 		EncryptFile(libraryID, plaintextPath, ciphertextPath string, obj libencrypt.ObjectContext) error
 		EncryptObjectFrom(libraryID string, src io.Reader, ciphertextPath string, obj libencrypt.ObjectContext) error
 		OpenDecryptReader(libraryID, ciphertextPath string, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
+		OpenDecryptFile(libraryID string, ciphertext *os.File, obj libencrypt.ObjectContext) (io.ReadSeekCloser, error)
 		UnsealDBFile(libraryID, ciphertextPath, workingPath string, obj libencrypt.ObjectContext) error
 		SealDBFile(libraryID, workingPath, ciphertextPath string, obj libencrypt.ObjectContext) error
 	}
 }
 
-// The encrypted-byte adapter wired into mediahttp must satisfy BOTH the base
-// decryptor and the streaming extension the direct-play route probes for at
-// run time. A probe that misses is silent: the route falls back to whole-object
-// buffering and answers 416 to every Range request, so the compile-time
-// assertion is the only thing that keeps encrypted-library direct play working
-// in production.
+// Keep the production adapter wired for both live encoding and descriptor-based
+// direct play. Direct ranges require the streaming extension.
 var (
 	_ mediahttp.EncryptedByteDecryptor  = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedByteReadSeeker = appLibEncryptDBCipher{}
+	_ mediahttp.EncryptedFileDecryptor  = appLibEncryptDBCipher{}
+	_ mediahttp.EncryptedFileReadSeeker = appLibEncryptDBCipher{}
 	_ mediahttp.EncryptedObjectWriter   = appLibEncryptDBCipher{}
 )
 
@@ -4459,13 +4580,8 @@ func (c appOperationDBCipher) SealDBFile(_ context.Context, libraryID store.Libr
 	return c.cipher.SealDBFile(string(libraryID), workingPath, ciphertextPath, libencrypt.LibraryDBObjectContext(string(libraryID)))
 }
 
-// OpenDecryptReader adapts the byte routes' plain-string object identity onto
-// libencrypt's ObjectContext and hands back the seekable decrypting reader
-// direct play needs, so a Range request decrypts only the chunks it asked for
-// instead of buffering the whole object. An unknown class or empty id fails
-// closed inside libencrypt's context validation before any plaintext is
-// produced. libencrypt holds the shared ownership lease for the life of the
-// reader; mediahttp owns closing it.
+// OpenDecryptReader adapts internal path-based reads to libencrypt's
+// context-bound, seekable reader.
 func (c appLibEncryptDBCipher) OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
 	return c.manager.OpenDecryptReader(string(libraryID), ciphertextPath, libencrypt.ObjectContext{
 		LibraryID:         string(libraryID),
@@ -4474,11 +4590,28 @@ func (c appLibEncryptDBCipher) OpenDecryptReader(libraryID store.LibraryID, ciph
 	})
 }
 
+// OpenDecryptFile streams from the ciphertext descriptor verified by the byte
+// route. The plaintext reader holds the Library lease and decrypts on demand.
+func (c appLibEncryptDBCipher) OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error) {
+	return c.manager.OpenDecryptFile(string(libraryID), ciphertext, libencrypt.ObjectContext{
+		LibraryID:         string(libraryID),
+		ObjectClass:       libencrypt.ObjectClass(objectClass),
+		ImmutableObjectID: immutableObjectID,
+	})
+}
+
+func (c appLibEncryptDBCipher) DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error) {
+	return readDecryptedBytes(c.OpenDecryptFile(libraryID, ciphertext, objectClass, immutableObjectID))
+}
+
 // DecryptBytes is the whole-object form used by the small server-derived
 // members (artwork, generated assets). It carries the same fail-closed object
 // identity as OpenDecryptReader because it is built on it.
 func (c appLibEncryptDBCipher) DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error) {
-	reader, err := c.OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID)
+	return readDecryptedBytes(c.OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID))
+}
+
+func readDecryptedBytes(reader io.ReadSeekCloser, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -4540,9 +4673,19 @@ func observePersistedRoots(ctx context.Context, st *store.Store, watcherService 
 // software-level emulator attestation (CORE-3189). Release builds ignore it.
 const devEmulatorAttestationEnv = "BEAMFALL_DEV_ACCEPT_EMULATOR_ATTESTATION"
 
+// devAppleAttestationEnv opts a development build into accepting Apple App
+// Attest development ("appattestdevelop") AAGUIDs. Release builds ignore it.
+const devAppleAttestationEnv = "BEAMFALL_DEV_ACCEPT_APPLE_DEV_ATTESTATION"
+
+// appleAttestAllowedAppIDsEnv lists the comma-separated Apple "<TeamID>.<BundleID>"
+// app IDs accepted by AppleAppAttestVerifier. Empty fails closed (CORE-1926).
+const appleAttestAllowedAppIDsEnv = "BEAMFALL_APPLE_APP_ATTEST_APP_IDS"
+
 // offlinePackAttestationVerifier returns the hook's verifier when one is set,
-// else Android Key Attestation against the Google roots (ADR-0208). Apple
-// Secure Enclave attestation is refused until CORE-1926.
+// else a multi-platform verifier routing Android Key Attestation and Apple App
+// Attest (ADR-0208, CORE-1926). Apple verification fails closed unless
+// AllowedAppIDs is configured, and development AAGUIDs require a development
+// build plus explicit opt-in.
 // Google's revocation list is fetched on the first verification and held in
 // memory.
 func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifier, logger *slog.Logger) (offlinepack.DeviceKeyAttestationVerifier, error) {
@@ -4550,22 +4693,64 @@ func offlinePackAttestationVerifier(hook offlinepack.DeviceKeyAttestationVerifie
 		return hook, nil
 	}
 	status := &offlinepack.AttestationStatusSource{}
-	return offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
+	android, err := offlinepack.NewAndroidKeyAttestationVerifier(offlinepack.AndroidKeyAttestationOptions{
 		AllowSoftware: emulatorAttestationAllowed(capabilities.ReleaseVersion, logger),
 		Status:        status.Current,
 	})
+	if err != nil {
+		return nil, err
+	}
+	apple, err := offlinepack.NewAppleAppAttestVerifier(offlinepack.AppleAppAttestOptions{
+		AllowDevelopment: appleDevAttestationAllowed(capabilities.ReleaseVersion, logger),
+		AllowedAppIDs:    appleAllowedAppIDs(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return offlinepack.NewMultiPlatformAttestationVerifier(android, apple), nil
 }
 
 func emulatorAttestationAllowed(releaseVersion string, logger *slog.Logger) bool {
-	if !envEnabled(devEmulatorAttestationEnv) {
+	return devAttestationAllowed(devEmulatorAttestationEnv, "software emulator", releaseVersion, logger)
+}
+
+func appleDevAttestationAllowed(releaseVersion string, logger *slog.Logger) bool {
+	return devAttestationAllowed(devAppleAttestationEnv, "Apple development", releaseVersion, logger)
+}
+
+func devAttestationAllowed(envName, kind, releaseVersion string, logger *slog.Logger) bool {
+	if !envEnabled(envName) {
 		return false
 	}
-	if releaseVersion != "development" {
-		logger.Warn("ignoring emulator attestation opt-in in a release build", "env", devEmulatorAttestationEnv)
+	if releaseVersion != "development" && !strings.HasPrefix(releaseVersion, "development+") {
+		if logger != nil {
+			logger.Warn("ignoring dev attestation opt-in in a release build", "env", envName, "kind", kind)
+		}
 		return false
 	}
-	logger.Warn("accepting software emulator device-key attestation; development builds only", "env", devEmulatorAttestationEnv)
+	if logger != nil {
+		logger.Warn("accepting dev device-key attestation; development builds only", "env", envName, "kind", kind)
+	}
 	return true
+}
+
+func appleAllowedAppIDs() []string {
+	raw := strings.TrimSpace(os.Getenv(appleAttestAllowedAppIDsEnv))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func envEnabled(name string) bool {
@@ -4585,6 +4770,7 @@ type libraryMutationObserver struct {
 	artwork    *artwork.Service
 	wake       *jobWake
 	logger     *slog.Logger
+	liveGuide  liveGuideProviders
 }
 
 func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -4599,6 +4785,7 @@ func (o libraryMutationObserver) LibraryCreated(ctx context.Context, libraryID s
 		}
 	}
 	o.LibraryRootsChanged(ctx, libraryID, roots)
+	o.liveGuide.enqueue(ctx, o.wake, o.logger, libraryID)
 }
 
 func (o libraryMutationObserver) LibraryRootsChanged(ctx context.Context, libraryID store.LibraryID, roots []string) {
@@ -4646,6 +4833,7 @@ func (o libraryMutationObserver) LibraryRestored(ctx context.Context, libraryID 
 			o.logger.Warn("schedule reconcile after library restore failed", "library", string(libraryID), "error", err)
 		}
 	}
+	o.liveGuide.enqueue(ctx, o.wake, o.logger, libraryID)
 	roots, err := o.store.LibraryRoots(ctx, libraryID)
 	if err != nil {
 		o.logger.Warn("library roots unavailable after restore", "library", string(libraryID), "error", err)

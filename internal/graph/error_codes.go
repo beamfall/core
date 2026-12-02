@@ -89,6 +89,27 @@ const (
 	// It equals auth.DenialReasonAccessScheduleEnded, the value REST playback
 	// and media transports carry in their denial-reason header.
 	ErrorReasonAccessScheduleEnded ErrorReason = "ACCESS_SCHEDULE_ENDED"
+	// ErrorReasonUpdateRequired: a player-bound Device Session connected without
+	// declaring the player-display capability (ADR-0240 D2). Only playerBinding
+	// may be read until the display client updates.
+	ErrorReasonUpdateRequired ErrorReason = "UPDATE_REQUIRED"
+	// ErrorReasonDisplayOffline: a controller commanded a player display whose
+	// event stream is disconnected or has not sent a heartbeat within 60 s
+	// (ADR-0240 D9).
+	ErrorReasonDisplayOffline ErrorReason = "DISPLAY_OFFLINE"
+	// ErrorReasonDisplayInParty: a controller sent a non-stop D4 command to a
+	// player display that is currently joined to a party session (ADR-0240 D10).
+	ErrorReasonDisplayInParty ErrorReason = "DISPLAY_IN_PARTY"
+	// ErrorReasonHistoryMismatch: reportPlayback or deleteMyEngagement named,
+	// in expectedHistoryToken, a history token that is not the owner's current
+	// one: a deletion replaced it, or the Profile was deleted (CORE-3619, C6,
+	// C7). Nothing was written; the client drops the events it names.
+	ErrorReasonHistoryMismatch ErrorReason = "HISTORY_MISMATCH"
+	// ErrorReasonReportRejected: reportPlayback was refused for a reason a
+	// retry cannot change (unknown or hidden Media, an invalid argument). It
+	// keeps the refusal's code; the client removes the one event it answers
+	// (CORE-3619, C10).
+	ErrorReasonReportRejected ErrorReason = "REPORT_REJECTED"
 )
 
 // ErrorReasons returns the closed reason vocabulary in its documented order.
@@ -99,6 +120,11 @@ func ErrorReasons() []ErrorReason {
 		ErrorReasonRevealPINIncorrect,
 		ErrorReasonProfileMismatch,
 		ErrorReasonAccessScheduleEnded,
+		ErrorReasonUpdateRequired,
+		ErrorReasonDisplayOffline,
+		ErrorReasonDisplayInParty,
+		ErrorReasonHistoryMismatch,
+		ErrorReasonReportRejected,
 	}
 }
 
@@ -238,8 +264,14 @@ var clientErrorCodes = map[string]ErrorCode{
 	"sequence must be a string of at most 32 characters": ErrorCodeInvalid,
 	"index must be an integer from 0 to 2147483647":      ErrorCodeInvalid,
 
-	"admin password rejected":                                   ErrorCodeForbidden,
+	"admin password rejected": ErrorCodeForbidden,
+	// CORE-2992: Collection edits check authority in the handler.
+	"manager role required":                                     ErrorCodeForbidden,
+	"player display cannot run this operation":                  ErrorCodeForbidden,
+	"a private collection requires a profile":                   ErrorCodeForbidden,
 	"adult profile required to follow feeds":                    ErrorCodeForbidden,
+	"adult profile required to preview feeds":                   ErrorCodeForbidden,
+	"feed entry not found":                                      ErrorCodeNotFound,
 	"adult profile or manager role required":                    ErrorCodeForbidden,
 	"cannot change the current device role":                     ErrorCodeForbidden,
 	"incorrect passphrase or recovery key":                      ErrorCodeForbidden,
@@ -259,6 +291,9 @@ var clientErrorCodes = map[string]ErrorCode{
 	"only an adult profile can resolve an access request":              ErrorCodeForbidden,
 	"only an adult profile can respond to an extension request":        ErrorCodeForbidden,
 	"only an adult profile can revoke an access grant":                 ErrorCodeForbidden,
+	"only an adult profile can view managed live sessions":             ErrorCodeForbidden,
+	"command not permitted for managed session":                        ErrorCodeForbidden,
+	"manager access required to edit default Home template":            ErrorCodeForbidden,
 	// CORE-2725: a compatibility integration key binds an enabled adult Profile.
 	"only an enabled adult profile can hold an integration key": ErrorCodeForbidden,
 	"profile PIN required":                                           ErrorCodeForbidden,
@@ -268,36 +303,71 @@ var clientErrorCodes = map[string]ErrorCode{
 	"reveal PIN must be set before exporting your data":              ErrorCodeForbidden,
 	"session not controllable":                                       ErrorCodeForbidden,
 	"retry the offline pack build from the device that requested it": ErrorCodeForbidden,
+	"offline pack not servable":                                      ErrorCodeForbidden,
+	"unknown offline pack item":                                      ErrorCodeNotFound,
+	"partOrdinal must be a nonnegative integer":                      ErrorCodeInvalid,
+	"update required":                                                ErrorCodeForbidden,
+	"walk-up browsing is disabled":                                   ErrorCodeForbidden,
+	"bound player device cannot switch profiles":                     ErrorCodeForbidden,
+	"fixed session cannot switch profiles":                           ErrorCodeForbidden,
+	"player display cannot list profiles":                            ErrorCodeForbidden,
+	"player display cannot modify profile settings":                  ErrorCodeForbidden,
+	"player display cannot register a stage screen":                  ErrorCodeForbidden,
+	"player display cannot host a party":                             ErrorCodeForbidden,
+	"screen cannot play the current entry":                           ErrorCodeForbidden,
+	"target profile must be kind player":                             ErrorCodeInvalid,
+	"controllers apply to player profiles only":                      ErrorCodeInvalid,
+	"player profile cannot be a controller":                          ErrorCodeInvalid,
+	"profile cannot be in both include and exclude lists":            ErrorCodeInvalid,
+	"display cannot play this media":                                 ErrorCodeForbidden,
+	"player profile kind cannot be changed":                          ErrorCodeInvalid,
+	"profile kind cannot be changed to player":                       ErrorCodeInvalid,
+	"walk-up applies to player profiles only":                        ErrorCodeInvalid,
+	"device is revoked":                                              ErrorCodeInvalid,
 
 	"device revoked":  ErrorCodeUnauthenticated,
 	"invalid session": ErrorCodeUnauthenticated,
 
-	"access request already resolved":                                                              ErrorCodeConflict,
-	"follow the subscription first":                                                                ErrorCodeConflict, // CORE-2958
-	"no backup key is waiting to be saved":                                                         ErrorCodeConflict,
-	"the backup key changed; reveal it again":                                                      ErrorCodeConflict,
-	"encrypted library is already provisioned":                                                     ErrorCodeConflict,
+	"access request already resolved":                ErrorCodeConflict,
+	"display offline":                                ErrorCodeConflict,
+	"display in party":                               ErrorCodeConflict,
+	"display already in a party":                     ErrorCodeConflict,
+	"commandID already used for a different command": ErrorCodeConflict,
+	"follow the subscription first":                  ErrorCodeConflict, // CORE-2958
+	"no backup key is waiting to be saved":           ErrorCodeConflict,
+	"the backup key changed; reveal it again":        ErrorCodeConflict,
+	"encrypted library is already provisioned":       ErrorCodeConflict,
 	"this item was merged into another item as a Version; undo the merge to split it back":         ErrorCodeConflict,
 	"an item in this batch was later merged into another item as a Version; undo that merge first": ErrorCodeConflict,
-	"job is not terminal":                                                                          ErrorCodeConflict,
-	"job is terminal":                                                                              ErrorCodeConflict,
-	"This workflow is disabled in Console → Optional features.":                                    ErrorCodeConflict,
-	"no identification to refresh; use Fix Match first":                                            ErrorCodeConflict,
-	"extension request already resolved":                                                           ErrorCodeConflict,
-	"library is already provisioned":                                                               ErrorCodeConflict,
-	"library is not provisioned":                                                                   ErrorCodeConflict,
-	"library must be unsealed before rewrap":                                                       ErrorCodeConflict,
-	"no runnable job":                                                                              ErrorCodeConflict,
-	"offline pack is still building":                                                               ErrorCodeConflict,
-	"another offline pack build for the same selection is running; retry when it finishes":         ErrorCodeConflict,
-	"the previous offline pack build is still finishing; retry shortly":                            ErrorCodeConflict,
-	"queue has items; pass confirmReplace to replace it":                                           ErrorCodeConflict,
-	"the session is bound to another profile":                                                      ErrorCodeConflict,
-	"session has no active playback":                                                               ErrorCodeConflict,
-	"scan preview token was already used":                                                          ErrorCodeConflict,
-	"scan preview token has expired":                                                               ErrorCodeConflict,
-	"sonic analysis is not available on this server":                                               ErrorCodeConflict,
-	"scan preview is stale because the library changed":                                            ErrorCodeConflict,
+	"job is not terminal": ErrorCodeConflict,
+	"job is terminal":     ErrorCodeConflict,
+	"This workflow is disabled in Console → Optional features.":                            ErrorCodeConflict,
+	"no identification to refresh; use Fix Match first":                                    ErrorCodeConflict,
+	"extension request already resolved":                                                   ErrorCodeConflict,
+	"library is already provisioned":                                                       ErrorCodeConflict,
+	"library is not provisioned":                                                           ErrorCodeConflict,
+	"library must be unsealed before rewrap":                                               ErrorCodeConflict,
+	"no runnable job":                                                                      ErrorCodeConflict,
+	"offline pack is still building":                                                       ErrorCodeConflict,
+	"another offline pack build for the same selection is running; retry when it finishes": ErrorCodeConflict,
+	"the previous offline pack build is still finishing; retry shortly":                    ErrorCodeConflict,
+	"artwork changed while the pick was prepared; try again":                               ErrorCodeConflict, // CORE-3748
+	"queue has items; pass confirmReplace to replace it":                                   ErrorCodeConflict,
+	"eventID and expectedHistoryToken must be sent together":                               ErrorCodeInvalid,   // CORE-3619
+	"eventID is too long":                                                                  ErrorCodeInvalid,   // CORE-3619
+	"eventID must be printable ASCII without spaces":                                       ErrorCodeInvalid,   // CORE-3619
+	"a player-bound report cannot name a history token":                                    ErrorCodeInvalid,   // CORE-3619
+	"offline owner not found":                                                              ErrorCodeNotFound,  // CORE-3619
+	"offline ownership needs a Profile session":                                            ErrorCodeForbidden, // CORE-3619
+	"history token does not match":                                                         ErrorCodeConflict,  // CORE-3619
+	"offline report has no Device or session":                                              ErrorCodeInvalid,   // CORE-3619
+	"the Profile's history was deleted":                                                    ErrorCodeConflict,  // CORE-3619
+	"the session is bound to another profile":                                              ErrorCodeConflict,
+	"session has no active playback":                                                       ErrorCodeConflict,
+	"scan preview token was already used":                                                  ErrorCodeConflict,
+	"scan preview token has expired":                                                       ErrorCodeConflict,
+	"sonic analysis is not available on this server":                                       ErrorCodeConflict,
+	"scan preview is stale because the library changed":                                    ErrorCodeConflict,
 
 	"offline pack job did not produce a pack":    ErrorCodeInternal,
 	"playback rendition cache is not configured": ErrorCodeInternal,

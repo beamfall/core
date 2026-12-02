@@ -647,9 +647,11 @@ func nullInt64Ptr(v sql.NullInt64) *int64 {
 // memberships, and the merged Media leaves the trash; queue entries the merge
 // repointed point back, in an events transaction that commits just before
 // the catalog one. Copied favourites, ratings, watchlist entries and progress
-// stay on the survivor, as an entity merge's copies do. A merged Media
-// already purged is skipped; one outside the caller's scope, or whose file
-// has since left the survivor, gone missing or been replaced, refuses the undo.
+// stay on the survivor, as an entity merge's copies do. Scope is the live
+// scope resolved inside the write transaction. A merged Media already purged
+// is skipped; one outside that scope, or whose file has since left the
+// survivor, gone missing or been replaced, refuses the undo and leaves the
+// journal pending for an authorized retry.
 func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filter LibraryFilter, now time.Time) (BulkOpBatch, error) {
 	items, err := batchItems(ctx, s.catalogR, batchID)
 	if err != nil {
@@ -661,6 +663,13 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 	}
 	defer tx.Rollback()
 
+	if err := claimUndoBatchTx(ctx, tx, batchID, now); err != nil {
+		return BulkOpBatch{}, err
+	}
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return BulkOpBatch{}, err
+	}
 	// Check every item before replaying any, so a hidden item reads as not
 	// found rather than surfacing another item's file error first.
 	var pending []versionMergeRestored
@@ -670,42 +679,29 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 		if err := json.Unmarshal([]byte(item.PriorState), &state); err != nil {
 			return BulkOpBatch{}, err
 		}
-		if _, err := visibleMediaTx(ctx, tx, item.MediaID, filter); errors.Is(err, errMediaNotVisible) {
-			// A purged copy has nothing to restore. One the caller cannot see
-			// refuses the whole undo: skipping it would mark the batch undone
-			// while its file stays on the survivor, leaving no way to split it.
-			// A merge never spans Libraries, so the batch reads as not found.
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM media WHERE id = ?)`, item.MediaID).Scan(&exists); err != nil {
+		// A purged copy has nothing to restore. One the caller cannot see
+		// refuses the whole undo: skipping it would mark the batch undone
+		// while its file stays on the survivor, leaving no way to split it.
+		// A merge never spans Libraries, so the batch reads as not found.
+		if ok, err := undoMediaTargetTx(ctx, tx, item.MediaID, filter, live); err != nil || !ok {
+			if err != nil {
 				return BulkOpBatch{}, err
 			}
-			if exists {
-				return BulkOpBatch{}, ValidationError("batch not found")
-			}
 			continue
-		} else if err != nil {
-			return BulkOpBatch{}, err
 		}
-		// The caller must also pass the certification ceiling for the folded
-		// item and the survivor: Trash names neither when one is hidden, and
-		// an undo would rewrite the survivor's Versions and metadata.
-		if ok, err := certifiedMediaTx(ctx, tx, filter, item.MediaID, state.Survivor); err != nil {
+		// The survivor must pass the ceiling too: Trash names neither when
+		// one is hidden, and an undo rewrites its Versions and metadata.
+		if err := undoMediaCertifiedTx(ctx, tx, filter, live, state.Survivor); err != nil {
 			return BulkOpBatch{}, err
-		} else if !ok {
-			return BulkOpBatch{}, ValidationError("batch not found")
 		}
 		pending = append(pending, versionMergeRestored{item.MediaID, state})
 	}
 	var done []versionMergeRestored
 	for _, r := range pending {
-		if err := undoVersionMergeItemTx(ctx, tx, r.loser, r.state); err != nil {
+		if err := undoVersionMergeItemTx(ctx, tx, r.loser, r.state, now); err != nil {
 			return BulkOpBatch{}, err
 		}
 		done = append(done, r)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE op_batch SET undone_at_ms = ? WHERE id = ?`, timeToMillis(now), batchID); err != nil {
-		return BulkOpBatch{}, err
 	}
 	if err := clearVersionCopyEngagement(ctx, tx, batchID); err != nil {
 		return BulkOpBatch{}, err
@@ -734,10 +730,17 @@ func (s *Store) undoVersionMergeBatch(ctx context.Context, batchID string, filte
 			}
 		}
 	}
+	// Refuse an expired session before the queue repoints commit, so a policy
+	// refusal never needs the best-effort queue revert below.
+	if live.writeScope.session != "" {
+		if err := live.writeScope.checkDeadline(s.serverNow()); err != nil {
+			return BulkOpBatch{}, err
+		}
+	}
 	if err := etx.Commit(); err != nil {
 		return BulkOpBatch{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return BulkOpBatch{}, errors.Join(fmt.Errorf("version merge %s undo: catalog commit failed: %w", batchID, err),
 			s.revertQueueMovesLocked(ctx, done, false))
 	}
@@ -787,7 +790,7 @@ func (s *Store) revertQueueMovesLocked(ctx context.Context, items []versionMerge
 
 // undoVersionMergeItemTx puts one merged Media back as it was before the
 // merge, and the survivor back as it was before this Media joined it.
-func undoVersionMergeItemTx(ctx context.Context, tx *sql.Tx, loser MediaID, state versionMergeItemState) error {
+func undoVersionMergeItemTx(ctx context.Context, tx *sql.Tx, loser MediaID, state versionMergeItemState, now time.Time) error {
 	firstBefore, err := firstVersionFingerprintSQL(ctx, tx, state.Survivor)
 	if err != nil {
 		return err
@@ -821,7 +824,7 @@ func undoVersionMergeItemTx(ctx context.Context, tx *sql.Tx, loser MediaID, stat
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE media SET trashed_at_ms = NULL WHERE id = ?`, loser)
+	_, err = restoreMediaTx(ctx, tx, loser, now)
 	return err
 }
 

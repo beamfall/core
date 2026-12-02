@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,17 @@ type EventStore interface {
 	// EventOutboxChanged returns a channel closed by the next committed outbox
 	// write. Taken before a read and waited on after it, it never misses a write.
 	EventOutboxChanged() <-chan struct{}
+}
+
+// GroupSyncSubscriber delivers ephemeral Conductor group.sync signals in memory
+// to active /api/events SSE streams without touching the SQLite outbox.
+type GroupSyncSubscriber interface {
+	Subscribe() (<-chan store.GroupSyncPayload, func())
+}
+
+// SetGroupSyncHub wires the in-memory group.sync pub/sub hub for /api/events.
+func (s *Server) SetGroupSyncHub(hub GroupSyncSubscriber) {
+	s.groupSyncHub = hub
 }
 
 // eventFallbackPollInterval is how long an idle stream waits before it reads
@@ -163,6 +175,25 @@ type EventStreamObserver interface {
 	EventStreamClosed(session store.SessionID)
 }
 
+// EventStreamHeartbeatObserver is an optional extension of EventStreamObserver
+// notified when a session's event stream flushes a keepalive or event frame,
+// driving player-display presence heartbeats (ADR-0240 D9).
+type EventStreamHeartbeatObserver interface {
+	EventStreamHeartbeat(session store.SessionID)
+}
+
+// PlayerControllerEventStore is the optional slice of EventStore used to
+// evaluate Player Profile controller membership live per SSE event delivery.
+type PlayerControllerEventStore interface {
+	IsPlayerController(ctx context.Context, playerProfileID, callerProfileID store.ProfileID) (bool, error)
+}
+
+// PartyScreenEventStore is the optional slice of EventStore used to verify
+// active screen ownership on SSE subscriptions and party stage events.
+type PartyScreenEventStore interface {
+	PartyScreenOwnedBySession(ctx context.Context, screenID string, authSessionID store.SessionID) (bool, error)
+}
+
 // SetEventStreamObserver wires the observer told about session event streams.
 func (s *Server) SetEventStreamObserver(observer EventStreamObserver) {
 	s.streamObserver = observer
@@ -201,6 +232,19 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 		writeError(w, r, http.StatusServiceUnavailable, "event stream unavailable")
 		return
 	}
+	requestedScreenID := strings.TrimSpace(r.URL.Query().Get("screenID"))
+	if requestedScreenID != "" {
+		ps, ok := s.events.(PartyScreenEventStore)
+		if !ok || scope.SessionID == "" {
+			writeError(w, r, http.StatusNotFound, "screen not found")
+			return
+		}
+		owned, err := ps.PartyScreenOwnedBySession(r.Context(), requestedScreenID, scope.SessionID)
+		if err != nil || !owned {
+			writeError(w, r, http.StatusNotFound, "screen not found")
+			return
+		}
+	}
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -238,6 +282,12 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 	// next deadline (Scope re-check, keepalive, fallback read) comes due.
 	timer := time.NewTimer(fallback)
 	defer timer.Stop()
+	var syncCh <-chan store.GroupSyncPayload
+	if s.groupSyncHub != nil {
+		ch, unsub := s.groupSyncHub.Subscribe()
+		defer unsub()
+		syncCh = ch
+	}
 	// fresh marks a Scope derived during the current pass: the periodic
 	// re-check's. The handshake's Scope is not fresh: the header flush can block
 	// long enough for a revocation, so the first backlog re-derives it too.
@@ -270,7 +320,9 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 		// below has already closed this channel, so the wait cannot miss it.
 		changed := s.events.EventOutboxChanged()
 
-		next, wrote, err := s.drainEventsWith(ctx, w, flusher, cursor, beforeEmit, currentScope)
+		next, wrote, err := s.drainEventsForSession(ctx, w, flusher, cursor, beforeEmit, currentScope, func() (store.SessionID, store.LibraryFilter, string) {
+			return scope.SessionID, scope.PlaybackFilter(), requestedScreenID
+		})
 		fresh = false
 		if err != nil {
 			var readErr *eventOutboxReadError
@@ -283,6 +335,7 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 		readAt := time.Now()
 		if wrote {
 			lastWrite = readAt
+			s.notifyStreamHeartbeat(scope)
 		}
 
 		// Wait for a write, or for the fallback read to come due. The Scope
@@ -303,6 +356,7 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 					return // peer gone: release the handler
 				}
 				lastWrite = now
+				s.notifyStreamHeartbeat(scope)
 			}
 			if now.Sub(readAt) >= fallback {
 				break
@@ -313,6 +367,34 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request, beforeEmit 
 				return
 			case <-changed:
 				woken = true
+			case payload := <-syncCh:
+				if err := refreshScope(); err != nil {
+					return
+				}
+				fresh = false
+				if scope.ProfileID == "" || payload.ProfileID != scope.ProfileID {
+					continue
+				}
+				if payload.Item != "" {
+					if _, err := s.events.Media(ctx, payload.Item, scope.LibraryFilter()); err != nil {
+						continue
+					}
+				}
+				raw, err := json.Marshal(payload)
+				if err != nil {
+					continue
+				}
+				if err := writeSSEEvent(w, store.OutboxEvent{
+					AggregateType: store.OutboxAggregateGroup,
+					AggregateID:   payload.GroupID,
+					Kind:          store.GroupSyncKind,
+					Payload:       raw,
+				}); err != nil {
+					return
+				}
+				flusher.Flush()
+				lastWrite = time.Now()
+				s.notifyStreamHeartbeat(scope)
 			case <-timer.C:
 			}
 		}
@@ -335,16 +417,37 @@ func (s *Server) drainEvents(ctx context.Context, w http.ResponseWriter, flusher
 // something to act on, so an empty poll costs exactly one store read. It also
 // reports whether anything was written.
 func (s *Server) drainEventsWith(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, cursor int64, beforeEmit beforeEventEmit, scope func() (store.ProfileID, store.LibraryFilter, error)) (int64, bool, error) {
+	return s.drainEventsForSession(ctx, w, flusher, cursor, beforeEmit, scope, nil)
+}
+
+func (s *Server) drainEventsForSession(
+	ctx context.Context,
+	w http.ResponseWriter,
+	flusher http.Flusher,
+	cursor int64,
+	beforeEmit beforeEventEmit,
+	scope func() (store.ProfileID, store.LibraryFilter, error),
+	sessionExtras func() (store.SessionID, store.LibraryFilter, string),
+) (int64, bool, error) {
 	wrote := false
 	resolved := false
 	var profileID store.ProfileID
 	var filter store.LibraryFilter
+	var sessionID store.SessionID
+	var playbackFilter store.LibraryFilter
+	var requestedScreenID string
 	resolve := func() error {
 		if resolved {
 			return nil
 		}
 		var err error
 		profileID, filter, err = scope()
+		if err == nil && sessionExtras != nil {
+			sessionID, playbackFilter, requestedScreenID = sessionExtras()
+		} else {
+			playbackFilter = filter
+			playbackFilter.PlaybackGate = true
+		}
 		resolved = err == nil
 		return err
 	}
@@ -381,16 +484,20 @@ func (s *Server) drainEventsWith(ctx context.Context, w http.ResponseWriter, flu
 			cursor = event.Seq
 			currentProfileID := profileID
 			currentFilter := filter
+			currentPlaybackFilter := playbackFilter
 			if beforeEmit != nil {
 				currentProfileID, currentFilter, err = beforeEmit(ctx)
 				if err != nil {
 					return cursor, wrote, err
 				}
+				currentPlaybackFilter = currentFilter
+				currentPlaybackFilter.PlaybackGate = true
 			}
-			if !s.eventPermitted(ctx, event, currentProfileID, currentFilter) {
+			delivered, permitted := s.filterEventForSession(ctx, event, sessionID, currentProfileID, currentFilter, currentPlaybackFilter, requestedScreenID)
+			if !permitted {
 				continue
 			}
-			if err := writeSSEEvent(w, event); err != nil {
+			if err := writeSSEEvent(w, delivered); err != nil {
 				return cursor, wrote, err
 			}
 			wrote = true
@@ -446,30 +553,121 @@ func (e *eventOutboxReadError) Unwrap() error {
 //     not a reveal side-channel. Each entry of playingMediaIDs (the receiver's
 //     anchor set) is filtered the same way. A command with no Media (none
 //     resolved at issue time) skips the Media read and rides only the Profile gate.
+func (s *Server) notifyStreamHeartbeat(scope auth.Scope) {
+	if s.streamObserver == nil || scope.SessionID == "" || scope.APIKeyID != "" || scope.APITokenID != "" {
+		return
+	}
+	if hb, ok := s.streamObserver.(EventStreamHeartbeatObserver); ok {
+		hb.EventStreamHeartbeat(scope.SessionID)
+	}
+}
+
 func (s *Server) eventPermitted(ctx context.Context, event store.OutboxEvent, profileID store.ProfileID, filter store.LibraryFilter) bool {
+	_, permitted := s.filterEvent(ctx, event, profileID, filter)
+	return permitted
+}
+
+func (s *Server) filterEvent(ctx context.Context, event store.OutboxEvent, profileID store.ProfileID, filter store.LibraryFilter) (store.OutboxEvent, bool) {
+	pb := filter
+	pb.PlaybackGate = true
+	return s.filterEventForSession(ctx, event, "", profileID, filter, pb, "")
+}
+
+func (s *Server) filterEventForSession(ctx context.Context, event store.OutboxEvent, sessionID store.SessionID, profileID store.ProfileID, filter, playbackFilter store.LibraryFilter, requestedScreenID string) (store.OutboxEvent, bool) {
+	if event.AggregateType == store.OutboxAggregateParty {
+		var payload store.PartyStageEventPayload
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return event, false
+		}
+		if sessionID == "" || profileID == "" || payload.AuthSessionID != sessionID || payload.ProfileID != profileID {
+			return event, false
+		}
+		if requestedScreenID != "" && payload.ScreenID != requestedScreenID {
+			return event, false
+		}
+		if payload.Action != store.PartyStageActionReleased {
+			ps, ok := s.events.(PartyScreenEventStore)
+			if !ok {
+				return event, false
+			}
+			owned, err := ps.PartyScreenOwnedBySession(ctx, payload.ScreenID, sessionID)
+			if err != nil || !owned {
+				return event, false
+			}
+		}
+		if payload.MediaID != "" {
+			if _, err := s.events.Media(ctx, payload.MediaID, playbackFilter); err != nil {
+				payload.MediaID = ""
+				raw, err := json.Marshal(payload)
+				if err != nil {
+					return event, false
+				}
+				event.Payload = raw
+			}
+		}
+		return event, true
+	}
 	if event.AggregateType == store.OutboxAggregateSession {
 		var payload store.SessionControlPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false // malformed payload — fail closed, never over-deliver
+			return event, false // malformed payload — fail closed, never over-deliver
 		}
-		// Same-Profile gate: an empty subscriber Profile (admin token / scoped
-		// key without a Profile binding) never matches, so a non-Profile context
-		// is never delivered a session-control command.
-		if profileID == "" || payload.ProfileID != profileID {
-			return false
+		if profileID == "" {
+			return event, false
 		}
-		// Every Media the command names, the receiver's anchor set included,
-		// must be visible to this subscriber: one hidden entry withholds it.
-		named := payload.PlayingMediaIDs
+		if payload.ProfileID == profileID {
+			// Same-Profile gate: every Media the command names, the receiver's
+			// anchor set included, must be visible to this subscriber.
+			named := payload.PlayingMediaIDs
+			if payload.MediaID != "" {
+				named = append([]store.MediaID{payload.MediaID}, named...)
+			}
+			for _, mediaID := range named {
+				if _, err := s.events.Media(ctx, mediaID, filter); err != nil {
+					return event, false
+				}
+			}
+			return event, true
+		}
+		// Cross-Profile gate (ADR-0240 D4, D6): only live controllers of a
+		// Player Profile may observe its session-control events, and any
+		// Media outside the observing controller's LibraryFilter is redacted
+		// per D6 ("Private item" without MediaID / PlayingMediaIDs).
+		pc, ok := s.events.(PlayerControllerEventStore)
+		if !ok {
+			return event, false
+		}
+		isCtrl, err := pc.IsPlayerController(ctx, payload.ProfileID, profileID)
+		if err != nil || !isCtrl {
+			return event, false
+		}
+		redacted := false
 		if payload.MediaID != "" {
-			named = append([]store.MediaID{payload.MediaID}, named...)
-		}
-		for _, mediaID := range named {
-			if _, err := s.events.Media(ctx, mediaID, filter); err != nil {
-				return false
+			if _, err := s.events.Media(ctx, payload.MediaID, filter); err != nil {
+				payload.MediaID = ""
+				redacted = true
 			}
 		}
-		return true
+		if len(payload.PlayingMediaIDs) > 0 {
+			visiblePlaying := make([]store.MediaID, 0, len(payload.PlayingMediaIDs))
+			for _, mediaID := range payload.PlayingMediaIDs {
+				if _, err := s.events.Media(ctx, mediaID, filter); err == nil {
+					visiblePlaying = append(visiblePlaying, mediaID)
+				} else {
+					redacted = true
+				}
+			}
+			payload.PlayingMediaIDs = visiblePlaying
+		}
+		if redacted {
+			payload.PrivateItem = true
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return event, false
+			}
+			event.Payload = raw
+		}
+		return event, true
 	}
 	if event.AggregateType == store.OutboxAggregateGroup {
 		// Group Conductor sync signals are Profile-gated: each row names one
@@ -482,18 +680,18 @@ func (s *Server) eventPermitted(ctx context.Context, event store.OutboxEvent, pr
 		// session on a member Profile never learns a restricted item's identity.
 		var payload store.GroupSyncPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false // malformed payload — fail closed, never over-deliver
+			return event, false // malformed payload — fail closed, never over-deliver
 		}
 		if profileID == "" || payload.ProfileID != profileID {
-			return false
+			return event, false
 		}
 		if payload.Item == "" {
-			return true
+			return event, true
 		}
 		if _, err := s.events.Media(ctx, payload.Item, filter); err != nil {
-			return false
+			return event, false
 		}
-		return true
+		return event, true
 	}
 	if event.AggregateType == store.OutboxAggregateExtension {
 		// Parental extension-request outcome (ADR-0039 §2.3 step 6) is Profile-gated
@@ -504,9 +702,9 @@ func (s *Server) eventPermitted(ctx context.Context, event store.OutboxEvent, pr
 		// observes another Profile's extension outcome, fail-closed.
 		var payload store.ExtensionEventPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false // malformed payload — fail closed, never over-deliver
+			return event, false // malformed payload — fail closed, never over-deliver
 		}
-		return profileID != "" && payload.ProfileID == profileID
+		return event, profileID != "" && payload.ProfileID == profileID
 	}
 	if event.AggregateType == store.OutboxAggregateInvalidation {
 		// Server-initiated client-cache invalidation is
@@ -519,28 +717,35 @@ func (s *Server) eventPermitted(ctx context.Context, event store.OutboxEvent, pr
 		// Profile's invalidation, fail-closed.
 		var payload store.InvalidationPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false // malformed payload — fail closed, never over-deliver
+			return event, false // malformed payload — fail closed, never over-deliver
 		}
-		return profileID != "" && payload.ProfileID == profileID
+		return event, profileID != "" && payload.ProfileID == profileID
+	}
+	if event.AggregateType == store.OutboxAggregateBackup {
+		// Scheduled-backup outcomes are operator signals for webhooks
+		// (ADR-0192 §6); the admin console reads backup status through the
+		// graph. Without this branch the catch-all below would hand them to
+		// every session, so they are withheld from SSE, fail-closed.
+		return event, false
 	}
 	if event.AggregateType != store.OutboxAggregateMedia {
-		return true
+		return event, true
 	}
 	if event.Kind == store.MediaEventDeleted {
 		var payload store.MediaDeletedPayload
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false // malformed payload — fail closed, never over-deliver
+			return event, false // malformed payload — fail closed, never over-deliver
 		}
 		visible, err := s.events.LibraryVisible(ctx, payload.LibraryID, filter)
 		if err != nil {
-			return false
+			return event, false
 		}
-		return visible
+		return event, visible
 	}
 	if _, err := s.events.Media(ctx, store.MediaID(event.AggregateID), filter); err != nil {
-		return false
+		return event, false
 	}
-	return true
+	return event, true
 }
 
 // resumeCursor reads the reconnection cursor: the SSE standard Last-Event-ID

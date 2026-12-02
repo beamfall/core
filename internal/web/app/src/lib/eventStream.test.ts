@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createEventStreamParser, openEventStream } from "./eventStream";
+import {
+  createEventStreamParser,
+  EventFrameTooLargeError,
+  MAX_EVENT_FRAME_CHARS,
+  openEventStream,
+} from "./eventStream";
 
 function streamResponse(chunks: string[], status = 200): Response {
   const encoder = new TextEncoder();
@@ -31,7 +36,60 @@ describe("createEventStreamParser", () => {
   });
 });
 
+describe("createEventStreamParser limits", () => {
+  it("refuses a line that never ends instead of buffering it forever", () => {
+    const feed = createEventStreamParser(() => {});
+    const piece = "x".repeat(1024 * 1024);
+    feed("data: ");
+    for (let sent = 0; sent < MAX_EVENT_FRAME_CHARS - piece.length; sent += piece.length) {
+      feed(piece);
+    }
+    expect(() => {
+      feed(piece);
+      feed(piece);
+    }).toThrow(EventFrameTooLargeError);
+  });
+
+  it("refuses a frame whose data lines never reach a blank line", () => {
+    const feed = createEventStreamParser(() => {});
+    const line = `data: ${"y".repeat(1023)}\n`;
+    expect(() => {
+      for (let sent = 0; sent <= MAX_EVENT_FRAME_CHARS; sent += 1024) feed(line);
+    }).toThrow(EventFrameTooLargeError);
+  });
+});
+
 describe("openEventStream", () => {
+  it("closes the response when a frame is refused or the consumer throws", async () => {
+    vi.useFakeTimers();
+    const cancelled: unknown[] = [];
+    const openStream = (chunk: string) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(chunk));
+          },
+          cancel(reason) {
+            cancelled.push(reason);
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(openStream("event: a\ndata: 1\n\n"))
+      .mockResolvedValue(new Response("", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const close = openEventStream("/api/events", {
+      onEvent: () => {
+        throw new Error("consumer bug");
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    close();
+    expect(cancelled).toHaveLength(1);
+  });
+
   it("delivers a named event that EventSource.onmessage would never see", async () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
       streamResponse(["id: 3\nevent: scan.finished\ndata: {}\n\n"]),
@@ -133,5 +191,80 @@ describe("openEventStream", () => {
     await vi.waitFor(() => expect(states).toEqual(["reconnecting"]));
     close();
     expect(onEvent).not.toHaveBeenCalled();
+  });
+
+  it("invokes onAuthError and retries with backoff on 401/403", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ message: "unauthorized" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const onAuthError = vi.fn();
+    const onState = vi.fn();
+    const close = openEventStream("/api/events", {
+      onEvent: () => {},
+      onState,
+      onAuthError,
+    });
+    await vi.waitFor(() =>
+      expect(onAuthError).toHaveBeenCalledWith(401, { message: "unauthorized" }),
+    );
+    expect(onState).toHaveBeenCalledWith("reconnecting");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    close();
+  });
+
+  it("suppresses onAuthError and onRefused when closed while reading the error body", async () => {
+    let releaseAuthJson!: (value: unknown) => void;
+    let releaseRefusedJson!: (value: unknown) => void;
+    const authResponse = {
+      status: 401,
+      ok: false,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () =>
+        new Promise((resolve) => {
+          releaseAuthJson = resolve;
+        }),
+    } as unknown as Response;
+    const refusedResponse = {
+      status: 409,
+      ok: false,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () =>
+        new Promise((resolve) => {
+          releaseRefusedJson = resolve;
+        }),
+    } as unknown as Response;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => authResponse),
+    );
+    const onAuthError = vi.fn();
+    const closeAuth = openEventStream("/api/events", { onEvent: () => {}, onAuthError });
+    await vi.waitFor(() => expect(releaseAuthJson).toBeTypeOf("function"));
+    closeAuth();
+    releaseAuthJson({ message: "unauthorized" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onAuthError).not.toHaveBeenCalled();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => refusedResponse),
+    );
+    const onRefused = vi.fn();
+    const closeRefused = openEventStream("/api/events", { onEvent: () => {}, onRefused });
+    await vi.waitFor(() => expect(releaseRefusedJson).toBeTypeOf("function"));
+    closeRefused();
+    releaseRefusedJson({ reason: "PROFILE_MISMATCH" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onRefused).not.toHaveBeenCalled();
   });
 });

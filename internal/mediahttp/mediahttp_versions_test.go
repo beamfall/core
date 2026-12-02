@@ -195,6 +195,7 @@ func checkRuntimePlaylist(t *testing.T, playlist *httptest.ResponseRecorder, wan
 func TestDirectServesNegotiatedVersionFile(t *testing.T) {
 	st := storetest.Open(t)
 	dir := t.TempDir()
+	addLibraryRoot(t, st, "library-local", dir)
 	defaultPath := filepath.Join(dir, "Night Harbor (2004) - 4K.mkv")
 	selectedPath := filepath.Join(dir, "Night Harbor (2004) - 1080p.mkv")
 	otherPath := filepath.Join(dir, "Coastline (1998).mkv")

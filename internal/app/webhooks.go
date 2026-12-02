@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -61,28 +62,38 @@ const webhookArtworkLimit = 8 << 20
 type webhookArtwork struct {
 	store   *store.Store
 	artwork *artwork.Service
+	// visibleHook runs between the visibility read and the attachment
+	// open. Tests only.
+	visibleHook func()
 }
 
 func (w webhookArtwork) Artwork(ctx context.Context, id store.MediaID) (*webhook.Artwork, error) {
-	media, err := w.store.Media(ctx, id, store.LibraryFilter{AllLibraries: true})
-	if err != nil {
-		return nil, err
-	}
-	encrypted, err := w.store.LibraryEncrypted(ctx, media.LibraryID)
-	if err != nil || encrypted {
-		return nil, err
-	}
-	served, ok := w.artwork.ResolveSlot(id, artwork.SlotPoster)
-	if !ok {
+	owner := store.ExpectedArtworkOwner(ctx)
+	if owner == "" {
 		return nil, nil
 	}
-	path, err := w.artwork.ArtworkDerivative(ctx, id, served, webhookArtworkBucket)
-	if err != nil {
+	// The unrevealed full grant hides restricted Libraries, so a Library
+	// restricted after the event never has its artwork sent off the server.
+	if _, err := w.store.Media(ctx, id, store.LibraryFilter{AllLibraries: true}); err != nil {
 		return nil, err
 	}
+	if w.visibleHook != nil {
+		w.visibleHook()
+	}
+	// The read above is only a fast path: the owner guard that opens the
+	// file refuses a restricted Library under its own reservation.
+	ctx = store.WithUnrevealedArtwork(ctx)
 	// Read through an os.Root so a link swapped into the artwork tree cannot
 	// point the read outside its directory.
-	file, err := os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+	var file *os.File
+	err := w.artwork.WithArtworkDerivative(ctx, id, id, owner, false, artwork.SlotPoster, webhookArtworkBucket, func(_ string, path string) error {
+		var err error
+		file, err = os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+		return err
+	})
+	if errors.Is(err, store.ErrArtworkProtected) || errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

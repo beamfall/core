@@ -54,6 +54,18 @@ func TestIntegrationAuthenticationOptInScopeRevocationAndReveal(t *testing.T) {
 	if err != nil || scope.SessionKind != store.SessionKindIntegration {
 		t.Fatalf("IntegrationScope = %+v, %v", scope, err)
 	}
+	profile, err := st.Profile(ctx, "profile-default")
+	if err != nil || profile.OwnerID == "" || scope.OwnerID != profile.OwnerID {
+		t.Fatalf("integration session owner = %q, Profile owner = %q, %v", scope.OwnerID, profile.OwnerID, err)
+	}
+	_, keyToken, err := st.CreateCompatIntegrationKey(ctx, "profile-default", "owner-check", []store.IntegrationScope{store.IntegrationScopeRead}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyScope, err := svc.IntegrationScope(ctx, keyToken, store.IntegrationScopeRead)
+	if err != nil || keyScope.IntegrationKeyID == "" || keyScope.OwnerID != profile.OwnerID {
+		t.Fatalf("integration key scope = %+v, %v", keyScope, err)
+	}
 	if err := st.SetSessionRevealed(ctx, scope.SessionID, true); err != nil {
 		t.Fatal(err)
 	}

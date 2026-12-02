@@ -54,6 +54,15 @@ function requestSignal(signal?: AbortSignal): AbortSignal | undefined {
 // it was made for, and the server refuses one that no longer matches.
 const PROFILE_HEADER = "X-Beamfall-Profile";
 let expectedProfileID: string | undefined;
+
+export interface ExpectedSessionIdentity {
+  profileID: string;
+  revealed: boolean;
+  deviceRole?: string;
+  profile?: string;
+}
+
+let expectedIdentity: ExpectedSessionIdentity | undefined;
 let profileMismatchHandler: (() => void) | undefined;
 
 /**
@@ -62,6 +71,20 @@ let profileMismatchHandler: (() => void) | undefined;
  */
 export function setExpectedProfile(profileID?: string): void {
   expectedProfileID = profileID || undefined;
+}
+
+/**
+ * Record the current bound session identity (including `revealed`, `deviceRole`,
+ * and `profile`) alongside `setExpectedProfile` so non-hook callers can guard
+ * against same-Profile Reveal / role changes (CORE-2845).
+ */
+export function setExpectedIdentity(identity?: ExpectedSessionIdentity): void {
+  expectedIdentity = identity ? { ...identity } : undefined;
+}
+
+/** The live session identity this tab expects, if registered by SessionProvider. */
+export function getExpectedIdentity(): ExpectedSessionIdentity | undefined {
+  return expectedIdentity;
 }
 
 /**
@@ -108,6 +131,41 @@ export function noteProfileRefusal(
   if (sentProfile === undefined || sentProfile !== expectedProfileID) return;
   if (!isProfileMismatch(status, payload)) return;
   profileMismatchHandler?.();
+}
+
+/** The closed reason a managed Profile's session carries once its access
+ * schedule has ended (CORE-2950): a 403 whose GraphQL error, or REST body,
+ * names ACCESS_SCHEDULE_ENDED. The session stays valid. */
+export const ACCESS_SCHEDULE_ENDED = "ACCESS_SCHEDULE_ENDED";
+
+function carriesAccessScheduleEnded(status: number, payload: unknown): boolean {
+  if (status !== 403 || typeof payload !== "object" || payload === null) return false;
+  const body = payload as { reason?: unknown; errors?: { extensions?: { reason?: unknown } }[] };
+  if (body.reason === ACCESS_SCHEDULE_ENDED) return true;
+  if (!Array.isArray(body.errors)) return false;
+  return body.errors.some((error) => error?.extensions?.reason === ACCESS_SCHEDULE_ENDED);
+}
+
+/** Whether `err` is the refusal for a managed Profile whose access schedule ended. */
+export function isAccessScheduleEnded(err: unknown): boolean {
+  return err instanceof ApiError && carriesAccessScheduleEnded(err.status, err.payload);
+}
+
+let accessEndedHandler: (() => void) | undefined;
+
+/**
+ * Register what a schedule-ended refusal for the Profile this tab shows does
+ * (the session spine reads the identity again and shows the ended state).
+ * Call with no argument to unregister.
+ */
+export function setAccessEndedHandler(handler?: () => void): void {
+  accessEndedHandler = handler;
+}
+
+function noteAccessEnded(sentProfile: string | undefined, status: number, payload: unknown): void {
+  if (sentProfile === undefined || sentProfile !== expectedProfileID) return;
+  if (!carriesAccessScheduleEnded(status, payload)) return;
+  accessEndedHandler?.();
 }
 
 let requestGuard: ((path: string) => void) | undefined;
@@ -183,7 +241,10 @@ export function setAdminUnlockHandler(handler?: AdminUnlockHandler): void {
 }
 
 function graphqlErrorStatus(messages: readonly string[]): number {
-  const matched = messages.map((message) => GRAPHQL_AUTH_STATUS[message.trim().toLowerCase()]);
+  const matched = messages.map((message) => {
+    const known = message.trim().toLowerCase();
+    return Object.hasOwn(GRAPHQL_AUTH_STATUS, known) ? GRAPHQL_AUTH_STATUS[known] : undefined;
+  });
   return matched.find((status) => status !== undefined) ?? 200;
 }
 
@@ -291,6 +352,7 @@ async function requestJSON<T>(
     if (!response.ok) {
       const payload = parseErrorPayload(bytes);
       noteProfileRefusal(sentProfile, response.status, payload);
+      noteAccessEnded(sentProfile, response.status, payload);
       throw new ApiError(`${method} ${path} failed`, response.status, payload);
     }
     const body = parseJSONBody<T>(bytes, path, response.status);
@@ -576,9 +638,17 @@ function httpURLs(value: unknown): string[] {
   });
 }
 
-/** Fetch the Navigation Manifest (the Viewer's nav + layout document). */
+export function clientTimeZone(): string | undefined {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+}
+
+/** Fetch the Navigation Manifest in the Viewer’s local time zone. */
 export function getManifest<T = unknown>(signal?: AbortSignal): Promise<T> {
-  return getJSON<T>("/api/manifest", signal);
+  const zone = clientTimeZone();
+  return getJSON<T>(
+    zone ? `/api/manifest?timeZone=${encodeURIComponent(zone)}` : "/api/manifest",
+    signal,
+  );
 }
 
 import { type EventStreamState, openEventStream } from "./eventStream";
@@ -600,11 +670,13 @@ export function subscribeEvents(
   onEvent: (event: MessageEvent) => void,
   onError?: (err: Event) => void,
   onState?: (state: EventStreamState) => void,
+  onAuthError?: (status: number, payload: unknown) => void,
 ): () => void {
   return openEventStream("/api/events", {
     onEvent,
     onError,
     onState,
+    onAuthError,
     // Each connection names the Profile this tab shows, and the server ends a
     // stream whose session moved to another one; the refused reconnect reloads
     // the tab (CORE-2923).

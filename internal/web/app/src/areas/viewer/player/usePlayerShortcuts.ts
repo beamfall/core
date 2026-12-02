@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { PlaybackMarker } from "@/lib/graphql/types";
 import { chapterSeekTarget } from "../lib/transport";
+import type { PartPlayback } from "./partTimeline";
 import {
   type FrameClock,
   frameStepTarget,
@@ -11,6 +12,7 @@ import {
   stepSpeed,
   subtitleToggleId,
 } from "./playerShortcuts";
+import { fadeBaseVolume } from "./trackFade";
 import type { MenuOption } from "./useLiveTracks";
 
 // The player's window keydown listener (CORE-1682). Keys resolve through the
@@ -18,11 +20,15 @@ import type { MenuOption } from "./useLiveTracks";
 // native. The latest handlers ride a ref so the listener subscribes once.
 export interface PlayerShortcutHandlers {
   videoRef: React.RefObject<HTMLVideoElement | null>;
-  skipInterval: number;
+  skipBack: number;
+  skipForward: number;
   speeds: readonly number[];
   /** Where a speed step goes when the player keeps a persisted speed (CORE-2960). */
   setSpeed?: (speed: number) => void;
   markers: PlaybackMarker[];
+  /** Song seconds per stream second under an applied tempo; Marker times are song seconds. */
+  songScale?: number;
+  multipart?: PartPlayback;
   togglePlay: () => void;
   toggleFullscreen: () => void;
   toggleMute: () => void;
@@ -135,13 +141,13 @@ function apply(
     case "jumpForward":
       return h.seekBy(JUMP_SECONDS);
     case "skipBack":
-      return h.seekBy(-h.skipInterval);
+      return h.seekBy(-h.skipBack);
     case "skipForward":
-      return h.seekBy(h.skipInterval);
+      return h.seekBy(h.skipForward);
     case "volumeUp":
-      return h.setVolume((video?.volume ?? 0) + 0.05);
+      return h.setVolume((video ? fadeBaseVolume(video) : 0) + 0.05);
     case "volumeDown":
-      return h.setVolume((video?.volume ?? 0) - 0.05);
+      return h.setVolume((video ? fadeBaseVolume(video) : 0) - 0.05);
     case "toggleMute":
       return h.toggleMute();
     case "toggleFullscreen":
@@ -179,14 +185,18 @@ function apply(
       return;
     }
     case "previousChapter":
-    case "nextChapter":
-      return seekTo(
-        chapterSeekTarget(
-          h.markers,
-          video?.currentTime ?? 0,
-          shortcut.action === "nextChapter" ? 1 : -1,
-        ),
+    case "nextChapter": {
+      // Markers and the multipart position are song seconds; the <video> plays stream seconds.
+      const scale =
+        h.songScale && h.songScale > 0 && Number.isFinite(h.songScale) ? h.songScale : 1;
+      const target = chapterSeekTarget(
+        h.markers,
+        h.multipart?.position() ?? (video?.currentTime ?? 0) * scale,
+        shortcut.action === "nextChapter" ? 1 : -1,
       );
+      if (h.multipart && target !== null) return h.multipart.seek(target);
+      return seekTo(target === null ? null : target / scale);
+    }
     case "previousItem":
       return h.onPreviousInQueue?.();
     case "nextItem":
@@ -196,6 +206,8 @@ function apply(
     case "nextVisual":
       return h.onNextVisual?.();
     case "seekPercent":
+      if (h.multipart)
+        return h.multipart.seek((h.multipart.durationSeconds * (shortcut.percent ?? 0)) / 100);
       if (video && Number.isFinite(video.duration) && video.duration > 0) {
         seekTo((video.duration * (shortcut.percent ?? 0)) / 100);
       }

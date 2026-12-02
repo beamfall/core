@@ -1,11 +1,15 @@
 import type { ClientPref, PlaybackMarker } from "@/lib/graphql/types";
 import {
+  containerSkipKey,
   containerSpeedKey,
+  mediaSpeedKey,
   PLAYBACK_SPEED_MAX,
   PLAYBACK_SPEED_MIN,
   PREF_KEYS,
+  parseContainerSkip,
   parsePlaybackSpeed,
 } from "../lib/preferences";
+import { fadeOutGain } from "./trackFade";
 
 // Listening controls for the audio stage (CORE-2960): speed, removing long
 // pauses and the sleep timer. Pure helpers; the hooks live in useListening.ts.
@@ -28,20 +32,76 @@ export function speedValue(value: number): string {
 
 export interface ResolvedSpeed {
   speed: number;
+  /** Whether the item's own Media speed decided it (CORE-3012). */
+  fromMedia: boolean;
   /** Whether the container Entity's own speed decided it. */
   fromContainer: boolean;
 }
 
 /**
- * The speed for an item: its container Entity's override, else the Profile's
- * default, else 1×. A malformed or out-of-range value falls to the next level.
+ * The speed for an item: its own Media speed, else its container Entity's
+ * override, else the Profile's default, else 1×. A malformed or out-of-range
+ * value falls to the next level.
  */
-export function resolveSpeed(prefs: readonly ClientPref[], containerID: string): ResolvedSpeed {
+export function resolveSpeed(
+  prefs: readonly ClientPref[],
+  containerID: string,
+  mediaID = "",
+): ResolvedSpeed {
   const value = (key: string) =>
     key ? parsePlaybackSpeed(prefs.find((pref) => pref.key === key)?.value) : "";
+  const media = value(mediaSpeedKey(mediaID));
+  if (media) return { speed: Number(media), fromMedia: true, fromContainer: false };
   const container = value(containerSpeedKey(containerID));
-  if (container) return { speed: Number(container), fromContainer: true };
-  return { speed: Number(value(PREF_KEYS.playbackSpeedDefault) || 1), fromContainer: false };
+  if (container) return { speed: Number(container), fromMedia: false, fromContainer: true };
+  return {
+    speed: Number(value(PREF_KEYS.playbackSpeedDefault) || 1),
+    fromMedia: false,
+    fromContainer: false,
+  };
+}
+
+/** The seconds skipped at the start and end of an item (CORE-3670). */
+export interface ContainerSkips {
+  first: number;
+  last: number;
+}
+
+/** An item's container Entity skips from the Profile's preferences; 0 for none. */
+export function resolveContainerSkips(
+  prefs: readonly ClientPref[],
+  containerID: string,
+): ContainerSkips {
+  const value = (edge: "first" | "last") => {
+    const key = containerSkipKey(edge, containerID);
+    return key ? parseContainerSkip(prefs.find((pref) => pref.key === key)?.value) : 0;
+  };
+  return { first: value("first"), last: value("last") };
+}
+
+/**
+ * The skips that apply to an item of `duration` seconds. Offsets that would
+ * leave nothing to play (together as long as the item) are ignored, so a
+ * short item still plays whole; an unknown duration skips nothing.
+ */
+export function effectiveSkips(skips: ContainerSkips, duration: number): ContainerSkips {
+  if (!Number.isFinite(duration) || duration <= 0) return { first: 0, last: 0 };
+  if (skips.first + skips.last >= duration) return { first: 0, last: 0 };
+  return skips;
+}
+
+/**
+ * Where playback should jump on starting an item: the skip-first offset when
+ * it starts at 0 or inside the skipped range, else null (a resume past the
+ * range, or an explicit later start, is left alone).
+ */
+export function skipFirstTarget(position: number, skipFirst: number): number | null {
+  return skipFirst > 0 && position < skipFirst ? skipFirst : null;
+}
+
+/** Whether the playhead has reached the skip-last cutoff, so the item should end. */
+export function skipLastReached(position: number, duration: number, skipLast: number): boolean {
+  return skipLast > 0 && Number.isFinite(duration) && position >= duration - skipLast;
 }
 
 /** A silent span of the item, in file seconds (the element's own clock). */
@@ -151,7 +211,11 @@ export function chapterSleep(
 }
 
 export const SLEEP_MINUTES = [15, 30, 45, 60] as const;
-/** The volume fades out over the timer's last seconds, then playback pauses. */
+/**
+ * The volume fades out over the timer's last seconds, then playback pauses: at
+ * most this long, and a quarter of the timer when it is set with less than
+ * four times that left.
+ */
 export const SLEEP_FADE_SECONDS = 10;
 /**
  * End of item pauses this many listening seconds before the end, so the queue
@@ -180,7 +244,16 @@ export function sleepRemaining(
   return Math.max(0, timer.kind === "item" ? left - SLEEP_END_LEAD_SECONDS : left);
 }
 
-/** The share of the listener's volume left as the timer runs out. */
-export function sleepFade(remaining: number): number {
-  return Math.min(1, Math.max(0, remaining / SLEEP_FADE_SECONDS));
+/** How long the fade lasts for a timer set with `total` listening seconds left. */
+export function sleepFadeSeconds(total: number): number {
+  return Math.min(SLEEP_FADE_SECONDS, Math.max(0, total / 4));
+}
+
+/**
+ * The share of the listener's volume left with `remaining` seconds to go, for
+ * a fade that began `from` seconds out: equal power, the Play now fade's curve.
+ */
+export function sleepFade(remaining: number, from: number): number {
+  if (!(from > 0) || remaining >= from) return 1;
+  return fadeOutGain(1 - Math.max(0, remaining) / from);
 }

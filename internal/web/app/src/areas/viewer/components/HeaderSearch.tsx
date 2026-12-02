@@ -1,6 +1,11 @@
 import { Play, Search } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
+import {
+  itemMatchesLens,
+  useExperienceLens,
+  withExperienceModeParam,
+} from "@/components/chrome/experienceLens";
 import { Autocomplete } from "@/components/ui/astryx-primitives";
 import type { SearchResultItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useI18n } from "@/lib/i18n";
@@ -19,7 +24,13 @@ import {
 } from "../lib/searchRows";
 import { isSpoilerCandidate, useSpoilerGuard } from "../lib/spoilerGuard";
 import { useLiveSearch, useSearchShortcut } from "../lib/useLiveSearch";
-import { type PlayerNavState, playQueueOf, queueWindow } from "../lib/watchQueue";
+import {
+  navTitleFor,
+  type PlayerNavState,
+  playQueueOf,
+  queueWindow,
+  rememberFullCatalogQueue,
+} from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
 
 /** One action on a result row: open the item, or play it. */
@@ -44,34 +55,39 @@ export function HeaderSearch() {
   const navigate = useNavigate();
   const location = useLocation();
   const identity = useViewerIdentity();
+  const { activeLens, libraryIDFilter, mode: lensMode } = useExperienceLens();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const highlighted = useRef<Cell | undefined>(undefined);
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
-  const live = useLiveSearch(query, "keyword");
+  const live = useLiveSearch(query, "keyword", libraryIDFilter);
   useSearchShortcut(inputRef);
+
+  const scopedItems = useMemo(
+    () => (live.items ?? []).filter((item) => itemMatchesLens(item, activeLens)),
+    [live.items, activeLens],
+  );
 
   const groups = useMemo<CellGroup[]>(
     () =>
-      groupSearchRows((live.items ?? []).slice(0, HEADER_SEARCH_ROWS), t, [
-        displayLocale,
-        locale,
-      ]).map((group) => ({
-        key: group.key,
-        label: group.label,
-        items: group.rows.flatMap((item) =>
-          searchRowPlayPath(item)
-            ? [
-                { item, play: false },
-                { item, play: true },
-              ]
-            : [{ item, play: false }],
-        ),
-      })),
-    [live.items, t, displayLocale, locale],
+      groupSearchRows(scopedItems.slice(0, HEADER_SEARCH_ROWS), t, [displayLocale, locale]).map(
+        (group) => ({
+          key: group.key,
+          label: group.label,
+          items: group.rows.flatMap((item) =>
+            searchRowPlayPath(item)
+              ? [
+                  { item, play: false },
+                  { item, play: true },
+                ]
+              : [{ item, play: false }],
+          ),
+        }),
+      ),
+    [scopedItems, t, displayLocale, locale],
   );
-  const total = live.items?.length ?? 0;
+  const total = scopedItems.length;
   const settled = live.items !== null && !live.loading;
   // Until a new query settles the rows on show answer the previous one, so they
   // cannot be picked.
@@ -95,16 +111,22 @@ export function HeaderSearch() {
   function activate(cell: Cell) {
     const { item } = cell;
     if (cell.play) {
-      const state: PlayerNavState = { title: item.title };
+      const state: PlayerNavState = { title: navTitleFor(identity, item.title) };
       // A one-item queue still goes, so it ends an earlier Play all queue.
       if (identity && queue.length > 0) {
-        state.queue = queueWindow(queue, item.id);
+        const windowed = queueWindow(queue, item.id);
+        const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
+        state.queue = windowed;
         state.queueIdentity = identity;
+        if (catalogKey) state.catalogKey = catalogKey;
       }
       navigate(searchRowPlayPath(item), { state });
     } else {
       navigate(searchRowOpenPath(item), {
-        state: item.kind === "media" ? { title: item.title } : entityLinkState(item, identity),
+        state:
+          item.kind === "media"
+            ? { title: navTitleFor(identity, item.title) }
+            : entityLinkState(item, identity),
       });
     }
   }
@@ -112,7 +134,7 @@ export function HeaderSearch() {
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === "Enter" && live.term && (stale || !highlighted.current)) {
       event.preventDefault();
-      navigate(searchPagePath(live.term));
+      navigate(withExperienceModeParam(searchPagePath(live.term), lensMode));
     } else if (event.key === "Escape" && !panelOpen && query) {
       event.preventDefault();
       setQuery("");
@@ -166,7 +188,7 @@ export function HeaderSearch() {
           spellCheck={false}
           placeholder={t("searchPlaceholder")}
           onKeyDown={onKeyDown}
-          className="h-10 w-10 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-raised)] pr-2 pl-9 text-sm text-[var(--text-primary)] transition-[width,border-color] placeholder:text-transparent max-sm:focus:w-full focus:placeholder:text-[var(--text-muted)] sm:w-56 sm:placeholder:text-[var(--text-muted)] 2xl:w-64 2xl:pr-7 2xl:focus:w-80"
+          className="h-10 w-10 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-raised)] px-0 text-sm text-transparent transition-[width,border-color] placeholder:text-transparent max-sm:focus:w-full max-sm:focus:pr-2 max-sm:focus:pl-9 focus:text-[var(--text-primary)] focus:placeholder:text-[var(--text-muted)] sm:w-56 sm:pr-2 sm:pl-9 sm:text-[var(--text-primary)] sm:placeholder:text-[var(--text-muted)] 2xl:w-64 2xl:pr-7 2xl:focus:w-80 max-sm:[&:not(:focus)]:[&::-webkit-search-cancel-button]:hidden"
         />
         {!query && (
           <kbd

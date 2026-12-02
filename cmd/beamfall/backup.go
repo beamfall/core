@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -200,10 +201,26 @@ func restore(ctx context.Context, args []string, stdout io.Writer) error {
 	if strings.TrimSpace(cfg.DataDir) == "" {
 		return fmt.Errorf("--data-dir is required")
 	}
-	if err := refuseServerLock(cfg.DataDir); err != nil {
+	cfg.DataDir = filepath.Clean(cfg.DataDir)
+	release, err := lockOfflineDataDir(cfg.DataDir, false)
+	newTarget := errors.Is(err, os.ErrNotExist)
+	if err != nil && !newTarget {
 		return err
 	}
+	if release != nil {
+		defer release()
+	}
 	if rollbackManifest != "" {
+		if newTarget {
+			if err := store.VerifyMigrationSnapshot(ctx, rollbackManifest); err != nil {
+				return err
+			}
+			release, err = lockOfflineDataDir(cfg.DataDir, true)
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
 		previous, err := store.RollbackMigrationSnapshot(ctx, rollbackManifest, cfg.DataDir)
 		if err != nil {
 			return err
@@ -239,15 +256,34 @@ func restore(ctx context.Context, args []string, stdout io.Writer) error {
 	if err := store.VerifyBackupManifest(ctx, manifest); err != nil {
 		return err
 	}
+	if newTarget {
+		release, err = lockOfflineDataDir(cfg.DataDir, true)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if err := store.PreflightRestoreIdentity(ctx, manifest, cfg.DataDir, replaceIdentity); err != nil {
 		return err
 	}
-	snapshot, err := snapshotRestoreDataDir(cfg.DataDir)
+	snapshot, err := replaceRestoreDataDir(ctx, manifest, cfg.DataDir)
 	if err != nil {
 		return err
 	}
-	if err := restoreBackupFn(ctx, manifest, cfg.DataDir); err != nil {
-		return rollbackFailedRestoreDataDir(cfg.DataDir, snapshot, err)
+	restored, err := handoffRestoreLock(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer restored()
+	if newTarget {
+		// Keep any data a competing owner created before we took the lock.
+		entries, err := os.ReadDir(snapshot)
+		if err == nil && len(entries) == 1 && entries[0].Name() == serverLockName {
+			// #nosec G703 -- snapshot is generated beside the operator's data directory; its only entry is the lock we still hold.
+			if err := os.RemoveAll(snapshot); err == nil {
+				snapshot = ""
+			}
+		}
 	}
 	if stdout != nil {
 		if snapshot == "" {
@@ -257,17 +293,6 @@ func restore(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 	}
 	return nil
-}
-
-func snapshotRestoreDataDir(dataDir string) (string, error) {
-	_, err := os.ReadDir(dataDir)
-	if os.IsNotExist(err) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return snapshotRestoreDataDirTo(dataDir, newRestoreSnapshotPath(dataDir))
 }
 
 // newRestoreSnapshotPath names the rollback copy a restore renames the live
@@ -294,7 +319,8 @@ func snapshotRestoreDataDirTo(dataDir, snapshot string) (string, error) {
 		}
 		if rollbackSyncErr := syncRestoreDataDirRoot(dataDir); rollbackSyncErr != nil {
 			return "", fmt.Errorf(
-				"snapshot restore data directory sync failed: %w; original data was restored at %s, but syncing the rollback failed: %v",
+				"%w: snapshot restore data directory sync failed: %w; original data was restored at %s, but syncing the rollback failed: %v",
+				errStagedRestoreUnsafe,
 				err,
 				dataDir,
 				rollbackSyncErr,
@@ -306,19 +332,6 @@ func snapshotRestoreDataDirTo(dataDir, snapshot string) (string, error) {
 }
 
 func rollbackFailedRestoreDataDir(dataDir, snapshot string, restoreErr error) error {
-	if snapshot == "" {
-		// #nosec G703 -- dataDir is operator-supplied CLI/env input and is
-		// inspected only to report where a failed restore was preserved.
-		_, err := os.Lstat(dataDir)
-		if err == nil {
-			return fmt.Errorf("restore failed: %w; no original data directory existed; failed restore remains at %s", restoreErr, dataDir)
-		}
-		if os.IsNotExist(err) {
-			return fmt.Errorf("restore failed: %w; no original or failed restore data directory exists at %s", restoreErr, dataDir)
-		}
-		return fmt.Errorf("restore failed: %w; no original data directory existed; failed restore recovery location %s could not be inspected: %v", restoreErr, dataDir, err)
-	}
-
 	failedRestore := ""
 	// #nosec G703 -- every writer of cfg.DataDir in this package is
 	// operator-supplied CLI/env input (a -data-dir flag or BEAMFALL_DATA_DIR);
@@ -376,14 +389,16 @@ func rollbackFailedRestoreDataDir(dataDir, snapshot string, restoreErr error) er
 	if err := syncRestoreDataDirRoot(dataDir); err != nil {
 		if failedRestore == "" {
 			return fmt.Errorf(
-				"restore failed: %w; original data was restored at %s and no failed restore directory was created, but syncing the rollback failed: %v",
+				"%w: restore failed: %w; original data was restored at %s and no failed restore directory was created, but syncing the rollback failed: %v",
+				errStagedRestoreUnsafe,
 				restoreErr,
 				dataDir,
 				err,
 			)
 		}
 		return fmt.Errorf(
-			"restore failed: %w; original data was restored at %s and failed restore is preserved at %s, but syncing the rollback failed: %v",
+			"%w: restore failed: %w; original data was restored at %s and failed restore is preserved at %s, but syncing the rollback failed: %v",
+			errStagedRestoreUnsafe,
 			restoreErr,
 			dataDir,
 			failedRestore,

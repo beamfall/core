@@ -1,3 +1,4 @@
+// feature:profile-settings
 import type { ReactNode } from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -93,6 +94,30 @@ function renderPage() {
 const SLOW_FLOW_TIMEOUT = 15_000;
 
 describe("ProfileSettingsPage", () => {
+  it("sets each skip direction and can disable smart rewind", async () => {
+    vi.mocked(fetchClientPrefs).mockResolvedValue([{ key: "playback.skip-interval", value: "45" }]);
+    const user = userEvent.setup();
+    renderPage();
+    await showAdvanced(user);
+
+    for (const [label, key, option] of [
+      ["Skip back", "playback.skip-back", "15s"],
+      ["Skip forward", "playback.skip-forward", "Media default"],
+    ]) {
+      const select = screen.getByRole("combobox", { name: label });
+      expect(select).toHaveTextContent("45");
+      await user.click(select);
+      await user.click(await screen.findByRole("option", { name: option }));
+      expect(setClientPref).toHaveBeenCalledWith(key, key.endsWith("back") ? "15" : "default");
+    }
+
+    const rewind = screen.getByRole("switch", { name: "Smart rewind for spoken audio" });
+    expect(rewind).toBeChecked();
+    await user.click(rewind);
+    expect(setClientPref).toHaveBeenCalledWith("playback.smart-rewind", "off");
+    expect(rewind).not.toBeChecked();
+  });
+
   it("hydrates toggles from clientPrefs and persists a self-service change", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -276,15 +301,15 @@ describe("ProfileSettingsPage", () => {
     expect(setClientPref).toHaveBeenCalledWith("playback.downstream-audio", "surround");
   });
 
-  it("persists the global skip interval preference", async () => {
+  it("persists a forward interval from the media default", async () => {
     const user = userEvent.setup();
     renderPage();
     await showAdvanced(user);
 
-    await user.click(await screen.findByLabelText("Skip buttons"));
+    await user.click(await screen.findByLabelText("Skip forward"));
     await user.click(await screen.findByRole("option", { name: "30s" }));
 
-    expect(setClientPref).toHaveBeenCalledWith("playback.skip-interval", "30");
+    expect(setClientPref).toHaveBeenCalledWith("playback.skip-forward", "30");
   });
 
   it("labels trim silence as long-pause removal and persists the toggle", async () => {
@@ -304,12 +329,14 @@ describe("ProfileSettingsPage", () => {
 
     await screen.findByRole("switch", { name: "Skip intros" });
     expect(screen.queryByRole("switch", { name: "Remove long pauses" })).toBeNull();
-    expect(screen.queryByLabelText("Skip buttons")).toBeNull();
+    expect(screen.queryByLabelText("Skip back")).toBeNull();
+    expect(screen.queryByLabelText("Skip forward")).toBeNull();
     expect(screen.queryByLabelText("Audio output")).toBeNull();
 
     await showAdvanced(user);
     expect(screen.getByRole("switch", { name: "Remove long pauses" })).toBeVisible();
-    expect(screen.getByLabelText("Skip buttons")).toBeVisible();
+    expect(screen.getByLabelText("Skip back")).toBeVisible();
+    expect(screen.getByLabelText("Skip forward")).toBeVisible();
     expect(screen.getByLabelText("Audio output")).toBeVisible();
   });
 
@@ -322,7 +349,8 @@ describe("ProfileSettingsPage", () => {
     renderPage();
 
     const trim = await screen.findByRole("switch", { name: "Remove long pauses" });
-    expect(screen.getByLabelText("Skip buttons")).toBeVisible();
+    expect(screen.getByLabelText("Skip back")).toBeVisible();
+    expect(screen.getByLabelText("Skip forward")).toBeVisible();
     expect(screen.queryByLabelText("Audio output")).toBeNull();
 
     // Turning it back to the default does not make it vanish mid-edit.
@@ -338,12 +366,26 @@ describe("ProfileSettingsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("hides recommendations opt-in for a managed Profile and shows the managed note", async () => {
+  it("shows only the ADR-0082 §37 harmless subset for a managed Profile and shows the managed note", async () => {
     setProfileKind("managed");
     renderPage();
 
-    await screen.findByRole("switch", { name: "Skip intros" });
+    expect(await screen.findByRole("switch", { name: "Skip intros" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Skip recaps" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Skip credits" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Skip ads" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Default playback speed")).toBeInTheDocument();
+    expect(screen.getByLabelText("Ask if anyone is still watching")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Reduce motion" })).toBeInTheDocument();
+
     expect(screen.queryByRole("switch", { name: "Personalized recommendations" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Show advanced settings" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Play intros and previews first" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Hide watched" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Hide details of unwatched items" })).toBeNull();
+    expect(screen.queryByLabelText("Theme")).toBeNull();
+    expect(screen.queryByLabelText("Color scheme")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Colour" })).toBeNull();
     expect(screen.getByText(/set by the person who runs the server/i)).toBeInTheDocument();
   });
 

@@ -42,9 +42,12 @@ var originalScopedFields = []string{
 	"ambientqueue",
 	"associatesubscriptionentry",
 	"followfeed",
+	"previewfeed", // CORE-3672
 	"refreshsubscription",
 	"setsubscriptiondownloadpolicy",
 	"subscriptionentries",
+	"notification",
+	"subscriptionnotificationsettings",
 	"subscriptionfollow", // CORE-2959: viewer-safe follow state and route
 	"apikeys",
 	"apitokens",
@@ -74,6 +77,7 @@ var originalScopedFields = []string{
 	"consoleconfig",
 	"capabilitystates",           // POWERTOOLS-9 (ADR-0124 §5): capability runtime-state read
 	"setcapabilityenabled",       // POWERTOOLS-9 (ADR-0124 §5): audited Workflow-capability toggle
+	"controlrenderersession",     // CORE-3309 (ADR-0151 D1-D3, ADR-0240 D3): revision-checked renderer session control
 	"controlsession",             // AV-3 (ADR-0035 §7): cross-device transport mutation
 	"formgroup",                  // AV-4 (ADR-0035 §8): Ambient Group Conductor — form group
 	"joingroup",                  // AV-4 (ADR-0035 §8): join group with calibrated offset+latency
@@ -106,28 +110,40 @@ var originalScopedFields = []string{
 	"createmarker",
 	"createprofile",
 	"currentsession",
+	"playerbinding",
+	"playercontrollers",
+	"playerdisplays",
+	"playerprofiles",
+	"setdeviceplayerbinding",
+	"cleardeviceplayerbinding",
+	"setplayerwalkup",
+	"setplayercontrollers",
 	"deletelibrary",
-	"trashedlibraries",     // CORE-1201: deleted Libraries that can still be restored
-	"restorelibrary",       // CORE-1201: bring a deleted Library back
-	"purgelibrary",         // CORE-1201: permanently remove a deleted Library
-	"webhooks",             // CORE-1697: console-managed webhook endpoints
-	"webhookdeliveries",    // CORE-1697: webhook delivery log
-	"webhooksettings",      // CORE-1697: shared webhook options
-	"savewebhook",          // CORE-1697: add or edit a webhook endpoint
-	"deletewebhook",        // CORE-1697: remove a webhook endpoint
-	"testwebhook",          // CORE-1697: send one test notification
-	"setwebhooksettings",   // CORE-1697: save shared webhook options
-	"serverlogs",           // CORE-1716: recent redacted server log lines
-	"agentcatalog",         // CORE-2096: self-describing field catalog for agents
-	"diagnosticsbundle",    // CORE-2097: runtime diagnostics and text profiles
-	"stagedrestore",        // CORE-1720: the restore staged for the next start
-	"inspectbackup",        // CORE-1720: decrypt a backup set and report its contents
-	"stagerestore",         // CORE-1720: stage a restore for the next start
-	"cancelstagedrestore",  // CORE-1720: drop a staged restore
-	"backupkeystatus",      // CORE-2032: whether the backup key still has to be saved
-	"revealbackupkey",      // CORE-2032: reveal the backup key to save
-	"acknowledgebackupkey", // CORE-2032: confirm the backup key is saved
-	"deletemanagedpath",    // WEB-5C (ADR-0061): manager-scoped recoverable managed file/folder delete
+	"trashedlibraries",        // CORE-1201: deleted Libraries that can still be restored
+	"restorelibrary",          // CORE-1201: bring a deleted Library back
+	"purgelibrary",            // CORE-1201: permanently remove a deleted Library
+	"webhooks",                // CORE-1697: console-managed webhook endpoints
+	"webhookdeliveries",       // CORE-1697: webhook delivery log
+	"webhooksettings",         // CORE-1697: shared webhook options
+	"savewebhook",             // CORE-1697: add or edit a webhook endpoint
+	"deletewebhook",           // CORE-1697: remove a webhook endpoint
+	"testwebhook",             // CORE-1697: send one test notification
+	"setwebhooksettings",      // CORE-1697: save shared webhook options
+	"serverlogs",              // CORE-1716: recent redacted server log lines
+	"agentcatalog",            // CORE-2096: self-describing field catalog for agents
+	"diagnosticsbundle",       // CORE-2097: runtime diagnostics and text profiles
+	"stagedrestore",           // CORE-1720: the restore staged for the next start
+	"inspectbackup",           // CORE-1720: decrypt a backup set and report its contents
+	"stagerestore",            // CORE-1720: stage a restore for the next start
+	"cancelstagedrestore",     // CORE-1720: drop a staged restore
+	"backupkeystatus",         // CORE-2032: whether the backup key still has to be saved
+	"revealbackupkey",         // CORE-2032: reveal the backup key to save
+	"acknowledgebackupkey",    // CORE-2032: confirm the backup key is saved
+	"backupstatus",            // CORE-0778: backup banners, update gate and last drill
+	"acknowledgebackupbanner", // CORE-0778: dismiss a backup failure banner
+	"setbackupupgradegate",    // CORE-0778: soft or hard update gate
+	"verifybackupnow",         // CORE-0778: run the restore drill
+	"deletemanagedpath",       // WEB-5C (ADR-0061): manager-scoped recoverable managed file/folder delete
 	"deletemarker",
 	"deletetag",
 	"deletemyengagement",
@@ -181,6 +197,10 @@ var originalScopedFields = []string{
 	"libraryentities", // CORE-2362: a Library's Entities by browse kind
 	"libraryitems",    // CORE-1190: full library browse read
 	"livesessions",
+	"managedlivesessions", // ADR-0242 §2.3: adult-Profile read of managed-Profile live sessions
+	"offlineowner",        // CORE-3619 C8: session Profile's owner ID and history token
+	"livesources",         // ADR-0244 D2: a live Library's lineup with now/next
+	"liveschedule",        // ADR-0244 D2: bounded guide-window read
 	"hostmetrics",
 	"playhistory",
 	"playstats",
@@ -212,6 +232,7 @@ var originalScopedFields = []string{
 	"myplayhistory", // CORE-1703: the caller's own plays
 	"myplaystats",   // CORE-1703: the caller's own play stats
 	"mysessions",
+	"issueofflinepackdownloadgrant",
 	"offlinepacks",            // MUSIC-6 (ADR-0098 area 6): own Offline Packs + fetch tokens
 	"createofflinepack",       // MUSIC-6 (ADR-0098 area 6): build a pack from an opaque target
 	"revokeofflinepack",       // MUSIC-6 (ADR-0098 area 6): revoke an owned pack
@@ -265,13 +286,17 @@ var originalScopedFields = []string{
 	"partymove",
 	"partyremove",
 	"partyrestore",
+	"partyskip",
 	"partyadvance",
 	"partyplayback",
 	"partyremoveparticipant",
 	"partyscreenregister",
 	"partyscreenreport",
 	"partyscreenticker",
+	"partyscreendisplay",
 	"partyscreendrop",
+	"partyscreenadddisplay",
+	"partyscreenlead",
 	"playqueue",
 	"queueadd",
 	"queueaddmany",
@@ -326,6 +351,10 @@ var originalScopedFields = []string{
 	"search",
 	"searchentities",
 	"searchfeeds",
+	"trendingfeeds",     // CORE-3554
+	"feedcategories",    // CORE-2966
+	"categoryfeeds",     // CORE-2966
+	"followsuggestions", // CORE-2966
 	"searchresult",
 	"semanticcapability",
 	"setaccessschedule",
@@ -349,6 +378,8 @@ var originalScopedFields = []string{
 	"setrating",                 // CORE-1194: personal rating set/clear
 	"setcontinuewatchinghidden", // CORE-2039: remove from / restore to Continue Watching, keeping progress
 	"setfollow",
+	"setfollownotifications",
+	"setsubscriptionnotificationsettings",
 	"setfollownewentryroute", // CORE-2958: per-follow new-entry route (own Profile)
 	"setlibraryaiindexing",
 	"skipdetectionenabled",    // ENR-7 (ADR-0048 Decision 3/6): per-Library skip-detection toggle (read)
@@ -426,11 +457,22 @@ var originalScopedFields = []string{
 	"requestaccess",         // managed Profile raises a request (mutation)
 	"resolveaccessrequest",  // adult resolves (grant/deny), first-responder-wins (mutation)
 	// ADR-0113 §2.3: per-title access grant (adult exception list + revoke).
-	"accessgrantsforprofile", // adult or managed Profile lists active grants
-	"revokeaccessgrant",      // adult revokes a grant (mutation)
-	"homelayout",             // CORE-1972: read the calling Profile's Home layout
-	"sethomelayout",          // CORE-1972: save the calling Profile's Home order and hidden shelves
-	"resethomelayout",        // CORE-1972: return the calling Profile's Home to the default
+	"accessgrantsforprofile",   // adult or managed Profile lists active grants
+	"revokeaccessgrant",        // adult revokes a grant (mutation)
+	"homefocus",                // CORE-3664: read the calling Profile's Focus configuration
+	"savehomefocus",            // CORE-3664: save modes and schedule
+	"switchhomefocus",          // CORE-3664: switch modes manually or clear the override
+	"sethomemediaview",         // CORE-3664: select the device's Home media view
+	"homelayout",               // CORE-1972: read the calling Profile's Home layout
+	"sethomelayout",            // CORE-1972: save the calling Profile's Home order and hidden shelves
+	"resethomelayout",          // CORE-1972: return the calling Profile's Home to the default
+	"homeconfig",               // Home Studio: read effective Home config or owner template
+	"homefilterschema",         // Home Studio: dynamic filter vocabulary and pinnables
+	"previewhomeshelf",         // Home Studio: live preview of an unsaved shelf
+	"savehomeconfig",           // Home Studio: save session Profile's Home config
+	"resethomeconfig",          // Home Studio: reset session Profile's Home config
+	"savedefaulthometemplate",  // Home Studio: save server-wide default Home template
+	"resetdefaulthometemplate", // Home Studio: clear server-wide default Home template
 }
 
 // TestActionRegistryMatchesDispatch is the self-check for the registry split:
@@ -987,6 +1029,9 @@ func TestAPITokenTiersBoundConsoleFields(t *testing.T) {
 			case store.APITokenAccessAgent:
 				want = !agentTokenDenied[field]
 			}
+			if sessionOnlyReads[field] && !adminTokenOps[field] {
+				want = false
+			}
 			body := `{"query":"` + kind + ` { ` + fieldHandlerRegistry[field].wireName + ` }"}`
 			_, errs := post(t, handler, body, authorize)
 			refused := len(errs) > 0 && errs[0].Message == "admin session required"
@@ -998,6 +1043,11 @@ func TestAPITokenTiersBoundConsoleFields(t *testing.T) {
 	for field := range agentTokenDenied {
 		if !adminFields[field] && !suppressedDispatchFields[field] {
 			t.Errorf("agentTokenDenied %q is not a Console field", field)
+		}
+	}
+	for field := range sessionOnlyReads {
+		if !adminFields[field] || mutationFields[field] {
+			t.Errorf("sessionOnlyReads %q is not a Console read", field)
 		}
 	}
 	for field := range diagnosticsTokenMutations {

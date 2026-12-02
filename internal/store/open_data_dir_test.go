@@ -226,7 +226,7 @@ const (
 func holdInOtherProcess(t *testing.T, kind, path string) (release func()) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldDatabase$") // #nosec G204 G702 -- re-runs this test binary
-	cmd.Env = append(os.Environ(), holdDatabaseEnv+"="+kind+":"+path)
+	cmd.Env = append(os.Environ(), holdDatabaseEnv+"="+kind+":"+path, helperCoverDirEnv(t))
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -291,8 +291,8 @@ func TestRequireExistingAcceptsCatalogOfRunningServer(t *testing.T) {
 	if !strings.Contains(before, "catalog.db-wal") {
 		t.Fatalf("running server holds no catalog -wal:\n%s", before)
 	}
-	if err := requireExistingDataDir(context.Background(), dataDir); err != nil {
-		t.Fatalf("requireExistingDataDir on a running server's data dir: %v", err)
+	if err := RequireExistingDataDir(context.Background(), dataDir); err != nil {
+		t.Fatalf("RequireExistingDataDir on a running server's data dir: %v", err)
 	}
 	if after := snapshotTree(t, dbDir); after != before {
 		t.Fatalf("probe changed the running server's database files:\nbefore:\n%s\nafter:\n%s", before, after)
@@ -325,12 +325,12 @@ func TestRequireExistingProbeNeverWritesBesideCatalog(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(dbDir, 0o700) }) // #nosec G302 -- restores the test directory for removal
 				before := snapshotTree(t, dbDir)
 				wantBeamfall := kind == "store" && slices.Contains(sidecars, "-wal")
-				err := requireExistingDataDir(context.Background(), dataDir)
+				err := RequireExistingDataDir(context.Background(), dataDir)
 				if wantBeamfall && err != nil {
-					t.Fatalf("requireExistingDataDir refused a Beamfall catalog: %v", err)
+					t.Fatalf("RequireExistingDataDir refused a Beamfall catalog: %v", err)
 				}
 				if !wantBeamfall && !errors.Is(err, ErrNoDataDir) {
-					t.Fatalf("requireExistingDataDir error = %v, want ErrNoDataDir", err)
+					t.Fatalf("RequireExistingDataDir error = %v, want ErrNoDataDir", err)
 				}
 				if after := snapshotTree(t, dbDir); after != before {
 					t.Fatalf("probe changed the db directory:\nbefore:\n%s\nafter:\n%s", before, after)
@@ -363,4 +363,13 @@ func heldDatabaseFiles(t *testing.T, kind string) map[string][]byte {
 		files[suffix] = data
 	}
 	return files
+}
+
+// helperCoverDirEnv gives a re-executed test binary its own coverage
+// directory. A helper that writes counters into the parent's GOCOVERDIR, or
+// exits abruptly mid-write, corrupts the parent's coverage teardown, which
+// panics in processPod under go test -coverprofile (CORE-3663).
+func helperCoverDirEnv(t *testing.T) string {
+	t.Helper()
+	return "GOCOVERDIR=" + t.TempDir()
 }

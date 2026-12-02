@@ -483,7 +483,7 @@ func (h *Handler) mergeApply(ctx context.Context, scope auth.Scope, req request)
 	if libraryID == "" || keep == "" {
 		return BatchResultInfo{}, clientError("libraryID and keepMediaID are required")
 	}
-	batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), store.MediaID(keep), scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), store.MediaID(keep), scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BatchResultInfo{}, err
 	}
@@ -530,7 +530,7 @@ func (h *Handler) mergeEntities(ctx context.Context, scope auth.Scope, req reque
 	if winner == "" || loser == "" {
 		return BatchResultInfo{}, clientError("winnerEntityID and loserEntityID are required")
 	}
-	batch, err := h.store.MergeEntities(ctx, store.EntityID(winner), store.EntityID(loser), scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.MergeEntities(ctx, store.EntityID(winner), store.EntityID(loser), scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BatchResultInfo{}, err
 	}

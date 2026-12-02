@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/beamfall/core/internal/encderiv"
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/governor"
+	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/store"
 	"github.com/fsnotify/fsnotify"
 )
@@ -37,6 +39,15 @@ type Transcoder interface {
 	// synthesized VOD playlist (seek-ahead and rendition-switch restarts land
 	// here).
 	StartHLSSegments(ctx context.Context, src, dir string, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
+}
+
+// styledSubtitleExtractor is a transcoder that can pull a styled (ASS/SSA)
+// subtitle stream and its file's font attachments, so a text burn-in renders
+// with libass in the script's own fonts. *ffmpeg.Runner satisfies it.
+type styledSubtitleExtractor interface {
+	ExtractStyledSubtitle(ctx context.Context, path string, index int) ([]byte, error)
+	SubtitleFontIndexes(ctx context.Context, path string) ([]int, error)
+	ExtractSubtitleFont(ctx context.Context, path string, index int) ([]byte, error)
 }
 
 type transcodeCodecSupporter interface {
@@ -80,8 +91,19 @@ const (
 	// seekLookaheadSegments is how far past the produced frontier a request
 	// may wait for the running transcode instead of forcing a restart.
 	seekLookaheadSegments = 3
-	sessionIdleTimeout    = 5 * time.Minute
-	fileWaitTimeout       = 15 * time.Second
+	// Time-based lookahead for keyframe timelines where encoder GOPs are short
+	// (1–2s), preventing unnecessary remux/transcode restarts on small forward
+	// seeks or 10s merged-segment prefetches (CORE-0023).
+	encodeSeekLookahead = 16 * time.Second
+	copySeekLookahead   = 30 * time.Second
+	// Encode-ahead pacing thresholds (CORE-0022): pause the live encoder when
+	// it has produced encodeAheadHighWater segments past the client's playhead
+	// with no waiting requests, and resume when the playhead approaches within
+	// encodeAheadLowWater segments of the produced frontier.
+	encodeAheadHighWater = 16
+	encodeAheadLowWater  = 6
+	sessionIdleTimeout   = 5 * time.Minute
+	fileWaitTimeout      = 15 * time.Second
 	// safetyPollInterval is the coarse re-check cadence in the event-driven
 	// waitForFile: long enough that it is not a busy-poll (the old loop spun at
 	// 100ms), short enough that a missed/coalesced fsnotify event still resolves
@@ -178,7 +200,62 @@ type encoderRun struct {
 	carry       *encoderStart
 	transfer    *encoderStart
 	waiting     atomic.Int32
+	pauseMu     sync.Mutex
+	paused      atomic.Bool
+	resumedAt   atomic.Int64 // UnixNano of last Resume(); floors stall check
 	live        *encderiv.LiveRun
+}
+
+func (r *encoderRun) pauseIfIdle() {
+	if r == nil || r.proc == nil {
+		return
+	}
+	r.pauseMu.Lock()
+	defer r.pauseMu.Unlock()
+	if r.paused.Load() || r.waiting.Load() > 0 {
+		return
+	}
+	if r.proc.Pause() {
+		r.paused.Store(true)
+		// Recheck waiting under pauseMu after publishing paused=true: paired
+		// with waitForEncoder's waiting.Add(1) -> resumeIfPaused() paused.Load(),
+		// sequentially consistent atomics guarantee at least one side observes
+		// the other and wakes the encoder immediately.
+		if r.waiting.Load() > 0 {
+			r.resumedAt.Store(time.Now().UnixNano())
+			_ = r.proc.Resume()
+			r.paused.Store(false)
+		}
+	}
+}
+
+func (r *encoderRun) resumeIfPaused() {
+	if r == nil || r.proc == nil {
+		return
+	}
+	if !r.paused.Load() {
+		return
+	}
+	r.pauseMu.Lock()
+	defer r.pauseMu.Unlock()
+	if !r.paused.Load() {
+		return
+	}
+	// Record the stall-timer floor BEFORE clearing paused so a concurrent
+	// watchForStall tick can never observe paused==false with a stale timestamp.
+	r.resumedAt.Store(time.Now().UnixNano())
+	_ = r.proc.Resume()
+	r.paused.Store(false)
+}
+
+func (r *encoderRun) lastProgressAt() time.Time {
+	progressed := r.proc.ProgressedAt()
+	if resumed := r.resumedAt.Load(); resumed > 0 {
+		if t := time.Unix(0, resumed); t.After(progressed) {
+			return t
+		}
+	}
+	return progressed
 }
 
 func (r *encoderRun) exitedChan() <-chan struct{} {
@@ -229,6 +306,7 @@ type hlsSession struct {
 	cutoffCtx             context.Context
 	cancelCutoff          context.CancelFunc
 	admitted              bool
+	device                store.DeviceID
 	library               store.LibraryID
 	profile               store.ProfileID
 	loadProfile           func(context.Context, store.ProfileID) (store.Profile, error)
@@ -254,11 +332,17 @@ type hlsSession struct {
 	sourceOwner           *sourceGenerationOwner
 	sourceGeneration      string
 	durationSeconds       int
+	requestedFrontier     int
 	rungs                 []Rung
 	audioProfile          ffmpeg.AudioProfile
 	audioStreamIndex      *int
 	sourceVideo           VideoSignal
 	burnSubtitleIndex     int
+	// burnSubtitleFile and burnFontsDir are the extracted styled subtitle
+	// script and its embedded fonts when the burned stream is ASS/SSA text;
+	// empty for a bitmap burn-in, which overlays the stream directly.
+	burnSubtitleFile string
+	burnFontsDir     string
 	// encodePolicy is the Console encode policy this session started under
 	// (CORE-2452); nil when the transcoder applies none.
 	encodePolicy *ffmpeg.EncodePolicy
@@ -331,6 +415,10 @@ type hlsSession struct {
 	// means the session holds no live process (or the governor is unwired).
 	transcodeLease *governor.TranscodeLease
 	charged        bool
+	watcherMu      sync.Mutex
+	watcher        *sessionWatcher
+	sharedGroup    *sharedGroup
+	sharedDir      string
 	// run is the generation of the current or most recent process (proc).
 	run *encoderRun
 	// lastCrashed records that the most recent process exit was a crash, so
@@ -455,7 +543,9 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 		SourceVideoCodec:    h.sourceVideo.Codec,
 		SourceVideoBitDepth: h.sourceVideo.BitDepth,
 	}
-	if h.burnSubtitleIndex >= 0 {
+	if h.burnSubtitleFile != "" {
+		rendition = rendition.WithBurnTextSubtitle(h.burnSubtitleIndex, h.burnSubtitleFile, h.burnFontsDir)
+	} else if h.burnSubtitleIndex >= 0 {
 		rendition = rendition.WithBurnSubtitle(h.burnSubtitleIndex)
 	}
 	if h.picture != nil {
@@ -549,8 +639,11 @@ type Sessions struct {
 	removeDir func(string) error
 	// revocationPoll, when positive, replaces liveRevocationPoll. Tests set it.
 	revocationPoll time.Duration
-	// charges includes all capacity owners through reap, even detached ones.
-	charges       map[*hlsSession]struct{}
+	// charges includes all capacity owners through reap, even detached ones,
+	// mapped to their weighted transcode slot cost.
+	charges       map[*hlsSession]int
+	sharedGroups  map[sharedEncoderKey]*sharedGroup
+	roster        PartyRoster
 	revocations   map[*hlsSession]*sessionTeardown
 	continuations map[*hlsSession]struct{}
 	// starting counts ensureRung starts running with mu released.
@@ -583,6 +676,7 @@ type sessionTeardown struct {
 	preparingLive    *encderiv.LiveRun
 	live             *encderiv.LiveSession
 	cleanupOnRelease bool
+	cutoff           sync.Once
 	cutoffDone       chan struct{}
 	probeReaps       []<-chan struct{}
 	spawnDone        <-chan struct{}
@@ -592,6 +686,10 @@ type sessionTeardown struct {
 
 func (s *Sessions) runTeardowns(teardowns []*sessionTeardown) {
 	s.signalTeardowns(teardowns)
+	s.joinTeardowns(teardowns)
+}
+
+func (s *Sessions) joinTeardowns(teardowns []*sessionTeardown) {
 	// A detached session must finish independently of other libraries in
 	// the batch, even when this caller waits for the whole batch.
 	var pending sync.WaitGroup
@@ -603,22 +701,24 @@ func (s *Sessions) runTeardowns(teardowns []*sessionTeardown) {
 
 func (s *Sessions) signalTeardowns(teardowns []*sessionTeardown) {
 	for _, t := range teardowns {
-		if t.session.cancelCutoff != nil {
-			t.session.cancelCutoff()
-		}
-		if t.liveRun != nil {
-			t.liveRun.Abort()
-		}
-		if t.preparingLive != nil {
-			t.preparingLive.Abort()
-		}
-		if t.preparing != nil {
-			t.preparing.cancel()
-		}
-		if t.stopChild && s.stopEncoder == nil {
-			t.run.proc.RequestStop()
-		}
-		close(t.cutoffDone)
+		t.cutoff.Do(func() {
+			if t.session.cancelCutoff != nil {
+				t.session.cancelCutoff()
+			}
+			if t.liveRun != nil {
+				t.liveRun.Abort()
+			}
+			if t.preparingLive != nil {
+				t.preparingLive.Abort()
+			}
+			if t.preparing != nil {
+				t.preparing.cancel()
+			}
+			if t.stopChild && s.stopEncoder == nil {
+				t.run.proc.RequestStop()
+			}
+			close(t.cutoffDone)
+		})
 	}
 }
 
@@ -646,6 +746,7 @@ func (s *Sessions) joinTeardown(t *sessionTeardown) {
 }
 
 func (s *Sessions) finishTeardown(t *sessionTeardown) {
+	t.session.closeWatcher()
 	p := t.session.scratch
 	if p != nil {
 		<-p.drained
@@ -826,10 +927,15 @@ func (s *Sessions) CanAdmitPriority(key SessionKey, priority Priority) bool {
 	return s.liveCount() <= s.cap && s.preemptableLocked(key, priority, now) != nil
 }
 
-// liveCount counts sessions holding a live FFmpeg process, plus removed
-// sessions whose encoder has not stopped yet. Callers hold mu.
+// liveCount returns the total weighted transcode slot cost across sessions
+// holding a live FFmpeg process, plus removed sessions whose encoder has not
+// stopped yet. Callers hold mu.
 func (s *Sessions) liveCount() int {
-	return len(s.charges)
+	total := 0
+	for _, cost := range s.charges {
+		total += cost
+	}
+	return total
 }
 
 // preemptableLocked picks the session a newcomer at rank priority may evict to
@@ -875,18 +981,35 @@ func (s *Sessions) preemptableLocked(key SessionKey, priority Priority, now time
 
 // TerminateSession aborts every in-flight transcode owned by one auth Session
 // and returns how many it stopped (ADR-0012 §7: a revoked device's in-flight
-// transcodes die, not just its future requests). Sessions are keyed by
-// (SessionID, MediaID) — one Session may hold several live transcodes — so this
-// stops all of them at once. It shares the detachment and teardown path with
-// idle reaping and preemption. After releasing the lock, it stops the FFmpeg
-// processes, deletes their artifacts, and releases their transcode slots.
-// Calling it for a Session with no live transcode is a zero-stop no-op — a
-// direct-play session has nothing to abort. The caller (the audited
-// device-revocation mutation) invokes this after RevokeDevice has already
-// blocked future auth; this closes the live transport that revocation alone
-// leaves running until idle reap.
+// transcodes die, not just its future requests).
 func (s *Sessions) TerminateSession(sessionID store.SessionID) int {
 	return s.terminate(func(key SessionKey) bool { return key.SessionID == sessionID })
+}
+
+// TerminateDevice aborts every in-flight transcode owned by deviceID,
+// including encoders started under sessions that were later replaced by renewal.
+func (s *Sessions) TerminateDevice(deviceID store.DeviceID) int {
+	if deviceID == "" {
+		return 0
+	}
+	stopped, wait := s.RevokeDeviceTranscodes(deviceID, nil)
+	wait()
+	return stopped
+}
+
+// RevokeDeviceTranscodes cuts off every transcode matching the device or a
+// resolved auth session, and returns the count and a wait for teardown.
+func (s *Sessions) RevokeDeviceTranscodes(deviceID store.DeviceID, sessionIDs []store.SessionID) (int, func()) {
+	matches := func(device store.DeviceID, session store.SessionID) bool {
+		return (deviceID != "" && device == deviceID) || slices.Contains(sessionIDs, session)
+	}
+	stopped, signal, wait := s.detachBy(
+		func(a *scratchAllocation) bool { return matches(a.device, a.key.SessionID) },
+		func(h *hlsSession) bool { return matches(h.device, h.key.SessionID) },
+		true,
+	)
+	signal()
+	return stopped, wait
 }
 
 // TerminatePlayback aborts the in-flight transcodes one auth Session holds for
@@ -918,46 +1041,77 @@ func (s *Sessions) terminate(matches func(SessionKey) bool) int {
 }
 
 func (s *Sessions) detach(matches func(SessionKey) bool) (int, func()) {
+	stopped, signal, wait := s.detachBy(
+		func(a *scratchAllocation) bool { return matches(a.key) },
+		func(h *hlsSession) bool { return matches(h.key) },
+		false,
+	)
+	return stopped, func() {
+		signal()
+		wait()
+	}
+}
+
+func (s *Sessions) detachBy(matchAlloc func(*scratchAllocation) bool, matchSession func(*hlsSession) bool, revokeDevice bool) (int, func(), func()) {
 	s.mu.Lock()
 	revoked := 0
 	for allocation := range s.allocations {
-		if matches(allocation.key) {
+		if matchAlloc(allocation) {
 			allocation.revoked = true
 		}
 	}
 	var joins []<-chan struct{}
+	var pendingRevocations []*sessionTeardown
 	for h, t := range s.revocations {
-		if matches(h.key) {
-			joins = append(joins, t.cutoffDone)
-			joins = append(joins, t.probeReaps...)
-			if t.run != nil {
-				joins = append(joins, t.run.reaped)
-			}
-			if t.lateChildReap != nil {
-				joins = append(joins, t.lateChildReap)
-			}
+		if !matchSession(h) {
+			continue
+		}
+		if revokeDevice {
+			pendingRevocations = append(pendingRevocations, t)
+		}
+		joins = append(joins, t.cutoffDone)
+		joins = append(joins, t.probeReaps...)
+		if t.run != nil {
+			joins = append(joins, t.run.reaped)
+		}
+		if t.lateChildReap != nil {
+			joins = append(joins, t.lateChildReap)
 		}
 	}
 	var teardowns []*sessionTeardown
-	for key, session := range s.sessions {
-		if matches(key) && session.state < sessionRevoking {
+	for _, session := range s.sessions {
+		if matchSession(session) && session.state < sessionRevoking {
 			if session.admitted || session.state == sessionRunning {
 				revoked++
 			}
+			s.detachFromSharedGroupLocked(session)
 			teardowns = append(teardowns, s.transitionLocked(session, detachSession{cleanupOnRelease: true}).teardown)
 		}
 	}
 	for session := range s.continuations {
-		if matches(session.key) {
+		if matchSession(session) {
 			if session.admitted {
 				revoked++
 			}
+			s.detachFromSharedGroupLocked(session)
 			teardowns = append(teardowns, s.transitionLocked(session, detachSession{cleanupOnRelease: true}).teardown)
 		}
 	}
 	s.mu.Unlock()
-	return revoked, func() {
-		s.runTeardowns(teardowns)
+	cutoffs := teardowns
+	if revokeDevice {
+		// Device revocation cuts off matches whose cleanup another caller
+		// already owns. A permitted start can still hand off a late child,
+		// so join the handoff too: it stops and reaps that child before done.
+		cutoffs = append(pendingRevocations, teardowns...)
+		for _, t := range cutoffs {
+			if t.spawnDone != nil {
+				joins = append(joins, t.spawnDone)
+			}
+		}
+	}
+	return revoked, func() { s.signalTeardowns(cutoffs) }, func() {
+		s.joinTeardowns(teardowns)
 		for _, done := range joins {
 			<-done
 		}
@@ -996,13 +1150,13 @@ func (s *Sessions) LiveArtifactShaped(ctx context.Context, key SessionKey, src s
 // ArtifactShaped resolves an artifact using this exact verified binding.
 func (b *LiveBinding) ArtifactShaped(ctx context.Context, src string, durationSeconds, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, shape StreamShape, priority Priority, name string) (*LiveArtifact, error) {
 	s := b.manager
-	session, err := b.prepare(ctx, src, durationSeconds, videoWidth, videoHeight, audioCopy, degraded, caps, sourceVideo, burnSubtitleIndex, audioProfile, audioStreamIndex, shape, priority)
+	session, scratch, err := b.prepare(ctx, src, durationSeconds, videoWidth, videoHeight, audioCopy, degraded, caps, sourceVideo, burnSubtitleIndex, audioProfile, audioStreamIndex, shape, priority)
 	if err != nil {
 		return nil, err
 	}
 	rung, file, _ := strings.Cut(name, "/")
 	artifact := &LiveArtifact{
-		manager: s, session: session, ctx: ctx, name: name,
+		manager: s, session: session, scratch: scratch, ctx: ctx, name: name,
 		trackRun: file != "" && (file != "index.m3u8" || session.durationSeconds == 0),
 	}
 	if artifact.trackRun {
@@ -1021,18 +1175,18 @@ func (b *LiveBinding) ArtifactShaped(ctx context.Context, src string, durationSe
 	return artifact, nil
 }
 
-func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, shape StreamShape, priority Priority) (prepared *hlsSession, result error) {
+func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, shape StreamShape, priority Priority) (prepared *hlsSession, preparedScratch *scratchPath, result error) {
 	s := b.manager
 	release, err := b.HoldSource(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer release()
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if shape.Encrypted != nil && shape.Encrypted.Fingerprint == "" {
-		return nil, ErrEncryptedLiveUnavailable
+		return nil, nil, ErrEncryptedLiveUnavailable
 	}
 	source := s.claimSource(src, shape.Encrypted)
 	defer s.releaseSource(source)
@@ -1044,7 +1198,7 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 	}
 	claim, err := b.claimSetup(ctx, source, inputs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	owner := b.session
 	defer func() { b.finishSetup(owner, claim, result) }()
@@ -1052,28 +1206,29 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 	defer cancel()
 	defer func() {
 		if err := b.Check(); err != nil {
-			if prepared != nil {
-				s.releaseScratch(prepared.scratch)
+			if preparedScratch != nil {
+				s.releaseScratch(preparedScratch)
 				prepared = nil
+				preparedScratch = nil
 			}
 			result = err
 		}
 	}()
 	if shape.Encrypted != nil && shape.ComposedPicture {
-		return nil, ErrEncryptedLiveUnavailable
+		return nil, nil, ErrEncryptedLiveUnavailable
 	}
 	if b.duration != nil && !source.matches(b.duration.source) {
-		return nil, errSetupUnavailable
+		return nil, nil, errSetupUnavailable
 	}
 	if shape.Encrypted == nil && (source.generation == "" || !source.info.Mode().IsRegular()) {
-		return nil, errSetupUnavailable
+		return nil, nil, errSetupUnavailable
 	}
 	picture, err := s.livePicture(workCtx, b.session, source, shape)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := b.publishSetupPicture(claim, picture); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if shape.AudioOnly {
 		audioCopy = false
@@ -1090,24 +1245,30 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 		if audioCopy && durationSeconds > 0 && picture == nil && shape.Adjust.IsZero() && shape.Encrypted == nil {
 			timeline, err = s.boundVideoTimeline(workCtx, b, source)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		if !source.matches(captureSource(src, shape.Encrypted, s.statSource)) {
-			return nil, errSetupUnavailable
+			return nil, nil, errSetupUnavailable
 		}
 		audioOnlyPeak := audioOnlyBandwidth(audioProfile, shape.AudioSource, !shape.Adjust.IsZero())
-		prepared, err := s.session(ctx, b, source, durationSeconds, timeline, videoWidth, videoHeight, audioCopy, degraded, caps, sourceVideo, burnSubtitleIndex, audioProfile, audioStreamIndex, claim.picture, shape.Adjust, shape.AudioOnly, shape.AudioSource, audioOnlyPeak, shape.Encrypted, b.library, priority)
+		prepared, preparedScratch, err = s.session(ctx, b, source, durationSeconds, timeline, videoWidth, videoHeight, audioCopy, degraded, caps, sourceVideo, burnSubtitleIndex, shape.BurnSubtitleText, audioProfile, audioStreamIndex, claim.picture, shape.Adjust, shape.AudioOnly, shape.AudioSource, audioOnlyPeak, shape.Encrypted, b.library, priority)
 		if !errors.Is(err, errDurationChanged) {
-			return prepared, err
+			return prepared, preparedScratch, err
 		}
 	}
+}
+
+func (s *Sessions) sessionMediaDir(h *hlsSession) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return h.mediaDir()
 }
 
 func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, session *hlsSession, name string, budget time.Duration) (artifactObservation, error) {
 	var err error
 	if name == masterPlaylistName {
-		return artifactObservation{path: filepath.Join(session.dir, masterPlaylistName)}, nil
+		return artifactObservation{path: filepath.Join(s.sessionMediaDir(session), masterPlaylistName)}, nil
 	}
 	rungID, file, ok := strings.Cut(name, "/")
 	if !ok || !rungFileName.MatchString(file) {
@@ -1117,9 +1278,18 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 	if !ok {
 		return artifactObservation{}, ErrUnknownStreamFile
 	}
-	path := filepath.Join(session.dir, rungID, file)
-
 	segment := 0
+	if match := segmentName.FindStringSubmatch(file); match != nil {
+		segment, _ = strconv.Atoi(match[1])
+	} else if file == initSegmentName {
+		segment = initRequest
+	}
+	s.mu.Lock()
+	leader := s.attachSharedGroupLocked(session, rung, segment)
+	mediaDir := session.mediaDir()
+	s.mu.Unlock()
+	path := filepath.Join(mediaDir, rungID, file)
+
 	var run *encoderRun
 	switch {
 	case file == "index.m3u8":
@@ -1127,17 +1297,22 @@ func (s *Sessions) resolveArtifactPath(ctx context.Context, key SessionKey, sess
 			return artifactObservation{path: path}, nil // synthesized at session creation
 		}
 		// Linear mode: ffmpeg owns the variant playlist, so it must run.
-		if run, err = s.ensureRung(ctx, key, session, rung, 0, path, false); err != nil {
+		if leader != nil && leader != session {
+			s.mu.Lock()
+			run = leader.run
+			s.mu.Unlock()
+		} else if run, err = s.ensureRung(ctx, key, session, rung, 0, path, false); err != nil {
 			return artifactObservation{}, err
 		}
 	case file == initSegmentName:
-		segment = initRequest
-		if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
+		if leader != nil && leader != session {
+			s.mu.Lock()
+			run = leader.run
+			s.mu.Unlock()
+		} else if run, err = s.ensureRung(ctx, key, session, rung, segment, path, false); err != nil {
 			return artifactObservation{}, err
 		}
 	default:
-		match := segmentName.FindStringSubmatch(file)
-		segment, _ = strconv.Atoi(match[1])
 		if session.durationSeconds > 0 && segment >= session.playlistSegmentCount(rung) {
 			return artifactObservation{}, ErrUnknownStreamFile
 		}
@@ -1190,13 +1365,23 @@ func (s *Sessions) playlistSegment(ctx context.Context, key SessionKey, session 
 // encoderSegment waits for encoder segment file segment of rung, starting or
 // moving the encoder when the running one will not reach it.
 func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *hlsSession, rung Rung, segment int, budget time.Duration) (artifactObservation, error) {
-	path := filepath.Join(session.dir, rung.ID, fmt.Sprintf("seg%05d.m4s", segment))
 	if s.beyondSourceEnd(session, rung, segment) {
 		return artifactObservation{}, ErrSourceEnded
 	}
-	run, err := s.ensureRung(ctx, key, session, rung, segment, path, false)
-	if err != nil {
-		return artifactObservation{}, err
+	s.mu.Lock()
+	leader := s.attachSharedGroupLocked(session, rung, segment)
+	path := filepath.Join(session.mediaDir(), rung.ID, fmt.Sprintf("seg%05d.m4s", segment))
+	var run *encoderRun
+	if leader != nil && leader != session {
+		run = leader.run
+	}
+	s.mu.Unlock()
+	if leader == nil || leader == session {
+		var err error
+		run, err = s.ensureRung(ctx, key, session, rung, segment, path, false)
+		if err != nil {
+			return artifactObservation{}, err
+		}
 	}
 	artifact, err := s.waitWhileEncoderProgresses(ctx, key, session, rung, segment, true, path, run, budget)
 	if err != nil {
@@ -1205,7 +1390,7 @@ func (s *Sessions) encoderSegment(ctx context.Context, key SessionKey, session *
 	observeCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	_, observed, err := s.observeIncompleteSource(observeCtx, key, session, artifact, false, func() (time.Duration, bool) {
-		empty, _ := session.inspectSegment(path)
+		empty, _ := session.inspectSegmentIn(s.sessionMediaDir(session), path)
 		return session.segmentStart(rung, segment), empty
 	})
 	if err != nil {
@@ -1233,13 +1418,20 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 	for {
 		if run != nil {
 			run.waiting.Add(1)
+			run.resumeIfPaused()
 		}
 		var artifact artifactObservation
-		err := waitForArtifact(ctx, path, run.exitedChan(), session.scratch.cutoff, func(path string) bool {
+		readyFn := func(path string) bool {
 			var ready bool
 			artifact, ready = s.readyArtifact(session, path)
 			return ready
-		})
+		}
+		var err error
+		if session.live != nil {
+			err = waitForLiveSession(ctx, session.live, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+		} else {
+			err = s.watcherForSession(session).wait(ctx, path, run.exitedChan(), session.scratch.cutoff, readyFn)
+		}
 		if run != nil {
 			run.waiting.Add(-1)
 		}
@@ -1358,7 +1550,7 @@ func (s *Sessions) waitWhileEncoderProgresses(ctx context.Context, key SessionKe
 		}
 		after, base, stillTracked := s.rungEncoder(session, rung)
 		if !tracked || !stillTracked || current != run || after != run || base > segment ||
-			!session.segmentWrittenSince(rung.ID, base, windowStart) {
+			!session.segmentWrittenSinceIn(s.sessionMediaDir(session), rung.ID, base, windowStart) {
 			return artifactObservation{}, err
 		}
 	}
@@ -1379,7 +1571,11 @@ func (s *Sessions) rungEncoder(session *hlsSession, rung Rung) (run *encoderRun,
 // modified at or after since. Segments cached by earlier runs keep their older
 // times, so only this run's writes count.
 func (h *hlsSession) segmentWrittenSince(rung string, base int, since time.Time) bool {
-	entries, err := h.readRung(rung)
+	return h.segmentWrittenSinceIn(h.mediaDir(), rung, base, since)
+}
+
+func (h *hlsSession) segmentWrittenSinceIn(root, rung string, base int, since time.Time) bool {
+	entries, err := h.readRungIn(root, rung)
 	if err != nil {
 		return false
 	}
@@ -1391,7 +1587,7 @@ func (h *hlsSession) segmentWrittenSince(rung string, base int, since time.Time)
 		if segment, _ := strconv.Atoi(match[1]); segment < base {
 			continue
 		}
-		f, info, err := h.openArtifact(filepath.Join(h.dir, rung, entry.Name()))
+		f, info, err := h.openArtifactIn(root, filepath.Join(root, rung, entry.Name()))
 		if err != nil {
 			continue
 		}
@@ -1473,11 +1669,9 @@ func (s *Sessions) transcodeLatencyBudget(session *hlsSession, path string) time
 // non-zero adjust stretches durationSeconds (a source duration) onto the
 // adjusted output timeline and, without a picture, offers the single
 // audio-only rung. audioOnly (an audio-class Media) offers that rung too.
-func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sourceCapture, durationSeconds int, timeline *keyframeTimeline, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, picture *ComposedPicture, adjust ffmpeg.AudioAdjust, audioOnly bool, audioSourceStream store.MediaFileStream, audioOnlyPeak int, secure *EncryptedSource, library store.LibraryID, priority Priority) (*hlsSession, error) {
+func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sourceCapture, durationSeconds int, timeline *keyframeTimeline, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, burnText bool, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, picture *ComposedPicture, adjust ffmpeg.AudioAdjust, audioOnly bool, audioSourceStream store.MediaFileStream, audioOnlyPeak int, secure *EncryptedSource, library store.LibraryID, priority Priority) (*hlsSession, *scratchPath, error) {
 	key, src := binding.session.key, source.path
 	sourceInfo, sourceGeneration := source.info, source.generation
-	var watchSession *hlsSession
-	var watchDone <-chan struct{}
 	var discard, predecessor *sessionTeardown
 	s.mu.Lock()
 	defer func() {
@@ -1489,12 +1683,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 			s.signalTeardowns([]*sessionTeardown{predecessor})
 			go s.joinTeardown(predecessor)
 		}
-		if watchDone != nil {
-			go s.watchLiveRevocation(watchSession, watchDone, secure.Revoked, s.liveRevocationInterval())
-		}
 	}()
 	if !binding.validLocked() {
-		return nil, ErrSessionEvicted
+		return nil, nil, ErrSessionEvicted
 	}
 	// One encode policy decides both the ladder and the encoder (CORE-2452):
 	// an existing session's pinned snapshot, which a reshaped replacement
@@ -1510,13 +1701,13 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	now := s.now()
 	s.mu.Lock()
 	if !binding.validLocked() {
-		return nil, ErrSessionEvicted
+		return nil, nil, ErrSessionEvicted
 	}
 	if binding.duration != nil && binding.duration.seconds > 0 && binding.duration.seconds != durationSeconds {
-		return nil, errDurationChanged
+		return nil, nil, errDurationChanged
 	}
 	if source.supersededLocked() {
-		return nil, errSetupUnavailable
+		return nil, nil, errSetupUnavailable
 	}
 	if caps.HEVC && !hevcAllowed {
 		caps.HEVC = false
@@ -1526,11 +1717,14 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	if picture != nil {
 		rung, err := composedLiveRung(caps)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		requestedRungs = []Rung{rung}
-	} else if audioOnly || !adjust.IsZero() {
+	} else if audioOnly || (!adjust.IsZero() && videoWidth == 0 && videoHeight == 0) {
 		requestedRungs = []Rung{audioOnlyRung(audioOnlyPeak)}
+	} else if !adjust.IsZero() {
+		// Video-class karaoke adjustment re-encodes video so tempo/pitch stay in sync.
+		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, caps)
 	}
 	sourceDuration := durationSeconds
 	durationSeconds = adjust.OutputSeconds(sourceDuration)
@@ -1541,42 +1735,59 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	if secure != nil {
 		if err := encryptedSessionRefusal(secure, durationSeconds, burnSubtitleIndex, picture); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if secure != nil {
 		library = store.LibraryID(secure.LibraryID)
+		if secure.sealed() {
+			return nil, nil, ErrSessionEvicted
+		}
 	}
 	if existing != nil && existing.scratch.library == library &&
 		existing.sourceGeneration == sourceGeneration && (existing.sourceInfo == nil || sameSourceFile(existing.sourceInfo, sourceInfo)) &&
 		existing.src == src && existing.durationSeconds == durationSeconds && existing.primed == primed &&
 		existing.timeline == timeline && existing.degraded == degraded && rungsEqual(existing.rungs, requestedRungs) &&
-		existing.sourceVideo == sourceVideo && existing.burnSubtitleIndex == burnSubtitleIndex &&
+		existing.sourceVideo == sourceVideo && existing.burnSubtitleIndex == burnSubtitleIndex && (existing.burnSubtitleFile != "") == (burnText && burnSubtitleIndex >= 0) &&
 		audioProfilesEqual(existing.audioProfile, audioProfile) && equalOptionalInt(existing.audioStreamIndex, audioStreamIndex) &&
-		(existing.composed == nil) == (picture == nil) && existing.adjust == adjust && (existing.secure == nil) == (secure == nil) {
+		(existing.composed == nil) == (picture == nil) && existing.adjust == adjust && (existing.secure == nil) == (secure == nil) &&
+		(secure == nil || existing.secure.Revocation == secure.Revocation) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// A resume hint noted while this encoder ran applies only to a replacement.
 		s.transitionLocked(existing, reuseSession{priority: priority, at: now})
 		source.publishLocked()
 		existing.scratch.users++
-		return existing, nil
+		return existing, existing.scratch, nil
 	}
-	allocation := &scratchAllocation{key: key, library: library}
+	allocation := &scratchAllocation{key: key, device: binding.device, library: library}
 	if s.allocations == nil {
 		s.allocations = make(map[*scratchAllocation]struct{})
 	}
 	s.allocations[allocation] = struct{}{}
-	defer func() { delete(s.allocations, allocation) }()
+	var revokeDone chan struct{}
+	if secure != nil && (secure.Revocation != nil || secure.Revoked != nil) {
+		revokeDone = make(chan struct{})
+		go s.watchLiveRevocation(binding.session.cutoffCtx, allocation, revokeDone, func() bool {
+			return secure.sealed() || secure.Revoked != nil && secure.Revoked()
+		}, s.liveRevocationInterval())
+	}
+	defer func() {
+		delete(s.allocations, allocation)
+		if revokeDone != nil && allocation.published == nil {
+			close(revokeDone)
+		}
+	}()
 	scratch, err := s.allocateScratchLocked(allocation, library)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	s.mu.Unlock()
 	dir := filepath.Join(s.dir, scratch.name)
 	session := &hlsSession{
 		key:                   key,
+		device:                binding.device,
 		dir:                   dir,
 		scratch:               scratch,
 		src:                   src,
@@ -1599,7 +1810,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		encodePolicy:          policy,
 	}
 	if secure != nil {
-		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID)
+		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID, secure.Revocation)
 	}
 	if err == nil {
 		write := session.writePlaylist
@@ -1607,6 +1818,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 			write = func(rel string, data []byte) error { return s.writeSetupPlaylist(session, rel, data) }
 		}
 		err = writeSessionPlaylists(dir, requestedRungs, durationSeconds, timeline, primed, write)
+	}
+	if err == nil && burnText && burnSubtitleIndex >= 0 {
+		session.burnSubtitleFile, session.burnFontsDir, err = s.extractBurnSubtitle(ctx, src, dir, burnSubtitleIndex)
 	}
 	var preparedPicture *ffmpeg.ComposedPicture
 	if err == nil && picture != nil {
@@ -1617,10 +1831,12 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	current := captureSource(src, secure, s.statSource)
 	now = s.now()
+	// The fallback predicate may take a Library lease. The token is checked under mu.
+	sealed := secure != nil && secure.Revoked != nil && secure.Revoked()
 	s.mu.Lock()
 	// The setup claim excludes other publishers for this instance. Termination can still revoke this claim
 	// while its directory is being prepared.
-	if !binding.validLocked() || allocation.revoked {
+	if !binding.validLocked() || allocation.revoked || sealed || secure.sealed() {
 		err = ErrSessionEvicted
 	} else if canceled := ctx.Err(); canceled != nil {
 		err = canceled
@@ -1636,7 +1852,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			binding.recordSetupLocked(binding.session, binding.session.setup, err)
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	previous := binding.session
 	if existing != nil {
@@ -1680,12 +1896,12 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 			session.resumeSeconds = hint.seconds
 		}
 	}
+	if revokeDone != nil {
+		allocation.published, session.revokeDone = session, revokeDone
+	}
 	s.transitionLocked(session, publishSession{composed: picture, picture: preparedPicture})
 	scratch.allocating = false
-	if session.revokeDone != nil {
-		watchSession, watchDone = session, session.revokeDone
-	}
-	return session, nil
+	return session, scratch, nil
 }
 
 func equalOptionalInt(a, b *int) bool {
@@ -1781,7 +1997,19 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			return nil, ErrSessionEvicted
 		}
 		if ready {
+			var resumeRun *encoderRun
+			if session.currentRung == rung.ID && requested >= 0 {
+				if requested > session.requestedFrontier {
+					session.requestedFrontier = requested
+				}
+				if session.run != nil && session.run.paused.Load() && requested+encodeAheadLowWater >= session.frontier {
+					resumeRun = session.run
+				}
+			}
 			s.mu.Unlock()
+			if resumeRun != nil {
+				resumeRun.resumeIfPaused()
+			}
 			return nil, nil
 		}
 		if err := ctx.Err(); err != nil {
@@ -1815,9 +2043,17 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 		}
 		old := session.run
 		if session.proc != nil && session.currentRung == rung.ID {
+			if requested >= 0 && requested > session.requestedFrontier {
+				session.requestedFrontier = requested
+			}
 			if requested == initRequest || session.durationSeconds == 0 ||
-				segment >= session.baseSegment && segment <= session.frontier+seekLookaheadSegments {
+				session.withinSeekLookaheadLocked(rung, session.baseSegment, segment) {
+				shouldResume := old != nil && old.paused.Load() &&
+					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
 				s.mu.Unlock()
+				if shouldResume {
+					old.resumeIfPaused()
+				}
 				return old, nil
 			}
 			base := session.baseSegment
@@ -1838,10 +2074,20 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 				continue
 			}
 			if scanned && s.transitionLocked(session, advanceFrontier{run: old, rungID: rung.ID, base: base, scanned: frontier}).accepted &&
-				segment >= base && segment <= session.frontier+seekLookaheadSegments {
+				session.withinSeekLookaheadLocked(rung, base, segment) {
+				shouldResume := old != nil && old.paused.Load() &&
+					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
 				s.mu.Unlock()
+				if shouldResume {
+					old.resumeIfPaused()
+				}
 				return old, nil
 			}
+		}
+		if requested >= 0 {
+			session.requestedFrontier = requested
+		} else {
+			session.requestedFrontier = segment
 		}
 		runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		run := &encoderRun{session: session, ctx: runCtx, cancel: cancel, reaped: make(chan struct{}), exited: make(chan struct{})}
@@ -1954,20 +2200,79 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 		case <-run.reaped:
 			return
 		case <-ticker.C:
-			if run.waiting.Load() > 0 && time.Since(run.proc.ProgressedAt()) >= stall {
-				s.mu.Lock()
-				active := run.session.proc == run.proc && run.session.run == run
-				if active {
-					run.acceptReasonLocked(exitStalled)
+			if run.waiting.Load() > 0 {
+				run.resumeIfPaused()
+				if time.Since(run.lastProgressAt()) >= stall {
+					s.mu.Lock()
+					active := run.session.proc == run.proc && run.session.run == run
+					if active {
+						run.acceptReasonLocked(exitStalled)
+					}
+					s.mu.Unlock()
+					if active {
+						run.proc.Kill()
+					}
+					return
 				}
-				s.mu.Unlock()
-				if active {
-					run.proc.Kill()
-				}
-				return
+				continue
 			}
+			s.maybePauseAhead(run)
 		}
 	}
+}
+
+// maybePauseAhead pauses a live encoder that has raced encodeAheadHighWater
+// segments past the viewer's highest requested segment while no request is
+// waiting on it (CORE-0022).
+func (s *Sessions) maybePauseAhead(run *encoderRun) {
+	if run == nil || run.proc == nil || run.paused.Load() || run.live != nil {
+		return
+	}
+	s.mu.Lock()
+	active := run.session != nil && run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
+	if !active {
+		s.mu.Unlock()
+		return
+	}
+	rungID := run.session.currentRung
+	base := run.session.baseSegment
+	req := run.session.requestedFrontier
+	s.mu.Unlock()
+
+	frontier, scanned := run.session.scanFrontier(rungID, base)
+	if !scanned || frontier-req < encodeAheadHighWater {
+		return
+	}
+	s.mu.Lock()
+	stillActive := run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
+	if stillActive {
+		s.transitionLocked(run.session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
+		stillActive = frontier-run.session.requestedFrontier >= encodeAheadHighWater
+	}
+	s.mu.Unlock()
+	if !stillActive || run.waiting.Load() > 0 {
+		return
+	}
+	run.pauseIfIdle()
+}
+
+func (s *hlsSession) withinSeekLookaheadLocked(rung Rung, base, segment int) bool {
+	if segment < base {
+		return false
+	}
+	if segment <= s.frontier+seekLookaheadSegments {
+		return true
+	}
+	if s.timeline == nil || rung.AudioOnly {
+		return false
+	}
+	maxAhead := encodeSeekLookahead
+	if rung.CopyVideo {
+		maxAhead = copySeekLookahead
+	}
+	frontierPos := s.segmentStart(rung, max(s.frontier, base))
+	targetPos := s.segmentStart(rung, segment)
+	return targetPos >= frontierPos && targetPos-frontierPos <= maxAhead
 }
 
 // reapProcess waits for run's process to exit, classifies the exit, releases
@@ -1976,10 +2281,10 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 // run.exited so waiting requests react immediately. Server-initiated stops and
 // clean end-of-input exits log at debug; a crash logs at error with its exit
 // status and stderr tail.
-func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoderRun, rung Rung, base int) {
+func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoderRun, rung Rung, base int, scratch *scratchPath) {
 	started := time.Now() // before the goroutine, so no segment of this run predates it
 	go func() {
-		defer s.releaseScratch(session.scratch)
+		defer s.releaseScratch(scratch)
 		defer run.cancel()
 		waitErr := run.proc.Wait()
 		s.mu.Lock()
@@ -2001,18 +2306,24 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 			outcome = exitEndOfInput
 		}
 		run.acceptReasonLocked(outcome)
+		owner := session
+		if run.session != nil {
+			owner = run.session
+		}
+		ownerDir := owner.dir
+		ownerKey := owner.key
 		s.mu.Unlock()
 		// Filesystem reads stay off-lock, as with ensureRung's frontier scan.
-		rungDir := filepath.Join(session.dir, rung.ID)
-		frontier, scanned := session.scanFrontier(rung.ID, base)
-		wroteSegment := session.segmentWrittenSince(rung.ID, base, started)
+		rungDir := filepath.Join(ownerDir, rung.ID)
+		frontier, scanned := owner.scanFrontierIn(ownerDir, rung.ID, base)
+		wroteSegment := owner.segmentWrittenSinceIn(ownerDir, rung.ID, base, started)
 		sourceEnd := -1 // the first segment with no media, when the source ends early
-		if outcome == exitEndOfInput && scanned && session.durationSeconds > 0 {
+		if outcome == exitEndOfInput && scanned && owner.durationSeconds > 0 {
 			observeCtx, cancel := context.WithTimeout(run.ctx, 5*time.Second)
-			_, observed, _ := s.observeIncompleteSource(observeCtx, key, session, artifactObservation{run: run}, true, func() (time.Duration, bool) {
+			_, observed, _ := s.observeIncompleteSource(observeCtx, ownerKey, owner, artifactObservation{run: run}, true, func() (time.Duration, bool) {
 				last := frontier
 				for last >= base {
-					empty, readable := session.inspectSegment(filepath.Join(rungDir, fmt.Sprintf("seg%05d.m4s", last)))
+					empty, readable := owner.inspectSegmentIn(ownerDir, filepath.Join(rungDir, fmt.Sprintf("seg%05d.m4s", last)))
 					if !readable {
 						return 0, false
 					}
@@ -2021,9 +2332,9 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 					}
 					last--
 				}
-				if end := last + 1; end < session.segmentCount(rung) {
+				if end := last + 1; end < owner.segmentCount(rung) {
 					sourceEnd = end
-					return session.segmentStart(rung, end), true
+					return owner.segmentStart(rung, end), true
 				}
 				return 0, false
 			})
@@ -2034,19 +2345,24 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 		}
 
 		s.mu.Lock()
-		result := s.transitionLocked(session, reapEncoder{
+		if run.session != nil {
+			owner = run.session
+			ownerDir = owner.dir
+			ownerKey = owner.key
+		}
+		result := s.transitionLocked(owner, reapEncoder{
 			run: run, outcome: outcome, wroteSegment: wroteSegment, sourceEnd: sourceEnd, rung: rung,
 		})
-		if session.writing == run {
-			session.writing = nil
+		if owner.writing == run {
+			owner.writing = nil
 		}
 		close(run.exited)
 		s.mu.Unlock()
 
 		stderr := run.proc.StderrTail()
 		attrs := []any{
-			"media", key.MediaID,
-			"session_dir", filepath.Base(session.dir),
+			"media", ownerKey.MediaID,
+			"session_dir", filepath.Base(ownerDir),
 			"rung", rung.ID,
 			"base_segment", base,
 			"frontier_segment", frontier,
@@ -2066,7 +2382,7 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 			slog.Error("live transcode exited unexpectedly", append(attrs, "status", status, "stderr", stderr)...)
 		}
 		if result.lowered {
-			logSourceEnd(key, session, rung, sourceEnd, stderr)
+			logSourceEnd(ownerKey, owner, rung, sourceEnd, stderr)
 		}
 		if result.failedNow {
 			slog.Error("live transcode keeps crashing or stalling without output; failing the session",
@@ -2077,9 +2393,9 @@ func (s *Sessions) reapProcess(key SessionKey, session *hlsSession, run *encoder
 
 // scanFrontier reads the held rung directory. Callers fold the result back
 // into the session's cached frontier under the manager lock.
-func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
+func (h *hlsSession) scanFrontierIn(root, rung string, base int) (int, bool) {
 	frontier := base - 1
-	entries, err := h.readRung(rung)
+	entries, err := h.readRungIn(root, rung)
 	if err != nil {
 		return frontier, false
 	}
@@ -2099,9 +2415,18 @@ func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
 	return frontier, true
 }
 
+func (h *hlsSession) scanFrontier(rung string, base int) (int, bool) {
+	return h.scanFrontierIn(h.dir, rung, base)
+}
+
+const composedSegmentSeconds = 2
+
 func rungSegmentSeconds(rung Rung) int {
 	if rung.CopyVideo {
 		return audioCopySegmentSeconds
+	}
+	if rung.ID == "composed" {
+		return composedSegmentSeconds
 	}
 	return segmentSeconds
 }
@@ -2345,6 +2670,7 @@ func waitForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 	}
 	defer settle.Stop()
 	var settleC <-chan time.Time
+	cleanPath := filepath.Clean(path)
 	for {
 		select {
 		case <-cutoff:
@@ -2359,7 +2685,7 @@ func waitForArtifact(ctx context.Context, path string, exited, cutoff <-chan str
 			}
 			return errEncoderExited
 		case event := <-watcher.Events:
-			if filepath.Clean(event.Name) != filepath.Clean(path) {
+			if filepath.Clean(event.Name) != cleanPath {
 				continue
 			}
 			if ready(path) {
@@ -2462,4 +2788,48 @@ func inspectMediaBoxes(r io.ReaderAt, size int64) (empty, readable bool) {
 		off += boxSize
 	}
 	return true, true
+}
+
+// extractBurnSubtitle writes the styled subtitle stream index of src and the
+// font attachments of src into dir, for a libass burn-in. A font that cannot
+// be read is skipped: libass falls back to a system font for it, as mpv does.
+func (s *Sessions) extractBurnSubtitle(ctx context.Context, src, dir string, index int) (file, fontsDir string, err error) {
+	extractor, ok := s.transcoder.(styledSubtitleExtractor)
+	if !ok {
+		return "", "", errors.New("playback: styled subtitle burn-in needs a subtitle extractor")
+	}
+	script, err := extractor.ExtractStyledSubtitle(ctx, src, index)
+	if err != nil {
+		return "", "", fmt.Errorf("playback: extract styled subtitle %d: %w", index, err)
+	}
+	// The same input limits as the styled sidecar route: libass parses this
+	// script in the server's encoder.
+	if err := subtitleingest.Guard("ass", script); err != nil {
+		return "", "", fmt.Errorf("playback: styled subtitle %d: %w", index, err)
+	}
+	base := filepath.Join(dir, "burn-subtitle")
+	fontsDir = filepath.Join(base, "fonts")
+	if err := os.MkdirAll(fontsDir, 0o700); err != nil {
+		return "", "", err
+	}
+	file = filepath.Join(base, "subtitle.ass")
+	if err := os.WriteFile(file, script, 0o600); err != nil {
+		return "", "", err
+	}
+	fonts, err := extractor.SubtitleFontIndexes(ctx, src)
+	if err != nil {
+		slog.Warn("playback: list subtitle fonts", "err", err)
+		return file, fontsDir, nil
+	}
+	for _, font := range fonts {
+		data, err := extractor.ExtractSubtitleFont(ctx, src, font)
+		if err != nil {
+			slog.Warn("playback: extract subtitle font", "stream", font, "err", err)
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(fontsDir, "font-"+strconv.Itoa(font)+".ttf"), data, 0o600); err != nil {
+			return "", "", err
+		}
+	}
+	return file, fontsDir, nil
 }

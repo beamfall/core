@@ -266,7 +266,7 @@ describe("Assign metadata", () => {
         if (path === "/api/compat/handshake") {
           return Response.json({ decision: "compatible", messageClass: "compat-compatible" });
         }
-        if (path === "/api/manifest") return Response.json({});
+        if (path.split("?")[0] === "/api/manifest") return Response.json({});
         const { query, variables } = JSON.parse(String(init?.body));
         if (query.startsWith("query CurrentSession")) {
           return Response.json({ data: { currentSession: session } });

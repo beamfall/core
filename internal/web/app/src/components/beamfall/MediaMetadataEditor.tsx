@@ -3,6 +3,7 @@ import { EmptyLine, ErrorLine, StatusBadge } from "@/components/beamfall/workben
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { uploadMediaArtwork } from "@/lib/api";
 import { displayString } from "@/lib/display";
@@ -26,10 +27,10 @@ import type {
 import { useI18n } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 
-const SLOTS: { slot: string; lock: string; key: StringKey }[] = [
-  { slot: "poster", lock: "artworkPoster", key: "artworkSlotPoster" },
-  { slot: "backdrop", lock: "artworkBackdrop", key: "artworkSlotBackdrop" },
-  { slot: "thumb", lock: "artworkThumb", key: "artworkSlotThumb" },
+const SLOTS: { slot: string; lock: string; key: StringKey; landscape: boolean }[] = [
+  { slot: "poster", lock: "artworkPoster", key: "artworkSlotPoster", landscape: false },
+  { slot: "backdrop", lock: "artworkBackdrop", key: "artworkSlotBackdrop", landscape: true },
+  { slot: "thumb", lock: "artworkThumb", key: "artworkSlotThumb", landscape: true },
 ];
 
 const UPLOAD_ACCEPT = "image/jpeg,image/png";
@@ -68,6 +69,12 @@ export interface MediaMetadataEditorProps {
   currentArtwork?: Partial<Record<string, string>>;
   /** Called after any change is saved, so the host can reload what it shows. */
   onChanged?: () => void;
+  /** Called whenever metadata finishes loading or updates. */
+  onInfoLoaded?: (info: MediaMetadataInfo | null) => void;
+  /** Explicitly lock the artwork slot via setMediaFieldLock when pinning a candidate. */
+  lockArtworkOnPin?: boolean;
+  /** Optional actions rendered beside the Details Save button. */
+  detailsActions?: ReactNode;
 }
 
 // The per-item metadata editor (CORE-1715, CORE-2905), shared by the Manage
@@ -82,6 +89,9 @@ export function MediaMetadataEditor({
   mediaID,
   currentArtwork,
   onChanged,
+  onInfoLoaded,
+  lockArtworkOnPin = false,
+  detailsActions,
 }: MediaMetadataEditorProps) {
   const { t, displayLocale } = useI18n();
   // undefined = loading, null = unavailable.
@@ -98,56 +108,71 @@ export function MediaMetadataEditor({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
+  const loadSeq = useRef(0);
+  const onInfoLoadedRef = useRef(onInfoLoaded);
+  onInfoLoadedRef.current = onInfoLoaded;
 
   const applyInfo = useCallback((next: MediaMetadataInfo) => {
     setInfo(next);
     setDraft(draftOf(next));
+    onInfoLoadedRef.current?.(next);
   }, []);
 
-  const loadFields = useCallback(async (id: string) => {
+  const loadFields = useCallback(async (id: string, seq?: number) => {
     try {
       const next = await fetchMediaFields(id);
+      if (seq !== undefined && seq !== loadSeq.current) return;
       setFields(next);
       setFieldDraft(Object.fromEntries(next.map((f) => [f.name, f.value])));
     } catch {
+      if (seq !== undefined && seq !== loadSeq.current) return;
       setFields([]);
       setFieldDraft({});
     }
   }, []);
 
-  const loadSlot = useCallback(async (id: string, slot: string) => {
+  const loadSlot = useCallback(async (id: string, slot: string, seq?: number) => {
     try {
       const candidates = await fetchArtworkCandidates(id, slot);
+      if (seq !== undefined && seq !== loadSeq.current) return;
       setArtwork((prev) => ({ ...prev, [slot]: candidates }));
     } catch {
+      if (seq !== undefined && seq !== loadSeq.current) return;
       setArtwork((prev) => ({ ...prev, [slot]: null }));
     }
   }, []);
 
   const loadAll = useCallback(
-    async (id: string) => {
-      await Promise.all([loadFields(id), ...SLOTS.map(({ slot }) => loadSlot(id, slot))]);
+    async (id: string, seq?: number) => {
+      await Promise.all([loadFields(id, seq), ...SLOTS.map(({ slot }) => loadSlot(id, slot, seq))]);
     },
     [loadFields, loadSlot],
   );
 
   useEffect(() => {
+    const seq = ++loadSeq.current;
     setStatus("");
     setError("");
     setArtwork({});
     setFields([]);
-    let cancelled = false;
+    setFieldDraft({});
+    setDraft({ title: "", sortTitle: "", summary: "", year: "" });
+    setBrokenPreviews(new Set());
+    setBusy(false);
     setInfo(undefined);
     fetchMediaMetadata(mediaID)
       .then((next) => {
-        if (!cancelled) applyInfo(next);
+        if (seq === loadSeq.current) applyInfo(next);
       })
       .catch(() => {
-        if (!cancelled) setInfo(null);
+        if (seq === loadSeq.current) {
+          setInfo(null);
+          onInfoLoadedRef.current?.(null);
+        }
       });
-    void loadAll(mediaID);
+    void loadAll(mediaID, seq);
     return () => {
-      cancelled = true;
+      loadSeq.current += 1;
     };
   }, [mediaID, applyInfo, loadAll]);
 
@@ -160,8 +185,10 @@ export function MediaMetadataEditor({
 
   // refreshLocks re-reads only the lock state, so an artwork or plugin-field
   // change never discards unsaved edits in the details form.
-  const refreshLocks = async () => {
-    setLocks((await fetchMediaMetadata(mediaID)).locks);
+  const refreshLocks = async (seq: number) => {
+    const next = await fetchMediaMetadata(mediaID);
+    if (loadSeq.current !== seq) return;
+    setLocks(next.locks);
   };
 
   const changed = () => {
@@ -175,31 +202,46 @@ export function MediaMetadataEditor({
   };
 
   const onToggleLock = async (field: string) => {
+    if (busy) return;
+    const seq = loadSeq.current;
     begin();
+    setBusy(true);
     try {
-      setLocks(await setMediaFieldLock(mediaID, field, !locked(field)));
+      const next = await setMediaFieldLock(mediaID, field, !locked(field));
+      if (loadSeq.current !== seq) return;
+      setLocks(next);
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("itemMetadataLockFailed"));
+    } finally {
+      if (loadSeq.current === seq) setBusy(false);
     }
   };
 
   const onRevert = async (field: string) => {
+    const seq = loadSeq.current;
     begin();
     setBusy(true);
     try {
-      setLocks(await setMediaFieldLock(mediaID, field, false, true));
+      const nextLocks = await setMediaFieldLock(mediaID, field, false, true);
+      if (loadSeq.current !== seq) return;
+      setLocks(nextLocks);
       if (info?.refreshable) {
-        applyInfo(await refreshMediaMetadata(mediaID));
-        await loadAll(mediaID);
+        const refreshed = await refreshMediaMetadata(mediaID);
+        if (loadSeq.current !== seq) return;
+        applyInfo(refreshed);
+        await loadAll(mediaID, seq);
+        if (loadSeq.current !== seq) return;
         setStatus(t("itemMetadataReverted"));
       } else {
         setStatus(t("itemMetadataRevertedUnlocked"));
       }
       changed();
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("itemMetadataRevertFailed"));
     } finally {
-      setBusy(false);
+      if (loadSeq.current === seq) setBusy(false);
     }
   };
 
@@ -228,15 +270,19 @@ export function MediaMetadataEditor({
       setStatus(t("itemMetadataNoChanges"));
       return;
     }
+    const seq = loadSeq.current;
     setBusy(true);
     try {
-      applyInfo(await editMediaMetadata(mediaID, edit));
+      const saved = await editMediaMetadata(mediaID, edit);
+      if (loadSeq.current !== seq) return;
+      applyInfo(saved);
       setStatus(t("itemMetadataSaved"));
       onChanged?.();
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("itemMetadataSaveFailed"));
     } finally {
-      setBusy(false);
+      if (loadSeq.current === seq) setBusy(false);
     }
   };
 
@@ -249,64 +295,93 @@ export function MediaMetadataEditor({
       setStatus(t("itemMetadataNoChanges"));
       return;
     }
+    const seq = loadSeq.current;
     setBusy(true);
     try {
       await bulkEditApply([mediaID], edits);
-      await refreshLocks();
-      await loadFields(mediaID);
+      if (loadSeq.current !== seq) return;
+      await refreshLocks(seq);
+      if (loadSeq.current !== seq) return;
+      await loadFields(mediaID, seq);
+      if (loadSeq.current !== seq) return;
       setStatus(t("itemMetadataSaved"));
       onChanged?.();
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("itemMetadataSaveFailed"));
     } finally {
-      setBusy(false);
+      if (loadSeq.current === seq) setBusy(false);
     }
   };
 
-  const onChooseArtwork = async (slot: string, candidate: ArtworkCandidate) => {
+  const onChooseArtwork = async (slot: string, lock: string, candidate: ArtworkCandidate) => {
+    if (busy) return;
+    const seq = loadSeq.current;
     begin();
+    setBusy(true);
     try {
-      // The server locks the slot as part of the pin.
       await pinArtworkCandidate(mediaID, slot, candidate.id);
-      await refreshLocks();
-      await loadSlot(mediaID, slot);
+      if (loadSeq.current !== seq) return;
+      if (lockArtworkOnPin) {
+        const nextLocks = await setMediaFieldLock(mediaID, lock, true);
+        if (loadSeq.current !== seq) return;
+        setLocks(nextLocks);
+      } else {
+        await refreshLocks(seq);
+        if (loadSeq.current !== seq) return;
+      }
+      await loadSlot(mediaID, slot, seq);
+      if (loadSeq.current !== seq) return;
       changed();
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("couldNotPinArtworkCandidate"));
+    } finally {
+      if (loadSeq.current === seq) setBusy(false);
     }
   };
 
   const onUploadArtwork = async (slot: string, file: File | undefined) => {
     if (!file) return;
+    const seq = loadSeq.current;
     begin();
     setBusy(true);
     try {
       await uploadMediaArtwork(mediaID, slot, file);
-      await refreshLocks();
-      await loadSlot(mediaID, slot);
+      if (loadSeq.current !== seq) return;
+      await refreshLocks(seq);
+      if (loadSeq.current !== seq) return;
+      await loadSlot(mediaID, slot, seq);
+      if (loadSeq.current !== seq) return;
       setStatus(t("itemMetadataArtworkUploaded"));
       changed();
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("itemMetadataArtworkUploadFailed"));
     } finally {
-      setBusy(false);
+      if (loadSeq.current === seq) setBusy(false);
       const input = fileInputs.current[slot];
       if (input) input.value = "";
     }
   };
 
   const onRefresh = async () => {
+    const seq = loadSeq.current;
     begin();
     setBusy(true);
     try {
-      applyInfo(await refreshMediaMetadata(mediaID));
-      await loadAll(mediaID);
+      const refreshed = await refreshMediaMetadata(mediaID);
+      if (loadSeq.current !== seq) return;
+      applyInfo(refreshed);
+      await loadAll(mediaID, seq);
+      if (loadSeq.current !== seq) return;
       setStatus(t("itemMetadataRefreshed"));
       changed();
     } catch {
+      if (loadSeq.current !== seq) return;
       setError(t("itemMetadataRefreshFailed"));
     } finally {
-      setBusy(false);
+      if (loadSeq.current === seq) setBusy(false);
     }
   };
 
@@ -321,6 +396,7 @@ export function MediaMetadataEditor({
           type="button"
           variant="outline"
           size="sm"
+          disabled={busy}
           aria-label={t(isLocked ? "itemMetadataUnlockField" : "itemMetadataLockField", {
             field: label,
           })}
@@ -367,10 +443,17 @@ export function MediaMetadataEditor({
     setDraft((prev) => ({ ...prev, [field]: value }));
 
   if (info === null) return <ErrorLine message={t("itemMetadataUnavailable")} />;
-  if (info === undefined) return null;
+  if (info === undefined) return <Skeleton aria-hidden="true" className="h-64 rounded-xl" />;
 
   return (
     <div className="space-y-6">
+      {status ? (
+        <p role="status" className="text-sm font-medium">
+          {status}
+        </p>
+      ) : null}
+      <ErrorLine message={error} />
+
       <section className="space-y-3" aria-labelledby="item-metadata-details">
         <h3 id="item-metadata-details" className="font-medium">
           {t("itemMetadataDetailsHeading")}
@@ -410,12 +493,18 @@ export function MediaMetadataEditor({
             onChange={(e) => setDraftField("summary")(e.target.value)}
           />
         ))}
-        <Button type="button" onClick={onSaveDetails} disabled={busy}>
-          {t("itemMetadataSave")}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={onSaveDetails} disabled={busy}>
+            {t("itemMetadataSave")}
+          </Button>
+          {detailsActions}
+        </div>
       </section>
 
-      <section className="space-y-3" aria-labelledby="item-metadata-fields">
+      <section
+        className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+        aria-labelledby="item-metadata-fields"
+      >
         <h3 id="item-metadata-fields" className="font-medium">
           {t("itemMetadataFieldsHeading")}
         </h3>
@@ -450,12 +539,15 @@ export function MediaMetadataEditor({
         )}
       </section>
 
-      <section className="space-y-3" aria-labelledby="item-metadata-artwork">
+      <section
+        className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+        aria-labelledby="item-metadata-artwork"
+      >
         <h3 id="item-metadata-artwork" className="font-medium">
           {t("itemMetadataArtworkHeading")}
         </h3>
         <p className="text-muted-foreground text-sm">{t("itemMetadataArtworkLead")}</p>
-        {SLOTS.map(({ slot, lock, key }) => {
+        {SLOTS.map(({ slot, lock, key, landscape }) => {
           const candidates = artwork[slot];
           const current = currentArtwork?.[slot];
           const slotLabel = t(key);
@@ -512,7 +604,7 @@ export function MediaMetadataEditor({
                         <img
                           src={candidate.previewURL}
                           alt=""
-                          className="h-24 w-auto rounded-md border"
+                          className={`${landscape ? "aspect-video w-40" : "aspect-[2/3] w-20"} rounded-md border object-cover`}
                           onError={() =>
                             setBrokenPreviews((prev) => new Set(prev).add(candidate.id))
                           }
@@ -525,7 +617,8 @@ export function MediaMetadataEditor({
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => onChooseArtwork(slot, candidate)}
+                          disabled={busy}
+                          onClick={() => onChooseArtwork(slot, lock, candidate)}
                         >
                           {t("itemMetadataArtworkChoose")}
                         </Button>
@@ -539,7 +632,10 @@ export function MediaMetadataEditor({
         })}
       </section>
 
-      <section className="space-y-3" aria-labelledby="item-metadata-refresh">
+      <section
+        className="space-y-3 border-t border-[var(--border-subtle)] pt-4"
+        aria-labelledby="item-metadata-refresh"
+      >
         <h3 id="item-metadata-refresh" className="font-medium">
           {t("itemMetadataRefreshHeading")}
         </h3>
@@ -555,13 +651,6 @@ export function MediaMetadataEditor({
           {t("itemMetadataRefresh")}
         </Button>
       </section>
-
-      {status ? (
-        <p role="status" className="text-sm">
-          {status}
-        </p>
-      ) : null}
-      <ErrorLine message={error} />
     </div>
   );
 }

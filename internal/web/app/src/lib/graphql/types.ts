@@ -59,11 +59,14 @@ export interface NavigationNode {
 /** An ordered set of Section primitives (manifest.Layout). */
 export interface Layout {
   id: string;
+  focus?: HomeFocusState;
   sections: Section[];
   /** "detail" distinguishes detail Layouts from the browse Layout; omitted on browse. */
   role?: string;
   /** Binds a detail Layout to one plugin-declared Entity Kind; omitted on browse. */
   entityKind?: string;
+  /** Suppresses client-side fallback Hero synthesis when the Profile disabled the Hero. */
+  suppressAutoHero?: boolean;
 }
 
 /** A compiled client rendering primitive parameterized by data (manifest.Section). */
@@ -73,8 +76,21 @@ export interface Section {
   title: DisplayString;
   artworkSlot: string;
   source: SourceSpec;
+  progressFilter?: string;
+  progressFilterOptions?: string[];
+  defaultProgressFilter?: string;
+  sortKey?: string;
+  sortCreditRole?: string;
+  sortKeyOptions?: SortKeySpec[];
+  defaultSortKey?: SortKeySpec;
   /** A filter-bar's declared options; omitted on every other kind. */
   filters?: FilterOption[];
+}
+
+/** A grid sort is identified by both its key and its optional credit role. */
+export interface SortKeySpec {
+  sortKey: string;
+  sortCreditRole?: string;
 }
 
 /** One filter-bar affordance (manifest.FilterOption). */
@@ -89,6 +105,7 @@ export interface SourceSpec {
   kind: string;
   /** Scopes an "entity-items" Source to one Entity Kind; omitted otherwise. */
   entityKind?: string;
+  creditRole?: string;
   /**
    * Narrows a catalog feed by equality/range on plugin-declared Media fields.
    * Plain strings are text equality; numbers/booleans are typed equality;
@@ -151,6 +168,8 @@ export interface SourceItem {
    * entity carries the class its linked Media all share, else none (CORE-2362).
    */
   mediaClass?: string;
+  /** The Library owning this item, when returned by sourceItems/searchResult. */
+  libraryID?: string;
   /** Stored Media year or a Section Source Entity's earliest visible linked Media year. */
   year?: number;
   /** A Media item's display content rating (PG-13, TV-MA); absent when unrated (CORE-2398). */
@@ -164,6 +183,11 @@ export interface SourceItem {
    * queues its siblings after it (CORE-3147). Absent means it may queue.
    */
   playsAlone?: boolean;
+  /**
+   * A Library icon name (CORE-1200 vocabulary) the item's plugin declares for
+   * artless items, drawn in place of the media-class glyph (CORE-3336).
+   */
+  placeholderIcon?: string;
   /** Who made an audio Media item: its person-archetype Entities' titles (CORE-2362). */
   byline?: string[];
   /**
@@ -277,6 +301,10 @@ export interface EntityInfo {
   fields: EntityFieldInfo[];
   /** The kind's fixed archetype ("container", "person", …); drives generic page layout. */
   archetype?: string;
+  /** How an audio container plays ("feed" | "long-form"); only entity(id) fills it (CORE-2288). */
+  audioForm?: "feed" | "long-form";
+  /** The Subscription behind a "feed" container; only entity(id) fills it (CORE-2288). */
+  subscriptionID?: string;
   /** Entities grouped by kind and relation direction; only entity(id) fills it. */
   relatedEntities?: RelatedEntityGroup[];
   /** The Entity's own artwork slots; only entity(id) fills it (CORE-2406). */
@@ -329,6 +357,8 @@ export interface GenericMediaInfo {
   mediaClass?: string;
   /** Plays on its own: no sibling queue follows it (CORE-3147); media(id) only. */
   playsAlone?: boolean;
+  /** The plugin-declared icon for an artless item (CORE-3336); media(id) only. */
+  placeholderIcon?: string;
   /**
    * The owning Library, for the readable address (CORE-2329); only the
    * media(id) read fills it, and a server that predates it omits it.
@@ -350,6 +380,16 @@ export interface GenericMediaInfo {
   /** The stored video frame size in pixels (CORE-2469). */
   videoWidth?: number;
   videoHeight?: number;
+  /**
+   * A certification ceiling in locked mode blocks the item for the caller, so
+   * playback is refused (CORE-3790); media(id) only, absent when not locked.
+   */
+  locked?: boolean;
+  /**
+   * The calling managed Profile's own latest access request for the item,
+   * pending or resolved; media(id) only (CORE-3790).
+   */
+  accessRequest?: AccessRequestInfo;
 }
 
 /**
@@ -368,6 +408,8 @@ export interface MediaCredit {
   title: string;
   kind: string;
   kindDisplayName?: DisplayString;
+  /** The kind's declared plural display name, absent when it declares none (CORE-3337). */
+  kindPluralDisplayName?: DisplayString;
   /** The kind's fixed archetype ("container", "person", …). */
   archetype?: string;
   relation: string;
@@ -546,6 +588,7 @@ export interface MyStreamTokenInfo {
 
 /** One reveal-filtered inbox row (graph.NotificationInfo). */
 export interface NotificationInfo {
+  mediaCount?: number;
   id: string;
   kind: string;
   title: string;
@@ -683,6 +726,15 @@ export interface SemanticCapabilityInfo {
 
 // --- Manage / Console: libraries, plugins, jobs, schedules ----------------
 
+/** A plugin's declared media-presentation & engagement posture (graph.PluginPresentationInfo). */
+export interface PluginPresentationInfo {
+  resumeMedia?: boolean;
+  playsAlone?: boolean;
+  selectPlays?: boolean;
+  interactiveSidecars?: string[];
+  defaultIcon?: string;
+}
+
 /** A Library as the manage area selects it (graph.LibraryInfo). */
 export interface LibraryInfo {
   id: string;
@@ -699,6 +751,9 @@ export interface LibraryInfo {
   iconChoice?: string;
   /** The icon the Library gets when the owner has not chosen one. */
   defaultIcon?: string;
+  mediaClasses?: string[];
+  presentation?: PluginPresentationInfo;
+  capabilities?: string[];
 }
 
 /**
@@ -775,6 +830,16 @@ export interface CreateLibraryResult {
 export interface PluginSummary {
   id: string;
   displayName: DisplayString;
+}
+
+/** Viewer-readable plugin metadata for deriving experience modes without plugin IDs. */
+export interface ViewerPluginInfo {
+  id: string;
+  displayName: DisplayString;
+  mediaLabel?: DisplayString;
+  mediaClasses?: string[];
+  presentation?: PluginPresentationInfo;
+  capabilities?: string[];
 }
 
 /** Job progress detail (graph.JobProgressInfo). */
@@ -876,7 +941,14 @@ export interface BackupHistoryEntry {
   sizeBytes: number;
   valid: boolean;
   error?: string;
+  /** Wrap-key fingerprint the set was sealed to; empty for a plaintext set. */
+  keyFingerprint?: string;
+  /** "current" for the data directory's wrap key, "archived" for an earlier one, empty when unknown. */
+  keyState?: BackupKeyState;
 }
+
+/** How a set's wrap key relates to the current one (BKUP-14 key-to-archive map). */
+export type BackupKeyState = "current" | "archived" | "";
 
 /**
  * The result of the verifyBackup mutation (graph.VerifyBackupInfo, MIGREV-1):
@@ -955,6 +1027,52 @@ export interface RevealedBackupKeyInfo {
   backupKey: string;
   expiresAt: string;
   daysLeft: number;
+}
+
+/** One scheduled-backup outcome (graph.BackupRunInfo, CORE-0778). */
+export interface BackupRunInfo {
+  at: string;
+  failureClass: string;
+  set: string;
+}
+
+/**
+ * One restore-drill outcome (graph.BackupDrillInfo, CORE-0778 BKUP-15). The
+ * counts are set only on the result of verifyBackupNow.
+ */
+export interface BackupDrillInfo {
+  at: string;
+  verified: boolean;
+  set: string;
+  reason: string;
+  backupCreatedAt?: string;
+  databases?: number;
+  libraries?: number;
+  durationMs?: number;
+}
+
+/** The update-gate policy (ADR-0192 §6): soft by default, hard as an opt-in. */
+export type BackupUpgradeGate = "soft" | "hard";
+
+/** The two distinct backup failure banners (ADR-0192 §6). */
+export type BackupBanner = "backup-failed" | "integrity-failed";
+
+/**
+ * The scheduled-backup state behind the backup banners, recovery evidence and
+ * update gate (graph.BackupStatusInfo, CORE-0778 BKUP-14). No key material.
+ */
+export interface BackupStatusInfo {
+  backupFailedBanner: boolean;
+  integrityFailedBanner: boolean;
+  lastSuccess: BackupRunInfo | null;
+  lastFailure: BackupRunInfo | null;
+  lastIntegrityFailure: BackupRunInfo | null;
+  /** The newest backup whose set passed its integrity check in the same job. */
+  lastIntegrityPass?: BackupRunInfo | null;
+  /** True only when a recorded integrity pass is newer than every failure; acknowledging a banner never sets it. */
+  updateGateClear?: boolean;
+  upgradeGate: BackupUpgradeGate;
+  lastDrill: BackupDrillInfo | null;
 }
 
 /**
@@ -1149,6 +1267,7 @@ export interface FollowInfo {
   title: string;
   followed: boolean;
   newEntryRoute: string;
+  newEntryNotifications?: boolean;
 }
 
 /** The viewer-safe refreshSubscription response. */
@@ -1163,6 +1282,53 @@ export interface FeedSearchResult {
   feedURL: string;
   artworkURL?: string | null;
   description?: string | null;
+}
+
+/** One entry a feed preview lists (graph.FeedPreviewEntryInfo, CORE-3672). */
+export interface FeedPreviewEntry {
+  entryID: string;
+  title: string;
+  publishedAt?: string | null;
+  durationSeconds: number;
+}
+
+/** A feed preview (graph.FeedPreviewInfo). mediaID is set only when an entry was selected. */
+export interface FeedPreview {
+  title: string;
+  entries: FeedPreviewEntry[];
+  mediaID?: string | null;
+}
+
+/** One trendingFeeds result (graph.FeedTrendingResult, CORE-3554): a feed a
+ * person can follow, with the directory it came from. */
+export interface FeedTrendingResult extends FeedSearchResult {
+  /** directory-search (keyless category browse) arrived with CORE-2966. */
+  source: "directory-index" | "directory-chart" | "directory-search";
+}
+
+/** One feedCategories entry (graph.FeedCategory, CORE-2966). */
+export interface FeedCategory {
+  id: string;
+  label: string;
+}
+
+/** One followSuggestions group (graph.FeedSuggestionGroup, CORE-2966): feeds
+ * on this server sharing related Entities (`via`) with a followed feed. */
+export interface FeedSuggestionGroup {
+  anchorTitle: string;
+  via: string[];
+  items: FeedSuggestion[];
+}
+
+/** One followSuggestions item (graph.FeedSuggestion, CORE-2966): a feed
+ * already on this server, followed with setFollow by its Subscription id. It
+ * never carries the feed address, which can hold a private feed's
+ * credentials; an untitled feed is named by its host. */
+export interface FeedSuggestion {
+  subscriptionID: string;
+  title: string;
+  artworkURL?: string | null;
+  source: "local";
 }
 
 /** One catalogue entry of a Subscription (graph.SubscriptionEntryInfo).
@@ -1215,6 +1381,10 @@ export interface CollectionInfo {
   updatedAt?: string;
   memberCount: number;
   members: CollectionMemberInfo[];
+  /** Only the owning Profile sees a private Collection; false is household-shared (CORE-2992). */
+  private?: boolean;
+  /** The member chosen as cover; absent when none is set or the viewer cannot see it. */
+  coverMediaID?: string;
 }
 
 /** A bare {id} reference (removeSubscription / addSubscription results). */
@@ -1573,6 +1743,11 @@ export interface ConsoleConfigInfo {
    */
   sessionLifetimeDays?: number;
   adminSessionMinutes?: number;
+  /**
+   * Serve photos without location and device metadata (CORE-3805). Default
+   * on; optional so older fixtures compile.
+   */
+  stripPhotoMetadata?: boolean;
   plugins: PluginActivationInfo[];
 }
 
@@ -1587,6 +1762,10 @@ export interface DeviceInfo {
   current: boolean;
   /** False once the device has no session left (it signed out) and must enroll again (CORE-1607). */
   signedIn?: boolean;
+  /** The Player Profile this device is bound to as a player display (ADR-0240 D2). */
+  playerProfileID?: string;
+  /** The display name shown to controllers for a bound player display. */
+  playerDisplayName?: string;
 }
 
 /** Result of revoking one device (graph.RevokeDeviceResult). */
@@ -2007,6 +2186,50 @@ export interface ProfileAdminInfo {
   avatar?: string;
   /** The uploaded picture's URL (see ProfileSummary.pictureURL). */
   pictureURL?: string;
+  /** Player Profiles only: whether walk-up browsing is on (ADR-0240 D7). */
+  walkUpEnabled?: boolean;
+}
+
+/** A Player Profile's controllers list (graph.PlayerControllersInfo, ADR-0240 D4). */
+export interface PlayerControllersInfo {
+  profileID: string;
+  allAdults: boolean;
+  include: string[];
+  exclude: string[];
+}
+
+/** The item playing on a player display, filtered for the caller (ADR-0240 D6). */
+export interface PlayerDisplayItemInfo {
+  mediaID?: string;
+  title?: string;
+  libraryID?: string;
+  artworkURL?: string;
+  /** True when the caller may not see the item; only the position is shown. */
+  privateItem?: boolean;
+  label?: string;
+  positionSeconds: number;
+  durationSeconds: number;
+}
+
+/** One player display the caller controls (graph.PlayerDisplayInfo, ADR-0240 D9). */
+export interface PlayerDisplayInfo {
+  handle: string;
+  /** Absent while the display has no live Session. */
+  sessionID?: string;
+  playerProfileID: string;
+  displayName: string;
+  presence: "ready" | "playing" | "offline";
+  lastSeenAt?: string;
+  currentItem?: PlayerDisplayItemInfo | null;
+  inParty?: boolean;
+}
+
+/** controlRendererSession's result (graph.ControlRendererSessionResult). */
+export interface ControlRendererSessionResult {
+  status: string;
+  sessionID: string;
+  command: string;
+  revision: number;
 }
 
 /** The setCertificationCeiling mutation result (a narrowed Profile). */
@@ -2248,5 +2471,198 @@ export interface HomeLayoutSection {
 /** The calling Profile's Home order and visibility (CORE-1972). */
 export interface HomeLayoutInfo {
   customized: boolean;
+  focus?: HomeFocusState;
   sections: HomeLayoutSection[];
+}
+
+export type HomeFocusDestination = "listen" | "watch";
+export type HomeMediaView = HomeFocusDestination | "all";
+
+export interface HomeFocusModeSummary {
+  id: string;
+  name: string;
+  destination?: HomeFocusDestination;
+}
+
+export interface HomeFocusMode extends HomeFocusModeSummary {
+  sectionOrder?: string[];
+  hiddenSectionIDs?: string[];
+}
+
+export interface HomeFocusState {
+  activeMode?: HomeFocusModeSummary;
+  nextChangeAt?: string;
+  manual: boolean;
+  modes: HomeFocusModeSummary[];
+  mediaView?: HomeMediaView;
+}
+
+export interface HomeFocusWindow {
+  modeID: string;
+  days: number[];
+  start: number;
+  end: number;
+}
+
+export interface HomeFocusSettings {
+  modes: HomeFocusMode[];
+  windows: HomeFocusWindow[];
+  sections: Pick<Section, "id" | "title">[];
+  listeningOrder: string[];
+  watchingOrder: string[];
+}
+
+// --- Home Studio (composable Home customization) ---
+
+export type HomeShelfStyle = "shelf" | "grid" | "list";
+export type HomeArtworkSlot = "auto" | "poster" | "landscape" | "square";
+export type HomeRandomSeedMode = "" | "session" | "hourly" | "daily";
+export type HomeShelfSourceType =
+  | "builtin"
+  | "rules"
+  | "playlist"
+  | "collection"
+  | "saved-filter"
+  | "library"
+  | "entity";
+
+export interface SmartRuleNode {
+  field?: string;
+  op?: string;
+  value?: unknown;
+  group?: SmartRuleGroup;
+}
+
+export interface SmartRuleGroup {
+  match: "all" | "any" | "none";
+  conditions: SmartRuleNode[];
+}
+
+export interface HomeShelfSort {
+  by: string;
+  desc: boolean;
+  randomSeedMode?: HomeRandomSeedMode;
+}
+
+export interface HomeShelfSource {
+  type: HomeShelfSourceType;
+  builtinKind?: string;
+  libraryIDs?: string[];
+  rules?: SmartRuleGroup;
+  sort?: HomeShelfSort;
+  rollUpContainers?: boolean;
+  playlistID?: string;
+  collectionID?: string;
+  savedFilterID?: string;
+  entityKind?: string;
+  entityID?: string;
+  entityName?: string;
+}
+
+export interface HomeShelfDisplay {
+  style: HomeShelfStyle;
+  artworkSlot: HomeArtworkSlot;
+  limit: number;
+}
+
+export interface HomeShelf {
+  id: string;
+  title: string;
+  hidden: boolean;
+  hideWhenEmpty: boolean;
+  display: HomeShelfDisplay;
+  source: HomeShelfSource;
+}
+
+export interface HomeHeroConfig {
+  enabled: boolean;
+  mode: "auto" | "shelf";
+  source?: HomeShelfSource;
+}
+
+export interface HomeConfigInfo {
+  customized: boolean;
+  hasOwnerTemplate: boolean;
+  canEditTemplate: boolean;
+  hero: HomeHeroConfig;
+  shelves: HomeShelf[];
+}
+
+export interface HomeConfigInput {
+  version?: number;
+  hero: HomeHeroConfig;
+  shelves: HomeShelf[];
+}
+
+export interface HomeSchemaLibrary {
+  id: string;
+  title: string;
+  pluginID?: string | null;
+  icon?: string;
+  accent?: string;
+  mediaClasses?: string[];
+  presentation?: PluginPresentationInfo;
+  capabilities?: string[];
+}
+
+export interface HomeFilterField {
+  key: string;
+  label: LocaleString | string;
+  valueType: "text" | "number" | "date" | "boolean" | "entity";
+  group: "general" | "activity" | "metadata" | "entities";
+  operators: string[];
+  suggestions?: string[];
+}
+
+export interface HomePinnableTarget {
+  id: string;
+  name: string;
+  libraryID: string;
+}
+
+export interface HomeSchemaPinnables {
+  collections: HomePinnableTarget[];
+  smartCollections: HomePinnableTarget[];
+  savedFilters: HomePinnableTarget[];
+}
+
+export interface HomeFilterSchemaInfo {
+  libraries: HomeSchemaLibrary[];
+  fields: HomeFilterField[];
+  pinnables: HomeSchemaPinnables;
+}
+
+export interface HomeShelfPreviewInfo {
+  totalCount: number;
+  items: SourceItem[];
+}
+
+/** One parental extension request (graph.ExtensionRequestInfo, ADR-0039 §2). */
+export interface ExtensionRequestInfo {
+  id: string;
+  profileID: string;
+  triggerSource: string;
+  /** pending | approved | denied | expired */
+  status: string;
+  grantMinutes: number;
+  createdAt: string;
+  expiresAt: string;
+  responder: string;
+}
+
+/** The closed approval options of respondExtension (ADR-0039 §2.2). */
+export type ExtensionGrantOption = "finish-item" | "+15" | "+30" | "+60";
+
+/** One per-title access request (graph.AccessRequestInfo, ADR-0113 §2.2). */
+export interface AccessRequestInfo {
+  id: string;
+  profileID: string;
+  mediaID: string;
+  /** pending | resolved */
+  status: string;
+  /** Once resolved: granted | denied | suppressed. */
+  verdict: string;
+  createdAt: string;
+  ttlExpiresAt: string;
+  responder: string;
 }

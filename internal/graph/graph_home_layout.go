@@ -14,8 +14,9 @@ import (
 type HomeLayoutInfo struct {
 	// Customized reports whether the Profile saved a layout; false means the
 	// default order.
-	Customized bool                    `json:"customized"`
-	Sections   []HomeLayoutSectionInfo `json:"sections"`
+	Customized bool                     `json:"customized"`
+	Sections   []HomeLayoutSectionInfo  `json:"sections"`
+	Focus      *manifest.HomeFocusState `json:"focus,omitempty"`
 }
 
 // HomeLayoutSectionInfo is one Home Section: its generic manifest id, title
@@ -38,12 +39,16 @@ func homeLayoutInfo(layout manifest.HomeLayout) HomeLayoutInfo {
 			Hidden: entry.Hidden,
 		}
 	}
-	return HomeLayoutInfo{Customized: layout.Customized, Sections: sections}
+	return HomeLayoutInfo{Customized: layout.Customized, Sections: sections, Focus: layout.Focus}
 }
 
 // homeLayout reads the session Profile's Home layout.
-func (h *Handler) homeLayout(ctx context.Context, scope auth.Scope) (HomeLayoutInfo, error) {
-	layout, err := h.manifest.HomeLayout(ctx, scope)
+func (h *Handler) homeLayout(ctx context.Context, scope auth.Scope, req request) (HomeLayoutInfo, error) {
+	zone, err := homeTimeZone(req)
+	if err != nil {
+		return HomeLayoutInfo{}, err
+	}
+	layout, err := h.manifest.HomeLayoutInZone(ctx, scope, zone)
 	if err != nil {
 		return HomeLayoutInfo{}, err
 	}

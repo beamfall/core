@@ -12,13 +12,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/beamfall/core/internal/artwork"
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/genassets"
+	"github.com/beamfall/core/internal/photometa"
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/store"
@@ -43,9 +46,14 @@ type Handler struct {
 	encryptedObjects      EncryptedObjectWriter
 	hotSegments           *hotSegmentCache
 	sealed                SealedPredicate
+	liveRevocation        func(store.LibraryID) <-chan struct{}
 	encryptedBytes        EncryptedByteDecryptor
 	mediaResolver         func(context.Context, store.MediaID, store.LibraryFilter) (store.Media, error)
 	subtitleSearch        SubtitleSearcher
+	selectors             *playback.SelectorService
+	proxyArchiveRoot      string
+	renditionUseMu        sync.Mutex
+	renditionUseAt        map[store.PlaybackRenditionID]time.Time
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -60,6 +68,25 @@ func (h *Handler) SetSealed(sealed SealedPredicate) {
 	h.sealed = sealed
 }
 
+// SetEncryptedLiveRevocation wires the per-unseal token for live playback.
+func (h *Handler) SetEncryptedLiveRevocation(token func(store.LibraryID) <-chan struct{}) {
+	h.liveRevocation = token
+}
+
+// SetSelectors wires the Part selector service playbackInfo mints with, so the
+// direct route can serve a multi-Part Version's later Parts (CORE-3636). Nil
+// (the default) refuses every Part request.
+func (h *Handler) SetSelectors(selectors *playback.SelectorService) {
+	h.selectors = selectors
+}
+
+// SetProxyArchiveRoot wires the proxy archive folder (proxytee.Service
+// ArchiveDir) that promoted first-play copies live under, so the direct route
+// can open them rooted on it (CORE-3652). "" (the default) serves none.
+func (h *Handler) SetProxyArchiveRoot(dir string) {
+	h.proxyArchiveRoot = dir
+}
+
 // EncryptedByteDecryptor decrypts one encrypted-Library ciphertext object after
 // the byte route has already rechecked Stream Token, Session/Reveal, and Sealed
 // state. It returns plaintext bytes in memory; no plaintext file is created.
@@ -67,7 +94,7 @@ type EncryptedByteDecryptor interface {
 	DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error)
 }
 
-// EncryptedByteReadSeeker is the streaming extension used by direct play.
+// EncryptedByteReadSeeker is the streaming extension used by live encoding.
 // Implementations decrypt chunks on demand and must return a fresh reader for
 // each request. mediahttp owns closing the returned reader. Every open carries
 // the caller-derived immutable object identity (persisted content fingerprint
@@ -76,6 +103,18 @@ type EncryptedByteDecryptor interface {
 // composition root adapts them onto libencrypt's ObjectContext.
 type EncryptedByteReadSeeker interface {
 	OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
+}
+
+// EncryptedFileReadSeeker streams direct play from the verified ciphertext
+// descriptor. The route owns both the file and the returned plaintext reader.
+type EncryptedFileReadSeeker interface {
+	OpenDecryptFile(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
+}
+
+// EncryptedFileDecryptor decrypts a whole object in memory from the verified
+// ciphertext descriptor.
+type EncryptedFileDecryptor interface {
+	DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error)
 }
 
 // Encrypted object classes — the byte routes' view of libencrypt's closed
@@ -162,7 +201,7 @@ func (h *Handler) verifyAuthenticatedMediaGrant(ctx context.Context, authenticat
 	grant := authenticated.Grant()
 	scope, err := h.auth.Scope(ctx, grant.SessionID)
 	if err != nil {
-		if auth.AccessScheduleEnded(err) && !h.grantMaySeeScheduleReason(ctx, err, grant) {
+		if auth.AccessScheduleEnded(err) && !h.grantMaySeeScheduleReason(ctx, err, authenticated) {
 			// The schedule refusal belongs to the Profile the session held
 			// when the schedule was evaluated. A token signed for another
 			// Profile or device, or one whose own bindings no longer hold,
@@ -217,11 +256,12 @@ func (e sessionUnresolvedError) Unwrap() error { return e.err }
 // grantMaySeeScheduleReason reports whether a grant refused on the access
 // schedule may carry that reason. The session snapshot the schedule was
 // evaluated against must hold the grant's session, Profile and device, and
-// the grant's compatibility decision and receiver binding must still verify,
+// the grant's live bindings and compatibility decision must still verify,
 // exactly as they would have to before the grant serves bytes. A restricted
 // grant never qualifies: Reveal holds only for an adult Profile, and a Profile
 // under an access schedule is never one, so the grant fails Reveal on its own.
-func (h *Handler) grantMaySeeScheduleReason(ctx context.Context, err error, grant streamtoken.Grant) bool {
+func (h *Handler) grantMaySeeScheduleReason(ctx context.Context, err error, authenticated streamtoken.AuthenticatedGrant) bool {
+	grant := authenticated.Grant()
 	if grant.Restricted {
 		return false
 	}
@@ -229,7 +269,11 @@ func (h *Handler) grantMaySeeScheduleReason(ctx context.Context, err error, gran
 	if !auth.AccessScheduleReasonVisible(err, &bound) {
 		return false
 	}
-	if h.tokens.VerifyCompatDecision(ctx, grant) != nil {
+	// The evaluated Profile is managed, so it can hold neither Reveal nor a
+	// Player binding. The snapshot supplies the identity for live verification.
+	if _, err := h.verifyCompatDecision(ctx, authenticated, auth.Scope{
+		SessionID: bound.SessionID, ProfileID: bound.ProfileID, DeviceID: bound.DeviceID,
+	}); err != nil {
 		return false
 	}
 	return verifyReceiverBinding(grant) == nil
@@ -387,6 +431,20 @@ func (h *Handler) Assets(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Error(w, "invalid stream token", http.StatusUnauthorized)
 		return
+	}
+	if grant.PlayerPreviewBinding != "" || (grant.GrantID == "" && scope.IsPlayerBound() && !scope.WalkUpEnabled) {
+		// Controlled display previews need an explicit live binding. Older
+		// standalone URLs lack one and cannot survive release.
+		if grant.PlayerPreviewBinding == "" || !scope.IsPlayerBound() {
+			http.Error(w, "invalid stream token", http.StatusUnauthorized)
+			return
+		}
+		binding, err := h.store.PlayerPreviewBinding(r.Context(), scope.PlayerProfileID, scope.SessionID, grant.MediaID, scope.PlayerBindingGeneration,
+			store.PlayerOriginatorPolicy{CertificationConstraints: h.auth.CertificationConstraints})
+		if err != nil || binding != grant.PlayerPreviewBinding {
+			http.Error(w, "invalid stream token", http.StatusUnauthorized)
+			return
+		}
 	}
 	if h.assets == nil {
 		http.Error(w, "unknown asset", http.StatusNotFound)
@@ -1003,21 +1061,47 @@ func isBitmapSubtitleFormat(format string) bool {
 }
 
 // srtToWebVTT converts SubRip cue text to WebVTT. WebVTT timestamps use a dot
-// decimal separator where SubRip uses a comma; everything else (cue numbering,
-// cue text) is valid WebVTT as-is. A leading BOM is stripped so the header is
-// the first bytes.
+// decimal separator where SubRip uses a comma, and are stricter than the files
+// found in the wild: hours of at least two digits, two-digit minutes and
+// seconds, exactly three fractional digits. Each timing line is therefore
+// rewritten field by field rather than by a comma swap; a line that is not a
+// timing line (cue numbering, cue text, even text containing an arrow) is
+// copied untouched. A leading BOM is stripped so the header is the first bytes.
 func srtToWebVTT(srt string) string {
 	srt = strings.TrimPrefix(srt, "\ufeff")
 	var b strings.Builder
 	b.WriteString("WEBVTT\n\n")
 	for _, line := range strings.Split(srt, "\n") {
-		if strings.Contains(line, "-->") {
-			line = strings.ReplaceAll(line, ",", ".")
+		if m := srtTimingLine.FindStringSubmatch(line); m != nil {
+			line = m[1] + webVTTStamp(m[2], m[3], m[4], m[5]) + m[6] + webVTTStamp(m[7], m[8], m[9], m[10]) + m[11]
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// srtTimingLine matches "h:mm:ss,mmm --> h:mm:ss,mmm" with one to two digits
+// per clock field (three or more for hours) and a one to nine digit fraction,
+// keeping the surrounding text (indent, arrow spacing, trailing coordinates
+// and a carriage return) in the capture groups.
+var srtTimingLine = regexp.MustCompile(`^(\s*)(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})(\s*-->\s*)(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})(.*)$`)
+
+// webVTTStamp renders one timestamp in the WebVTT form. The fraction is read as
+// decimal digits after the point, so "5" is half a second, as WebVTT itself
+// reads it, and digits past the millisecond are truncated.
+func webVTTStamp(h, m, s, frac string) string {
+	if len(h) < 2 {
+		h = "0" + h
+	}
+	if len(m) < 2 {
+		m = "0" + m
+	}
+	if len(s) < 2 {
+		s = "0" + s
+	}
+	frac = (frac + "000")[:3]
+	return h + ":" + m + ":" + s + "." + frac
 }
 
 // HLS serves transcode playlist and segment bytes for a signed token URL.
@@ -1056,6 +1140,7 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "stream ended", http.StatusGone)
 			return
 		}
+		binding.SetDevice(signed.DeviceID)
 		defer binding.Release()
 		ctx, cancel := binding.Context(r.Context())
 		defer cancel()
@@ -1079,19 +1164,15 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid stream token", http.StatusUnauthorized)
 		return
 	}
-	sealed := h.sealedMedia(r, grant.MediaID, scope)
-	if ended() {
-		return
-	}
-	if sealed {
-		http.Error(w, "media unavailable", http.StatusNotFound)
-		return
-	}
 	media, err := h.store.Media(r.Context(), grant.MediaID, scope.PlaybackFilter())
 	if ended() {
 		return
 	}
 	if err != nil {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	if h.sealed != nil && h.sealed(media.LibraryID) {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
@@ -1111,6 +1192,7 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stream ended", http.StatusGone)
 		return
 	}
+	binding.SetDevice(scope.DeviceID)
 	file, err := h.grantFile(r.Context(), grant.MediaID, grant.FileFingerprint, scope.PlaybackFilter())
 	if ended() {
 		return
@@ -1176,6 +1258,7 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 	// Ready at mint) is likewise decided at mint and carried by the grant.
 	shape := playback.StreamShapeFromGrant(grant, media)
 	shape.AudioSource = playback.AudioSourceStream(streams, audioStreamIndex)
+	shape.BurnSubtitleText = playback.BurnSubtitleIsText(streams, burnSubtitleIndex)
 	shape.LibraryID = media.LibraryID
 	shape.Encrypted = secure
 	// The catalog runtime describes the primary file. Other files need their
@@ -1208,6 +1291,11 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer artifact.Release()
+	// Re-bind the response context to the resolved session's cutoff now that
+	// ArtifactShaped has selected the final session instance.
+	servedCtx, cancelServed := binding.Context(requestCtx)
+	defer cancelServed()
+	r = r.WithContext(servedCtx)
 	if strings.HasSuffix(name, ".m3u8") {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	} else {
@@ -1223,12 +1311,29 @@ func (h *Handler) HLS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
-	http.ServeContent(w, r, name, info.ModTime(), f)
+	if ended() {
+		return
+	}
+	cutoff := artifact.Cutoff()
+	defer interruptResponseWritesOnContextOrCutoff(r.Context(), cutoff, w)()
+	http.ServeContent(w, r, name, info.ModTime(), livePlainReadSeeker{
+		ctx:        r.Context(),
+		cutoff:     cutoff,
+		ReadSeeker: f,
+	})
 }
 
 func (h *Handler) servePrecomputedHLS(w http.ResponseWriter, r *http.Request, grant streamtoken.Grant, scope auth.Scope, library store.Library, name string) {
 	rendition, err := h.store.PlaybackRendition(r.Context(), grant.PlaybackRenditionID, scope.PlaybackFilter())
 	if err != nil || rendition.MediaID != grant.MediaID || rendition.Status != store.PlaybackRenditionReady {
+		http.Error(w, "stream unavailable", http.StatusNotFound)
+		return
+	}
+	// The rendition must still be cut from the file the grant negotiated, as
+	// the live path requires (CORE-0747): a rendition of another Version of
+	// this Media, or of a file that is no longer live, is refused.
+	file, err := h.grantFile(r.Context(), grant.MediaID, grant.FileFingerprint, scope.PlaybackFilter())
+	if err != nil || file.ContentFingerprint == "" || rendition.ContentFingerprint != file.ContentFingerprint {
 		http.Error(w, "stream unavailable", http.StatusNotFound)
 		return
 	}
@@ -1242,10 +1347,7 @@ func (h *Handler) servePrecomputedHLS(w http.ResponseWriter, r *http.Request, gr
 		http.Error(w, "stream unavailable", http.StatusNotFound)
 		return
 	}
-	if err := h.store.RecordPlaybackRenditionUse(r.Context(), rendition.ID, time.Now().UTC()); err != nil {
-		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
-		return
-	}
+	h.recordRenditionUseDebounced(r.Context(), rendition.ID)
 	if strings.HasSuffix(name, ".m3u8") {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	} else {
@@ -1268,24 +1370,58 @@ func (h *Handler) servePrecomputedHLS(w http.ResponseWriter, r *http.Request, gr
 	}
 }
 
+const (
+	renditionUseDebounce = time.Minute
+	renditionUseMaxKeys  = 4096
+)
+
+func (h *Handler) recordRenditionUseDebounced(ctx context.Context, id store.PlaybackRenditionID) {
+	now := time.Now().UTC()
+	h.renditionUseMu.Lock()
+	if h.renditionUseAt == nil || len(h.renditionUseAt) >= renditionUseMaxKeys {
+		h.renditionUseAt = make(map[store.PlaybackRenditionID]time.Time)
+	}
+	if last, ok := h.renditionUseAt[id]; ok && now.Sub(last) < renditionUseDebounce {
+		h.renditionUseMu.Unlock()
+		return
+	}
+	h.renditionUseAt[id] = now
+	h.renditionUseMu.Unlock()
+	if err := h.store.RecordPlaybackRenditionUse(ctx, id, now); err != nil {
+		h.renditionUseMu.Lock()
+		if last, ok := h.renditionUseAt[id]; ok && last.Equal(now) {
+			delete(h.renditionUseAt, id)
+		}
+		h.renditionUseMu.Unlock()
+		slog.Debug("record playback rendition use failed", "rendition", id, "error", err)
+	}
+}
+
 func (h *Handler) servePrecomputedHotSegment(w http.ResponseWriter, r *http.Request, member rootedPath, renditionID store.PlaybackRenditionID, name string, modTime time.Time) {
 	key := string(renditionID) + "/" + name
-	data, cachedModTime, hit, fanout, lease := h.hotSegments.begin(key)
+	reader, cachedModTime, hit, fanout, lease := h.hotSegments.beginReader(key)
 	defer lease.done()
 	served := filepath.Base(member.rel)
 	if hit {
-		http.ServeContent(w, r, served, cachedModTime, bytes.NewReader(data))
+		http.ServeContent(w, r, served, cachedModTime, reader)
 		return
 	}
 	if fanout {
 		// The cache is filled from the bound descriptor, never from a second walk
 		// of the name: a segment swapped after the stat above cannot be the thing
 		// that gets memoised and then handed to every other waiter in the fan-out.
-		if file, _, err := openRooted(member); err == nil {
-			data, readErr := io.ReadAll(file)
-			_ = file.Close()
-			if readErr == nil && h.hotSegments.store(key, data, modTime) {
-				http.ServeContent(w, r, served, modTime, bytes.NewReader(data))
+		if file, info, err := openRooted(member); err == nil {
+			if info.Size() <= h.hotSegments.max {
+				data, readErr := io.ReadAll(file)
+				_ = file.Close()
+				if readErr == nil {
+					h.hotSegments.storeOwned(key, data, modTime)
+					http.ServeContent(w, r, served, modTime, bytes.NewReader(data))
+					return
+				}
+			} else {
+				defer file.Close()
+				http.ServeContent(w, r, served, modTime, file)
 				return
 			}
 		}
@@ -1362,28 +1498,60 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 	// with no stored file serves its fallback (poster) so clients never
 	// re-implement the chain. The served slot also keys the derivative + the
 	// content-addressed version below, so the ?v token matches the bytes sent.
-	served, ok := h.artwork.ResolveSlot(store.MediaID(mediaID), slot)
-	if !ok {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
-	// A revalidation is answered before any derivative work, which may spawn
-	// the scaler.
-	version, versionOK := h.artwork.ArtworkVersion(store.MediaID(mediaID), served)
-	if artworkNotModified(w, r, version, versionOK) {
-		return
-	}
-	path, err := h.artwork.ArtworkDerivative(r.Context(), store.MediaID(mediaID), served, bucket)
-	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
 	library, err := h.mediaLibrary(r.Context(), artMedia.LibraryID, scope.PlaybackFilter())
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	h.serveArtworkFile(w, r, library, path, "artwork/media/"+mediaID+"/"+served+"/"+bucket)
+	var opened openedArtwork
+	var encryptedObjectID string
+	var version string
+	var versionOK bool
+	if validators := r.Header.Values("If-None-Match"); !library.Encrypted && len(validators) != 0 && r.URL.Query().Get("v") != "" {
+		err := h.artwork.WithMediaArtworkMutation(store.WithArtworkOwner(r.Context(), library.ID), artMedia.ID, func(ctx context.Context) error {
+			return h.store.WithPlaintextMediaArtwork(ctx, artMedia.ID, library.ID, func() error {
+				if served, ok := h.artwork.ResolveSlot(artMedia.ID, slot); ok {
+					version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
+				}
+				return nil
+			})
+		})
+		if err == nil && versionOK && r.URL.Query().Get("v") == version {
+			_, etag := versionedCacheHeaders(r.Context(), version, true)
+			if etag != "" && ifNoneMatchMatches(validators, etag) {
+				artworkNotModified(w, r, version, true)
+				return
+			}
+		}
+	}
+	err = h.artwork.WithArtworkDerivative(r.Context(), artMedia.ID, artMedia.ID, library.ID, library.Encrypted, slot, bucket, func(served, path string) error {
+		version, versionOK = h.artwork.ArtworkVersion(artMedia.ID, served)
+		var err error
+		encryptedObjectID = "artwork/media/" + mediaID + "/" + served + "/" + bucket
+		opened, err = openArtwork(path)
+		return err
+	})
+	if err != nil {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	defer opened.file.Close()
+	if library.Encrypted {
+		decryptor, ok := h.encryptedBytes.(EncryptedFileDecryptor)
+		if !ok {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		plain, err := decryptor.DecryptFileBytes(library.ID, opened.file, encryptedClassGeneratedAsset, encryptedObjectID)
+		if err != nil {
+			http.Error(w, "unknown artwork", http.StatusNotFound)
+			return
+		}
+		opened.reader = bytes.NewReader(plain)
+	}
+	if !artworkNotModified(w, r, version, versionOK) {
+		opened.serve(w, r)
+	}
 }
 
 // EntityArtwork serves an artwork derivative for a visible Entity, mirroring
@@ -1465,48 +1633,87 @@ func (h *Handler) ArtworkCandidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, scope.PlaybackFilter())
-	if err != nil {
+	if err != nil || library.Encrypted {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	candidate, err := h.store.ArtworkCandidate(r.Context(), candidateID, scope.LibraryFilter())
-	if err != nil || candidate.MediaID != grant.MediaID {
+	candidate, owner, err := h.store.ArtworkCandidateWithOwner(r.Context(), candidateID, scope.LibraryFilter())
+	if err != nil || candidate.MediaID != grant.MediaID || owner != library.ID {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
 		return
 	}
-	path, err := h.artworkCandidatePreviewPath(r.Context(), candidate, bucket)
-	if err != nil {
-		http.Error(w, "unknown artwork", http.StatusNotFound)
-		return
-	}
-	h.serveArtworkFile(w, r, library, path, "artwork-candidate/"+candidate.ID+"/"+bucket)
-}
-
-func (h *Handler) artworkCandidatePreviewPath(ctx context.Context, candidate store.ArtworkCandidate, bucket string) (string, error) {
+	ctx := r.Context()
 	cacheID := artwork.CandidateCacheID(candidate.ID)
-	source := h.artwork.ArtworkPath(cacheID, artwork.SlotPoster)
-	if !regularFileExists(source) {
-		data, err := h.artworkCandidateSource(ctx, candidate)
-		if err != nil {
-			return "", err
-		}
-		if err := h.artwork.ImportCandidateArtwork(ctx, cacheID, data); err != nil {
-			return "", err
+	var opened openedArtwork
+	open := func() error {
+		return h.artwork.WithArtworkDerivative(ctx, media.ID, cacheID, owner, false, artwork.SlotPoster, bucket, func(_ string, path string) error {
+			var err error
+			opened, err = openArtwork(path)
+			return err
+		})
+	}
+	err = open()
+	if errors.Is(err, os.ErrNotExist) {
+		if err = h.fillArtworkCandidatePreview(ctx, candidate, owner); err == nil {
+			err = open()
 		}
 	}
-	return h.artwork.ArtworkDerivative(ctx, cacheID, artwork.SlotPoster, bucket)
+	if err != nil {
+		http.Error(w, "unknown artwork", http.StatusNotFound)
+		return
+	}
+	defer opened.file.Close()
+	opened.serve(w, r)
 }
 
-// artworkCandidateSource returns a candidate's image: an upload's kept bytes
-// (CORE-2937), or the fetched SourceURL for a scraped candidate.
-func (h *Handler) artworkCandidateSource(ctx context.Context, candidate store.ArtworkCandidate) ([]byte, error) {
-	if artwork.IsUploadedSource(candidate.SourceURL) {
-		return h.artwork.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+var errArtworkPreviewCacheMiss = errors.New("artwork candidate preview cache miss")
+
+func (h *Handler) fillArtworkCandidatePreview(ctx context.Context, candidate store.ArtworkCandidate, owner store.LibraryID) error {
+	var data []byte
+	var err error
+	switch {
+	case artwork.IsUploadedSource(candidate.SourceURL):
+		err = h.store.WithPlaintextMediaArtwork(ctx, candidate.MediaID, owner, func() error {
+			data, err = h.artwork.UploadedCandidate(candidate.MediaID, candidate.SourceURL)
+			return err
+		})
+	case h.artworkCandidateFetch != nil:
+		data, err = h.artworkCandidateFetch.FetchResource(ctx, candidate.SourceURL)
+	default:
+		return errArtworkPreviewCacheMiss
 	}
-	if h.artworkCandidateFetch == nil {
-		return nil, errors.New("artwork candidate fetcher unavailable")
+	if err != nil {
+		return err
 	}
-	return h.artworkCandidateFetch.FetchResource(ctx, candidate.SourceURL)
+	return h.artwork.ImportCandidateArtwork(ctx, candidate.MediaID, owner, candidate.ID, data)
+}
+
+type openedArtwork struct {
+	path   string
+	file   *os.File
+	info   fs.FileInfo
+	reader io.ReadSeeker
+}
+
+func openArtwork(path string) (openedArtwork, error) {
+	file, info, err := openRooted(rootedFile(path))
+	if err != nil {
+		return openedArtwork{}, err
+	}
+	return openedArtwork{path: path, file: file, info: info, reader: file}, nil
+}
+
+func (art openedArtwork) serve(w http.ResponseWriter, r *http.Request) {
+	contentType := "image/jpeg"
+	if filepath.Ext(art.path) == ".png" {
+		contentType = "image/png"
+	}
+	w.Header().Set("Content-Type", contentType)
+	modTime := art.info.ModTime()
+	if _, _, _, bound := CompatBindingFromContext(r.Context()); bound {
+		modTime = time.Unix(0, 0)
+	}
+	http.ServeContent(w, r, filepath.Base(art.path), modTime, art.reader)
 }
 
 // artworkNotModified applies the content-addressed cache contract for an
@@ -1610,6 +1817,56 @@ func (h *Handler) grantFile(ctx context.Context, mediaID store.MediaID, fingerpr
 
 var errGrantFileGone = errors.New("granted media file is not available")
 
+// selectedPart resolves a Part selector (CORE-3636) to a live file of the
+// granted Media and Version. The selector must verify for the grant's Profile,
+// name the grant's Media and the Version the grant is bound to; anything else
+// fails closed, so a selector can never redirect a grant to other bytes.
+func (h *Handler) selectedPart(ctx context.Context, selector string, scope auth.Scope, mediaID store.MediaID, versionLabel string, filter store.LibraryFilter) (store.MediaFile, error) {
+	if h.selectors == nil {
+		return store.MediaFile{}, errGrantFileGone
+	}
+	selected, err := h.selectors.Resolve(selector, scope)
+	if err != nil {
+		return store.MediaFile{}, err
+	}
+	if selected.MediaID != mediaID || selected.VersionLabel != versionLabel {
+		return store.MediaFile{}, errGrantFileGone
+	}
+	files, err := h.store.MediaFilesForMedia(ctx, mediaID, filter)
+	if err != nil {
+		return store.MediaFile{}, err
+	}
+	for _, file := range files {
+		if file.VersionLabel == selected.VersionLabel && file.PartOrdinal == selected.PartOrdinal {
+			return file, nil
+		}
+	}
+	return store.MediaFile{}, errGrantFileGone
+}
+
+// libraryRootedPath names a cataloged file by the trusted root that contains it
+// and its path below that root, so openRooted confines every directory on the
+// way down, not only the final component (CORE-3652). The trusted roots are the
+// Library's folders, the folders its Subscriptions downloaded into, and the
+// proxy archive. A link above a root (macOS /var, Unraid /mnt/user) resolves as
+// it always has; a directory below one swapped for a link out of it does not.
+// A file outside every root, such as a download of a Subscription removed
+// before its root was recorded, fails closed.
+func (h *Handler) libraryRootedPath(ctx context.Context, libraryID store.LibraryID, path string) (rootedPath, error) {
+	roots, err := h.store.LibraryTrustedRoots(ctx, libraryID)
+	if err != nil {
+		return rootedPath{}, err
+	}
+	if h.proxyArchiveRoot != "" {
+		roots = append(roots, h.proxyArchiveRoot)
+	}
+	root, rel, ok := containingRoot(roots, path)
+	if !ok {
+		return rootedPath{}, errRootScope
+	}
+	return newRootedPath(root, rel)
+}
+
 // regularFileExists reports whether path names a regular file, resolved through a
 // descriptor on its own directory rather than by re-walking the name. A cache
 // probe that followed a symlink would report a hit for content the server never
@@ -1626,6 +1883,13 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing stream token", http.StatusUnauthorized)
 		return
 	}
+	// /api/media/direct/{token}/parts/{selector} serves one Part of the
+	// granted Version (CORE-3636). A token never contains "/".
+	token, selector, partRequest := strings.Cut(token, "/parts/")
+	if partRequest && (strings.Contains(token, "/") || selector == "" || strings.Contains(selector, "/")) {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
 	grant, scope, err := h.verifyMediaGrant(r.Context(), token, streamtoken.TargetMediaDirect)
 	mediaID := grant.MediaID
 	filter := scope.PlaybackFilter()
@@ -1634,6 +1898,14 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	fileFingerprint := ""
 	if err == nil {
 		fileFingerprint = grant.FileFingerprint
+		// A Part is served only under a grant whose decision proved every
+		// Part direct-plays, bound to the negotiated Version's primary file,
+		// so its selector never resolves against a Version the primary has
+		// since moved to.
+		if partRequest && (!grant.Parts || fileFingerprint == "") {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
 	}
 	if err != nil {
 		// A media grant that authenticated but whose Profile is outside its
@@ -1641,7 +1913,9 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		if refuseAccessScheduleEnded(w, err) {
 			return
 		}
-		if h.tokens == nil {
+		// A Circle lease carries no Profile, so it cannot resolve a
+		// Profile-bound Part selector.
+		if h.tokens == nil || partRequest {
 			http.Error(w, "invalid stream token", http.StatusUnauthorized)
 			return
 		}
@@ -1674,53 +1948,46 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
+	if partRequest {
+		file, err = h.selectedPart(r.Context(), selector, scope, mediaID, file.VersionLabel, filter)
+		if err != nil {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
+	}
 	library, err := h.mediaLibrary(r.Context(), media.LibraryID, filter)
 	if err != nil {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
-	if library.Encrypted {
-		if h.encryptedBytes == nil {
-			http.Error(w, "media unavailable", http.StatusNotFound)
-			return
-		}
-		// The object identity is the file's persisted content fingerprint —
-		// never the path. A file without one has no immutable identity and
-		// fails closed.
-		if file.ContentFingerprint == "" {
-			http.Error(w, "media unavailable", http.StatusNotFound)
-			return
-		}
-		if streaming, ok := h.encryptedBytes.(EncryptedByteReadSeeker); ok {
-			plain, err := streaming.OpenDecryptReader(library.ID, file.Path, encryptedClassMediaBytes, file.ContentFingerprint)
-			if err != nil {
-				http.Error(w, "media unavailable", http.StatusNotFound)
-				return
-			}
-			defer plain.Close()
-			http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: plain})
-			return
-		}
-		if r.Header.Get("Range") != "" {
-			http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
-			return
-		}
-		plain, err := h.encryptedBytes.DecryptBytes(library.ID, file.Path, encryptedClassMediaBytes, file.ContentFingerprint)
-		if err != nil {
-			http.Error(w, "media unavailable", http.StatusNotFound)
-			return
-		}
-		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: bytes.NewReader(plain)})
+	// Parts stream only from unencrypted Libraries; playbackInfo never
+	// offers them otherwise.
+	if partRequest && library.Encrypted {
+		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
-	// The cataloged path is opened root-scoped against its own directory and bound
-	// to that directory entry, so the file the catalog authorised and the file
-	// whose bytes leave the process are the same inode — a media name replaced by
-	// a link to an unauthorised file after the catalog lookup is refused.
-	f, info, err := openRooted(rootedFile(file.Path))
+	// A Part's type comes from its own file: the Media row's container
+	// describes the primary Part only.
+	container := media.Container
+	if partRequest {
+		container = ""
+	}
+	if ct := directMediaContentType(container, file.Path); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	// The cataloged file, primary or Part, is opened through a descriptor on the
+	// trusted root that holds it and bound to the regular file it resolved, so
+	// no directory on the catalog path can be swapped for a link that leads out
+	// of that root, and the bytes served come from the verified descriptor.
+	rooted, err := h.libraryRootedPath(r.Context(), media.LibraryID, file.Path)
+	if err != nil {
+		http.Error(w, "media file unavailable", http.StatusNotFound)
+		return
+	}
+	f, info, err := openRooted(rooted)
 	if err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, errRootScope) {
+		if library.Encrypted || errors.Is(err, os.ErrNotExist) || errors.Is(err, errRootScope) {
 			status = http.StatusNotFound
 		}
 		if status >= http.StatusInternalServerError {
@@ -1732,20 +1999,179 @@ func (h *Handler) Direct(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
+	// A still is served without its location and device metadata while the
+	// server setting is on (CORE-3805). A failed read of the setting strips.
+	stripMeta := false
+	if media.Class == store.MediaClassImage {
+		stripMeta, _ = h.store.StripPhotoMetadata(r.Context())
+	}
+
+	if library.Encrypted {
+		h.serveEncryptedDirect(w, r, library.ID, file, f, stripMeta)
+		return
+	}
+
 	// The bare *os.File lets net/http send it with sendfile. A client that goes
 	// away fails the next write, which ends ServeContent, so nothing else is
 	// needed to stop the copy. A Circle lease can end while the client is still
 	// reading, so that path keeps the per-read context check as well.
 	var body io.ReadSeeker = f
+	if stripMeta {
+		stripped, ok := strippedPhoto(w, f, info.Size(), f)
+		if !ok {
+			return
+		}
+		body = stripped
+	}
 	if leased {
-		body = requestContextReadSeeker{ctx: r.Context(), ReadSeeker: f}
+		body = requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body}
 	}
 	http.ServeContent(w, r, info.Name(), info.ModTime(), body)
 }
 
+// strippedPhoto returns the image in src with its location and device metadata
+// removed (CORE-3805), or fallback for a format photometa serves unchanged. A
+// recognised image that does not parse is refused rather than served with its
+// metadata; ok is false once that reply is written.
+func strippedPhoto(w http.ResponseWriter, src io.ReaderAt, size int64, fallback io.ReadSeeker) (io.ReadSeeker, bool) {
+	view, err := photometa.Strip(src, size)
+	if err != nil {
+		slog.Debug("photo metadata strip refused", "error", err)
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return nil, false
+	}
+	if view == nil {
+		return fallback, true
+	}
+	return view, true
+}
+
+func (h *Handler) serveEncryptedDirect(w http.ResponseWriter, r *http.Request, libraryID store.LibraryID, file store.MediaFile, ciphertext *os.File, stripMeta bool) {
+	// The persisted content fingerprint is the immutable object identity.
+	if h.encryptedBytes == nil || file.ContentFingerprint == "" {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	if streaming, ok := h.encryptedBytes.(EncryptedFileReadSeeker); ok {
+		plain, err := streaming.OpenDecryptFile(libraryID, ciphertext, encryptedClassMediaBytes, file.ContentFingerprint)
+		if err != nil {
+			http.Error(w, "media unavailable", http.StatusNotFound)
+			return
+		}
+		defer plain.Close()
+		var body io.ReadSeeker = plain
+		if stripMeta {
+			src, size, err := photometa.NewSeekerReaderAt(plain)
+			if err != nil {
+				http.Error(w, "media unavailable", http.StatusNotFound)
+				return
+			}
+			var ok bool
+			if body, ok = strippedPhoto(w, src, size, plain); !ok {
+				return
+			}
+		}
+		http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
+		return
+	}
+	if r.Header.Get("Range") != "" {
+		http.Error(w, "encrypted range requests unavailable", http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	buffered, ok := h.encryptedBytes.(EncryptedFileDecryptor)
+	if !ok {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	plain, err := buffered.DecryptFileBytes(libraryID, ciphertext, encryptedClassMediaBytes, file.ContentFingerprint)
+	if err != nil {
+		http.Error(w, "media unavailable", http.StatusNotFound)
+		return
+	}
+	var body io.ReadSeeker = bytes.NewReader(plain)
+	if stripMeta {
+		var ok bool
+		if body, ok = strippedPhoto(w, bytes.NewReader(plain), int64(len(plain)), body); !ok {
+			return
+		}
+	}
+	http.ServeContent(w, r, filepath.Base(file.Path), file.ModTime, requestContextReadSeeker{ctx: r.Context(), ReadSeeker: body})
+}
+
+// directMediaContentType resolves a known media MIME type from the cataloged
+// container or filename extension so http.ServeContent does not fall back to
+// reading offset 0 for content sniffing on every Range request (which on
+// encrypted libraries would decrypt chunk 0 on every byte-range fetch).
+func directMediaContentType(container, path string) string {
+	switch strings.ToLower(strings.TrimSpace(container)) {
+	case "mp4", "m4v", "mov,mp4,m4a,3gp,3g2,mj2":
+		if strings.EqualFold(filepath.Ext(path), ".m4a") {
+			return "audio/mp4"
+		}
+		return "video/mp4"
+	case "matroska", "matroska,webm", "mkv":
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".webm":
+			return "video/webm"
+		case ".mka":
+			return "audio/x-matroska"
+		}
+		return "video/x-matroska"
+	case "webm":
+		return "video/webm"
+	case "mov":
+		return "video/quicktime"
+	case "mpegts", "ts", "m2ts":
+		return "video/mp2t"
+	case "avi":
+		return "video/x-msvideo"
+	case "mp3":
+		return "audio/mpeg"
+	case "flac":
+		return "audio/flac"
+	case "ogg", "opus":
+		return "audio/ogg"
+	case "wav":
+		return "audio/wav"
+	case "aac", "adts":
+		return "audio/aac"
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".mka":
+		return "audio/x-matroska"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".ts", ".m2ts":
+		return "video/mp2t"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".m4a", ".m4b":
+		return "audio/mp4"
+	case ".flac":
+		return "audio/flac"
+	case ".ogg", ".oga":
+		return "audio/ogg"
+	case ".opus":
+		return "audio/opus"
+	case ".wav":
+		return "audio/wav"
+	case ".aac":
+		return "audio/aac"
+	}
+	return ""
+}
+
 // encryptedLiveSource is the plaintext source of a live session on an
 // Encrypted Library: a decrypting reader opened afresh for each encoder run,
-// the plaintext size, and the Sealed predicate that ends the session. It
+// the plaintext size, and the revocation token that ends the session. It
 // reports false when the file cannot be streamed decrypted.
 func (h *Handler) encryptedLiveSource(library store.Library, file store.MediaFile, check func() error) (*playback.EncryptedSource, bool) {
 	streaming, ok := h.encryptedBytes.(EncryptedByteReadSeeker)
@@ -1754,6 +2180,16 @@ func (h *Handler) encryptedLiveSource(library store.Library, file store.MediaFil
 		return nil, false
 	}
 	libraryID, path, fingerprint := library.ID, file.Path, file.ContentFingerprint
+	var revocation <-chan struct{}
+	var revoked func() bool
+	if h.liveRevocation != nil {
+		revocation = h.liveRevocation(libraryID)
+		if revocation == nil {
+			return nil, false
+		}
+	} else if sealed := h.sealed; sealed != nil {
+		revoked = func() bool { return sealed(libraryID) }
+	}
 	open := func() (io.ReadSeekCloser, error) {
 		return streaming.OpenDecryptReader(libraryID, path, encryptedClassMediaBytes, fingerprint)
 	}
@@ -1772,11 +2208,7 @@ func (h *Handler) encryptedLiveSource(library store.Library, file store.MediaFil
 	if err != nil {
 		return nil, false
 	}
-	var revoked func() bool
-	if sealed := h.sealed; sealed != nil {
-		revoked = func() bool { return sealed(libraryID) }
-	}
-	return &playback.EncryptedSource{LibraryID: string(libraryID), Fingerprint: fingerprint, Open: open, Size: size, Revoked: revoked}, true
+	return &playback.EncryptedSource{LibraryID: string(libraryID), Fingerprint: fingerprint, Open: open, Size: size, Revocation: revocation, Revoked: revoked}, true
 }
 
 // liveArtifactFile is the decrypted view of one encrypted live-session file.
@@ -1828,7 +2260,45 @@ func (r requestContextReadSeeker) Read(p []byte) (int, error) {
 	}
 }
 
+// livePlainReadSeeker binds unencrypted live HLS segment reads to both the
+// request context and the session's scratch cutoff channel, and omits
+// io.WriterTo so http.ServeContent cannot bypass Read via sendfile.
+type livePlainReadSeeker struct {
+	ctx    context.Context
+	cutoff <-chan struct{}
+	io.ReadSeeker
+}
+
+func (r livePlainReadSeeker) checkRevoked() error {
+	select {
+	case <-r.ctx.Done():
+		return context.Cause(r.ctx)
+	case <-r.cutoff:
+		return playback.ErrSessionEvicted
+	default:
+		return nil
+	}
+}
+
+func (r livePlainReadSeeker) Read(p []byte) (int, error) {
+	if err := r.checkRevoked(); err != nil {
+		return 0, err
+	}
+	return r.ReadSeeker.Read(p)
+}
+
+func (r livePlainReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	if err := r.checkRevoked(); err != nil {
+		return 0, err
+	}
+	return r.ReadSeeker.Seek(offset, whence)
+}
+
 func interruptResponseWritesOnContextDone(ctx context.Context, w http.ResponseWriter) func() {
+	return interruptResponseWritesOnContextOrCutoff(ctx, nil, w)
+}
+
+func interruptResponseWritesOnContextOrCutoff(ctx context.Context, cutoff <-chan struct{}, w http.ResponseWriter) func() {
 	finished := make(chan struct{})
 	stopped := make(chan struct{})
 	controller := http.NewResponseController(w)
@@ -1836,6 +2306,8 @@ func interruptResponseWritesOnContextDone(ctx context.Context, w http.ResponseWr
 		defer close(stopped)
 		select {
 		case <-ctx.Done():
+			_ = controller.SetWriteDeadline(time.Now())
+		case <-cutoff:
 			_ = controller.SetWriteDeadline(time.Now())
 		case <-finished:
 		}

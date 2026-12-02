@@ -74,7 +74,9 @@ type Server struct {
 	auth              *auth.Service
 	jobStats          JobStatsProvider
 	jobQueue          JobQueueAgeProvider
+	sessionTranscodes SessionTranscodeTerminator
 	events            EventStore
+	groupSyncHub      GroupSyncSubscriber
 	streamObserver    EventStreamObserver
 	pushNotifications PushNotificationStore
 	v1                V1Store
@@ -86,6 +88,7 @@ type Server struct {
 	sessions          SessionCountProvider
 	transcode         TranscodeCountProvider
 	library           LibrarySizeProvider
+	relayMetrics      RelayMetricsProvider
 	publicMetrics     bool
 	// metricsScrapeDigest is the SHA-256 of this run's /metrics scrape
 	// credential; nil means none was established, which refuses every bearer.
@@ -99,6 +102,7 @@ type Server struct {
 	sourceOfferURL      string
 	ffmpegSourceDir     string
 	proxyTee            http.HandlerFunc
+	remoteArtwork       RemoteArtworkServer
 	packAuthority       http.HandlerFunc
 	packManifest        http.HandlerFunc
 	packContent         http.HandlerFunc
@@ -120,6 +124,7 @@ type Server struct {
 	compatRefusalDir    string
 	deviceSurfaces      deviceSurfaceStore
 	deviceBuilds        deviceBuildStore
+	playerCommanded     playerCommandedMediaStore
 	// eventStreams counts open /api/events and /v1/events streams for the
 	// per-principal cap and the open-streams gauge.
 	eventStreams eventStreamState
@@ -228,6 +233,11 @@ type LibrarySizeProvider interface {
 	LibraryMediaTotal(context.Context) (int, error)
 }
 
+// RelayMetricsProvider supplies relay carrier failure/cap counters for /metrics.
+type RelayMetricsProvider interface {
+	RelayMetrics() (backendDialFailures, streamCapRefusals uint64)
+}
+
 type ObservabilityController interface {
 	RecordGauge(context.Context, string, int64, map[string]string) error
 	PrometheusText(*http.Request) string
@@ -272,6 +282,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	}
 	defaultCapabilities := capabilities.EnabledIDs(nil)
 	report := capabilities.Current()
+	if playbackInfo != nil && authService != nil {
+		playbackInfo.SetAuth(authService)
+	}
 	s := &Server{
 		mux:             http.NewServeMux(),
 		accessClasses:   make(map[string]AccessClass),
@@ -331,6 +344,9 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	}
 	if uploads, ok := jobStats.(mediaUploadStore); ok {
 		s.mediaUploads = uploads
+	}
+	if commanded, ok := jobStats.(playerCommandedMediaStore); ok {
+		s.playerCommanded = commanded
 	}
 	s.handle(http.MethodGet, "/health", "", s.health)
 	s.handle(http.MethodGet, "/metrics", reveal.Aggregate, s.metrics)
@@ -393,6 +409,10 @@ func New(manifests *manifest.Service, playbackInfo *playback.Service, beamServic
 	s.handle(http.MethodDelete, profilePicturePattern, reveal.ContentJSON, s.deleteProfilePicture)
 	s.handle(http.MethodGet, profilePicturePattern, reveal.ContentBytes, s.profilePicture)
 	s.handle(http.MethodGet, "/api/entity/artwork/", reveal.ContentBytes, s.media.EntityArtwork)
+	// Directory artwork served through the server (CORE-2966) so clients never
+	// load a third-party image host. Session-authenticated like entity artwork;
+	// always mounted and 503 until wired (remoteArtworkRoute).
+	s.handle(http.MethodGet, remoteArtworkPattern, reveal.ContentBytes, s.remoteArtworkRoute)
 	s.handle(http.MethodGet, "/api/media/hls/", reveal.ContentBytes, s.media.HLS)
 	s.handle(http.MethodGet, "/api/media/assets/", reveal.ContentBytes, s.media.Assets)
 	s.handle(http.MethodGet, "/api/media/subtitle/", reveal.ContentBytes, s.media.Subtitles)
@@ -1082,6 +1102,11 @@ func (s *Server) SetJobQueueSource(jobQueue JobQueueAgeProvider) {
 	s.jobQueue = jobQueue
 }
 
+// SetRelayMetricsSource wires relay carrier failure/cap counters for /metrics.
+func (s *Server) SetRelayMetricsSource(relay RelayMetricsProvider) {
+	s.relayMetrics = relay
+}
+
 func (s *Server) SetBuildMetadata(buildSHA, seedProfile, seedVersion string) {
 	if buildSHA = strings.TrimSpace(buildSHA); buildSHA != "" {
 		s.buildSHA = buildSHA
@@ -1240,6 +1265,13 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	openStreams := s.eventStreams.openStreams()
 	_, _ = fmt.Fprintf(&body, "beamfall_events_streams_open %d\n", openStreams)
 	s.recordGauge(r.Context(), "beamfall_observability_events_streams_open", int64(openStreams), nil)
+	if s.relayMetrics != nil {
+		dialFailures, capRefusals := s.relayMetrics.RelayMetrics()
+		_, _ = fmt.Fprintf(&body, "beamfall_relay_backend_dial_failures_total %d\n", dialFailures)
+		s.recordGauge(r.Context(), "beamfall_observability_relay_backend_dial_failures", int64(dialFailures), nil) //nolint:gosec // G115: counter fits int64.
+		_, _ = fmt.Fprintf(&body, "beamfall_relay_stream_cap_refusals_total %d\n", capRefusals)
+		s.recordGauge(r.Context(), "beamfall_observability_relay_stream_cap_refusals", int64(capRefusals), nil) //nolint:gosec // G115: counter fits int64.
+	}
 	// Request counters: in-process, so always reported. They make the 5xx
 	// ratio alert computable from the server's own scrape.
 	s.requestMetrics.writePrometheus(&body)
@@ -1297,13 +1329,63 @@ func (s *Server) graphQL(w http.ResponseWriter, r *http.Request) {
 	s.graph.ServeHTTP(w, r)
 }
 
+type playerCommandedMediaStore interface {
+	IsPlayerCommandedMedia(context.Context, store.SessionID, store.MediaID, time.Time) (bool, error)
+}
+
+type playerPartyMediaStore interface {
+	IsPlayerPartyCurrentMedia(context.Context, store.SessionID, store.MediaID) (bool, error)
+}
+
+func (s *Server) rejectMissingPlayerDisplayCapability(w http.ResponseWriter, r *http.Request, scope auth.Scope) bool {
+	if !scope.IsPlayerBound() || scope.HasClientCapability(string(capabilities.CapabilityPlayerDisplay)) {
+		return false
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{
+		"error":  "update required",
+		"reason": "UPDATE_REQUIRED",
+	})
+	return true
+}
+
+func (s *Server) playerCommandedAllowed(ctx context.Context, scope auth.Scope, mediaID store.MediaID) bool {
+	if !scope.IsPlayerBound() || scope.WalkUpEnabled {
+		return true
+	}
+	if s.playerCommanded == nil || scope.SessionID == "" || mediaID == "" {
+		return false
+	}
+	ok, err := s.playerCommanded.IsPlayerCommandedMedia(ctx, scope.SessionID, mediaID, time.Now().UTC())
+	if err == nil && ok {
+		return true
+	}
+	if partyStore, ok := s.playerCommanded.(playerPartyMediaStore); ok {
+		if allowed, perr := partyStore.IsPlayerPartyCurrentMedia(ctx, scope.SessionID, mediaID); perr == nil && allowed {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) manifestDocument(w http.ResponseWriter, r *http.Request) {
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writeScopeError(w, r, err, "invalid session")
 		return
 	}
-	document, err := s.manifest.Document(r.Context(), scope)
+	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
+		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+		return
+	}
+	zone, err := manifest.LoadHomeTimeZone(r.URL.Query().Get("timeZone"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	document, err := s.manifest.DocumentInZone(r.Context(), scope, zone)
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "manifest unavailable", err)
 		return
@@ -1322,11 +1404,25 @@ func (s *Server) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		writePlaybackScopeError(w, r, err)
 		return
 	}
+	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
+		return
+	}
 
 	var req playback.InfoRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeDecodeError(w, r, err)
 		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		if !s.playerCommandedAllowed(r.Context(), scope, store.MediaID(req.MediaID)) {
+			writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+			return
+		}
+		if req.NextMediaID != "" && !s.playerCommandedAllowed(r.Context(), scope, store.MediaID(req.NextMediaID)) {
+			req.NextMediaID = ""
+		}
 	}
 	// Proximity comes from the connection, never the body: an off-LAN request
 	// is held to the admin's remote bitrate cap (CORE-1717).
@@ -1350,11 +1446,20 @@ func (s *Server) previewInfo(w http.ResponseWriter, r *http.Request) {
 		writePlaybackScopeError(w, r, err)
 		return
 	}
+	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
+		return
+	}
 
 	var req playback.PreviewInfoRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeDecodeError(w, r, err)
 		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		if !s.playerCommandedAllowed(r.Context(), scope, store.MediaID(req.MediaID)) {
+			writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+			return
+		}
 	}
 	resp, err := s.playback.PreviewInfo(r.Context(), scope, req)
 	if err != nil {
@@ -1674,13 +1779,19 @@ func writeErrorCause(w http.ResponseWriter, r *http.Request, status int, message
 }
 
 // writeDecodeError reports a JSON-body decode failure: a body that exceeded the
-// http.MaxBytesReader cap becomes 413 Request Entity Too Large, anything else a
-// generic 400.
+// http.MaxBytesReader cap becomes 413 Request Entity Too Large, an unknown JSON
+// field becomes a 400 naming the field, and anything else becomes a generic 400.
 func writeDecodeError(w http.ResponseWriter, r *http.Request, err error) {
 	var maxErr *http.MaxBytesError
 	if errors.As(err, &maxErr) {
 		writeError(w, r, http.StatusRequestEntityTooLarge, "request body too large")
 		return
+	}
+	if err != nil {
+		if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			writeError(w, r, http.StatusBadRequest, "unknown JSON field "+field)
+			return
+		}
 	}
 	writeError(w, r, http.StatusBadRequest, "invalid JSON body")
 }

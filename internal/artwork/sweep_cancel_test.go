@@ -17,13 +17,13 @@ type cancelGrabber struct {
 	cancel context.CancelFunc
 }
 
-func (g *cancelGrabber) FrameGrab(ctx context.Context, src string, at float64, width int, dst string) error {
+func (g *cancelGrabber) FrameArtwork(ctx context.Context, src string, at float64, width int) ([]byte, error) {
 	if len(g.calls) == 1 {
 		g.calls = append(g.calls, src)
 		g.cancel()
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
-	return g.fakeGrabber.FrameGrab(ctx, src, at, width, dst)
+	return g.fakeGrabber.FrameArtwork(ctx, src, at, width)
 }
 
 func TestSweepCancellationPreservesCompletedCheckpoint(t *testing.T) {

@@ -108,8 +108,24 @@ func redactTokenSegments(clean string) string {
 	if !hasSuffix {
 		return head
 	}
-	return head + redactTokenSegments("/"+suffix)
+	rest := "/" + suffix
+	// A direct-play Part request carries a Part selector after the token
+	// (CORE-3636); its payload names the Media and Profile, so it is redacted
+	// like the token.
+	if selector, ok := strings.CutPrefix(rest, directPartSegment); ok && prefix == "/api/media/direct/" {
+		head += directPartSegment + redactedTokenSegment
+		_, after, more := strings.Cut(selector, "/")
+		if !more {
+			return head
+		}
+		rest = "/" + after
+	}
+	return head + redactTokenSegments(rest)
 }
+
+// directPartSegment introduces the Part selector segment of a direct-play
+// Part request, /api/media/direct/{token}/parts/{selector}.
+const directPartSegment = "/parts/"
 
 // firstTokenPrefix reports the earliest token prefix in a normalized path and
 // its index, or -1.

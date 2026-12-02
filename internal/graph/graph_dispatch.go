@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/capabilities"
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/store"
 )
@@ -129,6 +130,8 @@ func requestedField(fields map[string]bool, names ...string) string {
 
 func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchOrder) response {
 	var gate fieldRoleGate
+	playerBound := dispatch.scope.IsPlayerBound()
+	missingPlayerDisplay := playerBound && !dispatch.scope.HasClientCapability(string(capabilities.CapabilityPlayerDisplay))
 	for field, requested := range dispatch.fields {
 		if !requested {
 			continue
@@ -137,11 +140,59 @@ func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchO
 		if !ok {
 			continue
 		}
+		matchedOrder := false
 		for _, candidate := range handler.run {
 			if candidate == order {
 				gate |= handler.roleGate
+				matchedOrder = true
 				break
 			}
+		}
+		if !matchedOrder {
+			continue
+		}
+		if missingPlayerDisplay && field != "playerbinding" && field != "serverinfo" {
+			refusal := newGraphError(ErrorCodeForbidden, "update required")
+			refusal.Extensions.Reason = ErrorReasonUpdateRequired
+			return response{
+				Errors:               []graphError{refusal},
+				authorizationRefused: true,
+			}
+		}
+		if playerBound {
+			if field == "profiles" {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "player display cannot list profiles")},
+					authorizationRefused: true,
+				}
+			}
+			if field == "switchprofile" {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "bound player device cannot switch profiles")},
+					authorizationRefused: true,
+				}
+			}
+			if playerBlockedSettingsFields[field] {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "player display cannot modify profile settings")},
+					authorizationRefused: true,
+				}
+			}
+			if !dispatch.scope.WalkUpEnabled && walkUpBlockedFields[field] {
+				return response{
+					Errors:               []graphError{newGraphError(ErrorCodeForbidden, "walk-up browsing is disabled")},
+					authorizationRefused: true,
+				}
+			}
+		}
+	}
+	// A bound display is a receiver (ADR-0240 D1, D2): the Device's stored role
+	// and any admin credential never extend to it, so manager- and admin-gated
+	// fields are refused whatever role the Device held before it was bound.
+	if playerBound && gate&(roleManager|roleAdmin) != 0 {
+		return response{
+			Errors:               []graphError{newGraphError(ErrorCodeForbidden, "player display cannot run this operation")},
+			authorizationRefused: true,
 		}
 	}
 	if gate&roleManager != 0 && dispatch.scope.DeviceRole != store.DeviceRoleManager {
@@ -150,7 +201,7 @@ func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchO
 			authorizationRefused: true,
 		}
 	}
-	if gate&roleAdultProfile != 0 && dispatch.scope.Profile == store.ProfileManaged {
+	if gate&roleAdultProfile != 0 && dispatch.scope.Profile != store.ProfileAdult {
 		return response{
 			Errors:               []graphError{newGraphError(ErrorCodeForbidden, "adult profile required")},
 			authorizationRefused: true,
@@ -171,7 +222,7 @@ func authorizeDispatchOrder(dispatch *fieldDispatchContext, order fieldDispatchO
 // another Profile's ID keeps the Admin Session requirement.
 func ownTrackPreferenceWrite(dispatch *fieldDispatchContext) bool {
 	scope := dispatch.scope
-	if !scope.IsEnrolledDeviceSession() || scope.ProfileID == "" {
+	if !scope.IsEnrolledDeviceSession() || scope.ProfileID == "" || scope.IsPlayerBound() {
 		return false
 	}
 	for field, requested := range dispatch.fields {
@@ -246,9 +297,17 @@ var agentTokenDenied = map[string]bool{
 	"transferprofileowner":        true,
 	"revealbackupkey":             true,
 	"acknowledgebackupkey":        true,
+	"verifybackupnow":             true,
 	"setjellyfincompat":           true,
 	"setprofileintegrationsignin": true,
 	"createjellyfincompatkey":     true,
+}
+
+// sessionOnlyReads are admin reads no token tier may run: the Console's
+// listing of Player Profiles shows who may control each display and whether
+// walk-up is on (ADR-0240 D4, D7), which only the owner's Admin Session sees.
+var sessionOnlyReads = map[string]bool{
+	"playerprofiles": true,
 }
 
 // adminTokenMayRun reports whether the request authenticated with an admin API
@@ -272,6 +331,9 @@ func adminTokenMayRun(dispatch *fieldDispatchContext) bool {
 func tokenTierAllows(access store.APITokenAccess, field string) bool {
 	if adminTokenOps[field] {
 		return true
+	}
+	if sessionOnlyReads[field] {
+		return false
 	}
 	switch access {
 	case store.APITokenAccessDiagnostics:
@@ -447,9 +509,19 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	157: dispatchFieldBlock157,
 	158: dispatchFieldBlock158,
 	159: dispatchFieldBlock159,
+	160: dispatchFieldBlock160,
+	161: dispatchFieldBlock161,
+	162: dispatchFieldBlock162,
+	163: dispatchFieldBlock163,
+	164: dispatchFieldBlock164,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
+	"notification":                        newFieldHandler("notification", "notification", fieldRead, roleSession, 162),
+	"subscriptionnotificationsettings":    newFieldHandler("subscriptionNotificationSettings", "subscriptionNotificationSettings", fieldRead, roleSession, 162),
+	"setfollownotifications":              newFieldHandler("setFollowNotifications", "setFollowNotifications", fieldMutation, roleSession, 162),
+	"setsubscriptionnotificationsettings": newFieldHandler("setSubscriptionNotificationSettings", "setSubscriptionNotificationSettings", fieldMutation, roleSession, 162),
+
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
 	"accessgrantsforprofile":             newFieldHandler("accessGrantsForProfile", "accessGrantsForProfile", fieldRead, roleSession, 101),
@@ -457,7 +529,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"accessschedule":                     newFieldHandler("accessSchedule", "accessSchedule", fieldRead, roleSession|roleAdmin, 41),
 	"activity":                           newFieldHandler("activity", "activity", fieldRead, roleSession, 84),
 	"activitylog":                        newFieldHandler("activityLog", "activityLog", fieldRead, roleSession, 83),
-	"addcollectionmedia":                 newFieldHandler("addCollectionMedia", "addCollectionMedia", fieldMutation, roleSession|roleManager, 57),
+	"addcollectionmedia":                 newFieldHandler("addCollectionMedia", "addCollectionMedia", fieldMutation, roleSession, 57),
 	"addmediaexternalid":                 newFieldHandler("addMediaExternalID", "addMediaExternalID", fieldMutation, roleSession|roleManager, 61),
 	"addpathpickerroot":                  newFieldHandler("addPathPickerRoot", "addPathPickerRoot", fieldMutation, roleSession|roleManager|roleAdmin, 109),
 	"addsubscription":                    newFieldHandler("addSubscription", "addSubscription", fieldMutation, roleSession|roleManager, 54),
@@ -488,18 +560,31 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"bulktrashbrokenselected":            newFieldHandler("bulkTrashBrokenSelected", "bulkTrashBrokenSelected", fieldMutation, roleSession|roleAdmin, 74),
 	"capabilitystates":                   newFieldHandler("capabilityStates", "capabilityStates", fieldRead, roleSession|roleAdmin, 67),
 	"clearallmutes":                      newFieldHandler("clearAllMutes", "clearAllMutes", fieldMutation, roleSession, 125),
+	"cleardeviceplayerbinding":           newFieldHandler("clearDevicePlayerBinding", "clearDevicePlayerBinding", fieldMutation, roleSession|roleAdmin, 145),
 	"clearmute":                          newFieldHandler("clearMute", "clearMute", fieldMutation, roleSession, 124),
 	"clientprefs":                        newFieldHandler("clientPrefs", "client preferences", fieldRead, roleSession, 43),
 	"homelayout":                         newFieldHandler("homeLayout", "homeLayout", fieldRead, roleSession, 158),
+	"homefocus":                          newFieldHandler("homeFocus", "homeFocus", fieldRead, roleSession, 158),
+	"savehomefocus":                      newFieldHandler("saveHomeFocus", "saveHomeFocus", fieldMutation, roleSession, 158),
+	"switchhomefocus":                    newFieldHandler("switchHomeFocus", "switchHomeFocus", fieldMutation, roleSession, 158),
+	"sethomemediaview":                   newFieldHandler("setHomeMediaView", "setHomeMediaView", fieldMutation, roleSession, 158),
 	"resethomelayout":                    newFieldHandler("resetHomeLayout", "resetHomeLayout", fieldMutation, roleSession, 158),
 	"sethomelayout":                      newFieldHandler("setHomeLayout", "setHomeLayout", fieldMutation, roleSession, 158),
+	"homeconfig":                         newFieldHandler("homeConfig", "homeConfig", fieldRead, roleSession, 160),
+	"homefilterschema":                   newFieldHandler("homeFilterSchema", "homeFilterSchema", fieldRead, roleSession, 160),
+	"previewhomeshelf":                   newFieldHandler("previewHomeShelf", "previewHomeShelf", fieldRead, roleSession, 160),
+	"savehomeconfig":                     newFieldHandler("saveHomeConfig", "saveHomeConfig", fieldMutation, roleSession, 160),
+	"resethomeconfig":                    newFieldHandler("resetHomeConfig", "resetHomeConfig", fieldMutation, roleSession, 160),
+	"savedefaulthometemplate":            newFieldHandler("saveDefaultHomeTemplate", "saveDefaultHomeTemplate", fieldMutation, roleSession|roleManager, 160),
+	"resetdefaulthometemplate":           newFieldHandler("resetDefaultHomeTemplate", "resetDefaultHomeTemplate", fieldMutation, roleSession|roleManager, 160),
 	"collections":                        newFieldHandler("collections", "collections", fieldRead, roleSession, 57),
 	"connectionendpoints":                newFieldHandler("connectionEndpoints", "", fieldRead, roleSession, 104),
 	"consoleconfig":                      newFieldHandler("consoleConfig", "consoleConfig", fieldRead, roleSession|roleAdmin, 66),
+	"controlrenderersession":             newFieldHandler("controlRendererSession", "controlRendererSession", fieldMutation, roleSession, 130),
 	"controlsession":                     newFieldHandler("controlSession", "controlSession", fieldMutation, roleSession, 130),
 	"createapikey":                       newFieldHandler("createApiKey", "createApiKey", fieldMutation, roleSession|roleAdmin, 73),
 	"createapitoken":                     newFieldHandler("createApiToken", "createApiToken", fieldMutation, roleSession|roleAdmin, 79),
-	"createcollection":                   newFieldHandler("createCollection", "createCollection", fieldMutation, roleSession|roleManager, 57),
+	"createcollection":                   newFieldHandler("createCollection", "createCollection", fieldMutation, roleSession, 57),
 	"createlibrary":                      newFieldHandler("createLibrary", "createLibrary", fieldMutation, roleSession|roleAdmin, 44),
 	"createmanagedfolder":                newFieldHandler("createManagedFolder", "createManagedFolder", fieldMutation, roleSession|roleManager, 110),
 	"createmarker":                       newFieldHandler("createMarker", "createMarker", fieldMutation, roleSession|roleManager, 14),
@@ -514,7 +599,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"createwatchparty":                   newFieldHandler("createWatchParty", "createWatchParty", fieldMutation, roleSession, 136),
 	"currentsession":                     newFieldHandler("currentSession", "", fieldRead, roleSession, 1),
 	"deletechannel":                      newFieldHandler("deleteChannel", "deleteChannel", fieldMutation, roleSession|roleManager, 57),
-	"deletecollection":                   newFieldHandler("deleteCollection", "deleteCollection", fieldMutation, roleSession|roleManager, 57),
+	"deletecollection":                   newFieldHandler("deleteCollection", "deleteCollection", fieldMutation, roleSession, 57),
 	"deletelibrary":                      newFieldHandler("deleteLibrary", "deleteLibrary", fieldMutation, roleSession|roleAdmin, 51),
 	"deletemanagedpath":                  newFieldHandler("deleteManagedPath", "deleteManagedPath", fieldMutation, roleSession|roleManager, 110),
 	"deletemarker":                       newFieldHandler("deleteMarker", "deleteMarker", fieldMutation, roleSession|roleManager, 14),
@@ -572,6 +657,10 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"linkmediarelation":                  newFieldHandler("linkMediaRelation", "linkMediaRelation", fieldMutation, roleSession|roleManager, 110),
 	"linkscrobble":                       newFieldHandler("linkScrobble", "linkScrobble", fieldMutation, roleSession, 27),
 	"livesessions":                       newFieldHandler("liveSessions", "liveSessions", fieldRead, roleSession|roleAdmin, 145),
+	"managedlivesessions":                newFieldHandler("managedLiveSessions", "managedLiveSessions", fieldRead, roleSession, 161),
+	"offlineowner":                       newFieldHandler("offlineOwner", "offlineOwner", fieldRead, roleSession, 163),
+	"livesources":                        newFieldHandler("liveSources", "liveSources", fieldRead, roleSession, 164),
+	"liveschedule":                       newFieldHandler("liveSchedule", "liveSchedule", fieldRead, roleSession, 164),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
@@ -614,6 +703,10 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"pendingaitagqueue":                  newFieldHandler("pendingAITagQueue", "pendingAITagQueue", fieldRead, roleSession|roleAdmin, 77),
 	"pinartworkcandidate":                newFieldHandler("pinArtworkCandidate", "pinArtworkCandidate", fieldMutation, roleSession|roleManager|roleAdultProfile, 16),
 	"playbackrenditioncache":             newFieldHandler("playbackRenditionCache", "playbackRenditionCache", fieldRead, roleSession|roleAdmin, 75),
+	"playerbinding":                      newFieldHandler("playerBinding", "playerBinding", fieldRead, roleSession, 1),
+	"playercontrollers":                  newFieldHandler("playerControllers", "playerControllers", fieldRead, roleSession|roleAdmin, 38),
+	"playerprofiles":                     newFieldHandler("playerProfiles", "playerProfiles", fieldRead, roleSession|roleAdmin, 38),
+	"playerdisplays":                     newFieldHandler("playerDisplays", "playerDisplays", fieldRead, roleSession, 129),
 	"plugins":                            newFieldHandler("plugins", "", fieldRead, roleSession, 5),
 	"pluginworker":                       newFieldHandler("pluginWorker", "pluginWorker", fieldRead, roleSession|roleAdmin, 66),
 	"precomputeplaybackrenditions":       newFieldHandler("precomputePlaybackRenditions", "precomputePlaybackRenditions", fieldMutation, roleSession|roleAdmin, 75),
@@ -642,6 +735,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"partyreview":                        newFieldHandler("partyReview", "party", fieldMutation, roleSession, 159),
 	"partymove":                          newFieldHandler("partyMove", "party", fieldMutation, roleSession, 159),
 	"partyremove":                        newFieldHandler("partyRemove", "party", fieldMutation, roleSession, 159),
+	"partyskip":                          newFieldHandler("partySkip", "party", fieldMutation, roleSession, 159),
 	"partyrestore":                       newFieldHandler("partyRestore", "party", fieldMutation, roleSession, 159),
 	"partyadvance":                       newFieldHandler("partyAdvance", "party", fieldMutation, roleSession, 159),
 	"partyplayback":                      newFieldHandler("partyPlayback", "party", fieldMutation, roleSession, 159),
@@ -649,7 +743,10 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"partyscreenregister":                newFieldHandler("partyScreenRegister", "party", fieldMutation, roleSession, 159),
 	"partyscreenreport":                  newFieldHandler("partyScreenReport", "party", fieldMutation, roleSession, 159),
 	"partyscreenticker":                  newFieldHandler("partyScreenTicker", "party", fieldMutation, roleSession, 159),
+	"partyscreendisplay":                 newFieldHandler("partyScreenDisplay", "party", fieldMutation, roleSession, 159),
 	"partyscreendrop":                    newFieldHandler("partyScreenDrop", "party", fieldMutation, roleSession, 159),
+	"partyscreenadddisplay":              newFieldHandler("partyScreenAddDisplay", "party", fieldMutation, roleSession, 159),
+	"partyscreenlead":                    newFieldHandler("partyScreenLead", "party", fieldMutation, roleSession, 159),
 	"playqueue":                          newFieldHandler("playQueue", "queue", fieldRead, roleSession, 30),
 	"queueaddmany":                       newFieldHandler("queueAddMany", "queue", fieldMutation, roleSession, 30),
 	"queuemoveentry":                     newFieldHandler("queueMoveEntry", "queue", fieldMutation, roleSession, 30),
@@ -670,12 +767,12 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"remoteaccess":                       newFieldHandler("remoteAccess", "remoteAccess", fieldRead, roleSession|roleAdmin, 103),
 	"setremoteaccessportmapping":         newFieldHandler("setRemoteAccessPortMapping", "setRemoteAccessPortMapping", fieldMutation, roleSession|roleAdmin, 103),
 	"checkremoteaccessreachability":      newFieldHandler("checkRemoteAccessReachability", "checkRemoteAccessReachability", fieldMutation, roleSession|roleAdmin, 103),
-	"removecollectionmedia":              newFieldHandler("removeCollectionMedia", "removeCollectionMedia", fieldMutation, roleSession|roleManager, 57),
+	"removecollectionmedia":              newFieldHandler("removeCollectionMedia", "removeCollectionMedia", fieldMutation, roleSession, 57),
 	"removelastengagement":               newFieldHandler("removeLastEngagement", "removeLastEngagement", fieldMutation, roleSession, 128),
 	"removesubscription":                 newFieldHandler("removeSubscription", "removeSubscription", fieldMutation, roleSession|roleManager, 54),
 	"removemediarelation":                newFieldHandler("removeMediaRelation", "removeMediaRelation", fieldMutation, roleSession|roleManager, 157),
 	"renamemanagedpath":                  newFieldHandler("renameManagedPath", "renameManagedPath", fieldMutation, roleSession|roleManager, 110),
-	"reordercollectionmedia":             newFieldHandler("reorderCollectionMedia", "reorderCollectionMedia", fieldMutation, roleSession|roleManager, 57),
+	"reordercollectionmedia":             newFieldHandler("reorderCollectionMedia", "reorderCollectionMedia", fieldMutation, roleSession, 57),
 	"reportdrift":                        newFieldHandler("reportDrift", "reportDrift", fieldMutation, roleSession, 135),
 	"reportplayback":                     newFieldHandler("reportPlayback", "reportPlayback", fieldMutation, roleSession, 26),
 	"replayofflineengagement":            newFieldHandler("replayOfflineEngagement", "replayOfflineEngagement", fieldMutation, roleSession, 26),
@@ -686,7 +783,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"resetnavoverride":                   newFieldHandler("resetNavOverride", "resetNavOverride", fieldMutation, roleSession|roleManager, 62),
 	"resolveaccessrequest":               newFieldHandler("resolveAccessRequest", "resolveAccessRequest", fieldMutation, roleSession, 98),
 	"respondextension":                   newFieldHandler("respondExtension", "respondExtension", fieldMutation, roleSession, 94),
-	"restorecollection":                  newFieldHandler("restoreCollection", "restoreCollection", fieldMutation, roleSession|roleManager, 57),
+	"restorecollection":                  newFieldHandler("restoreCollection", "restoreCollection", fieldMutation, roleSession, 57),
 	"restoremanagedpath":                 newFieldHandler("restoreManagedPath", "restoreManagedPath", fieldMutation, roleSession|roleManager, 110),
 	"restoremarker":                      newFieldHandler("restoreMarker", "restoreMarker", fieldMutation, roleSession|roleManager, 14),
 	"restoremedia":                       newFieldHandler("restoreMedia", "restoreMedia", fieldMutation, roleSession|roleManager, 35),
@@ -701,6 +798,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"revokeapikey":                       newFieldHandler("revokeApiKey", "revokeApiKey", fieldMutation, roleSession|roleAdmin, 73),
 	"revokeapitoken":                     newFieldHandler("revokeApiToken", "revokeApiToken", fieldMutation, roleSession|roleAdmin, 79),
 	"revokedevice":                       newFieldHandler("revokeDevice", "revokeDevice", fieldMutation, roleSession|roleAdmin, 145),
+	"issueofflinepackdownloadgrant":      newFieldHandler("issueOfflinePackDownloadGrant", "issueOfflinePackDownloadGrant", fieldMutation, roleSession, 119),
 	"revokeofflinepack":                  newFieldHandler("revokeOfflinePack", "revokeOfflinePack", fieldMutation, roleSession, 119),
 	"rewrapencryptedlibrary":             newFieldHandler("rewrapEncryptedLibrary", "rewrapEncryptedLibrary", fieldMutation, roleSession|roleAdmin, 107),
 	"runeventscompaction":                newFieldHandler("runEventsCompaction", "runEventsCompaction", fieldMutation, roleSession|roleAdmin, 63),
@@ -721,7 +819,12 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"search":                             newFieldHandler("search", "search", fieldRead, roleSession, 19),
 	"searchentities":                     newFieldHandler("searchEntities", "searchEntities", fieldRead, roleSession, 22),
 	"searchfeeds":                        newFieldHandler("searchFeeds", "searchFeeds", fieldRead, roleSession, 23),
+	"trendingfeeds":                      newFieldHandler("trendingFeeds", "trendingFeeds", fieldRead, roleSession, 23),
+	"feedcategories":                     newFieldHandler("feedCategories", "feedCategories", fieldRead, roleSession, 23),
+	"categoryfeeds":                      newFieldHandler("categoryFeeds", "categoryFeeds", fieldRead, roleSession, 23),
+	"followsuggestions":                  newFieldHandler("followSuggestions", "followSuggestions", fieldRead, roleSession, 23),
 	"followfeed":                         newFieldHandler("followFeed", "followFeed", fieldMutation, roleSession, 23),
+	"previewfeed":                        newFieldHandler("previewFeed", "previewFeed", fieldMutation, roleSession, 23),
 	"searchresult":                       newFieldHandler("searchResult", "searchResult", fieldRead, roleSession, 20),
 	"semanticcapability":                 newFieldHandler("semanticCapability", "semanticCapability", fieldRead, roleSession, 21),
 	"serverinfo":                         newFieldHandler("serverInfo", "", fieldRead, rolePublic, 0),
@@ -731,6 +834,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setclientpref":                      newFieldHandler("setClientPref", "setClientPref", fieldMutation, roleSession, 42),
 	"setcontinuewatchinghidden":          newFieldHandler("setContinueWatchingHidden", "setContinueWatchingHidden", fieldMutation, roleSession, 146),
 	"setconsoleconfig":                   newFieldHandler("setConsoleConfig", "setConsoleConfig", fieldMutation, roleSession|roleAdmin, 66),
+	"setdeviceplayerbinding":             newFieldHandler("setDevicePlayerBinding", "setDevicePlayerBinding", fieldMutation, roleSession|roleAdmin, 145),
 	"setdevicerole":                      newFieldHandler("setDeviceRole", "setDeviceRole", fieldMutation, roleSession|roleAdmin, 145),
 	"setextensionpreauthorization":       newFieldHandler("setExtensionPreauthorization", "setExtensionPreauthorization", fieldMutation, roleSession|roleAdmin, 96),
 	"setfavorite":                        newFieldHandler("setFavorite", "setFavorite", fieldMutation, roleSession, 34),
@@ -753,6 +857,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setpluginactive":                    newFieldHandler("setPluginActive", "setPluginActive", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginconfig":                    newFieldHandler("setPluginConfig", "setPluginConfig", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginupdatesource":              newFieldHandler("setPluginUpdateSource", "setPluginUpdateSource", fieldMutation, roleSession|roleAdmin, 66),
+	"setplayerwalkup":                    newFieldHandler("setPlayerWalkUp", "setPlayerWalkUp", fieldMutation, roleSession|roleAdmin, 38),
+	"setplayercontrollers":               newFieldHandler("setPlayerControllers", "setPlayerControllers", fieldMutation, roleSession|roleAdmin, 38),
 	"setprofilelibraries":                newFieldHandler("setProfileLibraries", "setProfileLibraries", fieldMutation, roleSession|roleAdmin, 39),
 	"setjellyfincompat":                  newFieldHandler("setJellyfinCompat", "setJellyfinCompat", fieldMutation, roleSession|roleAdmin, 155),
 	"setprofileintegrationsignin":        newFieldHandler("setProfileIntegrationSignIn", "setProfileIntegrationSignIn", fieldMutation, roleSession|roleAdmin, 155),
@@ -810,7 +916,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"suppressunmatched":                  newFieldHandler("suppressUnmatched", "suppressUnmatched", fieldMutation, roleSession|roleManager, 61),
 	"resetunmatchedsuppression":          newFieldHandler("resetUnmatchedSuppression", "resetUnmatchedSuppression", fieldMutation, roleSession|roleManager, 61),
 	"unsealencryptedlibrary":             newFieldHandler("unsealEncryptedLibrary", "unsealEncryptedLibrary", fieldMutation, roleSession|roleAdmin, 107),
-	"updatecollection":                   newFieldHandler("updateCollection", "updateCollection", fieldMutation, roleSession|roleManager, 57),
+	"updatecollection":                   newFieldHandler("updateCollection", "updateCollection", fieldMutation, roleSession, 57),
 	"updatemarker":                       newFieldHandler("updateMarker", "updateMarker", fieldMutation, roleSession|roleManager, 14),
 	"updatechannel":                      newFieldHandler("updateChannel", "updateChannel", fieldMutation, roleSession|roleManager, 57),
 	"updateprofile":                      newFieldHandler("updateProfile", "updateProfile", fieldMutation, roleSession|roleAdmin, 38),
@@ -843,6 +949,10 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"backupkeystatus":                    newFieldHandler("backupKeyStatus", "backupKeyStatus", fieldRead, roleSession|roleAdmin, 154),
 	"revealbackupkey":                    newFieldHandler("revealBackupKey", "revealBackupKey", fieldMutation, roleSession|roleAdmin, 154),
 	"acknowledgebackupkey":               newFieldHandler("acknowledgeBackupKey", "acknowledgeBackupKey", fieldMutation, roleSession|roleAdmin, 154),
+	"backupstatus":                       newFieldHandler("backupStatus", "backupStatus", fieldRead, roleSession|roleAdmin, 154),
+	"acknowledgebackupbanner":            newFieldHandler("acknowledgeBackupBanner", "acknowledgeBackupBanner", fieldMutation, roleSession|roleAdmin, 154),
+	"setbackupupgradegate":               newFieldHandler("setBackupUpgradeGate", "setBackupUpgradeGate", fieldMutation, roleSession|roleAdmin, 154),
+	"verifybackupnow":                    newFieldHandler("verifyBackupNow", "verifyBackupNow", fieldMutation, roleSession|roleAdmin, 154),
 }
 
 func dispatchFieldBlock000(dispatch *fieldDispatchContext) response {
@@ -888,6 +998,9 @@ func dispatchFieldBlock001(dispatch *fieldDispatchContext) response {
 		}
 		setField(dispatch, "currentsession", session)
 	}
+	if fields["playerbinding"] {
+		setField(dispatch, "playerbinding", h.playerBinding(scope))
+	}
 	return response{}
 }
 
@@ -925,7 +1038,7 @@ func dispatchFieldBlock004(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	fields := dispatch.fields
 	if fields["navigationmanifest"] || fields["manifest"] {
-		document, err := h.navigationManifest(ctx, scope)
+		document, err := h.navigationManifest(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, requestedField(fields, "navigationmanifest", "manifest"), document, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -1282,9 +1395,39 @@ func dispatchFieldBlock023(dispatch *fieldDispatchContext) response {
 			return resp
 		}
 	}
+	if fields["trendingfeeds"] {
+		items, err := h.trendingFeeds(ctx, scope, req)
+		if resp := resolveField(dispatch, "trendingfeeds", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["feedcategories"] {
+		items, err := h.feedCategories(ctx, scope, req)
+		if resp := resolveField(dispatch, "feedcategories", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["categoryfeeds"] {
+		items, err := h.categoryFeeds(ctx, scope, req)
+		if resp := resolveField(dispatch, "categoryfeeds", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["followsuggestions"] {
+		items, err := h.followSuggestions(ctx, scope, req)
+		if resp := resolveField(dispatch, "followsuggestions", items, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	if fields["followfeed"] {
 		subscription, err := h.followFeed(ctx, scope, req)
 		if resp := resolveField(dispatch, "followfeed", subscription, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["previewfeed"] {
+		preview, err := h.previewFeed(ctx, scope, req)
+		if resp := resolveField(dispatch, "previewfeed", preview, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -1665,6 +1808,30 @@ func dispatchFieldBlock038(dispatch *fieldDispatchContext) response {
 			return resp
 		}
 	}
+	if fields["setplayerwalkup"] {
+		profile, err := h.setPlayerWalkUp(ctx, scope, req)
+		if resp := resolveField(dispatch, "setplayerwalkup", profile, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["playercontrollers"] {
+		ctrl, err := h.playerControllers(ctx, req)
+		if resp := resolveField(dispatch, "playercontrollers", ctrl, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["playerprofiles"] {
+		profiles, err := h.playerProfiles(ctx, scope)
+		if resp := resolveField(dispatch, "playerprofiles", profiles, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["setplayercontrollers"] {
+		profile, err := h.setPlayerControllers(ctx, scope, req)
+		if resp := resolveField(dispatch, "setplayercontrollers", profile, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	return response{}
 }
 
@@ -1686,10 +1853,11 @@ func dispatchFieldBlock039(dispatch *fieldDispatchContext) response {
 func dispatchFieldBlock040(dispatch *fieldDispatchContext) response {
 	h := dispatch.handler
 	ctx := dispatch.ctx
+	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
 	if fields["setcertificationceiling"] {
-		profile, err := h.setCertificationCeiling(ctx, req)
+		profile, err := h.setCertificationCeiling(ctx, scope, req)
 		if resp := resolveField(dispatch, "setcertificationceiling", profile, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -1774,7 +1942,7 @@ func dispatchFieldBlock045(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	fields := dispatch.fields
 	if fields["libraries"] {
-		libraries, err := h.libraries(ctx, scope)
+		libraries, err := h.libraries(ctx, scope, dispatch.req)
 		if resp := resolveField(dispatch, "libraries", libraries, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -2063,7 +2231,9 @@ func dispatchFieldBlock057(dispatch *fieldDispatchContext) response {
 	req := dispatch.req
 	fields := dispatch.fields
 	// Collections and Smart Collections are Library-level curation: reads are
-	// open to any session; edits require the manager role.
+	// open to any session. Smart Collection edits require the manager role;
+	// Collection edits check authority in the handler, since a private
+	// Collection belongs to its owner Profile on any Device (CORE-2992).
 	if fields["collections"] || fields["smartcollections"] || fields["channels"] || fields["createcollection"] || fields["updatecollection"] || fields["deletecollection"] || fields["restorecollection"] || fields["addcollectionmedia"] || fields["removecollectionmedia"] || fields["reordercollectionmedia"] || fields["createsmartcollection"] || fields["updatesmartcollection"] || fields["deletesmartcollection"] || fields["createchannel"] || fields["updatechannel"] || fields["deletechannel"] {
 		if fields["collections"] {
 			collections, err := h.collections(ctx, scope, req)
@@ -3885,6 +4055,12 @@ func dispatchFieldBlock119(dispatch *fieldDispatchContext) response {
 	scope := dispatch.scope
 	req := dispatch.req
 	fields := dispatch.fields
+	if fields["issueofflinepackdownloadgrant"] {
+		grant, err := h.issueOfflinePackDownloadGrant(ctx, scope, req)
+		if resp := resolveField(dispatch, "issueofflinepackdownloadgrant", grant, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	if fields["revokeofflinepack"] {
 		pack, err := h.revokeOfflinePack(ctx, scope, req)
 		if resp := resolveField(dispatch, "revokeofflinepack", pack, err); len(resp.Errors) > 0 {
@@ -4056,6 +4232,12 @@ func dispatchFieldBlock129(dispatch *fieldDispatchContext) response {
 			return resp
 		}
 	}
+	if fields["playerdisplays"] {
+		displays, err := h.playerDisplays(ctx, scope)
+		if resp := resolveField(dispatch, "playerdisplays", displays, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	return response{}
 }
 
@@ -4068,6 +4250,12 @@ func dispatchFieldBlock130(dispatch *fieldDispatchContext) response {
 	if fields["controlsession"] {
 		result, err := h.controlSession(ctx, scope, req)
 		if resp := resolveField(dispatch, "controlsession", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["controlrenderersession"] {
+		result, err := h.controlRendererSession(ctx, scope, req)
+		if resp := resolveField(dispatch, "controlrenderersession", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -4332,7 +4520,8 @@ func dispatchFieldBlock145(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["livesessions"] || fields["terminatesession"] || fields["revokedevice"] ||
-		fields["devices"] || fields["revokealldevices"] || fields["setdevicerole"] {
+		fields["devices"] || fields["revokealldevices"] || fields["setdevicerole"] ||
+		fields["setdeviceplayerbinding"] || fields["cleardeviceplayerbinding"] {
 		if fields["livesessions"] {
 			sessions, err := h.liveSessions(ctx, scope)
 			if resp := resolveField(dispatch, "livesessions", sessions, err); len(resp.Errors) > 0 {
@@ -4366,6 +4555,18 @@ func dispatchFieldBlock145(dispatch *fieldDispatchContext) response {
 		if fields["setdevicerole"] {
 			result, err := h.setDeviceRole(ctx, scope, req)
 			if resp := resolveField(dispatch, "setdevicerole", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setdeviceplayerbinding"] {
+			result, err := h.setDevicePlayerBinding(ctx, scope, req)
+			if resp := resolveField(dispatch, "setdeviceplayerbinding", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["cleardeviceplayerbinding"] {
+			result, err := h.clearDevicePlayerBinding(ctx, scope, req)
+			if resp := resolveField(dispatch, "cleardeviceplayerbinding", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}
@@ -4631,6 +4832,30 @@ func dispatchFieldBlock154(dispatch *fieldDispatchContext) response {
 			return resp
 		}
 	}
+	if fields["backupstatus"] {
+		status, err := h.backupStatus()
+		if resp := resolveField(dispatch, "backupstatus", status, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["acknowledgebackupbanner"] {
+		status, err := h.acknowledgeBackupBanner(ctx, scope, req)
+		if resp := resolveField(dispatch, "acknowledgebackupbanner", status, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["setbackupupgradegate"] {
+		status, err := h.setBackupUpgradeGate(ctx, scope, req)
+		if resp := resolveField(dispatch, "setbackupupgradegate", status, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["verifybackupnow"] {
+		drill, err := h.verifyBackupNow(ctx, scope, req)
+		if resp := resolveField(dispatch, "verifybackupnow", drill, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
 	return response{}
 }
 
@@ -4738,8 +4963,32 @@ func dispatchFieldBlock158(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["homelayout"] {
-		result, err := h.homeLayout(ctx, scope)
+		result, err := h.homeLayout(ctx, scope, req)
 		if resp := resolveField(dispatch, "homelayout", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["homefocus"] {
+		result, err := h.manifest.HomeFocusSettings(ctx, scope)
+		if resp := resolveField(dispatch, "homefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["savehomefocus"] {
+		result, err := h.saveHomeFocus(ctx, scope, req)
+		if resp := resolveField(dispatch, "savehomefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["switchhomefocus"] {
+		result, err := h.switchHomeFocus(ctx, scope, req)
+		if resp := resolveField(dispatch, "switchhomefocus", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["sethomemediaview"] {
+		result, err := h.setHomeMediaView(ctx, scope, req)
+		if resp := resolveField(dispatch, "sethomemediaview", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
@@ -4760,7 +5009,7 @@ func dispatchFieldBlock159(dispatch *fieldDispatchContext) response {
 		}
 	}
 	if fields["partystage"] {
-		result, err := h.partyStageRead(ctx, req)
+		result, err := h.partyStageRead(ctx, scope, req)
 		if resp := resolveField(dispatch, "partystage", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
@@ -4797,6 +5046,10 @@ func dispatchFieldBlock159(dispatch *fieldDispatchContext) response {
 		result, err := h.partyRemoveWrite(ctx, scope, req)
 		return resolveField(dispatch, "partyremove", result, err)
 	}
+	if fields["partyskip"] {
+		result, err := h.partySkipWrite(ctx, scope, req)
+		return resolveField(dispatch, "partyskip", result, err)
+	}
 	if fields["partyrestore"] {
 		result, err := h.partyRestoreWrite(ctx, scope, req)
 		return resolveField(dispatch, "partyrestore", result, err)
@@ -4825,9 +5078,130 @@ func dispatchFieldBlock159(dispatch *fieldDispatchContext) response {
 		result, err := h.partyScreenTickerWrite(ctx, scope, req)
 		return resolveField(dispatch, "partyscreenticker", result, err)
 	}
+	if fields["partyscreendisplay"] {
+		result, err := h.partyScreenDisplayWrite(ctx, scope, req)
+		return resolveField(dispatch, "partyscreendisplay", result, err)
+	}
 	if fields["partyscreendrop"] {
 		result, err := h.partyScreenDropWrite(ctx, scope, req)
 		return resolveField(dispatch, "partyscreendrop", result, err)
+	}
+	if fields["partyscreenadddisplay"] {
+		result, err := h.partyScreenAddDisplayWrite(ctx, scope, req)
+		return resolveField(dispatch, "partyscreenadddisplay", result, err)
+	}
+	if fields["partyscreenlead"] {
+		result, err := h.partyScreenLeadWrite(ctx, scope, req)
+		return resolveField(dispatch, "partyscreenlead", result, err)
+	}
+	return response{}
+}
+
+// dispatchFieldBlock160 resolves Home customization configuration, filter schema, and live preview fields.
+func dispatchFieldBlock160(dispatch *fieldDispatchContext) response {
+	h := dispatch.handler
+	ctx := dispatch.ctx
+	scope := dispatch.scope
+	req := dispatch.req
+	fields := dispatch.fields
+	if fields["savehomeconfig"] {
+		result, err := h.saveHomeConfig(ctx, scope, req)
+		if resp := resolveField(dispatch, "savehomeconfig", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["resethomeconfig"] {
+		result, err := h.resetHomeConfig(ctx, scope)
+		if resp := resolveField(dispatch, "resethomeconfig", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["savedefaulthometemplate"] {
+		result, err := h.saveDefaultHomeTemplate(ctx, scope, req)
+		if resp := resolveField(dispatch, "savedefaulthometemplate", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["resetdefaulthometemplate"] {
+		result, err := h.resetDefaultHomeTemplate(ctx, scope)
+		if resp := resolveField(dispatch, "resetdefaulthometemplate", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["homeconfig"] {
+		result, err := h.homeConfig(ctx, scope, req)
+		if resp := resolveField(dispatch, "homeconfig", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["homefilterschema"] {
+		result, err := h.homeFilterSchema(ctx, scope, req)
+		if resp := resolveField(dispatch, "homefilterschema", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["previewhomeshelf"] {
+		result, err := h.previewHomeShelf(ctx, scope, req)
+		if resp := resolveField(dispatch, "previewhomeshelf", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+// dispatchFieldBlock161 resolves adult-to-managed live session monitoring (ADR-0242 §2.3).
+func dispatchFieldBlock161(dispatch *fieldDispatchContext) response {
+	fields := dispatch.fields
+	if fields["managedlivesessions"] {
+		sessions, err := dispatch.handler.managedLiveSessions(dispatch.ctx, dispatch.scope)
+		return resolveField(dispatch, "managedlivesessions", sessions, err)
+	}
+	return response{}
+}
+
+// dispatchFieldBlock164 resolves the live Library reads (ADR-0244 D2).
+func dispatchFieldBlock164(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["livesources"] {
+		sources, err := h.liveSources(ctx, scope, req)
+		return resolveField(dispatch, "livesources", sources, err)
+	}
+	if fields["liveschedule"] {
+		schedule, err := h.liveSchedule(ctx, scope, req)
+		return resolveField(dispatch, "liveschedule", schedule, err)
+	}
+	return response{}
+}
+
+// dispatchFieldBlock163 resolves the offline owner and history token (CORE-3619, C8).
+func dispatchFieldBlock163(dispatch *fieldDispatchContext) response {
+	fields := dispatch.fields
+	if fields["offlineowner"] {
+		info, err := dispatch.handler.offlineOwner(dispatch.ctx, dispatch.scope)
+		return resolveField(dispatch, "offlineowner", info, err)
+	}
+	return response{}
+}
+
+func dispatchFieldBlock162(dispatch *fieldDispatchContext) response {
+	h, ctx, scope, req := dispatch.handler, dispatch.ctx, dispatch.scope, dispatch.req
+	fields := dispatch.fields
+	if fields["notification"] {
+		item, err := h.notification(ctx, scope, req)
+		return resolveField(dispatch, "notification", item, err)
+	}
+	if fields["subscriptionnotificationsettings"] {
+		settings, err := h.subscriptionNotificationSettings(ctx, scope)
+		return resolveField(dispatch, "subscriptionnotificationsettings", settings, err)
+	}
+	if fields["setsubscriptionnotificationsettings"] {
+		settings, err := h.setSubscriptionNotificationSettings(ctx, scope, req)
+		return resolveField(dispatch, "setsubscriptionnotificationsettings", settings, err)
+	}
+	if fields["setfollownotifications"] {
+		info, err := h.setFollowNotifications(ctx, scope, req)
+		return resolveField(dispatch, "setfollownotifications", info, err)
 	}
 	return response{}
 }

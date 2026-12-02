@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // LocalArtworkImporter imports curated sidecar image files into Media artwork
@@ -24,6 +27,10 @@ import (
 type LocalArtworkImporter interface {
 	ImportLocalArtwork(ctx context.Context, id store.MediaID, slot, root, path string) (bool, error)
 	ReleaseLocalArtwork(ctx context.Context, id store.MediaID, slot string, observedAt time.Time) error
+}
+
+type embeddedPosterRefresher interface {
+	RefreshEmbeddedPoster(ctx context.Context, id store.MediaID, observedAt time.Time) error
 }
 
 // ContainerArtworkImporter is the Entity counterpart of LocalArtworkImporter,
@@ -408,6 +415,59 @@ func (d *sidecarDiscovery) folderPosterIn(dir string) string {
 	return ""
 }
 
+func (d *sidecarDiscovery) folderCoverIn(dir string) string {
+	if cover := d.artworkDir(dir).find(dir, "cover"); cover != "" {
+		return cover
+	}
+	var first string
+	var order *collate.Collator
+	// Entries already have a deterministic lexical order for natural-sort ties.
+	for _, entry := range d.entries(dir) {
+		name := entry.Name()
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(name)), ".")
+		if !entry.Type().IsRegular() || !slices.Contains(localArtworkExts, ext) || titleFromPath(name) == "" {
+			continue
+		}
+		if first == "" {
+			first = name
+			continue
+		}
+		if order == nil {
+			order = collate.New(language.Und, collate.IgnoreCase, collate.Numeric)
+		}
+		if order.CompareString(name, first) < 0 {
+			first = name
+		}
+	}
+	if first != "" {
+		return filepath.Join(dir, first)
+	}
+	return ""
+}
+
+func (s *scanWalkState) applyFolderPoster(mediaPath, partGroup string, mediaID store.MediaID) {
+	if s.localArtwork == nil {
+		return
+	}
+	const slot = "poster"
+	key := localArtSlot{media: mediaID, slot: slot}
+	if s.localMatched[key] {
+		return
+	}
+	dir := filepath.Dir(mediaPath)
+	if partGroup != "" && s.insideRoot(partGroup) {
+		if rel, err := filepath.Rel(partGroup, mediaPath); err == nil && filepath.IsLocal(rel) {
+			dir = partGroup
+		}
+	}
+	// Independent files at a shared library root have no common folder cover.
+	var sidecar string
+	if partGroup != "" || filepath.Clean(dir) != filepath.Clean(s.extrasRoot) || s.sidecars.artworkDir(dir).mediaFiles == 1 {
+		sidecar = s.sidecars.folderCoverIn(dir)
+	}
+	s.applyMediaArtworkSlot(key, sidecar)
+}
+
 // localArtSlot names one Media artwork slot for the walk's deferred releases.
 type localArtSlot struct {
 	media store.MediaID
@@ -443,6 +503,10 @@ func (s *scanWalkState) insideRoot(dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+// discSubdirPattern matches per-disc folder names ("CD 1", "CD01",
+// "Disc 2", "Disk 1") inside multi-disc album folders.
+var discSubdirPattern = regexp.MustCompile(`(?i)^(?:cd|dis[ck])[\s._-]*0*\d{1,2}$`)
+
 // applyLocalArtwork imports or releases the local artwork of one completed
 // non-image Media. It runs on every scan, fast path included, so an edited
 // sidecar next to an unchanged media file still re-imports. A slot with no
@@ -450,48 +514,100 @@ func (s *scanWalkState) insideRoot(dir string) bool {
 // another file of the same Media matched that slot in this walk. Failures are
 // logged and never fail the scan.
 func (s *scanWalkState) applyLocalArtwork(mediaPath string, mediaID store.MediaID) {
+	s.applyMediaLocalArtwork(mediaPath, mediaID)
+	s.noteContainerArtwork(mediaPath, mediaID)
+}
+
+// applyMediaLocalArtwork imports curated sidecar files into Media slots (or
+// queues release when absent). For a Media held directly by a single unordered
+// container Entity (such as an album holding tracks), a folder poster sidecar
+// (poster, folder or cover) fills SlotPoster when no file-level poster matched.
+func (s *scanWalkState) applyMediaLocalArtwork(mediaPath string, mediaID store.MediaID) {
 	if s.localArtwork == nil || imageClassForPath(mediaPath) {
 		return
 	}
 	found := s.sidecars.localArtworkFor(mediaPath)
-	for _, slot := range localArtworkMediaSlots() {
-		key := localArtSlot{media: mediaID, slot: slot}
-		sidecar := found[slot]
-		if sidecar == "" {
-			s.localReleases[key] = true
-			continue
-		}
-		s.localMatched[key] = true
-		if !stableSidecar(sidecar) {
-			continue
-		}
-		root, abs, err := s.importPaths(sidecar)
-		if err == nil {
-			_, err = s.localArtwork.ImportLocalArtwork(s.ctx, mediaID, slot, root, abs)
-		}
-		if err != nil {
-			slog.Warn("importing local artwork failed", "media", mediaID, "slot", slot, "error", err.Error())
+	if s.folderPosters {
+		s.applyFolderPoster(mediaPath, "", mediaID)
+	} else if found["poster"] == "" && s.hasSoleDirectContainer(s.containersFor(mediaID)) {
+		if sidecar := s.directContainerFolderPoster(mediaPath); sidecar != "" {
+			found["poster"] = sidecar
 		}
 	}
-	s.noteContainerArtwork(mediaPath, mediaID)
+	for _, slot := range localArtworkMediaSlots() {
+		if slot != "poster" || !s.folderPosters {
+			s.applyMediaArtworkSlot(localArtSlot{media: mediaID, slot: slot}, found[slot])
+		}
+	}
 }
 
-// noteContainerArtwork records the container sidecars for the Media's
-// container Entities, when the resolver seam is wired: the innermost ordered
-// container takes the numbered sidecar in the Media's folder or its parent,
-// and the outermost container, when it is another Entity, takes the folder
-// poster of the library root's top-level folder holding the Media. Nothing
-// outside the root is read. Each Entity is written once after the walk so
-// Media of one container cannot flip-flop it.
-func (s *scanWalkState) noteContainerArtwork(mediaPath string, mediaID store.MediaID) {
-	if s.containerResolver == nil || s.containerArtwork == nil {
+func (s *scanWalkState) applyMediaArtworkSlot(key localArtSlot, sidecar string) {
+	if sidecar == "" {
+		s.localReleases[key] = true
 		return
+	}
+	s.localMatched[key] = true
+	if !stableSidecar(sidecar) {
+		return
+	}
+	root, abs, err := s.importPaths(sidecar)
+	if err == nil {
+		_, err = s.localArtwork.ImportLocalArtwork(store.WithArtworkOwner(s.ctx, s.req.LibraryID), key.media, key.slot, root, abs)
+	}
+	if err != nil {
+		slog.Warn("importing local artwork failed", "media", key.media, "slot", key.slot, "error", err.Error())
+	}
+}
+
+func (s *scanWalkState) containersFor(mediaID store.MediaID) []ContainerEntity {
+	if s.containerResolver == nil {
+		return nil
 	}
 	containers, err := s.containerResolver.ContainerEntitiesForMedia(s.ctx, mediaID)
 	if err != nil {
 		slog.Warn("resolving container entity failed", "media", mediaID, "error", err.Error())
+		return nil
+	}
+	return containers
+}
+
+// hasSoleDirectContainer reports whether the Media is held directly by a single
+// unordered container Entity (rather than nested inside an ordered container
+// hierarchy).
+func (s *scanWalkState) hasSoleDirectContainer(containers []ContainerEntity) bool {
+	return len(containers) == 1 && containers[0].ID != "" && !containers[0].Ordered
+}
+
+// directContainerFolderPoster returns the best folder poster for a Media held
+// directly by a single unordered container, checking the Media's directory and
+// then its parent inside the library root when the directory is a disc folder.
+func (s *scanWalkState) directContainerFolderPoster(mediaPath string) string {
+	dir := filepath.Dir(mediaPath)
+	if s.insideRoot(dir) {
+		if found := s.sidecars.folderPosterIn(dir); found != "" {
+			return found
+		}
+	}
+	parent := filepath.Dir(dir)
+	if discSubdirPattern.MatchString(filepath.Base(dir)) && parent != dir && s.insideRoot(parent) {
+		return s.sidecars.folderPosterIn(parent)
+	}
+	return ""
+}
+
+// noteContainerArtwork records the container sidecars for the Media's
+// container Entities, when the resolver seam is wired: the innermost ordered
+// container takes the numbered sidecar in the Media's folder or its parent, an
+// enclosing outermost container takes the library root's top-level folder
+// poster, and a sole direct container takes directContainerFolderPoster from the
+// Media's directory (or its disc-parent inside the root). Nothing outside the
+// root is read. Each Entity is written once after the walk so Media of one
+// container cannot flip-flop it.
+func (s *scanWalkState) noteContainerArtwork(mediaPath string, mediaID store.MediaID) {
+	if s.containerResolver == nil || s.containerArtwork == nil {
 		return
 	}
+	containers := s.containersFor(mediaID)
 	numbered := store.EntityID("")
 	for _, container := range containers {
 		if container.Ordered && container.ID != "" {
@@ -507,6 +623,12 @@ func (s *scanWalkState) noteContainerArtwork(mediaPath string, mediaID store.Med
 	}
 	outer := containers[len(containers)-1]
 	if outer.ID == "" || outer.ID == numbered {
+		return
+	}
+	if s.hasSoleDirectContainer(containers) {
+		s.noteContainerChoice(outer.ID, func() string {
+			return s.directContainerFolderPoster(mediaPath)
+		})
 		return
 	}
 	s.noteContainerChoice(outer.ID, func() string {
@@ -571,7 +693,16 @@ func (s *scanWalkState) applyDeferredArtwork() {
 		if s.localMatched[key] {
 			continue
 		}
-		if err := s.localArtwork.ReleaseLocalArtwork(s.ctx, key.media, key.slot, s.startedAt); err != nil {
+		if embedded, ok := s.localArtwork.(embeddedPosterRefresher); ok && s.folderPosters && key.slot == "poster" {
+			ctx, cancel := context.WithTimeout(s.ctx, probeTimeout)
+			err := embedded.RefreshEmbeddedPoster(store.WithArtworkOwner(ctx, s.req.LibraryID), key.media, s.startedAt)
+			cancel()
+			if err != nil {
+				slog.Warn("refreshing embedded poster failed", "media", key.media, "error", err)
+			}
+			continue
+		}
+		if err := s.localArtwork.ReleaseLocalArtwork(store.WithArtworkOwner(s.ctx, s.req.LibraryID), key.media, key.slot, s.startedAt); err != nil {
 			slog.Warn("releasing local artwork failed", "media", key.media, "slot", key.slot, "error", err.Error())
 		}
 	}

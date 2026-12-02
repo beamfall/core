@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -440,5 +442,73 @@ func TestUploadArtworkRejectsUnknownSlot(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 for an unknown slot: %s", rec.Code, rec.Body.String())
+	}
+}
+
+type inspectingArtworkUpload struct {
+	ArtworkImporter
+	inspect func()
+}
+
+func (i inspectingArtworkUpload) PrepareUploadedArtwork(ctx context.Context, scope auth.Scope, id store.MediaID, slot string, data []byte) (store.ArtworkCandidateApply, error) {
+	i.inspect()
+	return i.ArtworkImporter.PrepareUploadedArtwork(ctx, scope, id, slot, data)
+}
+
+func TestUploadArtworkRejectsEncryptedLibraryWithoutTempStorage(t *testing.T) {
+	srv, st := newArtworkUploadTestServer(t)
+	id := createArtworkUploadMedia(t, st, "Protected Artwork")
+	if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	inspected := false
+	srv.artworkImport = inspectingArtworkUpload{srv.artworkImport, func() {
+		inspected = true
+		entries, err := os.ReadDir(tmp)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("temporary directory during upload = %v, %v", entries, err)
+		}
+	}}
+	// PNG decoders permit trailing bytes. Multipart still sees the full file,
+	// including the bytes that would cross the old spill threshold.
+	data := append(pngArtwork(t, 32, 24), make([]byte, maxArtworkMultipartMemory+1)...)
+	req := uploadArtworkRequest(t, string(id), artwork.SlotPoster, "poster.png", data, "image/png")
+	authorizeManager(req)
+	req.Header.Set(auth.CSRFHeader, "1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if !inspected || rec.Code != http.StatusBadRequest {
+		t.Fatalf("encrypted upload inspected=%t status=%d body=%s", inspected, rec.Code, rec.Body)
+	}
+	candidates, err := st.ArtworkCandidates(t.Context(), id, artwork.SlotPoster, store.LibraryFilter{AllLibraries: true})
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("encrypted upload candidates = %+v, %v", candidates, err)
+	}
+}
+
+type slotChangedArtworkApply struct{ calls int }
+
+func (a *slotChangedArtworkApply) ApplyArtworkCandidate(context.Context, store.ArtworkCandidateApply) error {
+	a.calls++
+	return fmt.Errorf("applying upload: %w", store.ErrArtworkSlotChanged)
+}
+
+// TestUploadArtworkSlotChangedIsRetryableConflict is CORE-3748: a pick the
+// store refuses because the slot moved during normalization answers 409 with
+// a retry message, not a generic 500.
+func TestUploadArtworkSlotChangedIsRetryableConflict(t *testing.T) {
+	srv, st := newArtworkUploadTestServer(t)
+	id := createArtworkUploadMedia(t, st, "Slot Changed Artwork")
+	apply := &slotChangedArtworkApply{}
+	srv.artworkApply = apply
+	req := uploadArtworkRequest(t, string(id), artwork.SlotPoster, "poster.png", pngArtwork(t, 32, 24), "image/png")
+	authorizeManager(req)
+	req.Header.Set(auth.CSRFHeader, "1")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if apply.calls != 1 || rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), artworkSlotChangedMessage) {
+		t.Fatalf("slot changed upload calls=%d status=%d body=%s, want one apply and 409 %q", apply.calls, rec.Code, rec.Body, artworkSlotChangedMessage)
 	}
 }

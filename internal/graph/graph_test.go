@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -1361,6 +1362,78 @@ func TestReportPlaybackRecordsResumeAndContinueWatching(t *testing.T) {
 	}
 }
 
+func TestReportPlaybackKeepsResumeBeforeFinalPart(t *testing.T) {
+	ctx := context.Background()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	resume := true
+	registry, err := newTestPluginRegistry([]plugin.Bundle{{
+		ID: "long-form", Version: "1.0.0", DisplayName: plugin.L("Long Form"), MediaLabel: plugin.L("Recording"),
+		Engagement: plugin.Engagement{ResumeMedia: &resume},
+		Layouts:    []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	library, err := st.CreateLibrary(ctx, "Long Form", false, "long-form", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := make([]store.ImportMediaFilePart, 0, 4)
+	for i, duration := range []int{330, 330, 330, 10} {
+		name := fmt.Sprintf("part-%d", i)
+		parts = append(parts, store.ImportMediaFilePart{SourceOrdinal: i + 1, File: store.ImportMediaFile{
+			LibraryID: library.ID, Path: "/media/" + name + ".m4a", Title: "Recording",
+			Class: store.MediaClassAudio, Container: "m4a", Codec: "aac",
+			ContentFingerprint: name, DurationSecondsHint: duration,
+		}})
+	}
+	media, _, err := st.ImportMediaFileParts(ctx, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceDetectedMarkers(ctx, media.ID, "part-boundary", []store.Marker{
+		{Title: "First", StartSeconds: 0, EndSeconds: new(float64(330))},
+		{Title: "Second", StartSeconds: 330, EndSeconds: new(float64(660))},
+		{Title: "Third", StartSeconds: 660, EndSeconds: new(float64(990))},
+		{Title: "Last", StartSeconds: 990, EndSeconds: new(float64(1000))},
+	}, store.LibraryFilter{AllLibraries: true}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	scope := auth.Scope{ProfileID: "profile-default", AllLibraries: true}
+	report := func(position, duration int, finished bool, wantPosition int, wantPlayed bool) {
+		t.Helper()
+		result, err := h.reportPlayback(ctx, scope, request{Variables: map[string]any{
+			"mediaID": string(media.ID), "positionSeconds": position, "durationSeconds": duration, "finished": finished,
+			"eventTimeMS": int64(position) * 1000,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Watched != wantPlayed || result.PositionSeconds != wantPosition {
+			t.Fatalf("report at %d/%d (finished=%t) = %+v, want played=%t position=%d", position, duration, finished, result, wantPlayed, wantPosition)
+		}
+	}
+	// Three 330.4-second Parts end at 991.2 in the player and 990 in the catalog.
+	report(991, 1000, false, 991, false) // Older clients still report the catalog duration.
+	report(991, 1001, false, 991, false) // Timed playback.
+	report(991, 991, false, 991, false)  // Primary-only fallback.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.OpenAt(t, dataDir)
+	progress, found, err := st.PlaybackProgressFor(ctx, scope.ProfileID, media.ID)
+	if err != nil || !found || progress.Watched || progress.PositionSeconds != 991 {
+		t.Fatalf("progress after reopening store = %+v, found=%t, err=%v", progress, found, err)
+	}
+	h = NewHandler(manifest.NewService(st, time.Now, registry), auth.NewService(st), st, registry)
+	report(999, 1000, false, 999, false)
+	report(999, 1000, true, 0, true)
+	report(991, 1001, false, 0, true)
+	report(1000, 1000, true, 0, true)
+}
+
 // TestReportPlaybackEventTimeGuardsAgainstStaleReplay is ABPARITY-1 (ADR-0011
 // §3): the reportPlayback wire contract now carries an optional monotonic
 // eventTimeMS. A late report whose eventTimeMS predates the profile's
@@ -1852,6 +1925,36 @@ func TestTrashRestoreLifecycle(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("restored media missing from browse: %#v", itemsResp.Data.SourceItems)
+	}
+}
+
+func TestTrashAuditsOnlyConfirmedMoves(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	body := `{"query":"mutation($mediaID:String!){ trashMedia(mediaID:$mediaID){ id } }","variables":{"mediaID":"media-alpha"}}`
+	for attempt := range 2 {
+		var resp response
+		if err := json.Unmarshal(graphPost(t, handler, authorizeManager, body), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(resp.Errors); got != attempt {
+			t.Fatalf("attempt %d returned errors %v", attempt, resp.Errors)
+		}
+	}
+	entries, err := st.ActivityEntries(t.Context(), store.ActivityQuery{
+		Filter: store.LibraryFilter{AllLibraries: true, Revealed: true}, Limit: 100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moves int
+	for _, entry := range entries {
+		if entry.Action == store.ActivityMediaTrash && entry.TargetID == "media-alpha" {
+			moves++
+		}
+	}
+	if moves != 1 {
+		t.Fatalf("trash audit entries = %d, want one", moves)
 	}
 }
 
@@ -4416,16 +4519,38 @@ type fakeArtworkImporter struct {
 	}
 }
 
-// fakeManualArtworkImporter also offers the manual-pick import, which a pin
-// or an upload must prefer (ADR-0072).
+// fakeManualArtworkImporter records when a manual pick is published.
 type fakeManualArtworkImporter struct {
 	fakeArtworkImporter
 	manual int
 }
 
-func (f *fakeManualArtworkImporter) ImportManualArtwork(ctx context.Context, mediaID store.MediaID, slot string, data []byte) error {
-	f.manual++
-	return f.ImportArtwork(ctx, mediaID, slot, data)
+func (f *fakeManualArtworkImporter) WithArtworkPublication(ctx context.Context, id store.MediaID, owner store.LibraryID, slot, source string, data []byte, manual bool, apply func(store.ArtworkFilePublication) error) error {
+	return f.fakeArtworkImporter.WithArtworkPublication(ctx, id, owner, slot, source, data, manual, func(publication store.ArtworkFilePublication) error {
+		finish := publication.Finish
+		publication.Finish = func() error {
+			if manual {
+				f.manual++
+			}
+			return finish()
+		}
+		return apply(publication)
+	})
+}
+
+func (f *fakeArtworkImporter) WithArtworkPublication(ctx context.Context, id store.MediaID, _ store.LibraryID, slot, _ string, data []byte, _ bool, apply func(store.ArtworkFilePublication) error) error {
+	return apply(store.ArtworkFilePublication{
+		Stage:  func() (func() error, error) { return func() error { return nil }, nil },
+		Finish: func() error { return f.ImportArtwork(ctx, id, slot, data) },
+	})
+}
+
+func (*fakeArtworkImporter) WithArtworkRevert(ctx context.Context, _ store.MediaID, _ store.LibraryID, _ string, clear func(context.Context, func() (string, error)) error) error {
+	return clear(ctx, nil)
+}
+
+func (*fakeArtworkImporter) WithMediaArtworkMutation(ctx context.Context, _ store.MediaID, use func(context.Context) error) error {
+	return use(ctx)
 }
 
 func (f *fakeArtworkImporter) ImportArtwork(_ context.Context, mediaID store.MediaID, slot string, data []byte) error {
@@ -4611,7 +4736,7 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	svc := artwork.NewService(st, nil, dir)
 	handler := newTestHandlerWithStore(st)
 	handler.SetArtworkCandidateServices(nil, svc)
-	scope := auth.Scope{ProfileID: "profile-default", Revealed: true, AllLibraries: true}
+	scope := artworkManagerScope(t, handler)
 	data := testPNG(t)
 	sourceURL := artwork.UploadedSourceURL(data)
 
@@ -4619,15 +4744,19 @@ func TestUploadedArtworkKeepRollsBackAndRepairs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareUploadedArtwork: %v", err)
 	}
-	rollback, err := apply.ApplyArtwork()
-	if err != nil {
-		t.Fatalf("ApplyArtwork: %v", err)
-	}
-	if _, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil {
-		t.Fatalf("applied upload kept no original: %v", err)
-	}
-	if err := rollback(); err != nil {
-		t.Fatalf("rollback: %v", err)
+	if err := apply.WithPublication(ctx, func(publication store.ArtworkFilePublication) error {
+		abort, err := publication.Stage()
+		if err != nil {
+			return err
+		}
+		// The original is kept only after an authorized catalog commit, so a
+		// staged publication that aborts leaves none behind.
+		if _, err := svc.UploadedCandidate("media-alpha", sourceURL); !errors.Is(err, artwork.ErrUploadedCandidateMissing) {
+			t.Fatalf("staged upload kept an original before commit: %v", err)
+		}
+		return abort()
+	}); err != nil {
+		t.Fatalf("aborting staged publication: %v", err)
 	}
 	if _, err := os.Stat(svc.ArtworkPath("media-alpha", artwork.SlotPoster)); !os.IsNotExist(err) {
 		t.Fatalf("rolled-back upload left the poster in place: %v", err)
@@ -5932,4 +6061,125 @@ func testPNG(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+type trendingSearcher struct {
+	feedSearchFunc
+	fn func(ctx context.Context, region, language string) ([]FeedTrendingResult, error)
+}
+
+func (s trendingSearcher) TrendingFeeds(ctx context.Context, region, language string) ([]FeedTrendingResult, error) {
+	return s.fn(ctx, region, language)
+}
+
+func TestTrendingFeedsValidatesLocaleDedupesAndGatesRole(t *testing.T) {
+	handler := newTestHandler(t)
+	var gotRegion, gotLang string
+	handler.SetFeedSearcher(trendingSearcher{fn: func(_ context.Context, region, language string) ([]FeedTrendingResult, error) {
+		gotRegion, gotLang = region, language
+		return []FeedTrendingResult{
+			{Title: "A", FeedURL: "https://feeds.example.com/a.xml", Source: TrendingSourceIndex},
+			{Title: "A again", FeedURL: "https://feeds.example.com/a.xml", Source: TrendingSourceChart},
+			{Title: "No feed"},
+		}, nil
+	}})
+	var results []FeedTrendingResult
+	execGraph(t, handler, authorizeViewer,
+		`query T($region: String, $language: String) { trendingFeeds(region: $region, language: $language) { title feedURL source } }`,
+		map[string]any{"region": "CA", "language": "fr-CA; drop"}, "trendingFeeds", &results)
+	if gotRegion != "ca" || gotLang != "en" {
+		t.Fatalf("region/language = %q/%q, want ca/en (invalid language falls back)", gotRegion, gotLang)
+	}
+	if len(results) != 1 || results[0].Title != "A" {
+		t.Fatalf("results = %+v, want one deduped show", results)
+	}
+}
+
+func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {
+	handler := newTestHandler(t)
+	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) { return nil, nil }))
+	var results []FeedTrendingResult
+	execGraph(t, handler, authorizeViewer, `query { trendingFeeds { title } }`, nil, "trendingFeeds", &results)
+	if len(results) != 0 {
+		t.Fatalf("results = %+v", results)
+	}
+}
+
+// A scope revoked after the pin's catalog commit but before its Finish still
+// keeps the applied upload's original: the keep completes a decision that
+// already committed under a live scope (CORE-3763).
+func TestUploadedArtworkKeepsOriginalWhenScopeRevokedAfterCommit(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := artwork.NewService(st, nil, dir)
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(nil, svc)
+	scope := artworkManagerScope(t, handler)
+	data := testPNG(t)
+	sourceURL := artwork.UploadedSourceURL(data)
+	apply, err := handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withPublication := apply.WithPublication
+	revoked := false
+	apply.WithPublication = func(ctx context.Context, commit func(store.ArtworkFilePublication) error) error {
+		return withPublication(ctx, func(publication store.ArtworkFilePublication) error {
+			finish := publication.Finish
+			publication.Finish = func() error {
+				revoked = true
+				if err := st.RevokeDevice(context.Background(), "device-mac"); err != nil {
+					return err
+				}
+				return finish()
+			}
+			return commit(publication)
+		})
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked {
+		t.Fatal("pin never reached Finish")
+	}
+	candidate, err := st.ArtworkCandidate(ctx, store.ArtworkCandidateID("media-alpha", artwork.SlotPoster, sourceURL), store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || !candidate.Applied {
+		t.Fatalf("candidate = %+v, %v; want applied", candidate, err)
+	}
+	if kept, err := svc.UploadedCandidate("media-alpha", sourceURL); err != nil || !bytes.Equal(kept, data) {
+		t.Fatalf("applied upload has no kept original after a post-commit revoke: %v", err)
+	}
+}
+
+// A repeat upload from a revoked scope must not recreate the kept original:
+// that file write re-resolves the write scope, not the read filter.
+func TestUploadedArtworkRevokedRetryKeepsNoOriginal(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	svc := artwork.NewService(st, nil, dir)
+	handler := newTestHandlerWithStore(st)
+	handler.SetArtworkCandidateServices(nil, svc)
+	scope := artworkManagerScope(t, handler)
+	data := testPNG(t)
+	sourceURL := artwork.UploadedSourceURL(data)
+	apply, err := handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dir, "artwork", "media-alpha", "uploads", strings.TrimPrefix(sourceURL, artwork.UploadedSourcePrefix)+".bin")
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeDevice(ctx, "device-mac"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = handler.PrepareUploadedArtwork(ctx, scope, "media-alpha", artwork.SlotPoster, data)
+	if _, err := svc.UploadedCandidate("media-alpha", sourceURL); !errors.Is(err, artwork.ErrUploadedCandidateMissing) {
+		t.Fatalf("revoked retry recreated the original: %v", err)
+	}
 }

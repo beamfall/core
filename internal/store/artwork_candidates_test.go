@@ -3,10 +3,44 @@ package store
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
+
+// stagedPublication runs stage as a publication with no Finish, the shape of
+// a plain file swap.
+func stagedPublication(stage func() (func() error, error)) func(context.Context, func(ArtworkFilePublication) error) error {
+	return func(_ context.Context, commit func(ArtworkFilePublication) error) error {
+		return commit(ArtworkFilePublication{Stage: stage})
+	}
+}
+
+func TestWithPlaintextMediaArtworkChecksAndHoldsProtectionLock(t *testing.T) {
+	st := openSeeded(t)
+	published := false
+	err := st.WithPlaintextMediaArtwork(t.Context(), "media-alpha", "library-local", func() error {
+		// Unseal needs the write lock. A check that releases the lock
+		// before this callback would leave publication open to the purge.
+		if st.mu.TryLock() {
+			st.mu.Unlock()
+			t.Error("unseal could take the write lock during preview publication")
+		}
+		published = true
+		return nil
+	})
+	if err != nil || !published {
+		t.Fatalf("preview publication ran = %t, err = %v", published, err)
+	}
+	if err := st.SetLibraryBacking(t.Context(), "library-local", false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithPlaintextMediaArtwork(t.Context(), "media-alpha", "library-local", func() error {
+		t.Error("preview publication ran for an encrypted Library")
+		return nil
+	}); !errors.Is(err, ErrArtworkProtected) {
+		t.Fatalf("encrypted Library preview publication = %v, want protected", err)
+	}
+}
 
 func TestArtworkCandidatesUpsertIsIdempotentAndAdditive(t *testing.T) {
 	st := openSeeded(t)
@@ -106,17 +140,18 @@ func TestApplyArtworkCandidateRetryConverges(t *testing.T) {
 	rollbacks := 0
 	for range 2 {
 		if err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-			MediaID:   "media-alpha",
-			Slot:      "poster",
-			SourceURL: sourceURL,
-			Activity:  activity,
-			ApplyArtwork: func() (func() error, error) {
+			WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     "media-alpha",
+			Slot:        "poster",
+			SourceURL:   sourceURL,
+			Activity:    activity,
+			WithPublication: stagedPublication(func() (func() error, error) {
 				imports++
 				return func() error {
 					rollbacks++
 					return nil
 				}, nil
-			},
+			}),
 		}); err != nil {
 			t.Fatalf("ApplyArtworkCandidate: %v", err)
 		}
@@ -159,17 +194,18 @@ func TestApplyArtworkCandidateReapplyRecordsEachRealTransition(t *testing.T) {
 	imports := 0
 	for _, sourceURL := range []string{sourceA, sourceB, sourceA} {
 		if err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-			MediaID:   "media-alpha",
-			Slot:      "poster",
-			SourceURL: sourceURL,
+			WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     "media-alpha",
+			Slot:        "poster",
+			SourceURL:   sourceURL,
 			Activity: ActivityEntry{
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
 			},
-			ApplyArtwork: func() (func() error, error) {
+			WithPublication: stagedPublication(func() (func() error, error) {
 				imports++
 				return func() error { return nil }, nil
-			},
+			}),
 		}); err != nil {
 			t.Fatalf("ApplyArtworkCandidate(%q): %v", sourceURL, err)
 		}
@@ -209,9 +245,10 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 	injected := errors.New("injected import failure")
 	fileChanged := false
 	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-		MediaID:   "media-alpha",
-		Slot:      "poster",
-		SourceURL: "beamfall-upload://sha256/failed-content",
+		WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     "media-alpha",
+		Slot:        "poster",
+		SourceURL:   "beamfall-upload://sha256/failed-content",
 		Activity: ActivityEntry{
 			OccurredAt: time.Unix(100, 0).UTC(),
 			Action:     ActivityArtworkPin,
@@ -219,13 +256,13 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 			TargetID:   "media-alpha",
 			LibraryID:  "library-local",
 		},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: stagedPublication(func() (func() error, error) {
 			fileChanged = true
 			return func() error {
 				fileChanged = false
 				return nil
 			}, injected
-		},
+		}),
 	})
 	if !errors.Is(err, injected) {
 		t.Fatalf("ApplyArtworkCandidate error = %v, want injected failure", err)
@@ -251,7 +288,10 @@ func TestApplyArtworkCandidateImportFailureRollsBack(t *testing.T) {
 	}
 }
 
-func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
+// TestApplyArtworkCandidateAuditFailureKeepsCommittedPinInOutbox covers the
+// CORE-3748 audit outbox: an activity-log failure after the pin commits never
+// undoes the pin, and the outbox row records the audit once it can publish.
+func TestApplyArtworkCandidateAuditFailureKeepsCommittedPinInOutbox(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	priorURL := "https://images.example.test/prior.jpg"
@@ -272,9 +312,10 @@ func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
 	}
 	fileState := "prior"
 	err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-		MediaID:   "media-alpha",
-		Slot:      "poster",
-		SourceURL: "beamfall-upload://sha256/new-content",
+		WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     "media-alpha",
+		Slot:        "poster",
+		SourceURL:   "beamfall-upload://sha256/new-content",
 		Activity: ActivityEntry{
 			OccurredAt: time.Unix(100, 0).UTC(),
 			Action:     ActivityArtworkPin,
@@ -282,29 +323,53 @@ func TestApplyArtworkCandidateActivityFailureRestoresPriorState(t *testing.T) {
 			TargetID:   "media-alpha",
 			LibraryID:  "library-local",
 		},
-		ApplyArtwork: func() (func() error, error) {
+		WithPublication: stagedPublication(func() (func() error, error) {
 			fileState = "new"
 			return func() error {
 				fileState = "prior"
 				return nil
 			}, nil
-		},
+		}),
 	})
-	if err == nil || !strings.Contains(err.Error(), "injected artwork activity failure") {
-		t.Fatalf("ApplyArtworkCandidate error = %v, want injected activity failure", err)
-	}
-	if fileState != "prior" {
-		t.Fatalf("file state = %q, want prior", fileState)
-	}
-	candidates, err := st.ArtworkCandidates(ctx, "media-alpha", "poster", LibraryFilter{AllLibraries: true})
 	if err != nil {
+		t.Fatalf("ApplyArtworkCandidate error = %v, want committed pin", err)
+	}
+	if fileState != "new" {
+		t.Fatalf("file state = %q, want new", fileState)
+	}
+	if !posterLocked(t, st) {
+		t.Fatal("committed pin left the poster slot unlocked")
+	}
+	var pending int
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_outbox WHERE outbox_key LIKE 'artwork.pin-audit:%'`).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
-	if len(candidates) != 1 || candidates[0].SourceURL != priorURL || !candidates[0].Applied {
-		t.Fatalf("candidates after activity failure = %#v, want only prior applied", candidates)
+	if pending != 1 {
+		t.Fatalf("pending audit rows = %d, want 1", pending)
 	}
-	if posterLocked(t, st) {
-		t.Fatal("failed apply left the poster slot locked")
+	if _, err := st.eventsW.ExecContext(ctx, `DROP TRIGGER fail_artwork_pin_activity`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		entries, err := st.ActivityEntries(ctx, ActivityQuery{Filter: LibraryFilter{Revealed: true, AllLibraries: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pins := 0
+		for _, entry := range entries {
+			if entry.Action == ActivityArtworkPin && entry.TargetID == "media-alpha" {
+				pins++
+			}
+		}
+		if pins != 1 {
+			t.Fatalf("artwork pin audit entries = %d, want 1", pins)
+		}
+	}
+	if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_outbox`).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending != 0 {
+		t.Fatalf("pending audit rows after flush = %d, want 0", pending)
 	}
 }
 
@@ -315,13 +380,14 @@ func TestApplyArtworkCandidateRelocksAfterRevert(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
 	apply := ArtworkCandidateApply{
-		MediaID:   "media-alpha",
-		Slot:      "poster",
-		SourceURL: "beamfall-upload://sha256/relock",
-		Activity:  ActivityEntry{OccurredAt: time.Unix(100, 0).UTC(), LibraryID: "library-local"},
-		ApplyArtwork: func() (func() error, error) {
+		WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+		MediaID:     "media-alpha",
+		Slot:        "poster",
+		SourceURL:   "beamfall-upload://sha256/relock",
+		Activity:    ActivityEntry{OccurredAt: time.Unix(100, 0).UTC(), LibraryID: "library-local"},
+		WithPublication: stagedPublication(func() (func() error, error) {
 			return func() error { return nil }, nil
-		},
+		}),
 	}
 	if err := st.ApplyArtworkCandidate(ctx, apply); err != nil {
 		t.Fatal(err)
@@ -363,14 +429,15 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 	fileState := "prior"
 	go func() {
 		applyResult <- st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
-			MediaID:   "media-alpha",
-			Slot:      "poster",
-			SourceURL: "beamfall-upload://sha256/close-race",
+			WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+			MediaID:     "media-alpha",
+			Slot:        "poster",
+			SourceURL:   "beamfall-upload://sha256/close-race",
 			Activity: ActivityEntry{
 				OccurredAt: time.Unix(100, 0).UTC(),
 				LibraryID:  "library-local",
 			},
-			ApplyArtwork: func() (func() error, error) {
+			WithPublication: stagedPublication(func() (func() error, error) {
 				close(importStarted)
 				<-finishImport
 				fileState = "new"
@@ -378,7 +445,7 @@ func TestApplyArtworkCandidateCloseDuringImportRollsBack(t *testing.T) {
 					fileState = "prior"
 					return nil
 				}, nil
-			},
+			}),
 		})
 	}()
 	<-importStarted
@@ -463,5 +530,79 @@ func TestPurgeTrashedBeforeDeletesArtworkCandidates(t *testing.T) {
 	}
 	if got := countCatalogRows(t, st, `SELECT COUNT(*) FROM artwork_candidate WHERE media_id = 'media-archive'`); got != 1 {
 		t.Fatalf("surviving media candidates = %d, want 1", got)
+	}
+}
+
+// TestApplyArtworkCandidateRefusesSlotChangedDuringNormalization covers
+// CORE-3748: a pick reserved before unlocked normalization refuses when the
+// slot was decided by someone else before it publishes, and stages nothing.
+func TestApplyArtworkCandidateRefusesSlotChangedDuringNormalization(t *testing.T) {
+	cases := map[string]func(t *testing.T, st *Store){
+		"another pick applied": func(t *testing.T, st *Store) {
+			other := "https://images.example.test/other.jpg"
+			if err := st.UpsertArtworkCandidate(t.Context(), "media-alpha", "poster", other, "demo", "lookup"); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.MarkArtworkCandidateApplied(t.Context(), ArtworkCandidateID("media-alpha", "poster", other)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"slot lock changed": func(t *testing.T, st *Store) {
+			if _, err := st.catalogW.ExecContext(t.Context(),
+				`INSERT INTO media_field_provenance(media_id, field, source) VALUES ('media-alpha', ?, 'provider')
+				 ON CONFLICT(media_id, field) DO UPDATE SET source = excluded.source`, ArtworkLockField("poster")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"media recreated": func(t *testing.T, st *Store) {
+			if _, err := st.catalogW.ExecContext(t.Context(),
+				`UPDATE media_insert_seq SET seq = seq + 1000 WHERE media_id = 'media-alpha'`); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			st := openSeeded(t)
+			ctx := context.Background()
+			staged := false
+			err := st.ApplyArtworkCandidate(ctx, ArtworkCandidateApply{
+				WriteFilter: LibraryFilter{AllLibraries: true, Revealed: true},
+				MediaID:     "media-alpha",
+				Slot:        "poster",
+				SourceURL:   "beamfall-upload://sha256/raced",
+				Activity:    ActivityEntry{Action: ActivityArtworkPin, LibraryID: "library-local"},
+				WithPublication: func(ctx context.Context, commit func(ArtworkFilePublication) error) error {
+					// Normalization runs here with no lock held.
+					change(t, st)
+					return commit(ArtworkFilePublication{Stage: func() (func() error, error) {
+						staged = true
+						return func() error { staged = false; return nil }, nil
+					}})
+				},
+			})
+			if !errors.Is(err, ErrArtworkSlotChanged) {
+				t.Fatalf("ApplyArtworkCandidate error = %v, want ErrArtworkSlotChanged", err)
+			}
+			if staged {
+				t.Fatal("refused pick left its staged files in place")
+			}
+			candidates, err := st.ArtworkCandidates(ctx, "media-alpha", "poster", LibraryFilter{AllLibraries: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, candidate := range candidates {
+				if candidate.SourceURL == "beamfall-upload://sha256/raced" {
+					t.Fatalf("refused pick recorded candidate %#v", candidate)
+				}
+			}
+			var pending int
+			if err := st.catalogR.QueryRowContext(ctx, `SELECT COUNT(*) FROM activity_outbox`).Scan(&pending); err != nil {
+				t.Fatal(err)
+			}
+			if pending != 0 {
+				t.Fatalf("refused pick queued %d audit rows", pending)
+			}
+		})
 	}
 }

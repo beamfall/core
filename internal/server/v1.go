@@ -35,7 +35,9 @@ type V1Store interface {
 	MediaExternalIDsBatch(ctx context.Context, ids []store.MediaID) (map[store.MediaID][]store.MediaExternalID, error)
 	ActiveSessions(ctx context.Context, now time.Time, filter store.LibraryFilter) ([]store.ActiveSession, error)
 	GrantedSessions(ctx context.Context, now time.Time, filter store.LibraryFilter) ([]store.ActiveSession, error)
+	Session(ctx context.Context, id store.SessionID) (store.Session, error)
 	LibraryRoots(ctx context.Context, libraryID store.LibraryID) ([]string, error)
+	Profile(ctx context.Context, id store.ProfileID) (store.Profile, error)
 	AppendSessionControlEventWithActivity(ctx context.Context, target store.SessionID, payload store.SessionControlPayload, activity store.ActivityEntry, now time.Time) error
 	BackupIngest(ctx context.Context, req store.BackupIngestRequest) (store.BackupIngestResult, error)
 	BackupIngestStatus(ctx context.Context, profileID store.ProfileID, libraryID store.LibraryID) (store.BackupIngestPolicy, error)
@@ -399,10 +401,9 @@ func (s *Server) v1MediaByExternalID(w http.ResponseWriter, r *http.Request) {
 }
 
 // v1SessionItem is the wire shape for one active playback session on the /v1/
-// sessions surface. Media-identifying fields are empty when the
-// session is playing Media the key cannot currently see — the store's
-// ActiveSessions read suppresses Title/LibraryID under the LibraryFilter, so
-// the Reveal contract holds here exactly as on the Console dashboard.
+// sessions surface. Media-identifying fields (MediaID, Title, LibraryID) are
+// empty when the session is playing Media the key cannot currently see,
+// upholding ADR-0035 §7.
 type v1SessionItem struct {
 	SessionID       string `json:"sessionID"`
 	ProfileID       string `json:"profileID"`
@@ -448,11 +449,15 @@ func (s *Server) v1Sessions(w http.ResponseWriter, r *http.Request) {
 		if scope.ProfileID != "" && session.ProfileID != scope.ProfileID {
 			continue
 		}
+		mediaID := string(session.MediaID)
+		if session.Title == "" {
+			mediaID = ""
+		}
 		out = append(out, v1SessionItem{
 			SessionID:       string(session.SessionID),
 			ProfileID:       string(session.ProfileID),
 			DeviceName:      session.DeviceName,
-			MediaID:         string(session.MediaID),
+			MediaID:         mediaID,
 			Title:           session.Title,
 			LibraryID:       string(session.LibraryID),
 			Transcoding:     session.Transcoding,
@@ -552,22 +557,25 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	session, err := s.v1.Session(r.Context(), sessionID)
+	if err != nil || (scope.ProfileID != "" && session.ProfileID != scope.ProfileID) {
+		writeError(w, r, http.StatusNotFound, "session not found")
+		return
+	}
 	active, err := s.v1.GrantedSessions(r.Context(), time.Now().UTC(), scope.LibraryFilter())
 	if err != nil {
 		writeErrorCause(w, r, http.StatusInternalServerError, "sessions read failed", err)
 		return
 	}
-	// Every visible row's Media goes in the receiver's anchor set (a session
-	// holds tokens for a prefetched next item too); a hidden one is left out, so
-	// a receiver playing it refuses the command.
+	// Every visible row's Media for the session's current Profile goes in the
+	// receiver's anchor set (a session holds tokens for a prefetched next item
+	// too); grants from an earlier Profile on the same device session are
+	// excluded so a Profile switch cannot misroute control or leak MediaIDs.
 	var target store.ActiveSession
 	var playing []store.MediaID
 	foundVisible := false
 	for _, activeSession := range active {
-		if activeSession.SessionID != sessionID {
-			continue
-		}
-		if scope.ProfileID != "" && activeSession.ProfileID != scope.ProfileID {
+		if activeSession.SessionID != sessionID || activeSession.ProfileID != session.ProfileID {
 			continue
 		}
 		if activeSession.Title == "" {
@@ -583,8 +591,16 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "session not found")
 		return
 	}
+	// A player display is driven only through controlRendererSession by its
+	// controllers (ADR-0240 D3, D4). This route has no controller identity or
+	// revision, so every player target answers exactly like a missing session.
+	targetProfile, err := s.v1.Profile(r.Context(), session.ProfileID)
+	if err != nil || targetProfile.Kind == store.ProfilePlayer {
+		writeError(w, r, http.StatusNotFound, "session not found")
+		return
+	}
 
-	payload, err := store.NewSessionControlPayload(command, store.SessionControlArgs{}, scope.DeviceID, target.ProfileID, target.MediaID)
+	payload, err := store.NewSessionControlPayload(command, store.SessionControlArgs{}, scope.DeviceID, session.ProfileID, target.MediaID)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
@@ -597,7 +613,7 @@ func (s *Server) v1PlaybackControl(w http.ResponseWriter, r *http.Request) {
 		// A scoped API key is the actor (APIKeyID). ProfileID anchors the row to
 		// the target Profile so self-scoped activity reads can see that their
 		// session was controlled without seeing the operator-only key id.
-		ProfileID:  target.ProfileID,
+		ProfileID:  session.ProfileID,
 		TargetType: "session",
 		TargetID:   string(sessionID),
 		APIKeyID:   scope.APIKeyID,

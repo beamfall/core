@@ -7,8 +7,15 @@ import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
-import type { EntityFieldInfo, GenericMediaInfo, SourceItem } from "@/lib/graphql/types";
+import { fetchSourceItems, fetchSubscriptionEntries, fetchSubscriptionFollow } from "@/lib/graphql";
+import type {
+  EntityFieldInfo,
+  GenericMediaInfo,
+  SourceItem,
+  SubscriptionEntry,
+} from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
+import { useServerRecoveryEpoch } from "@/lib/serverConnection";
 import { useSession, useViewerIdentity } from "@/lib/session";
 import {
   clearViewerCache,
@@ -17,6 +24,8 @@ import {
   writeViewerCache,
 } from "@/lib/viewerCache";
 import { ItemActions } from "../actions";
+import { useEngagementEpoch } from "../actions/engagementSync";
+import { AccessRequestControl } from "../components/AccessRequestControl";
 import { CastRow } from "../components/CastRow";
 import { findCachedSectionItem } from "../components/HydratedSection";
 import { MediaChapters } from "../components/MediaChapters";
@@ -43,9 +52,11 @@ import { timeLeftLabel } from "../lib/cardState";
 import {
   audioPeople,
   type ContainerLink,
+  containerCredits,
   sequenceNext,
   useContainerContext,
 } from "../lib/containerContext";
+import { entryAvailabilityKey } from "../lib/feeds";
 import { mediaPath } from "../lib/mediaAddress";
 import {
   fetchMedia,
@@ -53,6 +64,7 @@ import {
   type MediaDetail,
   mediaDetailCacheKey,
   mediaLinkState,
+  readFeedEntryPreview,
   readMediaPreview,
   resumeProgress,
 } from "../lib/mediaDetail";
@@ -71,6 +83,7 @@ import {
   viewerFacingFields,
 } from "../lib/viewerFields";
 import {
+  navTitleFor,
   newStartID,
   type PlayerNavState,
   readPlayerNavState,
@@ -129,9 +142,18 @@ export function MediaDetailPage() {
   const [detailStatus, setStatus] = useState<Status>(detail ? "ready" : "loading");
   const status = addressID === null ? "loading" : addressID === "" ? "missing" : detailStatus;
   const [attempt, setAttempt] = useState(0);
+  const recoveryEpoch = useServerRecoveryEpoch();
+  const seenRecoveryEpochRef = useRef(recoveryEpoch);
+
+  useEffect(() => {
+    if (seenRecoveryEpochRef.current === recoveryEpoch) return;
+    seenRecoveryEpochRef.current = recoveryEpoch;
+    if (status === "failed") setAttempt((n) => n + 1);
+  }, [recoveryEpoch, status]);
 
   const previewID = pendingID ?? mediaId;
   const preview = readMediaPreview(location.state, identity, previewID);
+  const feedPreview = readFeedEntryPreview(location.state, identity, previewID);
   const card: SourceItem | undefined = preview?.item ?? findCachedSectionItem(identity, previewID);
 
   // `attempt` is a dependency so that Try again re-runs the request.
@@ -183,6 +205,45 @@ export function MediaDetailPage() {
   const media = current?.media;
   useCanonicalMediaAddress("media", media ?? null, confirmed);
   const context = useContainerContext(media, mediaId);
+  const feedSubscriptionID =
+    feedPreview?.subscriptionID ||
+    (context.entity?.audioForm === "feed"
+      ? (context.entity.subscriptionID ?? "")
+      : (context.entity?.subscriptionID ?? ""));
+  const [loadedFeedEntry, setLoadedFeedEntry] = useState<{
+    mediaID: string;
+    entry: SubscriptionEntry;
+  } | null>(null);
+  const [loadedFeedShowTitle, setLoadedFeedShowTitle] = useState<{
+    subscriptionID: string;
+    title: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!feedSubscriptionID || !mediaId) return;
+    let alive = true;
+    if (!feedPreview) {
+      Promise.resolve(fetchSubscriptionEntries?.(feedSubscriptionID))
+        .then((items) => {
+          if (!alive || !Array.isArray(items)) return;
+          const found = items.find((item) => item.mediaID === mediaId);
+          if (found) setLoadedFeedEntry({ mediaID: mediaId, entry: found });
+        })
+        .catch(() => {});
+    }
+    if (!feedPreview?.showTitle && context.parents.length === 0) {
+      Promise.resolve(fetchSubscriptionFollow?.(feedSubscriptionID))
+        .then((info) => {
+          if (alive && info?.title) {
+            setLoadedFeedShowTitle({ subscriptionID: feedSubscriptionID, title: info.title });
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      alive = false;
+    };
+  }, [feedSubscriptionID, mediaId, feedPreview, context.parents.length]);
   // The rows that decide whether the container's items list as numbered rows.
   const siblingRows = useListingRows(context.entity, context.items);
   // Audio names its people under the title, unless a credit carries a headshot
@@ -234,6 +295,63 @@ export function MediaDetailPage() {
     (value: boolean) => setWatched({ id: mediaId, watched: value }),
     [mediaId],
   );
+  const engagementEpoch = useEngagementEpoch();
+  const [standaloneItem, setStandaloneItem] = useState<SourceItem | null>(null);
+
+  const hasCardProgress = Boolean(resumeProgress(card) || card?.engagement?.completed);
+  const hasContextProgress = Boolean(resumeProgress(context.current));
+  const standaloneAudio =
+    media?.id === mediaId && media.mediaClass === "audio" && containerCredits(media).length === 0;
+  const markedWatched = watched?.id === mediaId && watched.watched === true;
+
+  useEffect(() => {
+    setStandaloneItem(null);
+    if (!mediaId || !standaloneAudio || hasCardProgress || hasContextProgress || markedWatched) {
+      return;
+    }
+    let alive = true;
+    const controller = new AbortController();
+    const PAGE_SIZE = 200;
+    const MAX_RESUME_SCAN = 2000;
+    (async () => {
+      for (let offset = 0; offset < MAX_RESUME_SCAN && alive; offset += PAGE_SIZE) {
+        const items = await fetchSourceItems(
+          {
+            kind: "resume-progress",
+            value: "in-progress",
+            libraryID: media?.libraryID ?? "",
+            entityKind: "",
+            entityID: "",
+            fieldFilters: null,
+            entityFilter: null,
+            limit: PAGE_SIZE,
+            offset,
+          },
+          controller.signal,
+        );
+        if (!alive || !Array.isArray(items)) return;
+        const found = items.find((item) => item.id === mediaId);
+        if (found) {
+          setStandaloneItem(found);
+          return;
+        }
+        if (items.length < PAGE_SIZE) return;
+      }
+    })().catch(() => {});
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [
+    mediaId,
+    standaloneAudio,
+    media?.libraryID,
+    hasCardProgress,
+    hasContextProgress,
+    markedWatched,
+    attempt,
+    engagementEpoch,
+  ]);
 
   function watch(fromStart: boolean) {
     // Forward the queue the opening card carried (CORE-1143), still bound to
@@ -242,15 +360,16 @@ export function MediaDetailPage() {
     // item whose detail has not loaded yet, since it decides whether it is
     // one; the one-item queue also ends an earlier Play all.
     const alone = !media || !!media.playsAlone || !!series;
-    const { queue } = alone
-      ? { queue: [{ id: previewID, title }] }
+    const { queue, catalogKey } = alone
+      ? { queue: [{ id: previewID, title }], catalogKey: undefined }
       : readPlayerNavState(location.state, identity);
     // Every Play or Start over is its own start, so pressing one while the
     // mini player already plays this Media starts it again with these picks.
-    const state: PlayerNavState = { title, startID: newStartID() };
+    const state: PlayerNavState = { title: navTitleFor(identity, title), startID: newStartID() };
     if (identity && queue) {
       state.queue = queue;
       state.queueIdentity = identity;
+      if (catalogKey) state.catalogKey = catalogKey;
     }
     if (
       trackPicks?.mediaID === mediaId &&
@@ -327,15 +446,22 @@ export function MediaDetailPage() {
     artworkSlotURL(art as SourceItem, "thumb");
   const heading = (ordered && displayString(media?.headline, locale)) || title;
   const backdrop = artworkSlotURL(art as SourceItem, "backdrop");
-  // The opening card's progress, else the container listing's, unless the card
-  // already says the item is finished.
-  const progress =
-    resumeProgress(card) ?? (card?.engagement?.completed ? null : resumeProgress(context.current));
+  // The opening card's progress, else the container listing's, else the
+  // standalone audio resume lookup (CORE-3148), unless finished.
   const isAudio = (media?.mediaClass ?? card?.mediaClass) === "audio";
   const finished =
     watched?.id === mediaId
       ? watched.watched
       : (context.current?.engagement?.completed ?? card?.engagement?.completed) === true;
+  const progress =
+    resumeProgress(card) ??
+    (card?.engagement?.completed ? null : resumeProgress(context.current)) ??
+    (finished ? null : resumeProgress(standaloneItem));
+  // The fresh media(id) read decides lock state; a browse card's flag only
+  // stands in until it arrives (CORE-3790). A managed Profile never plays a
+  // locked item, nor starts any other action that would play it.
+  const locked = media ? media.locked === true : card?.locked === true;
+  const askOnly = locked && session?.profile === "managed";
   const summary = media?.summary || card?.summary || "";
   const allFields = current?.fields ?? [];
   // The probed length first (CORE-2314); a card's engagement duration is what
@@ -345,7 +471,8 @@ export function MediaDetailPage() {
     allFields,
     media?.durationSeconds ||
       card?.engagement?.durationSeconds ||
-      context.current?.engagement?.durationSeconds,
+      context.current?.engagement?.durationSeconds ||
+      standaloneItem?.engagement?.durationSeconds,
   );
   const fields = viewerFacingFields(allFields, {
     title: media?.title || card?.title,
@@ -355,6 +482,15 @@ export function MediaDetailPage() {
   });
   // One quiet meta line (CORE-2930): text facts, then the shown Version's
   // stream badges, each once.
+  const activeFeedEntry =
+    feedPreview ?? (loadedFeedEntry?.mediaID === mediaId ? loadedFeedEntry.entry : null);
+  const feedAvailabilityKey = activeFeedEntry
+    ? entryAvailabilityKey(activeFeedEntry as SubscriptionEntry)
+    : context.entity?.audioForm === "feed" && versions !== null
+      ? versions.length > 0
+        ? "feedsDownloaded"
+        : "feedsNotDownloaded"
+      : null;
   const metaItems: FactItem[] = [
     {
       key: "year",
@@ -367,6 +503,7 @@ export function MediaDetailPage() {
     { key: "runtime", text: facts.runtimeSeconds ? formatRuntime(facts.runtimeSeconds, t) : "" },
     { key: "rating", text: facts.rating ?? "", variant: "rating" as const },
     ...scoreFact(facts.score, locale, t),
+    ...(feedAvailabilityKey ? [{ key: "availability", text: t(feedAvailabilityKey) }] : []),
   ].filter((item) => item.text !== "");
   const version = shownVersion(versions, trackPicks, profileID, mediaId);
   const streamBadges = streamFacts(version, {
@@ -389,6 +526,21 @@ export function MediaDetailPage() {
   const parents = positioned
     ? context.parents.filter((parent) => parent.id !== positioned)
     : context.parents;
+  const feedShowTitle =
+    feedPreview?.showTitle ||
+    (loadedFeedShowTitle?.subscriptionID === feedSubscriptionID ? loadedFeedShowTitle.title : "") ||
+    "";
+  const feedShowPath =
+    feedPreview?.showPath ||
+    (feedSubscriptionID && media?.libraryID
+      ? `/n/library-${encodeURIComponent(media.libraryID)}/feeds/${encodeURIComponent(feedSubscriptionID)}`
+      : feedSubscriptionID
+        ? `/feeds/${encodeURIComponent(feedSubscriptionID)}`
+        : "");
+  const feedShowLink =
+    parents.length === 0 && !ordered && !series && feedShowTitle && feedShowPath
+      ? { title: feedShowTitle, to: feedShowPath }
+      : null;
   // The nearest container's other items, in its order (CORE-2469).
   const moreIn = context.items.filter((item) => item.id !== mediaId);
   // A container the Entity page lists as numbered rows is listed the same way
@@ -410,6 +562,7 @@ export function MediaDetailPage() {
             <DetailPoster
               url={poster}
               mediaClass={card?.mediaClass}
+              placeholderIcon={card?.placeholderIcon ?? media?.placeholderIcon}
               wide={!!still}
               edit={
                 canEditArtwork && !still && mediaId
@@ -429,6 +582,15 @@ export function MediaDetailPage() {
                           </Link>
                         </li>
                       ))}
+                    </ol>
+                  </nav>
+                )}
+                {feedShowLink && (
+                  <nav className="bf-detail-parents" aria-label={t("mediaDetailPartOf")}>
+                    <ol>
+                      <li>
+                        <Link to={feedShowLink.to}>{feedShowLink.title}</Link>
+                      </li>
                     </ol>
                   </nav>
                 )}
@@ -532,46 +694,59 @@ export function MediaDetailPage() {
               )}
               <div className="bf-detail-controls">
                 <div className="bf-detail-actions">
-                  {/* The one accent-filled action on the page; Resume carries
+                  {askOnly ? (
+                    <AccessRequestControl
+                      mediaID={mediaId}
+                      request={media?.accessRequest}
+                      onSettled={() => setAttempt((n) => n + 1)}
+                    />
+                  ) : (
+                    <>
+                      {/* The one accent-filled action on the page; Resume carries
                       the progress along its bottom edge (CORE-2930). */}
-                  <span className="bf-detail-resume">
-                    <button
-                      type="button"
-                      className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
-                      aria-label={t(progress ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel", {
-                        title,
-                      })}
-                      onClick={() => watch(false)}
-                      onPointerEnter={preloadPlayer}
-                      onFocus={preloadPlayer}
-                    >
-                      <Play aria-hidden />
-                      {progress
-                        ? isAudio
-                          ? t("mediaDetailResumeLeft", {
-                              left: timeLeftLabel(secondsLeft(progress), t),
-                            })
-                          : t("mediaDetailResume")
-                        : t("play")}
-                    </button>
-                    {progress && (
-                      <span
-                        className="bf-detail-progress-track"
-                        role="progressbar"
-                        aria-label={progressText}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={progress.percent}
-                        aria-valuetext={progressText}
-                      >
-                        <span
-                          className="bf-detail-progress-fill"
-                          style={{ width: `${progress.percent}%` }}
-                        />
+                      <span className="bf-detail-resume">
+                        <button
+                          type="button"
+                          className={`${buttonVariants({ size: "lg" })} bf-detail-play`}
+                          aria-label={t(
+                            progress ? "mediaDetailResumeLabel" : "mediaDetailPlayLabel",
+                            {
+                              title,
+                            },
+                          )}
+                          onClick={() => watch(false)}
+                          onPointerEnter={preloadPlayer}
+                          onFocus={preloadPlayer}
+                        >
+                          <Play aria-hidden />
+                          {progress
+                            ? isAudio
+                              ? t("mediaDetailResumeLeft", {
+                                  left: timeLeftLabel(secondsLeft(progress), t),
+                                })
+                              : t("mediaDetailResume")
+                            : t("play")}
+                        </button>
+                        {progress && (
+                          <span
+                            className="bf-detail-progress-track"
+                            role="progressbar"
+                            aria-label={progressText}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={progress.percent}
+                            aria-valuetext={progressText}
+                          >
+                            <span
+                              className="bf-detail-progress-fill"
+                              style={{ width: `${progress.percent}%` }}
+                            />
+                          </span>
+                        )}
                       </span>
-                    )}
-                  </span>
-                  {progress && (
+                    </>
+                  )}
+                  {progress && !askOnly && (
                     <button
                       type="button"
                       className={`${buttonVariants({ variant: "ghost", size: "lg" })} bf-detail-secondary`}
@@ -582,7 +757,7 @@ export function MediaDetailPage() {
                       {t("mediaDetailStartOver")}
                     </button>
                   )}
-                  {next && (
+                  {next && !askOnly && (
                     <Link
                       to={mediaPath("media", next.id)}
                       state={mediaLinkState(next, identity)}
@@ -596,14 +771,14 @@ export function MediaDetailPage() {
                       <ChevronRight aria-hidden />
                     </Link>
                   )}
-                  {mediaId && (
+                  {mediaId && !askOnly && (
                     <WatchTogetherButton
                       mediaID={mediaId}
                       title={title}
                       positionSeconds={progress?.positionSeconds}
                     />
                   )}
-                  {mediaId && (
+                  {mediaId && !askOnly && (
                     <PlayOnButton
                       mediaID={mediaId}
                       title={title}
@@ -715,7 +890,11 @@ export function MediaDetailPage() {
         )}
 
         {media && isAudio && (
-          <MediaChapters mediaID={mediaId} positionSeconds={progress?.positionSeconds} />
+          <MediaChapters
+            mediaID={mediaId}
+            positionSeconds={progress?.positionSeconds}
+            playable={!askOnly}
+          />
         )}
 
         {media && <MediaRelationRows mediaID={mediaId} />}
@@ -886,11 +1065,14 @@ function DetailOverview({ text }: { text: string }) {
 function DetailPoster({
   url,
   mediaClass,
+  placeholderIcon,
   wide = false,
   edit,
 }: {
   url: string;
   mediaClass?: string;
+  /** The plugin-declared icon for an artless item (CORE-3336). */
+  placeholderIcon?: string;
   wide?: boolean;
   /** Offered to viewers who may edit metadata (CORE-2933). */
   edit?: { mediaID: string; title: string; onChanged: () => void };
@@ -903,7 +1085,7 @@ function DetailPoster({
     <div className={`${frame} bf-detail-poster`}>
       {/* Keyed by URL so a new poster resets the failed state, while the
           edit control keeps its focus across the reload a pin triggers. */}
-      <PosterArt key={url} url={url} mediaClass={mediaClass} wide={wide} />
+      <PosterArt key={url} url={url} mediaClass={mediaClass} icon={placeholderIcon} wide={wide} />
       {edit && (
         <>
           <button
@@ -933,7 +1115,17 @@ function DetailPoster({
   );
 }
 
-function PosterArt({ url, mediaClass, wide }: { url: string; mediaClass?: string; wide: boolean }) {
+function PosterArt({
+  url,
+  mediaClass,
+  icon,
+  wide,
+}: {
+  url: string;
+  mediaClass?: string;
+  icon?: string;
+  wide: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   return url && !failed ? (
     <img
@@ -946,7 +1138,7 @@ function PosterArt({ url, mediaClass, wide }: { url: string; mediaClass?: string
     />
   ) : (
     // The same glyph a card draws when it has no artwork.
-    <PosterGlyph mediaClass={mediaClass} />
+    <PosterGlyph mediaClass={mediaClass} icon={icon} />
   );
 }
 

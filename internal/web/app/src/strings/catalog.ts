@@ -7,6 +7,7 @@ import { activitySecurityStrings } from "./activity-security";
 import { appShellStrings } from "./app-shell";
 import { appearanceStrings } from "./appearance";
 import { backupKeyStrings } from "./backup-key";
+import { backupOpsStrings } from "./backup-ops";
 import { backupRetentionStrings } from "./backup-retention";
 import { backupRetentionExportStrings } from "./backup-retention-export";
 import { backupRetentionHistoryStrings } from "./backup-retention-history";
@@ -43,6 +44,8 @@ import { miniPlayerStrings } from "./mini-player";
 import { onboardingStrings } from "./onboarding";
 import { partyStrings } from "./party";
 import { pickerStrings } from "./pickers";
+import { playerDeviceConsoleStrings } from "./player-devices-console";
+import { playerDisplayStrings } from "./player-displays";
 import { playerRecoveryStrings } from "./player-recovery";
 import { playerSurfaceStrings } from "./player-surfaces";
 import { pluginStrings } from "./plugins";
@@ -158,6 +161,8 @@ export const en = {
   ...mediaPageStrings.en,
   ...restrictionsSetupStrings.en,
   ...remoteControlStrings.en,
+  ...playerDisplayStrings.en,
+  ...playerDeviceConsoleStrings.en,
   ...webhookStrings.en,
   ...viewerCollectionStrings.en,
   ...viewerHomeStrings.en,
@@ -168,6 +173,7 @@ export const en = {
   ...serverLogStrings.en,
   ...stagedRestoreStrings.en,
   ...backupKeyStrings.en,
+  ...backupOpsStrings.en,
   ...miniPlayerStrings.en,
   ...activityPageStrings.en,
   ...activitySecurityStrings.en,
@@ -250,6 +256,8 @@ export const fr = {
   ...mediaPageStrings.fr,
   ...restrictionsSetupStrings.fr,
   ...remoteControlStrings.fr,
+  ...playerDisplayStrings.fr,
+  ...playerDeviceConsoleStrings.fr,
   ...webhookStrings.fr,
   ...viewerCollectionStrings.fr,
   ...viewerHomeStrings.fr,
@@ -260,6 +268,7 @@ export const fr = {
   ...serverLogStrings.fr,
   ...stagedRestoreStrings.fr,
   ...backupKeyStrings.fr,
+  ...backupOpsStrings.fr,
   ...miniPlayerStrings.fr,
   ...activityPageStrings.fr,
   ...activitySecurityStrings.fr,
@@ -342,6 +351,8 @@ export const de = {
   ...mediaPageStrings.de,
   ...restrictionsSetupStrings.de,
   ...remoteControlStrings.de,
+  ...playerDisplayStrings.de,
+  ...playerDeviceConsoleStrings.de,
   ...webhookStrings.de,
   ...viewerCollectionStrings.de,
   ...viewerHomeStrings.de,
@@ -352,6 +363,7 @@ export const de = {
   ...serverLogStrings.de,
   ...stagedRestoreStrings.de,
   ...backupKeyStrings.de,
+  ...backupOpsStrings.de,
   ...miniPlayerStrings.de,
   ...activityPageStrings.de,
   ...activitySecurityStrings.de,
@@ -434,6 +446,8 @@ export const es = {
   ...mediaPageStrings.es,
   ...restrictionsSetupStrings.es,
   ...remoteControlStrings.es,
+  ...playerDisplayStrings.es,
+  ...playerDeviceConsoleStrings.es,
   ...webhookStrings.es,
   ...viewerCollectionStrings.es,
   ...viewerHomeStrings.es,
@@ -444,6 +458,7 @@ export const es = {
   ...serverLogStrings.es,
   ...stagedRestoreStrings.es,
   ...backupKeyStrings.es,
+  ...backupOpsStrings.es,
   ...miniPlayerStrings.es,
   ...activityPageStrings.es,
   ...activitySecurityStrings.es,
@@ -526,6 +541,8 @@ export const pt = {
   ...mediaPageStrings.pt,
   ...restrictionsSetupStrings.pt,
   ...remoteControlStrings.pt,
+  ...playerDisplayStrings.pt,
+  ...playerDeviceConsoleStrings.pt,
   ...webhookStrings.pt,
   ...viewerCollectionStrings.pt,
   ...viewerHomeStrings.pt,
@@ -536,6 +553,7 @@ export const pt = {
   ...serverLogStrings.pt,
   ...stagedRestoreStrings.pt,
   ...backupKeyStrings.pt,
+  ...backupOpsStrings.pt,
   ...miniPlayerStrings.pt,
   ...activityPageStrings.pt,
   ...activitySecurityStrings.pt,

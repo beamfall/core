@@ -32,6 +32,34 @@ type LibraryHealthInfo struct {
 	LibraryID string         `json:"libraryID"`
 	Title     string         `json:"title"`
 	Counts    map[string]int `json:"counts"`
+	// LiveRefresh is a live Library's last guide refresh outcome; absent for
+	// every other Library and before the first refresh (ADR-0244 D3).
+	LiveRefresh *LiveRefreshInfo `json:"liveRefresh,omitempty"`
+}
+
+// LiveRefreshInfo is a guide refresh outcome on the wire. Failure is a stable
+// code (empty after a success), never provider text; a failed refresh keeps
+// the last good guide, which lastSuccess dates.
+type LiveRefreshInfo struct {
+	LastAttempt         string `json:"lastAttempt"`
+	LastSuccess         string `json:"lastSuccess,omitempty"`
+	Failure             string `json:"failure"`
+	ConsecutiveFailures int    `json:"consecutiveFailures"`
+}
+
+func liveRefreshInfo(refresh *store.LiveRefresh) *LiveRefreshInfo {
+	if refresh == nil {
+		return nil
+	}
+	info := &LiveRefreshInfo{
+		LastAttempt:         refresh.LastAttempt.UTC().Format(time.RFC3339),
+		Failure:             refresh.Failure,
+		ConsecutiveFailures: refresh.ConsecutiveFailures,
+	}
+	if !refresh.LastSuccess.IsZero() {
+		info.LastSuccess = refresh.LastSuccess.UTC().Format(time.RFC3339)
+	}
+	return info
 }
 
 // HealthItemInfo is one Media surfaced in a dimension drill-down — operator
@@ -78,9 +106,10 @@ func (h *Handler) libraryHealth(ctx context.Context, scope auth.Scope) ([]Librar
 			wire[string(dim)] = n
 		}
 		out = append(out, LibraryHealthInfo{
-			LibraryID: string(c.LibraryID),
-			Title:     c.Title,
-			Counts:    wire,
+			LibraryID:   string(c.LibraryID),
+			Title:       c.Title,
+			Counts:      wire,
+			LiveRefresh: liveRefreshInfo(c.LiveRefresh),
 		})
 	}
 	return out, nil
@@ -305,7 +334,7 @@ func (h *Handler) bulkMergeDuplicates(ctx context.Context, scope auth.Scope, req
 	if h.store == nil {
 		return BulkOpResult{}, clientError("store unavailable")
 	}
-	batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), store.MediaID(keep), scope.LibraryFilter(), time.Now().UTC())
+	batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), store.MediaID(keep), scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 	if err != nil {
 		return BulkOpResult{}, err
 	}
@@ -342,25 +371,7 @@ func (h *Handler) bulkTrash(ctx context.Context, scope auth.Scope, libraryID sto
 	if err != nil {
 		return BulkOpResult{}, err
 	}
-	trashed := 0
-	for _, item := range items {
-		if keep[item.MediaID] {
-			continue
-		}
-		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryFilter()); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-		trashed++
-	}
-	if trashed > 0 {
-		if err := h.refreshHealthCache(ctx); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-	}
-	return BulkOpResult{Affected: trashed}, nil
+	return h.trashHealthItems(ctx, scope, items, func(id store.MediaID) bool { return !keep[id] })
 }
 
 // bulkRescrapeScrapeFailures re-enqueues a scan job for each root of one
@@ -552,7 +563,7 @@ func (h *Handler) bulkMergeDuplicatesSelected(ctx context.Context, scope auth.Sc
 		if !allMembersSelected {
 			continue
 		}
-		batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), cluster.Survivor, scope.LibraryFilter(), time.Now().UTC())
+		batch, err := h.store.MergeApply(ctx, store.LibraryID(libraryID), cluster.Survivor, scope.LibraryWriteFilter(store.LibraryWriteManager), time.Now().UTC())
 		if err != nil {
 			return BulkOpResult{Affected: affected}, err
 		}
@@ -589,25 +600,36 @@ func (h *Handler) bulkTrashSelected(ctx context.Context, scope auth.Scope, libra
 	if err != nil {
 		return BulkOpResult{}, err
 	}
+	return h.trashHealthItems(ctx, scope, items, func(id store.MediaID) bool { return include[id] })
+}
+
+func (h *Handler) trashHealthItems(ctx context.Context, scope auth.Scope, items []store.HealthItem, selected func(store.MediaID) bool) (BulkOpResult, error) {
+	filter := scope.LibraryWriteFilter(store.LibraryWriteAdmin)
 	trashed := 0
 	for _, item := range items {
-		if !include[item.MediaID] {
+		if !selected(item.MediaID) {
 			continue
 		}
-		if err := h.store.TrashMedia(ctx, item.MediaID, scope.LibraryFilter()); err != nil {
-			return BulkOpResult{Affected: trashed}, err
-		}
-		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
-			return BulkOpResult{Affected: trashed}, err
+		if err := h.store.TrashMedia(ctx, item.MediaID, filter); err != nil {
+			return h.finishHealthTrash(ctx, trashed, err)
 		}
 		trashed++
-	}
-	if trashed > 0 {
-		if err := h.refreshHealthCache(ctx); err != nil {
-			return BulkOpResult{Affected: trashed}, err
+		if err := h.logActivity(ctx, scope, store.ActivityMediaTrash, "media", string(item.MediaID), item.LibraryID); err != nil {
+			return h.finishHealthTrash(ctx, trashed, err)
 		}
 	}
-	return BulkOpResult{Affected: trashed}, nil
+	return h.finishHealthTrash(ctx, trashed, nil)
+}
+
+// finishHealthTrash refreshes Health after any committed trash, including the
+// prefix a later refusal leaves behind, and keeps the first error.
+func (h *Handler) finishHealthTrash(ctx context.Context, trashed int, err error) (BulkOpResult, error) {
+	if trashed > 0 {
+		if refreshErr := h.refreshHealthCache(ctx); err == nil {
+			err = refreshErr
+		}
+	}
+	return BulkOpResult{Affected: trashed}, err
 }
 
 // bulkFetchMissingArtwork enqueues the global artwork-sweep job, which fills

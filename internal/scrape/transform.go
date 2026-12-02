@@ -77,20 +77,32 @@ func parseRFC822(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// maxClockSeconds bounds a normalized clock value. It is far beyond any real
+// duration (68 years) and keeps the base-60 accumulation below from wrapping.
+const maxClockSeconds = 1<<31 - 1
+
 // secondsFromClock normalizes "HH:MM:SS", "MM:SS", or plain seconds (the
-// itunes:duration variants) to a seconds count.
+// itunes:duration variants) to a seconds count. Each field must be plain
+// digits (no sign) and the total must not exceed maxClockSeconds; anything
+// else is unparseable rather than silently wrapped.
 func secondsFromClock(value string) (string, bool) {
 	parts := strings.Split(strings.TrimSpace(value), ":")
 	if len(parts) > 3 {
 		return "", false
 	}
-	total := 0
+	var total int64
 	for _, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
+		if part == "" || strings.Trim(part, "0123456789") != "" {
+			return "", false
+		}
+		n, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || n > maxClockSeconds {
 			return "", false
 		}
 		total = total*60 + n
+		if total > maxClockSeconds {
+			return "", false
+		}
 	}
-	return strconv.Itoa(total), true
+	return strconv.FormatInt(total, 10), true
 }

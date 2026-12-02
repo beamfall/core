@@ -39,6 +39,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { Slider } from "@/components/ui/astryx-primitives";
 import { NativeSelect } from "@/components/ui/select";
 import type { MetadataAttribution } from "@/lib/graphql";
@@ -67,16 +68,19 @@ import { versionLabel } from "../lib/versionChoice";
 import { useRemotePlayerTarget } from "../remote/remoteControl";
 import { AudioSyncPanel } from "./AudioSyncPanel";
 import { ChapterList } from "./ChapterList";
+import { ChaptersDrawer } from "./ChaptersDrawer";
 import { CastControl } from "./cast/CastControl";
 import { InfoOverlay } from "./InfoOverlay";
 import { listenerMuted, setListenerMuted } from "./listenerMute";
 import { MusicQueuePanel } from "./MusicQueuePanel";
+import { NeighbourTip } from "./NeighbourTip";
 import type { RepeatMode } from "./nowPlaying";
 import { savePlayerVolume } from "./playerVolume";
 import { ShortcutHelpOverlay } from "./ShortcutHelpOverlay";
 import { SubtitleStylePanel } from "./SubtitleStylePanel";
 import { TrackMotionSettings } from "./TrackMotionSettings";
 import { type MenuRow, TransportMenu } from "./TransportMenu";
+import { fadeBaseVolume } from "./trackFade";
 import { useAudioDelay } from "./useAudioDelay";
 import { useLiveTracks } from "./useLiveTracks";
 import type { PlayerState, SwitchResult } from "./usePlayer";
@@ -134,7 +138,8 @@ export function PlayerTransport({
   profileID = "",
   metadataAttribution,
   stageRef,
-  skipInterval = 10,
+  skipBack = 10,
+  skipForward = 10,
   showSkipInterval = "",
   showSkipIntervalLabel = "",
   showSkipIntervalCollection = "",
@@ -153,11 +158,13 @@ export function PlayerTransport({
   onAmbientChange,
   onPlayMusicQueue,
   musicQueue,
+  musicQueueFallback,
   onMusicQueueOpenChange,
   onRetryMusicQueue,
   musicQueueOpen = false,
   serverQueueNextID,
   audioStage = false,
+  listening,
   lyricsOpen = false,
   onLyricsOpenChange,
   shuffle,
@@ -185,7 +192,8 @@ export function PlayerTransport({
   /** The player stage element — subtitle styling rides a CSS var/class on it. */
   stageRef: React.RefObject<HTMLElement | null>;
   /** Seconds used by the transport's back/forward skip controls. */
-  skipInterval?: number;
+  skipBack?: number;
+  skipForward?: number;
   /** Optional per-show override value; empty means use the Profile default. */
   showSkipInterval?: SkipInterval | "";
   /** The per-collection skip-interval row's label; the row is hidden without one. */
@@ -219,11 +227,21 @@ export function PlayerTransport({
   onRetryMusicQueue?: () => void;
   musicQueueOpen?: boolean;
   musicQueue?: React.ComponentProps<typeof MusicQueuePanel>["queue"];
+  musicQueueFallback?: React.ComponentProps<typeof MusicQueuePanel>["fallbackRows"];
   onMusicQueueOpenChange?: (open: boolean) => void;
   /** Suppress prefetch of playback-info's next item when the server queue excludes it. */
   serverQueueNextID?: string;
   /** The audio stage is showing: the transport carries the visualizer control (CORE-2814). */
   audioStage?: boolean;
+  /**
+   * The audio stage's listening rows (speed, long pauses, sleep timer;
+   * CORE-2960), drawn at the top of the settings sheet. They portal into the
+   * transport's layer so a press inside them keeps the sheet open.
+   */
+  listening?: (
+    container: React.RefObject<HTMLElement | null>,
+    side: "left" | "top",
+  ) => React.ReactNode;
   /** The audio stage shows the lyrics view (CORE-1638). */
   lyricsOpen?: boolean;
   /** Toggles the lyrics view; the control shows only on the audio stage. */
@@ -255,6 +273,7 @@ export function PlayerTransport({
   // The transport's times are song seconds; an adjusted stream runs at song
   // time divided by the applied tempo (CORE-1659).
   const songScale = songSecondsPerStreamSecond(state.info);
+  const { multipart } = state;
   const [current, setCurrent] = useState(0);
   // The position a pointer drag on the scrubber previews; null when not dragging.
   const [scrubValue, setScrubValue] = useState<number | null>(null);
@@ -291,6 +310,7 @@ export function PlayerTransport({
   const openKey = musicQueueOpen ? "musicQueue" : otherOpenKey;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [chaptersDrawerOpen, setChaptersDrawerOpen] = useState(false);
   const [buffered, setBuffered] = useState(0);
   const [hover, setHover] = useState<{ left: number; time: number } | null>(null);
   const narrow = useNarrowViewport();
@@ -312,10 +332,15 @@ export function PlayerTransport({
     y: number;
   } | null>(null);
 
+  useEffect(() => {
+    void mediaID;
+    setChaptersDrawerOpen(false);
+  }, [mediaID]);
+
   // Report open/closed up so the stage can keep chrome visible while a menu is up.
   useEffect(() => {
-    onMenuOpenChange?.(settingsOpen || chaptersOpen || openKey !== null);
-  }, [openKey, settingsOpen, chaptersOpen, onMenuOpenChange]);
+    onMenuOpenChange?.(settingsOpen || chaptersOpen || chaptersDrawerOpen || openKey !== null);
+  }, [openKey, settingsOpen, chaptersOpen, chaptersDrawerOpen, onMenuOpenChange]);
 
   const closeSettings = useCallback(
     (restoreFocus: boolean) => {
@@ -463,6 +488,7 @@ export function PlayerTransport({
     stop: onRemoteStop ?? onStop,
     restart: onRemoteRestart,
     songScale,
+    seek: multipart?.seek,
   });
   // The Media's Versions (CORE-1676), listed by playbackInfo only when there
   // are two or more; the default Version takes the client's own name.
@@ -483,13 +509,21 @@ export function PlayerTransport({
     const video = videoRef.current;
     if (!video) return;
     const sync = () => {
-      setCurrent(Number.isFinite(video.currentTime) ? video.currentTime * songScale : 0);
-      setDuration(playbackDurationSeconds(serverDuration, video.duration * songScale));
+      setCurrent(
+        multipart?.position() ??
+          (Number.isFinite(video.currentTime) ? video.currentTime * songScale : 0),
+      );
+      setDuration(
+        multipart?.durationSeconds ??
+          playbackDurationSeconds(serverDuration, video.duration * songScale),
+      );
       setPaused(video.paused);
-      setVolumeState(video.volume);
+      // A fade holds the element lower for a while; the slider shows the listener's own level.
+      setVolumeState(fadeBaseVolume(video));
       setMuted(listenerMuted(video));
       setPlaybackRate(video.playbackRate);
-      setBuffered(bufferedEnd(video) * songScale);
+      const buffered = bufferedEnd(video);
+      setBuffered(multipart?.position(buffered) ?? buffered * songScale);
     };
     sync();
     video.addEventListener("timeupdate", sync);
@@ -510,7 +544,7 @@ export function PlayerTransport({
       video.removeEventListener("ratechange", sync);
       video.removeEventListener("progress", sync);
     };
-  }, [videoRef, songScale, serverDuration]);
+  }, [videoRef, songScale, serverDuration, multipart]);
 
   useEffect(() => {
     const sync = () => {
@@ -547,11 +581,12 @@ export function PlayerTransport({
     (seconds: number) => {
       const video = videoRef.current;
       if (!video) return;
+      if (multipart) return multipart.seek(multipart.position() + seconds);
       const dur =
         playbackDurationSeconds(serverDuration, video.duration * songScale) / songScale || Infinity;
       video.currentTime = Math.max(0, Math.min(dur, video.currentTime + seconds / songScale));
     },
-    [videoRef, songScale, serverDuration],
+    [videoRef, songScale, serverDuration, multipart],
   );
 
   const setVolume = useCallback(
@@ -607,7 +642,7 @@ export function PlayerTransport({
         x: event.clientX,
         y: event.clientY,
         right: event.clientX >= rect.left + rect.width / 2,
-        volume: videoRef.current?.volume ?? 1,
+        volume: videoRef.current ? fadeBaseVolume(videoRef.current) : 1,
         moved: false,
       };
     };
@@ -636,7 +671,7 @@ export function PlayerTransport({
       const side = currentPointer.right ? "right" : "left";
       const now = Date.now();
       if (lastTap && lastTap.side === side && now - lastTap.time <= 350) {
-        const amount = side === "left" ? -skipInterval : skipInterval;
+        const amount = side === "left" ? -skipBack : skipForward;
         seekBy(amount);
         showGestureFeedback({ kind: "seek", side, amount: Math.abs(amount) });
       }
@@ -658,7 +693,7 @@ export function PlayerTransport({
       stage.removeEventListener("pointercancel", cancel);
       if (gestureTimerRef.current) window.clearTimeout(gestureTimerRef.current);
     };
-  }, [seekBy, setVolume, showGestureFeedback, skipInterval, stageRef, videoRef]);
+  }, [seekBy, setVolume, showGestureFeedback, skipBack, skipForward, stageRef, videoRef]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -685,16 +720,20 @@ export function PlayerTransport({
     if (!video) return;
     setListenerMuted(video, !listenerMuted(video));
     setMuted(listenerMuted(video));
-    savePlayerVolume({ muted: listenerMuted(video), volume: video.volume });
+    // A skip fade holds the element lower for a moment; save the listener's own level.
+    savePlayerVolume({ muted: listenerMuted(video), volume: fadeBaseVolume(video) });
   }, [videoRef]);
 
   const visualControls = audioStage && canVisualize();
   usePlayerShortcuts({
     videoRef,
-    skipInterval,
+    skipBack,
+    skipForward,
     speeds: SPEEDS,
     setSpeed: onSpeed,
     markers: state.markers,
+    songScale,
+    multipart,
     togglePlay,
     // The audio stage has no fullscreen (CORE-1637): the shortcut does nothing there.
     toggleFullscreen: audioStage ? noop : toggleFullscreen,
@@ -742,7 +781,8 @@ export function PlayerTransport({
       // A scrub can commit long after the press that began it, so the seek
       // itself marks the viewer's intent for a Watch Party.
       markViewerIntent();
-      video.currentTime = value / songScale;
+      if (multipart) multipart.seek(value);
+      else video.currentTime = value / songScale;
       setCurrent(value);
     }
   }
@@ -818,14 +858,17 @@ export function PlayerTransport({
   const chapters = buildChapterList(state.markers, {
     thumbnailBase: state.info?.assets?.markerThumbnailBase,
     currentTimeSeconds: current,
+    durationSeconds: duration,
   });
-  const skipBackLabel = t("seekBackSeconds", { seconds: skipInterval });
-  const skipForwardLabel = t("seekForwardSeconds", { seconds: skipInterval });
+  const showChaptersDrawerButton = audioStage && !onUpNextToggle && chapters.length > 0;
+  const skipBackLabel = t("seekBackSeconds", { seconds: skipBack });
+  const skipForwardLabel = t("seekForwardSeconds", { seconds: skipForward });
 
   function seekTo(seconds: number | null) {
     const video = videoRef.current;
     if (!video || seconds === null) return;
-    video.currentTime = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
+    if (multipart) multipart.seek(seconds);
+    else video.currentTime = Math.max(0, Math.min(duration || Infinity, seconds)) / songScale;
   }
 
   const volumeLevel = muted ? 0 : volume;
@@ -841,7 +884,7 @@ export function PlayerTransport({
   const waveform = useWaveform({
     mediaID,
     infoMediaID: state.mediaID,
-    url: state.info?.assets?.waveform,
+    url: multipart ? undefined : state.info?.assets?.waveform,
     nextMediaID: waveformNext?.mediaID,
     nextURL: waveformNext?.assets?.waveform,
   });
@@ -872,7 +915,7 @@ export function PlayerTransport({
           onClick={() => {
             const video = videoRef.current;
             if (video && markerModel.skip) {
-              video.currentTime = markerModel.skip.endSeconds / songScale;
+              seekTo(markerModel.skip.endSeconds);
             }
           }}
           className="bf-control is-skip-segment"
@@ -1032,13 +1075,13 @@ export function PlayerTransport({
             )}
             <button
               type="button"
-              onClick={() => seekBy(-skipInterval)}
+              onClick={() => seekBy(-skipBack)}
               aria-label={skipBackLabel}
               className="bf-control is-icon is-seek"
             >
               <RotateCcw aria-hidden="true" />
               <span aria-hidden="true" className="bf-seek-amount">
-                {skipInterval}
+                {skipBack}
               </span>
               <span className="sr-only">{skipBackLabel}</span>
             </button>
@@ -1053,13 +1096,13 @@ export function PlayerTransport({
             </button>
             <button
               type="button"
-              onClick={() => seekBy(skipInterval)}
+              onClick={() => seekBy(skipForward)}
               aria-label={skipForwardLabel}
               className="bf-control is-icon is-seek"
             >
               <RotateCw aria-hidden="true" />
               <span aria-hidden="true" className="bf-seek-amount">
-                {skipInterval}
+                {skipForward}
               </span>
               <span className="sr-only">{skipForwardLabel}</span>
             </button>
@@ -1116,14 +1159,16 @@ export function PlayerTransport({
             <ChevronsRight aria-hidden="true" />
             <span className="sr-only">{t("nextChapter")}</span>
           </button>
-          <ChapterList
-            chapters={chapters}
-            trickplay={state.trickplay}
-            trickplayBaseURL={state.trickplayBaseURL}
-            container={layerRef}
-            onSeek={seekTo}
-            onOpenChange={setChaptersOpen}
-          />
+          {!showChaptersDrawerButton && (
+            <ChapterList
+              chapters={chapters}
+              trickplay={state.trickplay}
+              trickplayBaseURL={state.trickplayBaseURL}
+              container={layerRef}
+              onSeek={seekTo}
+              onOpenChange={setChaptersOpen}
+            />
+          )}
 
           <div className="bf-volume">
             <button
@@ -1185,6 +1230,17 @@ export function PlayerTransport({
               <ListOrdered aria-hidden="true" />
             </button>
           )}
+          {showChaptersDrawerButton && (
+            <button
+              type="button"
+              onClick={() => setChaptersDrawerOpen((open) => !open)}
+              aria-pressed={chaptersDrawerOpen}
+              aria-label={t("chapters")}
+              className="bf-control is-icon"
+            >
+              <ListOrdered aria-hidden="true" />
+            </button>
+          )}
           {onAmbientChange && (
             <button
               type="button"
@@ -1216,6 +1272,7 @@ export function PlayerTransport({
               onRetry={onRetryMusicQueue}
               currentID={mediaID}
               queue={musicQueue}
+              fallbackRows={musicQueueFallback}
             />
           )}
           {onShare && (
@@ -1264,6 +1321,7 @@ export function PlayerTransport({
                   {t("playbackSettings")}
                 </p>
                 {/* The audio stage has its own persisted Speed control (CORE-2960). */}
+                {audioStage && listening?.(layerRef, menuSide)}
                 {!audioStage && (
                   <label className="bf-settings-row">
                     <span aria-hidden="true" className="bf-settings-tile">
@@ -1465,7 +1523,8 @@ export function PlayerTransport({
         open={openKey === "shortcuts"}
         onOpenChange={(open) => setOpen("shortcuts", open)}
         container={layerRef}
-        skipInterval={skipInterval}
+        skipBack={skipBack}
+        skipForward={skipForward}
       />
       {subtitleSearchOpen && (
         <SubtitleSearchDialog
@@ -1475,6 +1534,17 @@ export function PlayerTransport({
           onDownloaded={renegotiate}
         />
       )}
+      {showChaptersDrawerButton &&
+        chaptersDrawerOpen &&
+        (stageRef?.current ?? layerRef.current) &&
+        createPortal(
+          <ChaptersDrawer
+            chapters={chapters}
+            onSeek={seekTo}
+            onClose={() => setChaptersDrawerOpen(false)}
+          />,
+          (stageRef?.current ?? layerRef.current)!,
+        )}
     </div>
   );
 }
@@ -1508,15 +1578,4 @@ function useNarrowViewport(): boolean {
     return () => query.removeEventListener?.("change", sync);
   }, []);
   return narrow;
-}
-
-// The hover/focus label over Previous and Next (CORE-3216). The control's own
-// accessible name already carries the title, so this is visual only.
-function NeighbourTip({ eyebrow, title }: { eyebrow: string; title: string }) {
-  return (
-    <span className="bf-neighbour-tip" aria-hidden="true">
-      <span className="bf-neighbour-tip-eyebrow">{eyebrow}</span>
-      <span className="bf-neighbour-tip-title">{title}</span>
-    </span>
-  );
 }

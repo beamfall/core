@@ -25,13 +25,17 @@ type countingArtworkScaler struct {
 	scales atomic.Int64
 }
 
-func (*countingArtworkScaler) FrameGrab(context.Context, string, float64, int, string) error {
-	return nil
+func (*countingArtworkScaler) FrameArtwork(context.Context, string, float64, int) ([]byte, error) {
+	return nil, nil
 }
 
-func (s *countingArtworkScaler) ScaleImage(_ context.Context, _ string, _ int, dst string) error {
+func (s *countingArtworkScaler) ScaleArtwork(ctx context.Context, _ string, width int, png bool) ([]byte, error) {
+	return s.NormalizeArtwork(ctx, nil, width, png)
+}
+
+func (s *countingArtworkScaler) NormalizeArtwork(_ context.Context, _ []byte, _ int, _ bool) ([]byte, error) {
 	s.scales.Add(1)
-	return os.WriteFile(dst, []byte("scaled jpeg bytes"), 0o600)
+	return []byte("scaled jpeg bytes"), nil
 }
 
 func newCountingArtworkHandler(t *testing.T) (*Handler, *artwork.Service, *countingArtworkScaler) {

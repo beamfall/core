@@ -36,6 +36,13 @@ export const PREPARE_AHEAD_SECONDS = 30;
  * decode before it plays on its own.
  */
 export const START_WAIT_SECONDS = 2;
+/**
+ * Small render-quantum slack added when scheduling an immediate start from
+ * `context.currentTime`: without it, main-to-audio-thread latency on a busy CPU
+ * can move the audio clock past `at`, clamping track 1 one quantum later while
+ * `segment.start` keeps `at` and making track 2 overlap its tail.
+ */
+export const START_LOOKAHEAD_SECONDS = 0.02;
 /** How long before the element's end a join from the element is scheduled. */
 const JOIN_AHEAD_SECONDS = 1;
 /** A join scheduled closer than this to now is left to the element advance. */
@@ -305,6 +312,28 @@ export function handBack(video: HTMLMediaElement) {
   releaseMute(video);
 }
 
+// The item each element skips away from: it joins nothing more until the
+// element plays another item (CORE-3352).
+const skipping = new WeakMap<HTMLMediaElement, string>();
+
+/**
+ * Play now (CORE-3352): stops the decoded audio and retires the join the
+ * playing item scheduled, from the click on, so only that item fades out and
+ * the named item starts on the element from its beginning.
+ */
+export function skipJoin(video: HTMLMediaElement, mediaID: string) {
+  skipping.set(video, mediaID);
+  handBack(video);
+}
+
+/**
+ * A Play now that let go without moving on (CORE-3360): the item it left joins
+ * its next one again, if the element still plays it.
+ */
+export function rejoinSkip(video: HTMLMediaElement, mediaID: string) {
+  if (skipping.get(video) === mediaID) skipping.delete(video);
+}
+
 // The element shadows a decoded track from its own end on: muted, so only the
 // decoded track is heard.
 function shadow(video: HTMLMediaElement) {
@@ -398,7 +427,7 @@ function startPending(bridge: Bridge, video: HTMLMediaElement) {
     pending.mediaID,
     track.buffer,
     { offset: from, duration: end - from },
-    bridge.context.currentTime,
+    bridge.context.currentTime + START_LOOKAHEAD_SECONDS,
     video,
   );
 }
@@ -721,6 +750,13 @@ export function useGaplessAudio({
     };
   }, [enabled, videoRef, mediaID, leadURL, leadTrim, nextID]);
 
+  // A skip retires only the item it left: once the element plays another,
+  // a later return to that item joins its next one again (CORE-3352).
+  useEffect(() => {
+    const video = videoRef.current;
+    if (video && skipping.get(video) !== mediaID) skipping.delete(video);
+  }, [videoRef, mediaID]);
+
   // Decode the next track ahead, then schedule its join.
   useEffect(() => {
     const video = videoRef.current;
@@ -732,6 +768,7 @@ export function useGaplessAudio({
     const controller = new AbortController();
     let decoding = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const retired = () => skipping.get(video) === mediaID;
 
     const remaining = () => video.duration - video.currentTime;
     const cancelNext = () => {
@@ -740,12 +777,15 @@ export function useGaplessAudio({
       if (bridge.segments.length === 0 && !bridge.pending) handBack(video);
     };
     const confirmAdvance = (id: string) => {
-      if (!waitForAdvance || id !== nextID || bridge.context.state !== "running") return;
+      if (retired() || !waitForAdvance || id !== nextID || bridge.context.state !== "running")
+        return;
       const track = bridge.tracks.get(id);
       if (!track || audioDelayHolds(video) || segmentFor(bridge, id)) return;
       const current = segmentFor(bridge, mediaID);
       const now = bridge.context.currentTime;
-      const at = current ? Math.max(now, current.start + current.duration) : now;
+      const at = current
+        ? Math.max(now, current.start + current.duration)
+        : now + START_LOOKAHEAD_SECONDS;
       schedule(bridge, id, track.buffer, track.trim, at, video);
       shadow(video);
     };
@@ -762,7 +802,7 @@ export function useGaplessAudio({
 
     const join = () => {
       const track = bridge.tracks.get(nextID);
-      if (waitForAdvance || !track || segmentFor(bridge, nextID)) return;
+      if (retired() || waitForAdvance || !track || segmentFor(bridge, nextID)) return;
       // A suspended context would start the track late; a delay line would not line up.
       if (bridge.context.state !== "running" || audioDelayHolds(video)) return;
       const current = segmentFor(bridge, mediaIDRef.current);
@@ -801,7 +841,7 @@ export function useGaplessAudio({
     };
 
     const check = () => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || retired()) return;
       // The track heard and the next are the most held at once.
       const due = remaining() <= PREPARE_AHEAD_SECONDS;
       if (!decoding && !bridge.tracks.has(nextID) && heldTracks(bridge) < 2 && due) void prepare();

@@ -5,7 +5,9 @@ import { useT } from "@/lib/i18n";
 import { type LibraryPivotPath, pivotOfPath, writeLibraryPivot } from "@/lib/libraryPivot";
 import { nodePath } from "@/lib/nodePath";
 import type { StringKey } from "@/strings";
+import { useLibraryHasFavorites } from "../lib/favorites";
 import { useLibraryHasFeeds } from "../lib/feeds";
+import { useIsKaraokeLibrary } from "../lib/karaoke";
 
 // The pivots under a Library's name (CORE-2437): Recommended (the plugin's hub
 // Layout), Library (the full browse), Collections and Categories. Each is a
@@ -20,6 +22,15 @@ const PIVOTS: { path: LibraryPivotPath; label: StringKey }[] = [
   { path: "/categories", label: "libraryPivotCategories" },
 ];
 
+// A karaoke Library opens on its Songbook (CORE-3362): search, the singers and
+// the rotation in one place, in place of Recommended and the full browse.
+// Collections and Categories stay as the secondary ways in.
+const KARAOKE_PIVOTS: { path: LibraryPivotPath; label: StringKey }[] = [
+  { path: "", label: "karaokeSongbookPivot" },
+  { path: "/collections", label: "libraryPivotCollections" },
+  { path: "/categories", label: "libraryPivotCategories" },
+];
+
 // Following (CORE-2957) lists the Library's followed feeds. The wire has no
 // per-Library "can follow feeds" signal yet, so it shows once the Library has
 // a followed feed; its page stays reachable by address before that.
@@ -28,12 +39,27 @@ const FEEDS_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
   label: "feedsPivot",
 };
 
+// Favorites (CORE-2992) lists what the viewer favourited in this Library, the
+// Photos "Favourites" album among them. It shows once there is one, the same
+// way Following does, so a Library with none keeps its pivot row unchanged.
+const FAVORITES_PIVOT: { path: LibraryPivotPath; label: StringKey } = {
+  path: "/favorites",
+  label: "libraryPivotFavorites",
+};
+
 export function LibraryPivots({ nodeID, libraryID }: { nodeID: string; libraryID: string }) {
   const t = useT();
   const { pathname } = useLocation();
   const hasFeeds = useLibraryHasFeeds(libraryID);
   const onFeeds = pivotOfPath(pathname) === FEEDS_PIVOT.path;
-  const pivots = hasFeeds || onFeeds ? [...PIVOTS, FEEDS_PIVOT] : PIVOTS;
+  const base = useIsKaraokeLibrary(libraryID) ? KARAOKE_PIVOTS : PIVOTS;
+  const hasFavorites = useLibraryHasFavorites(libraryID);
+  const onFavorites = pivotOfPath(pathname) === FAVORITES_PIVOT.path;
+  const pivots = [
+    ...base,
+    ...(hasFavorites || onFavorites ? [FAVORITES_PIVOT] : []),
+    ...(hasFeeds || onFeeds ? [FEEDS_PIVOT] : []),
+  ];
   useEffect(() => {
     writeLibraryPivot(libraryID, pivotOfPath(pathname));
   }, [libraryID, pathname]);

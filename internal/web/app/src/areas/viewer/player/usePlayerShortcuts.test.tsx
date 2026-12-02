@@ -17,7 +17,8 @@ function Probe(props: Overrides) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   usePlayerShortcuts({
     videoRef,
-    skipInterval: 15,
+    skipBack: 15,
+    skipForward: 30,
     speeds: SPEEDS,
     markers: [],
     togglePlay: vi.fn(),
@@ -97,6 +98,16 @@ describe("usePlayerShortcuts (CORE-1682)", () => {
     expect(video.playbackRate).toBe(0.5);
     press("<", { shiftKey: true });
     expect(video.playbackRate).toBe(0.5);
+  });
+
+  it("jumps between chapters in song seconds under an applied tempo", () => {
+    const markers = [0, 60, 120].map((startSeconds) => ({ startSeconds }) as PlaybackMarker);
+    // At songScale 2 the stream runs twice as long: stream 20 s is song 40 s.
+    const { video } = setup({ markers, songScale: 2 }, { currentTime: 20, duration: 100 });
+    press("PageDown");
+    expect(video.currentTime).toBe(30);
+    press("PageUp");
+    expect(video.currentTime).toBe(0);
   });
 
   it("frame-steps only while paused", () => {

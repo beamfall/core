@@ -64,8 +64,9 @@ type NavigationNode struct {
 
 // Layout is an ordered set of Section primitives.
 type Layout struct {
-	ID       string    `json:"id"`
-	Sections []Section `json:"sections"`
+	Focus    *HomeFocusState `json:"focus,omitempty"`
+	ID       string          `json:"id"`
+	Sections []Section       `json:"sections"`
 	// Role distinguishes the navigation-referenced browse Layout from
 	// detail Layouts clients route to when an entity is opened; omitted
 	// for the historical browse form so existing payloads keep their shape.
@@ -73,16 +74,27 @@ type Layout struct {
 	// EntityKind binds a detail Layout to one plugin-declared Entity Kind;
 	// omitted on browse Layouts.
 	EntityKind string `json:"entityKind,omitempty"`
+	// SuppressAutoHero tells clients not to synthesize a fallback Hero banner
+	// when the Profile explicitly disabled the Home Hero.
+	SuppressAutoHero bool `json:"suppressAutoHero,omitempty"`
 }
 
 // Section is a compiled client rendering primitive parameterized by data.
 // Title carries the same locale-map wire shape as NavigationNode.Title.
 type Section struct {
-	ID          string              `json:"id"`
-	Kind        string              `json:"kind"`
-	Title       plugin.LocaleString `json:"title"`
-	ArtworkSlot string              `json:"artworkSlot"`
-	Source      SourceSpec          `json:"source"`
+	sourceLibraryID       store.LibraryID
+	ID                    string              `json:"id"`
+	Kind                  string              `json:"kind"`
+	Title                 plugin.LocaleString `json:"title"`
+	ArtworkSlot           string              `json:"artworkSlot"`
+	Source                SourceSpec          `json:"source"`
+	ProgressFilter        string              `json:"progressFilter,omitempty"`
+	ProgressFilterOptions []string            `json:"progressFilterOptions,omitempty"`
+	DefaultProgressFilter string              `json:"defaultProgressFilter,omitempty"`
+	SortKey               string              `json:"sortKey,omitempty"`
+	SortCreditRole        string              `json:"sortCreditRole,omitempty"`
+	SortKeyOptions        []SortKeySpec       `json:"sortKeyOptions,omitempty"`
+	DefaultSortKey        *SortKeySpec        `json:"defaultSortKey,omitempty"`
 	// Filters carries a filter-bar Section's declared filter options:
 	// selecting one narrows the adjacent Section's Source by equality on
 	// the named Media field (clients merge it into that Source's
@@ -95,6 +107,12 @@ type Section struct {
 	// enabled/disabled state from playbackInfo. Omitted on every other kind
 	// so existing payloads keep their shape.
 	PlaybackAffordances []string `json:"playbackAffordances,omitempty"`
+}
+
+// SortKeySpec is one declared grid sort, identified by its key and credit role.
+type SortKeySpec struct {
+	SortKey        string `json:"sortKey"`
+	SortCreditRole string `json:"sortCreditRole,omitempty"`
 }
 
 // FilterOption is the wire form of one filter-bar affordance: a declared
@@ -112,6 +130,8 @@ type SourceSpec struct {
 	// EntityKind scopes an "entity-items" Source to one plugin-declared
 	// Entity Kind; omitted for every other kind.
 	EntityKind string `json:"entityKind,omitempty"`
+	// CreditRole selects a bundle-declared person credit on a Section Source.
+	CreditRole string `json:"creditRole,omitempty"`
 	// FieldFilters narrows a catalog feed by equality/range on plugin-
 	// declared Media fields. The wire shape is intentionally minimal and
 	// backward-compatible: plain strings stay text equality, numbers and
@@ -172,6 +192,12 @@ func NewService(st *store.Store, clock func() time.Time, plugins *plugin.Registr
 
 // Document returns the current generic manifest.
 func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, error) {
+	return s.DocumentInZone(ctx, scope, time.Local)
+}
+
+// DocumentInZone evaluates the Profile's Focus windows in the client's zone.
+func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *time.Location) (Document, error) {
+	now := s.clock()
 	libraries, err := s.store.Libraries(ctx, scope.LibraryFilter())
 	if err != nil {
 		return Document{}, err
@@ -207,17 +233,19 @@ func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, err
 			PluginID:     library.PluginID,
 			PreviewClips: library.PreviewClips,
 		}
+		var declaredIcon string
 		var mediaClasses []string
 		if library.PluginID != nil && s.plugins != nil {
 			if bundle, ok := s.plugins.Bundle(plugin.ID(*library.PluginID)); ok {
 				summary.Accent = bundle.Accent
+				declaredIcon = bundle.LibraryDefaults.Icon
 				mediaClasses = bundle.MediaClasses
-				for _, layout := range bundleLayouts(bundle) {
+				for _, layout := range BundleLayouts(bundle) {
 					pluginLayouts[layout.ID] = layout
 				}
 			}
 		}
-		summary.Icon = library.EffectiveIcon(mediaClasses)
+		summary.Icon = library.EffectiveIcon(declaredIcon, mediaClasses)
 		librarySummaries[i] = summary
 		layoutID := "layout-home"
 		if library.PluginID != nil && s.plugins != nil {
@@ -273,19 +301,43 @@ func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, err
 	}
 	navigation = applyNavOverride(navigation, resolveLegacyNodeIDs(override, legacyNodeIDs))
 	layouts = applyLayoutOverride(layouts, override)
-	// The Profile's own Home layout applies last, over the sections the
-	// Profile already receives, so it can only order and hide (CORE-1972).
-	preference, err := s.homePreference(ctx, scope)
+	profile, err := s.profileNavOverride(ctx, scope)
 	if err != nil {
 		return Document{}, err
 	}
-	if customized(preference) {
+	focusPreference, focus := resolveHomeFocus(profile.HomeFocus, scope.DeviceID, now.In(zone))
+	activeFocus := focus != nil && focus.ActiveMode != nil
+	preference := profile.LayoutSectionOverrides[HomeLayoutID]
+	cfg, err := s.configuredHome(ctx, scope)
+	if err != nil {
+		return Document{}, err
+	}
+	if cfg != nil || customized(preference) || activeFocus {
 		layouts, navigation = splitLibraryHomeLayout(layouts, navigation)
 	}
-	for i := range layouts {
-		if layouts[i].ID == HomeLayoutID {
-			layouts[i] = applyHomePreference(layouts[i], preference)
+	for i, layout := range layouts {
+		if layout.ID != HomeLayoutID {
+			continue
 		}
+		if cfg != nil {
+			layout, err = s.compileHomeConfigLayout(ctx, scope, *cfg, activeFocus)
+			if err != nil {
+				return Document{}, err
+			}
+		}
+		if activeFocus {
+			layout = applyHomePreference(focusLayout(layout, libraries, override), focusPreference)
+		} else if cfg == nil {
+			layout = applyHomePreference(layout, preference)
+		}
+		if focus != nil && focus.MediaView != HomeMediaAll {
+			classes := s.focusSectionClasses(layout.Sections, libraries, cfg)
+			layout.Sections = slices.DeleteFunc(slices.Clone(layout.Sections), func(section Section) bool {
+				return !HomeMediaAllowsClass(focus.MediaView, classes[section.ID])
+			})
+		}
+		layout.Focus = focus
+		layouts[i] = layout
 	}
 
 	accentColor := DefaultAccentColor
@@ -296,7 +348,7 @@ func (s *Service) Document(ctx context.Context, scope auth.Scope) (Document, err
 	return Document{
 		ProfileID:   string(scope.ProfileID),
 		Revealed:    scope.Revealed,
-		GeneratedAt: s.clock().UTC(),
+		GeneratedAt: now.UTC(),
 		Libraries:   librarySummaries,
 		Navigation:  navigation,
 		Layouts:     layouts,
@@ -505,7 +557,15 @@ func homeLayout() Layout {
 				Kind:        "shelf",
 				Title:       catalogTitle(l10n.ManifestShelfNextUp),
 				ArtworkSlot: "poster",
-				Source:      SourceSpec{Kind: "next-up"},
+				// Video only: tracks get their own shelf below (CORE-3331).
+				Source: SourceSpec{Kind: "next-up", Value: "video"},
+			},
+			{
+				ID:          "continue-listening",
+				Kind:        "shelf",
+				Title:       catalogTitle(l10n.ManifestShelfContinueListening),
+				ArtworkSlot: "poster",
+				Source:      SourceSpec{Kind: "next-up", Value: "audio"},
 			},
 			{
 				ID:          "watchlist",
@@ -541,25 +601,26 @@ func (s *Service) smartCollectionHomeSections(ctx context.Context, libraries []s
 		}
 		for _, collection := range collections {
 			sections = append(sections, Section{
-				ID:          "smart-" + string(collection.ID),
-				Kind:        "shelf",
-				Title:       plugin.L(collection.Name),
-				ArtworkSlot: "poster",
-				Source:      SourceSpec{Kind: "smart-collection", Value: string(collection.ID)},
+				sourceLibraryID: library.ID,
+				ID:              "smart-" + string(collection.ID),
+				Kind:            "shelf",
+				Title:           plugin.L(collection.Name),
+				ArtworkSlot:     "poster",
+				Source:          SourceSpec{Kind: "smart-collection", Value: string(collection.ID)},
 			})
 		}
 	}
 	return sections, nil
 }
 
-// bundleLayouts converts a bundle's declared Layouts into wire Layouts.
+// BundleLayouts converts a bundle's declared Layouts into wire Layouts.
 // The browse Layout keeps the historical "layout-<plugin>" wire ID library
 // navigation entries reference; additional Layouts are emitted under the
 // stable "layout-<plugin>-<layoutID>" form — unreferenced by navigation,
 // addressable for detail views, and silently ignorable by clients that
 // don't use them. Validation already happened at activation; conversion is
 // mechanical.
-func bundleLayouts(bundle plugin.Bundle) []Layout {
+func BundleLayouts(bundle plugin.Bundle) []Layout {
 	layouts := make([]Layout, 0, len(bundle.Layouts))
 	for _, spec := range bundle.Layouts {
 		id := "layout-" + string(bundle.ID)
@@ -570,14 +631,20 @@ func bundleLayouts(bundle plugin.Bundle) []Layout {
 			layout.EntityKind = spec.EntityKind
 		}
 		for _, section := range spec.Sections {
-			layout.Sections = append(layout.Sections, Section{
-				ID:          section.ID,
-				Kind:        section.Kind,
-				Title:       section.Title,
-				ArtworkSlot: section.ArtworkSlot,
+			wire := Section{
+				ID:                    section.ID,
+				Kind:                  section.Kind,
+				Title:                 section.Title,
+				ArtworkSlot:           section.ArtworkSlot,
+				ProgressFilter:        section.ProgressFilter,
+				ProgressFilterOptions: section.ProgressFilterOptions,
+				DefaultProgressFilter: section.DefaultProgressFilter,
+				SortKey:               section.SortKey,
+				SortCreditRole:        section.SortCreditRole,
 				Source: SourceSpec{
 					Kind:         section.Source.Kind,
 					EntityKind:   section.Source.EntityKind,
+					CreditRole:   section.Source.CreditRole,
 					FieldFilters: section.Source.FieldFilters,
 					EntityFilter: wireEntityFilter(section.Source.EntityFilter),
 					Seed:         section.Source.Seed,
@@ -585,7 +652,15 @@ func bundleLayouts(bundle plugin.Bundle) []Layout {
 				},
 				Filters:             wireFilterOptions(section.FilterOptions),
 				PlaybackAffordances: section.PlaybackAffordances,
-			})
+			}
+			for _, option := range section.SortKeyOptions {
+				wire.SortKeyOptions = append(wire.SortKeyOptions, SortKeySpec(option))
+			}
+			if section.DefaultSortKey != nil {
+				value := SortKeySpec(*section.DefaultSortKey)
+				wire.DefaultSortKey = &value
+			}
+			layout.Sections = append(layout.Sections, wire)
 		}
 		layouts = append(layouts, layout)
 	}

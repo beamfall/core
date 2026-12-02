@@ -72,7 +72,10 @@ func shiftCueTimingLine(line string, offsetMS int) string {
 	// anything after it is cue settings and rides along untouched.
 	endField := strings.TrimLeft(rest, " \t")
 	leading := rest[:len(rest)-len(endField)]
-	end, settings, _ := strings.Cut(endField, " ")
+	end, settings := endField, ""
+	if i := strings.IndexAny(endField, " \t"); i >= 0 {
+		end, settings = endField[:i], endField[i:]
+	}
 
 	shiftedStart, okStart := shiftTimestamp(strings.TrimSpace(start), offsetMS)
 	shiftedEnd, okEnd := shiftTimestamp(end, offsetMS)
@@ -80,9 +83,9 @@ func shiftCueTimingLine(line string, offsetMS int) string {
 		return line
 	}
 	out := shiftedStart + " -->" + leading + shiftedEnd
-	if settings != "" {
-		out += " " + settings
-	}
+	// settings keeps its leading space or tab: WebVTT allows either between the
+	// end timestamp and the cue settings.
+	out += settings
 	return out
 }
 

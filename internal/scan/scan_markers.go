@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"time"
 
@@ -11,11 +12,11 @@ import (
 	"github.com/beamfall/core/internal/store"
 )
 
-const partBoundaryMarkerMethod = "part-boundary"
+const partBoundaryMarkerMethod = store.PartBoundaryMarkerMethod
 
 // groupMarkerMethods are the Marker methods derived from a grouped Media's
 // whole Part list. The store drops them when the membership changes.
-var groupMarkerMethods = []string{partBoundaryMarkerMethod, "chapter-import"}
+var groupMarkerMethods = []string{partBoundaryMarkerMethod, store.ChapterImportMarkerMethod}
 
 func partMarkerTitle(parser FilenameParser, path string, probe ParseProbe) string {
 	if titler, ok := parser.(PartMarkerTitler); ok {
@@ -37,16 +38,10 @@ func parsedMediaTitle(parser FilenameParser, path string, probe ParseProbe, pars
 	return parsedTitle
 }
 
-// ensurePartBoundaryMarkers synthesizes one navigation Marker per ordered Part
-// only when the whole grouped Media has no embedded chapters. Any fresh probe,
-// including one Part in a mixed full/fast rescan, recomputes the deterministic
-// set. An all-fast cheap-triple rescan keeps an already complete set without
-// probing; if a scan crashed after importing Parts but before writing Markers,
-// the missing set forces a bounded re-probe so resume still converges instead
-// of permanently skipping the synthesis. A change in Part membership clears
-// both derived sets in the import transaction itself (groupMarkerMethods,
-// CORE-3093), so a regrouped Media always takes that re-probe path.
-func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prober, parts []parsedPartImport, mediaID store.MediaID, observedAt time.Time) error {
+// An unchanged group can reuse the persisted timeline. Fresh probes,
+// regrouping, and legacy rows without a precise total rebuild it.
+func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prober, parser FilenameParser, parts []parsedPartImport, media store.Media, files []store.MediaFile, observedAt time.Time) error {
+	multiPart := len(parts) > 1
 	anyProbed := false
 	for _, part := range parts {
 		if part.probed {
@@ -54,22 +49,72 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 			break
 		}
 	}
-	if !anyProbed {
-		existing, err := st.MarkersForMedia(ctx, mediaID, store.LibraryFilter{AllLibraries: true})
+	if !anyProbed && media.MultiPartDurationMillis > 0 {
+		return nil
+	}
+	mediaID, mediaDuration := media.ID, media.DurationSeconds
+	filter := store.LibraryFilter{AllLibraries: true, Revealed: true}
+	if !anyProbed && (!multiPart || prober == nil) {
+		hintTotal, allHintsKnown := summedPartImportDuration(parts)
+		existing, err := st.MarkersForMedia(ctx, mediaID, filter)
 		if err != nil {
 			return err
 		}
 		partMarkers := 0
 		embeddedMarkers := 0
+		partEnd := 0
+		chapterEnd := 0
 		for _, marker := range existing {
+			endSec := 0
+			if marker.EndSeconds != nil {
+				endSec = int(math.Round(*marker.EndSeconds))
+			}
 			switch marker.Method {
 			case partBoundaryMarkerMethod:
 				partMarkers++
-			case "chapter-import":
+				if endSec > partEnd {
+					partEnd = endSec
+				}
+			case store.ChapterImportMarkerMethod:
 				embeddedMarkers++
+				if endSec > chapterEnd {
+					chapterEnd = endSec
+				}
 			}
 		}
-		if partMarkers == len(parts) || embeddedMarkers > 0 {
+		switch {
+		case embeddedMarkers > 0:
+			if allHintsKnown && hintTotal > 0 {
+				if mediaDuration != hintTotal {
+					if _, err := st.SetMultiPartMediaDuration(ctx, mediaID, hintTotal); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			if mediaDuration > 0 && (chapterEnd == 0 || mediaDuration >= chapterEnd) {
+				return nil
+			}
+			if prober == nil {
+				if chapterEnd > mediaDuration {
+					if _, err := st.SetMultiPartMediaDuration(ctx, mediaID, chapterEnd); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		case partMarkers == len(parts):
+			target := 0
+			if allHintsKnown && hintTotal > 0 {
+				target = hintTotal
+			} else if partEnd > mediaDuration {
+				target = partEnd
+			}
+			if target > 0 && mediaDuration != target {
+				if _, err := st.SetMultiPartMediaDuration(ctx, mediaID, target); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 	}
@@ -90,61 +135,87 @@ func ensurePartBoundaryMarkers(ctx context.Context, st *store.Store, prober Prob
 				return nil
 			}
 			part.imported.DurationSecondsHint = probe.DurationSeconds
+			part.durationMillis = partDurationMillis(probe)
 			part.probeChapters = append([]ffmpeg.ProbeChapter(nil), probe.Chapters...)
+			part.markerTitle = partMarkerTitle(parser, part.imported.Path, ParseProbe{
+				HasVideo:        probe.HasVideo,
+				HasAudio:        probe.AudioCodec != "",
+				DurationSeconds: probe.DurationSeconds,
+				Tags:            probe.Tags,
+			})
 			part.probed = true
 		}
 		if len(part.probeChapters) > 0 {
 			hasEmbeddedChapters = true
 		}
-		if part.imported.DurationSecondsHint <= 0 {
+		if !multiPart {
+			part.durationMillis = int64(part.imported.DurationSecondsHint) * 1000
+		}
+		if part.durationMillis <= 0 {
 			return nil
 		}
 	}
-	filter := store.LibraryFilter{AllLibraries: true}
-	if hasEmbeddedChapters {
-		// Embedded chapter atoms are authoritative for the grouped book. Clear
-		// only this synthesizer's old rows, then import all embedded chapters
-		// with each Part's duration folded into the canonical Media timeline.
-		if err := st.ReplaceDetectedMarkers(ctx, mediaID, partBoundaryMarkerMethod, nil, filter, observedAt); err != nil {
-			return err
-		}
-		return st.ReplaceDetectedMarkers(ctx, mediaID, "chapter-import", markersFromPartProbeChapters(prepared), filter, observedAt)
+	chapters, boundaries, totalMillis := markersFromParts(prepared, hasEmbeddedChapters)
+	if multiPart {
+		return st.ReplaceMultiPartTimeline(ctx, mediaID, files, totalMillis, chapters, boundaries, observedAt)
 	}
-	// A changed grouped book may lose its embedded chapter atoms. Remove stale
-	// chapter-import rows before installing the deterministic Part boundaries.
-	if err := st.ReplaceDetectedMarkers(ctx, mediaID, "chapter-import", nil, filter, observedAt); err != nil {
+	method, otherMethod, markers := partBoundaryMarkerMethod, store.ChapterImportMarkerMethod, boundaries
+	if hasEmbeddedChapters {
+		method, otherMethod, markers = otherMethod, method, chapters
+	}
+	if err := st.ReplaceDetectedMarkers(ctx, mediaID, otherMethod, nil, filter, observedAt); err != nil {
 		return err
 	}
+	return st.ReplaceDetectedMarkers(ctx, mediaID, method, markers, filter, observedAt)
+}
 
-	markers := make([]store.Marker, 0, len(prepared))
-	start := 0.0
-	for i, part := range prepared {
-		end := start + float64(part.imported.DurationSecondsHint)
-		title := strings.TrimSpace(part.markerTitle)
+func partDurationMillis(probe ffmpeg.Probe) int64 {
+	if probe.ExactDurationSeconds > 0 {
+		return int64(math.Round(probe.ExactDurationSeconds * 1000))
+	}
+	return int64(probe.DurationSeconds) * 1000
+}
+
+func markersFromParts(parts []parsedPartImport, hasEmbeddedChapters bool) (chapters, boundaries []store.Marker, totalMillis int64) {
+	boundaries = make([]store.Marker, len(parts))
+	var offsetMillis int64
+	for i, part := range parts {
+		start := float64(offsetMillis) / 1000
+		offsetMillis += part.durationMillis
+		if len(part.probeChapters) > 0 {
+			for _, chapter := range part.probeChapters {
+				end := start + chapter.EndSeconds
+				chapters = append(chapters, store.Marker{
+					Title: chapter.Title, StartSeconds: start + chapter.StartSeconds, EndSeconds: &end,
+				})
+			}
+			continue
+		}
+		title := ""
+		if !hasEmbeddedChapters {
+			title = strings.TrimSpace(part.markerTitle)
+		}
 		if title == "" {
 			title = fmt.Sprintf("Part %d", i+1)
 		}
-		markers = append(markers, store.Marker{Title: title, StartSeconds: start, EndSeconds: &end})
-		start = end
+		end := float64(offsetMillis) / 1000
+		boundaries[i] = store.Marker{Title: title, StartSeconds: start, EndSeconds: &end}
 	}
-	return st.ReplaceDetectedMarkers(ctx, mediaID, partBoundaryMarkerMethod, markers, filter, observedAt)
+	return chapters, boundaries, offsetMillis
 }
 
-func markersFromPartProbeChapters(parts []parsedPartImport) []store.Marker {
-	var out []store.Marker
-	offset := 0.0
-	for _, part := range parts {
-		for _, chapter := range part.probeChapters {
-			end := offset + chapter.EndSeconds
-			out = append(out, store.Marker{
-				Title:        chapter.Title,
-				StartSeconds: offset + chapter.StartSeconds,
-				EndSeconds:   &end,
-			})
-		}
-		offset += float64(part.imported.DurationSecondsHint)
+func summedPartImportDuration(parts []parsedPartImport) (int, bool) {
+	if len(parts) == 0 {
+		return 0, false
 	}
-	return out
+	total := 0
+	for _, part := range parts {
+		if part.imported.DurationSecondsHint <= 0 {
+			return 0, false
+		}
+		total += part.imported.DurationSecondsHint
+	}
+	return total, true
 }
 
 func markersFromProbeChapters(chapters []ffmpeg.ProbeChapter) []store.Marker {

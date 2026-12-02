@@ -12,3 +12,18 @@ export function setManifestRefresher(refresh?: () => void): void {
 export function requestManifestRefresh(): void {
   refresher?.();
 }
+
+export interface SessionRefreshOrigin {
+  epoch?: AbortSignal;
+  profileID?: string;
+}
+
+let sessionRefresher: ((origin?: SessionRefreshOrigin) => void) | undefined;
+
+export function setSessionRefresher(refresh?: (origin?: SessionRefreshOrigin) => void): void {
+  sessionRefresher = refresh;
+}
+
+export function requestSessionRefresh(origin?: SessionRefreshOrigin): void {
+  sessionRefresher?.(origin);
+}

@@ -713,3 +713,110 @@ func TestPublicMetricsHelpStatesNoCredential(t *testing.T) {
 		t.Fatalf("--public-metrics help still describes the withdrawn carve-out:\n%s", text)
 	}
 }
+
+// TestLoadResolvesRelativeAndDefaultDataDirToAbsolute covers CORE-3600: a
+// relative --data-dir, relative BEAMFALL_DATA_DIR, the built-in default
+// ".beamfall", and a relative --transcode-tmp all resolve to absolute paths so
+// downstream FFmpeg Seatbelt rules and output paths are always absolute.
+func TestLoadResolvesRelativeAndDefaultDataDirToAbsolute(t *testing.T) {
+	parent := t.TempDir()
+	t.Chdir(parent)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	noEnv := func(string) (string, bool) { return "", false }
+
+	t.Run("relative flag", func(t *testing.T) {
+		cfg, err := Load([]string{"--data-dir", "./data"}, noEnv)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		wantData := filepath.Join(wd, "data")
+		if !filepath.IsAbs(cfg.DataDir) || cfg.DataDir != wantData {
+			t.Fatalf("DataDir = %q, want %q", cfg.DataDir, wantData)
+		}
+		wantScratch := filepath.Join(wantData, "transcode")
+		if !filepath.IsAbs(cfg.TranscodeScratchDir) || cfg.TranscodeScratchDir != wantScratch {
+			t.Fatalf("TranscodeScratchDir = %q, want %q", cfg.TranscodeScratchDir, wantScratch)
+		}
+	})
+
+	t.Run("default data dir", func(t *testing.T) {
+		cfg, err := Load(nil, noEnv)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		wantData := filepath.Join(wd, ".beamfall")
+		if !filepath.IsAbs(cfg.DataDir) || cfg.DataDir != wantData {
+			t.Fatalf("DataDir = %q, want %q", cfg.DataDir, wantData)
+		}
+	})
+
+	t.Run("relative env", func(t *testing.T) {
+		cfg, err := Load(nil, func(name string) (string, bool) {
+			if name == "BEAMFALL_DATA_DIR" {
+				return "./env-data", true
+			}
+			return "", false
+		})
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		wantData := filepath.Join(wd, "env-data")
+		if !filepath.IsAbs(cfg.DataDir) || cfg.DataDir != wantData {
+			t.Fatalf("DataDir = %q, want %q", cfg.DataDir, wantData)
+		}
+	})
+
+	t.Run("relative transcode-tmp", func(t *testing.T) {
+		if err := os.MkdirAll("scratch", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load([]string{"--data-dir", "./data-scratch", "--transcode-tmp", "./scratch"}, noEnv)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if !filepath.IsAbs(cfg.TranscodeScratchDir) {
+			t.Fatalf("TranscodeScratchDir = %q, want absolute", cfg.TranscodeScratchDir)
+		}
+		assertSameDir(t, cfg.TranscodeScratchDir, filepath.Join(wd, "scratch"))
+	})
+
+	t.Run("symlinked transcode-tmp parent is not collapsed", func(t *testing.T) {
+		volume := t.TempDir()
+		child := filepath.Join(volume, "child")
+		if err := os.MkdirAll(child, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(child, "alias"); err != nil {
+			t.Fatal(err)
+		}
+		for _, spelling := range []string{"alias/..", filepath.Join(wd, "alias") + string(filepath.Separator) + ".."} {
+			cfg, err := Load([]string{"--data-dir", "./data-alias", "--transcode-tmp", spelling}, noEnv)
+			if err != nil {
+				t.Fatalf("Load(%q): %v", spelling, err)
+			}
+			if !filepath.IsAbs(cfg.TranscodeScratchDir) {
+				t.Fatalf("TranscodeScratchDir = %q, want absolute", cfg.TranscodeScratchDir)
+			}
+			assertSameDir(t, cfg.TranscodeScratchDir, volume)
+		}
+	})
+}
+
+// assertSameDir fails unless got and want name the same physical directory.
+func assertSameDir(t *testing.T, got, want string) {
+	t.Helper()
+	gotInfo, err := os.Stat(got)
+	if err != nil {
+		t.Fatalf("stat %q: %v", got, err)
+	}
+	wantInfo, err := os.Stat(want)
+	if err != nil {
+		t.Fatalf("stat %q: %v", want, err)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("directory %q is not %q", got, want)
+	}
+}

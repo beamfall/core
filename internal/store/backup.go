@@ -159,17 +159,32 @@ func (s *Store) BackupWithOptions(ctx context.Context, destDir string, opts Back
 		return BackupResult{}, err
 	}
 	defer func() { _ = destRoot.Close() }()
-	stagingName, err := mkdirTempBackupDir(destRoot, ".beamfall-backup-staging-")
+	// The plaintext snapshot (databases, secrets, key bundle) is staged under
+	// the server's data directory, never on the destination: only the sealed
+	// envelope and its receipt are written there (CORE-3740, CORE-0736).
+	s.backupStagingMu.Lock()
+	defer s.backupStagingMu.Unlock()
+	stagingBase, stagingRoot, err := s.openBackupStagingLocked()
 	if err != nil {
 		return BackupResult{}, err
 	}
-	stagingRoot := filepath.Join(canonicalDest, stagingName)
-	defer func() { _ = destRoot.RemoveAll(stagingName) }()
-	stagingRoot, err = confinedBackupPath(canonicalDest, stagingRoot)
+	defer func() { _ = stagingRoot.Close() }()
+	if pathWithinRoot(stagingBase, canonicalDest) {
+		return BackupResult{}, ValidationError("backup destination is inside the server's backup staging directory")
+	}
+	if err := sweepDestinationBackupStaging(destRoot); err != nil {
+		return BackupResult{}, err
+	}
+	stagingName, err := mkdirTempBackupDir(stagingRoot, backupStagingPrefix)
 	if err != nil {
 		return BackupResult{}, err
 	}
-	plaintext, err := s.backupPlaintextWithOptions(ctx, stagingRoot, opts)
+	defer func() { _ = stagingRoot.RemoveAll(stagingName) }()
+	stagingDir, err := confinedBackupPath(stagingBase, filepath.Join(stagingBase, stagingName))
+	if err != nil {
+		return BackupResult{}, err
+	}
+	plaintext, err := s.backupPlaintextWithOptions(ctx, stagingDir, opts)
 	if err != nil {
 		return BackupResult{}, err
 	}
@@ -226,7 +241,7 @@ func (s *Store) BackupWithOptions(ctx context.Context, destDir string, opts Back
 	if err := syncDir(partialDir); err != nil {
 		return BackupResult{}, err
 	}
-	if err := destRoot.RemoveAll(stagingName); err != nil {
+	if err := stagingRoot.RemoveAll(stagingName); err != nil {
 		return BackupResult{}, fmt.Errorf("remove plaintext backup staging: %w", err)
 	}
 	if err := syncDir(canonicalDest); err != nil {
@@ -380,6 +395,102 @@ func (s *Store) backupPlaintextWithOptions(ctx context.Context, destDir string, 
 		EncryptedLibraries: encrypted,
 		CreatedAt:          createdAt,
 	}, nil
+}
+
+const (
+	// backupStagingDirName is the data-dir directory that holds the plaintext
+	// snapshot while it is sealed. It only ever contains staging directories.
+	backupStagingDirName = ".backup-staging"
+	// backupStagingPrefix names each staging directory. Releases before
+	// CORE-3740 created these on the backup destination itself.
+	backupStagingPrefix = ".beamfall-backup-staging-"
+)
+
+// openBackupStagingLocked opens the data-dir staging root, creating it 0700,
+// and removes everything a crashed backup left in it. The caller holds
+// backupStagingMu, so no live backup owns an entry being removed.
+func (s *Store) openBackupStagingLocked() (string, *os.Root, error) {
+	if strings.TrimSpace(s.dataDir) == "" {
+		return "", nil, errors.New("backup staging requires a data directory")
+	}
+	dataRoot, err := os.OpenRoot(s.dataDir)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := dataRoot.Mkdir(backupStagingDirName, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		_ = dataRoot.Close()
+		return "", nil, err
+	}
+	if err := dataRoot.Chmod(backupStagingDirName, 0o700); err != nil {
+		_ = dataRoot.Close()
+		return "", nil, err
+	}
+	root, err := dataRoot.OpenRoot(backupStagingDirName)
+	closeErr := dataRoot.Close()
+	if err != nil {
+		return "", nil, err
+	}
+	if closeErr != nil {
+		_ = root.Close()
+		return "", nil, closeErr
+	}
+	base, err := canonicalDestPath(filepath.Join(s.dataDir, backupStagingDirName))
+	if err == nil {
+		err = removeBackupStagingEntries(root, func(string) bool { return true })
+	}
+	if err != nil {
+		_ = root.Close()
+		return "", nil, fmt.Errorf("remove leftover plaintext backup staging: %w", err)
+	}
+	return base, root, nil
+}
+
+// ClearBackupStaging removes plaintext snapshots a crashed backup left in the
+// data-dir staging root. Startup calls it before serving and refuses to start
+// if any staged plaintext cannot be removed.
+func (s *Store) ClearBackupStaging() error {
+	s.backupStagingMu.Lock()
+	defer s.backupStagingMu.Unlock()
+	_, root, err := s.openBackupStagingLocked()
+	if err != nil {
+		return err
+	}
+	return root.Close()
+}
+
+// sweepDestinationBackupStaging removes plaintext staging directories older
+// releases created on the backup destination. Removal goes through the
+// destination's os.Root, so a planted symlink is unlinked, never followed.
+func sweepDestinationBackupStaging(destRoot *os.Root) error {
+	err := removeBackupStagingEntries(destRoot, func(name string) bool {
+		return strings.HasPrefix(name, backupStagingPrefix)
+	})
+	if err != nil {
+		return fmt.Errorf("remove leftover plaintext backup staging from destination: %w", err)
+	}
+	return nil
+}
+
+func removeBackupStagingEntries(root *os.Root, match func(string) bool) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := dir.Readdirnames(-1)
+	closeErr := dir.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	var errs []error
+	for _, name := range names {
+		if match(name) {
+			errs = append(errs, root.RemoveAll(name))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // guardBackupDest confines a backup destination to a sanctioned path allowlist
@@ -550,22 +661,37 @@ func RestoreBackup(ctx context.Context, manifestPath string, dataDir string) err
 	return err
 }
 
+// VerifyMigrationSnapshot checks that the manifest and its payloads are valid
+// for a migration rollback without touching the restore target.
+func VerifyMigrationSnapshot(ctx context.Context, manifestPath string) error {
+	_, err := readVerifiedMigrationSnapshot(ctx, manifestPath)
+	return err
+}
+
+func readVerifiedMigrationSnapshot(ctx context.Context, manifestPath string) (backupSetManifest, error) {
+	if strings.TrimSpace(manifestPath) == "" {
+		return backupSetManifest{}, errors.New("pre-migration manifest is required")
+	}
+	manifest, err := readVerifiedBackupManifest(ctx, manifestPath)
+	if err != nil {
+		return backupSetManifest{}, err
+	}
+	if manifest.Type != migrationSnapshotType || manifest.RestoreInstructionsVersion != migrationSnapshotVersion {
+		return backupSetManifest{}, errors.New("rollback requires a pre-migration manifest v2")
+	}
+	return manifest, nil
+}
+
 // RollbackMigrationSnapshot atomically restores only the live DB tree from a
 // plaintext pre-migration v2 snapshot. Identity and configuration remain
 // untouched, and the replaced DB tree is retained for recovery.
 func RollbackMigrationSnapshot(ctx context.Context, manifestPath, dataDir string) (string, error) {
-	if strings.TrimSpace(manifestPath) == "" {
-		return "", errors.New("pre-migration manifest is required")
-	}
 	if strings.TrimSpace(dataDir) == "" {
 		return "", errors.New("rollback data-dir is required")
 	}
-	manifest, err := readVerifiedBackupManifest(ctx, manifestPath)
+	manifest, err := readVerifiedMigrationSnapshot(ctx, manifestPath)
 	if err != nil {
 		return "", err
-	}
-	if manifest.Type != migrationSnapshotType || manifest.RestoreInstructionsVersion != migrationSnapshotVersion {
-		return "", errors.New("rollback requires a pre-migration manifest v2")
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return "", err
@@ -986,13 +1112,16 @@ func ensureBackupSchemaWithinBinary(manifest backupSetManifest) error {
 // BackupSetSummary is one entry of a backup destination's history: the published
 // set directory, when it was created, its on-disk size, and whether it passes
 // confined integrity verification. Error carries a sanitized reason when Valid
-// is false — never a computed checksum of an arbitrary file.
+// is false — never a computed checksum of an arbitrary file. KeyFingerprint is
+// the public wrap-key fingerprint from an encrypted set's receipt, empty for a
+// plaintext set.
 type BackupSetSummary struct {
-	Directory string
-	CreatedAt time.Time
-	SizeBytes int64
-	Valid     bool
-	Error     string
+	Directory      string
+	CreatedAt      time.Time
+	SizeBytes      int64
+	Valid          bool
+	Error          string
+	KeyFingerprint string
 }
 
 // BackupHistory lists the published backup sets under destDir (newest first),
@@ -1146,6 +1275,25 @@ func (s *Store) EncryptedLibraryBackupRotationArtifacts(ctx context.Context, lib
 	return artifacts, nil
 }
 
+var errBackupOutsideAllowlist = errors.New("backup set is outside the sanctioned path allowlist")
+
+type confinedIntegrityError struct{ err error }
+
+func (e confinedIntegrityError) Error() string { return e.err.Error() }
+func (e confinedIntegrityError) Unwrap() error { return e.err }
+
+// IsConfinedBackupIntegrityError reports whether err from VerifyBackupSet
+// reflects a failed check against a backup set inside the store's sanctioned
+// allowlist (rather than an invalid input, allowlist refusal, or context
+// cancellation).
+func IsConfinedBackupIntegrityError(err error) bool {
+	if errors.Is(err, errBackupOutsideAllowlist) {
+		return false
+	}
+	var target confinedIntegrityError
+	return errors.As(err, &target)
+}
+
 func summarizeBackupSet(ctx context.Context, s *Store, setDir string) BackupSetSummary {
 	summary := BackupSetSummary{Directory: setDir}
 	if size, err := dirSizeBytes(setDir); err == nil {
@@ -1155,7 +1303,8 @@ func summarizeBackupSet(ctx context.Context, s *Store, setDir string) BackupSetS
 	receipt, receiptErr := readBackupSetReceipt(filepath.Join(setDir, backupReceiptBasename))
 	if receiptErr == nil {
 		summary.CreatedAt, _ = time.Parse(time.RFC3339Nano, receipt.CreatedAt)
-	} else {
+		summary.KeyFingerprint = receipt.KeyFingerprint
+	} else if _, statErr := os.Lstat(envelopePath); statErr != nil {
 		manifest, err := readManifestFile(filepath.Join(setDir, backupManifestBasename))
 		if err == nil {
 			summary.CreatedAt, _ = time.Parse(time.RFC3339Nano, manifest.CreatedAt)
@@ -1183,35 +1332,46 @@ func (s *Store) VerifyBackupSet(ctx context.Context, manifestPath string) error 
 	}
 	setDir, err := s.resolveBackupSetDir(manifestPath)
 	if err != nil {
+		if !errors.Is(err, errBackupOutsideAllowlist) && filepath.Base(manifestPath) == backupManifestBasename {
+			if sanitizedDir, ok := s.sanctionedDirForManifestPath(manifestPath); ok {
+				envelopePath := filepath.Join(sanitizedDir, backupEnvelopeBasename)
+				if _, statErr := os.Lstat(envelopePath); statErr == nil {
+					return s.verifyEncryptedBackupSet(ctx, envelopePath)
+				}
+				if ctx.Err() == nil {
+					return confinedIntegrityError{err: err}
+				}
+			}
+		}
 		return err
 	}
 	manifest, err := readManifestFile(filepath.Join(setDir, backupManifestBasename))
 	if err != nil {
-		return errors.New("backup set manifest could not be read")
+		return s.confinedFailure(ctx, errors.New("backup set manifest could not be read"))
 	}
 	if manifest.RestoreInstructionsVersion < 1 || manifest.RestoreInstructionsVersion > backupRestoreInstructionsVersion || manifest.ConsistencyProtocol == "" {
-		return errors.New("backup set manifest is unsupported")
+		return s.confinedFailure(ctx, errors.New("backup set manifest is unsupported"))
 	}
 	for _, required := range []string{"catalog", "events"} {
 		snapshot, ok := manifest.Databases[required]
 		if !ok || snapshot.Database != required {
-			return errors.New("backup set is missing a required database")
+			return s.confinedFailure(ctx, errors.New("backup set is missing a required database"))
 		}
 	}
 	for name, snapshot := range manifest.Databases {
 		path, derr := confinedSnapshotPath(setDir, snapshot)
 		if derr != nil {
-			return fmt.Errorf("backup set entry %s failed integrity verification", sanitizeEntryName(name))
+			return s.confinedFailure(ctx, fmt.Errorf("backup set entry %s failed integrity verification", sanitizeEntryName(name)))
 		}
 		if verifyBackupSnapshotBytesConfined(snapshot, path) != nil {
-			return fmt.Errorf("backup set entry %s failed integrity verification", sanitizeEntryName(name))
+			return s.confinedFailure(ctx, fmt.Errorf("backup set entry %s failed integrity verification", sanitizeEntryName(name)))
 		}
 	}
 	if manifest.RestoreInstructionsVersion == backupRestoreInstructionsVersion {
 		for name, payload := range manifest.OperationalFiles {
 			path, derr := confinedOperationalPath(setDir, payload)
 			if derr != nil || validateOperationalEntry(name, payload) != nil || verifyOperationalFile(payload, path) != nil {
-				return fmt.Errorf("backup set operational entry %s failed integrity verification", sanitizeOperationalName(name))
+				return s.confinedFailure(ctx, fmt.Errorf("backup set operational entry %s failed integrity verification", sanitizeOperationalName(name)))
 			}
 		}
 	}
@@ -1223,10 +1383,39 @@ func (s *Store) VerifyBackupSet(ctx context.Context, manifestPath string) error 
 	}
 }
 
+func (s *Store) confinedFailure(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	return confinedIntegrityError{err: err}
+}
+
+func (s *Store) sanctionedDirForManifestPath(path string) (string, bool) {
+	if strings.TrimSpace(path) == "" {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", false
+	}
+	for _, root := range s.sanctionedBackupRoots() {
+		if pathWithinRoot(root, resolved) {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
 func (s *Store) verifyEncryptedBackupSet(ctx context.Context, envelopePath string) error {
 	resolved, err := filepath.EvalSymlinks(envelopePath)
 	if err != nil || filepath.Base(resolved) != backupEnvelopeBasename {
-		return errors.New("backup set envelope could not be read")
+		fail := errors.New("backup set envelope could not be read")
+		if err != nil && filepath.Base(envelopePath) == backupEnvelopeBasename {
+			if _, ok := s.sanctionedDirForManifestPath(envelopePath); ok {
+				return s.confinedFailure(ctx, fail)
+			}
+		}
+		return fail
 	}
 	setDir := filepath.Dir(resolved)
 	allowed := false
@@ -1237,39 +1426,39 @@ func (s *Store) verifyEncryptedBackupSet(ctx context.Context, envelopePath strin
 		}
 	}
 	if !allowed {
-		return errors.New("backup set is outside the sanctioned path allowlist")
+		return errBackupOutsideAllowlist
 	}
 	entries, err := os.ReadDir(setDir)
 	if err != nil {
-		return errors.New("backup set envelope could not be read")
+		return s.confinedFailure(ctx, errors.New("backup set envelope could not be read"))
 	}
 	if len(entries) != 2 {
-		return errors.New("encrypted backup set contains unexpected plaintext or metadata")
+		return s.confinedFailure(ctx, errors.New("encrypted backup set contains unexpected plaintext or metadata"))
 	}
 	for _, entry := range entries {
 		if entry.IsDir() || (entry.Name() != backupEnvelopeBasename && entry.Name() != backupReceiptBasename) {
-			return errors.New("encrypted backup set contains unexpected plaintext or metadata")
+			return s.confinedFailure(ctx, errors.New("encrypted backup set contains unexpected plaintext or metadata"))
 		}
 	}
 	receipt, err := readBackupSetReceipt(filepath.Join(setDir, backupReceiptBasename))
 	if err != nil || receipt.Type != "backup" || receipt.Envelope != backupEnvelopeBasename ||
 		receipt.EnvelopeVersion != 2 || !receipt.ManifestFormatEncrypted || receipt.KeyFingerprint == "" {
-		return errors.New("backup set receipt is unsupported")
+		return s.confinedFailure(ctx, errors.New("backup set receipt is unsupported"))
 	}
 	size, checksum, err := fileSizeAndSHA256(resolved)
 	if err != nil || size != receipt.EnvelopeSizeBytes || checksum != receipt.EnvelopeSHA256 {
-		return errors.New("backup set envelope failed integrity verification")
+		return s.confinedFailure(ctx, errors.New("backup set envelope failed integrity verification"))
 	}
 	src, err := os.Open(resolved) //nolint:gosec // resolved path is confined to a sanctioned backup set
 	if err != nil {
-		return errors.New("backup set envelope could not be read")
+		return s.confinedFailure(ctx, errors.New("backup set envelope could not be read"))
 	}
 	defer src.Close()
 	if s.snapshotSealer == nil {
 		return errors.New("backup set envelope verifier unavailable")
 	}
 	if err := s.snapshotSealer.VerifyEnvelopeStructure(src); err != nil {
-		return errors.New("backup set envelope is malformed")
+		return s.confinedFailure(ctx, errors.New("backup set envelope is malformed"))
 	}
 	return ctx.Err()
 }
@@ -1297,16 +1486,21 @@ func (s *Store) resolveBackupSetDir(manifestPath string) (string, error) {
 	if err != nil {
 		return "", errors.New("backup set manifest could not be read")
 	}
+	setDir := filepath.Dir(resolved)
+	allowed := false
+	for _, root := range s.sanctionedBackupRoots() {
+		if pathWithinRoot(root, setDir) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return "", errBackupOutsideAllowlist
+	}
 	if filepath.Base(resolved) != backupManifestBasename {
 		return "", errors.New("backup set manifest path is not a manifest.json")
 	}
-	setDir := filepath.Dir(resolved)
-	for _, root := range s.sanctionedBackupRoots() {
-		if pathWithinRoot(root, setDir) {
-			return setDir, nil
-		}
-	}
-	return "", errors.New("backup set is outside the sanctioned path allowlist")
+	return setDir, nil
 }
 
 // confinedSnapshotPath derives a snapshot's on-disk path from the set layout
@@ -1422,6 +1616,9 @@ func (s *Store) PruneBackups(ctx context.Context, destDir string, keep int) (int
 	if err != nil {
 		return 0, err
 	}
+	if err := s.sweepBackupStaging(canonicalDest); err != nil {
+		return 0, err
+	}
 	sets := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() && publishedBackupSetName(entry.Name()) {
@@ -1442,6 +1639,27 @@ func (s *Store) PruneBackups(ctx context.Context, destDir string, keep int) (int
 		pruned++
 	}
 	return pruned, nil
+}
+
+// sweepBackupStaging removes leftover plaintext staging from the data-dir
+// staging root and from an existing destination, waiting for any backup in
+// progress so its live staging is never removed.
+func (s *Store) sweepBackupStaging(canonicalDest string) error {
+	s.backupStagingMu.Lock()
+	defer s.backupStagingMu.Unlock()
+	_, stagingRoot, err := s.openBackupStagingLocked()
+	if err != nil {
+		return err
+	}
+	if err := stagingRoot.Close(); err != nil {
+		return err
+	}
+	destRoot, err := os.OpenRoot(canonicalDest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = destRoot.Close() }()
+	return sweepDestinationBackupStaging(destRoot)
 }
 
 func readVerifiedBackupManifest(ctx context.Context, manifestPath string) (backupSetManifest, error) {
@@ -1529,6 +1747,12 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 			return err
 		}
 	}
+	// A snapshot can predate redemption or revocation. Clear these short-lived
+	// credentials in the verified staging copy before a restore or rollback
+	// can publish it.
+	if err := clearRestoredOfflinePackDownloadGrants(ctx, filepath.Join(dbDir, "catalog.db")); err != nil {
+		return fmt.Errorf("clear restored offline pack download grants: %w", err)
+	}
 	for key, snapshot := range manifest.Databases {
 		if snapshot.Database != encryptedLibraryDBLabel {
 			continue
@@ -1556,6 +1780,22 @@ func restoreInto(ctx context.Context, dbDir string, manifest backupSetManifest) 
 	default:
 		return nil
 	}
+}
+
+func clearRestoredOfflinePackDownloadGrants(ctx context.Context, path string) (err error) {
+	db, err := openSQLiteWriter(path)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	var exists bool
+	if err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'offline_pack_download_grant')
+	`).Scan(&exists); err != nil || !exists {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `DELETE FROM offline_pack_download_grant`)
+	return err
 }
 
 // copyVerified0600 copies a backup snapshot to dest and verifies the restored

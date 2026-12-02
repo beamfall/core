@@ -17,6 +17,7 @@ package offlinepack
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -91,12 +92,22 @@ func NormalizeQuality(quality string) (string, error) {
 	}
 }
 
+// TranscodeProgress reports live progress from a video item transcode.
+// OutTime is the encoded output position; Duration (when positive) overrides an
+// unprobed catalog duration; Speed is FFmpeg's real-time multiplier (0 when N/A).
+type TranscodeProgress struct {
+	OutTime  time.Duration
+	Duration time.Duration
+	Speed    float64
+}
+
 // Transcoder writes a transcoded copy of the plaintext source file src to dst
 // at quality (one of high, medium or low). streams is the source file's
 // persisted per-stream inventory (empty when the scan recorded none), so the
-// transcoder can tell an HDR source from SDR. The composition root wires it to
-// FFmpeg; nil (the default) refuses every non-original video build.
-type Transcoder func(ctx context.Context, src, dst, quality string, streams []store.MediaFileStream) error
+// transcoder can tell an HDR source from SDR. When non-nil, onProgress receives
+// live transcode progress updates. The composition root wires it to FFmpeg;
+// nil (the default) refuses every non-original video build.
+type Transcoder func(ctx context.Context, src, dst, quality string, streams []store.MediaFileStream, onProgress func(TranscodeProgress)) error
 
 // PipeTranscoder transcodes a video item in an Encrypted Library. It reads the
 // decrypted source from input, a token-gated loopback URL, and writes a
@@ -144,6 +155,7 @@ type ProfileTargetResolver interface {
 // Narrow by intent so the package's store coupling is explicit.
 type Store interface {
 	CreateOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time) (store.OfflinePack, error)
+	CreateAuthorizedOfflinePack(ctx context.Context, pack store.OfflinePack, items []store.OfflinePackItem, now time.Time, publication store.OfflinePackPublication, authorize func() (string, time.Time, error)) (store.OfflinePack, error)
 	OfflinePackByID(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePack, error)
 	OfflinePacksForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePack, error)
 	OfflinePackItems(ctx context.Context, id store.OfflinePackID) ([]store.OfflinePackItem, error)
@@ -151,6 +163,9 @@ type Store interface {
 	ExpireOfflinePacks(ctx context.Context, now time.Time) (int, error)
 	SetOfflinePackProgress(ctx context.Context, id store.OfflinePackID, bytesReady, bytesTotal int64, now time.Time) (store.OfflinePack, error)
 	NextOfflinePackGrantSequence(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, now time.Time) (store.OfflinePack, error)
+	CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, libraries []store.LibraryID, now, expires time.Time) (bool, error)
+	OfflinePackDownloadGrantBinding(ctx context.Context, hash [sha256.Size]byte, target store.OfflinePackDownloadTarget, now time.Time) (store.OfflinePackDownloadBinding, error)
+	ConsumeOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, now time.Time) (bool, error)
 	BumpOfflinePackGeneration(ctx context.Context, id store.OfflinePackID, generation store.OfflinePackGeneration, now time.Time) (store.OfflinePack, error)
 	VisibleMediaBatch(ctx context.Context, ids []store.MediaID, filter store.LibraryFilter) (map[store.MediaID]store.Media, error)
 	PrimaryMediaFile(ctx context.Context, id store.MediaID, filter store.LibraryFilter) (store.MediaFile, error)
@@ -166,6 +181,7 @@ type Store interface {
 	BuildingOfflinePackIDs(ctx context.Context) ([]store.OfflinePackID, error)
 	RestartOfflinePackBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, payload []byte, now time.Time) (bool, error)
 	DeleteFailedOfflinePackBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
+	DeleteOfflinePackBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
 	OfflinePackBuildByID(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePackBuild, error)
 	OfflinePackBuildsForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)
 }
@@ -188,9 +204,11 @@ type SealedPredicate func(libraryID store.LibraryID) bool
 // plaintext view. Every open carries the object's immutable identity as plain
 // strings (object class + persisted object id — TECHDUR-CORE-CRYPTO-1); the
 // composition root adapts them onto libencrypt's ObjectContext so this package
-// stays decoupled from the crypto layer.
+// stays decoupled from the crypto layer. Context cancellation releases the
+// Library lease after active decrypt operations stop, even if the build is
+// still writing pack output.
 type EncryptedContentSource interface {
-	OpenDecryptReader(libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
+	OpenDecryptReader(ctx context.Context, libraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
 }
 
 // ObjectContextResolver derives the immutable object identity (class +
@@ -217,6 +235,8 @@ type Service struct {
 	now             func() time.Time
 	resolvers       map[string]TargetResolver
 	sealed          SealedPredicate
+	sealPending     func(store.LibraryID) bool
+	commitUnsealed  func([]string, func() error) error
 	encrypted       EncryptedPredicate
 	reauthorize     ScopeReauthorizer
 	content         EncryptedContentSource
@@ -228,6 +248,12 @@ type Service struct {
 	pipeProbe       PipeDurationProbe
 	deviceMu        sync.RWMutex
 	devices         map[string]deviceRegistration
+	speedMu         sync.RWMutex
+	buildSpeeds     map[store.OfflinePackID]float64
+
+	downloadGrantMu       sync.Mutex
+	downloadGrantWindow   time.Time
+	downloadGrantAttempts map[store.SessionID]int
 	// resolveContext binds each encrypted open to its immutable object identity.
 	resolveContext ObjectContextResolver
 	// pipePoll overrides the encrypted transcode's re-authorization interval;
@@ -251,6 +277,7 @@ func NewService(st Store, authority *Authority, now func() time.Time) *Service {
 		now:             now,
 		resolvers:       map[string]TargetResolver{},
 		devices:         map[string]deviceRegistration{},
+		buildSpeeds:     map[store.OfflinePackID]float64{},
 		buildByteBudget: DefaultBuildByteBudget,
 		encryptItem:     EncryptPackItemTo,
 	}
@@ -299,6 +326,10 @@ type BuildJobPayload struct {
 	Quality           string                          `json:"quality,omitempty"`
 	PackID            store.OfflinePackID             `json:"packID,omitempty"`
 	ManifestParts     bool                            `json:"manifestParts,omitempty"`
+
+	// A legacy payload's zero value is valid only while the Device is still
+	// at its initial binding generation.
+	PlayerBindingGeneration int `json:"playerBindingGeneration,omitempty"`
 }
 
 // BuildJobPayloadFor snapshots the caller's pack authority into a job payload.
@@ -322,6 +353,8 @@ func BuildJobPayloadFor(scope auth.Scope, req BuildPackRequest) ([]byte, error) 
 		Quality:           req.Quality,
 		PackID:            req.PackID,
 		ManifestParts:     req.ManifestParts,
+
+		PlayerBindingGeneration: scope.PlayerBindingGeneration,
 	})
 }
 
@@ -347,6 +380,8 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 		LibraryIDs:    append([]store.LibraryID(nil), job.LibraryIDs...),
 		AllLibraries:  job.AllLibraries,
 		Certification: append([]store.CertificationConstraint(nil), job.Certification...),
+
+		PlayerBindingGeneration: job.PlayerBindingGeneration,
 	}, BuildPackRequest{
 		TargetKind:        job.TargetKind,
 		TargetRef:         job.TargetRef,
@@ -422,7 +457,7 @@ func (s *Service) resolveBuildSources(ctx context.Context, scope auth.Scope, req
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.preflightBuildSources(ctx, resolved.MediaIDs, visible, filter, req, quality)
+	sources, err := s.preflightBuildSources(ctx, scope, resolved.MediaIDs, visible, filter, req, quality)
 	if err != nil {
 		return nil, err
 	}
@@ -514,7 +549,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	// Registered first so a failure part-way through the transcodes still
 	// releases the ones already staged.
 	defer removeTranscodes(sources)
-	if err := s.transcodeSources(ctx, scope, sources, packDir, quality, progress.step); err != nil {
+	if err := s.transcodeSources(ctx, scope, sources, packDir, quality, progress); err != nil {
 		return store.OfflinePack{}, err
 	}
 	bytesTotal, err := s.checkBuildBytes(sources)
@@ -530,7 +565,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	manifestItems := make([]ManifestItem, 0, len(sources))
 	librarySet := map[string]struct{}{}
 	for _, source := range sources {
-		sum, err := s.packSourceDigest(source)
+		sum, err := s.packSourceDigest(ctx, scope, source)
 		if err != nil {
 			return store.OfflinePack{}, err
 		}
@@ -605,16 +640,16 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		encodeErr := s.encryptItem(file, cek, manifestDigestRaw, uint32(i), source.size, digest, reader)
 		closeFileErr := file.Close()
 		closeReaderErr := reader.Close()
+		if closeReaderErr != nil {
+			return store.OfflinePack{}, closeReaderErr
+		}
 		if encodeErr != nil {
 			return store.OfflinePack{}, encodeErr
 		}
 		if closeFileErr != nil {
 			return store.OfflinePack{}, closeFileErr
 		}
-		if closeReaderErr != nil {
-			return store.OfflinePack{}, closeReaderErr
-		}
-		if err := s.reauthorizeStaged(ctx, scope, source); err != nil {
+		if err := s.reauthorizeBuildSources(ctx, scope, source); err != nil {
 			return store.OfflinePack{}, err
 		}
 		items[i].CiphertextPath = path
@@ -638,15 +673,6 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 			Envelope: base64.RawURLEncoding.EncodeToString(envelope), EnvelopeSHA256: envelopeDigest,
 		},
 	}
-	// Last of all, so nothing revoked while the items were encrypted is
-	// signed or persisted.
-	if err := s.reauthorizeStaged(ctx, scope, sources...); err != nil {
-		return store.OfflinePack{}, err
-	}
-	manifestJWS, err := s.authority.SignManifest(manifestClaims)
-	if err != nil {
-		return store.OfflinePack{}, err
-	}
 	storeLibraryIDs := make([]store.LibraryID, len(libraryIDs))
 	for i := range libraryIDs {
 		storeLibraryIDs[i] = store.LibraryID(libraryIDs[i])
@@ -658,7 +684,6 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		TargetKind:          req.TargetKind,
 		TargetRef:           req.TargetRef,
 		State:               store.OfflinePackReady,
-		Manifest:            manifestJWS,
 		BytesTotal:          storageBytesTotal,
 		BytesReady:          storageBytesTotal,
 		ExpiresAt:           &expiry,
@@ -672,7 +697,54 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		RevGrant:            1, RevEnrollment: 1, RevProfile: 1, RevLibraryPolicy: 1, RevBackup: 1,
 		WrappedCEK: append([]byte(nil), envelope...),
 	}
-	created, err := s.store.CreateOfflinePack(ctx, pack, items, now)
+	var created store.OfflinePack
+	knownEncrypted := make(map[store.LibraryID]bool)
+	for _, source := range sources {
+		if source.encrypted {
+			knownEncrypted[source.libraryID] = true
+		}
+	}
+	var encryptedLibraries []string
+	for _, id := range storeLibraryIDs {
+		if knownEncrypted[id] || s.isEncrypted(id) {
+			encryptedLibraries = append(encryptedLibraries, string(id))
+		}
+	}
+	if len(encryptedLibraries) != 0 {
+		if s.commitUnsealed == nil {
+			return store.OfflinePack{}, encryptedBuildRevoked()
+		}
+		publication := store.OfflinePackPublication{
+			SessionID: scope.SessionID,
+			Now:       s.now,
+			Guard: func(commit func() error) error {
+				return s.commitUnsealed(encryptedLibraries, commit)
+			},
+		}
+		created, err = s.store.CreateAuthorizedOfflinePack(ctx, pack, items, now, publication, func() (string, time.Time, error) {
+			var revealUntil time.Time
+			for _, source := range sources {
+				revealExpiry, err := s.authorizeBuildSource(ctx, scope, source.mediaID, source.libraryID)
+				if err != nil {
+					return "", time.Time{}, fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+				}
+				if !revealExpiry.IsZero() && (revealUntil.IsZero() || revealExpiry.Before(revealUntil)) {
+					revealUntil = revealExpiry
+				}
+			}
+			manifest, err := s.authority.SignManifest(manifestClaims)
+			return manifest, revealUntil, err
+		})
+		if errors.Is(err, store.ErrOfflinePackAuthorizationChanged) {
+			err = fmt.Errorf("offline pack seal stopped: %w: %w", encderiv.ErrRevoked, err)
+		}
+	} else {
+		pack.Manifest, err = s.authority.SignManifest(manifestClaims)
+		if err != nil {
+			return store.OfflinePack{}, err
+		}
+		created, err = s.store.CreateOfflinePack(ctx, pack, items, now)
+	}
 	if err != nil {
 		return store.OfflinePack{}, err
 	}

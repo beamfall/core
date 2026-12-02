@@ -35,21 +35,21 @@ export function creditRoles(value: string): string[] {
 }
 
 /** A plain decimal sequence ("4", "4.5"); anything else ("IV", "1e3", "4a") shows as stored. */
-const DECIMAL_SEQUENCE = /^\d+(?:\.(\d{1,20}))?$/;
+const DECIMAL_SEQUENCE = /^\d+(?:\.\d+)?$/;
 
 /**
- * A sequence for display: a decimal in the locale's form with every stored
- * fraction digit ("4,5" in French, "4.25" never rounded), else as stored.
+ * A sequence for display: a decimal in the locale's digits and decimal
+ * separator with every stored digit ("4,5" in French, "4.25" never rounded),
+ * else as stored. Each stored character is mapped on its own, never parsed
+ * into a binary float, so long fractions keep every digit (CORE-3157).
  */
 export function sequenceLabel(sequence: string, locale: string): string {
-  const match = DECIMAL_SEQUENCE.exec(sequence);
-  if (!match) return sequence;
-  const digits = match[1]?.length ?? 0;
-  return Number(sequence).toLocaleString(locale, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-    useGrouping: false,
-  });
+  if (!DECIMAL_SEQUENCE.test(sequence)) return sequence;
+  const format = new Intl.NumberFormat(locale, { useGrouping: false });
+  const separator = format.formatToParts(1.1).find((part) => part.type === "decimal")?.value ?? ".";
+  return sequence.replace(/[\d.]/g, (char) =>
+    char === "." ? separator : format.format(Number(char)),
+  );
 }
 
 /** A Media's place in a container its credit sequences it in. */

@@ -1,0 +1,5 @@
+- [x] GraphQL helpers `requestAccess`, `pendingAccessRequests`, `resolveAccessRequest`
+- [x] `AccessRequestControl` on the media detail page for a Locked item and a managed Profile
+- [x] Pending-request list with Grant and Deny in the Console Profiles access editor
+- [x] Localized strings (en, fr, de, es, pt) and re-recorded string baseline
+- [x] Vitest for both flows carrying `feature:access-request-grant`

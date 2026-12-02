@@ -9,6 +9,7 @@ egress-backup-s3-compatible	internal/backup
 ffmpeg-audio-fingerprint	internal/ioe2e
 ffmpeg-chapters	internal/ioe2e
 ffmpeg-convert	internal/ioe2e
+ffmpeg-convert-with-progress	internal/ioe2e
 ffmpeg-decode-verify	internal/ioe2e
 ffmpeg-extract-embedded-artwork	internal/ffmpeg
 ffmpeg-extract-subtitle-to-web-vtt	internal/ioe2e

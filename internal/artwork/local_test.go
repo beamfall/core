@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -122,12 +123,14 @@ func TestManualArtworkBypassesLocalLock(t *testing.T) {
 }
 
 func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
 	sidecar := writeSidecar(t, t.TempDir(), "fanart.webp", testWEBP)
 	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotBackdrop, filepath.Dir(sidecar), sidecar); err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	// A stale release, from a caller that looked before the import, keeps the
 	// lock.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotBackdrop, time.Now().Add(-time.Hour)); err != nil {
@@ -136,8 +139,10 @@ func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
 	if !svc.IsArtworkLocked("media-alpha", SlotBackdrop) {
 		t.Fatal("stale release unlocked a slot a newer import locked")
 	}
-	// A current release removes the lock even though the recorded sidecar
-	// still exists: the caller found no sidecar matching the slot.
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	// A scan that sees the sidecar has disappeared removes its lock.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotBackdrop, time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +158,29 @@ func TestReleaseLocalArtworkKeepsArt(t *testing.T) {
 	// Releasing a slot that was never locked is a no-op.
 	if err := svc.ReleaseLocalArtwork(ctx, "media-alpha", SlotThumb, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReleaseRemovedPosterInsideMediaArtworkMutation(t *testing.T) {
+	ctx := t.Context()
+	svc := NewService(storetest.Open(t), &fakeGrabber{}, t.TempDir())
+	const id = store.MediaID("media-alpha")
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if changed, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, filepath.Dir(sidecar), sidecar); err != nil || !changed {
+		t.Fatalf("import sidecar = %v, %v", changed, err)
+	}
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := svc.WithMediaArtworkMutation(ctx, id, func(ctx context.Context) error {
+		return svc.ReleaseLocalArtwork(ctx, id, SlotPoster, time.Now().Add(time.Second))
+	}); err != nil {
+		t.Fatalf("release removed sidecar under directory lock: %v", err)
+	}
+	if svc.IsArtworkLocked(id, SlotPoster) || readSlot(t, svc.PosterPath(id)) != string(testJPEG) {
+		t.Fatal("release should remove the lock and leave the poster")
 	}
 }
 
@@ -224,6 +252,160 @@ func TestGeneratePosterKeepsLocalPoster(t *testing.T) {
 	}
 	if got := readSlot(t, svc.PosterPath("media-alpha")); got != string(testJPEG) || svc.IsGeneratedArtwork("media-alpha", SlotPoster) {
 		t.Fatalf("poster = %q generated=%v, want local bytes", got, svc.IsGeneratedArtwork("media-alpha", SlotPoster))
+	}
+}
+
+// A sidecar lock marker that outlived its poster (a later write replaced the
+// bytes) no longer speaks for the slot, so an embedded refresh fails closed
+// instead of overwriting the poster and dropping the marker.
+func TestRefreshEmbeddedPosterKeepsPosterUnderStaleSidecarLock(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	setPrimaryFile(t, st, "media-alpha")
+	grabber := &fakeGrabber{embedded: true}
+	svc := NewService(st, grabber, t.TempDir())
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath("media-alpha")
+	if err := os.WriteFile(dst, []byte("later pick"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshEmbeddedPoster(ctx, "media-alpha", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSlot(t, dst); got != "later pick" || len(grabber.embeddedCalls) != 0 || !regularFileExists(lockMarkerPath(dst)) {
+		t.Fatalf("poster = %q, embedded = %v; want the later pick kept under its marker", got, grabber.embeddedCalls)
+	}
+}
+
+// stripSlotLockDigest rewrites dst's lock marker as a pre-digest marker.
+func stripSlotLockDigest(t *testing.T, dst string) {
+	t.Helper()
+	lock, ok := readSlotLock(dst)
+	if !ok || lock.Digest == "" {
+		t.Fatalf("marker = %+v, %v; want a digest-bound marker", lock, ok)
+	}
+	lock.Digest = ""
+	if err := writeSlotLock(dst, lock); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A pre-digest marker whose sidecar was removed no longer locks the poster:
+// the embedded refresh replaces the obsolete sidecar poster.
+func TestRefreshEmbeddedPosterReplacesRemovedLegacySidecar(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	setPrimaryFile(t, st, "media-alpha")
+	grabber := &fakeGrabber{embedded: true}
+	svc := NewService(st, grabber, t.TempDir())
+	sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+	if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil {
+		t.Fatal(err)
+	}
+	dst := svc.PosterPath("media-alpha")
+	stripSlotLockDigest(t, dst)
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RefreshEmbeddedPoster(ctx, "media-alpha", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSlot(t, dst); got == string(testJPEG) || len(grabber.embeddedCalls) != 1 || regularFileExists(lockMarkerPath(dst)) {
+		t.Fatalf("poster = %q, embedded = %v; want the embedded poster and no marker", got, grabber.embeddedCalls)
+	}
+}
+
+// RefreshEmbeddedPoster only reads the marker. A pre-digest marker whose
+// sidecar still exists, or cannot be checked, keeps the poster and is never
+// rewritten. A pending marker from an interrupted import is released only if
+// it predates the discovery pass.
+func TestRefreshEmbeddedPosterMarkerRules(t *testing.T) {
+	before, after := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	for _, tc := range []struct {
+		name     string
+		marker   func(t *testing.T, dst, sidecar string)
+		observed time.Time
+		replace  bool
+	}{
+		{"legacy sidecar present", func(t *testing.T, dst, _ string) { stripSlotLockDigest(t, dst) }, after, false},
+		{"legacy sidecar unreadable", func(t *testing.T, dst, sidecar string) {
+			stripSlotLockDigest(t, dst)
+			dir := filepath.Dir(sidecar)
+			if err := os.Chmod(dir, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // #nosec G302 -- restores a test directory.
+		}, after, false},
+		{"pending after discovery", pendingSlotLockMarker, before, false},
+		{"pending before discovery", pendingSlotLockMarker, after, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := storetest.Open(t)
+			setPrimaryFile(t, st, "media-alpha")
+			grabber := &fakeGrabber{embedded: true}
+			svc := NewService(st, grabber, t.TempDir())
+			sidecar := writeSidecar(t, t.TempDir(), "poster.jpg", testJPEG)
+			if _, err := svc.ImportLocalArtwork(ctx, "media-alpha", SlotPoster, filepath.Dir(sidecar), sidecar); err != nil {
+				t.Fatal(err)
+			}
+			dst := svc.PosterPath("media-alpha")
+			tc.marker(t, dst, sidecar)
+			marker, err := os.ReadFile(lockMarkerPath(dst))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.RefreshEmbeddedPoster(ctx, "media-alpha", tc.observed); err != nil {
+				t.Fatal(err)
+			}
+			got := readSlot(t, dst)
+			if tc.replace {
+				if got == string(testJPEG) || len(grabber.embeddedCalls) != 1 || regularFileExists(lockMarkerPath(dst)) {
+					t.Fatalf("poster = %q, embedded = %v; want the embedded poster and no marker", got, grabber.embeddedCalls)
+				}
+				return
+			}
+			kept, err := os.ReadFile(lockMarkerPath(dst))
+			if got != string(testJPEG) || len(grabber.embeddedCalls) != 0 || err != nil || string(kept) != string(marker) {
+				t.Fatalf("poster = %q, embedded = %v, marker = %q, %v; want the poster and marker unchanged", got, grabber.embeddedCalls, kept, err)
+			}
+		})
+	}
+}
+
+// pendingSlotLockMarker rewrites dst's marker as the one an interrupted
+// import leaves before publishing.
+func pendingSlotLockMarker(t *testing.T, dst, sidecar string) {
+	t.Helper()
+	if err := writeSlotLock(dst, slotLock{Source: SourceLocal, Path: sidecar}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only a missing path means a pre-digest marker's sidecar is gone.
+func TestLegacySidecarGoneOnlyForMissingPath(t *testing.T) {
+	dir := t.TempDir()
+	file := writeSidecar(t, dir, "poster.jpg", testJPEG)
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) // #nosec G302 -- restores a test directory.
+	for path, want := range map[string]bool{
+		file:                                false,
+		filepath.Join(dir, "missing.jpg"):   true,
+		filepath.Join(file, "child.jpg"):    true,
+		filepath.Join(locked, "poster.jpg"): false,
+	} {
+		if got := legacySidecarGone(slotLock{Source: SourceLocal, Path: path, Size: 9}); got != want {
+			t.Errorf("legacySidecarGone(%s) = %v, want %v", path, got, want)
+		}
+	}
+	if legacySidecarGone(slotLock{Source: SourceLocal, Path: filepath.Join(dir, "missing.jpg")}) {
+		t.Error("a pending marker was treated as a removed legacy sidecar")
 	}
 }
 
@@ -395,5 +577,166 @@ func TestRevertManualArtwork(t *testing.T) {
 	}
 	if svc.IsArtworkLocked(media.ID, SlotBackdrop) {
 		t.Fatal("backdrop still locked after revert")
+	}
+}
+
+func TestImportLocalPosterClearsProviderImportedThumbForAudioOnly(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	libraryDir := t.TempDir()
+	library, err := st.CreateLibrary(ctx, "Music", false, "music", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetLibraryRoots(ctx, library.ID, []string{libraryDir}); err != nil {
+		t.Fatal(err)
+	}
+	audio, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: filepath.Join(libraryDir, "01.mp3"), Title: "Track",
+		Container: "mp3", Codec: "mp3", Class: store.MediaClassAudio, ContentFingerprint: "fp-audio",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manualAudio, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: filepath.Join(libraryDir, "02.mp3"), Title: "Manual",
+		Container: "mp3", Codec: "mp3", Class: store.MediaClassAudio, ContentFingerprint: "fp-manual",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	video, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: filepath.Join(libraryDir, "clip.mkv"), Title: "Clip",
+		Container: "mkv", Codec: "h264", Class: store.MediaClassVideo, ContentFingerprint: "fp-video",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover := writeSidecar(t, libraryDir, "cover.jpg", testJPEG)
+	svc := NewService(st, &fakeGrabber{}, t.TempDir())
+	for _, id := range []store.MediaID{audio.ID, manualAudio.ID, video.ID} {
+		if err := svc.ImportArtwork(ctx, id, SlotThumb, []byte("caa-thumb")); err != nil {
+			t.Fatal(err)
+		}
+		if id == manualAudio.ID {
+			if _, err := st.SetMediaFieldLock(ctx, manualAudio.ID, store.ArtworkLockField(SlotThumb), true, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := svc.ImportLocalArtwork(ctx, id, SlotPoster, libraryDir, cover); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if svc.HasArtwork(audio.ID, SlotThumb) {
+		t.Fatal("stale provider thumb survived local poster import on audio track")
+	}
+	if !svc.HasArtwork(manualAudio.ID, SlotThumb) {
+		t.Fatal("manual thumb was unexpectedly removed")
+	}
+	if !svc.HasArtwork(video.ID, SlotThumb) {
+		t.Fatal("video thumb was unexpectedly removed")
+	}
+}
+
+func TestClearImportedAudioThumbRechecksManualLockUnderLockAndRunsInSweep(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Music", false, "music", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	racingPath := filepath.Join(dir, "01.mp3")
+	upgradedPath := filepath.Join(dir, "02.mp3")
+	for _, p := range []string{racingPath, upgradedPath} {
+		if err := os.WriteFile(p, []byte("audio"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	racing, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: racingPath, Title: "Racing",
+		Container: "mp3", Codec: "mp3", Class: store.MediaClassAudio, ContentFingerprint: "fp-racing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+		LibraryID: library.ID, Path: upgradedPath, Title: "Upgraded",
+		Container: "mp3", Codec: "mp3", Class: store.MediaClassAudio, ContentFingerprint: "fp-upgraded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svc := NewService(st, &perPathEmbeddedGrabber{embeddedPaths: map[string]bool{upgradedPath: true}}, t.TempDir())
+	if err := svc.ImportArtwork(ctx, racing.ID, SlotThumb, testJPEG); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := svc.lockDerivative(ctx, filepath.Dir(svc.ArtworkPath(racing.ID, SlotThumb)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		svc.ClearImportedAudioThumb(ctx, racing.ID)
+	}()
+	// Wait until ClearImportedAudioThumb is parked on lockDerivative, then set
+	// the manual lock before releasing the directory lock.
+	time.Sleep(25 * time.Millisecond)
+	if _, err := st.SetMediaFieldLock(ctx, racing.ID, store.ArtworkLockField(SlotThumb), true, store.LibraryFilter{Revealed: true, AllLibraries: true}); err != nil {
+		unlock()
+		t.Fatal(err)
+	}
+	unlock()
+	<-done
+	if !svc.HasArtwork(racing.ID, SlotThumb) {
+		t.Fatal("ClearImportedAudioThumb deleted a thumb locked manually while waiting for the directory lock")
+	}
+
+	// Simulate an existing library that already had an embedded poster and a
+	// prior CAA thumb on disk: the sweep clears the stale CAA thumb so thumb
+	// resolves to poster.
+	if found, err := svc.ImportEmbeddedPoster(ctx, upgraded.ID); err != nil || !found {
+		t.Fatalf("ImportEmbeddedPoster = (%v, %v)", found, err)
+	}
+	if err := svc.ImportArtwork(ctx, upgraded.ID, SlotThumb, testJPEG); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.HasArtwork(upgraded.ID, SlotThumb) {
+		t.Fatal("pre-existing CAA thumb missing before sweep")
+	}
+	if job, err := NewSweepJob(time.Unix(200, 0).UTC()); err != nil {
+		t.Fatal(err)
+	} else if _, err := st.EnqueueJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	registry := jobs.NewRegistry(st, "worker")
+	registry.Register(SweepJobKind, SweepHandler(svc))
+	if _, err := registry.RunOne(ctx, nil, time.Unix(200, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if svc.HasArtwork(upgraded.ID, SlotThumb) {
+		t.Fatal("sweep left stale CAA thumb on upgraded audio track with embedded poster")
+	}
+	if got, ok := svc.ResolveSlot(upgraded.ID, SlotThumb); !ok || got != SlotPoster {
+		t.Fatalf("ResolveSlot(thumb) = (%q, %v), want (%q, true)", got, ok, SlotPoster)
+	}
+
+	// Simulate the pinArtworkCandidate window where ImportManualArtwork has
+	// published bytes before SetMediaFieldLock commits: ClearImportedAudioThumb
+	// must still preserve the manual pick until RevertManualArtwork.
+	if err := svc.ImportManualArtwork(ctx, upgraded.ID, SlotThumb, []byte("pinned-thumb")); err != nil {
+		t.Fatal(err)
+	}
+	svc.ClearImportedAudioThumb(ctx, upgraded.ID)
+	if got := readSlot(t, svc.ArtworkPath(upgraded.ID, SlotThumb)); got != "pinned-thumb" {
+		t.Fatalf("thumb after cleanup = %q, want pinned-thumb preserved before DB lock commits", got)
+	}
+	if err := svc.RevertManualArtwork(ctx, upgraded.ID, SlotThumb); err != nil {
+		t.Fatal(err)
+	}
+	if svc.HasArtwork(upgraded.ID, SlotThumb) {
+		t.Fatal("manual thumb survived RevertManualArtwork")
 	}
 }

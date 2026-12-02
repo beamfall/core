@@ -50,6 +50,17 @@
 #       web: "1.0"            the owner's per-release feature gate.
 #                             `featurecheck -release 1.0` fails unless every cell
 #                             targeted at 1.0 or earlier is proven.
+#   Release progress and the cut (no `server`; it has no release blocks):
+#     make release-progress RELEASE=1.0       per-surface totals and the missing
+#                                             cells by surface and area, with
+#                                             tickets; JSON in .cache/release-progress/
+#     make release-feature-gate RELEASE=1.0   strict `featurecheck -release 1.0`,
+#                                             run at the release cut, not in `make gate`
+#     make release-ratchet-record RELEASE=1.0 re-record the floor of proven cells and
+#                                             the ceiling of unticketed missing cells
+#                                             per surface (the `release` section of
+#                                             feature-coverage-ratchet.json); the
+#                                             existing gate step enforces it.
 #   fullParity lists the surfaces that support everything the server supports
 #   (owner, 2026-11-18): web is the functional gold standard, and the Mac and
 #   Windows viewers match the server.
@@ -74,48 +85,87 @@ features:
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: session-lifecycle
     area: auth
     summary: Session validity, expiry, and device revocation enforcement.
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: profile-switch
     area: auth
     summary: Switch between adult/managed Profiles (relocks on switch).
     adr: ["0004"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: reveal-unlock
     area: reveal
     summary: PIN reveal of restricted content; server-enforced, leak-proof.
     adr: ["0004", "0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: relock
     area: reveal
     summary: Manual relock + automatic relock on background (mobile).
     adr: ["0004", "0022"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: admin-session
     area: auth
     summary: Admin Session tier (server admin password); gates Console ops.
     adr: ["0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: device-promotion
     area: auth
     summary: Admin promotes a browser/device VIEWER -> MANAGER (revocable).
     adr: ["0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: first-run-wizard
     area: onboarding
     summary: Admin password -> first Library -> owner Profile -> plugin activation.
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
 
   # ── browse / render (ADR-0001, 0003, 0014, 0034) ───────────────────────────
   - id: navigation-manifest
@@ -124,54 +174,100 @@ features:
     adr: ["0001", "0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: layout-render
     area: browse
     summary: Render Layouts -> Sections from the manifest (defensive rules).
     adr: ["0014"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: section-sources
     area: browse
     summary: Source-driven Sections (recently-added, continue-watching, next-up...).
     adr: ["0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: defensive-render
     area: browse
     summary: Unknown vocabulary (Sections/archetypes/tokens) silently ignored.
     adr: ["0003", "0014"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: entity-detail
     area: browse
     summary: Entity cards -> detail Layout + related Media.
     adr: ["0003"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: see-all-paging
     area: browse
     summary: Paged expansion of a Section ("See All").
     adr: ["0003"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: artwork-slots
     area: browse
     summary: Artwork Slots + derivative buckets (poster/backdrop/thumb), fallback chain.
     adr: ["0003", "0009", "0014"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: search-keyword
     area: browse
     summary: FTS keyword search, reveal-filtered.
     adr: ["0011"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: locale-l10n
     area: l10n
     summary: Five launch languages (en/fr/de/es/pt); locale-map best-match resolution.
     adr: ["0034"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
 
   # ── playback (ADR-0008, 0010, 0017, 0022, 0023, 0033) ──────────────────────
   - id: playback-info
@@ -180,120 +276,197 @@ features:
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: direct-play
     area: playback
     summary: Direct-play byte range serving gated by Stream Token.
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: hls-transcode
     area: playback
     summary: Server HLS transcode rung + honest ABR.
     adr: ["0010", "0007"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: libmpv-rung
     area: playback
     summary: Software-decode fallback rung for unsupported codecs.
     adr: ["0008", "0017", "0023"]
     applies: [tvos, androidtv, iphone, ipad, androidmobile]
     status: planned
+    release:
+      tvos: "1.0"
+      androidmobile: "1.0"
   - id: stream-token
     area: playback
     summary: Stream Token issue/verify, expiry, live revocation + reveal recheck.
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: shipped
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: canonical-timeline
     area: playback
     summary: Resume position + canonical playback timeline.
     adr: ["0010"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: transport-ui
     area: playback
     summary: Unified custom transport (play/pause/seek/scrub/track select).
     adr: ["0008", "0023"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: focus-state
     area: playback
     summary: Visible focus/selection state on transport controls (remote + keyboard focus navigation).
     adr: ["0008", "0023"]
     applies: [web, tvos, androidtv, ipad]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
   - id: queue-next-up
     area: playback
     summary: Session-declared queue + next item + Up Next.
     adr: ["0010", "0029", "0030"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: trickplay
     area: playback
     summary: Scrub thumbnail sprite-sheet scrubbing.
     adr: ["0033"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
   - id: markers-skip
     area: playback
     summary: Marker ranges (intro/credits) + skip; marker thumbnails.
     adr: ["0027", "0033"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: subtitle-tracks
     area: playback
     summary: Sidecar + embedded subtitle tracks, selection + styling.
     adr: ["0005", "0010"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: audio-track-select
     area: playback
     summary: Multi-audio-track selection.
     adr: ["0010"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: background-audio
     area: playback
     summary: Background playback for audio-class Media (iOS exceeds the no-bg-video rule).
     adr: ["0022", "0023", "0029"]
     applies: [iphone, ipad]
     status: planned
+    release:
+      ipad: "1.0"
   - id: pip
     area: playback
     summary: Picture-in-picture on the native player rung.
     adr: ["0022", "0023"]
     applies: [iphone, ipad, androidmobile]
     status: planned
+    release:
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: airplay
     area: playback
     summary: Token-scoped AirPlay (sender).
     adr: ["0023"]
     applies: [iphone, ipad]
     status: planned
+    release:
+      ipad: "1.0"
   - id: cast
     area: playback
     summary: Chromecast (default receiver) sending.
     adr: ["0022"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: offline-packs
     area: playback
     summary: Downloaded Offline Packs (the sanctioned at-rest exception).
     adr: ["0023"]
     applies: [iphone, ipad]
     status: planned
+    release:
+      ipad: "1.0"
   - id: beam-session-handoff
     area: playback
     summary: Beam — one-gesture session handoff between enrolled devices at the canonical-timeline position.
     adr: ["0023"]
     applies: [server, tvos, iphone, ipad]
     status: planned
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
   - id: snapshot-at-rest
     area: reveal
     summary: Per-Profile Snapshot with hidden-state-only at-rest rule.
     adr: ["0008", "0014"]
     applies: [tvos, androidtv]
     status: partial
+    release:
+      tvos: "1.0"
 
   # ── manager (Manage area) (ADR-0006, 0007, 0009) ───────────────────────────
   - id: entity-manager
@@ -302,48 +475,80 @@ features:
     adr: ["0003", "0006", "0007"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: dedupe-review
     area: manage
     summary: Duplicate candidates review + merge.
     adr: ["0005", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: unmatched-queue
     area: manage
     summary: Unmatched queue + fix-match / match pinning.
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: bulk-edit
     area: manage
     summary: Bulk edit with dry-run envelope + batch undo.
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: file-operations
     area: manage
     summary: Organize templates (preview-first), move, merge.
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: trash-review
     area: manage
     summary: Trash store/restore/retention sweep (ON by default).
     adr: ["0005", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: artwork-picker
     area: manage
     summary: Artwork candidate gallery + pin/unpin.
     adr: ["0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: field-locks
     area: manage
     summary: Per-field source precedence + field locks.
     adr: ["0027", "0009"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
 
   # ── console / admin area (ADR-0007 §4, 0013, 0036, 0040, 0042) ──────────────
   # NOTE: per ADR-0007 the web app MUST carry the Admin/Console area. These web
@@ -354,66 +559,106 @@ features:
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: live-sessions
     area: console
     summary: Live sessions dashboard.
     adr: ["0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: host-metrics
     area: console
     summary: CPU, memory and network graphs for the last hour.
     adr: ["0007"]
     applies: [server, web]
     status: partial
+    release:
+      web: "1.0"
   - id: play-history
     area: console
     summary: Play history with filters, top users and most-played items.
     adr: ["0007"]
     applies: [server, web]
     status: partial
+    release:
+      web: "1.0"
   - id: transcode-config
     area: console
     summary: Hardware transcoding configuration.
     adr: ["0007", "0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: access-schedules
     area: console
     summary: Server-enforced time windows for managed Profiles.
     adr: ["0004", "0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: enforced-filters
     area: console
     summary: Enforced filter variant for managed Profiles (reveal plumbing).
     adr: ["0004", "0007"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: library-health
     area: console
     summary: Library Health Dashboard, plugin-applicable dimensions + bulk ops.
     adr: ["0042"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: activity-log
     area: console
     summary: Append-only, reveal-filtered activity log.
     adr: ["0012"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: job-management
     area: console
     summary: Job substrate status + control (transcode preempts generation).
     adr: ["0013"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: api-keys
     area: console
     summary: Scoped, named, revocable API keys (five-scope vocabulary).
     adr: ["0040"]
     applies: [server, web, ipad, macos, windows]
     status: planned
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: sse-events
     area: api
     summary: Reveal-filtered SSE event stream (realtime).
@@ -426,6 +671,11 @@ features:
     adr: ["0036"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
 
   # ── ingest / file plane / scheduling (ADR-0009, 0020, 0032, 0033, 0037) ─────
   - id: scan-pipeline
@@ -446,30 +696,50 @@ features:
     adr: ["0020"]
     applies: [server, web, ipad, macos]
     status: shipped
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: scheduler
     area: ops
     summary: Persisted Schedules (closed trigger vocabulary), anacron catch-up.
     adr: ["0032"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: watcher
     area: ops
     summary: fsnotify per-Library watcher (ON by default), debounced scans.
     adr: ["0032"]
     applies: [server, web, ipad, macos]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: generated-assets
     area: assets
     summary: Scrub thumbnail sprites, preview clips, marker thumbnails, audio waveform.
     adr: ["0033", "0035"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
   - id: migration-wizard
     area: manage
     summary: Migration Wizard shell + Importer Extension Point (additive, re-runnable).
     adr: ["0037"]
     applies: [server, web, ipad, macos]
     status: planned
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
 
   # ── remote access / transport (ADR-0012, 0018) ─────────────────────────────
   - id: lan-direct
@@ -478,18 +748,36 @@ features:
     adr: ["0012"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: direct-https-acme
     area: transport
     summary: ACME-issued cert + direct HTTPS remote access.
     adr: ["0012"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: overlay-network
     area: transport
     summary: Blessed overlay-network path (Tailscale/WireGuard).
     adr: ["0012"]
     applies: [tvos, androidtv, iphone, ipad, androidmobile, macos, web]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: self-hosted-relay
     area: transport
     summary: Direct-first / relay-fallback via the byte-blind self-hosted relay.
@@ -499,6 +787,12 @@ features:
     # status resolver are real; the carrier byte-forwarding wire is scaffolding
     # until the beamfall-relay binary defines the SniTun handshake.
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
 
   # ── domain plugins (rendered through the generic contract) (ADR-0027..0030) ─
   - id: plugin-filmtv
@@ -507,18 +801,35 @@ features:
     adr: ["0028"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      androidmobile: CORE-3374
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: plugin-music
     area: plugin
     summary: Music domain plugin + mobile audio-player posture.
     adr: ["0029"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: planned
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: plugin-podcasts
     area: plugin
     summary: Podcast domain plugin (podcatcher; downloaded-only).
     adr: ["0030"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: planned
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
 
   # ── ADR-0060+ parity and cross-surface contracts ───────────────────────────
   - id: server-authoritative-compat
@@ -527,36 +838,64 @@ features:
     adr: ["0063"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: web-console-parity
     area: console
     summary: Core Web UI carries the full local management surface and parity manifest.
     adr: ["0060", "0061"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    tickets:
+      web: CORE-2014
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: managed-folder-browser
     area: manage
     summary: Server-bounded folder browser and managed file-operation picker.
     adr: ["0064", "0116"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: tag-manager
     area: manage
     summary: Tag CRUD, assignment, filtering, and source-safe tag projection.
     adr: ["0065"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: collection-editor
     area: manage
     summary: Collections, sub-collections, smart-collection predicates, and membership edits.
     adr: ["0067"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: metadata-overwrite-protection
     area: manage
     summary: Field locks protect curated metadata from later scraper/import overwrites.
     adr: ["0072"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: object-history-undo
     area: manage
     summary: Object history and undo for audited user/server mutations.
@@ -569,120 +908,220 @@ features:
     adr: ["0077"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: update-awareness
     area: ops
     summary: Update awareness, migration warnings, and incompatible-client guidance.
     adr: ["0079"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: browser-enrollment
     area: auth
     summary: Browser enrollment, pairing, and device promotion.
     adr: ["0081"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: profile-settings
     area: auth
     summary: Profile settings, viewer preferences, and per-profile mute controls.
     adr: ["0082", "0054"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    tickets:
+      macos: CORE-2124
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: access-request-grant
     area: auth
     summary: Managed-profile per-title access requests and grants.
     adr: ["0113"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: web-browse-search-nav
     area: browse
     summary: Embedded web Viewer browse, search, navigation, and hydrated states.
     adr: ["0083"]
     applies: [web]
     status: partial
+    release:
+      web: "1.0"
   - id: browser-media-session
     area: playback
     summary: Web playback integrates browser Media Session without leaking restricted state.
     adr: ["0084", "0112"]
     applies: [web]
     status: partial
+    release:
+      web: "1.0"
   - id: admin-owner-reauth
     area: auth
     summary: Owner re-auth gates high-risk Console authority.
     adr: ["0085"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: device-access-admin
     area: auth
     summary: Profile, device, and access administration.
     adr: ["0086"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: managed-profile-policy
     area: auth
     summary: Access schedules, enforced filters, and managed-profile policy UI.
     adr: ["0087"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: accessibility-contract
     area: a11y
     summary: Cross-surface WCAG 2.2 AA, screen-reader, focus, contrast, and text expansion contract.
     adr: ["0100"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: system-state-families
     area: ux
     summary: Empty, loading, error, and no-access states render with required recovery affordances.
     adr: ["0101"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: design-token-conformance
     area: design
     summary: Cross-surface design-token projection and drift conformance.
     adr: ["0106"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: ab-loupe
     area: ux
     summary: A/B comparison loupe affordance in UI catalogs.
     adr: ["0122"]
-    applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    applies: [web, tvos, androidtv, iphone, ipad, macos, windows]
     status: planned
+    unsupported:
+      androidmobile: Photo-culling loupe affordance in UI catalogs; no loupe code in Android app-mobile or android-ui; desktop/photo-oriented.
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: cheat-sheet
     area: ux
     summary: Contextual cheat-sheet overlay in UI catalogs.
     adr: ["0122"]
-    applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    applies: [web, tvos, androidtv, iphone, ipad, macos, windows]
     status: planned
+    unsupported:
+      androidmobile: Keyboard cheat-sheet overlay; no code on phone. CORE-0272 adds shortcuts but not a cheat-sheet overlay.
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: instant-filter
     area: ux
     summary: Instant filter affordance in UI catalogs.
     adr: ["0122"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: planned
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: keyboard-culling
     area: ux
     summary: Keyboard-driven candidate culling affordance in UI catalogs.
     adr: ["0122"]
-    applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    applies: [web, tvos, androidtv, iphone, ipad, macos, windows]
     status: planned
+    unsupported:
+      androidmobile: Keyboard-driven photo culling is a desktop affordance; nothing on Android phone.
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: lock-zoom-position
     area: ux
     summary: Lock zoom and position affordance in UI catalogs.
     adr: ["0122"]
-    applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    applies: [web, tvos, androidtv, iphone, ipad, macos, windows]
     status: planned
+    unsupported:
+      androidmobile: Zoom/position lock for comparison is desktop/photo oriented; no code in Android.
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: settings-scene
     area: ux
     summary: Settings scene affordance in UI catalogs.
     adr: ["0122"]
-    applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    applies: [web, tvos, androidtv, iphone, ipad, macos, windows]
     status: planned
+    unsupported:
+      androidmobile: Settings scene is a desktop scene concept; phone has MobileSettingsScreen.kt as plain screen.
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: synced-compare
     area: ux
     summary: Synchronized comparison affordance in UI catalogs.
     adr: ["0122"]
-    applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    applies: [web, tvos, androidtv, iphone, ipad, macos, windows]
     status: planned
+    unsupported:
+      androidmobile: Synchronized comparison affordance is desktop/photo oriented; no Android code.
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
 
   # ── audio/music, generated assets, and playback invariants ────────────────
   - id: music-server-foundations
@@ -691,30 +1130,53 @@ features:
     adr: ["0062", "0098"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    tickets:
+      tvos: CORE-3287
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: precomputed-renditions
     area: playback
     summary: Precomputed playback renditions as Core cache objects.
     adr: ["0057"]
-    applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, windows]
+    applies: [server, web, tvos, androidtv, iphone, ipad, windows]
     status: partial
+    unsupported:
+      androidmobile: Core cache objects are server-side; client only plays resulting streams.
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
   - id: no-client-drm-eme
     area: playback
     summary: Clients never require DRM/EME for local media playback.
     adr: ["0112"]
     applies: [web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
   - id: beat-grid
     area: assets
     summary: Beat Grid generation as a Core Generated Asset.
     adr: ["0109"]
-    applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
+    applies: [server, web, tvos, androidtv, iphone, ipad]
     status: planned
+    unsupported:
+      androidmobile: Beat Grid is a Core-generated asset; no Android consumer. Oscillux handles beats client-side.
   - id: watch-party-privacy
     area: playback
     summary: Watch Party hides restricted identity/state across cross-surface sync.
     adr: ["0038", "0111"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
 
   # ── plugin/data lifecycle and integration/workflow capabilities ───────────
   - id: plugin-entity-lifecycle
@@ -723,6 +1185,10 @@ features:
     adr: ["0104"]
     applies: [server, web, ipad, macos, windows]
     status: partial
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: plugin-sdk-conformance
     area: plugin
     summary: Independent plugin modules satisfy the versioned plugin-sdk conformance harness.
@@ -733,8 +1199,10 @@ features:
     area: workflow
     summary: Runtime-gated Workflow Plugins orchestrate only existing Core seams and add no new privilege.
     adr: ["0124"]
-    applies: [server, web, ipad, macos, windows]
+    applies: [server, web, macos, windows]
     status: planned
+    unsupported:
+      ipad: Workflow Plugins are server-orchestrated; client only hosts console, no client-side surface
   - id: capability-manifest
     area: workflow
     summary: Binary self-reports embedded and runtime-enabled capability IDs, versions, and build tags.
@@ -777,8 +1245,10 @@ features:
     area: transport
     summary: Origin Nodes serve remote library bytes under one catalog authority.
     adr: ["0123"]
-    applies: [server, web, ipad, macos, windows]
+    applies: [server, web, macos, windows]
     status: planned
+    unsupported:
+      ipad: Origin Nodes are server-side byte serving; clients unaware (CORE-0678 is server epic)
   - id: node-host-contract
     area: contract
     summary: Closed versioned node-to-main operation surface with fail-closed revision negotiation.
@@ -793,66 +1263,98 @@ features:
     adr: ["0088", "0102"]
     applies: [androidtv, androidmobile]
     status: planned
+    release:
+      androidmobile: "1.0"
   - id: android-playback-system
     area: playback
     summary: Android background audio, Cast, Auto, media controls, and playback lifecycle.
     adr: ["0089"]
     applies: [androidtv, androidmobile]
     status: planned
+    tickets:
+      androidmobile: CORE-2561
+    release:
+      androidmobile: "1.0"
   - id: android-offline-privacy
     area: playback
     summary: Android Offline Packs, notifications, and local privacy.
     adr: ["0090"]
     applies: [androidmobile]
     status: planned
+    release:
+      androidmobile: "1.0"
   - id: android-release-safety
     area: release
     summary: Play Store release, data safety, and App Store firewall conformance.
     adr: ["0091"]
     applies: [androidtv, androidmobile]
     status: planned
+    tickets:
+      androidmobile: CORE-0378
+    release:
+      androidmobile: "1.0"
   - id: apple-shell-contract
     area: client
     summary: Apple shared app shell, navigation, rendering, and compatibility contract.
     adr: ["0092"]
     applies: [tvos, iphone, ipad, macos]
     status: partial
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: apple-playback-system
     area: playback
     summary: Apple playback, AirPlay, PiP, CarPlay, Now Playing, and media controls.
     adr: ["0093"]
     applies: [tvos, iphone, ipad, macos]
     status: partial
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: apple-offline-privacy
     area: playback
     summary: Apple Offline Packs, background transfer, and local privacy.
     adr: ["0094"]
     applies: [iphone, ipad, macos]
     status: planned
+    release:
+      ipad: "1.0"
   - id: ipad-console-firewall
     area: policy
     summary: iPad Manager/Console suppresses acquisition-adjacent surfaces for App Store safety.
     adr: ["0095"]
     applies: [ipad]
     status: partial
+    release:
+      ipad: "1.0"
   - id: tvos-shell-focus
     area: client
     summary: tvOS focus, Top Shelf, remote control, and reveal-safe detached surfaces.
     adr: ["0096"]
     applies: [tvos]
     status: partial
+    release:
+      tvos: "1.0"
   - id: apple-release-safety
     area: release
     summary: Apple App Store privacy, notarization, and distribution release gates.
     adr: ["0097"]
     applies: [tvos, iphone, ipad, macos]
     status: partial
+    release:
+      tvos: "1.0"
+      ipad: "1.0"
+      macos: "1.0"
   - id: macos-standalone-core
     area: client
     summary: macOS standalone embedded Core and one-stop media-tool lifecycle.
     adr: ["0099"]
     applies: [server, macos]
     status: partial
+    release:
+      macos: "1.0"
   - id: windows-standalone-core
     area: client
     summary: Windows standalone embedded Core, tray supervision, install/update/uninstall, and local security.
@@ -879,24 +1381,35 @@ features:
     adr: ["0100"]
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: a11y-large-text
     area: a11y
     summary: Large-text visual state coverage in UI catalogs.
     adr: ["0100"]
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: a11y-reduce-motion
     area: a11y
     summary: Reduced-motion visual state coverage in UI catalogs.
     adr: ["0100"]
     applies: [androidtv, iphone, ipad, androidmobile]
     status: partial
+    release:
+      ipad: "1.0"
+      androidmobile: "1.0"
   - id: a11y-voiceover
     area: a11y
     summary: VoiceOver-focused visual state coverage in Apple UI catalogs.
     adr: ["0100"]
     applies: [iphone, ipad]
     status: partial
+    release:
+      ipad: "1.0"
   - id: accessibility-visual
     area: a11y
     summary: Marketing-site accessibility visual states.
@@ -921,6 +1434,8 @@ features:
     adr: ["0088"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: ambient-display
     area: playback
     summary: Android TV Ambient Display visual states.
@@ -933,6 +1448,8 @@ features:
     adr: ["0003", "0014"]
     applies: [androidtv, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: burn-in-mitigation
     area: playback
     summary: Android TV burn-in mitigation visual states.
@@ -945,6 +1462,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: checkout-preview-buttons
     area: account
     summary: Marketing checkout preview call-to-action states.
@@ -969,6 +1488,8 @@ features:
     adr: ["0003", "0014"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: device-code-approve-deny
     area: account
     summary: Device-code approval and denial controls.
@@ -993,18 +1514,24 @@ features:
     adr: ["0023", "0030"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: empty-state
     area: ux
     summary: Empty library visual state.
     adr: ["0101"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: error-recovery
     area: photo-backup
     summary: Camera-backup failures remain explicit and retryable without losing queue state.
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: hero-headline
     area: marketing
     summary: Marketing home hero headline state.
@@ -1035,18 +1562,24 @@ features:
     adr: ["0003", "0014"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: loading
     area: ux
     summary: Android mobile non-focusable loading visual state.
     adr: ["0014"]
     applies: [androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: license-notices
     area: legal
     summary: Native legal and license notice surface.
     adr: ["0099"]
     applies: [macos]
     status: partial
+    release:
+      macos: "1.0"
   - id: link-route
     area: account
     summary: Device-link route render states.
@@ -1071,6 +1604,8 @@ features:
     adr: ["0089"]
     applies: [androidmobile]
     status: planned
+    release:
+      androidmobile: "1.0"
   - id: mock-checkout-output
     area: account
     summary: Mock checkout output shown in non-production marketing states.
@@ -1089,12 +1624,16 @@ features:
     adr: ["0036"]
     applies: [web]
     status: partial
+    release:
+      web: "1.0"
   - id: my-data-export
     area: privacy
     summary: My Data export UI state.
     adr: ["0036"]
     applies: [web]
     status: partial
+    release:
+      web: "1.0"
   - id: open-source-line
     area: marketing
     summary: Open-source positioning line on marketing surfaces.
@@ -1107,6 +1646,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: phase-aware-entitlement
     area: account
     summary: Marketing entitlement copy varies by product phase.
@@ -1131,6 +1672,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: pin-keypad
     area: reveal
     summary: PIN keypad visual states.
@@ -1167,6 +1710,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: pricing-route
     area: account
     summary: Marketing pricing route render states.
@@ -1185,6 +1730,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: reauth
     area: auth
     summary: Viewer reauthentication prompt state.
@@ -1197,6 +1744,8 @@ features:
     adr: ["0045"]
     applies: [iphone, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: restrictions
     area: reveal
     summary: Restricted-profile visual states.
@@ -1221,6 +1770,8 @@ features:
     adr: ["0099"]
     applies: [macos]
     status: partial
+    release:
+      macos: "1.0"
   - id: signed-in-devices
     area: account
     summary: Signed-in devices list in account portal.
@@ -1239,24 +1790,114 @@ features:
     adr: ["0099"]
     applies: [macos]
     status: partial
+    release:
+      macos: "1.0"
   - id: tag-assignment
     area: manage
     summary: Tag assignment UI state.
     adr: ["0065"]
     applies: [web]
     status: partial
+    release:
+      web: "1.0"
   - id: text-expansion
     area: a11y
     summary: Text expansion visual state.
     adr: ["0100"]
     applies: [androidtv, androidmobile]
     status: partial
+    release:
+      androidmobile: "1.0"
   - id: work-queues
     area: manage
     summary: Work queue management visual state.
     adr: ["0099"]
     applies: [macos]
     status: partial
+    release:
+      macos: "1.0"
+
+  # ── 1.0 pitch capabilities the ledger did not track (CORE-3592 scope) ─────────
+  - id: photos-browse
+    area: photos
+    summary: Browse, timeline, albums and places for photos.
+    adr: ["0043"]
+    applies: [web, tvos, ipad, androidmobile, macos]
+    status: planned
+    tickets:
+      web: CORE-2992
+      tvos: CORE-2992
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
+  - id: audiobooks-playback
+    area: playback
+    summary: "Audiobook playback: multi-Part timeline, per-book speed, book detail and controls."
+    adr: ["0055"]
+    applies: [web, ipad, androidmobile, macos]
+    status: planned
+    tickets:
+      web: CORE-3011
+      ipad: CORE-3015
+      androidmobile: CORE-3018
+      macos: CORE-3015
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
+  - id: casting
+    area: playback
+    summary: Cast to Chromecast and AirPlay receivers.
+    adr: ["0089"]
+    applies: [web, ipad, androidmobile]
+    status: planned
+    tickets:
+      ipad: CORE-2564
+      androidmobile: CORE-2561
+    release:
+      web: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+  - id: live-tv
+    area: playback
+    summary: Live TV guide and tune over plugin-supplied Live Sources (lineup, schedule window, now/next, server-proxied live HLS); no DVR in 1.0.
+    adr: ["0244", "0158"]
+    applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
+    status: planned
+    tickets:
+      web: CORE-3778
+      tvos: CORE-3781
+      androidtv: CORE-3783
+      iphone: CORE-3780
+      ipad: CORE-3780
+      androidmobile: CORE-3782
+      macos: CORE-3779
+      windows: CORE-3784
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
+  - id: podcast-client
+    area: plugin
+    summary: "Podcast client: follow, play and keep episodes offline."
+    adr: ["0030"]
+    applies: [web, tvos, ipad, androidmobile, macos]
+    status: planned
+    tickets:
+      ipad: CORE-2967
+      androidmobile: CORE-2967
+    release:
+      web: "1.0"
+      tvos: "1.0"
+      ipad: "1.0"
+      androidmobile: "1.0"
+      macos: "1.0"
 
 # Evidence — GATE-UICATALOG-FEATURE-REGISTRY-ANDROIDTV-1 (2026-08-21)
 # Command: python3 -c "import yaml,sys; d=yaml.safe_load(open('testing/features.yaml')); ids=[f['id'] for f in d['features']]; assert 'ambient-display' in ids and 'burn-in-mitigation' in ids"

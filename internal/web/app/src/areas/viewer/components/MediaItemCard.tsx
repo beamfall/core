@@ -3,6 +3,7 @@ import type { MouseEvent, PointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useCardImageSizes } from "@/components/chrome/posterSize";
+import { ActionTooltip } from "@/components/ui/tooltip";
 import type { SourceItem } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { useViewerIdentity } from "@/lib/session";
@@ -20,7 +21,13 @@ import { fetchPreviewInfo } from "../lib/playback";
 import { type RenderFocusAnchor, rememberRenderFocus } from "../lib/renderFocus";
 import { isSpoilerCandidate, revealItem, useSpoilerGuard } from "../lib/spoilerGuard";
 import { formatDuration } from "../lib/trackList";
-import { type PlayerNavState, type PlayQueueItem, queueWindow } from "../lib/watchQueue";
+import {
+  navTitleFor,
+  type PlayerNavState,
+  type PlayQueueItem,
+  queueWindow,
+  rememberFullCatalogQueue,
+} from "../lib/watchQueue";
 import { preloadPlayer } from "../player/preload";
 import { MediaItemCardMenu } from "./MediaItemCardMenu";
 import { PosterGlyph } from "./PosterGlyph";
@@ -226,15 +233,21 @@ export function MediaItemCard({
   // The siblings as the player's queue (previous/next and the pre-minted next
   // stream), bound to the viewer identity. A one-item queue still goes, so it
   // ends an earlier Play all queue. The detail page forwards it to its Play.
-  function queueState(): Pick<PlayerNavState, "queue" | "queueIdentity"> {
+  function queueState(): Pick<PlayerNavState, "queue" | "queueIdentity" | "catalogKey"> {
     if (!identity || !queue || queue.length === 0) return {};
-    return { queue: queueWindow(queue, item.id), queueIdentity: identity };
+    const windowed = queueWindow(queue, item.id);
+    const catalogKey = rememberFullCatalogQueue(identity, windowed, queue);
+    return {
+      queue: windowed,
+      queueIdentity: identity,
+      ...(catalogKey ? { catalogKey } : {}),
+    };
   }
 
   // Carry the title forward so the player's info overlay can name the Media
   // (the playback-info wire does not report it).
   function playState(): PlayerNavState {
-    return { title: item.title, ...queueState() };
+    return { title: navTitleFor(identity, item.title), ...queueState() };
   }
 
   function play() {
@@ -331,6 +344,8 @@ export function MediaItemCard({
       primaryLabel={primaryLabel}
       isMedia={isMedia}
       isAudio={item.mediaClass === "audio"}
+      mediaClass={item.mediaClass}
+      lockState={item.locked ? "locked" : "unlocked"}
       containerID={item.container?.id}
       href={new URL(`${import.meta.env.BASE_URL}${path.slice(1)}`, window.location.origin).href}
       target={itemTargetFor(item)}
@@ -397,7 +412,7 @@ export function MediaItemCard({
                 onError={() => setFailedPoster(poster)}
               />
             ) : (
-              <PosterGlyph mediaClass={item.mediaClass} clip={isClip} />
+              <PosterGlyph mediaClass={item.mediaClass} clip={isClip} icon={item.placeholderIcon} />
             )}
             {isClip && (item.durationSeconds ?? 0) > 0 && (
               <span
@@ -460,37 +475,48 @@ export function MediaItemCard({
       {hasPlayButton ? (
         <div className="bf-child-actions">
           {reveal}
-          <button
-            type="button"
-            className="bf-row-play"
-            aria-label={t("mediaDetailPlayLabel", { title: item.title })}
-            onClick={play}
-            onPointerEnter={preloadPlayer}
-            onFocus={preloadPlayer}
-          >
-            <Play aria-hidden />
-          </button>
+          <ActionTooltip label={t("mediaDetailPlayLabel", { title: item.title })}>
+            <button
+              type="button"
+              className="bf-row-play"
+              aria-label={t("mediaDetailPlayLabel", { title: item.title })}
+              onClick={play}
+              onPointerEnter={preloadPlayer}
+              onFocus={preloadPlayer}
+            >
+              <Play aria-hidden />
+            </button>
+          </ActionTooltip>
           {menu}
         </div>
       ) : (
         <>
           {!menu && reveal && <div className="bf-child-actions">{reveal}</div>}
           {hasQuickPlay && (
-            <button
-              type="button"
-              className="bf-card-quickplay"
-              aria-label={t(
+            <ActionTooltip
+              label={t(
                 state.progressPercent === undefined
                   ? "mediaDetailPlayLabel"
                   : "mediaDetailResumeLabel",
                 { title: quickPlayTitle(labelTitle, heading, lead, item.title) },
               )}
-              onClick={play}
-              onPointerEnter={preloadPlayer}
-              onFocus={preloadPlayer}
             >
-              <Play aria-hidden size={14} fill="currentColor" />
-            </button>
+              <button
+                type="button"
+                className="bf-card-quickplay"
+                aria-label={t(
+                  state.progressPercent === undefined
+                    ? "mediaDetailPlayLabel"
+                    : "mediaDetailResumeLabel",
+                  { title: quickPlayTitle(labelTitle, heading, lead, item.title) },
+                )}
+                onClick={play}
+                onPointerEnter={preloadPlayer}
+                onFocus={preloadPlayer}
+              >
+                <Play aria-hidden size={14} fill="currentColor" />
+              </button>
+            </ActionTooltip>
           )}
           {menu}
         </>

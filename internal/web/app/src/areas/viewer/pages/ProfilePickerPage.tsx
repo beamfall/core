@@ -243,7 +243,6 @@ function PinPrompt({
             ref={inputRef}
             id={pinID}
             type="password"
-            inputMode="numeric"
             autoComplete="off"
             value={pin}
             onChange={(e) => setPin(e.target.value)}

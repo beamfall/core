@@ -22,7 +22,7 @@ import (
 // Open returns a development-seeded store on a fresh temp dir, closed at test end.
 func Open(t testing.TB) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
+	st, err := store.OpenOwner(context.Background(), MigratedDataDir(t), store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("storetest.Open: %v", err)
 	}
@@ -38,7 +38,7 @@ func Open(t testing.TB) *store.Store {
 // holding it.
 func OpenAt(t testing.TB, dataDir string) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), dataDir, store.Options{SeedDevelopmentData: true})
+	st, err := store.OpenOwner(context.Background(), dataDir, store.Options{SeedDevelopmentData: true})
 	if err != nil {
 		t.Fatalf("storetest.OpenAt: %v", err)
 	}
@@ -59,7 +59,7 @@ func OpenAt(t testing.TB, dataDir string) *store.Store {
 // separately where the byte-identical HTTP goldens are needed.
 func OpenConformance(t testing.TB) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileConformance})
+	st, err := store.OpenOwner(context.Background(), MigratedDataDir(t), store.Options{SeedProfile: store.SeedProfileConformance})
 	if err != nil {
 		t.Fatalf("storetest.OpenConformance: %v", err)
 	}
@@ -205,6 +205,38 @@ func BackdateTrashedMedia(t testing.TB, dataDir string, id store.MediaID, when t
 	defer db.Close()
 	if _, err := db.Exec(`UPDATE media SET trashed_at_ms = ? WHERE id = ?`, when.UnixMilli(), id); err != nil {
 		t.Fatalf("backdate trashed media: %v", err)
+	}
+}
+
+// SeedUnpublishedMediaDocument inserts a body saved before atomic publication.
+func SeedUnpublishedMediaDocument(t testing.TB, dataDir string, doc store.MediaDocument) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `
+		INSERT INTO media_document(media_id, kind, source_url, media_type, body, fetched_at_ms)
+		VALUES (?, ?, ?, ?, ?, ?)`, doc.MediaID, doc.Kind, doc.SourceURL, doc.MediaType, doc.Body, doc.FetchedAt.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// MoveMediaToLibrary changes ownership in a fixture at a caller-chosen point.
+func MoveMediaToLibrary(t testing.TB, dataDir string, id store.MediaID, to store.LibraryID) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	result, err := db.ExecContext(t.Context(), "UPDATE media SET library_id = ? WHERE id = ?", to, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		t.Fatalf("moved %d rows: %v", count, err)
 	}
 }
 
@@ -366,4 +398,24 @@ func SeedFilelessGUIDMedia(t testing.TB, dataDir string, libraryID store.Library
 		t.Fatalf("seed file-less media external ID: %v", err)
 	}
 	return mediaID
+}
+
+// OpenDataDirDB opens one live database file under dataDir/db read-write, for
+// tests outside internal/store that must stage on-disk state directly.
+func OpenDataDirDB(t testing.TB, dataDir, file string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "db", file)+"?mode=rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// StagedPublication wraps a bare stage callback as an artwork publication for
+// tests that do not exercise the plaintext publication guard.
+func StagedPublication(stage func() (func() error, error)) func(context.Context, func(store.ArtworkFilePublication) error) error {
+	return func(_ context.Context, commit func(store.ArtworkFilePublication) error) error {
+		return commit(store.ArtworkFilePublication{Stage: stage})
+	}
 }

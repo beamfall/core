@@ -69,6 +69,7 @@ const (
 	integrationAttemptAction        = store.IntegrationAttemptAction
 	integrationAttemptPseudonymInfo = "beamfall/integration-attempt-pseudonym/v1"
 	integrationIPThrottleInfo       = "beamfall/integration-ip-throttle/v1"
+	playerDisplayHandleInfo         = "beamfall/player-display-handle/v1"
 )
 
 // adminBackoff is the admin re-auth lane's exponential-backoff curve (ADR-0012
@@ -147,10 +148,21 @@ type Scope struct {
 	IntegrationScopes []store.IntegrationScope
 	DeviceID          store.DeviceID
 	DeviceRole        store.DeviceRole
-	DistributionClass store.DeviceDistributionClass
-	ProfileID         store.ProfileID
-	Profile           store.ProfileKind
-	Revealed          bool
+	// EnrolledDeviceRole is the role the Device was enrolled with. It differs
+	// from DeviceRole only for a player-bound Device (ADR-0240), whose effective
+	// role is viewer; build provenance still checks the enrolled role.
+	EnrolledDeviceRole store.DeviceRole
+	DistributionClass  store.DeviceDistributionClass
+	ProfileID          store.ProfileID
+	// OwnerID is the resolved Profile's immutable owner ID (CORE-3618, C1):
+	// unlike a Profile ID it names one Profile for all time, so work admitted
+	// for this scope can be tied to that Profile across a deletion.
+	OwnerID store.ProfileOwnerID
+	// SessionFixed marks a session issued by the device session route whose
+	// Profile never changes (CORE-3618, C3); switchProfile refuses it.
+	SessionFixed bool
+	Profile      store.ProfileKind
+	Revealed     bool
 	// Admin is true when the session currently holds an Admin Session:
 	// an adult Profile whose session was re-authenticated with
 	// the server admin password within the short-lived window. It gates the
@@ -178,20 +190,56 @@ type Scope struct {
 	// AccessGrants for. Populated at scope resolution
 	// time for managed Profiles; nil for adults and non-Profile scopes.
 	GrantedMediaIDs []store.MediaID
+	// DeviceSurface is the persisted client surface of the enrolled Device.
+	DeviceSurface store.DeviceSurface
+	// These fields carry the Device's durable player binding. The generation
+	// stays with the Device after unbinding (ADR-0240 D2).
+	PlayerProfileID         store.ProfileID
+	PlayerDisplayName       string
+	PlayerBindingGeneration int
+	// WalkUpEnabled mirrors the Player Profile's walk-up browsing policy (ADR-0240 D7).
+	WalkUpEnabled bool
+	// ClientCapabilities holds the client capabilities declared for the current
+	// connection (from its compatibility contract).
+	ClientCapabilities []string
+}
+
+type clientCapabilitiesContextKey struct{}
+
+// WithClientCapabilities attaches the connection's declared client capabilities
+// to ctx for per-request Scope resolution.
+func WithClientCapabilities(ctx context.Context, capabilities []string) context.Context {
+	return context.WithValue(ctx, clientCapabilitiesContextKey{}, slices.Clone(capabilities))
+}
+
+// ClientCapabilitiesFromContext returns the declared client capabilities
+// attached to ctx, if any.
+func ClientCapabilitiesFromContext(ctx context.Context) ([]string, bool) {
+	caps, ok := ctx.Value(clientCapabilitiesContextKey{}).([]string)
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(caps), true
+}
+
+// IsPlayerBound reports whether the Scope belongs to a player-bound Device or
+// a Player Profile Session.
+func (s Scope) IsPlayerBound() bool {
+	return s.PlayerProfileID != "" || s.Profile == store.ProfilePlayer
+}
+
+// HasClientCapability reports whether the connection declared capability.
+func (s Scope) HasClientCapability(capability string) bool {
+	return slices.Contains(s.ClientCapabilities, capability)
 }
 
 // Service resolves sessions.
 type Service struct {
-	store *store.Store
-	now   func() time.Time
-	// certificationScales maps plugin ID → that plugin's ordered
-	// certification scale (low→high), injected at wiring time from the
-	// activated bundles. It resolves a stored ceiling value into the
-	// allowed-value prefix; a ceiling against an unknown scale or value
-	// resolves fail-closed (no certified Media allowed).
-	certificationScales      map[string][]string
+	store                    *store.Store
+	now                      func() time.Time
 	integrationAttemptSecret []byte
 	integrationIPSecret      []byte
+	playerDisplaySecret      []byte
 	// beforeAdminGrant, when non-nil, runs in BeginAdminSession after the
 	// owner and password checks and before the window is written. Test seam
 	// for the ownership-transfer race; nil in production.
@@ -217,6 +265,7 @@ func NewServiceWithClock(st *store.Store, now func() time.Time) *Service {
 	return &Service{
 		store: st, now: now, integrationAttemptSecret: secret,
 		integrationIPSecret: deriveIntegrationAttemptSecret(secret, integrationIPThrottleInfo),
+		playerDisplaySecret: deriveIntegrationAttemptSecret(secret, playerDisplayHandleInfo),
 	}
 }
 
@@ -229,6 +278,46 @@ func (s *Service) SetIntegrationAttemptSecret(secret []byte) {
 	}
 	s.integrationAttemptSecret = deriveIntegrationAttemptSecret(secret, integrationAttemptPseudonymInfo)
 	s.integrationIPSecret = deriveIntegrationAttemptSecret(secret, integrationIPThrottleInfo)
+	s.playerDisplaySecret = deriveIntegrationAttemptSecret(secret, playerDisplayHandleInfo)
+}
+
+// PlayerDisplayHandle derives an opaque, stable handle for a player-bound
+// Device ID using the server's HMAC key (ADR-0240 D9).
+func (s *Service) PlayerDisplayHandle(deviceID store.DeviceID) string {
+	if deviceID == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, s.playerDisplaySecret)
+	mac.Write([]byte("player-display:"))
+	mac.Write([]byte(deviceID))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// PlayerProfilePlaybackFilter builds the PlaybackFilter for a Player Profile
+// from its stored Library access list and certification ceilings, with Revealed
+// always false (ADR-0240 D1, D4).
+func (s *Service) PlayerProfilePlaybackFilter(ctx context.Context, profileID store.ProfileID) (store.LibraryFilter, error) {
+	if s == nil || s.store == nil {
+		return store.LibraryFilter{}, errors.New("auth store unavailable")
+	}
+	profile, err := s.store.Profile(ctx, profileID)
+	if err != nil {
+		return store.LibraryFilter{}, err
+	}
+	if profile.Disabled {
+		return store.LibraryFilter{}, store.ErrProfileDisabled
+	}
+	if profile.Kind != store.ProfilePlayer {
+		return store.LibraryFilter{}, store.ValidationError("target profile must be kind player")
+	}
+	playerScope := Scope{
+		ProfileID:     profile.ID,
+		Profile:       profile.Kind,
+		Revealed:      false,
+		LibraryIDs:    profile.Library,
+		Certification: s.CertificationConstraints(profile.CertificationCeilings),
+	}
+	return playerScope.PlaybackFilter(), nil
 }
 
 func deriveIntegrationAttemptSecret(secret []byte, info string) []byte {
@@ -242,34 +331,12 @@ func deriveIntegrationAttemptSecret(secret []byte, info string) []byte {
 // SetCertificationScales wires the activated plugins' ordered certification
 // scales (plugin ID → values, low→high). Called once at wiring time.
 func (s *Service) SetCertificationScales(scales map[string][]string) {
-	s.certificationScales = scales
+	s.store.SetCertificationScales(scales)
 }
 
-// CertificationConstraints resolves a Profile's stored ceilings against the
-// wired scales: the allowed set is the scale prefix up to and including the
-// ceiling. A ceiling whose plugin scale is unknown, or whose value is not on
-// the scale, yields an empty allowed set — fail-closed, consistent with the
-// unrated-blocked-by-default posture.
+// CertificationConstraints resolves a Profile's ceilings against the active plugin scales.
 func (s *Service) CertificationConstraints(ceilings []store.ProfileCertificationCeiling) []store.CertificationConstraint {
-	if len(ceilings) == 0 {
-		return nil
-	}
-	constraints := make([]store.CertificationConstraint, 0, len(ceilings))
-	for _, ceiling := range ceilings {
-		constraint := store.CertificationConstraint{
-			PluginID:     ceiling.PluginID,
-			AllowUnrated: ceiling.AllowUnrated,
-			Locked:       ceiling.FilterVisibility == "locked",
-		}
-		for i, value := range s.certificationScales[ceiling.PluginID] {
-			if value == ceiling.Ceiling {
-				constraint.Allowed = append([]string(nil), s.certificationScales[ceiling.PluginID][:i+1]...)
-				break
-			}
-		}
-		constraints = append(constraints, constraint)
-	}
-	return constraints
+	return s.store.CertificationConstraints(ceilings)
 }
 
 // AddToQueue checks the authenticated scope again in the queue write transaction.
@@ -428,6 +495,7 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 	}
 	scope.DeviceRole = ""
 	scope.ProfileID = profile.ID
+	scope.OwnerID = profile.OwnerID
 	scope.Profile = profile.Kind
 	scope.LibraryIDs = profile.Library
 	scope.Certification = s.CertificationConstraints(profile.CertificationCeilings)
@@ -437,14 +505,17 @@ func (s *Service) ScopeFromScopedKey(ctx context.Context, key string) (Scope, er
 	return scope, nil
 }
 
+var errDevicePlayerBinding = errors.New("session profile does not match device player binding")
+
 // ReauthorizeProfileScope rebuilds a Profile-bound scope's authorization from
 // profile, that Profile's current record, so a policy change after the scope
 // was resolved applies to what a long-running holder (an Offline Pack build)
 // still reads. A disabled Profile, or a managed one outside its access
 // schedule, is refused; the Library grants, certification ceilings and access
 // grants are re-derived as a session of the Profile would resolve them, and
-// Reveal and admin authority can only narrow. The session and device are not
-// re-checked.
+// Reveal and admin authority can only narrow. The Device must remain enrolled.
+// A captured Reveal requires a live, revealed session still bound to the
+// same Profile and Device.
 func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, profile store.Profile) (Scope, error) {
 	if scope.ProfileID == "" || profile.ID != scope.ProfileID {
 		return Scope{}, errors.New("profile does not match the scope")
@@ -452,14 +523,36 @@ func (s *Service) ReauthorizeProfileScope(ctx context.Context, scope Scope, prof
 	if profile.Disabled {
 		return Scope{}, store.ErrProfileDisabled
 	}
+	device, err := s.store.Device(ctx, scope.DeviceID)
+	if err != nil {
+		return Scope{}, err
+	}
+	if device.Revoked {
+		return Scope{}, store.ErrDeviceRevoked
+	}
+	// ADR-0240 ends the Device's sessions when its binding changes. A
+	// long-running scope can outlive those sessions, including on unbind.
+	if device.PlayerBindingGeneration != scope.PlayerBindingGeneration ||
+		(device.PlayerProfileID != "" && profile.ID != device.PlayerProfileID) {
+		return Scope{}, errDevicePlayerBinding
+	}
 	if err := s.enforceProfileAccessSchedule(ctx, profile, scope.SessionID); err != nil {
 		return Scope{}, err
 	}
 	scope.Profile = profile.Kind
+	if profile.Kind == store.ProfilePlayer {
+		scope.WalkUpEnabled = profile.WalkUpEnabled
+	}
 	if profile.Kind != store.ProfileAdult {
 		scope.Revealed = false
 		scope.Admin = false
 		scope.AdminUntil = time.Time{}
+	} else if scope.Revealed {
+		live, err := s.Scope(ctx, scope.SessionID)
+		scope.Revealed = err == nil && live.ProfileID == profile.ID && live.DeviceID == scope.DeviceID && live.Revealed
+		if scope.Revealed {
+			scope.ExpiresAt = live.ExpiresAt
+		}
 	}
 	if !scope.AllLibraries {
 		scope.LibraryIDs = append([]store.LibraryID(nil), profile.Library...)
@@ -524,7 +617,7 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	if !session.ExpiresAt.IsZero() && !s.now().Before(session.ExpiresAt) {
 		noteCredentialRefusal(ctx, RefusalSessionExpired)
-		return Scope{}, errors.New("session expired")
+		return Scope{}, store.ErrSessionExpired
 	}
 	if session.Kind != store.SessionKindEnrolled {
 		noteCredentialRefusal(ctx, RefusalIntegrationRestricted)
@@ -549,7 +642,20 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	}
 	if device.Revoked {
 		noteCredentialRefusal(ctx, RefusalDeviceRevoked)
-		return Scope{}, errors.New("device revoked")
+		return Scope{}, store.ErrDeviceRevoked
+	}
+	if device.PlayerProfileID != "" && session.ProfileID != device.PlayerProfileID {
+		noteCredentialRefusal(ctx, RefusalSessionInvalid)
+		return Scope{}, store.ErrSessionProfileMismatch
+	}
+	if device.PlayerBindingGeneration != 0 {
+		// A binding change between the session and Device reads can pair an
+		// ended session with a newer generation. Binding changes delete the
+		// sessions in the same transaction as incrementing the generation.
+		if _, err := s.store.Session(ctx, session.ID); err != nil {
+			noteCredentialRefusal(ctx, RefusalSessionInvalid)
+			return Scope{}, err
+		}
 	}
 	profile, err := s.store.Profile(ctx, session.ProfileID)
 	if err != nil {
@@ -566,7 +672,9 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	// schedule and resolves normally; only a managed Profile with windows that
 	// exclude the current instant is refused. Evaluated in server-local time to
 	// match the Scheduler's server-timezone-at-rest posture.
-	if profile.Kind == store.ProfileManaged {
+	// An operation that only raises or reads the session's own extension
+	// request skips the gate, so an ended window can still ask for more time.
+	if profile.Kind == store.ProfileManaged && !extensionRequestOnly(ctx) {
 		if err := s.enforceProfileAccessSchedule(ctx, profile, session.ID); err != nil {
 			noteCredentialRefusal(ctx, RefusalOutsideSchedule)
 			if errors.Is(err, ErrAccessOutsideSchedule) {
@@ -593,21 +701,41 @@ func (s *Service) scope(ctx context.Context, sessionID store.SessionID, credenti
 	if profile.Kind == store.ProfileManaged {
 		grantedIDs, _ = s.store.GrantedMediaIDsForProfile(ctx, profile.ID)
 	}
+	var clientCaps []string
+	if caps, ok := ClientCapabilitiesFromContext(ctx); ok {
+		clientCaps = caps
+	}
+	// ADR-0240: a player-bound Device or Player Profile Session acts as a viewer
+	// whatever role the Device stored; the stored role is kept for unbinding.
+	role := device.Role
+	if device.PlayerProfileID != "" || profile.Kind == store.ProfilePlayer {
+		role = store.DeviceRoleViewer
+		adminUntil = time.Time{}
+	}
 	return Scope{
-		SessionID:         session.ID,
-		SessionKind:       session.Kind,
-		DeviceID:          session.DeviceID,
-		DeviceRole:        device.Role,
-		DistributionClass: device.DistributionClass,
-		ProfileID:         profile.ID,
-		Profile:           profile.Kind,
-		Revealed:          revealed,
-		Admin:             !adminUntil.IsZero(),
-		AdminUntil:        adminUntil,
-		ExpiresAt:         session.ExpiresAt,
-		LibraryIDs:        profile.Library,
-		Certification:     s.CertificationConstraints(profile.CertificationCeilings),
-		GrantedMediaIDs:   grantedIDs,
+		SessionID:               session.ID,
+		SessionKind:             session.Kind,
+		DeviceID:                session.DeviceID,
+		DeviceRole:              role,
+		EnrolledDeviceRole:      device.Role,
+		DistributionClass:       device.DistributionClass,
+		DeviceSurface:           device.Surface,
+		PlayerProfileID:         device.PlayerProfileID,
+		PlayerDisplayName:       device.PlayerDisplayName,
+		PlayerBindingGeneration: device.PlayerBindingGeneration,
+		WalkUpEnabled:           profile.WalkUpEnabled,
+		ClientCapabilities:      clientCaps,
+		ProfileID:               profile.ID,
+		OwnerID:                 profile.OwnerID,
+		SessionFixed:            session.ProfileFixed,
+		Profile:                 profile.Kind,
+		Revealed:                revealed,
+		Admin:                   !adminUntil.IsZero(),
+		AdminUntil:              adminUntil,
+		ExpiresAt:               session.ExpiresAt,
+		LibraryIDs:              profile.Library,
+		Certification:           s.CertificationConstraints(profile.CertificationCeilings),
+		GrantedMediaIDs:         grantedIDs,
 	}, nil
 }
 
@@ -836,6 +964,7 @@ func (s *Service) IntegrationScope(ctx context.Context, token string, required s
 	}
 	bearer.SessionKind = store.SessionKindIntegration
 	bearer.ProfileID, bearer.Profile, bearer.LibraryIDs = profile.ID, profile.Kind, profile.Library
+	bearer.OwnerID = profile.OwnerID
 	bearer.Certification = s.CertificationConstraints(profile.CertificationCeilings)
 	return bearer, nil
 }
@@ -1227,7 +1356,17 @@ func (s Scope) LibraryFilter() store.LibraryFilter {
 		Revealed:        s.Revealed,
 		Certification:   s.Certification,
 		GrantedMediaIDs: s.GrantedMediaIDs,
+		ViewerProfileID: s.ProfileID,
 	}
+}
+
+// LibraryWriteFilter binds the request policy and its resolver requirements for
+// rechecking under the catalog writer.
+func (s Scope) LibraryWriteFilter(requirements store.LibraryWriteRequirements) store.LibraryFilter {
+	if s.APITokenID != "" {
+		return s.LibraryFilter().WithAPITokenWriteScope(s.APITokenID)
+	}
+	return s.LibraryFilter().WithWriteScope(s.ProfileID, s.SessionID, requirements)
 }
 
 // PlaybackFilter returns a LibraryFilter with PlaybackGate set, which causes

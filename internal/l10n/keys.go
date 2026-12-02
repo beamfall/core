@@ -8,6 +8,11 @@ type Key string
 const WorkflowCapabilityDisabled Key = "workflow.capability_disabled"
 
 const (
+	FeedSearchInvalidURL Key = "feed_search.invalid_url"
+	FeedSearchThrottled  Key = "feed_search.throttled"
+)
+
+const (
 	InvalidMediaRelation         Key = "media_relation.invalid_input"
 	OperatorRelationUndoConflict Key = "media_relation.undo_conflict"
 )
@@ -31,6 +36,8 @@ const (
 
 // Notification inbox titles, rendered per request from the notification kind.
 const (
+	NotificationSubscriptionNewTitle  Key = "notification.subscription_new.title"
+	NotificationInvalidQuietHours     Key = "notification.invalid_quiet_hours"
 	NotificationAccessRequestTitle    Key = "notification.access_request.title"
 	NotificationExtensionRequestTitle Key = "notification.extension_request.title"
 	NotificationWatchPartyInviteTitle Key = "notification.watch_party_invite.title"
@@ -38,12 +45,13 @@ const (
 	WatchPartyParticipantFallback     Key = "watch_party.participant_fallback"
 )
 
-// Library folder check refusals (CORE-1598), shown next to the folder field.
+// Library folder check refusals (CORE-1598, CORE-1202), shown next to the folder field.
 const (
 	LibraryRootMissing    Key = "library_root.missing"
 	LibraryRootCantOpen   Key = "library_root.cant_open"
 	LibraryRootNotFolder  Key = "library_root.not_folder"
 	LibraryRootUnreadable Key = "library_root.unreadable"
+	LibraryRootOverlaps   Key = "library_root.overlaps"
 )
 
 // Setup and sign-in hints sent with the lan_hostname_not_allowed code (CORE-1600).
@@ -55,6 +63,13 @@ const (
 // Home shelf titles added after CORE-2102, rendered into every shipped locale
 // of the manifest's LocaleString (CORE-2822).
 const ManifestShelfNextUp Key = "manifest.shelf.next_up"
+const ManifestShelfContinueListening Key = "manifest.shelf.continue_listening"
+
+// Home Focus generated shelf titles (CORE-3664).
+const (
+	ManifestShelfFocusSubscriptionNew Key = "manifest.shelf.focus_subscription_new"
+	ManifestShelfFocusFavorites       Key = "manifest.shelf.focus_favorites"
+)
 
 // Station explanations (ADR-0098 area 5, CORE-2772): why an item joined a
 // generated Station, and the Station-level scarcity note.

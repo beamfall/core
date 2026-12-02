@@ -34,7 +34,10 @@ export const PREF_KEYS = {
   recommendOptIn: "recommend.opt-in",
   playbackSpeedDefault: "playback.speed-default",
   trimSilence: "playback.trim-silence",
-  skipInterval: "playback.skip-interval",
+  skipInterval: "playback.skip-interval", // Legacy symmetric choice and collection overrides.
+  skipBack: "playback.skip-back",
+  skipForward: "playback.skip-forward",
+  smartRewind: "playback.smart-rewind",
   downstreamAudio: "playback.downstream-audio",
   reduceMotion: "a11y.reduce-motion",
   // Pre-play queue opt-in and suggested-item count (CORE-1701, graph_preplay.go).
@@ -58,6 +61,9 @@ export const PREF_KEYS = {
   // Theme preset and reserved accent (CORE-1179, ADR-0231 D10); the scheme stays on the device.
   themePreset: THEME_PREF_KEYS.preset,
   themeAccent: THEME_PREF_KEYS.accent,
+  // Experience Lens startup behavior and last active mode per Profile.
+  experienceLaunch: "web.experience-launch",
+  experienceLastMode: "web.experience-last-mode",
 } as const;
 
 export type PrefKey = (typeof PREF_KEYS)[keyof typeof PREF_KEYS];
@@ -94,9 +100,44 @@ export function containerSpeedKey(entityID: string): string {
   const key = `playback.speed.container.${encodeURIComponent(entityID)}`;
   return key.length <= 200 ? key : "";
 }
+/**
+ * The speed one Profile keeps for one Media item, such as an audiobook
+ * (CORE-3012): it outranks the container override and the Profile default, so
+ * every client of the Profile resumes that item at the same speed. "" when the
+ * Media id would push the key past the server's 200-character limit.
+ */
+export function mediaSpeedKey(mediaID: string): string {
+  if (!mediaID) return "";
+  const key = `playback.speed.media.${encodeURIComponent(mediaID)}`;
+  return key.length <= 200 ? key : "";
+}
+/** The offset choices (seconds) the container skip menus offer; any stored 1..MAX is honoured. */
+export const CONTAINER_SKIP_CHOICES = [0, 5, 10, 15, 30, 45, 60, 90] as const;
+export const CONTAINER_SKIP_MAX = 600;
+export type ContainerSkipEdge = "first" | "last";
+
+/**
+ * The seconds skipped at the start or end of every item of one container
+ * Entity (CORE-3670), stored beside its speed in the Profile's own
+ * preferences so it follows the listener across devices. "" when the Entity
+ * id would push the key past the server's 200-character limit.
+ */
+export function containerSkipKey(edge: ContainerSkipEdge, entityID: string): string {
+  if (!entityID) return "";
+  const key = `playback.skip-${edge}.container.${encodeURIComponent(entityID)}`;
+  return key.length <= 200 ? key : "";
+}
+
+/** A stored offset as whole seconds: 0 when absent, malformed or out of 1..MAX. */
+export function parseContainerSkip(raw: string | undefined): number {
+  if (!raw || !/^\d{1,4}$/.test(raw)) return 0;
+  const value = Number(raw);
+  return value >= 1 && value <= CONTAINER_SKIP_MAX ? value : 0;
+}
 export const SKIP_INTERVALS = ["10", "15", "30", "45", "60"] as const;
 export type SkipInterval = (typeof SKIP_INTERVALS)[number];
-export const SKIP_INTERVAL_DEFAULT: SkipInterval = "10";
+export const SKIP_INTERVAL_DEFAULT = "default";
+export type SkipChoice = SkipInterval | typeof SKIP_INTERVAL_DEFAULT;
 export const DOWNSTREAM_AUDIO_MODES = ["stereo", "surround"] as const;
 export type DownstreamAudioMode = (typeof DOWNSTREAM_AUDIO_MODES)[number];
 export const DOWNSTREAM_AUDIO_DEFAULT: DownstreamAudioMode = "stereo";
@@ -129,7 +170,9 @@ export interface ViewerPreferences {
   showUnplayedDetails: boolean;
   playbackSpeed: PlaybackSpeed;
   trimSilence: boolean;
-  skipInterval: SkipInterval;
+  skipBack: SkipChoice;
+  skipForward: SkipChoice;
+  smartRewind: boolean;
   downstreamAudio: DownstreamAudioMode;
   /** Autoplayed items in a row before the prompt; 0 means never ask. */
   stillWatchingAfter: number;
@@ -167,15 +210,13 @@ function speed(map: Map<string, string>): PlaybackSpeed {
   return parsePlaybackSpeed(map.get(PREF_KEYS.playbackSpeedDefault)) || PLAYBACK_SPEED_DEFAULT;
 }
 
-function interval(
-  map: Map<string, string>,
-  key: string,
-  fallback = SKIP_INTERVAL_DEFAULT,
-): SkipInterval {
-  const raw = map.get(key);
-  return (SKIP_INTERVALS as readonly string[]).includes(raw ?? "")
-    ? (raw as SkipInterval)
-    : fallback;
+function parseSkipInterval(value: string | undefined): SkipInterval | "" {
+  return (SKIP_INTERVALS as readonly string[]).includes(value ?? "") ? (value as SkipInterval) : "";
+}
+
+function skipChoice(value: string | undefined, legacy: SkipInterval | ""): SkipChoice {
+  if (value === SKIP_INTERVAL_DEFAULT) return value;
+  return parseSkipInterval(value) || legacy || SKIP_INTERVAL_DEFAULT;
 }
 
 export function skipIntervalOverrideKey(showID: string): string {
@@ -183,19 +224,18 @@ export function skipIntervalOverrideKey(showID: string): string {
 }
 
 export function skipIntervalOverrideValue(prefs: ClientPref[], showID: string): SkipInterval | "" {
-  const value = prefs.find((pref) => pref.key === skipIntervalOverrideKey(showID))?.value ?? "";
-  return (SKIP_INTERVALS as readonly string[]).includes(value) ? (value as SkipInterval) : "";
+  return parseSkipInterval(
+    prefs.find((pref) => pref.key === skipIntervalOverrideKey(showID))?.value,
+  );
 }
 
 /**
  * resolvePreferences folds a raw clientPrefs list into the typed preference
- * set, defaulting every field to its opt-out posture. An unknown or malformed
- * value resolves to the default (fail-closed for the booleans, matching the
- * server's autoSkipPrefs).
+ * set. Missing and unrecognized values use the default for each preference.
  */
-export function resolvePreferences(prefs: ClientPref[], showID = ""): ViewerPreferences {
+export function resolvePreferences(prefs: ClientPref[]): ViewerPreferences {
   const map = new Map(prefs.map((p) => [p.key, p.value]));
-  const globalSkipInterval = interval(map, PREF_KEYS.skipInterval);
+  const legacySkip = parseSkipInterval(map.get(PREF_KEYS.skipInterval));
   return {
     autoSkipIntro: bool(map, PREF_KEYS.autoSkipIntro),
     autoSkipRecap: bool(map, PREF_KEYS.autoSkipRecap),
@@ -207,13 +247,35 @@ export function resolvePreferences(prefs: ClientPref[], showID = ""): ViewerPref
     showUnplayedDetails: bool(map, PREF_KEYS.showUnplayedDetails),
     playbackSpeed: speed(map),
     trimSilence: bool(map, PREF_KEYS.trimSilence),
-    skipInterval: showID
-      ? interval(map, skipIntervalOverrideKey(showID), globalSkipInterval)
-      : globalSkipInterval,
+    skipBack: skipChoice(map.get(PREF_KEYS.skipBack), legacySkip),
+    skipForward: skipChoice(map.get(PREF_KEYS.skipForward), legacySkip),
+    smartRewind: map.get(PREF_KEYS.smartRewind) !== "off",
     downstreamAudio: downstreamAudio(map),
     stillWatchingAfter: parseStillWatchingAfter(map.get(PREF_KEYS.stillWatchingAfter)),
     prePlayEnabled: bool(map, PREF_KEYS.prePlayEnabled),
     prePlayExtras: prePlayExtras(map),
+  };
+}
+
+/** Resolve both directions for the current item, honoring the existing collection override. */
+export function resolveSkipIntervals(
+  prefs: Pick<ViewerPreferences, "skipBack" | "skipForward">,
+  resumableAudio: boolean,
+  collectionOverride: SkipInterval | "",
+): { skipBack: number; skipForward: number } {
+  return {
+    skipBack: Number(
+      collectionOverride ||
+        (prefs.skipBack === SKIP_INTERVAL_DEFAULT ? (resumableAudio ? 15 : 10) : prefs.skipBack),
+    ),
+    skipForward: Number(
+      collectionOverride ||
+        (prefs.skipForward === SKIP_INTERVAL_DEFAULT
+          ? resumableAudio
+            ? 30
+            : 10
+          : prefs.skipForward),
+    ),
   };
 }
 

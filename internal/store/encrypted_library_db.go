@@ -102,6 +102,11 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// A plane can start sealed after a restart. Invalidate its previous
+	// download grants before making it available again.
+	if err := s.invalidateOfflinePackDownloadGrantsForLibraryLocked(ctx, libraryID); err != nil {
+		return err
+	}
 	paths := s.encryptedLibraryDBPaths(libraryID)
 	if err := os.MkdirAll(filepath.Dir(paths.ciphertext), 0o700); err != nil {
 		return err
@@ -166,13 +171,43 @@ func (s *Store) UnsealEncryptedLibraryDB(ctx context.Context, libraryID LibraryI
 	// so the Library stays Sealed until an explicit lifecycle repair succeeds,
 	// rather than serving a plane whose derivatives are unaccounted for.
 	if reconciler != nil {
-		liveKeys, err := s.snapshotEncryptedLibraryMediaLocked(ctx, s.encryptedDBs[libraryID])
+		err := s.reconcileArtworkCandidatePreviewsLocked(ctx)
+		var keys []MediaDerivativeKey
 		if err == nil {
-			err = reconciler.ReconcileEncryptedDerivatives(ctx, libraryID, liveKeys)
+			keys, err = s.snapshotEncryptedLibraryMediaLocked(ctx, s.encryptedDBs[libraryID])
+		}
+		if err == nil {
+			err = reconciler.ReconcileEncryptedDerivatives(ctx, libraryID, keys)
 		}
 		if err != nil {
 			return s.unwindEncryptedLibraryUnsealLocked(libraryID, reader, writer, paths.working, err)
 		}
+	}
+	// Last, and in two phases so no failure can unwind rows already removed
+	// from catalog.db: every evacuation (CORE-0768 plaintext rows, CORE-0706
+	// identification state and Unmatched Records) copies onto this plane first, then one shared
+	// transaction deletes them all. A failure in either phase unwinds with
+	// catalog.db still holding every row, and the next unseal retries. Profile
+	// footprint erasures owed since the last seal apply first; their markers
+	// clear in that same shared transaction.
+	erasure, err := s.planeErasureEvacuationLocked(ctx, plane)
+	if err != nil {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, reader, writer, paths.working, err)
+	}
+	plaintext, err := s.copyPlaintextEncryptedLibraryRowsLocked(ctx, plane)
+	if err != nil {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, reader, writer, paths.working, err)
+	}
+	identification, err := s.copyIdentificationStateLocked(ctx, plane)
+	if err != nil {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, reader, writer, paths.working, err)
+	}
+	unmatched, err := s.copyUnmatchedReviewStateLocked(ctx, plane)
+	if err != nil {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, reader, writer, paths.working, err)
+	}
+	if err := s.commitEvacuationPlansLocked(ctx, libraryID, erasure, plaintext, identification, unmatched); err != nil {
+		return s.unwindEncryptedLibraryUnsealLocked(libraryID, reader, writer, paths.working, err)
 	}
 	return nil
 }
@@ -227,6 +262,11 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 	}
 	if !s.encryptedDBLifecycleEnable {
 		return ErrEncryptedLibraryDBDisabled
+	}
+	// Commit invalidation before closing the plane. The same store lock
+	// excludes grant creation and consumption until the seal finishes.
+	if err := s.invalidateOfflinePackDownloadGrantsForLibraryLocked(ctx, libraryID); err != nil {
+		return err
 	}
 	db := s.encryptedDBs[libraryID]
 	if db == nil {
@@ -340,10 +380,15 @@ func migrateEncryptedLibrary(ctx context.Context, logger *slog.Logger, db *sql.D
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return migrateWithBackup(ctx, logger, db, workingPath, encryptedLibraryDBLabel, encryptedLibraryMigrations, "migrate/encrypted_library", backupDir,
+	set, err := loadEncryptedLibraryMigrations()
+	if err != nil {
+		return err
+	}
+	_, err = set.migrate(ctx, logger, db, workingPath, encryptedLibraryDBLabel, backupDir,
 		func(ctx context.Context, logger *slog.Logger, db *sql.DB, dbPath string, name string, backupDir string) error {
 			return backupEncryptedLibraryCiphertext(ctx, logger, ciphertextPath, name, backupDir)
 		})
+	return err
 }
 
 func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, ciphertextPath, name, backupDir string) error {
@@ -408,6 +453,22 @@ func (s *Store) reconcileEncryptedLibraryDBs(ctx context.Context) error {
 
 func (s *Store) repairEncryptedLibraryPlaintextQuarantineLocked(ctx context.Context, libraryID LibraryID, cipher EncryptedLibraryDBCipher) error {
 	paths := s.encryptedLibraryDBPaths(libraryID)
+	switch _, err := os.Stat(paths.working); {
+	case err == nil:
+		// Recover and checkpoint any committed WAL frames before sealing so a
+		// crash between a protected-plane commit and cleanup cannot lose data.
+		writer, err := openEncryptedLibrarySQLiteWriter(paths.working)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
+		}
+		_, checkpointErr := writer.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		closeErr := writer.Close()
+		if err := errors.Join(checkpointErr, closeErr); err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
+		}
+	case !os.IsNotExist(err):
+		return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
+	}
 	if err := cipher.SealDBFile(ctx, libraryID, paths.working, paths.ciphertext); err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
 	}

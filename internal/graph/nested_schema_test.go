@@ -3,6 +3,7 @@ package graph
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -109,7 +110,11 @@ func cmpStr(a, b string) int {
 
 func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 	si := topLevel(t, "sourceitems")
-	wantNames := []string{"entityFilter", "entityID", "entityKind", "excludeEditionGroupOf", "fieldFilters", "filters", "kind", "libraryID", "limit", "mode", "offset", "query", "seed", "value"}
+	wantNames := []string{
+		"creditRole", "entityFilter", "entityID", "entityKind", "excludeEditionGroupOf", "fieldFilters", "filters",
+		"home", "homeFocus", "kind", "layoutID", "libraryID", "libraryIDs", "limit", "mode", "offset", "playedAfter",
+		"playedBefore", "progressFilter", "query", "sectionID", "seed", "sortCreditRole", "sortKey", "timeZone", "value",
+	}
 	if got := argumentNames(si.Arguments); !slices.Equal(got, wantNames) {
 		t.Fatalf("sourceItems arguments = %v, want %v", got, wantNames)
 	}
@@ -122,7 +127,14 @@ func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 		t.Fatalf("media arguments = %#v, want %#v", media.Arguments, want)
 	}
 	searchResult := topLevel(t, "searchresult")
-	want := []NestedArgument{{Name: "limit", Kind: "int", Optional: true}, {Name: "mode", Kind: "string", Optional: true, Enum: []string{"auto", "keyword", "recommend", "semantic"}}, {Name: "offset", Kind: "int", Optional: true}, {Name: "query", Kind: "string", Optional: true}}
+	want := []NestedArgument{
+		{Name: "libraryIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "mode", Kind: "string", Optional: true, Enum: []string{"auto", "keyword", "recommend", "semantic"}},
+		{Name: "offset", Kind: "int", Optional: true},
+		{Name: "query", Kind: "string", Optional: true},
+		{Name: "timeZone", Kind: "string", Optional: true},
+	}
 	if !reflect.DeepEqual(searchResult.Arguments, want) {
 		t.Fatalf("searchResult arguments = %#v, want %#v", searchResult.Arguments, want)
 	}
@@ -147,15 +159,17 @@ func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 // CORE-2398 so a card can state its rating, and `audienceScoreLabel` and
 // `audienceScoreVotes` by CORE-2415 so it can name the score's source, and
 // `container` by CORE-2524 so it can name and group by what holds it, and
-// `playsAlone` by CORE-3147 so a client never queues past it. Any
-// further field must be added
+// `playsAlone` by CORE-3147 so a client never queues past it, and
+// `placeholderIcon` by CORE-3336 so an artless card draws its plugin's icon, and
+// `selectPlays` by CORE-3307 so a client plays it on Select. Any further
+// field must be added
 // the same way, alongside the golden.
 func TestNestedSchemaSourceItemShape(t *testing.T) {
 	si := topLevel(t, "sourceitems")
 	if si.Kind != "object" {
 		t.Fatalf("sourceItems kind = %q, want object", si.Kind)
 	}
-	want := []string{"artwork", "artworkSlots", "audienceScore", "audienceScoreLabel", "audienceScoreVotes", "byline", "certification", "container", "durationSeconds", "engagement", "id", "index", "kind", "libraryID", "locked", "mediaClass", "muted", "playsAlone", "restricted", "sequence", "subtitle", "summary", "title", "year"}
+	want := []string{"artwork", "artworkSlots", "audienceScore", "audienceScoreLabel", "audienceScoreVotes", "byline", "certification", "container", "durationSeconds", "engagement", "id", "index", "kind", "libraryID", "locked", "mediaClass", "muted", "placeholderIcon", "playsAlone", "restricted", "selectPlays", "sequence", "subtitle", "summary", "title", "year"}
 	if got := childNames(si.Children); !slices.Equal(got, want) {
 		t.Fatalf("sourceItems fields = %v, want %v", got, want)
 	}
@@ -192,7 +206,9 @@ func TestNestedSchemaSourceItemOptionalFields(t *testing.T) {
 		"libraryID":          true,
 		"locked":             true,
 		"muted":              true,
+		"placeholderIcon":    true,
 		"playsAlone":         true,
+		"selectPlays":        true,
 		"restricted":         true,
 		"summary":            true,
 		"title":              false,
@@ -300,5 +316,50 @@ func TestNestedSchemaHasCorrectedRecursiveMetadata(t *testing.T) {
 	children := nestedChild(t, topLevel(t, "foldertree").Children, "children")
 	if children.Elem == nil || children.Elem.Kind != "object" || !children.Elem.Recursive {
 		t.Fatalf("candidate foldertree.children = %+v, want recursive object element", children)
+	}
+}
+
+// CORE-3367: libraryItems publishes its open "field:<name>" sort beside the
+// closed enum, and libraryEntities, which refuses that form, does not.
+func TestLibraryItemsPublishesFieldSort(t *testing.T) {
+	sort := nestedArgument(t, topLevel(t, "libraryitems").Arguments, "sort")
+	if !slices.Equal(sort.Prefixes, []string{"field:"}) || !slices.Contains(sort.Enum, "title") {
+		t.Fatalf("libraryItems sort = %+v, want title in enum and field: prefix", sort)
+	}
+	if entities := nestedArgument(t, topLevel(t, "libraryentities").Arguments, "sort"); len(entities.Prefixes) != 0 {
+		t.Fatalf("libraryEntities sort prefixes = %v, want none", entities.Prefixes)
+	}
+	for _, line := range catalogArguments("libraryitems") {
+		if strings.HasPrefix(line, "sort: ") {
+			if !strings.Contains(line, "|field:<name>)") {
+				t.Fatalf("catalog sort = %q, want field:<name>", line)
+			}
+			return
+		}
+	}
+	t.Fatal("catalog libraryItems has no sort argument")
+}
+
+// TestNestedSchemaPublishesTheHistoryGuardArguments pins CORE-3619: the offline
+// history guard is wire contract, so reportPlayback and deleteMyEngagement
+// publish their arguments, guard fields included, in the nested schema.
+func TestNestedSchemaPublishesTheHistoryGuardArguments(t *testing.T) {
+	want := map[string][]string{
+		"reportplayback":     {"eventID", "eventTimeMS", "expectedHistoryToken", "mediaID", "positionSeconds"},
+		"deletemyengagement": {"expectedHistoryToken", "pin", "scope"},
+	}
+	for field, names := range want {
+		got := map[string]bool{}
+		for _, arg := range topLevel(t, field).Arguments {
+			got[arg.Name] = arg.Optional
+			if arg.Name == "expectedHistoryToken" && !arg.Optional {
+				t.Errorf("%s publishes expectedHistoryToken as required", field)
+			}
+		}
+		for _, name := range names {
+			if _, ok := got[name]; !ok {
+				t.Errorf("NestedSchema() %s omits argument %q", field, name)
+			}
+		}
 	}
 }

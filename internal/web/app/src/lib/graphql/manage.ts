@@ -9,10 +9,14 @@
 import { type GraphQLOptions, graphql } from "@/lib/api";
 import type {
   ArtworkCandidate,
+  BackupBanner,
   BackupContentsInfo,
+  BackupDrillInfo,
   BackupHistoryEntry,
   BackupInfo,
   BackupKeyStatusInfo,
+  BackupStatusInfo,
+  BackupUpgradeGate,
   BatchResultInfo,
   BulkEditChangeInfo,
   BulkOpResult,
@@ -632,7 +636,7 @@ export async function runBackup(dest: string): Promise<BackupInfo> {
 }
 
 const BACKUP_HISTORY_QUERY =
-  "query BackupHistory($dest: String!) { backupHistory(dest: $dest) { directory createdAt sizeBytes valid error } }";
+  "query BackupHistory($dest: String!) { backupHistory(dest: $dest) { directory createdAt sizeBytes valid error keyFingerprint keyState } }";
 
 /**
  * BackupHistory — the published backup sets under dest, newest first, each with
@@ -771,6 +775,67 @@ export async function acknowledgeBackupKey(
     signal,
   );
   return data.acknowledgeBackupKey;
+}
+
+const BACKUP_STATUS_FIELDS =
+  "backupFailedBanner integrityFailedBanner upgradeGate updateGateClear lastIntegrityPass { at failureClass set } lastSuccess { at failureClass set } lastFailure { at failureClass set } lastIntegrityFailure { at failureClass set } lastDrill { at verified set reason }";
+
+const BACKUP_STATUS_QUERY = `query BackupStatus { backupStatus { ${BACKUP_STATUS_FIELDS} } }`;
+
+/** BackupStatus — the backup banners, recovery evidence and update gate (CORE-0778). */
+export async function fetchBackupStatus(signal?: AbortSignal): Promise<BackupStatusInfo> {
+  const data = await graphql<{ backupStatus: BackupStatusInfo }>(BACKUP_STATUS_QUERY, {}, signal);
+  return data.backupStatus;
+}
+
+const ACKNOWLEDGE_BACKUP_BANNER_MUTATION = `mutation AcknowledgeBackupBanner($banner: String!) { acknowledgeBackupBanner(banner: $banner) { ${BACKUP_STATUS_FIELDS} } }`;
+
+/** AcknowledgeBackupBanner — dismiss one failure banner until the next failure. */
+export async function acknowledgeBackupBanner(
+  banner: BackupBanner,
+  signal?: AbortSignal,
+): Promise<BackupStatusInfo> {
+  const data = await graphql<{ acknowledgeBackupBanner: BackupStatusInfo }>(
+    ACKNOWLEDGE_BACKUP_BANNER_MUTATION,
+    { banner },
+    signal,
+  );
+  return data.acknowledgeBackupBanner;
+}
+
+const SET_BACKUP_UPGRADE_GATE_MUTATION = `mutation SetBackupUpgradeGate($gate: String!) { setBackupUpgradeGate(gate: $gate) { ${BACKUP_STATUS_FIELDS} } }`;
+
+/** SetBackupUpgradeGate — choose the soft warning or the opt-in hard block. */
+export async function setBackupUpgradeGate(
+  gate: BackupUpgradeGate,
+  signal?: AbortSignal,
+): Promise<BackupStatusInfo> {
+  const data = await graphql<{ setBackupUpgradeGate: BackupStatusInfo }>(
+    SET_BACKUP_UPGRADE_GATE_MUTATION,
+    { gate },
+    signal,
+  );
+  return data.setBackupUpgradeGate;
+}
+
+const VERIFY_BACKUP_NOW_MUTATION =
+  "mutation VerifyBackupNow($envelope: String!, $backupKey: String!) { verifyBackupNow(envelope: $envelope, backupKey: $backupKey) { at verified set reason backupCreatedAt databases libraries durationMs } }";
+
+/**
+ * VerifyBackupNow — the restore drill (ADR-0192 §5 L3). The key travels only in
+ * this request; the response never carries it.
+ */
+export async function verifyBackupNow(
+  envelope: string,
+  backupKey: string,
+  signal?: AbortSignal,
+): Promise<BackupDrillInfo> {
+  const data = await graphql<{ verifyBackupNow: BackupDrillInfo }>(
+    VERIFY_BACKUP_NOW_MUTATION,
+    { envelope, backupKey },
+    signal,
+  );
+  return data.verifyBackupNow;
 }
 
 const METADATA_EXPORT_QUERY =
@@ -1098,7 +1163,7 @@ export async function addSubscription(vars: {
 
 const SMART_COLLECTION_FIELDS = "id libraryID name sourceExpr sortExpr createdAt";
 const COLLECTION_FIELDS =
-  "id libraryID parentID name sortOrder trashedAt createdAt updatedAt memberCount members { mediaID sortOrder addedAt }";
+  "id libraryID parentID name sortOrder trashedAt createdAt updatedAt memberCount members { mediaID sortOrder addedAt } private coverMediaID";
 
 const SMART_COLLECTIONS_QUERY =
   "query SmartCollections($libraryID: String!) { smartCollections(libraryID: $libraryID) { " +
@@ -1179,7 +1244,7 @@ export async function fetchCollections(
 }
 
 const CREATE_COLLECTION_MUTATION =
-  "mutation CreateCollection($libraryID: String!, $name: String!, $parentID: String, $sortOrder: Int) { createCollection(libraryID: $libraryID, name: $name, parentID: $parentID, sortOrder: $sortOrder) { " +
+  "mutation CreateCollection($libraryID: String!, $name: String!, $parentID: String, $sortOrder: Int, $private: Boolean) { createCollection(libraryID: $libraryID, name: $name, parentID: $parentID, sortOrder: $sortOrder, private: $private) { " +
   COLLECTION_FIELDS +
   " } }";
 
@@ -1188,6 +1253,8 @@ export async function createCollection(vars: {
   name: string;
   parentID?: string | null;
   sortOrder?: number | null;
+  /** True makes a Collection only the calling Profile sees (CORE-2992). */
+  private?: boolean;
 }): Promise<CollectionInfo> {
   const data = await graphql<{ createCollection: CollectionInfo }>(
     CREATE_COLLECTION_MUTATION,
@@ -1197,7 +1264,7 @@ export async function createCollection(vars: {
 }
 
 const UPDATE_COLLECTION_MUTATION =
-  "mutation UpdateCollection($id: String!, $name: String, $parentID: String, $sortOrder: Int) { updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder) { " +
+  "mutation UpdateCollection($id: String!, $name: String, $parentID: String, $sortOrder: Int, $coverMediaID: String) { updateCollection(id: $id, name: $name, parentID: $parentID, sortOrder: $sortOrder, coverMediaID: $coverMediaID) { " +
   COLLECTION_FIELDS +
   " } }";
 
@@ -1206,12 +1273,28 @@ export async function updateCollection(vars: {
   name?: string | null;
   parentID?: string | null;
   sortOrder?: number | null;
+  /** A member id sets the cover; "" clears it; absent leaves it. */
+  coverMediaID?: string;
 }): Promise<CollectionInfo> {
   const data = await graphql<{ updateCollection: CollectionInfo }>(
     UPDATE_COLLECTION_MUTATION,
     vars,
   );
   return data.updateCollection;
+}
+
+const MEDIA_LIBRARY_QUERY = "query MediaLibrary($id: String!) { media(id: $id) { libraryID } }";
+
+/**
+ * The Library owning a Media item, from the media(id) read any session may
+ * make, so a non-manager Profile can file it in its own Collections. Empty
+ * when the caller cannot see the item.
+ */
+export async function fetchMediaLibraryID(mediaID: string): Promise<string> {
+  const data = await graphql<{ media: { libraryID?: string } | null }>(MEDIA_LIBRARY_QUERY, {
+    id: mediaID,
+  });
+  return data.media?.libraryID ?? "";
 }
 
 const DELETE_COLLECTION_MUTATION =

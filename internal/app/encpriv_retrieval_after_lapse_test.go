@@ -42,7 +42,10 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	// Custodial: Beamfall holds the canonical copy, so it
 	// carries the retrieval-free-forever contract of §2.7 regardless of Premium
 	// billing state — there is no billing state in Core to check.
-	photoLibrary, err := beamfall.store.CreateLibrary(ctx, "Photo Backup", false, "", "profile-default")
+	// The Library's root is the folder the photo lives in, so the direct route
+	// can open it rooted there (CORE-3652).
+	photoRoot := t.TempDir()
+	photoLibrary, err := beamfall.store.CreateLibraryWithRoots(ctx, "Photo Backup", false, "", "profile-default", []string{photoRoot}, "")
 	if err != nil {
 		t.Fatalf("CreateLibrary: %v", err)
 	}
@@ -54,7 +57,7 @@ func TestRetrievalAfterLapseSurvivesNoEntitlementNoAccountNoCloud(t *testing.T) 
 	// Custodial Media (the fast ImportMediaFile seam already used by
 	// TestMigrationWizardNFOImportReachesFilmtvSourceEndToEnd — no ffmpeg/scan
 	// needed for a still image).
-	photoPath := filepath.Join(t.TempDir(), "photo.jpg")
+	photoPath := filepath.Join(photoRoot, "photo.jpg")
 	photoBytes := []byte("byte-exact original photo bytes")
 	if err := os.WriteFile(photoPath, photoBytes, 0o600); err != nil {
 		t.Fatal(err)

@@ -104,11 +104,80 @@ func TestEveryCreatedNotificationKindHasATitle(t *testing.T) {
 	for _, kind := range []store.NotificationKind{
 		store.NotificationAccessRequest,
 		store.NotificationExtensionRequest,
+		store.NotificationSubscriptionNew,
+
 		store.NotificationWatchPartyInvite,
 		store.NotificationWatchPartyRequest,
 	} {
 		if _, ok := notificationTitleKeys[kind]; !ok {
 			t.Errorf("notification kind %q has no title key", kind)
 		}
+	}
+}
+
+func TestSearchFeedsThrottleIsLocalized(t *testing.T) {
+	handler := newTestHandler(t)
+	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) {
+		return nil, ErrFeedSearchThrottled
+	}))
+	body := `{"query":"{ searchFeeds(query:\"daily\") { feedURL } }"}`
+	for locale, want := range map[string]string{
+		"en": "Too many feed searches. Try again shortly.",
+		"de": "Zu viele Feed-Suchen. Versuche es in Kürze erneut.",
+		"es": "Demasiadas búsquedas de feeds. Inténtalo de nuevo en breve.",
+		"fr": "Trop de recherches de flux. Réessayez dans un instant.",
+		"pt": "Demasiadas pesquisas de feeds. Tente novamente dentro de instantes.",
+	} {
+		t.Run(locale, func(t *testing.T) {
+			_, errs := post(t, handler, body, func(req *http.Request) {
+				authorizeViewer(req)
+				*req = *req.WithContext(l10n.WithLocale(req.Context(), locale))
+			})
+			if len(errs) != 1 || errs[0].Message != want || errs[0].Extensions.Code != ErrorCodeThrottled {
+				t.Fatalf("errors = %+v, want THROTTLED with %q", errs, want)
+			}
+		})
+	}
+}
+
+func TestSearchFeedsInvalidURLIsLocalized(t *testing.T) {
+	handler := newTestHandler(t)
+	handler.SetFeedSearcher(feedSearchFunc(func(context.Context, string) ([]FeedSearchResult, error) {
+		return nil, ErrFeedSearchInvalidURL
+	}))
+	body := `{"query":"{ searchFeeds(query:\"https:/example.org/feed?token=x\") { feedURL } }"}`
+	for locale, want := range map[string]string{
+		"en": "Enter a valid website URL.",
+		"de": "Gib eine gültige Website-URL ein.",
+		"es": "Introduce una URL de sitio web válida.",
+		"fr": "Saisissez une URL de site web valide.",
+		"pt": "Introduza um URL de site válido.",
+	} {
+		t.Run(locale, func(t *testing.T) {
+			_, errs := post(t, handler, body, func(req *http.Request) {
+				authorizeViewer(req)
+				*req = *req.WithContext(l10n.WithLocale(req.Context(), locale))
+			})
+			if len(errs) != 1 || errs[0].Message != want || errs[0].Extensions.Code != ErrorCodeInvalid {
+				t.Fatalf("errors = %+v, want INVALID with %q", errs, want)
+			}
+		})
+	}
+}
+
+func TestSubscriptionNotificationQuietHoursErrorIsLocalized(t *testing.T) {
+	h := newTestHandler(t)
+	body := `{"query":"mutation { setSubscriptionNotificationSettings(enabled: true, quietStart: \"22:00\") { enabled } }"}`
+	for _, locale := range l10n.Shipped() {
+		t.Run(locale, func(t *testing.T) {
+			resp := notifPost(t, h, body, func(req *http.Request) {
+				authorizeViewer(req)
+				*req = *req.WithContext(l10n.WithLocale(req.Context(), locale))
+			})
+			want := l10n.Text(locale, l10n.NotificationInvalidQuietHours, nil)
+			if len(resp.Errors) != 1 || resp.Errors[0].Message != want {
+				t.Fatalf("errors=%+v, want %q", resp.Errors, want)
+			}
+		})
 	}
 }

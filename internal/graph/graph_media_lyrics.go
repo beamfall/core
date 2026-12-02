@@ -11,9 +11,11 @@ import (
 // lyricsFieldName is the text Media field a plugin hydrates lyrics into.
 const lyricsFieldName = "lyrics"
 
-// MediaLyricsInfo is mediaLyrics(mediaID): the lyrics of an audio Media item.
-// Synced lyrics carry a startMs on every line, ascending. Source is
-// "sidecar-lrc", "embedded", "metadata", "sidecar-txt", or "" with no lines.
+// MediaLyricsInfo is mediaLyrics(mediaID): the lyrics of an audio Media item,
+// or the transcript stored for any Media item. Synced lyrics carry a startMs
+// on every line, ascending. Source is "document" (a stored transcript
+// document, CORE-2965), "sidecar-lrc", "embedded", "metadata", "sidecar-txt",
+// or "" with no lines.
 type MediaLyricsInfo struct {
 	Synced bool             `json:"synced"`
 	Source string           `json:"source"`
@@ -28,16 +30,24 @@ type MediaLyricLine struct {
 
 // mediaLyrics resolves mediaLyrics(mediaID), read at request time from the
 // item's primary file, its same-name sidecars and its lyrics field (CORE-1638).
-// Non-audio items answer no lines without touching the file system.
+// A stored transcript document comes first, for any item class, since a feed
+// item has one before its file is downloaded (CORE-2965). Otherwise non-audio
+// items answer no lines without touching the file system.
 func (h *Handler) mediaLyrics(ctx context.Context, scope auth.Scope, req request) (MediaLyricsInfo, error) {
 	empty := MediaLyricsInfo{Lines: []MediaLyricLine{}}
 	mediaID := store.MediaID(trimmedVariable(req, "mediaID"))
 	if mediaID == "" {
 		return empty, clientError("mediaID is required")
 	}
+	if err := h.requireWalkUpOrCommandedMedia(ctx, scope, mediaID); err != nil {
+		return empty, err
+	}
 	media, err := h.store.Media(ctx, mediaID, scope.LibraryFilter())
 	if err != nil {
 		return empty, clientError("unknown media")
+	}
+	if transcript, ok := h.storedTranscript(ctx, mediaID, scope); ok {
+		return lyricsInfo(transcript, lyricsSourceDocument), nil
 	}
 	if media.Class != store.MediaClassAudio {
 		return empty, nil
@@ -47,11 +57,29 @@ func (h *Handler) mediaLyrics(ctx context.Context, scope auth.Scope, req request
 		return empty, clientError("unknown media")
 	}
 	doc, source := lyrics.Resolve(primaryMediaPath(files), h.lyricsFieldText(ctx, mediaID, scope))
+	return lyricsInfo(doc, source), nil
+}
+
+// lyricsSourceDocument is the mediaLyrics source of a stored transcript.
+const lyricsSourceDocument = "document"
+
+func lyricsInfo(doc lyrics.Document, source string) MediaLyricsInfo {
 	info := MediaLyricsInfo{Synced: doc.Synced, Source: source, Lines: make([]MediaLyricLine, 0, len(doc.Lines))}
 	for _, line := range doc.Lines {
 		info.Lines = append(info.Lines, MediaLyricLine{StartMs: line.StartMs, Text: line.Text})
 	}
-	return info, nil
+	return info
+}
+
+// storedTranscript parses the item's stored transcript document; ok is false
+// when none is stored or it holds no lines.
+func (h *Handler) storedTranscript(ctx context.Context, mediaID store.MediaID, scope auth.Scope) (lyrics.Document, bool) {
+	stored, ok, err := h.store.MediaDocumentFor(ctx, mediaID, store.MediaDocumentTranscript, scope.LibraryFilter())
+	if err != nil || !ok {
+		return lyrics.Document{}, false
+	}
+	doc := lyrics.ParseTranscript(stored.Body, stored.MediaType)
+	return doc, !doc.Empty()
 }
 
 // primaryMediaPath picks the first Part of the default Version, else the

@@ -1,5 +1,5 @@
 import { ChevronLeft, LayoutGrid } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
@@ -7,29 +7,41 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getIdentityEpochSignal, isAuthRejection } from "@/lib/api";
 import { displayString } from "@/lib/display";
-import type { SourceItem } from "@/lib/graphql/types";
+import type { HomeMediaView, SourceItem } from "@/lib/graphql/types";
 import { fetchHomeLibraries, type HomeLibrary } from "@/lib/graphql/viewer";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { HOME_NODE_ID, nodePath } from "@/lib/nodePath";
 import { useSession, useViewerIdentity } from "@/lib/session";
+import { clearViewerCache } from "@/lib/viewerCache";
 import { useEngagementEpoch } from "../actions";
+import { GridControls } from "../components/GridControls";
 import { invalidateHomeRecentCache, reconcileHomeRecentCache } from "../components/HomeRecent";
 import { MediaItemCard } from "../components/MediaItemCard";
 import { useVirtualGrid, VIRTUAL_GRID_MIN_ITEMS } from "../components/useVirtualGrid";
 import { ViewerActions } from "../components/ViewerActions";
 import { repeatedTitles, showsYear } from "../lib/cardTitles";
-import { groupByContainer, groupsNewByContainer } from "../lib/containerGroups";
+import {
+  groupByContainer,
+  groupsNewByContainer,
+  groupsShelfByContainer,
+  useMultiItemContainers,
+  withContainerPoster,
+} from "../lib/containerGroups";
+import { gridLayoutID, useGridChoices } from "../lib/gridChoices";
 import {
   fetchSectionItems,
   findHomeRecentSection,
+  isGridSourceRejection,
   MAX_RENDERED_SECTIONS,
   SECTION_KINDS,
   SEEALL_PAGE,
+  type SectionFetchContext,
 } from "../lib/sections";
 import type { HomeLibrarySeeAllState, SeeAllContext } from "../lib/seeall";
 import { playQueueOf, sectionQueue } from "../lib/watchQueue";
 
 type ResolvedSeeAllContext = SeeAllContext & { homeLibraryShelf?: true };
+type PageContext = ResolvedSeeAllContext & { grid?: SectionFetchContext["grid"] };
 
 // See All (/seeall/:sourceId), ported from the vanilla openSeeAll /
 // loadSeeAllPage (app.js). Renders one Source as a full grid, paged 60 at a
@@ -46,6 +58,15 @@ export function SeeAllPage() {
   const ctx = useMemo<ResolvedSeeAllContext | null>(() => {
     if (!state) return null;
     if ("section" in state) {
+      if (state.layoutID) {
+        // A history entry can outlive the manifest that published the grid.
+        const section = manifest?.layouts
+          .find(({ id }) => id === state.layoutID)
+          ?.sections.find(({ id }) => id === state.section.id);
+        if (!section || !gridLayoutID(section, state.layoutID, state.libraryID)) return null;
+        if (!manifest?.libraries.some(({ id }) => id === state.libraryID)) return null;
+        return { ...state, section };
+      }
       // Older generated library shelves put their synthetic Section in history.
       const legacyLibraryShelf =
         state.home &&
@@ -71,17 +92,30 @@ export function SeeAllPage() {
         }
       : null;
   }, [manifest, state]);
+  const { choices, setChoices } = useGridChoices(identity, ctx?.layoutID, ctx?.section);
+  const pageContext = useMemo<PageContext | null>(
+    () => (ctx?.layoutID ? { ...ctx, grid: { layoutID: ctx.layoutID, ...choices } } : ctx),
+    [ctx, choices],
+  );
+  const mediaView = manifest?.layouts.find(({ focus }) => focus)?.focus?.mediaView ?? "all";
   return (
     <SeeAllResults
-      key={JSON.stringify([location.key, identity, Boolean(ctx)])}
-      ctx={ctx}
+      key={JSON.stringify([location.key, identity, Boolean(ctx), pageContext?.grid])}
+      ctx={pageContext}
       identity={identity}
+      manifestRevision={manifest?.generatedAt}
+      mediaView={mediaView}
+      controls={
+        ctx?.layoutID && (
+          <GridControls section={ctx.section} choices={choices} onChange={setChoices} />
+        )
+      }
     />
   );
 }
 
 async function fetchPage(
-  ctx: ResolvedSeeAllContext,
+  ctx: PageContext,
   identity: string | null,
   offset: number,
   signal?: AbortSignal,
@@ -109,6 +143,8 @@ async function fetchPage(
       libraryID: ctx.libraryID,
       entityID: ctx.entityID,
       home: ctx.home,
+      ...(!ctx.home ? { homeFocus: true } : {}),
+      ...(ctx.grid ? { grid: ctx.grid } : {}),
       paging: { limit: SEEALL_PAGE, offset },
     },
     signal,
@@ -119,15 +155,23 @@ async function fetchPage(
 function SeeAllResults({
   ctx,
   identity,
+  manifestRevision,
+  mediaView,
+  controls,
 }: {
-  ctx: ResolvedSeeAllContext | null;
+  ctx: PageContext | null;
   identity: string | null;
+  manifestRevision?: string;
+  mediaView: HomeMediaView;
+  controls: ReactNode;
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const navigate = useNavigate();
 
-  const [loaded, setItems] = useState<SourceItem[]>([]);
+  const [result, setResult] = useState({ items: [] as SourceItem[], mediaView, manifestRevision });
+  const current = result.mediaView === mediaView && result.manifestRevision === manifestRevision;
+  const loaded = useMemo(() => (current ? result.items : []), [current, result.items]);
   const [libraryTitle, setLibraryTitle] = useState<HomeLibrary["title"]>();
   const [hasMore, setHasMore] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -139,20 +183,25 @@ function SeeAllResults({
   const seenEpochRef = useRef(engagementEpoch);
   // A new-items shelf's See All folds the same way the shelf does (CORE-2823),
   // over everything paged in so far, so a container split across pages still
-  // reads as one card.
-  const items = useMemo(
-    () =>
-      ctx && groupsNewByContainer(ctx.section)
-        ? groupByContainer(loaded, (count) => t("cardNewCount", { count }))
-        : loaded,
-    [ctx, loaded, t],
-  );
+  // reads as one card; on an entity page it does not fold, as the shelf does not.
+  // Continue Watching draws its items with their container's poster, as its shelf does.
+  const foldSeeAll = Boolean(ctx && !ctx.entityID && groupsShelfByContainer(ctx.section));
+  const multiItemContainers = useMultiItemContainers(loaded, foldSeeAll);
+  const items = useMemo(() => {
+    if (!ctx) return loaded;
+    if (ctx.section.source?.kind === "continue-watching") return loaded.map(withContainerPoster);
+    if (!foldSeeAll) return loaded;
+    const countLabel = groupsNewByContainer(ctx.section)
+      ? (count: number) => t("cardNewCount", { count })
+      : () => "";
+    return groupByContainer(loaded, countLabel, { multiItemContainers });
+  }, [ctx, foldSeeAll, loaded, multiItemContainers, t]);
   const gridRef = useRef<HTMLUListElement | null>(null);
   const gridWindow = useVirtualGrid({
     gridRef,
     itemCount: items.length,
     enabled: items.length > VIRTUAL_GRID_MIN_ITEMS,
-    variableRows: ctx?.home ? items : undefined,
+    variableRows: items,
   });
   const start = gridWindow?.startIndex ?? 0;
   const end = gridWindow?.endIndex ?? items.length;
@@ -166,12 +215,13 @@ function SeeAllResults({
   const clearResults = useCallback(
     (authRejected = false) => {
       if (authRejected && ctx?.homeLibraryShelf) invalidateHomeRecentCache(identity);
-      setItems([]);
+      if (authRejected && ctx?.grid) clearViewerCache();
+      setResult({ items: [], mediaView, manifestRevision });
       setLibraryTitle(undefined);
       offsetRef.current = 0;
       setHasMore(false);
     },
-    [ctx?.homeLibraryShelf, identity],
+    [ctx?.homeLibraryShelf, ctx?.grid, identity, mediaView, manifestRevision],
   );
 
   const loadPage = useCallback(async () => {
@@ -183,7 +233,14 @@ function SeeAllResults({
       const page = await fetchPage(ctx, identity, offsetRef.current, signal);
       if (generationRef.current !== generation || signal?.aborted) return;
       if (page) {
-        setItems((prev) => [...prev, ...page.items]);
+        setResult((prev) => ({
+          items:
+            prev.mediaView === mediaView && prev.manifestRevision === manifestRevision
+              ? [...prev.items, ...page.items]
+              : page.items,
+          mediaView,
+          manifestRevision,
+        }));
         setLibraryTitle(page.libraryTitle);
         offsetRef.current += page.items.length;
         setHasMore(page.items.length >= SEEALL_PAGE);
@@ -193,13 +250,15 @@ function SeeAllResults({
       setFailed(false);
     } catch (error) {
       if (generationRef.current === generation && !signal?.aborted) {
-        if (isAuthRejection(error)) clearResults(true);
+        if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
+          clearResults(true);
+        }
         setFailed(true);
       }
     } finally {
       if (generationRef.current === generation) setBusy(false);
     }
-  }, [ctx, identity, clearResults]);
+  }, [ctx, identity, mediaView, manifestRevision, clearResults]);
 
   // Reads the span already shown again and swaps it in whole, so a list that
   // changed underneath (an item left the watchlist) neither keeps the old rows
@@ -226,21 +285,23 @@ function SeeAllResults({
         nextLibraryTitle = page.libraryTitle;
         more = page.items.length >= SEEALL_PAGE;
       }
-      setItems(next);
+      setResult({ items: next, mediaView, manifestRevision });
       setLibraryTitle(nextLibraryTitle);
       offsetRef.current = next.length;
       setHasMore(more);
       setFailed(false);
     } catch (error) {
-      if (generationRef.current === generation && !signal?.aborted && isAuthRejection(error)) {
-        clearResults(true);
+      if (generationRef.current === generation && !signal?.aborted) {
+        if (isAuthRejection(error) || (ctx.grid && isGridSourceRejection(error))) {
+          clearResults(true);
+        }
         setFailed(true);
       }
       // Keep what is shown; the next change or Load More tries again.
     } finally {
       if (generationRef.current === generation) setBusy(false);
     }
-  }, [ctx, identity, clearResults]);
+  }, [ctx, identity, mediaView, manifestRevision, clearResults]);
 
   useEffect(() => {
     if (offsetRef.current > 0) void reloadShown();
@@ -256,10 +317,10 @@ function SeeAllResults({
     void reloadShown();
   }, [engagementEpoch, reloadShown]);
 
-  const firstPageLoading = busy && items.length === 0;
+  const firstPageLoading = (busy || (!current && !failed)) && items.length === 0;
   const loadFailed = !busy && failed && items.length === 0;
-  const empty = !busy && !failed && !hasMore && items.length === 0;
-  const title = ctx?.homeLibraryShelf ? libraryTitle : ctx?.section.title;
+  const empty = current && !busy && !failed && !hasMore && items.length === 0;
+  const title = ctx?.homeLibraryShelf ? (current ? libraryTitle : undefined) : ctx?.section.title;
 
   function goBack() {
     navigate(ctx?.returnTo || "/");
@@ -296,6 +357,7 @@ function SeeAllResults({
           </Button>
           {title && <IconHeading icon={LayoutGrid} title={displayString(title, displayLocale)} />}
         </div>
+        {controls}
         {firstPageLoading && (
           <div aria-busy="true" className="bf-grid">
             <span className="sr-only">{t("loading")}</span>
@@ -307,7 +369,7 @@ function SeeAllResults({
         {loadFailed && (
           <div role="alert" className="bf-empty flex flex-col gap-3">
             <p className="text-sm text-[var(--text-secondary)]">{t("seeAllLoadFailed")}</p>
-            <Button variant="outline" className="self-start" onClick={loadPage}>
+            <Button variant="outline" className="self-start" onClick={reloadShown}>
               {t("jobRetryAction")}
             </Button>
           </div>

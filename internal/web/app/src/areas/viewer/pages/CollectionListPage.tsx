@@ -3,9 +3,10 @@ import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { AppShell } from "@/components/chrome/AppShell";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/select";
-import { createCollection } from "@/lib/graphql";
+import { type CollectionInfo, createCollection } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { PosterGlyph } from "../components/PosterGlyph";
@@ -20,10 +21,12 @@ import {
 import "./collection-grid.css";
 
 // The viewer's Collections (/collections, CORE-1684): every ordered Collection
-// the session can see, grouped by Library, each opening its own page. A Manager
-// Device can start a new one here; Collections are household-shared, so there
-// is no per-Profile owner to record. Each Collection is a poster card (CORE-2438):
-// a collage of its first visible members' posters, its name and its item count.
+// the session can see, each opening its own page. Any Profile can start one
+// here; a new Collection is private to that Profile unless a Manager Device
+// shares it with the household (CORE-2992). The caller's private Collections
+// come first, then the household's, grouped by Library. Each Collection is a
+// poster card (CORE-2438): a collage led by its cover, its name and its item
+// count.
 export function CollectionListPage() {
   const t = useT();
   const navigate = useNavigate();
@@ -53,14 +56,17 @@ export function CollectionListPage() {
     groups
       ?.flatMap((group) => group.collections)
       .filter((collection) => collection.memberCount > 0)
-      .map((collection) => `${collection.id}\t${collection.memberCount}`)
+      .map(
+        (collection) =>
+          `${collection.id}\t${collection.memberCount}\t${collection.coverMediaID ?? ""}`,
+      )
       .join("\n") ?? "";
   useEffect(() => {
     if (!memberKey) return;
     const controller = new AbortController();
     const sources = memberKey.split("\n").map((line) => {
-      const [id, count] = line.split("\t");
-      return { id, memberCount: Number(count) };
+      const [id, count, cover] = line.split("\t");
+      return { id, memberCount: Number(count), coverMediaID: cover || undefined };
     });
     fetchCollectionPosters(sources, controller.signal)
       .then((read) => {
@@ -73,6 +79,14 @@ export function CollectionListPage() {
 
   const total = groups?.reduce((sum, group) => sum + group.collections.length, 0) ?? 0;
   const showLibrary = libraries.length > 1;
+  const mine = groups?.flatMap((group) => group.collections.filter(isPrivate)) ?? [];
+  const household =
+    groups?.map((group) => ({
+      ...group,
+      collections: group.collections.filter((collection) => !isPrivate(collection)),
+    })) ?? [];
+  const householdHeading = (title: string) =>
+    showLibrary ? title : mine.length > 0 ? t("viewerCollectionsHousehold") : "";
 
   return (
     <AppShell actions={<ViewerActions />}>
@@ -81,9 +95,10 @@ export function CollectionListPage() {
           <h1 className="bf-page-title">{t("viewerCollectionsTitle")}</h1>
           <p className="bf-lead max-w-2xl">{t("viewerCollectionsLead")}</p>
         </header>
-        {isManager && libraries.length > 0 && (
+        {libraries.length > 0 && (
           <NewCollectionForm
             libraries={libraries}
+            canShare={isManager}
             onCreated={(libraryID, id) =>
               navigate(`/collections/${encodeURIComponent(libraryID)}/${encodeURIComponent(id)}`)
             }
@@ -109,37 +124,63 @@ export function CollectionListPage() {
             {t("viewerCollectionsEmpty")}
           </p>
         )}
-        {groups
-          ?.filter((group) => group.collections.length > 0)
-          .map((group) => (
-            <section
-              key={group.library.id}
-              className="mydata-panel"
-              aria-label={showLibrary ? group.library.title : t("viewerCollectionsTitle")}
-            >
-              {showLibrary && <h2 className="mydata-panel-title">{group.library.title}</h2>}
-              <ul className="bf-collection-grid">
-                {group.collections.map((collection) => (
-                  <li key={collection.id} className="bf-collection-card">
-                    <Link
-                      className="bf-collection-link"
-                      to={`/collections/${encodeURIComponent(group.library.id)}/${encodeURIComponent(collection.id)}`}
-                    >
-                      <CollectionCollage urls={posters.get(collection.id) ?? []} />
-                      <span className="bf-collection-name" title={collection.name}>
-                        {collection.name}
-                      </span>
-                    </Link>
-                    <span className="bf-collection-count">
-                      {t("viewerCollectionsItemCount", { count: collection.memberCount })}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+        {mine.length > 0 && (
+          <section className="mydata-panel" aria-label={t("viewerCollectionsMine")}>
+            <h2 className="mydata-panel-title">{t("viewerCollectionsMine")}</h2>
+            <CollectionCards collections={mine} posters={posters} />
+          </section>
+        )}
+        {household
+          .filter((group) => group.collections.length > 0)
+          .map((group) => {
+            const heading = householdHeading(group.library.title);
+            return (
+              <section
+                key={group.library.id}
+                className="mydata-panel"
+                aria-label={heading || t("viewerCollectionsTitle")}
+              >
+                {heading && <h2 className="mydata-panel-title">{heading}</h2>}
+                <CollectionCards collections={group.collections} posters={posters} />
+              </section>
+            );
+          })}
       </div>
     </AppShell>
+  );
+}
+
+function isPrivate(collection: CollectionInfo): boolean {
+  return collection.private === true;
+}
+
+function CollectionCards({
+  collections,
+  posters,
+}: {
+  collections: readonly CollectionInfo[];
+  posters: ReadonlyMap<string, string[]>;
+}) {
+  const t = useT();
+  return (
+    <ul className="bf-collection-grid">
+      {collections.map((collection) => (
+        <li key={collection.id} className="bf-collection-card">
+          <Link
+            className="bf-collection-link"
+            to={`/collections/${encodeURIComponent(collection.libraryID)}/${encodeURIComponent(collection.id)}`}
+          >
+            <CollectionCollage urls={posters.get(collection.id) ?? []} />
+            <span className="bf-collection-name" title={collection.name}>
+              {collection.name}
+            </span>
+          </Link>
+          <span className="bf-collection-count">
+            {t("viewerCollectionsItemCount", { count: collection.memberCount })}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -176,17 +217,23 @@ function CollageTile({ url }: { url: string }) {
   );
 }
 
+// A new Collection is private to the calling Profile; only a Manager Device
+// may share one with the household instead (CORE-2992).
 function NewCollectionForm({
   libraries,
+  canShare,
   onCreated,
 }: {
   libraries: readonly { id: string; title: string }[];
+  canShare: boolean;
   onCreated: (libraryID: string, collectionID: string) => void;
 }) {
   const t = useT();
   const nameID = useId();
   const libraryID = useId();
+  const shareID = useId();
   const [name, setName] = useState("");
+  const [shared, setShared] = useState(false);
   const [library, setLibrary] = useState(libraries[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -199,7 +246,11 @@ function NewCollectionForm({
     setBusy(true);
     setFailed(false);
     try {
-      const created = await createCollection({ libraryID: target, name: trimmed });
+      const created = await createCollection({
+        libraryID: target,
+        name: trimmed,
+        private: !(canShare && shared),
+      });
       onCreated(target, created.id);
     } catch {
       setFailed(true);
@@ -242,6 +293,17 @@ function NewCollectionForm({
           {t("viewerCollectionsCreate")}
         </Button>
       </div>
+      {canShare && (
+        <label htmlFor={shareID} className="flex items-center gap-2 text-sm">
+          <Checkbox
+            id={shareID}
+            checked={shared}
+            onCheckedChange={(value) => setShared(value === true)}
+          />
+          {t("viewerCollectionsShareHousehold")}
+        </label>
+      )}
+      {!(canShare && shared) && <p className="mydata-muted">{t("viewerCollectionsPrivateHint")}</p>}
       {failed && (
         <p role="alert" className="text-sm text-[var(--state-danger)]">
           {t("viewerCollectionsCreateFailed")}

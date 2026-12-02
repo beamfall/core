@@ -6,18 +6,25 @@
 // (internal/web/static/app.js) — they are contract-tested server-side, so they
 // must not be "improved" or reformatted.
 
-import { ApiError, getManifest, graphql } from "@/lib/api";
+import { ApiError, clientTimeZone, getManifest, graphql } from "@/lib/api";
 import { rebindCompatibility } from "@/lib/compat";
+import { HOME_FOCUS_STATE_FIELDS } from "./homeFocus";
 import { normalizePlayStats, PLAY_FIELDS, PLAY_STATS_FIELDS, utcOffsetMinutes } from "./plays";
 import type {
   ClientPref,
+  ControlRendererSessionResult,
   ControlSessionResult,
   ControlSessionVars,
   EntityFilter,
   EntityInfo,
   FieldFilters,
   GenericMediaInfo,
+  HomeConfigInfo,
+  HomeConfigInput,
+  HomeFilterSchemaInfo,
   HomeLayoutInfo,
+  HomeShelf,
+  HomeShelfPreviewInfo,
   ItemStateInfo,
   ItemTarget,
   LibraryInfo,
@@ -34,6 +41,7 @@ import type {
   NotificationReadResult,
   PlaybackAdjustmentRanges,
   PlaybackMarker,
+  PlayerDisplayInfo,
   PlayInfo,
   PlayStatsInfo,
   PrePlayItem,
@@ -48,7 +56,22 @@ import type {
   SessionInfo,
   SourceItem,
   SwitchProfileResult,
+  ViewerPluginInfo,
 } from "./types";
+
+const VIEWER_PLUGINS_QUERY =
+  "query ViewerPlugins { plugins { id displayName mediaClasses presentation { resumeMedia playsAlone selectPlays interactiveSidecars defaultIcon } capabilities } }";
+
+/** Fetch activated plugin declarations available to any Viewer session. */
+export async function fetchViewerPlugins(signal?: AbortSignal): Promise<ViewerPluginInfo[]> {
+  const data = await graphql<{ plugins: ViewerPluginInfo[] | null }>(
+    VIEWER_PLUGINS_QUERY,
+    {},
+    signal,
+    { adminUnlock: false },
+  );
+  return data.plugins ?? [];
+}
 
 // --- Navigation Manifest (GET /api/manifest) ------------------------------
 
@@ -59,14 +82,15 @@ export function fetchManifest(signal?: AbortSignal): Promise<NavigationManifest>
 
 export type HomeLibrary = Pick<LibraryInfo, "id" | "title" | "showOnHome">;
 
-const HOME_LIBRARIES_QUERY = "query HomeLibraries { libraries { id title showOnHome } }";
+const HOME_LIBRARIES_QUERY =
+  "query HomeLibraries($timeZone: String) { libraries(homeFocus: true, timeZone: $timeZone) { id title showOnHome } }";
 
 /** Returns null when Core requires an Admin Session for the visibility read. */
 export async function fetchHomeLibraries(signal?: AbortSignal): Promise<HomeLibrary[] | null> {
   try {
     const data = await graphql<{ libraries: HomeLibrary[] | null }>(
       HOME_LIBRARIES_QUERY,
-      {},
+      { timeZone: clientTimeZone() },
       signal,
       {
         adminUnlock: false,
@@ -105,6 +129,46 @@ export async function fetchCurrentSession(signal?: AbortSignal): Promise<Session
       revealed: false,
     }
   );
+}
+
+// --- More time after the access schedule ended (ADR-0039 §2, CORE-3794) ---
+
+/** One extension request: status is pending, approved, denied or expired. */
+export interface ExtensionRequestStatus {
+  id: string;
+  status: string;
+  grantMinutes: number;
+}
+
+const REQUEST_SCHEDULE_EXTENSION_MUTATION =
+  'mutation RequestScheduleExtension { requestExtension(triggerSource: "schedule") { id status grantMinutes } }';
+
+/**
+ * Ask the household's adults for more time once this managed Profile's access
+ * schedule has ended. The server accepts this operation, and only this and the
+ * status read below, from a session outside its schedule.
+ */
+export async function requestScheduleExtension(): Promise<ExtensionRequestStatus> {
+  const data = await graphql<{ requestExtension: ExtensionRequestStatus }>(
+    REQUEST_SCHEDULE_EXTENSION_MUTATION,
+  );
+  return data.requestExtension;
+}
+
+const EXTENSION_REQUEST_QUERY =
+  "query ExtensionRequest($id: String!) { extensionRequest(id: $id) { id status grantMinutes } }";
+
+/** Read the outcome of this Profile's own extension request. */
+export async function fetchExtensionRequest(
+  id: string,
+  signal?: AbortSignal,
+): Promise<ExtensionRequestStatus> {
+  const data = await graphql<{ extensionRequest: ExtensionRequestStatus }>(
+    EXTENSION_REQUEST_QUERY,
+    { id },
+    signal,
+  );
+  return data.extensionRequest;
 }
 
 const PROFILES_QUERY = "query Profiles { profiles { id name kind avatar pictureURL entryPinSet } }";
@@ -178,24 +242,40 @@ export async function relock(signalOrCommitted?: AbortSignal | (() => void)): Pr
 // --- Catalog: Section feeds (sourceItems) ---------------------------------
 
 const SOURCE_ITEMS_QUERY =
-  "query SourceItems($kind: String, $entityKind: String, $libraryID: String, $entityID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $seed: String, $value: String) { sourceItems(kind: $kind, entityKind: $entityKind, libraryID: $libraryID, entityID: $entityID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, seed: $seed, value: $value) { id kind title summary artwork { poster } artworkSlots locked mediaClass year certification audienceScore audienceScoreVotes playsAlone byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query SourceItems($kind: String, $entityKind: String, $creditRole: String, $progressFilter: String, $sortKey: String, $sortCreditRole: String, $libraryID: String, $libraryIDs: [String!], $entityID: String, $layoutID: String, $sectionID: String, $excludeEditionGroupOf: String, $fieldFilters: FieldFilters, $entityFilter: EntityFilter, $limit: Int, $offset: Int, $home: Boolean, $homeFocus: Boolean, $timeZone: String, $seed: String, $value: String, $query: String, $playedAfter: String, $playedBefore: String) { sourceItems(kind: $kind, entityKind: $entityKind, creditRole: $creditRole, progressFilter: $progressFilter, sortKey: $sortKey, sortCreditRole: $sortCreditRole, libraryID: $libraryID, libraryIDs: $libraryIDs, entityID: $entityID, layoutID: $layoutID, sectionID: $sectionID, excludeEditionGroupOf: $excludeEditionGroupOf, fieldFilters: $fieldFilters, entityFilter: $entityFilter, limit: $limit, offset: $offset, home: $home, homeFocus: $homeFocus, timeZone: $timeZone, seed: $seed, value: $value, query: $query, playedAfter: $playedAfter, playedBefore: $playedBefore) { id kind title summary artwork { poster } artworkSlots locked mediaClass libraryID year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds container { id title artwork { poster } } engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /** Variables for one Section feed query (the Source context + paging cursor). */
 export interface SourceItemsVars {
-  kind: string;
-  entityKind: string;
+  kind?: string;
+  entityKind?: string;
+  /** An addressed grid resolves its Source from the Library manifest. */
+  layoutID?: string;
+  sectionID?: string;
+  creditRole?: string;
+  progressFilter?: string;
+  sortKey?: string;
+  sortCreditRole?: string;
   libraryID: string;
+  /** Optional multi-library scope filter (used by Experience Lens views). */
+  libraryIDs?: string[];
   entityID: string;
   /** Omit the detail Media and its edition group before paging. */
   excludeEditionGroupOf?: string;
   /** Declared + view-time field filters merged; null when none. */
   fieldFilters: FieldFilters | null;
   /** Declared entity-relation filter, echoed whole; null when none. */
-  entityFilter: EntityFilter | null;
+  entityFilter?: EntityFilter | null;
   limit: number;
   offset: number;
   /** Home hydration: the server leaves out Libraries a manager hid from Home (CORE-2360). */
   home?: boolean;
+  /** Apply the device’s Home media view to a See All request. */
+  homeFocus?: boolean;
+  /** History search over title and linked Entities (played kinds, CORE-3333). */
+  query?: string;
+  /** RFC 3339 bounds on the last play (played kinds): after inclusive, before exclusive. */
+  playedAfter?: string;
+  playedBefore?: string;
   /** The Source's declared seed or value, echoed from the manifest; omitted when it declares none. */
   seed?: string;
   value?: string;
@@ -213,10 +293,45 @@ export async function fetchSourceItems(
 ): Promise<SourceItem[]> {
   const data = await graphql<{ sourceItems: SourceItem[] | null }>(
     SOURCE_ITEMS_QUERY,
-    vars as unknown as Record<string, unknown>,
+    { ...vars, ...(vars.home || vars.homeFocus ? { timeZone: clientTimeZone() } : {}) },
     signal,
   );
   return data.sourceItems ?? [];
+}
+
+const CONTAINER_PROBE_BATCH = 40;
+
+/**
+ * Probes container Entities whose catalog child count could not be inferred
+ * from the shelf window alone, returning the subset holding at least two
+ * visible children. Executes batched aliased `mediaForEntity` operations so
+ * 1-track audio singles remain standalone items while multi-track albums fold
+ * even when only one track fell in the shelf window.
+ */
+export async function fetchMultiItemContainers(
+  containerIDs: readonly string[],
+  signal?: AbortSignal,
+): Promise<Set<string>> {
+  const unique = [...new Set(containerIDs.filter(Boolean))];
+  const multi = new Set<string>();
+  for (let start = 0; start < unique.length; start += CONTAINER_PROBE_BATCH) {
+    const chunk = unique.slice(start, start + CONTAINER_PROBE_BATCH);
+    const decls = chunk.map((_, i) => `$id${i}: String!`).join(", ");
+    const fields = chunk.map((_, i) => `c${i}: mediaForEntity(entityID: $id${i}) { id }`).join(" ");
+    const vars = Object.fromEntries(chunk.map((id, i) => [`id${i}`, id]));
+    const data = await graphql<Record<string, { id: string }[] | null | undefined>>(
+      `query ContainerChildProbe(${decls}) { ${fields} }`,
+      vars,
+      signal,
+    );
+    if (!data) continue;
+    for (let i = 0; i < chunk.length; i++) {
+      if ((data[`c${i}`]?.length ?? 0) >= 2) {
+        multi.add(chunk[i]);
+      }
+    }
+  }
+  return multi;
 }
 
 const SMART_COLLECTION_ITEMS_QUERY =
@@ -240,7 +355,7 @@ export async function fetchSmartCollectionItems(
 // --- Entity detail --------------------------------------------------------
 
 const ENTITY_QUERY =
-  "query Entity($id: String!) { entity(id: $id) { id kind kindDisplayName title archetype artworkSlots fields { name type value label } relatedEntities { kind direction kindDisplayName kindPluralDisplayName archetype sections { value displayName count } items { id kind title summary artwork { poster } artworkSlots mediaClass year byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } } }";
+  "query Entity($id: String!) { entity(id: $id) { id kind kindDisplayName title archetype audioForm subscriptionID artworkSlots fields { name type value label } relatedEntities { kind direction kindDisplayName kindPluralDisplayName archetype sections { value displayName count } items { id kind title summary artwork { poster } artworkSlots mediaClass year byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } } }";
 
 /** Entity — the detail header (declared fields, server-stringified) and its related Entities. */
 export async function fetchEntity(id: string, signal?: AbortSignal): Promise<EntityInfo | null> {
@@ -249,7 +364,7 @@ export async function fetchEntity(id: string, signal?: AbortSignal): Promise<Ent
 }
 
 const MEDIA_QUERY =
-  "query Media($id: String!) { media(id: $id) { id title mediaClass playsAlone libraryID artworkSlots credits { entityID title kind kindDisplayName archetype relation attributes artworkSlots } metadataAttribution { providerName text url } } }";
+  "query Media($id: String!) { media(id: $id) { id title mediaClass playsAlone placeholderIcon libraryID locked accessRequest { id profileID mediaID status verdict createdAt ttlExpiresAt responder } artworkSlots credits { entityID title kind kindDisplayName kindPluralDisplayName archetype relation attributes artworkSlots } metadataAttribution { providerName text url } } }";
 
 /** Media — the player's now-playing read: title, artwork, linked credits and metadata credit. */
 export async function fetchMedia(
@@ -273,7 +388,7 @@ export async function fetchMetadataCredits(signal?: AbortSignal): Promise<Metada
 }
 
 const MEDIA_FOR_ENTITY_QUERY =
-  "query MediaForEntity($entityID: String!, $rollUp: Boolean) { mediaForEntity(entityID: $entityID, rollUp: $rollUp) { id kind title summary locked artwork { poster } artworkSlots mediaClass year certification audienceScore audienceScoreVotes playsAlone byline subtitle sequence index durationSeconds engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query MediaForEntity($entityID: String!, $rollUp: Boolean) { mediaForEntity(entityID: $entityID, rollUp: $rollUp) { id kind title summary locked artwork { poster } artworkSlots mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index durationSeconds engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /**
  * MediaForEntity — the hand-rolled related-Media fallback list for a detail
@@ -301,7 +416,7 @@ export async function fetchMediaForEntity(
 }
 
 const RELATED_MEDIA_QUERY =
-  "query RelatedMedia($mediaID: String!, $limit: Int) { relatedMedia(mediaID: $mediaID, limit: $limit) { id kind title summary artwork { poster } artworkSlots mediaClass year certification locked audienceScore audienceScoreVotes playsAlone byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query RelatedMedia($mediaID: String!, $limit: Int) { relatedMedia(mediaID: $mediaID, limit: $limit) { id kind title summary artwork { poster } artworkSlots mediaClass year certification locked audienceScore audienceScoreVotes playsAlone placeholderIcon byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /**
  * RelatedMedia — Media sharing a Media item's credits, ranked and bounded on the
@@ -344,18 +459,19 @@ export async function fetchSimilarMedia(
 // --- Search ---------------------------------------------------------------
 
 const SEARCH_QUERY =
-  "query Search($query: String!) { search(query: $query) { id kind title summary artwork { poster } artworkSlots mediaClass year certification audienceScore audienceScoreVotes playsAlone byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
+  "query Search($query: String!, $timeZone: String) { search(query: $query, timeZone: $timeZone) { id kind title summary artwork { poster } artworkSlots locked mediaClass year certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline engagement { positionSeconds durationSeconds completed totalCount remainingCount } } }";
 
 /** Search — keyword catalog search (reveal-filtered server-side). */
 export async function search(term: string): Promise<SourceItem[]> {
   const data = await graphql<{ search: SourceItem[] | null }>(SEARCH_QUERY, {
     query: term,
+    timeZone: clientTimeZone(),
   });
   return data.search ?? [];
 }
 
 const SEARCH_RESULT_QUERY =
-  "query SearchResult($query: String!, $mode: SearchMode, $offset: Int, $limit: Int) { searchResult(query: $query, mode: $mode, offset: $offset, limit: $limit) { mode hasMore restrictedResultsPresent items { id kind title summary score artwork { poster } artworkSlots libraryID libraryTitle year mediaClass certification audienceScore audienceScoreVotes playsAlone byline subtitle sequence index container { id title artwork { poster } } entityKind entityKindDisplayName engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } }";
+  "query SearchResult($query: String!, $mode: SearchMode, $offset: Int, $limit: Int, $libraryIDs: [String!], $timeZone: String) { searchResult(query: $query, mode: $mode, offset: $offset, limit: $limit, libraryIDs: $libraryIDs, timeZone: $timeZone) { mode hasMore restrictedResultsPresent items { id kind title summary score artwork { poster } artworkSlots locked libraryID libraryTitle year mediaClass certification audienceScore audienceScoreVotes playsAlone placeholderIcon byline subtitle sequence index container { id title artwork { poster } } entityKind entityKindDisplayName engagement { positionSeconds durationSeconds completed totalCount remainingCount } } } }";
 
 /**
  * searchResult — the explainable, mode-aware search (ADR-0041 #106). `mode`
@@ -369,10 +485,17 @@ export async function searchResult(
   mode: SearchMode,
   signal?: AbortSignal,
   page?: { offset: number; limit?: number },
+  libraryIDs?: string[],
 ): Promise<SearchResultResponse> {
   const data = await graphql<{ searchResult: SearchResultResponse | null }>(
     SEARCH_RESULT_QUERY,
-    { query: term, mode, ...page },
+    {
+      query: term,
+      mode,
+      timeZone: clientTimeZone(),
+      ...page,
+      ...(libraryIDs !== undefined ? { libraryIDs } : {}),
+    },
     signal,
   );
   return (
@@ -492,8 +615,78 @@ export async function controlSession(vars: ControlSessionVars): Promise<ControlS
   return data.controlSession;
 }
 
+const PLAYER_DISPLAYS_QUERY =
+  "query PlayerDisplays { playerDisplays { handle sessionID playerProfileID displayName presence lastSeenAt inParty currentItem { mediaID title libraryID artworkURL privateItem label positionSeconds durationSeconds } } }";
+
+/** PlayerDisplays — the player displays the caller controls (ADR-0240 D6, D9). */
+export async function fetchPlayerDisplays(signal?: AbortSignal): Promise<PlayerDisplayInfo[]> {
+  const data = await graphql<{ playerDisplays: PlayerDisplayInfo[] | null }>(
+    PLAYER_DISPLAYS_QUERY,
+    {},
+    signal,
+  );
+  return data.playerDisplays ?? [];
+}
+
+const CONTROL_RENDERER_SESSION_MUTATION =
+  "mutation ControlRendererSession($sessionID: String!, $command: String!, $commandID: String!, $expectedRevision: Int!, $mediaID: String, $positionMs: Int) { controlRendererSession(sessionID: $sessionID, command: $command, commandID: $commandID, expectedRevision: $expectedRevision, mediaID: $mediaID, positionMs: $positionMs) { status sessionID command revision } }";
+
+export interface ControlRendererSessionVars {
+  sessionID: string;
+  command: string;
+  /** 16–128 characters of [A-Za-z0-9_-]; one per user action, reused on retry. */
+  commandID: string;
+  expectedRevision: number;
+  mediaID?: string;
+  positionMs?: number;
+}
+
+/** ControlRendererSession — one revisioned command to a player display (ADR-0240 D6). */
+export async function controlRendererSession(
+  vars: ControlRendererSessionVars,
+): Promise<ControlRendererSessionResult> {
+  const sent: Record<string, unknown> = { ...vars };
+  for (const key of Object.keys(sent)) if (sent[key] === undefined) delete sent[key];
+  const data = await graphql<{ controlRendererSession: ControlRendererSessionResult }>(
+    CONTROL_RENDERER_SESSION_MUTATION,
+    sent,
+  );
+  return data.controlRendererSession;
+}
+
+/**
+ * commandPlayerDisplay — send a command to a display, retrying once with the
+ * server's revision when the first send loses a revision race (`CONFLICT`).
+ * Both sends use one commandID, so the server applies the command at most
+ * once. Anything but `APPLIED` throws, so callers never report a rejected
+ * command as sent.
+ */
+export async function commandPlayerDisplay(
+  vars: Omit<ControlRendererSessionVars, "commandID" | "expectedRevision">,
+): Promise<ControlRendererSessionResult> {
+  const commandID = newCommandID();
+  let result = await controlRendererSession({ ...vars, commandID, expectedRevision: 0 });
+  if (result.status === "CONFLICT") {
+    result = await controlRendererSession({
+      ...vars,
+      commandID,
+      expectedRevision: result.revision,
+    });
+  }
+  if (result.status !== "APPLIED") {
+    throw new Error(`display command ${result.status || "rejected"}`);
+  }
+  return result;
+}
+
+function newCommandID(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return "web-" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 const NOTIFICATIONS_QUERY =
-  "query Notifications($unreadOnly: Boolean, $limit: Int) { notifications(unreadOnly: $unreadOnly, limit: $limit) { id kind title body ref createdAt read } }";
+  "query Notifications($unreadOnly: Boolean, $limit: Int) { notifications(unreadOnly: $unreadOnly, limit: $limit) { id kind title body ref createdAt read mediaCount } }";
 
 /** Notifications — reveal-filtered, per-Profile in-app inbox fallback. */
 export async function fetchNotifications(
@@ -634,11 +827,17 @@ export async function setClientPref(key: string, value: string): Promise<{ key: 
 
 const HOME_LAYOUT_FIELDS = "customized sections { id kind title hidden }";
 
-const HOME_LAYOUT_QUERY = `query HomeLayout { homeLayout { ${HOME_LAYOUT_FIELDS} } }`;
+const HOME_LAYOUT_QUERY = `query HomeLayout($timeZone: String) {
+  homeLayout(timeZone: $timeZone) { ${HOME_LAYOUT_FIELDS} focus { ${HOME_FOCUS_STATE_FIELDS} } }
+}`;
 
 /** HomeLayout — every Home shelf this Profile receives, in its order, with visibility. */
 export async function fetchHomeLayout(signal?: AbortSignal): Promise<HomeLayoutInfo> {
-  const data = await graphql<{ homeLayout: HomeLayoutInfo }>(HOME_LAYOUT_QUERY, {}, signal);
+  const data = await graphql<{ homeLayout: HomeLayoutInfo }>(
+    HOME_LAYOUT_QUERY,
+    { timeZone: clientTimeZone() },
+    signal,
+  );
   return data.homeLayout;
 }
 
@@ -662,6 +861,159 @@ const RESET_HOME_LAYOUT_MUTATION = `mutation ResetHomeLayout { resetHomeLayout {
 export async function resetHomeLayout(): Promise<HomeLayoutInfo> {
   const data = await graphql<{ resetHomeLayout: HomeLayoutInfo }>(RESET_HOME_LAYOUT_MUTATION, {});
   return data.resetHomeLayout;
+}
+
+// --- Home Studio (composable Home customization) -------------------------
+
+const HOME_CONFIG_FIELDS = `
+  customized
+  hasOwnerTemplate
+  canEditTemplate
+  hero {
+    enabled
+    mode
+    source {
+      type
+      builtinKind
+      libraryIDs
+      rules {
+        match
+        conditions {
+          field
+          op
+          value
+          group {
+            match
+            conditions { field op value }
+          }
+        }
+      }
+      sort { by desc randomSeedMode }
+      rollUpContainers
+      playlistID
+      collectionID
+      savedFilterID
+      entityKind
+      entityID
+      entityName
+    }
+  }
+  shelves {
+    id
+    title
+    hidden
+    hideWhenEmpty
+    display { style artworkSlot limit }
+    source {
+      type
+      builtinKind
+      libraryIDs
+      rules {
+        match
+        conditions {
+          field
+          op
+          value
+          group {
+            match
+            conditions { field op value }
+          }
+        }
+      }
+      sort { by desc randomSeedMode }
+      rollUpContainers
+      playlistID
+      collectionID
+      savedFilterID
+      entityKind
+      entityID
+      entityName
+    }
+  }
+`;
+
+export async function fetchHomeConfig(
+  template = false,
+  signal?: AbortSignal,
+): Promise<HomeConfigInfo> {
+  const data = await graphql<{ homeConfig: HomeConfigInfo }>(
+    `query HomeConfig($template: Boolean) { homeConfig(template: $template) { ${HOME_CONFIG_FIELDS} } }`,
+    { template },
+    signal,
+  );
+  return data.homeConfig;
+}
+
+export async function fetchHomeFilterSchema(
+  libraryIDs?: string[],
+  signal?: AbortSignal,
+): Promise<HomeFilterSchemaInfo> {
+  const data = await graphql<{ homeFilterSchema: HomeFilterSchemaInfo }>(
+    `query HomeFilterSchema($libraryIDs: [String!]) {
+      homeFilterSchema(libraryIDs: $libraryIDs) {
+        libraries { id title icon accent }
+        fields { key label valueType group operators suggestions }
+        pinnables {
+          collections { id name libraryID }
+          smartCollections { id name libraryID }
+          savedFilters { id name libraryID }
+        }
+      }
+    }`,
+    libraryIDs?.length ? { libraryIDs } : {},
+    signal,
+  );
+  return data.homeFilterSchema;
+}
+
+export async function previewHomeShelf(
+  shelf: HomeShelf,
+  limit = 12,
+  signal?: AbortSignal,
+): Promise<HomeShelfPreviewInfo> {
+  const data = await graphql<{ previewHomeShelf: HomeShelfPreviewInfo }>(
+    `query PreviewHomeShelf($shelf: HomeShelfInput!, $limit: Int) {
+      previewHomeShelf(shelf: $shelf, limit: $limit) {
+        totalCount
+        items { id kind title summary artwork { poster } }
+      }
+    }`,
+    { shelf, limit },
+    signal,
+  );
+  return data.previewHomeShelf;
+}
+
+export async function saveHomeConfig(config: HomeConfigInput): Promise<HomeConfigInfo> {
+  const data = await graphql<{ saveHomeConfig: HomeConfigInfo }>(
+    `mutation SaveHomeConfig($config: HomeConfigInput!) { saveHomeConfig(config: $config) { ${HOME_CONFIG_FIELDS} } }`,
+    { config },
+  );
+  return data.saveHomeConfig;
+}
+
+export async function resetHomeConfig(): Promise<HomeConfigInfo> {
+  const data = await graphql<{ resetHomeConfig: HomeConfigInfo }>(
+    `mutation ResetHomeConfig { resetHomeConfig { ${HOME_CONFIG_FIELDS} } }`,
+    {},
+  );
+  return data.resetHomeConfig;
+}
+
+export async function saveDefaultHomeTemplate(config: HomeConfigInput): Promise<HomeConfigInfo> {
+  const data = await graphql<{ saveDefaultHomeTemplate: HomeConfigInfo }>(
+    `mutation SaveDefaultHomeTemplate($config: HomeConfigInput!) { saveDefaultHomeTemplate(config: $config) { ${HOME_CONFIG_FIELDS} } }`,
+    { config },
+  );
+  return data.saveDefaultHomeTemplate;
+}
+
+export async function resetDefaultHomeTemplate(): Promise<HomeConfigInfo> {
+  const data = await graphql<{ resetDefaultHomeTemplate: HomeConfigInfo }>(
+    `mutation ResetDefaultHomeTemplate { resetDefaultHomeTemplate { ${HOME_CONFIG_FIELDS} } }`,
+    {},
+  );
+  return data.resetDefaultHomeTemplate;
 }
 
 // --- Hide (per-Profile Mute) ----------------------------------------------

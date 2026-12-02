@@ -34,6 +34,7 @@ type AuditRecord struct {
 	Actor     AuditActor
 	Operation string
 	Outcome   AuditOutcome
+	PackID    string
 }
 
 // AuditRecorder is the narrow method set the key route needs: record, or fail.
@@ -71,5 +72,8 @@ func (r slogAuditRecorder) RecordAudit(ctx context.Context, record AuditRecord) 
 			slog.String("api_key_id", record.Actor.APIKeyID),
 		),
 	)
+	if record.PackID != "" {
+		entry.AddAttrs(slog.String("pack_id", record.PackID))
+	}
 	return r.handler.Handle(ctx, entry)
 }

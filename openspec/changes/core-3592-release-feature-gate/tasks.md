@@ -1,0 +1,17 @@
+## 1. featurecheck
+
+- [x] 1.1 Compute release progress once and derive the strict failures from it
+- [x] 1.2 Add `-report` and `-json`
+- [x] 1.3 Add the ratchet `release` section check and `-record-release-ratchet`
+- [x] 1.4 Unit tests for report counts, JSON schema, floor, ceiling and the strict exit
+
+## 2. Targets and docs
+
+- [x] 2.1 Add `release-progress`, `release-feature-gate` and `release-ratchet-record`
+- [x] 2.2 Document the flags in `cmd/featurecheck`, the `testing/features.yaml` header and the coverage docs
+
+## 3. Verify and close
+
+- [x] 3.1 Run `go test ./cmd/featurecheck`, gofmt, golangci-lint and `openspec validate --all --strict`
+- [x] 3.2 Run the gate manifest test (the gate step command is unchanged); `make gate` runs at landing
+- [ ] 3.3 `openspec archive core-3592-release-feature-gate` after landing, then complete the ticket

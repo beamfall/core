@@ -59,6 +59,10 @@ type Probe struct {
 	AudioCodec      string
 	HasVideo        bool
 	DurationSeconds int
+	// ExactDurationSeconds is the same runtime unrounded, for callers that
+	// place files on one timeline back to back (a multi-Part book's Part
+	// offsets, CORE-3636), where per-file rounding would accumulate.
+	ExactDurationSeconds float64
 	// VideoWidth/VideoHeight are the first video stream's frame size in
 	// pixels; 0 when there is no video stream or the probe omits it. The
 	// transcode ladder reads these to never advertise a rendition above the
@@ -378,12 +382,19 @@ func (r *Runner) hardwareRendition(rendition Rendition) Rendition {
 // policy the tone-map and decode stay on the CPU too, so no stage of the
 // conversion touches a graphics device (CORE-2452).
 func (r *Runner) launchRendition(ctx context.Context, rendition Rendition) Rendition {
+	if !rendition.adjust.IsZero() && rendition.adjust.PitchSemitones != 0 && rubberbandSupported(ctx) {
+		rendition = rendition.withRubberband(true)
+	}
 	rendition = r.hardwareRendition(rendition)
 	if r.renditionPolicy(rendition).SoftwareOnly {
 		return rendition
 	}
 	rendition = rendition.withToneMapAccel(selectRenditionToneMapBackend(ctx, rendition))
-	return rendition.withDeviceDecode(selectRenditionDeviceDecode(ctx, rendition))
+	rendition = rendition.withDeviceDecode(selectRenditionDeviceDecode(ctx, rendition))
+	if !rendition.deviceDecode {
+		rendition = rendition.withSDRDeviceDecode(selectRenditionSDRDeviceDecode(ctx, rendition))
+	}
+	return rendition
 }
 
 //io:ignore — in-memory capability check, not an I/O operation (cmd/ioe2e ledger).
@@ -458,8 +469,15 @@ func (r *Runner) niceWrap(ffmpegPath string, args []string) (string, []string) {
 // the SEC-2 shim already enforces seccomp+landlock, so sandboxWrap is a
 // pass-through and this is identical to generationCommand. The "--" terminator
 // is NOT used: sandbox-exec takes `-p <profile>` then the command verbatim.
+//
+// With the shim configured the spawn seam already applies that profile (and
+// refuses a host without sandbox-exec), so the command is not wrapped twice;
+// the extra wrap remains only for a shim-less Runner on macOS.
 func (r *Runner) convertCommand(ctx context.Context, conf confinement, ffmpegPath string, args ...string) *exec.Cmd {
 	inner := r.generationCommand(ctx, conf, ffmpegPath, args...)
+	if r.shimPath != "" {
+		return inner
+	}
 	binPath, binArgs, wrapped := sandboxWrap(conf.ReadOnly, conf.ReadWrite, inner.Path, inner.Args[1:])
 	if !wrapped {
 		return inner
@@ -818,8 +836,8 @@ func spriteSheetDecodeArgs(pass spriteSheetPass) []string {
 }
 
 // SampleClip encodes a silent H.264 MP4 stitched from segments of src: each
-// offset starts a segmentSeconds slice, selected in one pass (select + setpts
-// filters), scaled to width and capped at maxFPS. The clip is
+// offset starts a segmentSeconds slice via fast input seeking (-ss before -i),
+// concatenated in one pass, scaled to width and capped at maxFPS. The clip is
 // written atomically via a temp file in dst's directory.
 func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, segmentSeconds float64, width, maxFPS int, dst string) (err error) {
 	if len(offsets) == 0 {
@@ -835,29 +853,34 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 	if err != nil {
 		return fmt.Errorf("ffmpeg is not available: %w", err)
 	}
-	selects := make([]string, len(offsets))
-	for i, offset := range offsets {
-		selects[i] = fmt.Sprintf("between(t,%.3f,%.3f)", offset, offset+segmentSeconds)
-	}
-	filter := fmt.Sprintf("select='%s',setpts=N/FRAME_RATE/TB,scale=%d:-2,fps=%d",
-		strings.Join(selects, "+"), width, maxFPS)
-	if err := checkPath(src); err != nil {
-		return err
-	}
-	if err := checkPath(dst); err != nil {
-		return err
-	}
 	out, err := reserveOutput(dst)
 	if err != nil {
 		return err
 	}
 	defer out.joinDiscardError(&err)
-	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath,
+	args := []string{
 		"-v", "error",
-		"-protocol_whitelist", productionProtocolAllowlist,
-		"-i", src,
+	}
+	dur := fmt.Sprintf("%.3f", segmentSeconds)
+	var concatInputs strings.Builder
+	for i, offset := range offsets {
+		if offset < 0 {
+			offset = 0
+		}
+		args = append(args,
+			"-protocol_whitelist", productionProtocolAllowlist,
+			"-ss", fmt.Sprintf("%.3f", offset),
+			"-t", dur,
+			"-i", src,
+		)
+		fmt.Fprintf(&concatInputs, "[%d:v:0]", i)
+	}
+	filter := fmt.Sprintf("%sconcat=n=%d:v=1:a=0,scale=%d:-2,fps=%d[v]",
+		concatInputs.String(), len(offsets), width, maxFPS)
+	args = append(args,
 		"-an",
-		"-vf", filter,
+		"-filter_complex", filter,
+		"-map", "[v]",
 		"-c:v", "libx264",
 		"-preset", "veryfast",
 		"-crf", "28",
@@ -866,6 +889,7 @@ func (r *Runner) SampleClip(ctx context.Context, src string, offsets []float64, 
 		"-f", "mp4",
 		"-y", "--", out.Path,
 	)
+	cmd := r.generationCommand(ctx, transformConfinement(src, out.Path), ffmpegPath, args...)
 	if detail, err := r.runDetail(ctx, cmd); err != nil {
 		return errors.Join(fmt.Errorf("ffmpeg sample clip: %s", detail), survivedError(err))
 	}
@@ -996,7 +1020,7 @@ func (r *Runner) LoudnessMeasure(ctx context.Context, src string) (integratedLUF
 		"-protocol_whitelist", productionProtocolAllowlist,
 		"-i", src,
 		"-map", "0:a:0",
-		"-af", "ebur128=peak=true",
+		"-af", "ebur128=peak=true:framelog=quiet",
 		"-f", "null",
 		"--", os.DevNull,
 	)
@@ -1442,10 +1466,10 @@ const decodeVerifySampleSeconds = 15
 // A genuine inability to RUN ffmpeg (binary missing, bad path) is returned as an
 // error, never reported as broken — only the decoder's own verdict on bytes it
 // successfully opened sets broken, so a misconfigured host can never mass-flag a
-// healthy library. The error-level log is captured to surface the decoder's
-// reason in the returned bool's caller logging, not parsed for specific tokens:
-// any non-zero decode exit over real input is "broken", which keeps the verdict
-// robust across FFmpeg versions and codecs.
+// healthy library. The verdict is read from the exit status alone, never from
+// log tokens: only a decoder data status (decodeVerdict) is "broken", while a
+// signal death, a shim refusal, a resource or system errno, a timeout or a
+// cancellation is an error (CORE-0700).
 func (r *Runner) DecodeVerify(ctx context.Context, src string, durationSeconds int) (broken bool, err error) {
 	if err := checkPath(src); err != nil {
 		return false, err
@@ -1485,26 +1509,30 @@ func (r *Runner) DecodeVerify(ctx context.Context, src string, durationSeconds i
 			"-f", "null",
 			"--", os.DevNull,
 		)
-		// Read-only job, exactly like the waveform/silence passes: the null muxer
-		// writes no media bytes, so only the source's directory needs to be
-		// reachable. The shim always permits /dev/null writes. The decode itself
-		// produces no output to capture, so it runs under the supervisor (tree kill
-		// + reap on cancel/timeout) writing both streams to io.Discard.
-		cmd := r.generationCommand(ctx, readConfinement(src), ffmpegPath, args...)
-		if cmdErr := r.runWith(ctx, cmd, io.Discard, io.Discard); cmdErr != nil {
-			var exitErr *exec.ExitError
-			if errors.As(cmdErr, &exitErr) {
-				// FFmpeg ran and the decoder rejected the bytes — a real "broken"
-				// verdict, not an infrastructure failure.
-				return true, nil
-			}
-			// Could not run ffmpeg at all (e.g. context canceled, spawn failure):
-			// surface as an error so the caller never mistakes it for a corrupt
-			// file and flags a healthy library.
-			return false, fmt.Errorf("ffmpeg decode-verify: %w", cmdErr)
+		if broken, err := r.decodeVerifyWindow(ctx, src, ffmpegPath, args); broken || err != nil {
+			return broken, err
 		}
 	}
 	return false, nil
+}
+
+// decodeVerifyWindow runs one decode-verify sample window and classifies its
+// outcome with decodeVerdict. It is a read-only job, exactly like the
+// waveform/silence passes: the null muxer writes no media bytes, so only the
+// source's directory needs to be reachable, and the shim always permits
+// /dev/null writes. It runs under the supervisor (tree kill + reap on
+// cancel/timeout) with a wall-clock bound of decodeVerifyWindowTimeout,
+// discarding stdout and keeping a bounded stderr tail for the diagnostic.
+func (r *Runner) decodeVerifyWindow(ctx context.Context, src, ffmpegPath string, args []string) (bool, error) {
+	windowCtx, cancel := context.WithTimeout(ctx, decodeVerifyWindowTimeout)
+	defer cancel()
+	cmd := r.generationCommand(windowCtx, readConfinement(src), ffmpegPath, args...)
+	stderr := &lockedTail{tail: tailBuffer{limit: decodeVerifyStderrTailBytes}}
+	runErr := r.runWith(windowCtx, cmd, io.Discard, stderr)
+	if runErr != nil && ctx.Err() == nil && errors.Is(windowCtx.Err(), context.DeadlineExceeded) {
+		runErr = fmt.Errorf("sample window exceeded %s: %w", decodeVerifyWindowTimeout, runErr)
+	}
+	return decodeVerdict(runErr, stderr.String())
 }
 
 // SubtitleDelivery names how a subtitle stream reaches a given engine.
@@ -1512,14 +1540,38 @@ type SubtitleDelivery int
 
 const (
 	// SubtitleSidecar serves a WebVTT sidecar track under a Stream Token: the
-	// resolution for any text subtitle (SRT/ASS), and for any subtitle whose
+	// resolution for a plain text subtitle (SRT), and for any subtitle whose
 	// native format the engine already renders.
 	SubtitleSidecar SubtitleDelivery = iota
 	// SubtitleBurnIn composites the subtitle into the video during transcode:
 	// the resolution for a PGS/bitmap subtitle against an engine that cannot
-	// render bitmap subs (the only path off libmpv, ADR-0010 §5).
+	// render bitmap subs (the only path off libmpv, ADR-0010 §5), and, when the
+	// caller allows styled burn-in, for an ASS/SSA subtitle against an engine
+	// that cannot render ASS (positioned signs and karaoke survive only there).
 	SubtitleBurnIn
 )
+
+// IsStyledTextSubtitleCodec reports whether an ffprobe subtitle codec_name is
+// ASS/SSA: text whose positioning, styling and karaoke a WebVTT sidecar loses.
+func IsStyledTextSubtitleCodec(codec string) bool {
+	switch strings.ToLower(codec) {
+	case "ass", "ssa":
+		return true
+	}
+	return false
+}
+
+// ResolveStyledSubtitleDelivery is ResolveSubtitleDelivery for a caller that
+// can burn a styled text subtitle in (the FFmpeg build has libass and the
+// session can run a burn-in encode). An ASS/SSA stream against an engine that
+// does not list "ass" then resolves to burn-in instead of a flattened WebVTT
+// sidecar; every other stream resolves as ResolveSubtitleDelivery does.
+func ResolveStyledSubtitleDelivery(subtitleCodec string, engineSubtitleFormats []string) SubtitleDelivery {
+	if IsStyledTextSubtitleCodec(subtitleCodec) && !slices.ContainsFunc(engineSubtitleFormats, func(f string) bool { return strings.EqualFold(f, "ass") }) {
+		return SubtitleBurnIn
+	}
+	return ResolveSubtitleDelivery(subtitleCodec, engineSubtitleFormats)
+}
 
 // isBitmapSubtitleCodec reports whether an ffprobe subtitle codec_name is a
 // bitmap/image format (PGS, VobSub, DVB) that cannot be converted to WebVTT.
@@ -1539,8 +1591,10 @@ func isBitmapSubtitleCodec(codec string) bool {
 // stream; engineSubtitleFormats is the engine's declared SubtitleFormats
 // vocabulary ("srt", "webvtt", "ass", "pgs" — the CapabilityProfile field).
 //
-//   - A text subtitle (SRT/ASS/…) always resolves to a WebVTT sidecar: it
-//     converts cleanly and the sidecar is the cheap, universal path.
+//   - A text subtitle (SRT/ASS/…) resolves to a WebVTT sidecar: it converts
+//     and the sidecar is the cheap, universal path. ASS/SSA loses its
+//     positioning and styling there; ResolveStyledSubtitleDelivery burns it in
+//     instead where the caller can.
 //   - A bitmap subtitle (PGS/VobSub/DVB) resolves to a sidecar only if the
 //     engine natively renders that bitmap format (e.g. libmpv lists "pgs");
 //     otherwise it resolves to burn-in — the only path off libmpv.
@@ -1649,7 +1703,10 @@ type Rendition struct {
 	// absolute stream index v-1. This keeps the zero Rendition burn-in-free
 	// while still allowing stream index 0 to be selected.
 	burnSubtitleIndex int
-	hwAccel           HWAccel
+	// burnText, when set, burns the subtitle as styled text through libass
+	// (WithBurnTextSubtitle) instead of overlaying a bitmap stream.
+	burnText *textBurn
+	hwAccel  HWAccel
 	// hwLowPower runs hwAccel's encoder in low-power mode (CORE-2094).
 	hwLowPower bool
 	// quality is the Console quality (CORE-2452); empty is balanced.
@@ -1667,6 +1724,12 @@ type Rendition struct {
 	// (CORE-2156). It is set only after the device-decode probe certified that
 	// chain for hwAccel and this source's transfer class.
 	deviceDecode bool
+	// sdrDeviceDecode keeps 8-bit SDR decode, scale and encode on the GPU
+	// when a synthetic probe verifies the host's hardware decoder and scaler.
+	sdrDeviceDecode bool
+	// useRubberband uses librubberband for formant-preserving pitch shifting
+	// when the resolved FFmpeg build lists the rubberband filter.
+	useRubberband bool
 	// picture, when set, replaces the source's video with a composed picture
 	// (see WithComposedPicture). The zero value composes nothing.
 	picture ComposedPicture
@@ -1733,6 +1796,56 @@ func (r Rendition) WithBurnSubtitle(streamIndex int) Rendition {
 	return r
 }
 
+// textBurn is a styled text subtitle burned in through libass: the ASS file
+// extracted from the source, the directory of its attached fonts ("" for
+// none), and the encode's input seek in seconds ("" for none), which the
+// filter adds back so the subtitle timeline matches the source.
+type textBurn struct {
+	file     string
+	fontsDir string
+	seek     string
+}
+
+// WithBurnTextSubtitle returns a copy of the rendition that burns the ASS/SSA
+// subtitle stream at streamIndex into the video through libass, reading the
+// script from file (extracted once per session) and its attached fonts from
+// fontsDir. Like WithBurnSubtitle it re-encodes the video.
+func (r Rendition) WithBurnTextSubtitle(streamIndex int, file, fontsDir string) Rendition {
+	if streamIndex < 0 || file == "" {
+		return r
+	}
+	r = r.WithBurnSubtitle(streamIndex)
+	r.burnText = &textBurn{file: file, fontsDir: fontsDir}
+	return r
+}
+
+// withBurnSeek records the encode's input seek on a text burn so the libass
+// filter sees source timestamps. Other renditions are returned unchanged.
+func (r Rendition) withBurnSeek(seek string) Rendition {
+	if r.burnText == nil {
+		return r
+	}
+	text := *r.burnText
+	text.seek = seek
+	r.burnText = &text
+	return r
+}
+
+// textBurnFilters is the libass chain for a text burn: shift the frames back
+// onto the source timeline after an input seek, render the script, and shift
+// them back by the same offset, so a gap between the seek point and the first
+// frame survives and video stays aligned with audio.
+func (t textBurn) filters() []string {
+	ass := "ass=filename=" + escapeFilterValue(t.file)
+	if t.fontsDir != "" {
+		ass += ":fontsdir=" + escapeFilterValue(t.fontsDir)
+	}
+	if t.seek == "" || t.seek == "0" {
+		return []string{ass}
+	}
+	return []string{"setpts=PTS+" + t.seek + "/TB", ass, "setpts=PTS-" + t.seek + "/TB"}
+}
+
 // burnsSubtitle reports whether this rendition burns a subtitle in, and the
 // absolute source stream index to burn when it does.
 func (r Rendition) burnsSubtitle() (int, bool) {
@@ -1770,6 +1883,11 @@ func (r Rendition) withDeviceDecode(on bool) Rendition {
 	if on {
 		r.toneMapAccel = r.hwAccel
 	}
+	return r
+}
+
+func (r Rendition) withRubberband(on bool) Rendition {
+	r.useRubberband = on
 	return r
 }
 
@@ -1827,6 +1945,9 @@ func (r Rendition) usesDeviceDecode() bool {
 // tone-map chain already created one there: a second QSV device would leave
 // the encoder unable to choose and fall back to libmfx's default adapter.
 func (r Rendition) inputArgs() []string {
+	if r.usesSDRDeviceDecode() {
+		return r.sdrDeviceDecodeInputArgs()
+	}
 	chain := r.toneMapChain()
 	if chain.DeviceDecode {
 		// The chain's own devices serve the decoder and the encoder; a second
@@ -1850,15 +1971,30 @@ func (r Rendition) videoArgs() []string {
 	if r.CopyVideo {
 		return []string{"-c:v", "copy"}
 	}
+	var args []string
 	if encoder := hwAccelVideoEncoder(r.hwAccel, r.VideoCodec); encoder != "" {
-		return append([]string{"-c:v", encoder}, r.lowPowerArgs()...)
+		args = append([]string{"-c:v", encoder}, r.lowPowerArgs()...)
+		if r.VideoCodec == "hevc" {
+			args = append(args, "-tag:v", "hvc1")
+		}
+	} else {
+		args = []string{
+			"-c:v", "libx264",
+			"-preset", "veryfast",
+			"-crf", r.softwareCRF(),
+			"-sc_threshold", "0",
+			"-pix_fmt", "yuv420p",
+		}
 	}
-	return []string{
-		"-c:v", "libx264",
-		"-preset", "veryfast",
-		"-crf", r.softwareCRF(),
-		"-pix_fmt", "yuv420p",
+	if r.needsToneMap() {
+		args = append(args,
+			"-color_primaries", "bt709",
+			"-color_trc", "bt709",
+			"-colorspace", "bt709",
+			"-color_range", "tv",
+		)
 	}
+	return args
 }
 
 // softwareCRF is libx264's constant-rate factor for the Console quality.
@@ -1910,14 +2046,45 @@ func (r Rendition) rateControlArgs() []string {
 		high := r.quality == QualityHigh
 		switch r.hwAccel {
 		case HWAccelNVENC:
-			out = append(out, "-preset", pick(high, "p6", "p4"), "-forced-idr", "1")
+			out = append(out, "-preset", pick(high, "p6", "p4"), "-forced-idr", "1", "-spatial-aq", "1")
+			if r.VideoCodec == "" || r.VideoCodec == "h264" {
+				out = append(out, "-temporal-aq", "1")
+			}
+			if high {
+				out = append(out, "-rc-lookahead", "20")
+			}
 		case HWAccelQSV:
-			out = append(out, "-preset", pick(high, "medium", "veryfast"))
+			out = append(out, "-preset", pick(high, "medium", "veryfast"), "-forced_idr", "1")
 		case HWAccelAMF:
 			out = append(out, "-quality", pick(high, "balanced", "speed"), "-forced_idr", "1")
+			if r.VideoCodec != "av1" {
+				out = append(out, "-vbaq", "1")
+			}
+			if high {
+				out = append(out, "-preanalysis", "1")
+			}
+		case HWAccelVideoToolbox:
+			if r.VideoCodec != "hevc" {
+				out = append(out, "-profile:v", "high")
+			}
 		}
 	}
 	if r.VideoKbps <= 0 {
+		if hw {
+			switch r.hwAccel {
+			case HWAccelNVENC:
+				return append(out, "-rc", "vbr", "-cq", r.softwareCRF(), "-b:v", "0")
+			case HWAccelQSV:
+				return append(out, "-global_quality", r.softwareCRF())
+			case HWAccelVAAPI:
+				return append(out, "-rc_mode", "CQP", "-qp", r.softwareCRF())
+			case HWAccelAMF:
+				crf := r.softwareCRF()
+				return append(out, "-rc", "cqp", "-qp_i", crf, "-qp_p", crf)
+			case HWAccelVideoToolbox:
+				return append(out, "-q:v", r.vtQuality())
+			}
+		}
 		return out
 	}
 	maxrate := r.VideoKbps
@@ -1925,25 +2092,45 @@ func (r Rendition) rateControlArgs() []string {
 		target := r.hardwareTargetKbps()
 		switch r.hwAccel {
 		case HWAccelNVENC:
-			out = append(out, "-rc", "vbr")
+			// Capped quality-VBR: -b:v 0 lets -cq drive quality while
+			// -maxrate/-bufsize enforce the rung's bitrate ceiling.
+			out = append(out, "-rc", "vbr", "-cq", r.softwareCRF(), "-b:v", "0")
 		case HWAccelVAAPI:
-			out = append(out, "-rc_mode", "VBR")
+			out = append(out, "-rc_mode", "VBR", "-b:v", fmt.Sprintf("%dk", target))
 		case HWAccelAMF:
 			// Peak-constrained VBR: -b:v is the target, -maxrate the cap.
-			out = append(out, "-rc", "vbr_peak")
+			out = append(out, "-rc", "vbr_peak", "-b:v", fmt.Sprintf("%dk", target))
 		case HWAccelQSV:
 			// h264/hevc_qsv pick CBR when -maxrate equals -b:v; one kb/s of
 			// headroom keeps them in capped VBR instead of padding to the rung.
+			// Leave -extbrc unset (FFmpeg's -1 auto default): forcing -extbrc 1
+			// returns MFX_ERR_UNSUPPORTED (-3) on Intel Gen9/9.5 (UHD 630)
+			// h264_qsv video-memory (format=qsv) surfaces (CORE-3538).
 			if target == maxrate {
 				maxrate++
 			}
+			out = append(out, "-b:v", fmt.Sprintf("%dk", target))
+		case HWAccelVideoToolbox:
+			out = append(out, "-realtime", "1", "-b:v", fmt.Sprintf("%dk", target))
+		default:
+			out = append(out, "-b:v", fmt.Sprintf("%dk", target))
 		}
-		out = append(out, "-b:v", fmt.Sprintf("%dk", target))
 	}
 	return append(out,
 		"-maxrate", fmt.Sprintf("%dk", maxrate),
 		"-bufsize", fmt.Sprintf("%dk", 2*r.VideoKbps),
 	)
+}
+
+func (r Rendition) vtQuality() string {
+	switch r.quality {
+	case QualityLow:
+		return "45"
+	case QualityHigh:
+		return "65"
+	default:
+		return "55"
+	}
 }
 
 // pick returns a when cond holds, else b.
@@ -2030,10 +2217,10 @@ func (r Rendition) audioArgs() []string {
 		channels = 2
 	}
 	args := []string{"-c:a", codec, "-ac", strconv.Itoa(channels)}
-	filters := r.adjust.Filters()
-	if channels <= 2 {
-		filters = append(filters, "aresample=matrix_encoding=dplii")
+	if kbps := audioBitrateKbps(codec, channels); kbps > 0 {
+		args = append(args, "-b:a", strconv.Itoa(kbps)+"k")
 	}
+	filters := r.adjust.FiltersWithRubberband(r.useRubberband)
 	if r.AudioGainDB != nil {
 		filters = append(filters, fmt.Sprintf("volume=%gdB", *r.AudioGainDB))
 	}
@@ -2043,6 +2230,44 @@ func (r Rendition) audioArgs() []string {
 	return args
 }
 
+// audioBitrateKbps selects a channel-scaled audio bitrate so surround encodes
+// never fall back to FFmpeg's 128 kbps native AAC default.
+func audioBitrateKbps(codec string, channels int) int {
+	switch strings.ToLower(codec) {
+	case "eac3":
+		switch {
+		case channels >= 7:
+			return 640
+		case channels >= 5:
+			return 448
+		default:
+			return 256
+		}
+	case "libopus", "opus":
+		switch {
+		case channels >= 7:
+			return 384
+		case channels >= 5:
+			return 256
+		default:
+			return 128
+		}
+	case "aac":
+		switch {
+		case channels >= 7:
+			return 512
+		case channels >= 5:
+			return 384
+		case channels == 1:
+			return 128
+		default:
+			return 192
+		}
+	default:
+		return 0
+	}
+}
+
 // videoFilters is the composed -vf graph. The tone-map chain leads it, because
 // a hardware tone-map must run on the device before any software filter can
 // touch the frame (ADR-0075 Amendment 2026-07-26 D1a §4 — the ordering
@@ -2050,6 +2275,9 @@ func (r Rendition) audioArgs() []string {
 // encoder-side upload — is composition around the chain and is explicitly NOT
 // what the probe certifies (D8).
 func (r Rendition) videoFilters() []string {
+	if r.usesSDRDeviceDecode() {
+		return r.sdrDeviceDecodeFilters()
+	}
 	chain := r.toneMapChain()
 	if chain.DeviceDecode {
 		// Decode, scale and tone-map all ran on the device, and the frames are
@@ -2057,6 +2285,9 @@ func (r Rendition) videoFilters() []string {
 		return slices.Clone(chain.Filters)
 	}
 	filters := append([]string(nil), chain.Filters...)
+	if !r.adjust.IsZero() && r.adjust.Tempo != 0 && r.adjust.Tempo != 1 {
+		filters = append(filters, fmt.Sprintf("setpts=(PTS-STARTPTS)/%s", strconv.FormatFloat(r.adjust.Tempo, 'f', -1, 64)))
+	}
 	if interlacedFieldOrder(r.FieldOrder) {
 		filters = append(filters, "yadif=deint=interlaced")
 	}
@@ -2530,6 +2761,11 @@ func (r Rendition) burnInArgs(burnIndex int) []string {
 	if len(postOverlay) > 0 {
 		graph = fmt.Sprintf("%s[0:%d]overlay[vo];[vo]%s[vsub]", videoInput, burnIndex, strings.Join(postOverlay, ","))
 	}
+	if r.burnText != nil {
+		// A styled text subtitle renders through libass on the picture itself,
+		// so the subtitle stream is not a graph input.
+		graph = videoInput + strings.Join(append(r.burnText.filters(), postOverlay...), ",") + "[vsub]"
+	}
 	graphParts = append(graphParts, graph)
 	audioMap := "0:a:0?"
 	if r.AudioStreamIndex != nil {
@@ -2587,18 +2823,36 @@ type HLSProcess struct {
 // real lines are a few dozen bytes, so anything longer is discarded.
 const hlsProgressLineBytes = 4 << 10
 
-// progressWriter consumes ffmpeg's -progress key=value stream and reports each
-// increase of out_time_us. Anything else in the stream is ignored.
+// ConvertProgress is a live progress snapshot parsed from ffmpeg's
+// -progress pipe:1 stream during Runner.ConvertWithProgress.
+type ConvertProgress struct {
+	// OutTime is the encoder's output timestamp (from out_time_us).
+	OutTime time.Duration
+	// Speed is the encoding speed multiplier relative to real-time (from
+	// speed=<n>x), or 0 when FFmpeg reported N/A or no valid speed yet.
+	Speed float64
+}
+
+// progressWriter consumes ffmpeg's -progress key=value stream, reporting each
+// increase of out_time_us via advance and completed progress blocks (out_time_us
+// and speed) via onProgress. Anything else in the stream is ignored.
 type progressWriter struct {
-	mu      sync.Mutex
-	line    []byte
-	lastOut int64
-	advance func()
+	mu         sync.Mutex
+	emitMu     sync.Mutex
+	line       []byte
+	lastOut    int64
+	speed      float64
+	dirty      bool
+	advance    func()
+	onProgress func(ConvertProgress)
 }
 
 func (w *progressWriter) Write(p []byte) (int, error) {
+	var (
+		advances int
+		samples  []ConvertProgress
+	)
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	for _, b := range p {
 		if b != '\n' {
 			if len(w.line) < hlsProgressLineBytes {
@@ -2606,25 +2860,114 @@ func (w *progressWriter) Write(p []byte) (int, error) {
 			}
 			continue
 		}
-		w.parseLine(string(w.line))
+		adv, sample, emit := w.parseLineLocked(string(w.line))
+		if adv {
+			advances++
+		}
+		if emit {
+			samples = append(samples, sample)
+		}
 		w.line = w.line[:0]
 	}
+	w.mu.Unlock()
+	w.dispatch(advances, samples)
 	return len(p), nil
 }
 
-func (w *progressWriter) parseLine(line string) {
-	value, ok := strings.CutPrefix(strings.TrimSpace(line), "out_time_us=")
-	if !ok {
-		return
+// flush parses any trailing partial line and emits pending progress updates at
+// end of stream (for callers that exit without a final progress=end marker).
+func (w *progressWriter) flush() {
+	var (
+		advances int
+		samples  []ConvertProgress
+	)
+	w.mu.Lock()
+	if len(w.line) > 0 {
+		adv, sample, emit := w.parseLineLocked(string(w.line))
+		if adv {
+			advances++
+		}
+		if emit {
+			samples = append(samples, sample)
+		}
+		w.line = w.line[:0]
 	}
-	out, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || out <= w.lastOut {
-		return // N/A before the first frame, or no forward motion
+	if w.dirty && (w.lastOut > 0 || w.speed > 0) {
+		w.dirty = false
+		samples = append(samples, ConvertProgress{
+			OutTime: time.Duration(w.lastOut) * time.Microsecond,
+			Speed:   w.speed,
+		})
 	}
-	w.lastOut = out
+	w.mu.Unlock()
+	w.dispatch(advances, samples)
+}
+
+func (w *progressWriter) dispatch(advances int, samples []ConvertProgress) {
 	if w.advance != nil {
-		w.advance()
+		for range advances {
+			w.advance()
+		}
 	}
+	if w.onProgress != nil && len(samples) > 0 {
+		w.emitMu.Lock()
+		for _, sample := range samples {
+			w.onProgress(sample)
+		}
+		w.emitMu.Unlock()
+	}
+}
+
+func (w *progressWriter) parseLineLocked(line string) (advanced bool, sample ConvertProgress, emit bool) {
+	trimmed := strings.TrimSpace(line)
+	if value, ok := strings.CutPrefix(trimmed, "out_time_us="); ok {
+		out, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || out <= w.lastOut || out > math.MaxInt64/int64(time.Microsecond) {
+			return false, ConvertProgress{}, false // N/A before the first frame, overflow, or no forward motion
+		}
+		w.lastOut = out
+		w.dirty = true
+		return true, ConvertProgress{}, false
+	}
+	if value, ok := strings.CutPrefix(trimmed, "speed="); ok {
+		speed, ok := parseProgressSpeed(value)
+		if !ok {
+			speed = 0
+		}
+		if speed != w.speed {
+			w.speed = speed
+			w.dirty = true
+		}
+		return false, ConvertProgress{}, false
+	}
+	if value, ok := strings.CutPrefix(trimmed, "progress="); ok && (value == "continue" || value == "end") {
+		if w.dirty && (w.lastOut > 0 || w.speed > 0) {
+			w.dirty = false
+			return false, ConvertProgress{
+				OutTime: time.Duration(w.lastOut) * time.Microsecond,
+				Speed:   w.speed,
+			}, true
+		}
+	}
+	return false, ConvertProgress{}, false
+}
+
+// parseProgressSpeed parses FFmpeg's -progress speed value (e.g. "14.1x",
+// " 40x", "N/A"). Negative, infinite, NaN, and N/A values are rejected.
+func parseProgressSpeed(raw string) (float64, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.EqualFold(s, "N/A") {
+		return 0, false
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(s, "x"), "X"))
+	if s == "" {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // requestsProgress reports whether argv asks ffmpeg to write its -progress
@@ -2874,7 +3217,7 @@ func (r *Runner) startHLS(ctx context.Context, src, dir string, rendition Rendit
 	args := hlsArgs(src, dir, rendition)
 	// Confine to the source file's directory (read-only) and the segment output
 	// directory (read-write), plus the GPU when the rendition runs on one.
-	conf := dirConfinement(src, dir).withGPU(rendition.hwAccel, rendition.toneMapAccel)
+	conf := dirConfinement(src, dir).withGPU(rendition.hwAccel, rendition.toneMapAccel).withBurnText(rendition)
 	var cmd *exec.Cmd
 	if background {
 		cmd = r.generationCommand(ctx, conf, ffmpegPath, args...)
@@ -2913,7 +3256,7 @@ func hlsArgs(src, dir string, rendition Rendition) []string {
 	args = append(args, rendition.videoArgs()...)
 	args = append(args, rendition.selectedStreamMapArgs()...)
 	if !rendition.CopyVideo {
-		args = append(args, "-force_key_frames", "expr:gte(t,n_forced*4)")
+		args = append(args, "-threads", encodeThreads(rendition.hwAccel), "-force_key_frames", "expr:gte(t,n_forced*4)")
 	}
 	args = append(args, rendition.args()...)
 	args = append(args, rendition.audioArgs()...)
@@ -2948,7 +3291,7 @@ func hlsMuxArgs(dir string) []string {
 		"-f", "hls",
 		"-hls_time", "4",
 		"-hls_playlist_type", "event",
-		"-hls_flags", "temp_file",
+		"-hls_flags", "temp_file+independent_segments",
 		"-hls_segment_type", "fmp4",
 		"-hls_fmp4_init_filename", "init.mp4",
 		"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"),
@@ -3030,9 +3373,6 @@ func (r *Runner) startHLSSegmentProcess(ctx context.Context, src, dir string, re
 	if reason := rendition.toneMapRefusal(ctx); reason != "" {
 		return nil, errors.New("ffmpeg: " + reason)
 	}
-	if !rendition.adjust.IsZero() && !rendition.AudioOnly {
-		return nil, errors.New("ffmpeg: an adjusted encode must be audio-only or a composed picture")
-	}
 	if !rendition.AudioOnly {
 		rendition = r.launchRendition(ctx, rendition)
 	}
@@ -3041,7 +3381,7 @@ func (r *Runner) startHLSSegmentProcess(ctx context.Context, src, dir string, re
 		return nil, fmt.Errorf("ffmpeg is not available: %w", err)
 	}
 	args := buildArgs(rendition)
-	conf := dirConfinement(src, dir).withGPU(rendition.hwAccel, rendition.toneMapAccel)
+	conf := dirConfinement(src, dir).withGPU(rendition.hwAccel, rendition.toneMapAccel).withBurnText(rendition)
 	cmd := r.confinedCommand(ctx, ffmpegPath, conf, args)
 	process, err := startHLSProcessContext(ctx, cmd, false)
 	if err != nil {
@@ -3131,6 +3471,7 @@ func segmentArgs(io segmentIO, startSegment int, seek, outputOffset, hlsTime str
 	if seek != "" {
 		args = append(args, "-ss", seek)
 	}
+	rendition = rendition.withBurnSeek(seek)
 	args = append(args, rendition.inputArgs()...)
 	args = append(args, io.inputOptions...)
 	args = append(args,
@@ -3139,6 +3480,9 @@ func segmentArgs(io segmentIO, startSegment int, seek, outputOffset, hlsTime str
 	if rendition.AudioOnly {
 		args = append(args, "-map", audioOnlyMap(rendition))
 	} else {
+		if !rendition.CopyVideo {
+			args = append(args, "-threads", encodeThreads(rendition.hwAccel))
+		}
 		args = append(args, rendition.videoArgs()...)
 		args = append(args, streamMaps...)
 		args = append(args, videoOutputArgs...)
@@ -3166,7 +3510,7 @@ func fileSegmentIO(src, dir string) segmentIO {
 		input:        src,
 		inputOptions: inputProtocolArgs(),
 		outputArgs: []string{
-			"-hls_flags", "temp_file",
+			"-hls_flags", "temp_file+independent_segments",
 			"-hls_segment_filename", filepath.Join(dir, "seg%05d.m4s"),
 			"--", filepath.Join(dir, "live.m3u8"),
 		},
@@ -3403,6 +3747,7 @@ func parseProbe(data []byte, path string) (Probe, error) {
 	}
 	if seconds := probeDurationSeconds(&doc); seconds > 0 {
 		probe.DurationSeconds = int(math.Round(seconds))
+		probe.ExactDurationSeconds = seconds
 	}
 	if probe.VideoCodec == "" && probe.AudioCodec == "" && probe.DurationSeconds == 0 {
 		return Probe{}, errors.New("ffprobe found no media streams or duration")

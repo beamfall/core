@@ -2,7 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "@/lib/api";
+import { ApiError, subscribeEvents } from "@/lib/api";
+import { fetchMultiItemContainers } from "@/lib/graphql";
 import type { Section, SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { clearViewerCache, readViewerCache, writeViewerCache } from "@/lib/viewerCache";
@@ -10,11 +11,16 @@ import {
   clearContinueWatchingRemoved,
   removeFromContinueWatching,
 } from "../actions/continueWatching";
-import { notifyEngagementChanged } from "../actions/engagementSync";
+import { notifyEngagementChanged, useEngagementEvents } from "../actions/engagementSync";
 import { fetchSectionItems } from "../lib/sections";
 import { HydratedSection, SECTION_LOAD_TIMEOUT_MS, sectionCacheKey } from "./HydratedSection";
 
 const identityMock = vi.hoisted(() => ({ identity: null as string | null }));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, subscribeEvents: vi.fn(() => () => {}) };
+});
 
 vi.mock("../lib/sections", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/sections")>();
@@ -23,6 +29,7 @@ vi.mock("../lib/sections", async (importOriginal) => {
 
 vi.mock("@/lib/graphql", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/graphql")>()),
+  fetchMultiItemContainers: vi.fn(async () => new Set<string>()),
   setContinueWatchingHidden: vi.fn(async () => ({
     id: "media-1",
     kind: "media",
@@ -353,5 +360,123 @@ describe("HydratedSection Continue Watching removal (CORE-2017)", () => {
     act(() => notifyEngagementChanged());
     expect(reads).toHaveLength(3);
     expect(screen.getByRole("link", { name: /^Visible item/ })).toBeVisible();
+  });
+
+  it("refreshes shelf card progress and finished marks when an engagement-changed SSE arrives", async () => {
+    vi.mocked(subscribeEvents).mockClear();
+    let currentItem: SourceItem = { ...item };
+    vi.mocked(fetchSectionItems).mockImplementation(async () => [currentItem]);
+
+    function OpenShelfPage() {
+      useEngagementEvents();
+      return <HydratedSection section={section} libraryID="" entityID="" />;
+    }
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <OpenShelfPage />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Visible item" })).toBeVisible();
+    const deliver = vi.mocked(subscribeEvents).mock.calls[0]?.[0];
+    expect(deliver).toBeTypeOf("function");
+
+    const sendInvalidation = (reason: string) =>
+      act(() => {
+        deliver?.(
+          new MessageEvent("client.invalidate", {
+            data: JSON.stringify({
+              kind: "client.invalidate",
+              aggregateType: "invalidation",
+              aggregateID: "profile-default",
+              payload: { profileID: "profile-default", reason },
+            }),
+          }),
+        );
+      });
+
+    // Unrelated invalidation leaves the shelf alone.
+    const readsBefore = vi.mocked(fetchSectionItems).mock.calls.length;
+    sendInvalidation("access-changed");
+    expect(vi.mocked(fetchSectionItems).mock.calls.length).toBe(readsBefore);
+
+    // Pausing on another client publishes engagement-changed -> card shows progress.
+    currentItem = { ...item, engagement: { positionSeconds: 60, durationSeconds: 120 } };
+    sendInvalidation("engagement-changed");
+    expect(await screen.findByRole("link", { name: "Visible item, 1 minute left" })).toBeVisible();
+
+    // Finishing on another client publishes engagement-changed -> card shows Finished.
+    currentItem = { ...item, engagement: { completed: true } };
+    sendInvalidation("engagement-changed");
+    expect(await screen.findByRole("link", { name: "Visible item, Finished" })).toBeVisible();
+  });
+
+  it("folds multi-track albums on music playback shelves while preserving 1-track singles", async () => {
+    vi.mocked(fetchMultiItemContainers).mockResolvedValue(new Set(["album-revolver"]));
+    const mostPlayed: Section = {
+      id: "most-played",
+      kind: "shelf",
+      title: { en: "Most Played" },
+      artworkSlot: "poster",
+      source: { kind: "most-played" },
+    };
+    const track = (id: string, title: string, albumID: string, albumTitle: string): SourceItem => ({
+      id,
+      kind: "media",
+      title,
+      mediaClass: "audio",
+      container: { id: albumID, title: albumTitle, artwork: { poster: `/art/${albumID}.jpg` } },
+    });
+    vi.mocked(fetchSectionItems).mockResolvedValue([
+      track("t1", "Taxman", "album-revolver", "Revolver"),
+      track("t2", "What Was I Made For", "album-single", "What Was I Made For"),
+    ]);
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <HydratedSection section={mostPlayed} libraryID="lib-music" entityID="" />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByRole("link", { name: "Revolver" })).toHaveAttribute(
+      "href",
+      "/entity/album-revolver",
+    );
+    expect(screen.getByRole("link", { name: /^What Was I Made For/ })).toHaveAttribute(
+      "href",
+      "/media/t2",
+    );
+  });
+
+  it("reports failed rather than empty when a cached empty section fails to revalidate", async () => {
+    const identity = JSON.stringify(["viewer", "p1", "adult", false]);
+    const key = sectionCacheKey(section, "lib1", "", undefined);
+    identityMock.identity = identity;
+    writeViewerCache(identity, key, []);
+    vi.mocked(fetchSectionItems).mockRejectedValue(new Error("offline"));
+    const onHydrationStateChange = vi.fn();
+    const onConnectionLost = vi.fn();
+
+    render(
+      <I18nProvider>
+        <MemoryRouter>
+          <HydratedSection
+            section={section}
+            libraryID="lib1"
+            entityID=""
+            onHydrationStateChange={onHydrationStateChange}
+            onConnectionLost={onConnectionLost}
+          />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => expect(onConnectionLost).toHaveBeenCalledTimes(1));
+    expect(onHydrationStateChange).toHaveBeenLastCalledWith("failed");
   });
 });

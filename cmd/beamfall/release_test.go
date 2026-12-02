@@ -170,6 +170,7 @@ func TestReleaseScriptRequiresFirstPartyBuilds(t *testing.T) {
 		"unset":               {nil, "FIRST_PARTY_BUILDS is required"},
 		"missing manifest":    {[]string{"FIRST_PARTY_BUILDS=" + filepath.Join(root, "absent.json")}, "first-party build manifest not found"},
 		"opt-out when signed": {[]string{"BEAMFALL_ALLOW_NO_FIRST_PARTY_BUILDS=1", "BEAMFALL_RELEASE_SIGNING_KEY=placeholder"}, "signed release cannot opt out"},
+		"development version": {[]string{"VERSION=development+src.abc", "FIRST_PARTY_BUILDS=" + filepath.Join(root, "absent.json")}, "must not use the development label"},
 	} {
 		code, out := run(tc.env...)
 		if code != 2 || !strings.Contains(out, tc.want) {

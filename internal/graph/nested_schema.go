@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/graphshape"
+	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 )
@@ -40,6 +41,11 @@ import (
 // fields). The map is the source the reflection walk consumes; it intentionally
 // holds no behavior, only shape.
 var resultTypes = map[string]any{
+	"notification":                        NotificationInfo{},
+	"subscriptionnotificationsettings":    SubscriptionNotificationSettingsInfo{},
+	"setfollownotifications":              FollowInfo{},
+	"setsubscriptionnotificationsettings": SubscriptionNotificationSettingsInfo{},
+
 	// Unauthenticated.
 	"serverinfo": ServerInfo{},
 
@@ -72,6 +78,10 @@ var resultTypes = map[string]any{
 	"semanticcapability":            SemanticCapabilityInfo{},
 	"searchentities":                SourceItem{},
 	"searchfeeds":                   FeedSearchResult{},
+	"trendingfeeds":                 FeedTrendingResult{},
+	"feedcategories":                FeedCategory{},
+	"categoryfeeds":                 FeedTrendingResult{},
+	"followsuggestions":             FeedSuggestionGroup{},
 	"preplayqueue":                  []PrePlayItem{},
 	"preplayclips":                  PrePlayClipsInfo{},
 	"media":                         MediaInfo{},
@@ -100,6 +110,7 @@ var resultTypes = map[string]any{
 	"subscriptionentries":           SubscriptionEntryInfo{},
 	"subscriptionfollow":            FollowInfo{},
 	"followfeed":                    SubscriptionInfo{},
+	"previewfeed":                   FeedPreviewInfo{},
 	"setsubscriptiondownloadpolicy": SubscriptionInfo{},
 	"jobs":                          JobInfo{},
 	"job":                           JobInfo{},
@@ -129,6 +140,7 @@ var resultTypes = map[string]any{
 	"diagnosticsbundle":             DiagnosticsBundleInfo{},
 	"stagedrestore":                 StagedRestoreInfo{},
 	"backupkeystatus":               BackupKeyStatusInfo{},
+	"backupstatus":                  BackupStatusInfo{},
 	"libraryhealthitems":            HealthItemInfo{},
 	"libraryduplicategroups":        DuplicateGroupInfo{},
 	"metadataexport":                MetadataExportInfo{},
@@ -141,7 +153,11 @@ var resultTypes = map[string]any{
 	"similarmedia":                  SourceItem{},
 	"sonicanalysisenabled":          SonicAnalysisInfo{},
 	"medialyrics":                   MediaLyricsInfo{},
-	"homelayout":                    HomeLayoutInfo{}, // CORE-1972
+	"homefocus":                     manifest.HomeFocusSettings{},
+	"homelayout":                    HomeLayoutInfo{},       // CORE-1972
+	"homeconfig":                    HomeConfigInfo{},       // Home customization
+	"homefilterschema":              HomeFilterSchemaInfo{}, // Home customization
+	"previewhomeshelf":              HomeShelfPreviewInfo{}, // Home customization
 	"partysession":                  PartySessionInfo{},
 	"partystage":                    PartyStageInfo{},
 	"myplayhistory":                 PlayInfo{},
@@ -161,6 +177,8 @@ var resultTypes = map[string]any{
 	"updatestatus":           UpdateStatusInfo{},
 	"transcodeconfig":        TranscodeConfigInfo{},
 	"livesessions":           LiveSessionInfo{},
+	"managedlivesessions":    LiveSessionInfo{},
+	"offlineowner":           OfflineOwnerInfo{},
 	"hostmetrics":            HostMetricsInfo{},
 	"playhistory":            PlayInfo{},
 	"playstats":              PlayStatsInfo{},
@@ -174,6 +192,8 @@ var resultTypes = map[string]any{
 	"collections":            CollectionInfo{},
 	"smartcollections":       SmartCollectionInfo{},
 	"channels":               ChannelInfo{},
+	"livesources":            []LiveSourceInfo{},
+	"liveschedule":           LiveScheduleInfo{},
 	"stations":               SavedStationInfo{},
 	"stationgenerate":        StationGenerateResult{},
 	"foldertree":             FolderEntryInfo{},
@@ -189,6 +209,7 @@ var resultTypes = map[string]any{
 	"setrevealpin":               RevealState{},
 	"reportplayback":             PlaybackReport{},
 	"replayofflineengagement":    OfflineEngagementReplay{},
+	"controlrenderersession":     ControlRendererSessionResult{},
 	"controlsession":             ControlSessionResult{},
 	"formgroup":                  GroupInfo{},
 	"joingroup":                  GroupInfo{},
@@ -228,6 +249,7 @@ var resultTypes = map[string]any{
 	"partyreview":                        PartySessionInfo{},
 	"partymove":                          PartySessionInfo{},
 	"partyremove":                        PartySessionInfo{},
+	"partyskip":                          PartySessionInfo{},
 	"partyrestore":                       PartySessionInfo{},
 	"partyadvance":                       PartySessionInfo{},
 	"partyplayback":                      PartySessionInfo{},
@@ -235,7 +257,10 @@ var resultTypes = map[string]any{
 	"partyscreenregister":                PartyScreenInfo{},
 	"partyscreenreport":                  partyBooleanResult{},
 	"partyscreenticker":                  PartySessionInfo{},
+	"partyscreendisplay":                 PartySessionInfo{},
 	"partyscreendrop":                    PartySessionInfo{},
+	"partyscreenadddisplay":              PartyScreenJoinResult{},
+	"partyscreenlead":                    PartySessionInfo{},
 	"queueaddmany":                       PlayQueueInfo{},
 	"queuemoveentry":                     PlayQueueInfo{},
 	"queueremoveentry":                   PlayQueueInfo{},
@@ -257,8 +282,15 @@ var resultTypes = map[string]any{
 	"scrobbleeligibility":                ScrobbleEligibilityInfo{}, // MUSIC-7: list of per-Library eligibility
 	"scrobblestatus":                     ScrobbleStatusInfo{},      // MUSIC-7: admin diagnostic object
 	"setclientpref":                      ClientPrefInfo{},
+	"savehomefocus":                      manifest.HomeFocusSettings{},
+	"switchhomefocus":                    manifest.HomeFocusState{},
+	"sethomemediaview":                   manifest.HomeFocusState{},
 	"sethomelayout":                      HomeLayoutInfo{}, // CORE-1972
 	"resethomelayout":                    HomeLayoutInfo{}, // CORE-1972
+	"savehomeconfig":                     HomeConfigInfo{}, // Home customization
+	"resethomeconfig":                    HomeConfigInfo{}, // Home customization
+	"savedefaulthometemplate":            HomeConfigInfo{}, // Home customization
+	"resetdefaulthometemplate":           HomeConfigInfo{}, // Home customization
 	"setfollow":                          FollowInfo{},
 	"setfollownewentryroute":             FollowInfo{},
 	"refreshsubscription":                SubscriptionRefreshInfo{},
@@ -343,6 +375,9 @@ var resultTypes = map[string]any{
 	"cancelstagedrestore":                cancelStagedRestoreResult{},
 	"revealbackupkey":                    RevealedBackupKeyInfo{},
 	"acknowledgebackupkey":               BackupKeyStatusInfo{},
+	"acknowledgebackupbanner":            BackupStatusInfo{},
+	"setbackupupgradegate":               BackupStatusInfo{},
+	"verifybackupnow":                    BackupDrillInfo{},
 	"testwebhook":                        WebhookTestResultInfo{},
 	"setwebhooksettings":                 WebhookSettingsInfo{},
 	"scanlibrary":                        JobInfo{},
@@ -400,6 +435,14 @@ var resultTypes = map[string]any{
 	"terminatesession":                   TerminateSessionResult{},
 	"revokedevice":                       RevokeDeviceResult{},
 	"revokealldevices":                   RevokeAllDevicesResult{},
+	"setdeviceplayerbinding":             DeviceInfo{},
+	"cleardeviceplayerbinding":           DeviceInfo{},
+	"setplayerwalkup":                    ProfileInfo{},
+	"setplayercontrollers":               ProfileInfo{},
+	"playerbinding":                      PlayerBindingInfo{},
+	"playercontrollers":                  PlayerControllersInfo{},
+	"playerdisplays":                     PlayerDisplayInfo{},
+	"playerprofiles":                     ProfileInfo{},
 	"createcollection":                   CollectionInfo{},
 	"updatecollection":                   CollectionInfo{},
 	"deletecollection":                   CollectionInfo{},
@@ -433,12 +476,48 @@ var resultTypes = map[string]any{
 	"retryofflinepack":          OfflinePackInfo{},
 	"syncofflinepackprogress":   OfflinePackInfo{},
 	"deletemypacktokens":        deleteMyPackTokensResult{},
+
+	"issueofflinepackdownloadgrant": OfflinePackDownloadGrant{},
 }
 
 var fieldArguments = map[string][]NestedArgument{
-	"clearmediaordinal": {{Name: "mediaID", Kind: "string"}},
-	"ambientqueue":      sourceArguments(),
-	"entitiesformedia":  {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
+	// CORE-3619: the offline history guard (eventID, eventTimeMS,
+	// expectedHistoryToken) is wire contract, so these two fields publish
+	// their whole agent-catalog argument list.
+	"deletemyengagement": {
+		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
+		{Name: "pin", Kind: "string", Optional: true},
+		{Name: "scope", Kind: "string"},
+	},
+	"reportplayback": {
+		{Name: "ambient", Kind: "boolean", Optional: true},
+		{Name: "durationSeconds", Kind: "int", Optional: true},
+		{Name: "eventID", Kind: "string", Optional: true},
+		{Name: "eventTimeMS", Kind: "number", Optional: true},
+		{Name: "expectedHistoryToken", Kind: "string", Optional: true},
+		{Name: "finished", Kind: "boolean", Optional: true},
+		{Name: "grantID", Kind: "string", Optional: true},
+		{Name: "mediaID", Kind: "string"},
+		{Name: "paused", Kind: "boolean", Optional: true},
+		{Name: "playbackID", Kind: "string", Optional: true},
+		{Name: "playedMS", Kind: "int", Optional: true},
+		{Name: "positionSeconds", Kind: "int", Optional: true},
+		{Name: "sequence", Kind: "int", Optional: true},
+	},
+	"issueofflinepackdownloadgrant": {
+		{Name: "id", Kind: "string"},
+		{Name: "mediaID", Kind: "string"},
+		{Name: "partOrdinal", Kind: "int"},
+	},
+	"homelayout":         {{Name: "timeZone", Kind: "string", Optional: true}},
+	"manifest":           {{Name: "timeZone", Kind: "string", Optional: true}},
+	"navigationmanifest": {{Name: "timeZone", Kind: "string", Optional: true}},
+	"savehomefocus":      homeFocusSaveArguments(),
+	"switchhomefocus":    {{Name: "modeID", Kind: "string"}, {Name: "timeZone", Kind: "string", Optional: true}},
+	"sethomemediaview":   {{Name: "timeZone", Kind: "string", Optional: true}, {Name: "view", Kind: "string", Enum: []string{manifest.HomeMediaAll, manifest.HomeMediaListen, manifest.HomeMediaWatch}}},
+	"clearmediaordinal":  {{Name: "mediaID", Kind: "string"}},
+	"ambientqueue":       sourceArguments(),
+	"entitiesformedia":   {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string", Optional: true}},
 	"entitysearch": {
 		{Name: "kind", Kind: "string"},
 		{Name: "limit", Kind: "int", Optional: true},
@@ -493,7 +572,7 @@ var fieldArguments = map[string][]NestedArgument{
 	"importstatus":      {{Name: "jobID", Kind: "string"}},
 	"itemstate":         {{Name: "entityID", Kind: "string", Optional: true}, {Name: "mediaID", Kind: "string", Optional: true}},
 	"libraryentities":   libraryEntitiesArguments(),
-	"libraryitems":      append([]NestedArgument{{Name: "categoryCounts", Kind: "boolean", Optional: true}}, libraryItemsArguments()...),
+	"libraryitems":      libraryItemsFieldArguments(),
 	"media":             {{Name: "id", Kind: "string"}},
 	"mediafields":       {{Name: "mediaID", Kind: "string"}},
 	"mediafiles":        {{Name: "mediaID", Kind: "string"}},
@@ -503,14 +582,21 @@ var fieldArguments = map[string][]NestedArgument{
 	"similarmedia":      {{Name: "limit", Kind: "int", Optional: true}, {Name: "mediaID", Kind: "string"}},
 	"mediaforentity":    {{Name: "entityID", Kind: "string"}, {Name: "rollUp", Kind: "boolean", Optional: true}},
 	"mediarelations":    {{Name: "mediaID", Kind: "string"}, {Name: "relation", Kind: "string"}},
-	"search":            {{Name: "query", Kind: "string", Optional: true}},
+	"search":            {{Name: "query", Kind: "string", Optional: true}, {Name: "timeZone", Kind: "string", Optional: true}},
 	"serverlogs":        serverLogsArguments(),
 	"searchentities":    {{Name: "query", Kind: "string", Optional: true}},
 	"searchfeeds":       {{Name: "query", Kind: "string"}},
+	"trendingfeeds":     {{Name: "language", Kind: "string", Optional: true}, {Name: "region", Kind: "string", Optional: true}},
+	"feedcategories":    {{Name: "language", Kind: "string", Optional: true}},
+	"categoryfeeds":     {{Name: "category", Kind: "string"}, {Name: "language", Kind: "string", Optional: true}, {Name: "region", Kind: "string", Optional: true}},
+	"followsuggestions": {{Name: "limit", Kind: "int", Optional: true}},
 	"preplayqueue":      {{Name: "mediaID", Kind: "string"}},
-	"searchresult":      {{Name: "limit", Kind: "int", Optional: true}, searchModeArgument(), {Name: "offset", Kind: "int", Optional: true}, {Name: "query", Kind: "string", Optional: true}},
+	"searchresult":      {{Name: "libraryIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}}, {Name: "limit", Kind: "int", Optional: true}, searchModeArgument(), {Name: "offset", Kind: "int", Optional: true}, {Name: "query", Kind: "string", Optional: true}, {Name: "timeZone", Kind: "string", Optional: true}},
+	"libraries":         {{Name: "homeFocus", Kind: "boolean", Optional: true}, {Name: "timeZone", Kind: "string", Optional: true}},
 	"partystage": {
-		{Name: "screenID", Kind: "string", Optional: true},
+		// Required since wire 3.0.0: a stage read names the caller's screen
+		// registration (ADR-0240 D10, CORE-3399).
+		{Name: "screenID", Kind: "string"},
 		{Name: "sessionID", Kind: "string"},
 	},
 	"partystart": {
@@ -555,6 +641,10 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "entryID", Kind: "string"},
 		{Name: "expectedProfileID", Kind: "string", Optional: true},
 	},
+	"partyskip": {
+		{Name: "entryID", Kind: "string"},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+	},
 	"partyadvance": {
 		{Name: "expectedProfileID", Kind: "string", Optional: true},
 		{Name: "fromEntryID", Kind: "string", Optional: true},
@@ -589,7 +679,22 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "screenID", Kind: "string"},
 		{Name: "ticker", Kind: "boolean"},
 	},
+	"partyscreendisplay": {
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+		{Name: "muted", Kind: "boolean"},
+		{Name: "qrCorner", Kind: "string"},
+		{Name: "screenID", Kind: "string"},
+	},
 	"partyscreendrop": {
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+		{Name: "screenID", Kind: "string"},
+	},
+	"partyscreenadddisplay": {
+		{Name: "carrier", Kind: "string", Optional: true, Enum: []string{"local", "relay"}},
+		{Name: "expectedProfileID", Kind: "string", Optional: true},
+		{Name: "handle", Kind: "string"},
+	},
+	"partyscreenlead": {
 		{Name: "expectedProfileID", Kind: "string", Optional: true},
 		{Name: "screenID", Kind: "string"},
 	},
@@ -689,6 +794,25 @@ func libraryItemsArguments() []NestedArgument {
 	}
 }
 
+// libraryItemsFieldArguments is libraryItems' declaration: the shared browse
+// arguments plus categoryCounts, and a sort that also takes "field:<name>"
+// for a Sortable text field of the Library's plugin (libraryEntities refuses
+// that form, so it keeps the closed sort enum).
+func libraryItemsFieldArguments() []NestedArgument {
+	args := append([]NestedArgument{
+		{Name: "categoryCounts", Kind: "boolean", Optional: true},
+		{Name: "facetFields", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+		{Name: "fieldFilters", Kind: "map", Optional: true, Elem: &NestedArgument{Kind: "string"}},
+	}, libraryItemsArguments()...)
+	slices.SortFunc(args, func(a, b NestedArgument) int { return strings.Compare(a.Name, b.Name) })
+	for i := range args {
+		if args[i].Name == "sort" {
+			args[i].Prefixes = []string{libraryFieldSortPrefix}
+		}
+	}
+	return args
+}
+
 func entityFilterArgument() NestedArgument {
 	return NestedArgument{Name: "entityFilter", Kind: "object", Optional: true, Fields: []NestedArgument{
 		{Name: "kind", Kind: "string"},
@@ -698,6 +822,7 @@ func entityFilterArgument() NestedArgument {
 
 func sourceArguments() []NestedArgument {
 	return []NestedArgument{
+		{Name: "creditRole", Kind: "string", Optional: true},
 		entityFilterArgument(),
 		{Name: "entityID", Kind: "string", Optional: true},
 		{Name: "entityKind", Kind: "string", Optional: true},
@@ -716,13 +841,27 @@ func sourceArguments() []NestedArgument {
 			},
 		}},
 		entityFiltersArgument(),
+		{Name: "home", Kind: "boolean", Optional: true},
+		{Name: "homeFocus", Kind: "boolean", Optional: true},
 		{Name: "kind", Kind: "string", Optional: true},
+		{Name: "layoutID", Kind: "string", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},
+		{Name: "libraryIDs", Kind: "list", Optional: true, Elem: &NestedArgument{Kind: "string"}},
 		{Name: "limit", Kind: "int", Optional: true},
 		searchModeArgument(),
 		{Name: "offset", Kind: "int", Optional: true},
+		// playedAfter / playedBefore bound the last play of the
+		// recently-played and most-played kinds (RFC 3339; after inclusive,
+		// before exclusive). Ignored by every other kind.
+		{Name: "playedAfter", Kind: "string", Optional: true},
+		{Name: "playedBefore", Kind: "string", Optional: true},
+		{Name: "progressFilter", Kind: "string", Optional: true},
 		{Name: "query", Kind: "string", Optional: true},
+		{Name: "sectionID", Kind: "string", Optional: true},
 		{Name: "seed", Kind: "string", Optional: true},
+		{Name: "sortCreditRole", Kind: "string", Optional: true},
+		{Name: "sortKey", Kind: "string", Optional: true},
+		{Name: "timeZone", Kind: "string", Optional: true},
 		{Name: "value", Kind: "string", Optional: true},
 	}
 }
@@ -817,12 +956,15 @@ func checkArgumentNodes(field string, args []NestedArgument) {
 
 // NestedArgument is one server-owned GraphQL argument declaration for a
 // top-level field. Object fields and list/map elements recurse through the same
-// node shape; Enum records closed parser vocabularies.
+// node shape; Enum records closed parser vocabularies. Prefixes records open
+// forms beside the enum: a value that is a prefix followed by a name the
+// server validates at request time (libraryItems' "field:<name>" sort).
 type NestedArgument struct {
 	Name     string           `json:"name,omitempty"`
 	Kind     string           `json:"kind"`
 	Optional bool             `json:"optional,omitempty"`
 	Enum     []string         `json:"enum,omitempty"`
+	Prefixes []string         `json:"prefixes,omitempty"`
 	Elem     *NestedArgument  `json:"elem,omitempty"`
 	AnyOf    []NestedArgument `json:"anyOf,omitempty"`
 	Fields   []NestedArgument `json:"fields,omitempty"`

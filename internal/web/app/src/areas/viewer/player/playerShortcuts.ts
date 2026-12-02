@@ -93,7 +93,8 @@ export function resolvePlayerShortcut(
 export type ShortcutLabelKey =
   | "shortcutPlayPause"
   | "shortcutJump"
-  | "shortcutSkip"
+  | "seekBackSeconds"
+  | "seekForwardSeconds"
   | "shortcutSeekPercent"
   | "shortcutFrameStep"
   | "shortcutSpeed"
@@ -111,7 +112,8 @@ export type ShortcutLabelKey =
 export const SHORTCUT_SHEET: ReadonlyArray<{ keys: string[]; label: ShortcutLabelKey }> = [
   { keys: ["space", "K"], label: "shortcutPlayPause" },
   { keys: ["J", "L"], label: "shortcutJump" },
-  { keys: ["←", "→"], label: "shortcutSkip" },
+  { keys: ["←"], label: "seekBackSeconds" },
+  { keys: ["→"], label: "seekForwardSeconds" },
   { keys: ["0", "9"], label: "shortcutSeekPercent" },
   { keys: [",", "."], label: "shortcutFrameStep" },
   { keys: ["<", ">"], label: "shortcutSpeed" },

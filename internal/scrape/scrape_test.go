@@ -1074,7 +1074,7 @@ func TestUserAgentSentOnEveryRequest(t *testing.T) {
 	if _, err := engine.FetchResource(context.Background(), server.URL+"/poster.jpg"); err != nil {
 		t.Fatal(err)
 	}
-	want := "beamfall/dev (+https://beamfall.com)"
+	want := "Beamfall/development (+https://beamfall.com/bot)"
 	for _, path := range []string{"/login", "/find", "/item/9", "/poster.jpg"} {
 		if agents[path] != want {
 			t.Errorf("User-Agent on %s = %q, want %q", path, agents[path], want)
@@ -1178,6 +1178,11 @@ func TestTransforms(t *testing.T) {
 		{"seconds-from-clock", "3215", "3215", true},
 		{"seconds-from-clock", "1:2:3:4", "", false},
 		{"seconds-from-clock", "twelve", "", false},
+		{"seconds-from-clock", "9223372036854775807:00:00", "", false},
+		{"seconds-from-clock", "99999999:99999999:99999999", "", false},
+		{"seconds-from-clock", "9223372036854775808", "", false},
+		{"seconds-from-clock", "+5:00", "", false},
+		{"seconds-from-clock", "1::2", "", false},
 	}
 	for _, c := range cases {
 		got, ok := transform(c.kind, c.in)

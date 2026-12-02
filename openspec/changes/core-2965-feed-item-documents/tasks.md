@@ -1,0 +1,14 @@
+- [x] `internal/plugin`: `DocumentMapping` and `ScraperExtensions.Documents`
+- [x] `internal/scrape`: per-item document links resolved from the raw feed, keyed by entry GUID
+- [x] `internal/lyrics`: transcript parsers (SRT, WebVTT, JSON segments, HTML, plain)
+- [x] `internal/chapters`: chapters JSON and show-notes timestamp parsers
+- [x] `internal/store`: catalog migration `media_document`, document read and write, chapter source precedence
+- [x] `internal/ingest`: `DocumentPublisher` hook after container publication
+- [x] `internal/app`: subscription document publisher (fetch caps, budget, Markers, transcript field)
+- [x] `internal/graph`: `mediaLyrics` source `document`; `markers` chapter precedence
+- [x] Focused tests for each package
+- [x] plugin-sdk v0.4.20 carries `ScraperSpec.DocumentMap`; core repin reads it in `ScraperExtensionsOf`, kinds limited to `DocumentKinds`
+- [x] plugin-podcasts v0.1.18 maps chapters and transcripts, transcript field searchable
+- [ ] Wire contract version for the `document` source value (lander)
+- [ ] `make gate`
+- [ ] `openspec archive core-2965-feed-item-documents` after landing

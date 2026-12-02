@@ -10,7 +10,11 @@ import {
 } from "react";
 import {
   ApiError,
+  clientTimeZone,
+  isAccessScheduleEnded,
   isAuthRejection,
+  setAccessEndedHandler,
+  setExpectedIdentity,
   setExpectedProfile,
   setIdentityEpochReset,
   setIdentityEpochSignal,
@@ -36,8 +40,17 @@ import {
   reveal as revealMutation,
   switchProfile as switchProfileMutation,
 } from "@/lib/graphql";
-import type { NavigationManifest, ProfileSummary, SessionInfo } from "@/lib/graphql/types";
-import { setManifestRefresher } from "@/lib/manifestRefresh";
+import type {
+  HomeMediaView,
+  NavigationManifest,
+  ProfileSummary,
+  SessionInfo,
+} from "@/lib/graphql/types";
+import {
+  requestManifestRefresh,
+  setManifestRefresher,
+  setSessionRefresher,
+} from "@/lib/manifestRefresh";
 
 // A lapsed session renews once from the device-secret cookies before the
 // browser is shown the enroll screen (CORE-1106). Any other failure, or a
@@ -49,6 +62,19 @@ async function fetchSessionRenewingOnce(signal: AbortSignal): Promise<SessionInf
     if (!isUnauthorized(err)) throw err;
     if (!(await renewSession(signal))) throw err;
     return fetchCurrentSession(signal);
+  }
+}
+
+// The compatibility handshake answers a session outside its access schedule
+// with the generic 401, so before a refused load sends the browser to enroll,
+// the session read tells the ended schedule (a 403 with its reason) from a
+// credential that is really gone (CORE-3794).
+async function accessScheduleEndedProbe(signal: AbortSignal): Promise<boolean> {
+  try {
+    await fetchCurrentSession(signal);
+    return false;
+  } catch (err) {
+    return isAccessScheduleEnded(err);
   }
 }
 
@@ -89,6 +115,12 @@ export interface SessionState {
   profiles: ProfileSummary[];
   loading: boolean;
   needsEnroll: boolean;
+  /**
+   * The session is valid but its managed Profile is outside its access
+   * schedule: the viewer shows the ended state, from which it may ask for
+   * more time (CORE-3794).
+   */
+  accessEnded: boolean;
   error: string | null;
   /** Convenience: deviceRole is the manager role (store.DeviceRoleManager). */
   isManager: boolean;
@@ -118,6 +150,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<ProfileSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [needsEnroll, setNeedsEnroll] = useState(false);
+  const [accessEnded, setAccessEnded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // One identity epoch per load(): a device-role promotion, Profile switch,
@@ -144,6 +177,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setManifest(null);
     setProfiles([]);
     setNeedsEnroll(false);
+    setAccessEnded(false);
     setError(null);
     setLoading(true);
     return controller.signal;
@@ -157,6 +191,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // names the Profile this tab shows, so a stale tab's PIN or switch is
     // refused instead of acting on the Profile the session moved to.
     setExpectedProfile();
+    setExpectedIdentity();
+    let sessionRead = false;
     try {
       const { compatibility, renewed } = await handshakeRenewingOnce(signal);
       if (!current()) return;
@@ -168,6 +204,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         throw new Error(compatibility.messageClass);
       }
       const readSession = renewed ? fetchCurrentSession : fetchSessionRenewingOnce;
+      sessionRead = true;
       let s: SessionInfo;
       try {
         s = await readSession(signal);
@@ -181,6 +218,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       // From here on every request names this Profile, and the server refuses
       // one after another tab switched the shared session (CORE-2923).
       setExpectedProfile(s.profileID);
+      setExpectedIdentity({
+        profileID: s.profileID,
+        revealed: s.revealed,
+        deviceRole: s.deviceRole,
+        profile: s.profile,
+      });
       // Manifest + profiles are best-effort; a failure here is not fatal to
       // having a session unless either response says this identity is no
       // longer authorized. Hold every scoped value locally until both settle
@@ -191,12 +234,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         (m.status === "rejected" && isAuthRejection(m.reason)) ||
         (p.status === "rejected" && isAuthRejection(p.reason))
       ) {
+        const ended =
+          (m.status === "rejected" && isAccessScheduleEnded(m.reason)) ||
+          (p.status === "rejected" && isAccessScheduleEnded(p.reason));
         setExpectedProfile();
+        setExpectedIdentity();
         clearViewerCache();
         setSession(null);
         setManifest(null);
         setProfiles([]);
-        setNeedsEnroll(true);
+        setNeedsEnroll(!ended);
+        setAccessEnded(ended);
         setError(null);
         return;
       }
@@ -210,8 +258,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const messageClass = Reflect.get(err.payload as object, "messageClass");
         setError(typeof messageClass === "string" ? messageClass : "compat-client-too-old");
       } else if (isAuthRejection(err)) {
+        // The session read already carries the reason; only a refused
+        // handshake needs the probe.
+        const ended =
+          isAccessScheduleEnded(err) || (!sessionRead && (await accessScheduleEndedProbe(signal)));
+        if (!current()) return;
         clearViewerCache();
-        setNeedsEnroll(true);
+        setNeedsEnroll(!ended);
+        setAccessEnded(ended);
         setSession(null);
         setManifest(null);
         setProfiles([]);
@@ -230,6 +284,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // registered once per mount) while still seeing the live Reveal state.
   const revealedRef = useRef(false);
   revealedRef.current = session?.revealed ?? false;
+  const hasSessionRef = useRef(false);
+  hasSessionRef.current = Boolean(session);
 
   useEffect(
     () =>
@@ -237,6 +293,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         controllerRef.current?.abort();
         setIdentityEpochSignal();
         setExpectedProfile();
+        setExpectedIdentity();
         clearViewerCache();
         setSession(null);
         setManifest(null);
@@ -273,6 +330,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setProfileMismatchHandler(() => {
       void load();
     });
+    // A request refused because this Profile's access schedule ended while
+    // the tab was open: read the identity again, which lands on the ended
+    // state. api.ts calls this only for the Profile this tab still shows, and
+    // the reload names none, so it cannot loop.
+    setAccessEndedHandler(() => {
+      void load();
+    });
     void load();
     return () => {
       controllerRef.current?.abort();
@@ -280,8 +344,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       advanceCompatibilityEpoch();
       setIdentityEpochSignal();
       setExpectedProfile();
+      setExpectedIdentity();
       setIdentityEpochReset();
       setProfileMismatchHandler();
+      setAccessEndedHandler();
     };
   }, [load]);
 
@@ -300,14 +366,64 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       fetchManifest(signal).then(
         (next) => {
           if (!signal.aborted && seq === refreshSeqRef.current) {
-            setManifest((current) => (current ? next : current));
+            setManifest((current) => (hasSessionRef.current ? next : current));
           }
         },
         () => {},
       );
     });
-    return () => setManifestRefresher();
-  }, []);
+    setSessionRefresher((origin) => {
+      if (
+        origin?.epoch &&
+        (origin.epoch.aborted || origin.epoch !== controllerRef.current?.signal)
+      ) {
+        return;
+      }
+      if (origin?.profileID !== undefined && sessionRef.current?.profileID !== origin.profileID) {
+        return;
+      }
+      void load();
+    });
+    return () => {
+      setManifestRefresher();
+      setSessionRefresher();
+    };
+  }, [load]);
+
+  useEffect(() => {
+    const focus = manifest?.layouts?.find((layout) => layout.focus)?.focus;
+    if (!manifest || !focus) return;
+    const zone = clientTimeZone();
+    // Anchor the countdown to server time. A fast device clock must not
+    // trigger repeated reads while the server still considers the mode active.
+    const delay = Date.parse(focus.nextChangeAt ?? "") - Date.parse(manifest.generatedAt);
+    const boundary = Date.now() + Math.max(0, delay);
+    let timer: number | undefined;
+    function refreshAtBoundary() {
+      const remaining = boundary - Date.now();
+      if (remaining <= 0) requestManifestRefresh();
+      if (Number.isFinite(remaining)) {
+        // Retry a missed boundary if a refresh fails while the device is offline.
+        timer = window.setTimeout(refreshAtBoundary, remaining > 0 ? remaining : 30_000);
+      }
+    }
+    function onResume() {
+      if (
+        document.visibilityState !== "hidden" &&
+        (Date.now() >= boundary || clientTimeZone() !== zone)
+      ) {
+        requestManifestRefresh();
+      }
+    }
+    refreshAtBoundary();
+    document.addEventListener("visibilitychange", onResume);
+    window.addEventListener("focus", onResume);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onResume);
+      window.removeEventListener("focus", onResume);
+    };
+  }, [manifest]);
 
   const reveal = useCallback(
     async (pin: string) => {
@@ -390,6 +506,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await load();
         return;
       }
+      setExpectedIdentity({
+        profileID: next.profileID,
+        revealed: next.revealed,
+        deviceRole: next.deviceRole,
+        profile: next.profile,
+      });
       setSession(next);
     },
     [load],
@@ -402,6 +524,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profiles,
       loading,
       needsEnroll,
+      accessEnded,
       error,
       // The server's canonical value is lowercase "manager"
       // (store.DeviceRoleManager); matching "MANAGER" left the Console
@@ -422,6 +545,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       profiles,
       loading,
       needsEnroll,
+      accessEnded,
       error,
       load,
       promote,
@@ -443,6 +567,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
  */
 export function useViewerIdentity(): string | null {
   return viewerIdentityKey(useContext(SessionContext)?.session ?? null);
+}
+
+export function useHomeMediaView(): HomeMediaView {
+  const manifest = useContext(SessionContext)?.manifest;
+  return manifest?.layouts?.find((layout) => layout.focus)?.focus?.mediaView ?? "all";
 }
 
 export function useSession(): SessionState {

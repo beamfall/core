@@ -79,6 +79,10 @@ const (
 	// no UPnP or NAT-PMP request is ever sent): when ON, the server asks the
 	// LAN gateway to forward its HTTPS port and keeps the lease renewed.
 	configPortMappingEnabled = "remoteaccess.port_mapping_enabled"
+	// Photo metadata stripping (CORE-3805). Default ON (no override → strip):
+	// the direct byte route serves image-class Media without EXIF, XMP and
+	// IPTC location and device fields. "0" serves the original bytes.
+	configStripPhotoMetadata = "privacy.strip_photo_metadata"
 )
 
 // MaxRemoteBitrate is the upper bound accepted for a remote bitrate cap
@@ -143,6 +147,9 @@ type ConsoleConfig struct {
 	// RemoteMaxBitrate caps playback for requests that do not come from the
 	// LAN, in bits per second. Default 0: no server-wide remote cap.
 	RemoteMaxBitrate int
+	// StripPhotoMetadata serves image-class Media direct bytes without
+	// location and device metadata. Default ON.
+	StripPhotoMetadata bool
 	// SessionLifetimeDays is how long a sign-in session lasts from enrollment
 	// or renewal. Default DefaultSessionLifetimeDays; 0 means it never expires.
 	SessionLifetimeDays int
@@ -214,6 +221,7 @@ type ConsoleConfigPatch struct {
 	EventsRetentionDays        *int
 	ObservabilityEnabled       *bool
 	RemoteMaxBitrate           *int
+	StripPhotoMetadata         *bool
 	SessionLifetimeDays        *int
 	AdminSessionMinutes        *int
 }
@@ -293,6 +301,7 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 		BackgroundWorkers:       defaults.BackgroundWorkers,
 		UpdateCheckChannel:      defaultUpdateCheckChannel,
 		RemoteEnrollmentEnabled: false,
+		StripPhotoMetadata:      true,
 		EventsRetentionDays:     defaults.EventsRetentionDays,
 		SessionLifetimeDays:     DefaultSessionLifetimeDays,
 		AdminSessionMinutes:     DefaultAdminSessionMinutes,
@@ -338,12 +347,64 @@ func (s *Store) ConsoleConfigWithDefaults(ctx context.Context, defaults ConsoleC
 	if raw, ok := values[configObservabilityEnabled]; ok {
 		cfg.ObservabilityEnabled = raw == "1"
 	}
+	if raw, ok := values[configStripPhotoMetadata]; ok {
+		cfg.StripPhotoMetadata = raw != "0"
+	}
 	if raw, ok := values[configRemoteMaxBitrate]; ok {
 		if n, convErr := strconv.Atoi(raw); convErr == nil && ValidateRemoteMaxBitrate(n) == nil {
 			cfg.RemoteMaxBitrate = n
 		}
 	}
 	return cfg, nil
+}
+
+// StripPhotoMetadata reports whether the direct byte route strips location and
+// device metadata from image-class Media (CORE-3805). An absent row is on.
+func (s *Store) StripPhotoMetadata(ctx context.Context) (bool, error) {
+	var raw string
+	err := s.catalogR.QueryRowContext(ctx,
+		`SELECT value FROM server_config WHERE key = ?`, configStripPhotoMetadata).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	return raw != "0", nil
+}
+
+// sessionConfigTx reads the session and Admin Session lifetimes inside tx,
+// applying their defaults when absent or invalid so an enrolling transaction
+// stamps the same lifetimes that committed config changes wrote before it.
+func sessionConfigTx(ctx context.Context, tx *sql.Tx) (ConsoleConfig, error) {
+	cfg := ConsoleConfig{
+		SessionLifetimeDays: DefaultSessionLifetimeDays,
+		AdminSessionMinutes: DefaultAdminSessionMinutes,
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT key, value FROM server_config WHERE key IN (?, ?)`,
+		configSessionLifetimeDays, configAdminSessionMinutes)
+	if err != nil {
+		return ConsoleConfig{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, raw string
+		if err := rows.Scan(&key, &raw); err != nil {
+			return ConsoleConfig{}, err
+		}
+		switch key {
+		case configSessionLifetimeDays:
+			if n, convErr := strconv.Atoi(raw); convErr == nil && validSessionLifetimeDays(n) {
+				cfg.SessionLifetimeDays = n
+			}
+		case configAdminSessionMinutes:
+			if n, convErr := strconv.Atoi(raw); convErr == nil && validAdminSessionMinutes(n) {
+				cfg.AdminSessionMinutes = n
+			}
+		}
+	}
+	return cfg, rows.Err()
 }
 
 // SetConsoleConfig applies a partial console-config write, then returns the
@@ -391,6 +452,9 @@ func (s *Store) SetConsoleConfig(ctx context.Context, patch ConsoleConfigPatch, 
 	}
 	if patch.ObservabilityEnabled != nil {
 		writes[configObservabilityEnabled] = boolToConfig(*patch.ObservabilityEnabled)
+	}
+	if patch.StripPhotoMetadata != nil {
+		writes[configStripPhotoMetadata] = boolToConfig(*patch.StripPhotoMetadata)
 	}
 	if patch.UpdateCheckChannel != nil {
 		if !updateCheckChannels[*patch.UpdateCheckChannel] {
@@ -774,7 +838,7 @@ func (s *Store) serverConfigValues(ctx context.Context) (map[string]string, erro
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	rows, err := s.catalogR.QueryContext(ctx, `SELECT key, value FROM server_config`)
+	rows, err := s.catalogR.QueryContext(ctx, `SELECT key, value FROM server_config WHERE key NOT LIKE ?`, subscriptionPollStatePrefix+"%")
 	if err != nil {
 		return nil, err
 	}

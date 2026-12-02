@@ -36,7 +36,32 @@ var (
 	ErrProfileDisabled = errors.New("profile is disabled")
 	// ErrBeamHandoffInvalid means a Beam handoff token is missing, expired, consumed, or otherwise unusable.
 	ErrBeamHandoffInvalid = errors.New("beam handoff token invalid")
+	// ErrSessionProfileFixed means the session is fixed to one Profile and may
+	// never be rebound in place (CORE-3618, C3).
+	ErrSessionProfileFixed = errors.New("fixed session cannot switch profiles")
+	// ErrSessionReplaced means the caller's replaces session ID is not the
+	// Device's current session (CORE-3618, C2).
+	ErrSessionReplaced = errors.New("session has been replaced")
 )
+
+// ProfileEntryAttemptAction is the auth_attempt action shared by in-place
+// switchProfile and POST /api/device/session entry-PIN checks (CORE-3618, C2).
+const ProfileEntryAttemptAction = "profile-entry"
+
+// ProfileEntryBackoff is the exponential-backoff policy shared by switchProfile
+// and POST /api/device/session entry-PIN checks.
+var ProfileEntryBackoff = AuthBackoff{
+	Window:       5 * time.Minute,
+	FreeAttempts: 5,
+	BaseDelay:    2 * time.Second,
+	MaxDelay:     5 * time.Minute,
+}
+
+// ProfileEntryAttemptKey names the per-(Profile, Device) throttle lane for
+// entry-PIN attempts, independent of session ID.
+func ProfileEntryAttemptKey(profile ProfileID, device DeviceID) string {
+	return string(profile) + ":" + string(device)
+}
 
 // ValidationError rejects a caller-supplied value or reference: a bad
 // argument, a missing required field, or an unknown row the caller named.
@@ -51,6 +76,10 @@ type LibraryID string
 
 // ProfileID is a stable Profile identifier.
 type ProfileID string
+
+// ProfileOwnerID is the random, immutable offline-ownership identity assigned
+// to a Profile at creation and never given to another Profile (CORE-3618, C1).
+type ProfileOwnerID string
 
 // SessionID is a stable Session identifier.
 type SessionID string
@@ -109,7 +138,10 @@ type Library struct {
 
 // Profile is the user-facing Profile selected by a client session.
 type Profile struct {
-	ID      ProfileID
+	ID ProfileID
+	// OwnerID is the immutable random ownership identifier set when the Profile
+	// is created and never reused across Profiles (CORE-3618, C1).
+	OwnerID ProfileOwnerID
 	Name    string
 	Kind    ProfileKind
 	Library []LibraryID
@@ -150,6 +182,9 @@ type Profile struct {
 	// when the request does not come from the LAN. 0 means no per-Profile
 	// cap; the server-wide remote cap still applies.
 	RemoteMaxBitrate int
+	// WalkUpEnabled allows a player-bound display Session to browse and play
+	// under this Player Profile's Library access list (ADR-0240 D7). Default false.
+	WalkUpEnabled bool
 }
 
 // ProfileCertificationCeiling pins a Profile's ceiling on one plugin's
@@ -172,6 +207,9 @@ const (
 	ProfileAdult ProfileKind = "adult"
 	// ProfileManaged has no reveal path.
 	ProfileManaged ProfileKind = "managed"
+	// ProfilePlayer is a satellite display policy class with no reveal path, no PIN,
+	// no picker presence, and fixed kind (ADR-0240 D1).
+	ProfilePlayer ProfileKind = "player"
 )
 
 // SubtitleMode is the closed subtitle-policy vocabulary for track pre-selection.
@@ -231,8 +269,8 @@ func (settings ProfileSettings) validate() error {
 	if settings.Name != nil && strings.TrimSpace(*settings.Name) == "" {
 		return ValidationError("profile name is required")
 	}
-	if settings.Kind != nil && *settings.Kind != ProfileAdult && *settings.Kind != ProfileManaged {
-		return ValidationError("profile kind must be adult or managed")
+	if settings.Kind != nil && *settings.Kind != ProfileAdult && *settings.Kind != ProfileManaged && *settings.Kind != ProfilePlayer {
+		return ValidationError("profile kind must be adult, managed, or player")
 	}
 	if settings.MaxConcurrentStreams != nil && *settings.MaxConcurrentStreams < 0 {
 		return ValidationError("maxConcurrentStreams must be non-negative")
@@ -287,6 +325,9 @@ var ErrSessionNotFound = errors.New("session not found")
 // ErrSessionExpired reports that the request's session has expired.
 var ErrSessionExpired = errors.New("session expired")
 
+// ErrDeviceNotFound reports that a Device lookup did not find its record.
+var ErrDeviceNotFound = errors.New("device not found")
+
 // IntegrationSetupAttemptKey names the throttle lane of an admin setup
 // sign-in for the owner Profile.
 func IntegrationSetupAttemptKey(owner ProfileID) string {
@@ -307,6 +348,9 @@ type Session struct {
 	// future timestamp means the session may invoke Console operations until
 	// then. Orthogonal to the device's Role and the session's Reveal state.
 	AdminUntil time.Time
+	// ProfileFixed marks a session issued by POST /api/device/session whose
+	// Profile binding is immutable for the life of the session (CORE-3618, C3).
+	ProfileFixed bool
 }
 
 func validIntegrationScope(scope IntegrationScope) bool {
@@ -350,13 +394,16 @@ func decodeIntegrationScopes(encoded string) ([]IntegrationScope, error) {
 
 // Device is an enrolled client device.
 type Device struct {
-	ID                DeviceID
-	Name              string
-	Role              DeviceRole
-	DistributionClass DeviceDistributionClass
-	Surface           DeviceSurface
-	SecretHash        string
-	Revoked           bool
+	ID                      DeviceID
+	Name                    string
+	Role                    DeviceRole
+	DistributionClass       DeviceDistributionClass
+	Surface                 DeviceSurface
+	SecretHash              string
+	Revoked                 bool
+	PlayerProfileID         ProfileID
+	PlayerDisplayName       string
+	PlayerBindingGeneration int
 }
 
 // DeviceSurface is the persisted first-party client surface bound to a device.
@@ -550,9 +597,12 @@ type Media struct {
 	// Year is the identified release year (0 until identification applies one).
 	Year            int
 	DurationSeconds int
-	Container       string
-	Codec           string
-	Class           MediaClass
+	// MultiPartDurationMillis is the scanned default Version's precise total.
+	// Zero indicates that a precise grouped timeline has not been recorded.
+	MultiPartDurationMillis int64 `json:"-"`
+	Container               string
+	Codec                   string
+	Class                   MediaClass
 	// VideoWidth/VideoHeight are the probed frame size in pixels; 0 for
 	// audio-class Media or files scanned before probing captured dimensions.
 	// The transcode ladder reads these to never advertise a rendition above
@@ -585,6 +635,10 @@ type MediaMetadata struct {
 	OperatorOrdinal *MediaOrdinal
 	OrdinalActor    ProfileID
 	ClearOrdinal    bool
+	// Artwork maps an artwork slot to the source URL an identification will
+	// fetch for it after the commit. Identification commits record each as a
+	// pending artwork action in the same transaction; other writes ignore it.
+	Artwork map[string]string
 }
 
 // ArtworkCandidate is one persisted scraped artwork alternative for a
@@ -818,6 +872,10 @@ type SourceQuery struct {
 	Query string
 	// EntityKind scopes an "entity-items" query to one declared kind.
 	EntityKind string
+	// Layout holds the optional filters and sort of the requesting Section.
+	Layout LayoutSourceOptions
+	// SectionAddressed binds a keyword search to the declaring Section's Source.
+	SectionAddressed bool
 	// EntityFieldFilters AND-composes registered, Filterable Entity field
 	// equality predicates for an "entity-items" query. Ignored by other kinds.
 	EntityFieldFilters []EntityField
@@ -871,6 +929,9 @@ type SourceQuery struct {
 	// value yields an empty feed (never an error), like a missing entity.
 	// Ignored on every other kind.
 	Value string
+	// Played narrows the "recently-played" and "most-played" kinds by text and
+	// last-played time (History search, CORE-3333). Ignored on every other kind.
+	Played PlayedFilter
 }
 
 // ContainerRollUp names the plugin-declared relations an "all-items" feed
@@ -880,6 +941,9 @@ type SourceQuery struct {
 type ContainerRollUp struct {
 	MemberRelations []string
 	ParentRelations []string
+	// DirectRelations link a directly-browsed container Entity to a Media it
+	// holds when that container does not climb into a parent container.
+	DirectRelations []string
 }
 
 // EntityFilter names one entity by declared kind plus stored title (the same
@@ -905,14 +969,19 @@ type SourceItem struct {
 	// for (ContainerRollUp), so passive-rail mute filtering judges the
 	// container by its members exactly as the unrolled rail would.
 	rollUpMembers []MediaID
+	// rollUp supplies the relation rules for rechecking those memberships.
+	rollUp *ContainerRollUp
 	// visibleMembers are the rollUpMembers the Profile's Mutes left, set by
 	// the mute pass, so Hide watched judges the card by the same members
 	// while the Muted badge still sees them all.
 	visibleMembers []MediaID
-	Kind           string
-	Title          string
-	Summary        string
-	Restricted     bool
+	// layoutMembers holds the card membership resolved in the Source scope.
+	// A non-nil empty slice is a resolved empty card.
+	layoutMembers []MediaID
+	Kind          string
+	Title         string
+	Summary       string
+	Restricted    bool
 	// MediaClass is a media-kind item's playback class ("audio", "video"),
 	// set by AnnotateMediaClass; an entity item carries the class its linked
 	// Media share (CORE-2362). Empty for unknown or mixed classes.
@@ -938,6 +1007,13 @@ type SourceItem struct {
 	// PlaysAlone is true when a media-kind item's Library plugin declares
 	// that its Media play alone, set by the graph layer (CORE-3147).
 	PlaysAlone bool
+	// PlaceholderIcon is the Library icon a media-kind item's Library plugin
+	// declares, drawn in place of missing artwork; set by the graph layer
+	// (CORE-3336).
+	PlaceholderIcon string
+	// SelectPlays is true when a media-kind item's Library plugin declares
+	// that its Media play on Select, set by the graph layer (CORE-3307).
+	SelectPlays bool
 	// Locked is true when the item is visible in browse but blocked by a
 	// certification ceiling whose FilterVisibility is "locked" (ACCESS-1,
 	// ADR-0113 §2.1). Set by annotateLockedLocked; absent means not-locked.
@@ -1007,6 +1083,8 @@ type AuthAttempt struct {
 // confidentiality boundary: IsRestricted Libraries stay hidden unless Revealed,
 // regardless of AllowedIDs/AllLibraries.
 type LibraryFilter struct {
+	writeScope libraryWriteScope
+
 	// AllowedIDs restricts visibility to the listed Libraries. Empty/nil means
 	// "no Libraries" (fails closed); use AllLibraries for the all-Libraries
 	// grant. A default-constructed filter is therefore the empty set.
@@ -1044,6 +1122,10 @@ type LibraryFilter struct {
 	// gate (certificationFilterSQL adds an OR m.id IN (?) escape hatch).
 	// Populated at scope resolution time for managed Profiles; nil for adults.
 	GrantedMediaIDs []MediaID
+	// ViewerProfileID is the Profile reading through this filter (CORE-2992).
+	// A private Collection is visible only when its owner is this Profile; an
+	// empty viewer (server-internal scans, plugin grants) never sees one.
+	ViewerProfileID ProfileID
 }
 
 // CertificationConstraint is one resolved certification ceiling: inside
@@ -1068,17 +1150,22 @@ type CertificationConstraint struct {
 type Store struct {
 	mu             sync.RWMutex
 	backupIngestMu sync.Mutex
-	closed         bool
-	catalogW       *sql.DB // single-conn writer, BEGIN IMMEDIATE
-	catalogR       *sql.DB // read pool, WAL readers
-	eventsW        *sql.DB
-	eventsR        *sql.DB
-	outbox         outboxNotifier // wakes event-outbox readers on commit
-	now            func() time.Time
-	dataDir        string
-	catalogPath    string
-	eventsPath     string
-	logger         *slog.Logger
+	// backupStagingMu serializes backups with sweeps of plaintext backup
+	// staging, so a sweep never removes a live backup's staging directory.
+	backupStagingMu sync.Mutex
+	closed          bool
+	catalogW        *sql.DB // single-conn writer, BEGIN IMMEDIATE
+	catalogR        *sql.DB // read pool, WAL readers
+	eventsW         *sql.DB
+	eventsR         *sql.DB
+	outbox          outboxNotifier // wakes event-outbox readers on commit
+	now             func() time.Time
+	dataDir         string
+	catalogPath     string
+	eventsPath      string
+	logger          *slog.Logger
+
+	certificationScales atomic.Pointer[map[string][]string]
 	// titleFolds is the title-fold index behind LiveFoldEqualEntities.
 	titleFolds entityTitleFoldIndex
 	// partySubtitler renders party entry subtitles from each Library
@@ -1105,6 +1192,8 @@ type Store struct {
 	// Test-only, like convertStepHook: it lets a deterministic test purge the
 	// Media in that exact window. Never set in production wiring.
 	offlinePackSealHook func()
+	// libraryWriteCommitHook pauses a field lock immediately before commit in tests.
+	libraryWriteCommitHook func()
 	// operatorRelationWriteHook, when non-nil, fires inside an operator
 	// Media relation write after the visibility pre-check and before the
 	// write transaction opens. Test-only, like convertStepHook: it lets a
@@ -1143,6 +1232,9 @@ type Store struct {
 	// (ADR-0045 §reconcile). The store stays a storage leaf: it owns the
 	// lifecycle timing, not the derivative filesystem layout. Guarded by mu.
 	encDerivativeReconciler EncryptedDerivativeReconciler
+	// artworkBackingMu serializes backing changes and preview cleanup with
+	// journaled selections. Acquire it before artwork directory locks or mu.
+	artworkBackingMu sync.RWMutex
 	// encKeyEraser is the app-injected seam (nil by default) that destroys a
 	// purged encrypted Library's key material. Without it an encrypted Library
 	// cannot be purged. Guarded by mu; called only with mu released.
@@ -1169,10 +1261,11 @@ type Store struct {
 	// snapshotSealer is the app-injected Backup Set encryption/verification
 	// seam. The store owns snapshot consistency and publication, while the
 	// backup package owns envelope cryptography. Set once at composition.
-	snapshotSealer       SnapshotSealer
-	testEncryptedMediaID MediaID
-	allowedRoots         []string
-	mountCapabilityProbe *mountCapabilityProbe
+	snapshotSealer                  SnapshotSealer
+	testEncryptedMediaID            MediaID
+	testLocalExtractAfterFieldsHook func() error
+	allowedRoots                    []string
+	mountCapabilityProbe            *mountCapabilityProbe
 	// role is the process authority posture, set once at Open.
 	// Main (the zero value) authors freely; Attached refuses catalog-identity
 	// authoring and engagement-projection writes via guardAuthority.
@@ -1296,28 +1389,99 @@ func (s *Store) catalogPlaneForLibraryLocked(ctx context.Context, libraryID Libr
 	return catalogPlane{libraryID: libraryID, encrypted: true, writer: db.writer, reader: db.reader}, nil
 }
 
-// MediaDerivativeKey is one Encrypted-Library Media's full derivative-address
-// footprint, handed to the reconciler at the unseal→register flip. MediaID keys
-// the per-Media derivative classes (artwork under {dataDir}/artwork/<mediaID>/,
-// precompute renditions named precompute:<mediaID>:…); Fingerprints keys the
-// content-addressed classes (generated assets under {dataDir}/generated/<fp>/,
-// subtitle sidecars {dataDir}/subtitles/<fp>.<idx>.vtt). Both are needed: an
-// Encrypted-Library Media ID is random (media-enc-…, never derived from its
-// fingerprint), and the content fingerprint lives only in the sealed metadata
-// DB, so the reconciler — which must not call back into the store — cannot
-// otherwise learn which content-addressed derivative dirs belong to this
-// Library. The store is the sole owner of this confidential join; it materializes
-// it under its own lock so the fingerprint↔Media map never crosses a store
-// callback.
+// unsealedEncryptedPlanesLocked returns every registered Encrypted Library
+// plane in Library ID order. libraryID is that Library's ID.
+func (s *Store) unsealedEncryptedPlanesLocked() []catalogPlane {
+	planes := make([]catalogPlane, 0, len(s.encryptedDBs))
+	for id, db := range s.encryptedDBs {
+		if db == nil || db.state != "unsealed-registered" || db.writer == nil || db.reader == nil {
+			continue
+		}
+		planes = append(planes, catalogPlane{libraryID: id, encrypted: true, writer: db.writer, reader: db.reader})
+	}
+	slices.SortFunc(planes, func(a, b catalogPlane) int { return strings.Compare(string(a.libraryID), string(b.libraryID)) })
+	return planes
+}
+
+// plaintextLibrarySQL restricts a catalog.db query on table rows with a
+// library_id column to plaintext Libraries. Rows an Encrypted Library left in
+// catalog.db before its plane owned them stay hidden until unseal moves them.
+const plaintextLibrarySQL = `library_id NOT IN (SELECT id FROM library WHERE encrypted != 0)`
+
+// expressionPlaneLocked finds the plane holding row id of a saved filter,
+// smart Collection, saved Station or Channel table (CORE-0769, ADR-0045):
+// catalog.db for a plaintext Library, or an unsealed Encrypted Library's
+// protected DB. A row of a Sealed Library reads as notFound, the same answer
+// as an unknown ID. table is a closed literal from the callers.
+func (s *Store) expressionPlaneLocked(ctx context.Context, table, id string, notFound error) (catalogPlane, error) {
+	var libraryID LibraryID
+	// #nosec G202 -- table is a closed literal from the callers.
+	err := s.catalogR.QueryRowContext(ctx, `SELECT library_id FROM `+table+` WHERE id = ? AND `+plaintextLibrarySQL, id).Scan(&libraryID)
+	if err == nil {
+		return catalogPlane{libraryID: libraryID, writer: s.catalogW, reader: s.catalogR}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return catalogPlane{}, err
+	}
+	for _, plane := range s.unsealedEncryptedPlanesLocked() {
+		// #nosec G202 -- table is a closed literal from the callers.
+		err := plane.reader.QueryRowContext(ctx, `SELECT library_id FROM `+table+` WHERE id = ?`, id).Scan(&libraryID)
+		if err == nil {
+			plane.libraryID = libraryID
+			return plane, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return catalogPlane{}, err
+		}
+	}
+	return catalogPlane{}, notFound
+}
+
+// expressionReadPlanesLocked returns catalog.db, restricted by
+// plaintextLibrarySQL, and then every unsealed Encrypted Library plane, for
+// reads that span Libraries (My Data, export, Source resolution).
+func (s *Store) expressionReadPlanesLocked() []catalogPlane {
+	return append([]catalogPlane{{writer: s.catalogW, reader: s.catalogR}}, s.unsealedEncryptedPlanesLocked()...)
+}
+
+// planeFilterSQL returns plaintextLibrarySQL for catalog.db and an always-true
+// condition for a protected plane, which holds only its own Library's rows.
+func (p catalogPlane) planeFilterSQL() string {
+	if p.encrypted {
+		return "1 = 1"
+	}
+	return plaintextLibrarySQL
+}
+
+// requireProfileLocked stands in for the profile foreign key that catalog.db
+// enforces but a protected plane cannot, since the profile table stays in
+// catalog.db.
+func (s *Store) requireProfileLocked(ctx context.Context, id ProfileID) error {
+	ok, err := s.profileExistsSQL(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ValidationError("profile not found")
+	}
+	return nil
+}
+
+// MediaDerivativeKey describes one Media's derivative addresses for unseal.
+// MediaID keys artwork and precomputed renditions, Fingerprints key generated
+// assets and subtitle sidecars, and UploadedCandidateIDs key upload previews.
+// The store resolves these associations across both catalogs under its lock so
+// the reconciler can purge without calling back into the store.
 type MediaDerivativeKey struct {
-	MediaID      MediaID
-	Fingerprints []string
+	MediaID              MediaID
+	Fingerprints         []string
+	UploadedCandidateIDs []string
 }
 
 // EncryptedDerivativeReconciler is the app-layer seam that re-establishes
 // protected-plane derivative invariants for an Encrypted Library at the exact
 // moment its media inventory becomes enumerable (ADR-0045 §reconcile). The store
-// enumerates the inventory (snapshot-before-flip) and hands the live derivative
+// enumerates the inventory (snapshot-before-flip) and hands the derivative
 // key set to the reconciler; the reconciler owns the derivative filesystem layout
 // (thumbnails, HLS, artwork, renditions) and purges any orphaned plaintext
 // derivative — for an Encrypted Library, generation is fail-closed,
@@ -1326,7 +1490,7 @@ type MediaDerivativeKey struct {
 // drift under it; it must not call back into the store (a re-entrant read would
 // deadlock on the held write lock).
 type EncryptedDerivativeReconciler interface {
-	ReconcileEncryptedDerivatives(ctx context.Context, libraryID LibraryID, live []MediaDerivativeKey) error
+	ReconcileEncryptedDerivatives(ctx context.Context, libraryID LibraryID, keys []MediaDerivativeKey) error
 }
 
 // SetEncryptedDerivativeReconciler installs the unseal→register derivative
@@ -1348,48 +1512,87 @@ func (s *Store) SetSnapshotSealer(sealer SnapshotSealer) {
 	s.snapshotSealer = sealer
 }
 
-// snapshotEncryptedLibraryMediaLocked enumerates the non-trashed Media of a
-// freshly-unsealed Encrypted Library — each Media's ID plus every content
-// fingerprint of its files — directly from its own (not-yet-published) reader:
-// the snapshot-before-flip taken at the instant the inventory becomes enumerable.
-// Because the caller holds s.mu and the reader is not yet reachable through
-// catalogPlaneForLibraryLocked, the returned set is a stable inventory the
-// derivative reconciler can trust. Media come back in stable rowid order; a Media
-// with no files (or empty fingerprints) still appears so its per-Media derivative
-// classes are reconciled. The (Media ↔ fingerprint) join is materialized here,
-// under the store lock, and never crosses a store callback — the reconciler needs
-// both keys but must not query the store.
+// snapshotEncryptedLibraryMediaLocked inventories derivative keys for every
+// Media in the Library, including trash and rows still in the shared catalog.
+// Only uploaded previews are purged here because their source is private.
+// The caller holds s.mu through reconciliation, before readers can reach the
+// unsealed plane. Media without files still need per-Media derivative cleanup.
 func (s *Store) snapshotEncryptedLibraryMediaLocked(ctx context.Context, db *encryptedLibraryDB) ([]MediaDerivativeKey, error) {
-	rows, err := db.reader.QueryContext(ctx, `
+	const inventory = `
 		SELECT m.id, f.content_fingerprint
 		FROM media m
 		LEFT JOIN media_file f ON f.media_id = m.id
-		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
+		WHERE m.library_id = ?
 		ORDER BY m.rowid, f.rowid
-	`, db.libraryID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	`
 	keys := []MediaDerivativeKey{}
 	index := map[MediaID]int{}
-	for rows.Next() {
-		var id MediaID
-		var fingerprint sql.NullString
-		if err := rows.Scan(&id, &fingerprint); err != nil {
+	var mediaIDs []MediaID
+	readers := []*sql.DB{db.reader, s.catalogR}
+	for _, reader := range readers {
+		err := func() error {
+			rows, err := reader.QueryContext(ctx, inventory, db.libraryID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id MediaID
+				var fingerprint sql.NullString
+				if err := rows.Scan(&id, &fingerprint); err != nil {
+					return err
+				}
+				pos, seen := index[id]
+				if !seen {
+					pos = len(keys)
+					index[id] = pos
+					keys = append(keys, MediaDerivativeKey{MediaID: id})
+					mediaIDs = append(mediaIDs, id)
+				}
+				if fingerprint.Valid && fingerprint.String != "" && !slices.Contains(keys[pos].Fingerprints, fingerprint.String) {
+					keys[pos].Fingerprints = append(keys[pos].Fingerprints, fingerprint.String)
+				}
+			}
+			return rows.Err()
+		}()
+		if err != nil {
 			return nil, err
 		}
-		pos, seen := index[id]
-		if !seen {
-			pos = len(keys)
-			index[id] = pos
-			keys = append(keys, MediaDerivativeKey{MediaID: id})
-		}
-		if fingerprint.Valid && fingerprint.String != "" {
-			keys[pos].Fingerprints = append(keys[pos].Fingerprints, fingerprint.String)
+	}
+	// A shared candidate can outlive its shared Media row until evacuation.
+	// Look up the complete set of Media IDs in both catalogs.
+	for _, reader := range readers {
+		for batch := range slices.Chunk(mediaIDs, bulkWriteChunkSize) {
+			if err := collectUploadedDerivativeCandidates(ctx, reader, batch, keys, index); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return keys, rows.Err()
+	return keys, nil
+}
+
+func collectUploadedDerivativeCandidates(ctx context.Context, reader *sql.DB, mediaIDs []MediaID, keys []MediaDerivativeKey, index map[MediaID]int) error {
+	placeholders, args := mediaIDPlaceholders(mediaIDs)
+	args = append(args, UploadedArtworkSourcePrefix+"*")
+	//nolint:gosec // G202: only generated placeholders are interpolated; IDs and source prefix are bound args.
+	rows, err := reader.QueryContext(ctx, `SELECT media_id, id FROM artwork_candidate
+		WHERE media_id IN (`+placeholders+`) AND source_url GLOB ? ORDER BY id`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mediaID MediaID
+		var candidateID string
+		if err := rows.Scan(&mediaID, &candidateID); err != nil {
+			return err
+		}
+		key := &keys[index[mediaID]]
+		if !slices.Contains(key.UploadedCandidateIDs, candidateID) {
+			key.UploadedCandidateIDs = append(key.UploadedCandidateIDs, candidateID)
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) catalogPlaneForMediaLocked(ctx context.Context, id MediaID) (catalogPlane, error) {
@@ -1413,7 +1616,35 @@ func (s *Store) catalogPlaneForMediaLocked(ctx context.Context, id MediaID) (cat
 			return catalogPlane{}, err
 		}
 	}
-	return catalogPlane{}, ValidationError("media not found")
+	return catalogPlane{}, errPlaneMediaNotFound
+}
+
+// errPlaneMediaNotFound is what catalogPlaneForMediaLocked reports for a
+// Media that is absent, purged, or held by a sealed Encrypted Library.
+const errPlaneMediaNotFound = ValidationError("media not found")
+
+// registeredEncryptedPlanesLocked lists every open Encrypted Library plane in
+// stable Library order. Callers hold s.mu.
+func (s *Store) registeredEncryptedPlanesLocked() []catalogPlane {
+	ids := make([]LibraryID, 0, len(s.encryptedDBs))
+	for id, db := range s.encryptedDBs {
+		if db != nil && db.state == "unsealed-registered" && db.reader != nil && db.writer != nil {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	planes := make([]catalogPlane, 0, len(ids))
+	for _, id := range ids {
+		db := s.encryptedDBs[id]
+		planes = append(planes, catalogPlane{libraryID: id, encrypted: true, writer: db.writer, reader: db.reader})
+	}
+	return planes
+}
+
+// allCatalogPlanesLocked is the shared catalog followed by every open
+// Encrypted Library plane.
+func (s *Store) allCatalogPlanesLocked() []catalogPlane {
+	return append([]catalogPlane{{writer: s.catalogW, reader: s.catalogR}}, s.registeredEncryptedPlanesLocked()...)
 }
 
 func (s *Store) catalogPlaneForEntityLocked(ctx context.Context, id EntityID) (catalogPlane, error) {
@@ -1454,10 +1685,18 @@ func (s *Store) EnrollDevice(ctx context.Context, device Device, session Session
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	if disabled, err := profileDisabled(ctx, s.catalogR, session.ProfileID); err != nil {
+	profile, err := s.profileSQL(ctx, session.ProfileID)
+	if err != nil {
 		return err
-	} else if disabled {
+	}
+	if profile.Disabled {
 		return ErrProfileDisabled
+	}
+	if device.PlayerProfileID != "" && profile.Kind != ProfilePlayer {
+		return ValidationError("player binding requires a player profile")
+	}
+	if device.PlayerProfileID == "" && profile.Kind == ProfilePlayer {
+		return ValidationError("player profile requires device player binding")
 	}
 	return s.insertDeviceSession(ctx, device, session)
 }
@@ -1492,6 +1731,20 @@ func normalizeEnrollment(device Device, session Session) (Device, Session, error
 	}
 	if session.DeviceID != device.ID {
 		return Device{}, Session{}, errors.New("session device mismatch")
+	}
+	if device.PlayerProfileID != "" {
+		// A bound device's Session always issues on its bound Player Profile.
+		session.ProfileID = device.PlayerProfileID
+		session.Revealed = false
+		session.AdminUntil = time.Time{}
+		if device.PlayerBindingGeneration <= 0 {
+			device.PlayerBindingGeneration = 1
+		}
+		if strings.TrimSpace(device.PlayerDisplayName) == "" {
+			device.PlayerDisplayName = device.Name
+		} else {
+			device.PlayerDisplayName = strings.TrimSpace(device.PlayerDisplayName)
+		}
 	}
 	if session.ProfileID == "" {
 		return Device{}, Session{}, errors.New("session profile is required")
@@ -1594,7 +1847,7 @@ func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
 		return nil, err
 	}
 	rows, err := s.catalogR.QueryContext(ctx,
-		"SELECT id, name, role, distribution_class, device_surface, secret_hash, revoked FROM device ORDER BY name, id",
+		"SELECT id, name, role, distribution_class, device_surface, secret_hash, revoked, COALESCE(player_profile_id, ''), player_display_name, player_binding_generation FROM device ORDER BY name, id",
 	)
 	if err != nil {
 		return nil, err
@@ -1604,9 +1857,11 @@ func (s *Store) ListDevices(ctx context.Context) ([]Device, error) {
 	for rows.Next() {
 		var d Device
 		var revoked int
-		if err := rows.Scan(&d.ID, &d.Name, &d.Role, &d.DistributionClass, &d.Surface, &d.SecretHash, &revoked); err != nil {
+		var playerProfileID string
+		if err := rows.Scan(&d.ID, &d.Name, &d.Role, &d.DistributionClass, &d.Surface, &d.SecretHash, &revoked, &playerProfileID, &d.PlayerDisplayName, &d.PlayerBindingGeneration); err != nil {
 			return nil, err
 		}
+		d.PlayerProfileID = ProfileID(playerProfileID)
 		d.Revoked = revoked != 0
 		devices = append(devices, d)
 	}
@@ -2061,16 +2316,36 @@ func (s *Store) SetSessionProfile(ctx context.Context, id SessionID, profileID P
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
+	var boundProfileID string
+	var profileFixed int
+	err := s.catalogR.QueryRowContext(ctx, `
+		SELECT COALESCE(d.player_profile_id, ''), s.profile_fixed
+		FROM auth_session s
+		LEFT JOIN device d ON d.id = s.device_id
+		WHERE s.id = ?`, id).Scan(&boundProfileID, &profileFixed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("session not found")
+	}
+	if err != nil {
+		return err
+	}
+	if profileFixed != 0 {
+		return ErrSessionProfileFixed
+	}
+	if boundProfileID != "" {
+		return ValidationError("bound player device cannot switch profiles")
+	}
 	profile, err := s.profileSQL(ctx, profileID)
 	if err != nil {
 		return err
 	}
+	if profile.Kind == ProfilePlayer {
+		return ValidationError("profile not found")
+	}
 	if profile.Disabled {
 		return ErrProfileDisabled
 	}
-	result, err := s.catalogW.ExecContext(ctx,
-		`UPDATE auth_session SET profile_id = ?, revealed = 0, admin_until_ms = NULL WHERE id = ?`,
-		profileID, id)
+	result, err := s.catalogW.ExecContext(ctx, setSessionProfileSQL, profileID, id)
 	if err != nil {
 		return err
 	}
@@ -2081,8 +2356,17 @@ func (s *Store) SetSessionProfile(ctx context.Context, id SessionID, profileID P
 	if affected == 0 {
 		return errors.New("session not found")
 	}
+	_, _ = s.eventsW.ExecContext(ctx, `DELETE FROM stream_token_ledger WHERE session_id = ?`, id)
+	_, _ = s.eventsW.ExecContext(ctx, `UPDATE party_screen SET profile_id = ? WHERE auth_session_id = ? AND dropped_at_ms IS NULL`, profileID, id)
 	return nil
 }
+
+// setSessionProfileSQL is the only statement that changes a session's Profile.
+// It never matches a fixed session (CORE-3618, C3); migration 0143's trigger
+// refuses any other statement that tries.
+const setSessionProfileSQL = `UPDATE auth_session
+	SET profile_id = ?, revealed = 0, admin_until_ms = NULL, reveal_generation = randomblob(32)
+	WHERE id = ? AND profile_fixed = 0`
 
 // Libraries returns Libraries visible under the provided filter.
 func (s *Store) Libraries(ctx context.Context, filter LibraryFilter) ([]Library, error) {
@@ -2357,12 +2641,63 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	if id == "" {
 		return errors.New("library ID is required")
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.artworkBackingMu.Lock()
+	defer s.artworkBackingMu.Unlock()
+	if encrypted {
+		if err := s.finishArtworkPublications(ctx, id); err != nil {
+			return fmt.Errorf("reconciling artwork publications: %w", err)
+		}
+	}
+	// The write lock also excludes uploaded candidate previews, which hold
+	// the read lock from their plaintext check through the last write.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := s.guardLocked(); err != nil {
 		return err
 	}
-	result, err := s.catalogW.ExecContext(ctx,
+	if !encrypted {
+		var wasEncrypted int
+		err := s.catalogR.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ?", id).Scan(&wasEncrypted)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ValidationError("library not found")
+		}
+		if err != nil {
+			return err
+		}
+		// A failed or interrupted purge must not become visible when an
+		// operator backs out of an encryption change.
+		if wasEncrypted != 0 {
+			if err := s.reconcileArtworkCandidatePreviewsLocked(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if !encrypted {
+		// Polls without a catalogue may have treated documents as inapplicable.
+		// When the catalogue becomes available, force a fresh feed and document pass.
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE subscription SET etag = '', last_modified = '',
+				refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
+			WHERE library_id = ? AND EXISTS (SELECT 1 FROM library WHERE id = ? AND encrypted = 1)
+		`, s.now().UnixMilli(), id, id); err != nil {
+			return err
+		}
+	}
+	if encrypted {
+		live, err := liveSourcesExistTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if live {
+			return ErrEncryptedLiveLibrary
+		}
+	}
+	result, err := tx.ExecContext(ctx,
 		"UPDATE library SET custodial = ?, encrypted = ? WHERE id = ?",
 		boolToInt(custodial), boolToInt(encrypted), id)
 	if err != nil {
@@ -2374,6 +2709,14 @@ func (s *Store) SetLibraryBacking(ctx context.Context, id LibraryID, custodial, 
 	}
 	if affected == 0 {
 		return ValidationError("library not found")
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if encrypted {
+		// Backing is durable before disposable caches are removed. A retry or
+		// startup reconciles again if this process is interrupted here.
+		return s.reconcileArtworkCandidatePreviewsLocked(context.WithoutCancel(ctx))
 	}
 	return nil
 }
@@ -2611,9 +2954,6 @@ func (s *Store) MediaLibrary(ctx context.Context, id MediaID) (LibraryID, error)
 	}
 	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
 	if err != nil {
-		if errors.Is(err, ValidationError("media not found")) {
-			return "", errors.New("media not found")
-		}
 		return "", err
 	}
 	return plane.libraryID, nil
@@ -3054,6 +3394,42 @@ func (s *Store) SetPrimaryMediaFile(ctx context.Context, id MediaID, path string
 	return s.upsertMediaFile(ctx, file, time.Now().UTC())
 }
 
+// SetMultiPartMediaDuration updates a grouped multi-Part Media row's runtime
+// to the summed duration across all Parts when that total differs.
+func (s *Store) SetMultiPartMediaDuration(ctx context.Context, id MediaID, seconds int) (bool, error) {
+	if seconds <= 0 || id == "" {
+		return false, nil
+	}
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return false, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return false, err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
+		UPDATE media SET duration_seconds = ?
+		WHERE id = ? AND duration_seconds <> ? AND trashed_at_ms IS NULL
+		  AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = media.id AND mf.missing_at_ms IS NULL AND mf.part_ordinal > 0)
+	`, seconds, id, seconds)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil || affected == 0 {
+		return false, err
+	}
+	if !plane.encrypted {
+		s.emitMediaUpdated(ctx, id)
+	}
+	return true, nil
+}
+
 // StoredFingerprint is the cheap-triple identity a scan reuses when a file is
 // unchanged: the content fingerprint last computed for the file at Path, plus
 // the (size, mtime) that hash was taken at. OK is false when no available
@@ -3160,6 +3536,114 @@ func (s *Store) LibraryFilePathsWithoutDuration(ctx context.Context, libraryID L
 		out[path] = struct{}{}
 	}
 	return out, rows.Err()
+}
+
+// LibraryFilePathsWithoutFieldOrAttempt returns the available first-part file
+// paths of the Library's Media of class (or any class when empty) that hold no
+// field value or provenance/attempt marker for field.
+func (s *Store) LibraryFilePathsWithoutFieldOrAttempt(ctx context.Context, libraryID LibraryID, class MediaClass, field string) (map[string]struct{}, error) {
+	if libraryID == "" || field == "" {
+		return nil, errors.New("library ID and field are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
+		SELECT f.path
+		FROM media m
+		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL AND f.part_ordinal = 0
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND (? = '' OR m.media_class = ?)
+		  AND NOT EXISTS (SELECT 1 FROM media_field_date d WHERE d.media_id = m.id AND d.field = ?)
+		  AND NOT EXISTS (SELECT 1 FROM media_field_text t WHERE t.media_id = m.id AND t.field = ?)
+		  AND NOT EXISTS (SELECT 1 FROM media_field_int i WHERE i.media_id = m.id AND i.field = ?)
+		  AND NOT EXISTS (SELECT 1 FROM media_field_real r WHERE r.media_id = m.id AND r.field = ?)
+		  AND NOT EXISTS (SELECT 1 FROM media_field_provenance p WHERE p.media_id = m.id AND p.field = ?)
+	`, libraryID, string(class), string(class), field, field, field, field, field)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out[path] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+// LibraryFilePathsWithoutLocalExtraction returns available file paths of the
+// Library's Media of class (or any class when empty) whose active content
+// fingerprint has not yet completed local extraction on its Media row.
+func (s *Store) LibraryFilePathsWithoutLocalExtraction(ctx context.Context, libraryID LibraryID, class MediaClass) (map[string]struct{}, error) {
+	if libraryID == "" {
+		return nil, errors.New("library ID is required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := plane.reader.QueryContext(ctx, `
+		SELECT f.path
+		FROM media m
+		JOIN media_file f ON f.media_id = m.id AND f.missing_at_ms IS NULL
+		WHERE m.library_id = ? AND m.trashed_at_ms IS NULL
+		  AND (? = '' OR m.media_class = ?)
+		  AND NOT EXISTS (
+			SELECT 1 FROM media_field_provenance p
+			WHERE p.media_id = m.id AND p.field = 'local-extract:' || f.content_fingerprint
+		  )
+	`, libraryID, string(class), string(class))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out[path] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+// MarkMediaFieldAttempted records a scan-tier attempt marker for field on id
+// when no provenance record already exists, so unchanged files without that
+// field are not re-probed on every rescan while preserving any stronger source.
+func (s *Store) MarkMediaFieldAttempted(ctx context.Context, id MediaID, field string) error {
+	if id == "" || field == "" {
+		return errors.New("media ID and field are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.catalogPlaneForMediaLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = plane.writer.ExecContext(ctx, `
+		INSERT INTO media_field_provenance(media_id, field, source) VALUES (?, ?, ?)
+		ON CONFLICT(media_id, field) DO NOTHING
+	`, id, field, string(MutationSourceScan))
+	return err
 }
 
 // MediaFileFingerprintInLibrary reads the available path from the library's
@@ -3345,6 +3829,16 @@ func (s *Store) ForEachMediaFileForLibrary(ctx context.Context, libraryID Librar
 	return s.forEachMediaFileForLibrarySQL(ctx, plane.reader, libraryID, yield)
 }
 
+// dirPrefix is dir followed by one path separator: the prefix every path under
+// dir starts with. A filesystem or drive root ("/" or `D:\`) already ends in a
+// separator, so it is not doubled.
+func dirPrefix(dir string) string {
+	if strings.HasSuffix(dir, string(filepath.Separator)) {
+		return dir
+	}
+	return dir + string(filepath.Separator)
+}
+
 // MarkMissingMediaFilesNotSeenSince marks live files under root missing when a
 // completed full scan did not refresh them.
 func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID LibraryID, root string, since time.Time) error {
@@ -3367,7 +3861,7 @@ func (s *Store) MarkMissingMediaFilesNotSeenSince(ctx context.Context, libraryID
 	if err != nil {
 		return err
 	}
-	prefix := root + string(filepath.Separator)
+	prefix := dirPrefix(root)
 	likePrefix := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(prefix) + "%"
 	_, err = plane.writer.ExecContext(ctx, `
 		UPDATE media_file
@@ -3460,6 +3954,27 @@ func (s *Store) MediaFileSidecarCaptions(ctx context.Context, fingerprint string
 		return nil, err
 	}
 	return s.mediaFileSidecarCaptionsSQL(ctx, fingerprint)
+}
+
+// FingerprintOwnedByOtherLibraryError reports the incoming paths refused
+// because their content or available path belongs to another Library.
+type FingerprintOwnedByOtherLibraryError struct {
+	Paths        []string
+	retained     bool
+	pathConflict bool
+}
+
+func (e *FingerprintOwnedByOtherLibraryError) Error() string { return e.Unwrap().Error() }
+
+// Unwrap preserves the managed file admission validation errors.
+func (e *FingerprintOwnedByOtherLibraryError) Unwrap() error {
+	if e.pathConflict {
+		return ValidationError("import target already exists")
+	}
+	if e.retained {
+		return ValidationError("a file with the same content is retained in a library's trash or missing files")
+	}
+	return ValidationError("a file with the same content is already in a library")
 }
 
 // ImportMediaFile upserts a Media row and primary Media File by content fingerprint.
@@ -3734,9 +4249,22 @@ func (s *Store) SourceItems(ctx context.Context, filter LibraryFilter, query Sou
 		}
 		filter = narrowed
 	}
-	items, err := s.profileSourceItemsLocked(ctx, filter, query, limit, offset)
+	if query.RollUp != nil {
+		// A card can outlive the query that supplied its membership rules.
+		rollUp := *query.RollUp
+		rollUp.MemberRelations = slices.Clone(rollUp.MemberRelations)
+		rollUp.ParentRelations = slices.Clone(rollUp.ParentRelations)
+		rollUp.DirectRelations = slices.Clone(rollUp.DirectRelations)
+		query.RollUp = &rollUp
+	}
+	items, err := s.layoutSourceItemsLocked(ctx, filter, query, limit, offset)
 	if err != nil {
 		return nil, err
+	}
+	if query.ProfileID != "" && query.Layout.progressPredicate() == "" && !layoutSortUsesMemberProgress(query.Layout.SortKey) {
+		if err := s.loadCardMembersLocked(ctx, filter, query.ProfileID, query.Layout.Containers, items); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.annotateRestrictedLocked(ctx, nil, items); err != nil {
 		return nil, err
@@ -3806,26 +4334,21 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		return s.smartCollectionSourceItemsLocked(ctx, filter, query, limit, offset)
 	case "collection":
 		return s.collectionSourceItemsLocked(ctx, filter, query, limit, offset)
-	case "continue-watching":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.continueWatchingSQL(ctx, query.ProfileID, filter, limit, offset)
+	case "continue-watching", "resume-progress", "recently-played", "most-played":
+		return s.engagementSourcePageLocked(ctx, filter, query, limit, offset, nil)
 	case "next-up":
 		if query.ProfileID == "" {
 			return []SourceItem{}, nil
 		}
-		return s.nextUpSQL(ctx, query.ProfileID, filter, limit, offset)
-	case "recently-played":
-		if query.ProfileID == "" {
+		// The value names one media class (CORE-3331): Home's Up Next reads
+		// video and Continue Listening audio. No value offers every class.
+		class := MediaClass(query.Value)
+		switch class {
+		case "", MediaClassVideo, MediaClassAudio:
+		default:
 			return []SourceItem{}, nil
 		}
-		return s.playedItemsSQL(ctx, query.ProfileID, filter, "last_played_at_ms DESC, media_id", limit, offset)
-	case "most-played":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.playedItemsSQL(ctx, query.ProfileID, filter, "play_count DESC, last_played_at_ms DESC, media_id", limit, offset)
+		return s.nextUpSQL(ctx, query.ProfileID, filter, class, limit, offset)
 	case "watchlist":
 		if query.ProfileID == "" {
 			return []SourceItem{}, nil
@@ -3858,18 +4381,13 @@ func (s *Store) sourceItemsForKind(ctx context.Context, filter LibraryFilter, qu
 		return s.queueItemsSQL(ctx, query.ProfileID, filter, limit, offset)
 	case "all-items":
 		if text := strings.TrimSpace(query.Query); text != "" {
-			return s.archiveSearchMediaLocked(ctx, filter, text, limit, offset)
+			return s.archiveSearchMediaLocked(ctx, filter, text, archiveSearchScope{}, limit, offset)
 		}
-		return s.allItemsSQL(ctx, filter, query.FieldFilters, query.EntityFilter, query.RollUp, limit, offset)
+		return s.allItemsSQL(ctx, filter, query, limit, offset)
 	case "on-this-day":
 		return s.onThisDayItemsSQL(ctx, filter, limit, offset)
 	case "random":
 		return s.randomItemsSQL(ctx, filter, query.Seed, limit, offset)
-	case "resume-progress":
-		if query.ProfileID == "" {
-			return []SourceItem{}, nil
-		}
-		return s.resumeProgressSQL(ctx, query.ProfileID, query.Value, filter, limit, offset)
 	case "availability":
 		return s.availabilitySQL(ctx, query.Value, filter, limit, offset)
 	case "watched-by-any-profile":
@@ -3895,12 +4413,9 @@ func (s *Store) smartCollectionSourceItemsLocked(ctx context.Context, filter Lib
 	if id == "" {
 		return []SourceItem{}, nil
 	}
-	var collection SmartCollection
-	var createdAtMS int64
-	err := s.catalogR.QueryRowContext(ctx, `
-		SELECT id, library_id, name, source_expr, sort_expr, created_at_ms
-		FROM smart_collection WHERE id = ?
-	`, id).Scan(&collection.ID, &collection.LibraryID, &collection.Name, &collection.SourceExpr, &collection.SortExpr, &createdAtMS)
+	// An Encrypted Library's smart Collection resolves only while its protected
+	// plane is unsealed; a Sealed one reads as empty, like a missing id.
+	_, collection, err := s.smartCollectionLocked(ctx, id)
 	if err != nil {
 		return []SourceItem{}, nil
 	}
@@ -4480,8 +4995,8 @@ func (s *Store) CreateProfile(ctx context.Context, name string, kind ProfileKind
 	if name == "" {
 		return Profile{}, ValidationError("profile name is required")
 	}
-	if kind != ProfileAdult && kind != ProfileManaged {
-		return Profile{}, ValidationError("profile kind must be adult or managed")
+	if kind != ProfileAdult && kind != ProfileManaged && kind != ProfilePlayer {
+		return Profile{}, ValidationError("profile kind must be adult, managed, or player")
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -4497,7 +5012,7 @@ func (s *Store) CreateProfile(ctx context.Context, name string, kind ProfileKind
 		if !libraryVisible(library, creator) {
 			continue
 		}
-		if kind == ProfileManaged && library.IsRestricted {
+		if (kind == ProfileManaged || kind == ProfilePlayer) && library.IsRestricted {
 			continue
 		}
 		grants = append(grants, library.ID)
@@ -4517,27 +5032,43 @@ func (s *Store) CreateProfile(ctx context.Context, name string, kind ProfileKind
 	return profile, nil
 }
 
+func newProfileOwnerID() (ProfileOwnerID, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return ProfileOwnerID("owner-" + hex.EncodeToString(raw[:])), nil
+}
+
 // insertProfileTx inserts a Profile with the given Library grants under a
-// unique id derived from name, and echoes the schema defaults so callers see
-// the stored truth without a re-read.
+// unique id derived from name, skipping both live and retired Profile IDs
+// (CORE-3618, C1), assigns a random immutable owner ID, and echoes the schema
+// defaults so callers see the stored truth without a re-read.
 func insertProfileTx(ctx context.Context, tx *sql.Tx, name string, kind ProfileKind, grants []LibraryID) (Profile, error) {
 	base := profileIDForName(name)
 	id := base
 	for suffix := 2; ; suffix++ {
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM profile WHERE id = ?`, id).Scan(&count); err != nil {
+		var taken int
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS(SELECT 1 FROM profile WHERE id = ?)
+			    OR EXISTS(SELECT 1 FROM retired_profile_id WHERE profile_id = ?)
+		`, id, id).Scan(&taken); err != nil {
 			return Profile{}, err
 		}
-		if count == 0 {
+		if taken == 0 {
 			break
 		}
 		id = ProfileID(string(base) + "-" + strconv.Itoa(suffix))
 	}
+	ownerID, err := newProfileOwnerID()
+	if err != nil {
+		return Profile{}, err
+	}
 	createdAt := time.Now().UTC().UnixMilli()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO profile(id, name, kind, created_at_ms, sort_order)
-		VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM profile))
-	`, id, name, kind, createdAt); err != nil {
+		INSERT INTO profile(id, owner_id, name, kind, created_at_ms, sort_order)
+		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM profile))
+	`, id, ownerID, name, kind, createdAt); err != nil {
 		return Profile{}, err
 	}
 	for position, libraryID := range grants {
@@ -4547,7 +5078,7 @@ func insertProfileTx(ctx context.Context, tx *sql.Tx, name string, kind ProfileK
 			return Profile{}, err
 		}
 	}
-	return Profile{ID: id, Name: name, Kind: kind, Library: grants, TranscodeAllowed: true, SubtitleMode: SubtitleModeOff, CreatedAtMs: createdAt}, nil
+	return Profile{ID: id, OwnerID: ownerID, Name: name, Kind: kind, Library: grants, TranscodeAllowed: true, SubtitleMode: SubtitleModeOff, CreatedAtMs: createdAt}, nil
 }
 
 // SetProfileOwner designates id as the single owner Profile: it
@@ -4722,8 +5253,8 @@ func (s *Store) BootstrapOwner(ctx context.Context, profileName string, device D
 		return Profile{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, kind) VALUES (?, ?, ?, ?, ?, ?)",
-		session.ID, session.DeviceID, session.ProfileID, boolInt(session.Revealed), nullableMillis(session.ExpiresAt), SessionKindEnrolled,
+		"INSERT INTO auth_session(id, device_id, profile_id, revealed, expires_at_ms, admin_until_ms, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		session.ID, session.DeviceID, session.ProfileID, boolInt(session.Revealed), nullableMillis(session.ExpiresAt), nullableMillis(session.AdminUntil), SessionKindEnrolled,
 	); err != nil {
 		return Profile{}, err
 	}
@@ -4830,6 +5361,12 @@ func (s *Store) UpdateProfileSettings(ctx context.Context, id ProfileID, setting
 		profile.Name = strings.TrimSpace(*settings.Name)
 	}
 	if settings.Kind != nil {
+		if profile.Kind == ProfilePlayer && *settings.Kind != ProfilePlayer {
+			return Profile{}, ValidationError("player profile kind cannot be changed")
+		}
+		if profile.Kind != ProfilePlayer && *settings.Kind == ProfilePlayer {
+			return Profile{}, ValidationError("profile kind cannot be changed to player")
+		}
 		if *settings.Kind != ProfileAdult && profile.IsOwner {
 			return Profile{}, ValidationError("cannot change owner profile to managed; transfer ownership to another adult profile first")
 		}
@@ -4911,6 +5448,9 @@ func (s *Store) SetProfileLibraries(ctx context.Context, id ProfileID, libraryID
 		}
 		if profile.Kind == ProfileManaged && library.IsRestricted {
 			return Profile{}, ValidationError("managed profile cannot be granted restricted libraries")
+		}
+		if profile.Kind == ProfilePlayer && library.IsRestricted {
+			return Profile{}, ValidationError("player profile cannot be granted restricted libraries")
 		}
 	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)

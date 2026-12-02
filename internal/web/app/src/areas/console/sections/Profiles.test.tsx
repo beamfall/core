@@ -26,6 +26,11 @@ vi.mock("@/lib/graphql", () => ({
   setProfileEntryPin: vi.fn(),
   uploadProfilePicture: vi.fn(),
   removeProfilePicture: vi.fn(),
+  fetchPlayerProfiles: vi.fn(async () => []),
+  fetchLibraries: vi.fn(async () => []),
+  setProfileLibraries: vi.fn(),
+  setPlayerWalkUp: vi.fn(),
+  setPlayerControllers: vi.fn(),
 }));
 
 const rows: ProfileAdminInfo[] = [
@@ -134,13 +139,30 @@ describe("Console Profiles lane", () => {
     await user.click(entryPin);
     const dialog = await screen.findByRole("dialog", { name: "Entry PIN for Owner" });
     const setup = within(dialog);
+    const save = setup.getByRole("button", { name: "Set PIN" });
+    await user.type(setup.getByLabelText("New PIN"), "aaaa");
+    await user.type(setup.getByLabelText("Confirm PIN"), "aaaa");
+    expect(save).toBeDisabled();
+    expect(setProfileEntryPin).not.toHaveBeenCalled();
+
+    await user.click(setup.getByRole("button", { name: "Directions" }));
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    const pin = setup.getByRole("group", { name: "New PIN" });
+    const repeatedConfirm = within(setup.getByRole("group", { name: "Confirm PIN" }));
+    for (let step = 0; step < 6; step++) {
+      await user.click(repeatedConfirm.getByRole("button", { name: "Down" }));
+    }
+    expect(within(pin).getByText("↓↓↓↓↓↓")).toBeVisible();
+    expect(pin).toHaveAccessibleDescription(/more than one direction/);
+    expect(save).toBeDisabled();
+    await user.click(setup.getByRole("button", { name: "Keypad" }));
     await user.click(setup.getByRole("button", { name: "Directions" }));
     await user.keyboard("{ArrowDown}{ArrowRight}{ArrowLeft}{ArrowUp}{ArrowDown}{ArrowRight}");
     const confirm = within(setup.getByRole("group", { name: "Confirm PIN" }));
     for (const direction of ["Down", "Right", "Left", "Up", "Down", "Right"]) {
       await user.click(confirm.getByRole("button", { name: direction }));
     }
-    await user.click(setup.getByRole("button", { name: "Set PIN" }));
+    await user.click(save);
 
     expect(setProfileEntryPin).toHaveBeenCalledWith("p1", "864286", undefined);
     expect(await screen.findByRole("status")).toHaveTextContent("PIN saved.");

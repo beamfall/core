@@ -58,6 +58,20 @@ describe("sequenceLabel", () => {
     expect(sequenceLabel("4a", "en")).toBe("4a");
     expect(sequenceLabel("", "en")).toBe("");
   });
+
+  it("keeps fraction digits past float precision (CORE-3157)", () => {
+    expect(sequenceLabel("4.1234567890123456789", "en")).toBe("4.1234567890123456789");
+    expect(sequenceLabel("4.1234567890123456789", "de")).toBe("4,1234567890123456789");
+    expect(sequenceLabel("4.5", "de")).toBe("4,5");
+    expect(sequenceLabel("4.50", "ar-EG")).toBe("٤٫٥٠");
+    expect(sequenceLabel("4", "ar-EG")).toBe("٤");
+  });
+
+  it("localizes fractions of any length (CORE-3157)", () => {
+    const long = "4.123456789012345678901";
+    expect(sequenceLabel(long, "de")).toBe("4,123456789012345678901");
+    expect(sequenceLabel(`4.${"0".repeat(20)}1`, "ar-EG")).toBe(`٤٫${"٠".repeat(20)}١`);
+  });
 });
 
 describe("roleGroups", () => {

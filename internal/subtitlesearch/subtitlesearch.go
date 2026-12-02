@@ -10,6 +10,7 @@
 package subtitlesearch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -167,7 +168,7 @@ func (s *Service) Search(ctx context.Context, q Query) ([]Result, error) {
 			}
 			return 1
 		}
-		return b.Downloads - a.Downloads
+		return cmp.Compare(b.Downloads, a.Downloads)
 	})
 	return results, nil
 }

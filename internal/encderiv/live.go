@@ -31,6 +31,11 @@ const (
 	liveInitLimit     = 4 << 20
 	liveSegmentLimit  = 512 << 20
 	livePlaylistLimit = 4 << 20
+	// Allow a long high-bitrate run and multiple rungs while bounding scratch
+	// growth (CORE-2048). Charge per-file overhead even for an empty upload.
+	liveRunUploadBytes     int64 = 48 << 30
+	liveSessionUploadBytes int64 = 96 << 30
+	liveUploadFileOverhead int64 = 4 << 10
 	// livePartSuffix marks a file still being written.
 	livePartSuffix = ".part"
 )
@@ -48,8 +53,9 @@ var (
 // every file in it is encrypted under. Close zeroes the key; the owner removes
 // the directory.
 type LiveSession struct {
-	dir       string
-	libraryID string
+	dir        string
+	libraryID  string
+	revocation <-chan struct{}
 
 	// mu guards key and closed. Writers and readers hold it shared only while
 	// they use the key; Close takes it exclusively to zero it.
@@ -58,19 +64,27 @@ type LiveSession struct {
 	closed bool
 	cutoff atomic.Bool
 
-	// publish serialises the exists check and .part creation, so two uploads
-	// of one name cannot both proceed.
+	// publish serialises upload reservation (the exists check and .part
+	// creation) with the final rename, so two uploads cannot claim one name.
 	publish sync.Mutex
+
+	// uploadMu guards the session and all its runs' uploadedBytes counters.
+	uploadMu      sync.Mutex
+	uploadedBytes int64
 
 	// files are the LiveFiles open now; Close ends them. Lock order: mu,
 	// then filesMu, then a LiveFile's own mu.
 	filesMu sync.Mutex
 	files   map[*LiveFile]struct{}
+
+	notifyMu sync.Mutex
+	notifyCh chan struct{}
 }
 
 // NewLiveSession draws a fresh session key for the files under dir, which must
-// be absolute. libraryID binds every file to the session's Library.
-func NewLiveSession(dir, libraryID string) (*LiveSession, error) {
+// be absolute. libraryID binds every file to the session's Library, and
+// revocation cuts off access as soon as the Library seals.
+func NewLiveSession(dir, libraryID string, revocation <-chan struct{}) (*LiveSession, error) {
 	if dir == "" || !filepath.IsAbs(dir) {
 		return nil, errors.New("encderiv: live session directory must be absolute")
 	}
@@ -81,7 +95,7 @@ func NewLiveSession(dir, libraryID string) (*LiveSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &LiveSession{dir: filepath.Clean(dir), libraryID: libraryID, key: key}, nil
+	return &LiveSession{dir: filepath.Clean(dir), libraryID: libraryID, key: key, revocation: revocation}, nil
 }
 
 // Dir is the session directory.
@@ -89,7 +103,41 @@ func (s *LiveSession) Dir() string { return s.dir }
 
 // Cutoff refuses subsequent reads and opens without waiting for current
 // readers or uploads. Close disposes of the descriptors and key.
-func (s *LiveSession) Cutoff() { s.cutoff.Store(true) }
+func (s *LiveSession) Cutoff() {
+	s.cutoff.Store(true)
+	s.notify()
+}
+
+func (s *LiveSession) isCutoff() bool {
+	select {
+	case <-s.revocation:
+		return true
+	default:
+		return s.cutoff.Load()
+	}
+}
+
+// WaitChan returns a channel closed the next time a file is published or the
+// session is cut off. Callers subscribe before checking disk readiness so no
+// rename can be missed between check and wait.
+func (s *LiveSession) WaitChan() <-chan struct{} {
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
+	if s.notifyCh == nil {
+		s.notifyCh = make(chan struct{})
+	}
+	return s.notifyCh
+}
+
+func (s *LiveSession) notify() {
+	s.notifyMu.Lock()
+	ch := s.notifyCh
+	s.notifyCh = nil
+	s.notifyMu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
 
 // Close zeroes the session key and ends every file open in the session, so a
 // response still streaming one stops at its next read: once the session ends,
@@ -148,14 +196,14 @@ func (s *LiveSession) Rel(path string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// encrypt writes src encrypted to f under the session key.
-func (s *LiveSession) encrypt(f *os.File, src io.Reader, rel string) error {
+// encrypt writes src encrypted to dst under the session key.
+func (s *LiveSession) encrypt(dst io.Writer, src io.Reader, rel string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.cutoff.Load() {
+	if s.isCutoff() {
 		return ErrLiveSessionClosed
 	}
-	return libencrypt.EncryptStreamV2(f, src, s.key, s.object(rel))
+	return libencrypt.EncryptStreamV2(dst, src, s.key, s.object(rel))
 }
 
 // WriteFile replaces the file at rel with data, encrypted. Core uses it for
@@ -174,13 +222,15 @@ func (s *LiveSession) WriteFile(rel string, data []byte) error {
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && s.cutoff.Load() {
+	if err == nil && s.isCutoff() {
 		err = ErrLiveSessionClosed
 	}
 	if err == nil {
 		err = os.Rename(tmp, path)
 	}
-	if err != nil {
+	if err == nil {
+		s.notify()
+	} else {
 		_ = os.Remove(tmp)
 	}
 	return err
@@ -189,21 +239,26 @@ func (s *LiveSession) WriteFile(rel string, data []byte) error {
 // put stores one upload at rel: encrypted into rel.part, then renamed into
 // place. A name already published, or one another upload is writing, is
 // refused with errUploadExists before body is read (first writer wins).
-func (s *LiveSession) put(rel string, body io.Reader) error {
-	path, err := s.resolve(rel)
+func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, publish func(func() error) error) error {
+	if _, err := s.resolve(rel); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(s.dir)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = root.Close() }()
+	path := filepath.FromSlash(rel)
 	part := path + livePartSuffix
 	s.publish.Lock()
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := root.Lstat(path); err == nil {
 		s.publish.Unlock()
 		return errUploadExists
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		s.publish.Unlock()
 		return err
 	}
-	f, err := os.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- part is a validated name inside the session's own directory
+	f, err := root.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	s.publish.Unlock()
 	if errors.Is(err, fs.ErrExist) {
 		return errUploadExists
@@ -211,18 +266,22 @@ func (s *LiveSession) put(rel string, body io.Reader) error {
 	if err != nil {
 		return err
 	}
-	err = s.encrypt(f, body, rel)
+	err = s.encrypt(&liveUploadWriter{dst: f, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead}, body, rel)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil && s.cutoff.Load() {
+	if err == nil && s.isCutoff() {
 		err = ErrLiveSessionClosed
 	}
 	if err == nil {
-		err = os.Rename(part, path)
+		s.publish.Lock()
+		err = publish(func() error { return root.Rename(part, path) })
+		s.publish.Unlock()
 	}
-	if err != nil {
-		_ = os.Remove(part)
+	if err == nil {
+		s.notify()
+	} else {
+		_ = root.Remove(part)
 	}
 	return err
 }
@@ -260,7 +319,7 @@ func (s *LiveSession) OpenFile(rel string, f *os.File) (*LiveFile, error) {
 	// Held until the file is registered, so Close cannot miss it.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.cutoff.Load() {
+	if s.isCutoff() {
 		_ = f.Close()
 		return nil, ErrLiveSessionClosed
 	}
@@ -308,11 +367,11 @@ func (f *LiveFile) ModTime() time.Time { return f.modTime }
 func (f *LiveFile) Read(p []byte) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ended || f.owner.cutoff.Load() {
+	if f.ended || f.owner.isCutoff() {
 		return 0, ErrLiveSessionClosed
 	}
 	n, err := f.r.Read(p)
-	if f.owner.cutoff.Load() {
+	if f.owner.isCutoff() {
 		clear(p[:n])
 		return 0, ErrLiveSessionClosed
 	}
@@ -322,7 +381,7 @@ func (f *LiveFile) Read(p []byte) (int, error) {
 func (f *LiveFile) Seek(offset int64, whence int) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ended || f.owner.cutoff.Load() {
+	if f.ended || f.owner.isCutoff() {
 		return 0, ErrLiveSessionClosed
 	}
 	return f.r.Seek(offset, whence)
@@ -332,7 +391,7 @@ func (f *LiveFile) Seek(offset int64, whence int) (int64, error) {
 func (f *LiveFile) ReadAt(p []byte, off int64) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.ended || f.owner.cutoff.Load() {
+	if f.ended || f.owner.isCutoff() {
 		return 0, ErrLiveSessionClosed
 	}
 	pos, err := f.r.Seek(0, io.SeekCurrent)
@@ -349,7 +408,7 @@ func (f *LiveFile) ReadAt(p []byte, off int64) (int, error) {
 	if _, seekErr := f.r.Seek(pos, io.SeekStart); err == nil {
 		err = seekErr
 	}
-	if f.owner.cutoff.Load() {
+	if f.owner.isCutoff() {
 		clear(p[:n])
 		return 0, ErrLiveSessionClosed
 	}
@@ -388,9 +447,11 @@ func (f *LiveFile) endLocked() error {
 type liveSink struct {
 	session *LiveSession
 	rung    string
+
+	uploadedBytes int64
 }
 
-func (k liveSink) uploadLimit(name string) (int64, bool) {
+func (k *liveSink) uploadLimit(name string) (int64, bool) {
 	switch {
 	case name == liveInitName:
 		return liveInitLimit, true
@@ -402,13 +463,37 @@ func (k liveSink) uploadLimit(name string) (int64, bool) {
 	return 0, false
 }
 
-func (k liveSink) upload(name string, body io.Reader) error {
+func (k *liveSink) upload(name string, body io.Reader, publish func(func() error) error) error {
 	if name == livePlaylistName {
 		// Core writes the playlists it serves; the muxer's own is discarded.
 		_, err := io.Copy(io.Discard, body)
 		return err
 	}
-	return k.session.put(k.rung+"/"+name, body)
+	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, publish)
+}
+
+// liveUploadWriter charges ciphertext before it reaches the scratch file.
+// Charges are cumulative, including writes to files that fail to publish.
+type liveUploadWriter struct {
+	dst      io.Writer
+	session  *LiveSession
+	runBytes *int64
+	overhead int64
+}
+
+func (w *liveUploadWriter) Write(p []byte) (int, error) {
+	n := int64(len(p)) + w.overhead
+	s := w.session
+	s.uploadMu.Lock()
+	if n > liveRunUploadBytes-*w.runBytes || n > liveSessionUploadBytes-s.uploadedBytes {
+		s.uploadMu.Unlock()
+		return 0, errUploadBudget
+	}
+	*w.runBytes += n
+	s.uploadedBytes += n
+	s.uploadMu.Unlock()
+	w.overhead = 0
+	return w.dst.Write(p)
 }
 
 // LiveRunConfig describes one encoder run of a live session.
@@ -460,14 +545,14 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 	}
 	ep, err := startEndpoint(endpointConfig{
 		disabled: cfg.Disabled,
-		cutoff:   &cfg.Session.cutoff,
+		cutoff:   cfg.Session.isCutoff,
 		open:     cfg.Open,
 		size:     cfg.Size,
 		deadline: cfg.now().Add(cfg.TTL),
 		idle:     cfg.IdleTimeout,
 		now:      cfg.now,
 		peer:     cfg.peer,
-		sink:     liveSink{session: cfg.Session, rung: cfg.Rung},
+		sink:     &liveSink{session: cfg.Session, rung: cfg.Rung},
 		rung:     cfg.Rung,
 	})
 	if err != nil {

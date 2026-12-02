@@ -8,6 +8,16 @@ import {
 } from "@/components/beamfall/profile";
 import { CollapsibleCard, IconHeading } from "@/components/beamfall/workbench";
 import { AppShell } from "@/components/chrome/AppShell";
+import {
+  type ExperienceMode,
+  encodeLaunchExperiencePref,
+  experienceModeLabel,
+  type LaunchExperiencePref,
+  type LaunchPolicy,
+  parseLaunchExperiencePref,
+  syncLocalLaunchExperience,
+  useExperienceLens,
+} from "@/components/chrome/experienceLens";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -31,6 +41,7 @@ import { SCHEME_PREFERENCES, type SchemePreference } from "@/lib/theme/runtime";
 import { THEME_PRESETS } from "@/lib/theme/theme.generated";
 import type { StringKey } from "@/strings";
 import { notifyEngagementChanged, useHiddenItems } from "../actions";
+import { HomeFocusEditor } from "../components/HomeFocusEditor";
 import {
   DOWNSTREAM_AUDIO_DEFAULT,
   DOWNSTREAM_AUDIO_MODES,
@@ -43,7 +54,7 @@ import {
   resolvePreferences,
   SKIP_INTERVAL_DEFAULT,
   SKIP_INTERVALS,
-  type SkipInterval,
+  type SkipChoice,
   STILL_WATCHING_OFF,
   STILL_WATCHING_OPTIONS,
   type ViewerPreferences,
@@ -74,6 +85,8 @@ export function ProfileSettingsPage() {
   const { schemePreference, setSchemePreference, preset, setPreset } = useRegister();
 
   const [prefs, setPrefs] = useState<ViewerPreferences | null>(null);
+  const [launchState, setLaunchState] = useState<LaunchExperiencePref | null>(null);
+  const { modes: lensModes, launchPref: liveLaunchPref } = useExperienceLens();
   const [failed, setFailed] = useState(false);
   const [saveError, setSaveError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
@@ -101,8 +114,17 @@ export function ProfileSettingsPage() {
     setFailed(false);
     setPrefs(null);
     try {
-      const next = resolvePreferences(await fetchClientPrefs());
-      if (current()) setPrefs(next);
+      const list = await fetchClientPrefs();
+      const next = resolvePreferences(list);
+      if (current()) {
+        setPrefs(next);
+        const launchRow = list.find((p) => p.key === PREF_KEYS.experienceLaunch);
+        if (launchRow?.value) {
+          setLaunchState(parseLaunchExperiencePref(launchRow.value));
+        } else {
+          setLaunchState(liveLaunchPref);
+        }
+      }
     } catch {
       if (current()) setFailed(true);
     }
@@ -182,7 +204,7 @@ export function ProfileSettingsPage() {
             title={t("settingsTitle")}
             lead={t("settingsLead")}
           />
-          <AdvancedSettingsSwitch className="mb-5 sm:mt-2" />
+          {!managed && <AdvancedSettingsSwitch className="mb-5 sm:mt-2" />}
         </header>
 
         {saveError && (
@@ -191,7 +213,7 @@ export function ProfileSettingsPage() {
           </p>
         )}
 
-        {profile && (
+        {!managed && profile && (
           <section aria-label={t("avatarHeading")}>
             <CollapsibleCard title={t("avatarHeading")} lead={t("avatarLead")}>
               {avatarError && (
@@ -210,67 +232,85 @@ export function ProfileSettingsPage() {
           </section>
         )}
 
+        {profileID && <HomeFocusEditor key={viewerIdentity ?? profileID} />}
+
         {/* Appearance (CORE-1179): the scheme is this device's choice; the theme preset roams
             with the Profile through theme.preset and re-skins the app as soon as it is picked. */}
-        <section aria-label={t("settingsAppearanceHeading")}>
-          <CollapsibleCard
-            title={t("settingsAppearanceHeading")}
-            lead={t("settingsAppearanceLead")}
-            defaultOpen
-          >
-            <div className="settings-row flex items-center justify-between gap-4">
-              <Label htmlFor="settings-scheme">{t("settingsSchemeLabel")}</Label>
-              <Select
-                value={schemePreference}
-                onValueChange={(v) => setSchemePreference(v as SchemePreference)}
-              >
-                <SelectTrigger id="settings-scheme" className="w-44">
-                  <SelectValue>{(v: SchemePreference) => t(SCHEME_LABELS[v])}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {SCHEME_PREFERENCES.map((scheme) => (
-                    <SelectItem key={scheme} value={scheme}>
-                      {t(SCHEME_LABELS[scheme])}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="settings-row flex items-center justify-between gap-4">
-              <Label htmlFor="settings-theme">{t("settingsThemeLabel")}</Label>
-              <Select
-                value={preset}
-                onValueChange={(v) => {
-                  const save = themeSave.current;
-                  const seq = ++save.latest;
-                  save.pending += 1;
-                  save.latestFailed = false;
-                  setPreset(v as string);
-                  void persist(PREF_KEYS.themePreset, v as string, {}).then((saved) => {
-                    save.pending -= 1;
-                    if (saved && seq > save.confirmed) {
-                      save.confirmed = seq;
-                      save.confirmedPreset = v as string;
-                      if (save.latestFailed) setPreset(v as string);
-                    } else if (!saved && seq === save.latest) {
-                      save.latestFailed = true;
-                      setPreset(save.confirmedPreset);
-                    }
-                  });
-                }}
-              >
-                <SelectTrigger id="settings-theme" className="w-44">
-                  <SelectValue>{(v: string) => t(presetLabel(v))}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {THEME_PRESETS.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {t(p.nameKey as StringKey)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+        {!managed && (
+          <section aria-label={t("settingsAppearanceHeading")}>
+            <CollapsibleCard
+              title={t("settingsAppearanceHeading")}
+              lead={t("settingsAppearanceLead")}
+              defaultOpen
+            >
+              <div className="settings-row flex items-center justify-between gap-4">
+                <Label htmlFor="settings-scheme">{t("settingsSchemeLabel")}</Label>
+                <Select
+                  value={schemePreference}
+                  onValueChange={(v) => setSchemePreference(v as SchemePreference)}
+                >
+                  <SelectTrigger id="settings-scheme" className="w-44">
+                    <SelectValue>{(v: SchemePreference) => t(SCHEME_LABELS[v])}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SCHEME_PREFERENCES.map((scheme) => (
+                      <SelectItem key={scheme} value={scheme}>
+                        {t(SCHEME_LABELS[scheme])}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="settings-row flex items-center justify-between gap-4">
+                <Label htmlFor="settings-theme">{t("settingsThemeLabel")}</Label>
+                <Select
+                  value={preset}
+                  onValueChange={(v) => {
+                    const save = themeSave.current;
+                    const seq = ++save.latest;
+                    save.pending += 1;
+                    save.latestFailed = false;
+                    setPreset(v as string);
+                    void persist(PREF_KEYS.themePreset, v as string, {}).then((saved) => {
+                      save.pending -= 1;
+                      if (saved && seq > save.confirmed) {
+                        save.confirmed = seq;
+                        save.confirmedPreset = v as string;
+                        if (save.latestFailed) setPreset(v as string);
+                      } else if (!saved && seq === save.latest) {
+                        save.latestFailed = true;
+                        setPreset(save.confirmedPreset);
+                      }
+                    });
+                  }}
+                >
+                  <SelectTrigger id="settings-theme" className="w-44">
+                    <SelectValue>{(v: string) => t(presetLabel(v))}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {THEME_PRESETS.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {t(p.nameKey as StringKey)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </CollapsibleCard>
+          </section>
+        )}
+
+        <section aria-label={t("lensLaunchHeading")}>
+          <CollapsibleCard title={t("lensLaunchHeading")} lead={t("lensLaunchLead")} defaultOpen>
+            <LaunchExperienceSettings
+              value={launchState ?? liveLaunchPref}
+              modes={lensModes}
+              onChange={(next) => {
+                setLaunchState(next);
+                syncLocalLaunchExperience(next, profileID);
+                void persist(PREF_KEYS.experienceLaunch, encodeLaunchExperiencePref(next), {});
+              }}
+            />
           </CollapsibleCard>
         </section>
 
@@ -307,6 +347,15 @@ export function ProfileSettingsPage() {
                 onChange={(on) =>
                   persist(PREF_KEYS.autoSkipCredits, encodeBool(on), {
                     autoSkipCredits: on,
+                  })
+                }
+              />
+              <ToggleRow
+                labelKey="settingsAutoSkipAd"
+                checked={prefs.autoSkipAd}
+                onChange={(on) =>
+                  persist(PREF_KEYS.autoSkipAd, encodeBool(on), {
+                    autoSkipAd: on,
                   })
                 }
               />
@@ -367,160 +416,188 @@ export function ProfileSettingsPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="settings-row flex flex-col gap-3">
-              <div className="flex flex-col gap-1">
-                <ToggleRow
-                  labelKey="settingsPrePlay"
-                  checked={prefs.prePlayEnabled}
-                  onChange={(on) =>
-                    persist(PREF_KEYS.prePlayEnabled, encodeBool(on), {
-                      prePlayEnabled: on,
-                    })
-                  }
-                />
-                <span className="text-sm text-[var(--text-muted)]">{t("settingsPrePlayLead")}</span>
-              </div>
-              {prefs.prePlayEnabled ? (
-                <div className="flex items-center justify-between gap-4">
-                  <Label htmlFor="settings-preplay-extras">{t("settingsPrePlayExtrasLabel")}</Label>
-                  <Select
-                    value={prefs.prePlayExtras}
-                    onValueChange={(v) =>
-                      persist(PREF_KEYS.prePlayExtras, v, {
-                        prePlayExtras: v as PrePlayExtras,
-                      })
-                    }
-                  >
-                    <SelectTrigger id="settings-preplay-extras" className="w-28">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PRE_PLAY_EXTRAS.map((n) => (
-                        <SelectItem key={n} value={n}>
-                          {n}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+            {!managed && (
+              <>
+                <div className="settings-row flex flex-col gap-3">
+                  <div className="flex flex-col gap-1">
+                    <ToggleRow
+                      labelKey="settingsPrePlay"
+                      checked={prefs.prePlayEnabled}
+                      onChange={(on) =>
+                        persist(PREF_KEYS.prePlayEnabled, encodeBool(on), {
+                          prePlayEnabled: on,
+                        })
+                      }
+                    />
+                    <span className="text-sm text-[var(--text-muted)]">
+                      {t("settingsPrePlayLead")}
+                    </span>
+                  </div>
+                  {prefs.prePlayEnabled ? (
+                    <div className="flex items-center justify-between gap-4">
+                      <Label htmlFor="settings-preplay-extras">
+                        {t("settingsPrePlayExtrasLabel")}
+                      </Label>
+                      <Select
+                        value={prefs.prePlayExtras}
+                        onValueChange={(v) =>
+                          persist(PREF_KEYS.prePlayExtras, v, {
+                            prePlayExtras: v as PrePlayExtras,
+                          })
+                        }
+                      >
+                        <SelectTrigger id="settings-preplay-extras" className="w-28">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {PRE_PLAY_EXTRAS.map((n) => (
+                            <SelectItem key={n} value={n}>
+                              {n}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
 
-            <Advanced keep={prefs.trimSilence}>
+                <Advanced keep={prefs.trimSilence}>
+                  <div className="settings-row flex flex-col gap-1">
+                    <ToggleRow
+                      labelKey="settingsTrimSilence"
+                      checked={prefs.trimSilence}
+                      onChange={(on) =>
+                        persist(PREF_KEYS.trimSilence, encodeBool(on), {
+                          trimSilence: on,
+                        })
+                      }
+                    />
+                    <span className="text-sm text-[var(--text-muted)]">
+                      {t("settingsTrimSilenceLead")}
+                    </span>
+                  </div>
+                </Advanced>
+
+                {(
+                  [
+                    ["skipBack", "settingsSkipBackLabel"],
+                    ["skipForward", "settingsSkipForwardLabel"],
+                  ] as const
+                ).map(([direction, label]) => (
+                  <Advanced key={direction} keep={prefs[direction] !== SKIP_INTERVAL_DEFAULT}>
+                    <div className="settings-row flex items-center justify-between gap-4">
+                      <Label htmlFor={`settings-${direction}`}>{t(label)}</Label>
+                      <Select
+                        value={prefs[direction]}
+                        onValueChange={(value) =>
+                          persist(PREF_KEYS[direction], value, { [direction]: value as SkipChoice })
+                        }
+                      >
+                        <SelectTrigger id={`settings-${direction}`} className="w-36">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={SKIP_INTERVAL_DEFAULT}>
+                            {t("settingsSkipMediaDefault")}
+                          </SelectItem>
+                          {SKIP_INTERVALS.map((seconds) => (
+                            <SelectItem key={seconds} value={seconds}>
+                              {t("secondsShort", { seconds })}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </Advanced>
+                ))}
+
+                <Advanced keep={!prefs.smartRewind}>
+                  <ToggleRow
+                    labelKey="settingsSmartRewind"
+                    checked={prefs.smartRewind}
+                    onChange={(on) =>
+                      persist(PREF_KEYS.smartRewind, on ? "on" : "off", { smartRewind: on })
+                    }
+                  />
+                </Advanced>
+
+                <Advanced keep={prefs.downstreamAudio !== DOWNSTREAM_AUDIO_DEFAULT}>
+                  <div className="settings-row flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-1">
+                      <Label htmlFor="settings-downstream-audio">
+                        {t("settingsDownstreamAudioLabel")}
+                      </Label>
+                      <span className="text-sm text-[var(--text-muted)]">
+                        {t("settingsDownstreamAudioLead")}
+                      </span>
+                    </div>
+                    <Select
+                      value={prefs.downstreamAudio}
+                      onValueChange={(v) =>
+                        persist(PREF_KEYS.downstreamAudio, v, {
+                          downstreamAudio: v as DownstreamAudioMode,
+                        })
+                      }
+                    >
+                      <SelectTrigger id="settings-downstream-audio" className="w-32">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {DOWNSTREAM_AUDIO_MODES.map((mode) => (
+                          <SelectItem key={mode} value={mode}>
+                            {t(
+                              mode === "surround"
+                                ? "settingsDownstreamAudioSurround"
+                                : "settingsDownstreamAudioStereo",
+                            )}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </Advanced>
+              </>
+            )}
+          </CollapsibleCard>
+        </section>
+
+        {!managed && (
+          <section aria-label={t("hiddenItemsLabel")}>
+            <CollapsibleCard title={t("hiddenItemsLabel")} defaultOpen>
               <div className="settings-row flex flex-col gap-1">
                 <ToggleRow
-                  labelKey="settingsTrimSilence"
-                  checked={prefs.trimSilence}
+                  labelKey="hideWatched"
+                  checked={prefs.hideWatched}
                   onChange={(on) =>
-                    persist(PREF_KEYS.trimSilence, encodeBool(on), {
-                      trimSilence: on,
-                    })
+                    void persist(PREF_KEYS.hideWatched, encodeBool(on), {
+                      hideWatched: on,
+                    }).then(notifyEngagementChanged)
                   }
                 />
-                <span className="text-sm text-[var(--text-muted)]">
-                  {t("settingsTrimSilenceLead")}
-                </span>
+                <span className="text-sm text-[var(--text-muted)]">{t("hideWatchedLead")}</span>
               </div>
-            </Advanced>
-
-            <Advanced keep={prefs.skipInterval !== SKIP_INTERVAL_DEFAULT}>
-              <div className="settings-row flex items-center justify-between gap-4">
-                <Label htmlFor="settings-skip-interval">{t("settingsSkipIntervalLabel")}</Label>
-                <Select
-                  value={prefs.skipInterval}
-                  onValueChange={(v) =>
-                    persist(PREF_KEYS.skipInterval, v, {
-                      skipInterval: v as SkipInterval,
-                    })
-                  }
-                >
-                  <SelectTrigger id="settings-skip-interval" className="w-28">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SKIP_INTERVALS.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {t("secondsShort", { seconds: s })}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+              <div className="settings-row flex flex-col gap-1">
+                {/* On by default: the stored key turns the spoiler guard off (CORE-3057). */}
+                <ToggleRow
+                  labelKey="spoilerGuardSetting"
+                  checked={!prefs.showUnplayedDetails}
+                  onChange={(on) => {
+                    const value = encodeBool(!on);
+                    // The guard takes the save only for the identity that made it.
+                    const owner = viewerIdentity;
+                    void persist(PREF_KEYS.showUnplayedDetails, value, {
+                      showUnplayedDetails: !on,
+                    }).then((saved) => {
+                      if (saved) applySpoilerPref(owner, PREF_KEYS.showUnplayedDetails, value);
+                    });
+                  }}
+                />
+                <span className="text-sm text-[var(--text-muted)]">{t("spoilerGuardLead")}</span>
               </div>
-            </Advanced>
-
-            <Advanced keep={prefs.downstreamAudio !== DOWNSTREAM_AUDIO_DEFAULT}>
-              <div className="settings-row flex items-center justify-between gap-4">
-                <div className="flex flex-col gap-1">
-                  <Label htmlFor="settings-downstream-audio">
-                    {t("settingsDownstreamAudioLabel")}
-                  </Label>
-                  <span className="text-sm text-[var(--text-muted)]">
-                    {t("settingsDownstreamAudioLead")}
-                  </span>
-                </div>
-                <Select
-                  value={prefs.downstreamAudio}
-                  onValueChange={(v) =>
-                    persist(PREF_KEYS.downstreamAudio, v, {
-                      downstreamAudio: v as DownstreamAudioMode,
-                    })
-                  }
-                >
-                  <SelectTrigger id="settings-downstream-audio" className="w-32">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {DOWNSTREAM_AUDIO_MODES.map((mode) => (
-                      <SelectItem key={mode} value={mode}>
-                        {t(
-                          mode === "surround"
-                            ? "settingsDownstreamAudioSurround"
-                            : "settingsDownstreamAudioStereo",
-                        )}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </Advanced>
-          </CollapsibleCard>
-        </section>
-
-        <section aria-label={t("hiddenItemsLabel")}>
-          <CollapsibleCard title={t("hiddenItemsLabel")} defaultOpen>
-            <div className="settings-row flex flex-col gap-1">
-              <ToggleRow
-                labelKey="hideWatched"
-                checked={prefs.hideWatched}
-                onChange={(on) =>
-                  void persist(PREF_KEYS.hideWatched, encodeBool(on), {
-                    hideWatched: on,
-                  }).then(notifyEngagementChanged)
-                }
-              />
-              <span className="text-sm text-[var(--text-muted)]">{t("hideWatchedLead")}</span>
-            </div>
-            <div className="settings-row flex flex-col gap-1">
-              {/* On by default: the stored key turns the spoiler guard off (CORE-3057). */}
-              <ToggleRow
-                labelKey="spoilerGuardSetting"
-                checked={!prefs.showUnplayedDetails}
-                onChange={(on) => {
-                  const value = encodeBool(!on);
-                  // The guard takes the save only for the identity that made it.
-                  const owner = viewerIdentity;
-                  void persist(PREF_KEYS.showUnplayedDetails, value, {
-                    showUnplayedDetails: !on,
-                  }).then((saved) => {
-                    if (saved) applySpoilerPref(owner, PREF_KEYS.showUnplayedDetails, value);
-                  });
-                }}
-              />
-              <span className="text-sm text-[var(--text-muted)]">{t("spoilerGuardLead")}</span>
-            </div>
-            <HiddenItemsRow />
-          </CollapsibleCard>
-        </section>
+              <HiddenItemsRow />
+            </CollapsibleCard>
+          </section>
+        )}
 
         <section aria-label={t("settingsAccessibilityHeading")}>
           <CollapsibleCard title={t("settingsAccessibilityHeading")} defaultOpen>
@@ -587,6 +664,103 @@ export function ProfileSettingsPage() {
         {managed && <p className="text-sm text-[var(--text-muted)]">{t("settingsManagedNote")}</p>}
       </div>
     </AppShell>
+  );
+}
+
+const FALLBACK_LAUNCH_MODES: readonly Pick<ExperienceMode, "id" | "labelKey" | "fallbackLabel">[] =
+  [
+    { id: "all", labelKey: "lensModeAll", fallbackLabel: "All" },
+    { id: "watch", labelKey: "lensModeWatch", fallbackLabel: "Watch" },
+    { id: "listen", labelKey: "lensModeListen", fallbackLabel: "Listen" },
+  ];
+
+function LaunchExperienceSettings({
+  value,
+  modes,
+  onChange,
+}: {
+  value: LaunchExperiencePref;
+  modes: readonly ExperienceMode[];
+  onChange: (next: LaunchExperiencePref) => void;
+}) {
+  const t = useT();
+  const modeOptions = modes.length > 1 ? modes : FALLBACK_LAUNCH_MODES;
+  const fixedMode = modeOptions.some((m) => m.id === value.fixedMode) ? value.fixedMode : "all";
+  const policies: { id: LaunchPolicy; title: StringKey; desc: StringKey }[] = [
+    { id: "remember", title: "lensLaunchRemember", desc: "lensLaunchRememberDesc" },
+    { id: "fixed", title: "lensLaunchFixed", desc: "lensLaunchFixedDesc" },
+    { id: "ask", title: "lensLaunchAsk", desc: "lensLaunchAskDesc" },
+  ];
+
+  return (
+    <div className="settings-row flex flex-col gap-3">
+      <div
+        role="radiogroup"
+        aria-label={t("lensLaunchPolicyLabel")}
+        className="flex flex-col gap-2"
+      >
+        {policies.map((option) => {
+          const selected = value.policy === option.id;
+          return (
+            <label
+              key={option.id}
+              className="flex cursor-pointer items-start gap-3 rounded-[var(--radius-field)] border border-[var(--border-subtle)] px-3 py-2.5 transition-colors hover:border-[var(--border-strong)]"
+            >
+              <input
+                type="radio"
+                name="experience-launch-policy"
+                value={option.id}
+                checked={selected}
+                onChange={() =>
+                  onChange({
+                    policy: option.id,
+                    fixedMode,
+                  })
+                }
+                className="mt-1 accent-[var(--accent)]"
+              />
+              <span className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium text-[var(--text-primary)]">
+                  {t(option.title)}
+                </span>
+                <span className="text-xs text-[var(--text-muted)]">{t(option.desc)}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+
+      {value.policy === "fixed" && (
+        <div className="flex items-center justify-between gap-4 pt-1">
+          <Label htmlFor="settings-launch-mode">{t("lensLaunchFixedModeLabel")}</Label>
+          <Select
+            value={fixedMode}
+            onValueChange={(nextMode) =>
+              onChange({
+                policy: "fixed",
+                fixedMode: nextMode as string,
+              })
+            }
+          >
+            <SelectTrigger id="settings-launch-mode" className="w-44">
+              <SelectValue>
+                {(v: string) => {
+                  const found = modeOptions.find((m) => m.id === v);
+                  return found ? experienceModeLabel(found, t) : v;
+                }}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {modeOptions.map((m) => (
+                <SelectItem key={m.id} value={m.id}>
+                  {experienceModeLabel(m, t)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+    </div>
   );
 }
 

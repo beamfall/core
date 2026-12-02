@@ -7,7 +7,9 @@ import {
   decodableStream,
   heardTime,
   MAX_DECODED_SECONDS,
+  START_LOOKAHEAD_SECONDS,
   START_WAIT_SECONDS,
+  skipJoin,
   trimWindow,
   useGaplessAudio,
 } from "./useGaplessAudio";
@@ -306,7 +308,7 @@ describe("useGaplessAudio", () => {
     expect(sources).toHaveLength(0);
     hook.result.current("m2");
     expect(sources).toHaveLength(1);
-    expect(sources[0].start.mock.calls[0][0]).toBe(5);
+    expect(sources[0].start.mock.calls[0][0]).toBe(5 + START_LOOKAHEAD_SECONDS);
   });
 
   it("cancels a scheduled catalog successor when the player enters server queue mode", async () => {
@@ -353,12 +355,12 @@ describe("useGaplessAudio", () => {
     expect(element.muted).toBe(true);
     expect(listenerMuted(element)).toBe(false);
     await vi.waitFor(() => expect(sources).toHaveLength(1));
-    // m1 from where the element starts, now; then m2 chained after it.
-    expect(sources[0].start).toHaveBeenCalledWith(5, 0, 2);
+    // m1 from where the element starts, plus lookahead; then m2 chained after it.
+    expect(sources[0].start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS, 0, 2);
     act(() => {
       element.dispatchEvent(new Event("timeupdate"));
     });
-    expect(sources[1].start).toHaveBeenCalledWith(7, 0, 2);
+    expect(sources[1].start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS + 2, 0, 2);
   });
 
   it("stops the decoded track on pause and starts it again where the element resumes", async () => {
@@ -373,8 +375,8 @@ describe("useGaplessAudio", () => {
     element.currentTime = 1.25;
     play();
     // m1 from where the element resumes, m2 chained after it.
-    expect(sources.at(-2)?.start).toHaveBeenCalledWith(5, 1.25, 0.75);
-    expect(sources.at(-1)?.start).toHaveBeenCalledWith(5.75, 0, 2);
+    expect(sources.at(-2)?.start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS, 1.25, 0.75);
+    expect(sources.at(-1)?.start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS + 0.75, 0, 2);
     expect(element.muted).toBe(true);
   });
 
@@ -392,7 +394,7 @@ describe("useGaplessAudio", () => {
     act(() => {
       element.dispatchEvent(new Event("seeked"));
     });
-    expect(sources.at(-1)?.start).toHaveBeenCalledWith(5, 0.5, 1.5);
+    expect(sources.at(-1)?.start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS, 0.5, 1.5);
     expect(element.muted).toBe(true);
   });
 
@@ -425,7 +427,7 @@ describe("useGaplessAudio", () => {
     expect(sources).toHaveLength(0);
     expect(element.muted).toBe(true);
     act(() => contexts[0].run());
-    expect(sources[0].start).toHaveBeenCalledWith(5, 0, 2);
+    expect(sources[0].start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS, 0, 2);
   });
 
   it("restarts the wait where the listener seeks while the track still decodes", async () => {
@@ -443,7 +445,7 @@ describe("useGaplessAudio", () => {
     });
     answer();
     await vi.waitFor(() => expect(sources).toHaveLength(1));
-    expect(sources[0].start).toHaveBeenCalledWith(5, 0.5, 1.5);
+    expect(sources[0].start).toHaveBeenCalledWith(5 + START_LOOKAHEAD_SECONDS, 0.5, 1.5);
     expect(element.muted).toBe(true);
   });
 
@@ -456,6 +458,50 @@ describe("useGaplessAudio", () => {
     // The replacement is decoded and joined in its place.
     await vi.waitFor(() => expect(sources).toHaveLength(2));
     expect(sources[1].start.mock.calls[0][0]).toBeCloseTo(5.8, 9);
+  });
+
+  it("retires a scheduled join on Play now, until the item changes (CORE-3352)", async () => {
+    const element = playing();
+    const hook = render(element);
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    act(() => skipJoin(element, "m1"));
+    expect(sources[0].stop).toHaveBeenCalled();
+    // The outgoing track plays on until the skip lands: it schedules no join
+    // again, even when the successor's stream changes under it.
+    act(() => {
+      element.dispatchEvent(new Event("timeupdate"));
+      element.dispatchEvent(new Event("playing"));
+    });
+    hook.rerender({
+      mediaID: "m1",
+      next: { ...nextItem("m2"), streams: [{ kind: "direct-play", url: "/api/media/m2/other" }] },
+    } as never);
+    await settle();
+    act(() => {
+      element.dispatchEvent(new Event("timeupdate"));
+    });
+    expect(sources).toHaveLength(1);
+    expect(element.muted).toBe(false);
+    // The named item plays on the element; its own successor joins as usual.
+    hook.rerender({ mediaID: "m2", next: nextItem("m3") });
+    await vi.waitFor(() => expect(sources).toHaveLength(2));
+    // Back on the skipped item later, it joins its next one again.
+    hook.rerender({ mediaID: "m1", next: nextItem("m2") });
+    await settle();
+    act(() => {
+      element.dispatchEvent(new Event("timeupdate"));
+    });
+    await vi.waitFor(() => expect(sources).toHaveLength(3));
+  });
+
+  it("starts no confirmed server successor after Play now retires the join (CORE-3352)", async () => {
+    const element = playing();
+    const hook = render(element, true);
+    await settle();
+    await vi.waitFor(() => expect(contexts[0].decodeAudioData).toHaveBeenCalledOnce());
+    act(() => skipJoin(element, "m1"));
+    hook.result.current("m2");
+    expect(sources).toHaveLength(0);
   });
 
   it("hands the sound back when the join is turned off on the same item", async () => {

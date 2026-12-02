@@ -138,7 +138,7 @@ func (s *scanWalkState) countedInEarlierPass(path, fingerprint string) (store.Me
 		return "", err
 	}
 	root := filepath.Clean(s.req.Root)
-	prefix := root + string(filepath.Separator)
+	prefix := rootPrefix(root)
 	cutoff := s.scanStarted.UnixMilli()
 	for _, file := range files {
 		if file.ContentFingerprint != fingerprint || file.Path == path || !strings.HasPrefix(file.Path, prefix) {
@@ -320,7 +320,7 @@ func (s *scanWalkState) queueCompletion(path string, mediaID store.MediaID, fing
 				return
 			}
 			defer s.releaseBudget()
-			completed.err = s.imageDeriver.DeriveImage(s.deriveCtx, mediaID, path, fingerprint)
+			completed.err = s.imageDeriver.DeriveImage(store.WithArtworkOwner(s.deriveCtx, s.req.LibraryID), mediaID, path, fingerprint)
 		}()
 	} else {
 		close(completed.done)

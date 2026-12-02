@@ -68,20 +68,47 @@ func (s *Store) trashMediaAt(ctx context.Context, id MediaID, filter LibraryFilt
 }
 
 // trashMediaReporting is trashMediaAt reporting whether this call moved the
-// Media to the trash, false when it was already there.
+// Media to the trash. An absent, encrypted or already trashed row is refused.
 func (s *Store) trashMediaReporting(ctx context.Context, id MediaID, filter LibraryFilter, now time.Time) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
 		return false, err
 	}
-	media, err := s.visibleMediaSQL(ctx, id, filter)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
+	defer tx.Rollback()
+	live, err := s.liveLibraryWriteFilter(ctx, tx, filter)
+	if err != nil {
+		return false, err
+	}
+	// Recoverable Media trash and restore operate on the shared plane only.
+	visible, err := visibleLibraryWriteMedia(ctx, mediaReaders{catalog: tx}, []MediaID{id}, filter, live)
+	if err != nil {
+		return false, err
+	}
+	media, ok := visible[id]
+	if !ok {
+		return false, errPlaneMediaNotFound
+	}
+	var encrypted bool
+	if err := tx.QueryRowContext(ctx, `SELECT encrypted FROM library WHERE id = ?`, media.LibraryID).Scan(&encrypted); err != nil {
+		return false, err
+	}
+	if encrypted {
+		return false, errPlaneMediaNotFound
+	}
 	now = now.UTC()
-	moved, err := setMediaTrashedAt(ctx, s.catalogW, id, now)
-	if err != nil || !moved {
+	moved, err := setMediaTrashedAt(ctx, tx, id, now)
+	if err != nil {
+		return false, err
+	}
+	if !moved {
+		return false, errPlaneMediaNotFound
+	}
+	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return false, err
 	}
 	// Emit AFTER the catalog write committed (cross-DB ordering: see
@@ -217,19 +244,14 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 		return ErrRestoreMergedVersion
 	}
 	now := time.Now().UTC()
-	result, err := tx.ExecContext(ctx,
-		`UPDATE media SET trashed_at_ms = NULL WHERE id = ? AND trashed_at_ms IS NOT NULL`, id)
-	if err != nil {
-		return err
-	}
-	restored, err := result.RowsAffected()
+	restored, err := restoreMediaTx(ctx, tx, id, now)
 	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if restored == 0 {
+	if !restored {
 		// A concurrent restore already returned it and announced it.
 		return nil
 	}
@@ -244,6 +266,28 @@ func (s *Store) RestoreMedia(ctx context.Context, id MediaID, filter LibraryFilt
 		slog.Warn("media outbox event append failed", "kind", MediaEventCreated, "media", id, "error", eventErr)
 	}
 	return nil
+}
+
+// restoreMediaTx returns whether the Media left trash and invalidates feed
+// validators in the same transaction. The caller checks restore eligibility.
+func restoreMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, now time.Time) (bool, error) {
+	result, err := tx.ExecContext(ctx,
+		`UPDATE media SET trashed_at_ms = NULL WHERE id = ? AND trashed_at_ms IS NOT NULL`, id)
+	if err != nil {
+		return false, err
+	}
+	restored, err := result.RowsAffected()
+	if err != nil || restored == 0 {
+		return false, err
+	}
+	// A previous pass could have skipped the trashed item. Advance the refresh
+	// stamp so an in-flight poll cannot restore the validators.
+	_, err = tx.ExecContext(ctx, `
+		UPDATE subscription SET etag = '', last_modified = '',
+			refresh_requested_at_ms = max(refresh_requested_at_ms + 1, ?)
+		WHERE id IN (SELECT subscription_id FROM subscription_entry WHERE media_id = ?)
+	`, now.UnixMilli(), id)
+	return err == nil, err
 }
 
 // TrashedMediaList returns the trash contents visible to the caller's scope.
@@ -466,7 +510,7 @@ func purgeMediaRowsTx(ctx context.Context, tx *sql.Tx, selection string, args ..
 	// artwork_candidate and media_field_provenance carry no foreign key, and a
 	// re-import regenerates the same Media id, so a row left behind would attach
 	// itself to the re-imported Media.
-	for _, table := range []string{"media_file", "media_external_id", "artwork_candidate", "media_field_provenance"} {
+	for _, table := range []string{"media_file", "media_external_id", "artwork_candidate", "artwork_revert", "media_field_provenance"} {
 		//nolint:gosec // G202: table comes from a fixed list and selection is an internal SQL fragment.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE media_id IN (`+selection+`)`, args...); err != nil {
 			return 0, err

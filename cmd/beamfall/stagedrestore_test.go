@@ -367,3 +367,28 @@ func TestServeRefusesAnInterruptedRestoreAndRemovesOrphanClaims(t *testing.T) {
 		t.Fatalf("orphan decrypted claim kept: %v", err)
 	}
 }
+
+// TestServeRefusesAnInterruptedRestoreBeforeWritingTheStreamTokenKey keeps
+// serve from creating the data directory, or a stream-token.key in it, while
+// only the restore journal records where the original data went.
+func TestServeRefusesAnInterruptedRestoreBeforeWritingTheStreamTokenKey(t *testing.T) {
+	defaultLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(defaultLogger) })
+	t.Setenv("BEAMFALL_STREAM_TOKEN_KEY", "")
+	parent := t.TempDir()
+	dataDir := filepath.Join(parent, "data")
+	snapshot := dataDir + ".pre-restore-20261114T000000.000000000Z"
+	if err := os.MkdirAll(snapshot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := restorestage.WriteJournal(dataDir, restorestage.Journal{Snapshot: snapshot}); err != nil {
+		t.Fatal(err)
+	}
+	err := serve(t.Context(), []string{"--data-dir", dataDir, "--addr", "127.0.0.1:0"})
+	if err == nil || !strings.Contains(err.Error(), snapshot) {
+		t.Fatalf("serve = %v, want a refusal naming the original data", err)
+	}
+	if _, err := os.Lstat(dataDir); !os.IsNotExist(err) {
+		t.Fatalf("a refused serve created the data directory: %v", err)
+	}
+}

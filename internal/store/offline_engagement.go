@@ -62,6 +62,9 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	if err := s.guardLocked(); err != nil {
 		return OfflineEngagementOutcome{}, err
 	}
+	if err := s.ensureNotPlayerProfileLocked(ctx, ev.Progress.ProfileID); err != nil {
+		return OfflineEngagementOutcome{}, err
+	}
 	// UnixMilli, not UnixNano: a far-future device clock must clamp, not
 	// overflow past the bound below.
 	now := s.serverNow().UnixMilli()
@@ -76,7 +79,7 @@ func (s *Store) ApplyOfflineEngagementEvent(ctx context.Context, ev OfflineEngag
 	progress.ChannelContext = false
 	// The event ID is the play's ID, so play history groups the session.
 	progress.PlaybackID = ev.EventID
-	event, err := newPlaybackProgressEvent(progress, ev.Completed, ev.Policy, EngagementProvenance{}, playedAt)
+	event, err := s.newPlaybackProgressEventLocked(ctx, progress, ev.Completed, ev.Policy, EngagementProvenance{}, playedAt)
 	if err != nil {
 		return OfflineEngagementOutcome{}, err
 	}

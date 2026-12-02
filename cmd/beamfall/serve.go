@@ -16,7 +16,7 @@ import (
 )
 
 func serve(ctx context.Context, args []string) error {
-	cfg, err := config.LoadWithOutput(args, nil, os.Stdout)
+	cfg, err := config.Parse(args, nil, os.Stdout)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -36,6 +36,7 @@ func serve(ctx context.Context, args []string) error {
 	// empty so a test binary never re-execs itself. The hardware probes take the
 	// same shim, so they certify the confinement a transcode will run under.
 	cfg.FFmpegHardeningShimPath = ffmpeg.DefaultShimPath()
+	warnIfFFmpegLandlockUnavailable(slog.Default())
 	ffmpeg.SetProbeHardeningShim(cfg.FFmpegHardeningShimPath)
 	cfg.IntegrationWorkerHardeningShimPath = integrationhost.DefaultShimPath()
 	beamfall, release, err := startServer(ctx, cfg)
@@ -46,9 +47,9 @@ func serve(ctx context.Context, args []string) error {
 	return beamfall.Run(ctx)
 }
 
-// startServer takes the data directory's server lock, which offline commands
-// probe before writing, applies a staged restore under it, and builds the
-// server. The caller runs the server and then calls release.
+// startServer takes the data directory's server lock, applies a staged restore,
+// and builds the server, including startup recovery, under that lock. The
+// caller runs the server and then calls release.
 func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), error) {
 	release, err := lockServeDataDir(cfg.DataDir)
 	if err != nil {
@@ -56,6 +57,10 @@ func startServer(ctx context.Context, cfg config.Config) (*app.App, func(), erro
 	}
 	release, err = applyStagedRestore(ctx, cfg.DataDir, slog.Default(), release)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := cfg.PrepareDataDir(); err != nil {
+		release()
 		return nil, nil, err
 	}
 	beamfall, err := app.New(ctx, cfg, slog.Default(), firstPartyBundles(), firstPartyHooks())

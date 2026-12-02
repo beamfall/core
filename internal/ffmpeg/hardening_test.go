@@ -89,6 +89,7 @@ func TestConfinementWithGPU(t *testing.T) {
 // child" — is verified on darwin, where landlock cannot run: the child is the
 // shim, and the shim is what applies the limits.
 func TestHardenedCommandWrapsWithShim(t *testing.T) {
+	pinSpawnPlatform(t, "linux")
 	r := New()
 	r.SetHardeningShim("/opt/beamfall")
 	cmd := r.hardenedCommand(context.Background(),

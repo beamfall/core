@@ -10,6 +10,7 @@ export const profileSearchStrings = {
     settingsAutoSkipIntro: "Skip intros",
     settingsAutoSkipRecap: "Skip recaps",
     settingsAutoSkipCredits: "Skip credits",
+    settingsAutoSkipAd: "Skip ads",
     settingsPlaybackSpeedLabel: "Default playback speed",
     settingsTrimSilence: "Remove long pauses",
     settingsTrimSilenceLead: "Skips long silent gaps when the server has found them in the file.",
@@ -18,6 +19,10 @@ export const profileSearchStrings = {
       "Plays the server's intro clips, then previews where an extension offers them, before a title starts.",
     settingsPrePlayExtrasLabel: "Previews before a title",
     settingsSkipIntervalLabel: "Skip buttons",
+    settingsSkipBackLabel: "Skip back",
+    settingsSkipForwardLabel: "Skip forward",
+    settingsSkipMediaDefault: "Media default",
+    settingsSmartRewind: "Smart rewind for spoken audio",
     settingsStillWatchingLabel: "Ask if anyone is still watching",
     settingsStillWatchingLead:
       "After this many items in a row start on their own, pause and ask before the next one.",
@@ -60,6 +65,7 @@ export const profileSearchStrings = {
     settingsAutoSkipIntro: "Sauter les introductions",
     settingsAutoSkipRecap: "Sauter les résumés",
     settingsAutoSkipCredits: "Sauter le générique",
+    settingsAutoSkipAd: "Sauter les publicités",
     settingsPlaybackSpeedLabel: "Vitesse de lecture par défaut",
     settingsTrimSilence: "Supprimer les longues pauses",
     settingsTrimSilenceLead:
@@ -69,6 +75,10 @@ export const profileSearchStrings = {
       "Lit les clips d’intro du serveur, puis les aperçus proposés par une extension, avant le début d’un titre.",
     settingsPrePlayExtrasLabel: "Aperçus avant un titre",
     settingsSkipIntervalLabel: "Boutons de saut",
+    settingsSkipBackLabel: "Reculer de",
+    settingsSkipForwardLabel: "Avancer de",
+    settingsSkipMediaDefault: "Selon le média",
+    settingsSmartRewind: "Recul intelligent pour les contenus parlés",
     settingsStillWatchingLabel: "Demander si quelqu’un regarde encore",
     settingsStillWatchingLead:
       "Après ce nombre d’éléments lancés automatiquement à la suite, mettre en pause et demander avant le suivant.",
@@ -111,6 +121,7 @@ export const profileSearchStrings = {
     settingsAutoSkipIntro: "Intros überspringen",
     settingsAutoSkipRecap: "Rückblicke überspringen",
     settingsAutoSkipCredits: "Abspann überspringen",
+    settingsAutoSkipAd: "Werbung überspringen",
     settingsPlaybackSpeedLabel: "Standard-Wiedergabegeschwindigkeit",
     settingsTrimSilence: "Lange Pausen entfernen",
     settingsTrimSilenceLead:
@@ -120,6 +131,10 @@ export const profileSearchStrings = {
       "Spielt die Intro-Clips des Servers und dann Vorschauen, die eine Erweiterung anbietet, bevor ein Titel startet.",
     settingsPrePlayExtrasLabel: "Vorschauen vor einem Titel",
     settingsSkipIntervalLabel: "Überspringen-Tasten",
+    settingsSkipBackLabel: "Rückwärts springen",
+    settingsSkipForwardLabel: "Vorwärts springen",
+    settingsSkipMediaDefault: "Je nach Medium",
+    settingsSmartRewind: "Intelligentes Zurückspringen bei Sprachinhalten",
     settingsStillWatchingLabel: "Nachfragen, ob noch jemand zuschaut",
     settingsStillWatchingLead:
       "Nach so vielen automatisch startenden Titeln in Folge pausieren und vor dem nächsten nachfragen.",
@@ -163,6 +178,7 @@ export const profileSearchStrings = {
     settingsAutoSkipIntro: "Omitir introducciones",
     settingsAutoSkipRecap: "Omitir resúmenes",
     settingsAutoSkipCredits: "Omitir créditos",
+    settingsAutoSkipAd: "Omitir anuncios",
     settingsPlaybackSpeedLabel: "Velocidad de reproducción predeterminada",
     settingsTrimSilence: "Quitar pausas largas",
     settingsTrimSilenceLead:
@@ -172,6 +188,10 @@ export const profileSearchStrings = {
       "Reproduce los clips de introducción del servidor y luego los avances que ofrezca una extensión, antes de que empiece un título.",
     settingsPrePlayExtrasLabel: "Avances antes de un título",
     settingsSkipIntervalLabel: "Botones de salto",
+    settingsSkipBackLabel: "Saltar hacia atrás",
+    settingsSkipForwardLabel: "Saltar hacia delante",
+    settingsSkipMediaDefault: "Según el contenido",
+    settingsSmartRewind: "Retroceso inteligente para contenido hablado",
     settingsStillWatchingLabel: "Preguntar si alguien sigue viendo",
     settingsStillWatchingLead:
       "Tras esta cantidad de elementos seguidos que empiezan solos, pausa y pregunta antes del siguiente.",
@@ -215,6 +235,7 @@ export const profileSearchStrings = {
     settingsAutoSkipIntro: "Pular aberturas",
     settingsAutoSkipRecap: "Pular recapitulações",
     settingsAutoSkipCredits: "Pular créditos",
+    settingsAutoSkipAd: "Pular anúncios",
     settingsPlaybackSpeedLabel: "Velocidade de reprodução padrão",
     settingsTrimSilence: "Remover pausas longas",
     settingsTrimSilenceLead:
@@ -224,6 +245,10 @@ export const profileSearchStrings = {
       "Reproduz os clipes de abertura do servidor e depois as prévias oferecidas por uma extensão, antes de um título começar.",
     settingsPrePlayExtrasLabel: "Prévias antes de um título",
     settingsSkipIntervalLabel: "Botões de pular",
+    settingsSkipBackLabel: "Pular para trás",
+    settingsSkipForwardLabel: "Pular para frente",
+    settingsSkipMediaDefault: "Conforme o conteúdo",
+    settingsSmartRewind: "Retrocesso inteligente para conteúdo falado",
     settingsStillWatchingLabel: "Perguntar se alguém ainda está assistindo",
     settingsStillWatchingLead:
       "Depois desta quantidade de itens seguidos que começam sozinhos, pausar e perguntar antes do próximo.",

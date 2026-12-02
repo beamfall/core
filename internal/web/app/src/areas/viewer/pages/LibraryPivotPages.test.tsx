@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { readPosterSize } from "@/components/chrome/posterSize";
-import { type CollectionInfo, fetchCollections } from "@/lib/graphql";
+import { type CollectionInfo, fetchCollections, fetchSourceItems } from "@/lib/graphql";
 import type { SourceItem } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { expectNoAxeViolations, expectNoPositiveTabindex } from "@/test/axe";
@@ -14,7 +14,7 @@ import { LibraryPivotPage } from "./LibraryPivotPages";
 
 vi.mock("@/lib/graphql", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/graphql")>();
-  return { ...actual, fetchCollections: vi.fn() };
+  return { ...actual, fetchCollections: vi.fn(), fetchSourceItems: vi.fn(async () => []) };
 });
 vi.mock("../lib/libraryBrowse", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/libraryBrowse")>();
@@ -28,6 +28,7 @@ vi.mock("../lib/libraryViews", async (importOriginal) => {
 // Library IDs already start "library-", so the readable address drops one
 // (CORE-2322).
 vi.mock("@/lib/session", () => ({
+  useViewerIdentity: () => "viewer-1",
   useSession: () => ({
     loading: false,
     manifest: {
@@ -68,6 +69,7 @@ function renderAt(path: string) {
           <Route path="/n/:nodeId" element={<p>node</p>} />
           <Route path="/n/:nodeId/collections" element={<LibraryPivotPage pivot="collections" />} />
           <Route path="/n/:nodeId/categories" element={<LibraryPivotPage pivot="categories" />} />
+          <Route path="/n/:nodeId/favorites" element={<LibraryPivotPage pivot="favorites" />} />
         </Routes>
       </MemoryRouter>
     </I18nProvider>,
@@ -204,6 +206,24 @@ function withArt(id: string, backdrop: string): SourceItem {
 
 // One app-wide poster size: the Collections and Categories pivots offer the
 // same control as the other pivots, and a choice on one is the choice on all.
+describe("Library Favorites pivot (CORE-2992)", () => {
+  it("lists the viewer's favourites in this Library only", async () => {
+    vi.mocked(fetchSourceItems).mockImplementation(async (vars) =>
+      vars.kind === "favorites" && vars.libraryID === "library-films"
+        ? [{ id: "m1", kind: "media", title: "Beach at dusk" }]
+        : [],
+    );
+    renderAt("/n/library-films/favorites");
+
+    expect((await screen.findAllByText("Beach at dusk")).length).toBeGreaterThan(0);
+    expect(screen.getByRole("link", { name: "Favorites" })).toHaveAttribute("aria-current", "page");
+    expect(fetchSourceItems).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "favorites", libraryID: "library-films" }),
+      expect.anything(),
+    );
+  });
+});
+
 describe("Library pivots poster size (CORE-2893)", () => {
   it("offers the app-wide poster size on the Collections and Categories pivots", async () => {
     localStorage.clear();
@@ -483,5 +503,34 @@ describe("Library Categories pivot (CORE-2437, CORE-2505)", () => {
     serveCategories([{ kind: "genre", values: ["Drama"], counts: [2] }]);
     await userEvent.click(within(alert).getByRole("button"));
     expect(await screen.findByRole("link", { name: "Drama 2 items" })).toBeInTheDocument();
+  });
+
+  it("opens container-counted category tiles in the matching container view (Albums) rather than flat Media", async () => {
+    serveKinds([
+      {
+        kind: "album",
+        label: { en: "Albums" },
+        kindDisplayName: { en: "Album" },
+        archetype: "container",
+        total: 42,
+      },
+    ]);
+    serveCategories([
+      {
+        kind: "genre",
+        values: ["Rock", "Mixed Bag"],
+        counts: [320, 4],
+        browseCounts: [42, 4],
+        browseLabels: [{ en: "Albums" }, { en: "" }],
+      },
+    ]);
+    renderAt("/n/library-films/categories");
+
+    const rock = await screen.findByRole("link", { name: "Rock 42 Albums" });
+    expect(rock).toHaveAttribute("href", "/n/library-films/all?group.genre=Rock&view=album");
+    expect(screen.getByRole("link", { name: "Mixed Bag 4 items" })).toHaveAttribute(
+      "href",
+      "/n/library-films/all?group.genre=Mixed+Bag&view=media",
+    );
   });
 });
