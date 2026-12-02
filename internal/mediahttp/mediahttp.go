@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1060,21 +1061,47 @@ func isBitmapSubtitleFormat(format string) bool {
 }
 
 // srtToWebVTT converts SubRip cue text to WebVTT. WebVTT timestamps use a dot
-// decimal separator where SubRip uses a comma; everything else (cue numbering,
-// cue text) is valid WebVTT as-is. A leading BOM is stripped so the header is
-// the first bytes.
+// decimal separator where SubRip uses a comma, and are stricter than the files
+// found in the wild: hours of at least two digits, two-digit minutes and
+// seconds, exactly three fractional digits. Each timing line is therefore
+// rewritten field by field rather than by a comma swap; a line that is not a
+// timing line (cue numbering, cue text, even text containing an arrow) is
+// copied untouched. A leading BOM is stripped so the header is the first bytes.
 func srtToWebVTT(srt string) string {
 	srt = strings.TrimPrefix(srt, "\ufeff")
 	var b strings.Builder
 	b.WriteString("WEBVTT\n\n")
 	for _, line := range strings.Split(srt, "\n") {
-		if strings.Contains(line, "-->") {
-			line = strings.ReplaceAll(line, ",", ".")
+		if m := srtTimingLine.FindStringSubmatch(line); m != nil {
+			line = m[1] + webVTTStamp(m[2], m[3], m[4], m[5]) + m[6] + webVTTStamp(m[7], m[8], m[9], m[10]) + m[11]
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// srtTimingLine matches "h:mm:ss,mmm --> h:mm:ss,mmm" with one to two digits
+// per clock field (three or more for hours) and a one to nine digit fraction,
+// keeping the surrounding text (indent, arrow spacing, trailing coordinates
+// and a carriage return) in the capture groups.
+var srtTimingLine = regexp.MustCompile(`^(\s*)(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})(\s*-->\s*)(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})(.*)$`)
+
+// webVTTStamp renders one timestamp in the WebVTT form. The fraction is read as
+// decimal digits after the point, so "5" is half a second, as WebVTT itself
+// reads it, and digits past the millisecond are truncated.
+func webVTTStamp(h, m, s, frac string) string {
+	if len(h) < 2 {
+		h = "0" + h
+	}
+	if len(m) < 2 {
+		m = "0" + m
+	}
+	if len(s) < 2 {
+		s = "0" + s
+	}
+	frac = (frac + "000")[:3]
+	return h + ":" + m + ":" + s + "." + frac
 }
 
 // HLS serves transcode playlist and segment bytes for a signed token URL.
