@@ -71,7 +71,7 @@ watchdog_pid=""
 exit_reason="exit"
 
 group_alive() {
-  [[ -n "${1}" ]] && kill -0 -- "-${1}" 2>/dev/null
+  [[ -n "${1}" ]] && ! python3 "${ROOT}/script/test-process-supervisor.py" --group-retired "$1"
 }
 
 record_diagnostics() {
