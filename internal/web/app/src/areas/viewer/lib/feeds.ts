@@ -57,7 +57,12 @@ const ERROR_CLASS_LABELS: Record<string, StringKey> = {
 
 /** The plain-words cause of a failing feed, by its lastErrorClass. */
 export function errorClassKey(errorClass: string | null | undefined): StringKey {
-  return (errorClass && ERROR_CLASS_LABELS[errorClass]) || "feedsErrorUnknown";
+  return (
+    (errorClass &&
+      Object.hasOwn(ERROR_CLASS_LABELS, errorClass) &&
+      ERROR_CLASS_LABELS[errorClass]) ||
+    "feedsErrorUnknown"
+  );
 }
 
 /** The cause class of a refused follow: the server answers "feed could not
