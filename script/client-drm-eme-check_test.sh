@@ -16,6 +16,33 @@ printf 'plugins { id("com.android.application") }\n' > "$TMP/android/build.gradl
   --target "apple:fixture-apple:$TMP/apple" \
   --target "android:fixture-android:$TMP/android" >/dev/null
 
+# The native selftests name forbidden APIs to verify that media stays
+# protection-free. The same markers in shipped source must still fail.
+apple_fixture="$TMP/apple/Tests/BeamfallKitTests/NoClientDRMTests.swift"
+android_fixtures="$TMP/android/app-mobile/src/test/kotlin/com/beamfall/mobile"
+apple_source="$TMP/apple/Sources/NoClientDRMTests.swift"
+android_source="$TMP/android/app-mobile/src/main/kotlin/com/beamfall/mobile/MultiPartPlayback.kt"
+mkdir -p "$(dirname "$apple_fixture")" "$android_fixtures" \
+  "$(dirname "$apple_source")" "$(dirname "$android_source")"
+printf 'let forbidden = ["AVContentKeySession", "FairPlay"]\n' > "$apple_fixture"
+printf 'assertEquals(null, configuration.drmConfiguration)\n' > "$android_fixtures/MobileCaptionTracksMediaItemTest.kt"
+printf 'override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider) = this\n' > "$android_fixtures/MultiPartPlaybackTest.kt"
+"$CHECK" --target "apple:fixture-apple:$TMP/apple" --target "android:fixture-android:$TMP/android" >/dev/null
+
+printf 'let keySession = AVContentKeySession.self\n' > "$apple_source"
+printf 'delegate.setDrmSessionManagerProvider(provider)\n' > "$android_source"
+if "$CHECK" --target "apple:fixture-apple:$TMP/apple" --target "android:fixture-android:$TMP/android" > "$TMP/production-drm.log" 2>&1; then
+  echo "client-drm-eme-check_test: production DRM wiring passed" >&2
+  exit 1
+fi
+for source in "$apple_source" "$android_source"; do
+  if ! grep -Fq "$source:" "$TMP/production-drm.log"; then
+    echo "client-drm-eme-check_test: missing production DRM finding for $source" >&2
+    exit 1
+  fi
+done
+rm "$apple_source" "$android_source"
+
 if "$CHECK" --target "apple:missing-apple:$TMP/missing-apple" >/dev/null 2>&1; then
   echo "client-drm-eme-check_test: missing native repo did not fail" >&2
   exit 1

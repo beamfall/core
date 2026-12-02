@@ -111,12 +111,19 @@ scan_target() {
         if [[ "$rel" == .git/* || "$rel" == .agent-evidence/* || "$rel" == .claude/* || "$rel" == .dev/* || "$rel" == artifacts/* || "$rel" == docs/* || "$rel" == node_modules/* || "$rel" == dist/* || "$rel" == build/* || "$rel" == .build/* || "$rel" == DerivedData/* || "$rel" == ui-catalog/* || "$rel" == test-results/* || "$rel" == RESULT.md || "$rel" == CONTEXT.md || "$rel" == AGENTS.md || "$rel" == README.md || "$rel" == LICENSE* || "$rel" == hls.min.js ]]; then
           continue
         fi
+        # ADR-0112 applies to shipped playback and linkage. These exact test
+        # sources contain denial assertions and a test implementation.
+        case "$kind:$rel" in
+          apple:Tests/BeamfallKitTests/NoClientDRMTests.swift|\
+          android:app-mobile/src/test/kotlin/com/beamfall/mobile/MobileCaptionTracksMediaItemTest.kt|\
+          android:app-mobile/src/test/kotlin/com/beamfall/mobile/MultiPartPlaybackTest.kt) continue ;;
+        esac
         if ! { [[ "$kind" == web && ( "$rel" == *.js || "$rel" == *.jsx || "$rel" == *.mjs || "$rel" == *.ts || "$rel" == *.tsx || "$rel" == *.html || "$rel" == *.json || "$rel" == package.json || "$rel" == package-lock.json || "$rel" == vite.config.* || "$rel" == tsconfig*.json ) ]] ||
           [[ "$kind" == apple && ( "$rel" == *.swift || "${rel##*/}" == Package.swift || "${rel##*/}" == Package.resolved || "${rel##*/}" == project.yml || "$rel" == *.pbxproj || "$rel" == *.xcconfig || "$rel" == *.plist || "$rel" == *.entitlements ) ]] ||
           [[ "$kind" == android && ( "$rel" == *.kt || "$rel" == *.kts || "$rel" == *.gradle || "$rel" == *.xml || "$rel" == *.pro || "$rel" == *.toml || "$rel" == *.lockfile || "$rel" == gradle.lockfile || "$rel" == *.properties ) ]]; }; then
           continue
         fi
-        rg -n -i --color never "$re" "$abs" | sed "s#^#$label:#" || true
+        rg -n -i --with-filename --color never "$re" "$abs" | sed "s#^#$label:#" || true
       done
   )"
   if [[ -n "$matches" ]]; then
