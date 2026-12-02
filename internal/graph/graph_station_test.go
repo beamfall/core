@@ -815,3 +815,44 @@ func TestStationEntitySeedMatchesArtistSeed(t *testing.T) {
 		t.Fatalf("entity seed = %v, artist seed = %v", e, a)
 	}
 }
+
+// TestStationCollectionSeedHonoursPrivateOwner pins that a Profile's own private
+// Collection (CORE-2992) seeds its Station, and another Profile's does not. The
+// sealed-free filter is rebuilt from the scope's Libraries, so it must carry the
+// viewer through: a private Collection is visible only to its owner.
+func TestStationCollectionSeedHonoursPrivateOwner(t *testing.T) {
+	// feature:music-stations
+	st := storetest.Open(t)
+	h := newStationTestHandler(t, st)
+	fx := seedMusicFixture(t, st)
+	ctx := context.Background()
+	owner := defaultScope()
+	private, err := st.CreateCollection(ctx, store.Collection{
+		LibraryID: fx.libraryID, Name: "Mine", OwnerProfileID: owner.ProfileID,
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddCollectionMedia(ctx, private.ID, []store.MediaID{fx.trackA}, owner.LibraryFilter(), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	seed := stationSeed{kind: "collection", id: string(private.ID)}
+
+	got, _, err := h.generateStation(ctx, owner, seed, stationRules{}, stationTuning{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !candidatesContain(got, string(fx.trackA)) {
+		t.Fatalf("owner's private collection seed dropped its track: %v", candidateIDs(got))
+	}
+
+	other := owner
+	other.ProfileID = "profile-other"
+	got, _, err = h.generateStation(ctx, other, seed, stationRules{}, stationTuning{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidatesContain(got, string(fx.trackA)) {
+		t.Fatalf("another profile's private collection seeded a station: %v", candidateIDs(got))
+	}
+}
