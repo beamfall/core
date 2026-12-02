@@ -24,6 +24,21 @@ export interface EventStreamHandlers {
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30000;
 
+/**
+ * The most text the parser holds for one frame: an unterminated line, or the
+ * data lines of one frame not yet dispatched. A stream that never ends a line
+ * or a frame would otherwise grow the page's memory without bound.
+ */
+export const MAX_EVENT_FRAME_CHARS = 4 * 1024 * 1024;
+
+/** A frame, or a line within one, grew past MAX_EVENT_FRAME_CHARS. */
+export class EventFrameTooLargeError extends Error {
+  constructor() {
+    super(`event stream frame exceeds ${MAX_EVENT_FRAME_CHARS} characters`);
+    this.name = "EventFrameTooLargeError";
+  }
+}
+
 /** Incremental SSE frame parser (WHATWG HTML §9.2.6); feed it decoded text. */
 export function createEventStreamParser(
   onFrame: (frame: { type: string; data: string; lastEventId: string }) => void,
@@ -31,6 +46,7 @@ export function createEventStreamParser(
   let buffer = "";
   let type = "";
   let data: string[] = [];
+  let dataChars = 0;
   let lastEventId = "";
 
   const line = (text: string) => {
@@ -38,6 +54,7 @@ export function createEventStreamParser(
       if (data.length > 0) onFrame({ type: type || "message", data: data.join("\n"), lastEventId });
       type = "";
       data = [];
+      dataChars = 0;
       return;
     }
     if (text.startsWith(":")) return;
@@ -46,17 +63,22 @@ export function createEventStreamParser(
     let value = colon === -1 ? "" : text.slice(colon + 1);
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "event") type = value;
-    else if (field === "data") data.push(value);
-    else if (field === "id" && !value.includes("\0")) lastEventId = value;
+    else if (field === "data") {
+      dataChars += value.length + 1;
+      if (dataChars > MAX_EVENT_FRAME_CHARS) throw new EventFrameTooLargeError();
+      data.push(value);
+    } else if (field === "id" && !value.includes("\0")) lastEventId = value;
   };
 
   return (chunk) => {
     buffer += chunk;
     for (;;) {
       const match = /\r\n|\n|\r/.exec(buffer);
-      if (!match) return;
       // A lone trailing CR may be the first half of a CRLF split across chunks.
-      if (match[0] === "\r" && match.index === buffer.length - 1) return;
+      if (!match || (match[0] === "\r" && match.index === buffer.length - 1)) {
+        if (buffer.length > MAX_EVENT_FRAME_CHARS) throw new EventFrameTooLargeError();
+        return;
+      }
       line(buffer.slice(0, match.index));
       buffer = buffer.slice(match.index + match[0].length);
     }
@@ -114,10 +136,17 @@ export function openEventStream(url: string, handlers: EventStreamHandlers): () 
     });
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return true;
-      feed(decoder.decode(value, { stream: true }));
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return true;
+        feed(decoder.decode(value, { stream: true }));
+      }
+    } catch (error) {
+      // A frame the reader refused, or a consumer that threw, leaves the
+      // response open; the reconnect would otherwise stack a second stream.
+      await reader.cancel(error).catch(() => {});
+      throw error;
     }
   };
 
