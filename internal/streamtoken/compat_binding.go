@@ -138,9 +138,6 @@ func (s *Service) stampCompatDecisionForIssue(ctx context.Context, grant Grant) 
 	if stamp.err != nil {
 		return Grant{}, stamp.err
 	}
-	if stamp.subject == "" && stamp.decisionID == "" {
-		return grant, nil
-	}
 	if stamp.subject == "" || stamp.decisionID == "" || stamp.subject != decisionSubject(grant.SessionID) {
 		return Grant{}, ErrCompatDecisionInvalid
 	}
