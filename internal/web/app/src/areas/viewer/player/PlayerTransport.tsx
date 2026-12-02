@@ -732,6 +732,7 @@ export function PlayerTransport({
     speeds: SPEEDS,
     setSpeed: onSpeed,
     markers: state.markers,
+    songScale,
     multipart,
     togglePlay,
     // The audio stage has no fullscreen (CORE-1637): the shortcut does nothing there.

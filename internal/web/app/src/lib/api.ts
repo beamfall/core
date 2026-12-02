@@ -241,7 +241,10 @@ export function setAdminUnlockHandler(handler?: AdminUnlockHandler): void {
 }
 
 function graphqlErrorStatus(messages: readonly string[]): number {
-  const matched = messages.map((message) => GRAPHQL_AUTH_STATUS[message.trim().toLowerCase()]);
+  const matched = messages.map((message) => {
+    const known = message.trim().toLowerCase();
+    return Object.hasOwn(GRAPHQL_AUTH_STATUS, known) ? GRAPHQL_AUTH_STATUS[known] : undefined;
+  });
   return matched.find((status) => status !== undefined) ?? 200;
 }
 

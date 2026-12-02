@@ -52,7 +52,7 @@ func boxes(src io.ReaderAt, off, end int64) ([]box, error) {
 			n = int64(large)
 			hdr = 16
 		}
-		if n < hdr || off+n > end {
+		if n < hdr || n > end-off {
 			return nil, malformed("heif box size")
 		}
 		out = append(out, box{typ: string(h[4:8]), start: off, end: off + n, body: off + hdr})
@@ -271,7 +271,7 @@ func stripHEIF(src io.ReaderAt, size int64) (*plan, error) {
 			if n == 0 {
 				n = size - off
 			}
-			if off < 0 || n < 0 || off+n > size {
+			if off < 0 || n < 0 || n > size-off {
 				return nil, malformed("heif extent out of bounds")
 			}
 			zero = append(zero, [2]int64{off, off + n})

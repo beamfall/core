@@ -138,7 +138,7 @@ func (s *scanWalkState) countedInEarlierPass(path, fingerprint string) (store.Me
 		return "", err
 	}
 	root := filepath.Clean(s.req.Root)
-	prefix := root + string(filepath.Separator)
+	prefix := rootPrefix(root)
 	cutoff := s.scanStarted.UnixMilli()
 	for _, file := range files {
 		if file.ContentFingerprint != fingerprint || file.Path == path || !strings.HasPrefix(file.Path, prefix) {

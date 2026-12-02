@@ -25,7 +25,7 @@ func (s *scanWalkState) retireExcludedImages() error {
 		return nil
 	}
 	root := filepath.Clean(s.req.Root)
-	prefix := root + string(filepath.Separator)
+	prefix := rootPrefix(root)
 	retire := map[store.MediaID]bool{}
 	err := s.st.ForEachMediaFileForLibrary(s.ctx, s.req.LibraryID, func(file store.MediaFile) error {
 		excluded := (file.Path == root || strings.HasPrefix(file.Path, prefix)) && s.imageRule.skips(file.Path)

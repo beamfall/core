@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -437,5 +438,37 @@ func TestSanitizeFeedFolder(t *testing.T) {
 		if got := sanitizeFeedFolder(in); got != want {
 			t.Errorf("sanitizeFeedFolder(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestFollowRootJoinsAndDeduplicatesFolders pins that a new Subscription
+// folder collides with an existing one that differs only in case or in a
+// redundant separator, and that a Library root that is a filesystem root does
+// not produce a doubled separator.
+func TestFollowRootJoinsAndDeduplicatesFolders(t *testing.T) {
+	fx := newFeedFixture(t)
+	ctx := context.Background()
+	if _, _, err := fx.st.GetOrCreateSubscription(ctx, store.Subscription{
+		LibraryID: "library-local", FeedURL: "https://feeds.example.com/other.xml", Root: "/media/Root//DAILY NEWS/",
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fx.handler.followRoot(ctx, "library-local", "Daily News!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.FromSlash("/media/Root/Daily News-2"); got != want {
+		t.Fatalf("followRoot = %q, want %q", got, want)
+	}
+
+	if err := fx.st.SetLibraryRoots(ctx, "library-local", []string{"/"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = fx.handler.followRoot(ctx, "library-local", "Fresh Show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.FromSlash("/Fresh Show"); got != want {
+		t.Fatalf("followRoot under a filesystem root = %q, want %q", got, want)
 	}
 }

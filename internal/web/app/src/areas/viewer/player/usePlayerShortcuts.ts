@@ -26,6 +26,8 @@ export interface PlayerShortcutHandlers {
   /** Where a speed step goes when the player keeps a persisted speed (CORE-2960). */
   setSpeed?: (speed: number) => void;
   markers: PlaybackMarker[];
+  /** Song seconds per stream second under an applied tempo; Marker times are song seconds. */
+  songScale?: number;
   multipart?: PartPlayback;
   togglePlay: () => void;
   toggleFullscreen: () => void;
@@ -184,13 +186,16 @@ function apply(
     }
     case "previousChapter":
     case "nextChapter": {
+      // Markers and the multipart position are song seconds; the <video> plays stream seconds.
+      const scale =
+        h.songScale && h.songScale > 0 && Number.isFinite(h.songScale) ? h.songScale : 1;
       const target = chapterSeekTarget(
         h.markers,
-        h.multipart?.position() ?? video?.currentTime ?? 0,
+        h.multipart?.position() ?? (video?.currentTime ?? 0) * scale,
         shortcut.action === "nextChapter" ? 1 : -1,
       );
       if (h.multipart && target !== null) return h.multipart.seek(target);
-      return seekTo(target);
+      return seekTo(target === null ? null : target / scale);
     }
     case "previousItem":
       return h.onPreviousInQueue?.();

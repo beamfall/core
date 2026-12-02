@@ -19,7 +19,7 @@ const REASON_STRING_KEYS: Record<string, StringKey> = {
  */
 export function reasonLabel(t: ReturnType<typeof useT>, reason: string | undefined): string {
   if (!reason) return "";
-  const key = REASON_STRING_KEYS[reason];
+  const key = Object.hasOwn(REASON_STRING_KEYS, reason) ? REASON_STRING_KEYS[reason] : undefined;
   return key ? t(key) : reason;
 }
 

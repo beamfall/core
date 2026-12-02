@@ -150,7 +150,7 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 		JOIN media_field_text ft ON ft.rowid = media_field_fts.rowid
 		JOIN media m ON m.id = ft.media_id`+libraryJoin+`
 		WHERE media_field_fts MATCH ?
-		  AND m.trashed_at_ms IS NULL
+		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (`+strings.Join(policyClauses, " OR ")+`)`+certClause+sectionClause+`
 		GROUP BY m.id
 		ORDER BY MIN(media_field_fts.rank), m.id

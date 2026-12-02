@@ -233,7 +233,12 @@ func cleanMarkup(text string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(markupTag.ReplaceAllString(text, ""))), " ")
 }
 
-// clockMs parses [h:]mm:ss[.,fff] into milliseconds.
+// maxClockSeconds bounds a cue timestamp (68 years): far past any recording,
+// and small enough that the millisecond product below cannot overflow int.
+const maxClockSeconds = 1<<31 - 1
+
+// clockMs parses [h:]mm:ss[.,fff] into milliseconds. A timestamp beyond
+// maxClockSeconds is unparseable rather than wrapped negative.
 func clockMs(stamp string) (int, bool) {
 	stamp = strings.ReplaceAll(stamp, ",", ".")
 	whole, fraction, _ := strings.Cut(stamp, ".")
@@ -245,6 +250,9 @@ func clockMs(stamp string) (int, bool) {
 			return 0, false
 		}
 		total = total*60 + v
+		if total > maxClockSeconds {
+			return 0, false
+		}
 	}
 	ms := 0
 	if fraction != "" {
