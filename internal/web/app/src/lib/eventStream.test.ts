@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createEventStreamParser, openEventStream } from "./eventStream";
+import {
+  createEventStreamParser,
+  EventFrameTooLargeError,
+  MAX_EVENT_FRAME_CHARS,
+  openEventStream,
+} from "./eventStream";
 
 function streamResponse(chunks: string[], status = 200): Response {
   const encoder = new TextEncoder();
@@ -31,7 +36,60 @@ describe("createEventStreamParser", () => {
   });
 });
 
+describe("createEventStreamParser limits", () => {
+  it("refuses a line that never ends instead of buffering it forever", () => {
+    const feed = createEventStreamParser(() => {});
+    const piece = "x".repeat(1024 * 1024);
+    feed("data: ");
+    for (let sent = 0; sent < MAX_EVENT_FRAME_CHARS - piece.length; sent += piece.length) {
+      feed(piece);
+    }
+    expect(() => {
+      feed(piece);
+      feed(piece);
+    }).toThrow(EventFrameTooLargeError);
+  });
+
+  it("refuses a frame whose data lines never reach a blank line", () => {
+    const feed = createEventStreamParser(() => {});
+    const line = `data: ${"y".repeat(1023)}\n`;
+    expect(() => {
+      for (let sent = 0; sent <= MAX_EVENT_FRAME_CHARS; sent += 1024) feed(line);
+    }).toThrow(EventFrameTooLargeError);
+  });
+});
+
 describe("openEventStream", () => {
+  it("closes the response when a frame is refused or the consumer throws", async () => {
+    vi.useFakeTimers();
+    const cancelled: unknown[] = [];
+    const openStream = (chunk: string) =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(chunk));
+          },
+          cancel(reason) {
+            cancelled.push(reason);
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    const fetchMock = vi
+      .fn<(url: string, init: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(openStream("event: a\ndata: 1\n\n"))
+      .mockResolvedValue(new Response("", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const close = openEventStream("/api/events", {
+      onEvent: () => {
+        throw new Error("consumer bug");
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    close();
+    expect(cancelled).toHaveLength(1);
+  });
+
   it("delivers a named event that EventSource.onmessage would never see", async () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
       streamResponse(["id: 3\nevent: scan.finished\ndata: {}\n\n"]),

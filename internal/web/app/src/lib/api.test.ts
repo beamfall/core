@@ -270,6 +270,22 @@ describe("response body and in-band authorization typing", () => {
     await expect(pending).rejects.toMatchObject({ name: "ApiError", status: 200 });
     await expect(pending).rejects.not.toSatisfy(isAuthRejection);
   });
+
+  it("does not read an Object.prototype name in an error message as a status", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ errors: [{ message: "constructor" }] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      ),
+    );
+
+    await expect(graphql("query Q { q }")).rejects.toMatchObject({ status: 200 });
+  });
 });
 
 describe("setup probe", () => {

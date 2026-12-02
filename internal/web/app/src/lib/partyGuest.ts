@@ -95,7 +95,9 @@ function errorKind(
   reason: string | undefined,
   conflict: "full" | "limit",
 ): PartyGuestErrorKind {
-  if ((status === 409 || status === 429) && reason && reason in REASONS) return REASONS[reason];
+  if ((status === 409 || status === 429) && reason && Object.hasOwn(REASONS, reason)) {
+    return REASONS[reason];
+  }
   switch (status) {
     case 404:
       return "unknown-code";
