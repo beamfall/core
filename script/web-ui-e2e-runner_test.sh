@@ -41,7 +41,7 @@ HARNESS_DEADLINE_SECONDS=$((90 * ceiling_scale))
 # Runner timer for the INT and TERM cases, and the smoke absolute ceiling for every case: past the
 # harness deadline, so neither can race the signal.
 SIGNAL_RUNNER_TIMEOUT_SECONDS=$((HARNESS_DEADLINE_SECONDS + 60 * ceiling_scale))
-# Ceiling for a retired process to disappear.
+# Ceiling for the supervisor to confirm that a process has retired.
 EXIT_WAIT_SECONDS=$((30 * ceiling_scale))
 # Full runner's post-SIGKILL group wait, in its 0.05s ticks (30s per ceiling unit).
 KILL_WAIT_TICKS=$((600 * ceiling_scale))
@@ -95,7 +95,7 @@ case_groups() {
 }
 
 group_alive() {
-  ps -A -o pgid= | awk -v g="$1" '$1 == g { found = 1 } END { exit !found }'
+  ! python3 "${ROOT}/script/test-process-supervisor.py" --group-retired "$1"
 }
 
 # SIGKILLs every process group a case recorded. Each fake process records its own group, so the
@@ -181,16 +181,16 @@ for s in held:
 ' "$1"
 }
 
-assert_process_gone() {
+assert_process_retired() {
   local pid="$1" label="$2" deadline=$((SECONDS + EXIT_WAIT_SECONDS))
-  while kill -0 "${pid}" 2>/dev/null && [[ "${SECONDS}" -lt "${deadline}" ]]; do
+  until python3 "${ROOT}/script/test-process-supervisor.py" --pid-retired "${pid}"; do
+    if [[ "${SECONDS}" -ge "${deadline}" ]]; then
+      bad "${label} survived or could not be inspected"
+      return
+    fi
     sleep 0.02
   done
-  if kill -0 "${pid}" 2>/dev/null; then
-    bad "${label} survived"
-  else
-    ok "${label} retired"
-  fi
+  ok "${label} retired"
 }
 
 mkdir -p "${TMP}/bin"
@@ -440,7 +440,7 @@ except ProcessLookupError:
   for pid_file in "${case_dir}/metadata/"*.pid; do
     [[ -e "${pid_file}" ]] || continue
     pid="$(<"${pid_file}")"
-    assert_process_gone "${pid}" "${runner_name} ${mode} $(basename "${pid_file}")"
+    assert_process_retired "${pid}" "${runner_name} ${mode} $(basename "${pid_file}")"
   done
   # CORE-0014: no process group the case started survives it.
   local group_survived=0
@@ -467,7 +467,7 @@ except ProcessLookupError:
     bad "${runner_name} ${mode} retains diagnostics"
   fi
   if [[ -n "${leftover_pid}" ]]; then
-    assert_process_gone "${leftover_pid}" "${runner_name} ${mode} leftover server binary reaped"
+    assert_process_retired "${leftover_pid}" "${runner_name} ${mode} leftover server binary reaped"
     if grep -q "^reaped_leftover_server_pids=.*${leftover_pid}" "${case_dir}/output/runner-diagnostics.txt" 2>/dev/null; then
       ok "${runner_name} ${mode} records reaped pid"
     else

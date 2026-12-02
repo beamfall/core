@@ -421,6 +421,16 @@ def group_alive(group_id: int) -> bool:
     return not (saw_zombie and linux_proc_shows_all_pids())
 
 
+def pid_retired(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return sys.platform == "linux" and linux_process_is_zombie(pid)
+
+
 def signal_group(group_id: int, sig: signal.Signals) -> None:
     try:
         os.killpg(group_id, sig)
@@ -926,6 +936,16 @@ def main() -> int:
             print(f"usage: {sys.argv[0]} --inventory-group PGID", file=sys.stderr)
             return 2
         return print_group_inventory(int(sys.argv[2]))
+    if sys.argv[1:2] in (["--pid-retired"], ["--group-retired"]):
+        try:
+            target = int(sys.argv[2]) if len(sys.argv) == 3 else 0
+        except ValueError:
+            target = 0
+        if target <= 0:
+            print(f"usage: {sys.argv[0]} {sys.argv[1]} ID", file=sys.stderr)
+            return 2
+        retired = pid_retired(target) if sys.argv[1] == "--pid-retired" else not group_alive(target)
+        return 0 if retired else 1
     if len(sys.argv) < 3:
         print(f"usage: {sys.argv[0]} ENV_FLAG COMMAND [ARG ...]", file=sys.stderr)
         return 2

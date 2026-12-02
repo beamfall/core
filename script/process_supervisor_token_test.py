@@ -226,6 +226,24 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
                     self.assertTrue(PROCESS_SUPERVISOR.group_alive(worker.pid))
 
     @unittest.skipUnless(sys.platform == "linux", "requires Linux zombie process groups")
+    def test_shell_retirement_probes_reject_live_workers_and_accept_zombies(self) -> None:
+        with subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            start_new_session=True,
+        ) as worker:
+            assert worker.stdin is not None
+            for mode in ("--pid-retired", "--group-retired"):
+                command = [sys.executable, str(SUPERVISOR), mode, str(worker.pid)]
+                self.assertEqual(subprocess.run(command, check=False, timeout=3).returncode, 1)
+            worker.stdin.close()
+            os.waitid(os.P_PID, worker.pid, os.WEXITED | os.WNOWAIT)
+            os.killpg(worker.pid, 0)
+            for mode in ("--pid-retired", "--group-retired"):
+                command = [sys.executable, str(SUPERVISOR), mode, str(worker.pid)]
+                self.assertEqual(subprocess.run(command, check=False, timeout=3).returncode, 0)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux zombie process groups")
     def test_group_with_zombie_leader_and_live_worker_is_alive(self) -> None:
         stdin_waiter = [sys.executable, "-c", "import sys; sys.stdin.read()"]
         with subprocess.Popen(stdin_waiter, stdin=subprocess.PIPE, process_group=0) as leader:
