@@ -33,19 +33,21 @@ jobs:
       - name: Read canonical Gremlins version
         id: gremlins-version
         run: echo "version=$(python3 -c 'import json; print(json.load(open("docs/testing/mutation-budget.json"))["tool_version"])')" >> "$GITHUB_OUTPUT"
-      # DD-9: cache the gremlins binary so the job does not hit the network on
-      # every nightly run. The cache key is the pinned version + OS; a key miss
-      # falls back to a fresh go install (same network install, but now the
-      # common case is cache-served and network-free).
+      # Cache only binaries built with the pinned version stamped in. The new
+      # key excludes earlier binaries that report themselves as "dev".
       - name: cache gremlins binary
         id: cache-gremlins
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/bin/gremlins
-          key: gremlins-v${{ steps.gremlins-version.outputs.version }}-${{ runner.os }}
+          key: gremlins-stamped-v1-v${{ steps.gremlins-version.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
       - name: install gremlins (pinned)
         if: steps.cache-gremlins.outputs.cache-hit != 'true'
-        run: go install github.com/go-gremlins/gremlins/cmd/gremlins@v${{ steps.gremlins-version.outputs.version }}
+        env:
+          GREMLINS_VERSION: ${{ steps.gremlins-version.outputs.version }}
+        run: >
+          go install -ldflags="-X main.version=$GREMLINS_VERSION"
+          "github.com/go-gremlins/gremlins/cmd/gremlins@v$GREMLINS_VERSION"
       - name: mutation on named packages (budget-enforced)
         id: mutation
         run: |
