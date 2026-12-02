@@ -173,69 +173,107 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
             stop_process(owner)
 
     def test_orphaned_guardian_self_terminates_when_inventory_stays_indeterminate(self) -> None:
-        read_fd, write_fd = os.pipe()
-        broker_pid = os.fork()
-        if broker_pid == 0:
-            os.close(read_fd)
-            original_file = PROCESS_SUPERVISOR.__file__
-            try:
-                PROCESS_SUPERVISOR.__file__ = __file__
-                os.environ["TOKEN_TEST_FORCE_INDETERMINATE"] = "1"
-                guardian, control_fd = PROCESS_SUPERVISOR.start_guardian(
-                    secrets.token_hex(24), frozenset()
-                )
-                os.write(write_fd, f"{guardian.pid}\n".encode("ascii"))
-                os.close(control_fd)
-            except BaseException:
-                os._exit(70)
-            finally:
-                PROCESS_SUPERVISOR.__file__ = original_file
-                os.close(write_fd)
-            os._exit(0)
-
-        os.close(write_fd)
-        guardian_pid = None
+        with mock.patch.dict(os.environ, {"TOKEN_TEST_FORCE_INDETERMINATE": "1"}):
+            guardian, control_fd = start_scoped_guardian(secrets.token_hex(24), os.getpid())
+        # An EOF without disarm is how the guardian observes an orphan. Keep
+        # it as our child so the test can observe its exit and reap it even on
+        # hosts whose PID 1 leaves exited descendants as zombies.
+        os.close(control_fd)
         try:
-            readable, _, _ = select.select([read_fd], [], [], 3.0)
-            self.assertTrue(readable, "orphan guardian broker did not report its child")
-            guardian_pid = int(os.read(read_fd, 32))
-            _, broker_status = os.waitpid(broker_pid, 0)
-            self.assertEqual(os.waitstatus_to_exitcode(broker_status), 0)
-            identity = PROCESS_SUPERVISOR.process_identity(guardian_pid)
-            self.assertIsNotNone(
-                identity, "orphan guardian exited before the probe observed it"
-            )
-            deadline = time.monotonic() + 3.0
-            while (
-                PROCESS_SUPERVISOR.process_identity(guardian_pid) == identity
-                and time.monotonic() < deadline
-            ):
-                time.sleep(0.02)
-            self.assertNotEqual(
-                PROCESS_SUPERVISOR.process_identity(guardian_pid),
-                identity,
-                "orphan guardian retried indeterminate cleanup forever",
-            )
+            self.assertEqual(guardian.wait(timeout=3.0), 1)
         finally:
-            os.close(read_fd)
+            if guardian.returncode is None:
+                guardian.kill()
+                guardian.wait()
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux zombie process groups")
+    def test_zombie_only_group_and_session_are_retired(self) -> None:
+        token = secrets.token_hex(24)
+        with subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            start_new_session=True,
+        ) as worker:
+            assert worker.stdin is not None
+            with mock.patch.object(
+                PROCESS_SUPERVISOR, "all_process_ids", return_value=[worker.pid]
+            ):
+                self.assertTrue(PROCESS_SUPERVISOR.group_alive(worker.pid))
+                self.assertEqual(
+                    PROCESS_SUPERVISOR.owned_process_ids(worker.pid, token),
+                    ([worker.pid], False),
+                )
+                worker.stdin.close()
+                os.waitid(os.P_PID, worker.pid, os.WEXITED | os.WNOWAIT)
+                # The kernel probe still succeeds until the parent reaps the worker.
+                os.killpg(worker.pid, 0)
+                self.assertFalse(PROCESS_SUPERVISOR.group_alive(worker.pid))
+                self.assertEqual(
+                    PROCESS_SUPERVISOR.owned_process_ids(worker.pid, token),
+                    ([], False),
+                )
+                with mock.patch.object(Path, "read_bytes", side_effect=PermissionError):
+                    self.assertTrue(PROCESS_SUPERVISOR.group_alive(worker.pid))
+                    self.assertEqual(
+                        PROCESS_SUPERVISOR.owned_process_ids(worker.pid, token),
+                        ([worker.pid], False),
+                    )
+                with mock.patch.object(os, "getpgid", side_effect=PermissionError):
+                    self.assertTrue(PROCESS_SUPERVISOR.group_alive(worker.pid))
+                with mock.patch.object(
+                    PROCESS_SUPERVISOR, "linux_proc_shows_all_pids", return_value=False
+                ):
+                    self.assertTrue(PROCESS_SUPERVISOR.group_alive(worker.pid))
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux zombie process groups")
+    def test_group_with_zombie_leader_and_live_worker_is_alive(self) -> None:
+        stdin_waiter = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+        with subprocess.Popen(stdin_waiter, stdin=subprocess.PIPE, process_group=0) as leader:
+            with subprocess.Popen(
+                stdin_waiter, stdin=subprocess.PIPE, process_group=leader.pid
+            ) as worker:
+                assert leader.stdin is not None
+                leader.stdin.close()
+                os.waitid(os.P_PID, leader.pid, os.WEXITED | os.WNOWAIT)
+                with mock.patch.object(
+                    PROCESS_SUPERVISOR, "all_process_ids", return_value=[leader.pid, worker.pid]
+                ):
+                    self.assertTrue(PROCESS_SUPERVISOR.group_alive(leader.pid))
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux process state")
+    def test_zombie_thread_leader_is_not_proof_other_threads_exited(self) -> None:
+        fields = [b"Z"] + [b"0"] * 16 + [b"2"]  # state and two threads
+        with mock.patch.object(Path, "read_bytes", return_value=b"77 (worker) " + b" ".join(fields)):
+            self.assertFalse(PROCESS_SUPERVISOR.linux_process_is_zombie(77))
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux process inventory")
+    def test_filtered_linux_proc_inventory_cannot_prove_group_retirement(self) -> None:
+        mountinfo = b"1 0 0:1 / /proc rw - proc proc rw,hidepid=2\n"
+        with mock.patch.object(Path, "read_bytes", return_value=mountinfo):
+            self.assertFalse(PROCESS_SUPERVISOR.linux_proc_shows_all_pids())
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux zombie process groups")
+    def test_orphaned_guardian_deadline_with_zombie_group_and_unknown_inventory(self) -> None:
+        with subprocess.Popen(
+            [sys.executable, "-c", "pass"], start_new_session=True
+        ) as worker:
+            os.waitid(os.P_PID, worker.pid, os.WEXITED | os.WNOWAIT)
+            os.killpg(worker.pid, 0)
+            with mock.patch.dict(os.environ, {"TOKEN_TEST_FORCE_INDETERMINATE": "1"}):
+                guardian, control_fd = start_scoped_guardian(secrets.token_hex(24), worker.pid)
             try:
-                waited_pid, _ = os.waitpid(broker_pid, os.WNOHANG)
-            except ChildProcessError:
-                waited_pid = broker_pid
-            if waited_pid == 0:
                 try:
-                    os.kill(broker_pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                try:
-                    os.waitpid(broker_pid, 0)
-                except ChildProcessError:
-                    pass
-            if guardian_pid is not None:
-                try:
-                    os.kill(guardian_pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                    os.write(control_fd, f"{worker.pid}\n".encode("ascii"))
+                finally:
+                    os.close(control_fd)
+                self.assertEqual(guardian.wait(timeout=3.0), 1)
+                # The guardian stops after its failed inventory deadline even if
+                # its process group still contains a zombie it cannot reap.
+                os.killpg(worker.pid, 0)
+            finally:
+                if guardian.returncode is None:
+                    guardian.kill()
+                    guardian.wait()
 
     def test_abandoned_guardian_keeps_reaping_visible_owned_process(self) -> None:
         control_read_fd, control_write_fd = os.pipe()
@@ -527,10 +565,11 @@ class ProcessSupervisorTokenTest(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--guardian"]:
+        owner = os.environ.pop("TOKEN_TEST_OWNER_PID", None)
         if os.environ.pop("TOKEN_TEST_FORCE_INDETERMINATE", None) == "1":
             PROCESS_SUPERVISOR.owned_process_ids = lambda *_args, **_kwargs: ([], True)
-        else:
-            owner_pid = int(os.environ.pop("TOKEN_TEST_OWNER_PID"))
+        if owner is not None:
+            owner_pid = int(owner)
 
             def scoped_process_ids() -> list[int]:
                 try:

@@ -207,6 +207,42 @@ def linux_process_identity(pid: int) -> Optional[ProcessIdentity]:
     return parse_linux_process_identity(pid, stat_text)
 
 
+def linux_process_is_zombie(pid: int) -> bool:
+    try:
+        process_stat = Path(f"/proc/{pid}/stat").read_bytes()
+    except OSError:
+        return False
+    _, delimiter, tail = process_stat.rpartition(b") ")
+    fields = tail.split()
+    # The leader can be a zombie before the last thread exits. Only a
+    # single-threaded zombie is proof that this process can no longer run.
+    # fields[17] is proc stat's num_threads (field 20).
+    return bool(delimiter) and len(fields) > 17 and fields[0] == b"Z" and fields[17] == b"1"
+
+
+def linux_proc_shows_all_pids() -> bool:
+    try:
+        if os.readlink("/proc/self") != str(os.getpid()):
+            return False
+        mounts = Path("/proc/self/mountinfo").read_bytes().splitlines()
+    except OSError:
+        return False
+    proc_found = False
+    for line in mounts:
+        mount, _, filesystem = line.partition(b" - ")
+        mount_fields = mount.split()
+        if len(mount_fields) < 5 or mount_fields[4] != b"/proc":
+            continue
+        filesystem_fields = filesystem.split()
+        if len(filesystem_fields) != 3 or filesystem_fields[0] != b"proc" or any(
+            option.startswith(b"hidepid=") and option not in (b"hidepid=0", b"hidepid=off")
+            for option in filesystem_fields[2].split(b",")
+        ):
+            return False
+        proc_found = True
+    return proc_found
+
+
 def process_identity(pid: int) -> Optional[ProcessIdentity]:
     """Return a PID-reuse-safe identity for a live process."""
     identity = linux_process_identity(pid)
@@ -331,6 +367,8 @@ def owned_process_ids(
                     indeterminate = True
                 continue
             if same_session:
+                if sys.platform == "linux" and linux_process_is_zombie(pid):
+                    continue
                 if pid not in found:
                     found.append(pid)
                 continue
@@ -358,10 +396,29 @@ def group_alive(group_id: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        # EPERM proves the group exists but is not signalable by this caller.
-        # Only ESRCH is evidence that cleanup has completed.
+        # EPERM cannot prove that all group members have exited.
         return True
-    return True
+    if sys.platform != "linux":
+        return True
+
+    # Linux's zero-signal probe succeeds while a zombie still occupies the
+    # group, even if PID 1 will never reap it. Require a visible zombie and
+    # no possible live member before treating a signalable group as retired.
+    try:
+        process_ids = all_process_ids()
+        saw_zombie = False
+        for pid in process_ids:
+            try:
+                matches = os.getpgid(pid) == group_id
+            except ProcessLookupError:
+                continue
+            if matches:
+                if not linux_process_is_zombie(pid):
+                    return True
+                saw_zombie = True
+    except (InspectionIndeterminate, OSError):
+        return True
+    return not (saw_zombie and linux_proc_shows_all_pids())
 
 
 def signal_group(group_id: int, sig: signal.Signals) -> None:
@@ -406,8 +463,9 @@ def owned_alive(
     pids, indeterminate = owned_process_ids(
         session_id, token, preexisting_indeterminate
     )
-    group_exists = session_id is not None and group_alive(session_id)
-    return bool(pids) or indeterminate or group_exists
+    return bool(pids) or indeterminate or (
+        session_id is not None and group_alive(session_id)
+    )
 
 
 def reap_owned(
@@ -567,8 +625,9 @@ def guardian_main(
         pids, indeterminate = owned_process_ids(
             session_id, token, preexisting_indeterminate
         )
-        group_exists = session_id is not None and group_alive(session_id)
-        if disarmed or pids or group_exists or not indeterminate:
+        if disarmed or pids or not indeterminate or (
+            session_id is not None and group_alive(session_id)
+        ):
             orphan_indeterminate_since = None
         elif orphan_indeterminate_since is None:
             orphan_indeterminate_since = time.monotonic()
