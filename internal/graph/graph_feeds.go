@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -325,14 +326,23 @@ func (h *Handler) followRoot(ctx context.Context, library store.LibraryID, title
 	}
 	used := make(map[string]bool, len(existing))
 	for _, subscription := range existing {
-		used[subscription.Root] = true
+		used[feedRootKey(subscription.Root)] = true
 	}
-	base := strings.TrimRight(roots[0], "/") + "/" + sanitizeFeedFolder(title)
+	// filepath.Join, not string concatenation: it uses the host separator and
+	// does not double it when the Library root is a filesystem or drive root.
+	base := filepath.Join(roots[0], sanitizeFeedFolder(title))
 	root := base
-	for n := 2; used[root]; n++ {
+	for n := 2; used[feedRootKey(root)]; n++ {
 		root = base + "-" + strconv.Itoa(n)
 	}
 	return root, nil
+}
+
+// feedRootKey is the comparison form of a Subscription root: cleaned, and
+// case-folded because the folders live on filesystems (Windows, macOS) where
+// "Daily News" and "daily news" are the same directory.
+func feedRootKey(root string) string {
+	return strings.ToLower(filepath.Clean(root))
 }
 
 // sanitizeFeedFolder makes a feed title a safe folder name: letters and
