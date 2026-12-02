@@ -64,6 +64,7 @@ type trendingState struct {
 	mu       sync.Mutex
 	cache    map[string]trendingEntry
 	inFlight map[string]*trendingCall
+	pruneAt  time.Time
 }
 
 func newTrendingState(appleChart bool) *trendingState {
@@ -87,15 +88,16 @@ func (s *feedDirectorySearcher) TrendingFeeds(ctx context.Context, region, langu
 	if state == nil {
 		return []graph.FeedTrendingResult{}, nil
 	}
+	localeKey := region + ":" + language
 	out := []graph.FeedTrendingResult{}
 	if key, secret, ok := s.indexCredentials(); ok {
-		out = append(out, state.cached(ctx, "pi:"+language, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
+		out = append(out, state.cached(ctx, "pi:"+localeKey, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
 			results, err := state.fetchIndex(ctx, s, key, secret, language, "")
 			return s.validTrendingResults(results), err
 		})...)
 	}
 	if state.appleChart {
-		out = append(out, state.cached(ctx, "apple:"+region, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
+		out = append(out, state.cached(ctx, "apple:"+localeKey, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
 			results, err := state.fetchAppleChart(ctx, s, region)
 			return s.validTrendingResults(results), err
 		})...)
@@ -131,7 +133,17 @@ func (st *trendingState) cached(ctx context.Context, key string, fetch func(cont
 		return nil
 	}
 	st.mu.Lock()
-	if entry, ok := st.cache[key]; ok && st.now().Before(entry.expires) {
+	now := st.now()
+	// Drop expired entries for locales that may never be requested again.
+	if !now.Before(st.pruneAt) {
+		for cacheKey, entry := range st.cache {
+			if !now.Before(entry.expires) {
+				delete(st.cache, cacheKey)
+			}
+		}
+		st.pruneAt = now.Add(trendingFailureTTL)
+	}
+	if entry, ok := st.cache[key]; ok && now.Before(entry.expires) {
 		st.mu.Unlock()
 		return slices.Clone(entry.results)
 	}

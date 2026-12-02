@@ -154,6 +154,45 @@ func TestTrendingFeedsCachesAndDegradesPerSource(t *testing.T) {
 	}
 }
 
+func TestTrendingFeedsCacheVariesByBothLocaleCodes(t *testing.T) {
+	t.Run("Podcast Index varies by region with the same language", func(t *testing.T) {
+		f := newTrendingFixture(t, mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"}, false)
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "en")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "us", "en")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "us", "en")
+		if got := f.hits.Load(); got != 2 {
+			t.Fatalf("upstream requests = %d, want one per region/language pair", got)
+		}
+	})
+	t.Run("Apple varies by language with the same region", func(t *testing.T) {
+		f := newTrendingFixture(t, mapSecrets{}, true)
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "en")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "fr")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "fr")
+		if got := f.hits.Load(); got != 4 {
+			t.Fatalf("upstream requests = %d, want one chart and lookup per region/language pair", got)
+		}
+	})
+}
+
+func TestTrendingCachePrunesExpiredLocaleEntries(t *testing.T) {
+	state := newTrendingState(false)
+	now := time.Unix(1_000_000, 0)
+	state.now = func() time.Time { return now }
+	fetch := func(context.Context) ([]graph.FeedTrendingResult, error) { return nil, nil }
+	state.cached(t.Context(), "pi:ca:en", fetch)
+	now = now.Add(trendingTTL - time.Minute)
+	state.cached(t.Context(), "pi:us:en", fetch)
+	now = now.Add(trendingFailureTTL)
+	state.cached(t.Context(), "pi:ca:fr", fetch)
+	if _, ok := state.cache["pi:ca:en"]; ok {
+		t.Fatal("expired cache entry was retained")
+	}
+	if _, ok := state.cache["pi:us:en"]; !ok {
+		t.Fatal("unexpired cache entry was removed")
+	}
+}
+
 func TestTrendingFeedsNilSecretsServesOptedInChart(t *testing.T) {
 	f := newTrendingFixture(t, nil, true)
 	f.searcher.secrets = nil
