@@ -107,3 +107,21 @@ func TestParseTranscriptCapsLines(t *testing.T) {
 		t.Fatalf("lines = %d, want %d", got, MaxTranscriptLines)
 	}
 }
+
+// TestClockMsRefusesOverflow pins that a cue timestamp whose hours field would
+// overflow the millisecond product is dropped instead of becoming a negative
+// start.
+func TestClockMsRefusesOverflow(t *testing.T) {
+	if ms, ok := clockMs("1:02:03.5"); !ok || ms != 3723500 {
+		t.Fatalf("clockMs(1:02:03.5) = %d, %v", ms, ok)
+	}
+	for _, stamp := range []string{"9999999999999:00:00.000", "9223372036854775807:00:00"} {
+		if ms, ok := clockMs(stamp); ok {
+			t.Fatalf("clockMs(%q) = %d, want refused", stamp, ms)
+		}
+	}
+	doc := parseCues("1\n9999999999999:00:00,000 --> 9999999999999:00:01,000\nhi\n")
+	if len(doc.Lines) != 0 {
+		t.Fatalf("overflowing cue kept: %+v", doc.Lines)
+	}
+}
