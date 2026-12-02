@@ -204,6 +204,9 @@ func (h *Handler) sealedFreeStationFilter(ctx context.Context, scope auth.Scope)
 		Certification:   scope.Certification,
 		GrantedMediaIDs: scope.GrantedMediaIDs,
 		PlaybackGate:    true,
+		// A private Collection (CORE-2992) is visible only to its owner, so the
+		// rebuilt filter keeps the viewer the scope's filter names.
+		ViewerProfileID: scope.ProfileID,
 	}, nil
 }
 

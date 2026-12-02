@@ -114,7 +114,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 			SELECT m.id, m.title, m.duration_seconds
 			FROM media m
 			WHERE m.library_id = ?
-			  AND m.trashed_at_ms IS NULL`+planeCertClause+`
+			  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+planeCertClause+`
 			ORDER BY m.title COLLATE NOCASE, m.id
 			LIMIT ?
 		`, args...)
@@ -209,7 +209,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 	rows, err := s.catalogR.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, COALESCE(m.summary, ''), m.duration_seconds
 		FROM media m
-		WHERE m.trashed_at_ms IS NULL
+		WHERE m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND m.library_id IN (`+strings.Join(placeholders, ", ")+`)`+certClause+sectionClause+`
 		ORDER BY m.title COLLATE NOCASE, m.id
 		LIMIT ?
@@ -258,7 +258,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 			SELECT m.id, m.title, COALESCE(m.summary, ''), m.duration_seconds
 			FROM media m
 			WHERE m.library_id = ?
-			  AND m.trashed_at_ms IS NULL`+planeCertClause+sectionClause+`
+			  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+planeCertClause+sectionClause+`
 			ORDER BY m.title COLLATE NOCASE, m.id
 			LIMIT ?
 		`, args...)

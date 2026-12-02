@@ -408,3 +408,38 @@ func TestLinkMediaRelationRejectsUnknownShapeAndSelfLink(t *testing.T) {
 		t.Fatal("expected a self-link to be rejected")
 	}
 }
+
+// TestSearchExcludesExtras pins the default-applied Extra exclusion on every
+// search read (mediaExcludeExtrasClause, ADR-0009 §3): adding a text query to
+// the all-items Source must only narrow it, and keyword search must not list an
+// Extra the browse Sources hide.
+func TestSearchExcludesExtras(t *testing.T) {
+	st := openSeeded(t)
+	ctx := context.Background()
+	filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
+
+	parent := importForTest(t, st, "search01", "Gadget Feature", false)
+	extra := importForTest(t, st, "search01-trailer", "Gadget Trailer", true)
+	if err := st.LinkMediaRelation(ctx, extra, MediaRelationExtraOf, parent); err != nil {
+		t.Fatalf("LinkMediaRelation: %v", err)
+	}
+
+	items := mustSourceItems(t, st, filter, SourceQuery{Kind: "all-items", LibraryID: "library-local", Query: "Gadget"})
+	if !containsMediaID(items, parent) {
+		t.Fatalf("all-items search omitted the parent media %q: %#v", parent, items)
+	}
+	if containsMediaID(items, extra) {
+		t.Fatalf("all-items search leaked the Extra %q: %#v", extra, items)
+	}
+
+	found, err := st.SearchMedia(ctx, filter, "Gadget", SearchCandidateLimit)
+	if err != nil {
+		t.Fatalf("SearchMedia: %v", err)
+	}
+	if !containsMediaID(found, parent) {
+		t.Fatalf("keyword search omitted the parent media %q: %#v", parent, found)
+	}
+	if containsMediaID(found, extra) {
+		t.Fatalf("keyword search leaked the Extra %q: %#v", extra, found)
+	}
+}
