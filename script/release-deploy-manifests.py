@@ -16,6 +16,7 @@ import hashlib
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -27,6 +28,7 @@ BINDING_NAME = "deploy-manifests-binding.json"
 BINDING_KIND = "beamfall-deploy-manifests-binding/v1"
 PINNED_REF_RE = re.compile(r"ghcr\.io/beamfall/core@sha256:[0-9A-Za-z_]+")
 TAG_REF_RE = re.compile(r"ghcr\.io/beamfall/core:[^@\s\"'<]")
+CATALOG_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
 
 # Rendered-bundle name -> fail-closed source template. Each source template
 # holds exactly one placeholder for the release image reference.
@@ -132,6 +134,52 @@ def verify(digest: str, directory: Path) -> list[str]:
     return errors
 
 
+def export_unraid_catalog(digest: str, directory: Path, repository: str, out: Path, root: Path) -> list[str]:
+    """Stage files for a dedicated Community Apps repository from a bound release."""
+    if not CATALOG_REPO_RE.fullmatch(repository) or repository.split("/")[1] in (".", ".."):
+        return ["catalog repository must be a GitHub owner/name"]
+    if repository.lower() == "beamfall/core":
+        return ["use a dedicated catalog repository that excludes Core's source template"]
+    errors = verify(digest, directory)
+    if errors:
+        return errors
+
+    try:
+        template = ET.parse(directory / "unraid-beamfall-core.xml").getroot()
+        if template.tag != "Container" or template.findtext("Repository") != f"{IMAGE_REPO}@{digest}":
+            return ["Unraid template must point to the pinned release image"]
+        raw_url = f"https://raw.githubusercontent.com/{repository}/main"
+        icon_url = f"{raw_url}/beamfall-icon.png"
+        for field, value in {"TemplateURL": f"{raw_url}/beamfall-core.xml", "Icon": icon_url}.items():
+            node = template.find(field)
+            if node is None:
+                node = ET.SubElement(template, field)
+            node.text = value
+
+        profile = ET.Element("CommunityApplications")
+        ET.SubElement(profile, "Profile").text = (
+            "Beamfall Core is a self-hosted media server. Installation help and support are available "
+            "in the Beamfall Core repository."
+        )
+        ET.SubElement(profile, "WebPage").text = "https://github.com/beamfall/core"
+        ET.SubElement(profile, "Icon").text = icon_url
+        for node in (profile, template):
+            ET.indent(node, space="  ")
+        files = {
+            "ca_profile.xml": ET.tostring(profile, encoding="utf-8", xml_declaration=True) + b"\n",
+            "beamfall-core.xml": ET.tostring(template, encoding="utf-8", xml_declaration=True) + b"\n",
+            "beamfall-icon.png": (root / "internal/web/app/public/manifest-icon-512.png").read_bytes(),
+            "LICENSE": (root / "LICENSE").read_bytes(),
+            "TRADEMARKS.md": (root / "TRADEMARKS.md").read_bytes(),
+        }
+        out.mkdir(parents=True)
+        for name, content in files.items():
+            (out / name).write_bytes(content)
+    except (OSError, ET.ParseError) as exc:
+        return [f"cannot export Unraid catalog files: {exc}"]
+    return []
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -143,14 +191,23 @@ def main(argv: list[str]) -> int:
     verify_cmd = commands.add_parser("verify", help="verify rendered manifests fail-closed")
     verify_cmd.add_argument("--digest", required=True)
     verify_cmd.add_argument("--dir", required=True, type=Path)
+    catalog_cmd = commands.add_parser("unraid-catalog", help="export a Community Apps repository from a release bundle")
+    catalog_cmd.add_argument("--digest", required=True)
+    catalog_cmd.add_argument("--dir", required=True, type=Path, help="unpacked release deployment bundle")
+    catalog_cmd.add_argument("--repository", required=True, help="public GitHub catalog repository using main")
+    catalog_cmd.add_argument("--out", required=True, type=Path, help="new directory for catalog files")
+    catalog_cmd.add_argument("--root", default=Path("."), type=Path, help="Beamfall Core checkout for license and artwork")
     args = parser.parse_args(argv)
 
     if args.command == "render":
         errors = render(args.digest, args.version, args.out, args.root)
         checked = f"rendered {len(TEMPLATES)} deployment manifests to {args.out}"
-    else:
+    elif args.command == "verify":
         errors = verify(args.digest, args.dir)
         checked = f"verified {len(TEMPLATES)} deployment manifests in {args.dir}"
+    else:
+        errors = export_unraid_catalog(args.digest, args.dir, args.repository, args.out, args.root)
+        checked = f"staged Unraid catalog files in {args.out}"
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

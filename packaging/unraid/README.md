@@ -17,6 +17,27 @@ tags are rejected by release policy.
    server prints beside it. In a bridge-networked container those are container-internal, so use
    the Unraid host's own address with port 2326.
 
+## Publish to Unraid Community Applications
+
+Start with a published Beamfall release. Verify its signed image digest, pull the image
+anonymously, and extract the release's `beamfall-deploy-manifests.tar.gz`. From the Core checkout,
+set `digest` to that image digest, including the `sha256:` prefix, then run:
+
+```sh
+python3 script/release-deploy-manifests.py unraid-catalog \
+  --digest "$digest" --dir ./deploy-manifests \
+  --repository beamfall/unraid-templates --out ./unraid-catalog
+```
+
+Use the name of the dedicated public GitHub repository you will publish. The exporter checks the
+bundle's manifest hashes and stages the digest-pinned template, profile, icon, and license for the
+repository's `main` branch. Publish the output files at the root. Sign in to the
+[Community Applications submission portal](https://ca.unraid.net/submit/new), validate and scan
+the repository, then submit the listing for review. Once the listing appears in **Apps**, verify a
+clean install on Unraid. For subsequent releases, regenerate the files with the new release bundle,
+keep the template path stable, and verify that the previous install upgrades without losing its
+appdata.
+
 ## Install from a local build (before a release digest exists)
 
 Build the image on the Unraid host from a source tree, then point the template at the local tag.
