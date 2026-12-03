@@ -67,7 +67,7 @@ func TrendingCode(value, fallback string) string {
 	}
 	for i := range len(value) {
 		c := value[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 			return fallback
 		}
 	}
