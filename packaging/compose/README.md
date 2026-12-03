@@ -13,7 +13,7 @@ Docker Compose is the **reference deployment** for self-hosting Beamfall Core
 | [`compose.nvidia.yml`](./compose.nvidia.yml) | NVIDIA NVENC via the container toolkit. |
 | [`compose.public.yml`](./compose.public.yml) | Add-on: Caddy TLS reverse proxy for public bind (`public-bind` profile). |
 
-The four base overlays are mutually exclusive — run exactly one. Layer
+Choose one of the three hardware profiles. Layer
 `compose.public.yml` on top of a base overlay to expose the server over HTTPS.
 
 ## Image reference (required)
@@ -71,6 +71,7 @@ attribute the relay to a declared proxy.
 | `BEAMFALL_HTTP_BIND` | `127.0.0.1` | Host bind address for the HTTP port. |
 | `BEAMFALL_HTTP_PORT` | `2326` | Host HTTP port. |
 | `BEAMFALL_TRANSCODE_CAP` | `2` | Max concurrent transcode sessions. |
+| `BEAMFALL_TRANSCODE_TMP` | `/transcode` | Use the mounted scratch volume. Set this to an empty value if you want Beamfall to use the scratch path saved in the Console or its data-directory default. |
 | `BEAMFALL_RENDER_GID` | `109` | Render group id (Intel/VAAPI overlay). |
 | `BEAMFALL_PUBLIC_HOST` | — | HTTPS hostname (required by `compose.public.yml`). |
 | `BEAMFALL_KNOWN_PROXIES` | `172.28.90.0/24` | CIDR the server trusts to relay requests (`compose.public.yml` sets this to its pinned proxy subnet; leave the default unless you changed that subnet). |

@@ -104,10 +104,10 @@ docker run -d --name beamfall -p 2326:2326 \
   beamfall-core:local
 ```
 
-The image bundles FFmpeg and the web app. For hardware transcoding, public HTTPS, or TrueNAS, use
-the [Compose overlays](packaging/compose/README.md) with `BEAMFALL_IMAGE=beamfall-core:local`.
-On Unraid, put `beamfall-core:local` in the template's **Repository** field. Docker on macOS
-transcodes on the CPU only.
+The image bundles FFmpeg and the web app. For Unraid, TrueNAS SCALE, Synology, and QNAP, start
+with the [NAS install routes](docs/operations/install/README.md#nas-installation). The
+[Compose overlays](packaging/compose/README.md) cover hardware transcoding and public HTTPS.
+Docker on macOS transcodes on the CPU only.
 
 ### Native binary
 

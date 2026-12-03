@@ -8,6 +8,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -168,6 +169,53 @@ class RepositoryTemplatesRenderTests(unittest.TestCase):
                     self.assertIn(pinned, content)
                     self.assertNotIn("BEAMFALL_IMAGE", content)
                     self.assertIsNone(module.TAG_REF_RE.search(content))
+
+    def test_unraid_catalog_export_uses_bound_digest_and_public_paths(self) -> None:
+        root = MODULE_PATH.parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, out = Path(tmp) / "bundle", Path(tmp) / "catalog"
+            self.assertEqual([], module.render(DIGEST, "v1.2.3", bundle, root))
+            self.assertEqual([], module.export_unraid_catalog(DIGEST, bundle, "beamfall/unraid-templates", out, root))
+            self.assertEqual([], module.verify(DIGEST, bundle))
+            template = ET.parse(out / "beamfall-core.xml").getroot()
+            profile = ET.parse(out / "ca_profile.xml").getroot()
+            raw = "https://raw.githubusercontent.com/beamfall/unraid-templates/main"
+            self.assertEqual(f"{module.IMAGE_REPO}@{DIGEST}", template.findtext("Repository"))
+            self.assertEqual(f"{raw}/beamfall-core.xml", template.findtext("TemplateURL"))
+            self.assertEqual(f"{raw}/beamfall-icon.png", template.findtext("Icon"))
+            self.assertEqual(template.findtext("Icon"), profile.findtext("Icon"))
+            self.assertTrue(profile.findtext("Profile", default="").strip())
+            self.assertEqual((root / "LICENSE").read_bytes(), (out / "LICENSE").read_bytes())
+            self.assertTrue((out / "beamfall-icon.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertTrue(module.export_unraid_catalog(DIGEST, bundle, "beamfall/unraid-templates", out, root))
+
+    def test_unraid_catalog_export_refuses_unbound_template(self) -> None:
+        root = MODULE_PATH.parent.parent
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle, out = Path(tmp) / "bundle", Path(tmp) / "catalog"
+            self.assertEqual([], module.render(DIGEST, "v1.2.3", bundle, root))
+            template = bundle / "unraid-beamfall-core.xml"
+            template.write_text(template.read_text(encoding="utf-8").replace(DIGEST, OTHER_DIGEST), encoding="utf-8")
+            errors = module.export_unraid_catalog(DIGEST, bundle, "beamfall/unraid-templates", out, root)
+            self.assertTrue(any("binding hash" in error for error in errors))
+            self.assertFalse(out.exists())
+
+    def test_unraid_template_can_install_without_gpu_passthrough(self) -> None:
+        root = MODULE_PATH.parent.parent
+        template = ET.parse(root / "packaging/unraid/beamfall-core.xml").getroot()
+        self.assertRegex(template.findtext("Name", default=""), r"^[A-Za-z0-9][A-Za-z0-9_.-]+$")
+        for device in template.findall("Config[@Type='Device']"):
+            self.assertFalse(device.get("Default") or (device.text or "").strip())
+
+    def test_compose_templates_use_their_mounted_transcode_scratch(self) -> None:
+        root = MODULE_PATH.parent.parent
+        for name, (template, _) in module.TEMPLATES.items():
+            if name.endswith(".xml"):
+                continue
+            with self.subTest(name=name):
+                content = (root / template).read_text(encoding="utf-8")
+                self.assertIn('BEAMFALL_TRANSCODE_TMP: "${BEAMFALL_TRANSCODE_TMP-/transcode}"', content)
+                self.assertRegex(content, r'(?m)^\s+- .*:/transcode"?$')
 
 
 if __name__ == "__main__":

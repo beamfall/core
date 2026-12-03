@@ -1,8 +1,7 @@
 # Beamfall Core on TrueNAS SCALE
 
-TrueNAS SCALE catalog listing for Beamfall Core. The listing deploys the
-published container image `ghcr.io/beamfall/core` — there is no separate
-TrueNAS build.
+Install Beamfall Core on TrueNAS SCALE as a custom app using the same container
+image as the [Compose deployment](../compose/README.md).
 
 ## Install as a custom app (self-service)
 
@@ -10,19 +9,23 @@ TrueNAS SCALE **Electric Eel (24.10)** and later install custom apps from a
 Docker Compose spec:
 
 1. **Apps → Discover Apps → Custom App → Install via YAML**.
-2. Paste [`docker-compose.yaml`](./docker-compose.yaml) — or the pre-rendered,
-   digest-pinned copy from the release's `beamfall-deploy-manifests.tar.gz`
-   bundle, which already carries the image reference.
-3. In the environment section, set:
-   - `BEAMFALL_IMAGE` — **required** when pasting this source template.
-     The template refuses to start without it but accepts any reference: use
-     the `ghcr.io/beamfall/core@sha256:…` digest reference from the release
-     deployment bundle, not a mutable channel tag, which is not what the
-     release signed.
-   - `BEAMFALL_DATA_HOST_PATH` — server state + SQLite (read-write dataset).
-   - `BEAMFALL_MEDIA_HOST_PATH` — media library (mounted read-only).
-   - `BEAMFALL_TRANSCODE_HOST_PATH` — transcode scratch (read-write dataset).
-4. Optional overrides: `BEAMFALL_HTTP_PORT`, `BEAMFALL_HTTP_BIND`
+2. Open `truenas-docker-compose.yaml` from the release's
+   `beamfall-deploy-manifests.tar.gz` bundle. For a local build, open the
+   [source YAML](./docker-compose.yaml) and set its `image:` value to the
+   local tag loaded on the NAS, such as `beamfall-core:local`.
+3. Set the host paths under `volumes` before pasting the YAML. Replace the
+   `/mnt/tank/...` defaults with your datasets and keep the container paths.
+   Create the state and scratch datasets ahead of time and give the image's
+   UID/GID `1000:1000` write access to them and read/traverse access to media.
+
+   | Host dataset | Container path | Access |
+   |---|---|---|
+   | `/mnt/<pool>/apps/beamfall/data` | `/data` | Read-write, local state and SQLite |
+   | `/mnt/<pool>/media` | `/media` | Read-only |
+   | `/mnt/<pool>/apps/beamfall/transcode` | `/transcode` | Read-write, disposable scratch |
+
+4. Paste the edited YAML into the app editor and install. Optional settings include
+   `BEAMFALL_HTTP_PORT`, `BEAMFALL_HTTP_BIND`
    (default `127.0.0.1`), `BEAMFALL_TRANSCODE_CAP`, `BEAMFALL_KNOWN_PROXIES`
    (see [Network exposure](#network-exposure-beamfall_http_bind)).
 5. Open the Web UI at `http://127.0.0.1:2326/` from the TrueNAS host (or
@@ -48,15 +51,18 @@ or the TrueNAS built-in certificates + proxy) that terminates TLS and forwards
 to `127.0.0.1:2326`. Binding to `0.0.0.0` on a shared or untrusted network
 sends credentials and session tokens in the clear.
 
-When a reverse proxy fronts this container, also set `BEAMFALL_KNOWN_PROXIES`
-to that proxy's address or CIDR (default: unset, meaning no proxy is trusted).
-The server refuses to treat a relayed request as LAN unless it can attribute
-the relay to a declared proxy — undeclared, every client of that proxy would
-otherwise read as a direct LAN peer, skipping the pairing LAN gate and getting
-a non-`Secure` session cookie.
+When a reverse proxy fronts the container, set `BEAMFALL_KNOWN_PROXIES` to its
+address or CIDR. The [deploy runbook](../../docs/security/runbooks/deploy.md)
+covers the TLS and trusted proxy configuration.
 
-Create the `data` and `transcode` datasets before install; mount your media
-dataset read-only so the server can never mutate source files.
+## Upgrade and rollback
+
+Verify a Beamfall backup before editing the app. Replace the pinned image
+reference with the one from the new release bundle, and keep the existing
+datasets and container paths. If you previously set a custom scratch path in
+the Console, set `BEAMFALL_TRANSCODE_TMP` to an empty string in the app YAML
+to keep using it. Follow the [rollback runbook](../../docs/security/runbooks/rollback.md)
+if an upgrade migrates server data.
 
 ## Catalog submission (maintainers)
 
@@ -66,8 +72,8 @@ directory is the source of truth for that submission:
 
 - The rendered app template wraps [`docker-compose.yaml`](./docker-compose.yaml)
   (same image, ports, and volume contract as the compose reference).
-- Map the three host paths to `hostPath`/`ixVolume` questions, and the four
-  optional env vars to their catalog question equivalents.
+- Map the host paths to `hostPath` or `ixVolume` questions and the optional
+  environment variables to their catalog question equivalents.
 - Keep metadata domain-agnostic — "media server", never a media-domain vocabulary
   term (Beamfall Core hard invariant 1).
 

@@ -7,14 +7,36 @@ tags are rejected by release policy.
 
 ## Install from a release
 
-1. Copy the digest-pinned `beamfall-core.xml` from the release's `beamfall-deploy-manifests.tar.gz`
+1. Copy `unraid-beamfall-core.xml` from the release's `beamfall-deploy-manifests.tar.gz`
    bundle to `/boot/config/plugins/dockerMan/templates-user/my-Beamfall-Core.xml`.
-2. **Docker → Add Container**, pick the template, set the paths below, then **Apply**.
+2. Create the writable paths with the ownership below. In **Docker → Add Container**, pick the
+   template, set the paths, then select **Apply**.
 3. Open `http://<unraid-ip>:2326/web/setup`. The one-time setup token is in the container log
    (`docker logs Beamfall-Core 2>&1 | grep 'first-run setup'`). The tokened URL names the listener
    address; a browser on the same network can instead open one of the token-free LAN URLs the
    server prints beside it. In a bridge-networked container those are container-internal, so use
    the Unraid host's own address with port 2326.
+
+## Publish to Unraid Community Applications
+
+Start with a published Beamfall release. Verify its signed image digest, pull the image
+anonymously, and extract the release's `beamfall-deploy-manifests.tar.gz`. From the Core checkout,
+set `digest` to that image digest, including the `sha256:` prefix, then run:
+
+```sh
+python3 script/release-deploy-manifests.py unraid-catalog \
+  --digest "$digest" --dir ./deploy-manifests \
+  --repository beamfall/unraid-templates --out ./unraid-catalog
+```
+
+Use the name of the dedicated public GitHub repository you will publish. The exporter checks the
+bundle's manifest hashes and stages the digest-pinned template, profile, icon, and license for the
+repository's `main` branch. Publish the output files at the root. Sign in to the
+[Community Applications submission portal](https://ca.unraid.net/submit/new), validate and scan
+the repository, then submit the listing for review. Once the listing appears in **Apps**, verify a
+clean install on Unraid. For subsequent releases, regenerate the files with the new release bundle,
+keep the template path stable, and verify that the previous install upgrades without losing its
+appdata.
 
 ## Install from a local build (before a release digest exists)
 
@@ -103,12 +125,21 @@ artifact hash and the server-side finding (for example `unknown-build` or
   all of `/mnt/user`, and keep every media mount read-only.
 - **Transcode scratch** is disposable and write-heavy; keep it on a fast pool and off the array.
 
+Create the writable directories on the Unraid host before applying the template. Substitute
+your pool name for `cache` if needed.
+
+```sh
+install -d -m 0750 -o 99 -g 100 /mnt/cache/appdata/beamfall/data \
+  /mnt/cache/appdata/beamfall/transcode
+```
+
 ## Hardware transcoding
 
-Pass `/dev/dri` (Intel QSV/VAAPI). Running as `99:100`, the container also needs the host's `video`
-group to open the render node: add `--group-add 18` (check with `stat -c %g /dev/dri/renderD128`)
-to **Extra Parameters**. The startup log reports `hardware acceleration probe: verified working
-accelerators=...` when it works.
+The template starts in CPU mode. For Intel QSV or VA-API, add a **Device** entry in the Unraid
+template and map `/dev/dri` into the container. Append `--group-add <gid>` to **Extra Parameters**,
+keeping `--user 99:100`. Use the render group's numeric ID from
+`stat -c %g /dev/dri/renderD128`. Check the startup log for
+`hardware acceleration probe: verified working accelerators=...`.
 
 ## Provisioning without the Console
 
