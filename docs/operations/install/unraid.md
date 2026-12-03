@@ -52,9 +52,8 @@ The template overrides the image's UID/GID `1000:1000` with `--user 99:100` (`no
 Create data and scratch directories owned by `99:100`; grant that identity read/traverse access
 to media. Do not enable `-allow-network-data-dir` as a normal installation setting.
 
-Remove the optional `/dev/dri` device entry for CPU-only operation. For Intel QSV/VA-API,
-follow the [hardware instructions](../../../packaging/unraid/README.md#hardware-transcoding),
-including the render device's actual group ID rather than assuming a fixed one.
+The template starts in CPU mode. For Intel QSV or VA-API, follow the
+[hardware instructions](../../../packaging/unraid/README.md#hardware-transcoding).
 Untested: GPU passthrough and transcoding have not been checked on Unraid hardware.
 If a reverse proxy fronts the container, set `BEAMFALL_KNOWN_PROXIES` to its address/CIDR as
 described in the [deploy runbook](../../security/runbooks/deploy.md).

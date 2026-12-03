@@ -8,6 +8,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -168,6 +169,23 @@ class RepositoryTemplatesRenderTests(unittest.TestCase):
                     self.assertIn(pinned, content)
                     self.assertNotIn("BEAMFALL_IMAGE", content)
                     self.assertIsNone(module.TAG_REF_RE.search(content))
+
+    def test_unraid_template_can_install_without_gpu_passthrough(self) -> None:
+        root = MODULE_PATH.parent.parent
+        template = ET.parse(root / "packaging/unraid/beamfall-core.xml").getroot()
+        self.assertRegex(template.findtext("Name", default=""), r"^[A-Za-z0-9][A-Za-z0-9_.-]+$")
+        for device in template.findall("Config[@Type='Device']"):
+            self.assertFalse(device.get("Default") or (device.text or "").strip())
+
+    def test_compose_templates_use_their_mounted_transcode_scratch(self) -> None:
+        root = MODULE_PATH.parent.parent
+        for name, (template, _) in module.TEMPLATES.items():
+            if name.endswith(".xml"):
+                continue
+            with self.subTest(name=name):
+                content = (root / template).read_text(encoding="utf-8")
+                self.assertIn('BEAMFALL_TRANSCODE_TMP: "${BEAMFALL_TRANSCODE_TMP-/transcode}"', content)
+                self.assertRegex(content, r'(?m)^\s+- .*:/transcode"?$')
 
 
 if __name__ == "__main__":

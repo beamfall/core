@@ -8,6 +8,7 @@ services:
     environment:
       BEAMFALL_ADDR: "0.0.0.0:2326"
       BEAMFALL_DATA_DIR: "/data"
+      BEAMFALL_TRANSCODE_TMP: "${BEAMFALL_TRANSCODE_TMP-/transcode}"
       BEAMFALL_TRANSCODE_CAP: "${BEAMFALL_TRANSCODE_CAP:-2}"
     volumes:
       - beamfall-data:/data
