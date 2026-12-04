@@ -525,6 +525,61 @@ func TestPackLifecycleHelpers(t *testing.T) {
 	}
 }
 
+func TestExpiryJobReclaimsTerminalPackFiles(t *testing.T) {
+	ctx := t.Context()
+	svc, authService, st, clock := newFixture(t)
+	scope := scopeFor(t, authService, "session-default")
+	build := func(expiresAt *time.Time) store.OfflinePackID {
+		t.Helper()
+		pack, err := svc.BuildPack(ctx, scope, BuildPackRequest{
+			TargetKind: TargetKindMedia, TargetRef: "media-alpha", ExpiresAt: expiresAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pack.ID
+	}
+	expiry := clock().Add(time.Minute)
+	due, revoked, ready := build(&expiry), build(nil), build(nil)
+	if _, err := st.RevokeOfflinePack(ctx, revoked, scope.ProfileID, clock()); err != nil {
+		t.Fatal(err)
+	}
+	building, err := NewPackID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildingPath := filepath.Join(svc.packRoot, string(building))
+	if err := os.Mkdir(buildingPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc.now = func() time.Time { return expiry.Add(time.Second) }
+	if count, err := svc.HandleExpireJob(ctx); err != nil || count != 1 {
+		t.Fatalf("expiry job = %d, %v; want 1, nil", count, err)
+	}
+	for _, id := range []store.OfflinePackID{due, revoked} {
+		if _, err := os.Stat(filepath.Join(svc.packRoot, string(id))); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("terminal pack %s still present or unreadable: %v", id, err)
+		}
+	}
+	for _, id := range []store.OfflinePackID{ready, building} {
+		if _, err := os.Stat(filepath.Join(svc.packRoot, string(id))); err != nil {
+			t.Fatalf("live pack %s was not preserved: %v", id, err)
+		}
+	}
+
+	// Simulate a leftover from an earlier partial cleanup.
+	duePath := filepath.Join(svc.packRoot, string(due))
+	if err := os.Mkdir(duePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := svc.HandleExpireJob(ctx); err != nil || count != 0 {
+		t.Fatalf("retry = %d, %v; want 0, nil", count, err)
+	}
+	if _, err := os.Stat(duePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired pack directory was not reclaimed on retry: %v", err)
+	}
+}
+
 func TestServingDeniesAfterRevoke(t *testing.T) {
 	svc, authService, _, _ := newFixture(t)
 	scope := scopeFor(t, authService, "session-default")

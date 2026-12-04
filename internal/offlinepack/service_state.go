@@ -34,7 +34,11 @@ func (s *Service) Revoke(ctx context.Context, id store.OfflinePackID, profileID 
 
 // ExpireDue runs the eviction/expiry sweep, returning the count expired.
 func (s *Service) ExpireDue(ctx context.Context) (int, error) {
-	return s.store.ExpireOfflinePacks(ctx, s.now())
+	expired, err := s.store.ExpireOfflinePacks(ctx, s.now())
+	if err != nil {
+		return expired, err
+	}
+	return expired, s.sweepTerminalPackFiles(ctx)
 }
 
 // HandleExpireJob executes the ADR-0013 Offline Pack expiry/eviction sweep.
