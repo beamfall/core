@@ -17,7 +17,7 @@
 #            so the gate proves the detector is live.
 #   full   — the nightly tier. `-race ./...` over everything, with a raised
 #            per-package timeout and capped -p/-parallel so graph/store finish.
-#   full-lane — one part of the full CI matrix (graph, store-1 through store-4, or other).
+#   full-lane — one part of the hosted full race matrix.
 #
 # Usage: script/race-test.sh {short|full|full-lane graph|full-lane store|full-lane other}
 set -euo pipefail
@@ -731,39 +731,47 @@ PY
         graph|store)
           packages=("./internal/$2")
           ;;
-        store-[1-4])
-          packages=(./internal/store)
+        store-[1-4]|app-[1-3])
+          package="${2%-*}"
+          shard_count=3
+          if [[ "$package" == store ]]; then shard_count=4; fi
+          packages=("./internal/$package")
           discovered="$(CGO_ENABLED=1 go test -race -list '^(Test|Fuzz|Example)' "${packages[@]}")"
           selector="$(python3 -c '
 import re
 import sys
 
+lane, shard_count = sys.argv[1], int(sys.argv[2])
+shard = int(lane.rsplit("-", 1)[1]) - 1
 names = sorted({name for name in sys.stdin.read().splitlines()
                 if re.fullmatch(r"(?:Test|Fuzz|Example)\w*", name)})
-shard = int(sys.argv[1]) - 1
-selected = names[shard::4]
+selected = names[shard::shard_count]
 if not selected:
-    raise SystemExit("ERROR: the store race shard discovered no tests")
+    raise SystemExit(f"ERROR: the {lane} race shard discovered no tests")
 print("^(" + "|".join(map(re.escape, selected)) + ")$")
-' "${2#store-}" <<<"$discovered")"
+' "$2" "$shard_count" <<<"$discovered")"
           selectors=(-run "$selector")
           ;;
-        other)
+        other|remaining)
           discovered="$(CGO_ENABLED=1 go list ./...)"
           packages=()
+          dedicated_app=""
+          if [[ "$2" == remaining ]]; then
+            dedicated_app=github.com/beamfall/core/internal/app
+          fi
           while IFS= read -r pkg; do
             case "$pkg" in
-              ""|github.com/beamfall/core/internal/graph|github.com/beamfall/core/internal/store) ;;
+              ""|github.com/beamfall/core/internal/graph|github.com/beamfall/core/internal/store|"$dedicated_app") ;;
               *) packages+=("$pkg") ;;
             esac
           done <<<"$discovered"
           if [[ ${#packages[@]} -eq 0 ]]; then
-            echo "ERROR: the other full race lane discovered no packages" >&2
+            echo "ERROR: the $2 full race lane discovered no packages" >&2
             exit 1
           fi
           ;;
         *)
-          echo "usage: $0 full-lane {graph|store|store-[1-4]|other}" >&2
+          echo "usage: $0 full-lane {graph|store|store-[1-4]|app-[1-3]|other|remaining}" >&2
           exit 2
           ;;
       esac
