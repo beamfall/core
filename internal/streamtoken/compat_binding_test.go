@@ -142,6 +142,35 @@ func TestCompatDecisionBindingFailsMintOnResolverError(t *testing.T) {
 	}
 }
 
+func TestCompatDecisionContextDistinguishesMissingAndPartialStamp(t *testing.T) {
+	ctx := t.Context()
+	service := NewService([]byte("test-key"), time.Now)
+	if got := ContextWithCompatDecisionStamp(ctx, Grant{}, nil); got != ctx {
+		t.Fatal("a missing decision should leave the context alone")
+	}
+
+	stampErr := errors.New("cannot resolve the decision")
+	for _, tc := range []struct {
+		grant Grant
+		err   error
+		want  error
+	}{
+		{Grant{CompatSubject: "session:session-default"}, nil, ErrCompatDecisionInvalid},
+		{Grant{CompatDecisionID: "decision-1"}, nil, ErrCompatDecisionInvalid},
+		{Grant{}, stampErr, stampErr},
+	} {
+		stamped := ContextWithCompatDecisionStamp(ctx, tc.grant, tc.err)
+		if _, err := service.stampCompatDecisionForIssue(stamped, Grant{SessionID: "session-default"}); !errors.Is(err, tc.want) {
+			t.Fatalf("stampCompatDecisionForIssue() returned %v, want %v", err, tc.want)
+		}
+	}
+	emptyStamp := context.WithValue(ctx, compatDecisionStampKey{}, compatDecisionStamp{})
+	grant := Grant{SessionID: "session-default"}
+	if got, err := service.stampCompatDecisionForIssue(emptyStamp, grant); err != nil || got.SessionID != grant.SessionID {
+		t.Fatalf("an explicitly empty stamp changed the grant: %v", err)
+	}
+}
+
 func TestCompatDecisionContextReusesOneResolvedStamp(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	resolver := &compatResolverStub{decisionID: "decision-1", ok: true}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
@@ -92,6 +93,53 @@ func TestIssueCircleAcceptsRevisionZeroAtMaximumTTL(t *testing.T) {
 	token, err := service.IssueCircle(context.Background(), grant)
 	if err != nil || token == "" {
 		t.Fatalf("IssueCircle() at supported boundaries returned token present=%t, error=%v", token != "", err)
+	}
+}
+
+func TestCircleLeaseGuardPollIntervalBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		interval      time.Duration
+		wantFirstPoll time.Duration
+	}{
+		{"zero uses the default", 0, time.Second},
+		{"maximum interval is supported", CircleLeaseTTL, CircleLeaseTTL},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				service := NewService([]byte("circle-test-key"), time.Now)
+				resolver := &circleResolverStub{}
+				service.SetCircleLeaseResolver(resolver)
+				grant := validCircleTestGrant(time.Now().UTC())
+				grant.ExpiresAt = grant.IssuedAt.Add(MaxCircleLeaseTTL)
+				token, err := service.IssueCircle(t.Context(), grant)
+				if err != nil {
+					t.Fatal(err)
+				}
+				expected := CircleLeaseContext{
+					CircleID: grant.CircleID, CircleSessionID: grant.CircleSessionID,
+					ShadowPrincipalID: grant.ShadowPrincipalID, LeaseScope: grant.LeaseScope,
+					NegotiatedRevision: grant.NegotiatedRevision, GuestServerSPKIPin: grant.GuestServerSPKIPin,
+				}
+				ctx, cancel, err := service.GuardCircleLease(t.Context(), token, expected, tc.interval)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer cancel(context.Canceled)
+				resolver.setErr(errors.New("revoked"))
+
+				time.Sleep(tc.wantFirstPoll - time.Nanosecond)
+				synctest.Wait()
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("lease canceled before its first poll: %v", err)
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if ctx.Err() == nil {
+					t.Fatal("lease remained active after its first revocation poll")
+				}
+			})
+		})
 	}
 }
 

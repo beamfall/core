@@ -58,12 +58,17 @@ def terminate_tree(process: subprocess.Popen[Any]) -> None:
 
 
 def run_owned(command: list[str], timeout: float) -> tuple[int, str, bool]:
+    env = os.environ.copy()
+    # Gremlins sets its per-mutant timeout from the elapsed baseline test
+    # run. A cached result measures only Go's startup and cache lookup.
+    env["GOFLAGS"] = (env.get("GOFLAGS", "").rstrip() + " -count=1").lstrip()
     process = subprocess.Popen(
         command,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,
+        env=env,
     )
     previous: dict[int, Any] = {}
 
@@ -96,6 +101,16 @@ def read_report(path: Path, package: str, budget: dict[str, Any]) -> dict[str, i
         report = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise MutationError(f"gremlins produced malformed output for {package}: {error}") from error
+    try:
+        timed_out = sum(
+            mutation["status"] == "TIMED OUT"
+            for source in report["files"]
+            for mutation in source["mutations"]
+        )
+    except (KeyError, TypeError) as error:
+        raise MutationError(f"gremlins produced malformed mutation results for {package}") from error
+    if timed_out:
+        raise MutationError(f"{package} has {timed_out} timed-out mutants")
     measured: dict[str, int] = {}
     for report_field, policy_field in COUNTER_MAP.items():
         value = report.get(report_field)

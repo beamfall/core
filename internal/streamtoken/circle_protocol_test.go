@@ -120,3 +120,18 @@ func TestDecodeFrameRejectsUnknownVocabularyAndFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeFrameAcceptsVocabularyAtRevisionZero(t *testing.T) {
+	session, err := NewSession("s", 0)
+	if err != nil || session.Revision() != 0 {
+		t.Fatalf("NewSession at revision zero returned %v, %v", session, err)
+	}
+	for _, data := range []string{
+		`{"revision":0,"circleSessionId":"s","operation":"session-close","kind":"event","requestId":"r","payload":{"reason":"peer-revoked"}}`,
+		`{"revision":0,"circleSessionId":"s","operation":"catalog-read","kind":"response","requestId":"r","payload":{"refusalCode":"policy-denied"}}`,
+	} {
+		if frame, err := DecodeFrame([]byte(data)); err != nil || frame.Revision != 0 {
+			t.Fatalf("DecodeFrame at revision zero returned %+v, %v", frame, err)
+		}
+	}
+}

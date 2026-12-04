@@ -25,6 +25,7 @@ if sys.argv[1:] == ["--version"]:
     print("gremlins version v" + os.environ.get("FAKE_VERSION", "0.6.0"))
     raise SystemExit(0)
 mode = os.environ.get("FAKE_MODE", "complete")
+assert os.environ.get("GOFLAGS", "").split()[-1:] == ["-count=1"]
 package = sys.argv[-1]
 output = next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--output="))
 if mode == "nonzero":
@@ -39,12 +40,15 @@ if mode in ("timeout-first", "timeboxed") and (mode == "timeout-first" or packag
     time.sleep(30)
 policy = json.load(open(os.environ["FAKE_POLICY"]))["packages"][package]
 payload = {
+    "files": [],
     "mutants_killed": policy["measured_killed"],
     "mutants_lived": policy["measured_lived"],
     "mutants_not_covered": policy["measured_not_covered"],
 }
 if mode == "counter-drift":
     payload["mutants_not_covered"] += 1
+if mode == "mutant-timeout":
+    payload["files"] = [{"mutations": [{"status": "TIMED OUT"}]}]
 open(output, "w").write(json.dumps(payload))
 if mode == "threshold-exit":
     raise SystemExit(1)
@@ -99,7 +103,12 @@ class MutationRunnerTest(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertIn("version mismatch", mismatch.stderr)
         self.env.pop("FAKE_VERSION")
-        for fake_mode, marker in (("counter-drift", "does not match"), ("malformed", "malformed"), ("nonzero", "exit 9")):
+        for fake_mode, marker in (
+            ("counter-drift", "does not match"),
+            ("malformed", "malformed"),
+            ("nonzero", "exit 9"),
+            ("mutant-timeout", "1 timed-out mutants"),
+        ):
             failed = self.invoke("streamtoken", fake_mode)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn(marker, failed.stderr)
