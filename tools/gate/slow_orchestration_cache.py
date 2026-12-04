@@ -418,7 +418,9 @@ def run_fresh(command: list[str]) -> int:
 
 
 def run_cached(root: Path, spec: ClosureSpec, command: list[str]) -> int:
-    if release_mode() or os.environ.get("EXPLAIN") == "1":
+    # A diff-scoped run may execute only part of this full-suite closure.
+    # Its result cannot read or write a receipt for the whole closure.
+    if release_mode() or os.environ.get("EXPLAIN") == "1" or os.environ.get("GATE_DIFF_BASE"):
         return run_fresh(command)
     try:
         digest = stable_closure_hash(root, spec)
