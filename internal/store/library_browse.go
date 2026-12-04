@@ -979,11 +979,16 @@ func (s *Store) libraryVisibleSetLocked(ctx context.Context, filter LibraryFilte
 // orders by and a text filter also matches. It reads nothing when the query
 // needs neither.
 func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []LibraryID, query LibraryBrowseQuery, candidates []libraryBrowseCandidate) error {
+	sortByField := query.Sort == LibraryBrowseSortField && query.SortField != ""
+	matchFieldText := len(query.TextFields) > 0 && strings.TrimSpace(query.Text) != ""
+	if !sortByField && !matchFieldText {
+		return nil
+	}
 	at := make(map[MediaID]int, len(candidates))
 	for i, c := range candidates {
 		at[c.item.ID] = i
 	}
-	if query.Sort == LibraryBrowseSortField && query.SortField != "" {
+	if sortByField {
 		err := libraryBrowseFieldRows(ctx, reader, "media_field_text", "value", query.SortField, visible, func(rows *sql.Rows) error {
 			var id MediaID
 			var value string
@@ -999,7 +1004,7 @@ func libraryBrowseTextFields(ctx context.Context, reader *sql.DB, visible []Libr
 			return err
 		}
 	}
-	if strings.TrimSpace(query.Text) == "" {
+	if !matchFieldText {
 		return nil
 	}
 	for _, field := range query.TextFields {
