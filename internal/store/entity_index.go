@@ -505,6 +505,28 @@ func (s *Store) replayEntityFieldIndexesForEncryptedDBLocked(ctx context.Context
 			return err
 		}
 	}
+	// Title-only searchable kinds have no field indexes to replay. Add the
+	// documents that a new opt-in could not backfill while this Library was
+	// sealed, without rewriting title documents already present.
+	var titleOnlyKinds []any
+	for kind, policy := range s.entityKindPolicies {
+		if policy.FullTextSearchable && !kinds[kind] {
+			titleOnlyKinds = append(titleOnlyKinds, kind)
+		}
+	}
+	if len(titleOnlyKinds) > 0 {
+		// #nosec G202 -- generated placeholders, with all kind names bound.
+		if _, err := db.writer.ExecContext(ctx, `
+			INSERT INTO entity_fts(entity_id, title, fields)
+			SELECT id, title, '' FROM entity
+			WHERE kind IN (`+sqlPlaceholders(len(titleOnlyKinds))+`) AND id NOT IN (
+				SELECT entity_id FROM entity_fts WHERE entity_id IS NOT NULL
+			)
+		`, titleOnlyKinds...); err != nil {
+			return err
+		}
+	}
+
 	// An encrypted library unsealed after boot persists its own indexes/FTS
 	// across seal cycles, so a revision that removed a field/Kind leaves the same
 	// dead surface here as in the catalog. Reconcile it to the active set too

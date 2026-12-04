@@ -372,7 +372,7 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 	}
 	// Match SQLite NOCASE (ASCII) so merging per-plane pages preserves order.
 	slices.SortFunc(entities, func(a, b Entity) int {
-		if byTitle := strings.Compare(sqliteNoCase(a.Title), sqliteNoCase(b.Title)); byTitle != 0 {
+		if byTitle := compareSQLiteNoCase(a.Title, b.Title); byTitle != 0 {
 			return byTitle
 		}
 		return cmp.Compare(a.ID, b.ID)
@@ -380,11 +380,18 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 	return entities[:min(limit, len(entities))], nil
 }
 
-func sqliteNoCase(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
+func compareSQLiteNoCase(a, b string) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		left, right := a[i], b[i]
+		if left >= 'A' && left <= 'Z' {
+			left += 'a' - 'A'
 		}
-		return r
-	}, s)
+		if right >= 'A' && right <= 'Z' {
+			right += 'a' - 'A'
+		}
+		if left != right {
+			return cmp.Compare(left, right)
+		}
+	}
+	return cmp.Compare(len(a), len(b))
 }

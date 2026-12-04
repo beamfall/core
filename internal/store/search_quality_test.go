@@ -286,3 +286,93 @@ func TestFuzzySearchEntitiesFilterRejectsUnregisteredField(t *testing.T) {
 		}
 	}
 }
+
+// Exact title and indexed entity-field matches must remain reachable after the
+// alphabetical fuzzy window fills. The title lookup must still honor Reveal.
+func TestIndexedSearchBeyondFuzzyWindow(t *testing.T) {
+	ctx := context.Background()
+	st := openSeeded(t)
+	statements := []string{
+		`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5001)
+		 INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class)
+		 SELECT printf('media-window-%05d', i), 'library-local', printf('Alpha %05d', i), 60, 'mkv', 'h264', 'video' FROM n`,
+		`INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES
+		 ('media-late-search', 'library-local', 'Zyglotron Expedition', 60, 'mkv', 'h264', 'video'),
+		 ('media-hidden-late-search', 'library-archive', 'Hidden Zyglotron', 60, 'mkv', 'h264', 'video')`,
+		`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5001)
+		 INSERT INTO entity(id, library_id, kind, title)
+		 SELECT printf('entity-window-%05d', i), 'library-local', 'widget', printf('Alpha %05d', i) FROM n`,
+		`INSERT INTO entity(id, library_id, kind, title)
+		 VALUES ('entity-late-search', 'library-local', 'widget', 'Zebra Expedition')`,
+		`INSERT INTO entity_fts(entity_id, title, fields)
+		 SELECT id, title, CASE WHEN id = 'entity-late-search' THEN 'Zyglotron' ELSE '' END
+		 FROM entity WHERE id GLOB 'entity-window-*' OR id = 'entity-late-search'`,
+	}
+	for _, statement := range statements {
+		if _, err := st.catalogW.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter := LibraryFilter{AllLibraries: true}
+	check := func(label string, items []SourceItem, err error, want MediaID) {
+		t.Helper()
+		if err != nil || len(items) != 1 || items[0].ID != want {
+			t.Fatalf("%s: %v, err %v, want %s", label, sourceItemIDs(items), err, want)
+		}
+	}
+	items, err := st.SearchMedia(ctx, filter, "zyglotr", 20)
+	check("keyword", items, err, "media-late-search")
+	items, err = st.SourceItems(ctx, filter, SourceQuery{Kind: "all-items", Query: "zyglotr"})
+	check("archive", items, err, "media-late-search")
+	items, err = st.SearchEntities(ctx, filter, "zyglotr", 20)
+	check("entity field", items, err, "entity-late-search")
+	filter.Revealed = true
+	items, err = st.SearchMedia(ctx, filter, "zyglotr", 20)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("revealed keyword search: %v, err %v, want two matches", sourceItemIDs(items), err)
+	}
+}
+
+func TestSearchEntitiesUsesUnsealedCatalogAndReveal(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	const libraryID LibraryID = "library-archive"
+	cipher := copyEncryptedLibraryDBCipher{}
+	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	upsertRelatedEntity(t, st, "entity-encrypted-search", libraryID, "widget", "Zyglotron Studio")
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "widget", FullTextSearchable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	for _, revealed := range []bool{false, true} {
+		items, err := st.SearchEntities(ctx, LibraryFilter{AllLibraries: true, Revealed: revealed}, "zyglotr", 50)
+		want := 0
+		if revealed {
+			want = 1
+		}
+		if err != nil || len(items) != want || want == 1 && (items[0].ID != "entity-encrypted-search" || !items[0].Restricted) {
+			t.Fatalf("search with Reveal=%v: %+v, %v", revealed, items, err)
+		}
+	}
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.SearchEntities(ctx, LibraryFilter{AllLibraries: true, Revealed: true}, "zyglotr", 50)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("search after sealing: %+v, %v", items, err)
+	}
+}
