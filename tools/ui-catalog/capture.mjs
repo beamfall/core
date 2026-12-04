@@ -67,7 +67,9 @@ async function buildServer() {
   const bin = join(__dirname, ".bin", "beamfall");
   await mkdir(dirname(bin), { recursive: true });
   await new Promise((res, rej) => {
-    const p = spawn("go", ["build", "-o", bin, "./cmd/beamfall"], {
+    // A checkout's revision and date appear in the desktop header. Use the
+    // unstamped development build identity for reproducible captures.
+    const p = spawn("go", ["build", "-buildvcs=false", "-o", bin, "./cmd/beamfall"], {
       cwd: REPO_ROOT,
       stdio: "inherit",
     });
