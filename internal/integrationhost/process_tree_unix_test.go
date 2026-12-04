@@ -114,6 +114,30 @@ func TestLocalInferenceCancellationRetiresCompleteTree(t *testing.T) {
 	assertPIDsGone(t, pids)
 }
 
+func TestSupervisorOwnsCommandCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// #nosec G204 -- treeWorkerPath is built by TestMain and arguments are test-owned.
+	cmd := exec.CommandContext(ctx, treeWorkerPath, "--descendant", "--ready-file", filepath.Join(t.TempDir(), "ready"))
+	var commandCanceled atomic.Bool
+	cmd.Cancel = func() error {
+		commandCanceled.Store(true)
+		return cmd.Process.Kill()
+	}
+	err := superviseWorker(ctx, cmd, func() {
+		if cmd.Cancel != nil {
+			t.Error("the direct command still owns cancellation after start")
+		}
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("superviseWorker error = %v, want context canceled", err)
+	}
+	if commandCanceled.Load() {
+		t.Error("the direct command interrupted process-tree retirement")
+	}
+}
+
 func TestSupervisorSignalAndUnexpectedParentContainment(t *testing.T) {
 	sentinel := startSentinel(t)
 	tests := []struct {

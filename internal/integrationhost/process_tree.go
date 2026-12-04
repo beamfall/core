@@ -15,10 +15,21 @@ const (
 	workerKillDeadline     = 2 * time.Second
 )
 
+var errWorkerWaitDelayUnsupported = errors.New("integrationhost: worker WaitDelay must be zero; process tree supervisor owns cancellation")
+
 // superviseWorker owns cmd and its complete platform process tree. It always
 // retires the tree before returning, including when the direct worker exits
 // while descendants remain.
 func superviseWorker(ctx context.Context, cmd *exec.Cmd, onStart func()) error {
+	// The tree supervisor must be the exclusive cancellation owner. A nonzero
+	// WaitDelay keeps os/exec's context watcher active even after Cancel is nil;
+	// that watcher eventually kills only the leader, racing tree retirement.
+	if cmd.WaitDelay != 0 {
+		return errWorkerWaitDelayUnsupported
+	}
+	// CommandContext's default cancel kills only the leader and can make its
+	// exit race the context cause.
+	cmd.Cancel = nil
 	tree, err := newWorkerProcessTree(cmd)
 	if err != nil {
 		return fmt.Errorf("integrationhost: prepare worker containment: %w", err)
