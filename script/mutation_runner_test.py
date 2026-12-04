@@ -18,6 +18,13 @@ assert SPEC and SPEC.loader
 RUNNER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RUNNER)
 
+SUPERVISOR_SPEC = importlib.util.spec_from_file_location(
+    "test_process_supervisor", ROOT / "script/test-process-supervisor.py"
+)
+assert SUPERVISOR_SPEC and SUPERVISOR_SPEC.loader
+SUPERVISOR = importlib.util.module_from_spec(SUPERVISOR_SPEC)
+SUPERVISOR_SPEC.loader.exec_module(SUPERVISOR)
+
 
 FAKE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
@@ -126,9 +133,8 @@ class MutationRunnerTest(unittest.TestCase):
         self.assertEqual(payload["remaining_packages"], ["./internal/webhook", "./internal/offlinepack"])
         child_pid = int(pid_path.read_text())
         for _ in range(20):
-            try:
-                os.kill(child_pid, 0)
-            except ProcessLookupError:
+            # Container PID 1 may leave an exited worker visible as a zombie.
+            if SUPERVISOR.pid_retired(child_pid):
                 break
             time.sleep(0.025)
         else:
