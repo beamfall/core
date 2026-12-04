@@ -37,6 +37,59 @@ func (s *Service) SweepStaging() error {
 	return encderiv.SweepStaging(s.packRoot)
 }
 
+// sweepTerminalPackFiles retries reclamation for every expired or revoked
+// pack still on disk. A directory with no catalog row may belong to an
+// in-flight build and is left alone.
+func (s *Service) sweepTerminalPackFiles(ctx context.Context) error {
+	if s.packRoot == "" {
+		return nil
+	}
+	root, err := os.OpenRoot(s.packRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+
+	const cleanupBatch = 256
+	var cleanupErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(cleanupErr, err)
+		}
+		entries, readErr := dir.ReadDir(cleanupBatch)
+		ids := make([]store.OfflinePackID, 0, len(entries))
+		for _, entry := range entries {
+			id := store.OfflinePackID(entry.Name())
+			if entry.IsDir() && ValidPackID(id) {
+				ids = append(ids, id)
+			}
+		}
+		terminal, err := s.store.TerminalOfflinePackIDs(ctx, ids)
+		if err != nil {
+			return errors.Join(cleanupErr, err)
+		}
+		for _, id := range terminal {
+			if err := root.RemoveAll(string(id)); err != nil {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("reclaim offline pack %s: %w", id, err))
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			return cleanupErr
+		}
+		if readErr != nil {
+			return errors.Join(cleanupErr, readErr)
+		}
+	}
+}
+
 // SetBuildByteBudget sets the maximum cumulative plaintext bytes in one pack.
 // A zero budget restores the fail-closed default.
 func (s *Service) SetBuildByteBudget(bytes uint64) {

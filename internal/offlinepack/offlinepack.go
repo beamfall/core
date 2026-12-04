@@ -161,6 +161,7 @@ type Store interface {
 	OfflinePackItems(ctx context.Context, id store.OfflinePackID) ([]store.OfflinePackItem, error)
 	RevokeOfflinePack(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, now time.Time) (store.OfflinePack, error)
 	ExpireOfflinePacks(ctx context.Context, now time.Time) (int, error)
+	TerminalOfflinePackIDs(ctx context.Context, ids []store.OfflinePackID) ([]store.OfflinePackID, error)
 	SetOfflinePackProgress(ctx context.Context, id store.OfflinePackID, bytesReady, bytesTotal int64, now time.Time) (store.OfflinePack, error)
 	NextOfflinePackGrantSequence(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID, now time.Time) (store.OfflinePack, error)
 	CreateOfflinePackDownloadGrant(ctx context.Context, hash [sha256.Size]byte, binding store.OfflinePackDownloadBinding, libraries []store.LibraryID, now, expires time.Time) (bool, error)
