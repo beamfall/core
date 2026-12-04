@@ -263,16 +263,8 @@ if mode in {"detached-success", "detached-failure"}:
         handle.write(f"{child} {os.getpgid(child)}\n")
     raise SystemExit(0 if mode == "detached-success" else 7)
 
-with open(child_file, "w", encoding="utf-8") as handle:
-    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
-
-if mode == "success":
-    raise SystemExit(0)
-
 if mode == "ignore":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-elif mode == "stopped":
-    os.kill(os.getpid(), signal.SIGSTOP)
 elif mode == "late-fork":
     def on_term(_signum, _frame):
         child = os.fork()
@@ -283,6 +275,15 @@ elif mode == "late-fork":
             handle.write(f"{child}\n")
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, on_term)
+
+# Publish readiness only after installing the handler the harness will exercise.
+with open(child_file + ".tmp", "w", encoding="utf-8") as handle:
+    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
+os.replace(child_file + ".tmp", child_file)
+if mode == "success":
+    raise SystemExit(0)
+if mode == "stopped":
+    os.kill(os.getpid(), signal.SIGSTOP)
 
 while True:
     time.sleep(30)
@@ -465,9 +466,6 @@ import sys
 import time
 
 mode, child_file, fork_file = sys.argv[1:]
-with open(child_file, "w", encoding="utf-8") as handle:
-    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
-
 if mode == "ignore":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 elif mode == "late-fork":
@@ -481,6 +479,10 @@ elif mode == "late-fork":
             handle.write(f"{child} {os.getpgid(child)}\n")
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, on_term)
+
+with open(child_file + ".tmp", "w", encoding="utf-8") as handle:
+    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
+os.replace(child_file + ".tmp", child_file)
 
 while True:
     time.sleep(30)
