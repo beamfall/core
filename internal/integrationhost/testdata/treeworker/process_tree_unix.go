@@ -26,7 +26,9 @@ func runProcessTree(mode, pidFile, holdFile string, termResistant bool) {
 		fmt.Fprintf(os.Stderr, "start descendant: %v\n", err)
 		os.Exit(10)
 	}
-	if err := waitForFile(readyFile, 2*time.Second); err != nil {
+	// The supervisor test allows five seconds for PID publication. Do not
+	// cut off a slow descendant while the parent is still waiting for it.
+	if err := waitForFile(readyFile, 5*time.Second); err != nil {
 		_ = child.Process.Kill()
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(11)

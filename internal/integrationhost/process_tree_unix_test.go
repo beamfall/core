@@ -141,6 +141,9 @@ func TestSupervisorSignalAndUnexpectedParentContainment(t *testing.T) {
 				"--pid-file", pidFile,
 				"--term-resistant="+strconv.FormatBool(tc.resistant),
 			)
+			// Preserve launch diagnostics if the harness exits before it can
+			// publish the worker PIDs.
+			harness.Stderr = os.Stderr
 			if err := harness.Start(); err != nil {
 				t.Fatalf("start supervisor fixture: %v", err)
 			}
