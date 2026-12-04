@@ -115,11 +115,7 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 		for i := range fields {
 			placeholders[i] = "?"
 		}
-		if pluginID == "" {
-			policyClauses = append(policyClauses, "(l.id = ? AND ft.field IN ("+strings.Join(placeholders, ", ")+"))")
-		} else {
-			policyClauses = append(policyClauses, "(m.library_id = ? AND ft.field IN ("+strings.Join(placeholders, ", ")+"))")
-		}
+		policyClauses = append(policyClauses, "(m.library_id = ? AND ft.field IN ("+strings.Join(placeholders, ", ")+"))")
 		args = append(args, id)
 		for _, field := range fields {
 			args = append(args, field)
@@ -139,16 +135,12 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 	sectionClause, sectionArgs := scope.catalogPredicate(ids)
 	args = append(args, sectionArgs...)
 	args = append(args, fuzzySearchScanLimit)
-	libraryJoin := ""
-	if pluginID == "" {
-		libraryJoin = " JOIN library l ON l.id = m.library_id"
-	}
 	// #nosec G202 -- the generated predicates and joins use fixed SQL and bound values.
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds, group_concat(ft.value, ' ')
 		FROM media_field_fts
 		JOIN media_field_text ft ON ft.rowid = media_field_fts.rowid
-		JOIN media m ON m.id = ft.media_id`+libraryJoin+`
+		JOIN media m ON m.id = ft.media_id
 		WHERE media_field_fts MATCH ?
 		  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+`
 		  AND (`+strings.Join(policyClauses, " OR ")+`)`+certClause+sectionClause+`
@@ -182,9 +174,13 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 }
 
 func mediaFieldFTSQuery(query string) string {
-	terms := strings.Fields(foldSearchText(query))
-	for i, term := range terms {
+	return searchPrefixFTSQuery(strings.Fields(foldSearchText(query)), " OR ")
+}
+
+func searchPrefixFTSQuery(words []string, operator string) string {
+	terms := make([]string, len(words))
+	for i, term := range words {
 		terms[i] = `"` + strings.ReplaceAll(term, `"`, `""`) + `"*`
 	}
-	return strings.Join(terms, " OR ")
+	return strings.Join(terms, operator)
 }

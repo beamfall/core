@@ -352,12 +352,17 @@ func (s *Store) semanticSearchSQL(ctx context.Context, filter LibraryFilter, kin
 	}
 	defer rows.Close()
 
+	var queryNormSquared float64
+	for _, value := range queryVector {
+		queryNormSquared += float64(value) * float64(value)
+	}
+	queryNorm := math.Sqrt(queryNormSquared)
 	var candidates []embeddingCandidate
 	seen := map[MediaID]bool{}
 	for rows.Next() {
 		var rawID string
 		var dims int
-		var blob []byte
+		var blob sql.RawBytes
 		if err := rows.Scan(&rawID, &dims, &blob); err != nil {
 			return nil, err
 		}
@@ -366,16 +371,10 @@ func (s *Store) semanticSearchSQL(ctx context.Context, filter LibraryFilter, kin
 			continue // multiple files per media: keep only the first embedding encountered
 		}
 		seen[id] = true
-		vec, err := blobToFloat32Slice(blob)
-		if err != nil {
-			continue // corrupt blob — skip rather than abort the whole result
+		if len(blob)%4 != 0 || len(blob)/4 != len(queryVector) {
+			continue // Invalid or mismatched dimensions.
 		}
-		if len(vec) != len(queryVector) {
-			continue // dims/blob disagree — not comparable, skip
-		}
-		// Checked by length, not by the mismatch sentinel: a signed (centred)
-		// vector can legitimately score -1, its exact opposite.
-		score := cosineSimilarity(queryVector, vec)
+		score := cosineSimilarityBlob(queryVector, queryNorm, blob)
 		candidates = append(candidates, embeddingCandidate{mediaID: id, score: score})
 	}
 	if err := rows.Err(); err != nil {
@@ -1212,6 +1211,22 @@ func cosineSimilarity(a, b []float32) float32 {
 		normB += bi * bi
 	}
 	denom := math.Sqrt(normA) * math.Sqrt(normB)
+	if denom == 0 {
+		return 0
+	}
+	return float32(dot / denom)
+}
+
+// cosineSimilarityBlob scores an already validated little-endian embedding
+// without materializing a second vector. queryNorm is shared by all candidates.
+func cosineSimilarityBlob(query []float32, queryNorm float64, blob []byte) float32 {
+	var dot, norm float64
+	for i, value := range query {
+		candidate := float64(math.Float32frombits(binary.LittleEndian.Uint32(blob[i*4:])))
+		dot += float64(value) * candidate
+		norm += candidate * candidate
+	}
+	denom := queryNorm * math.Sqrt(norm)
 	if denom == 0 {
 		return 0
 	}
