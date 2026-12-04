@@ -45,12 +45,16 @@ func TestIssueCircleRejectsInvalidGrantsAndInactiveLease(t *testing.T) {
 		want string
 	}{
 		{"incomplete binding", func(g *CircleGrant) { g.CircleID = "" }, "circle lease binding is incomplete"},
+		{"zero credential generation", func(g *CircleGrant) { g.CredentialGeneration = 0 }, "circle lease binding is incomplete"},
 		{"negative revision", func(g *CircleGrant) { g.NegotiatedRevision = -1 }, "circle lease revision is invalid"},
 		{"unknown scope", func(g *CircleGrant) { g.LeaseScope = "unknown" }, "circle lease scope is invalid"},
 		{"media subject missing", func(g *CircleGrant) { g.LeaseScope = CircleScopeMediaStream }, "circle media lease subject is incomplete"},
 		{"catalog carries media", func(g *CircleGrant) { g.MediaID = "media-1" }, "circle catalog lease cannot carry a media subject"},
 		{"issued in future", func(g *CircleGrant) { g.IssuedAt = now.Add(time.Second); g.ExpiresAt = now.Add(time.Minute) }, "circle lease lifetime is invalid"},
 		{"expired", func(g *CircleGrant) { g.IssuedAt = now.Add(-time.Minute); g.ExpiresAt = now }, "circle lease lifetime is invalid"},
+		{"above maximum lifetime", func(g *CircleGrant) {
+			g.ExpiresAt = now.Add(MaxCircleLeaseTTL + time.Nanosecond)
+		}, "circle lease exceeds maximum TTL"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -74,6 +78,20 @@ func TestIssueCircleRejectsInvalidGrantsAndInactiveLease(t *testing.T) {
 	service.SetCircleLeaseResolver(&circleResolverStub{err: errors.New("inactive")})
 	if _, err := service.IssueCircle(context.Background(), validCircleTestGrant(now)); err == nil || err.Error() != "circle lease is not locally active" {
 		t.Fatalf("IssueCircle inactive lease = %v", err)
+	}
+}
+
+func TestIssueCircleAcceptsRevisionZeroAtMaximumTTL(t *testing.T) {
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	service := NewService([]byte("circle-test-key"), func() time.Time { return now })
+	service.SetCircleLeaseResolver(&circleResolverStub{})
+	grant := validCircleTestGrant(now)
+	grant.NegotiatedRevision = 0
+	grant.ExpiresAt = now.Add(MaxCircleLeaseTTL)
+
+	token, err := service.IssueCircle(context.Background(), grant)
+	if err != nil || token == "" {
+		t.Fatalf("IssueCircle() at supported boundaries returned token present=%t, error=%v", token != "", err)
 	}
 }
 
