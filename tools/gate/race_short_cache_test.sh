@@ -204,4 +204,11 @@ fi
 run_cache_step >"$TMP/restored-hit.out"
 [ "$(execution_count)" = 10 ] || fail "restored closure did not reuse its original green"
 
+GATE_DIFF_BASE="$head_sha" run_cache_step >"$TMP/scoped-hit.out"
+[ "$(execution_count)" = 11 ] || fail "diff-scoped mode consumed a full-closure receipt"
+GATE_DIFF_BASE="$head_sha" GATE_STEP_CACHE_DIR="$TMP/scoped-cache" \
+  run_cache_step >"$TMP/scoped-miss.out"
+[ "$(execution_count)" = 12 ] || fail "diff-scoped mode did not execute without a receipt"
+[ ! -e "$TMP/scoped-cache" ] || fail "diff-scoped mode wrote a full-closure receipt"
+
 echo "race-short cache test: passed"

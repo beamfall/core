@@ -657,7 +657,7 @@ run_diff_scope_case() {
   local want_reason="$5" want_args="$6"
   local case_dir="$TMP/$name" repo="$TMP/$name-repo"
   local shim="$TMP/$name-shim" evidence="$case_dir/evidence"
-  local args_file="$case_dir/go-test-args.txt"
+  local args_file="$case_dir/go-test-args.txt" apt_file="$case_dir/apt-args.txt"
   mkdir -p "$case_dir" "$evidence" "$shim" "$repo/script" "$repo/openspec" \
     "$repo/internal/web/app-dist" "$repo/internal/web/app/src" \
     "$repo/internal/consumer" "$repo/internal/other"
@@ -727,6 +727,11 @@ for package in "$@"; do
 done
 EOF
   chmod +x "$shim/go"
+  cat >"$shim/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$RACE_APT_ARGS"
+EOF
+  chmod +x "$shim/sudo"
 
   local status=0 real_go
   real_go="$(command -v go)"
@@ -735,6 +740,7 @@ EOF
     REAL_GO="$real_go" \
     GOWORK=off \
     GO_TEST_ARGS_FILE="$args_file" \
+    RACE_SHORT_INSTALL_FFMPEG=1 RACE_APT_ARGS="$apt_file" \
     AGENT_EVIDENCE_DIR="$evidence" \
     GATE_DIFF_BASE="$base" GATE_DIFF_HEAD=HEAD \
     script/race-test.sh short >"$case_dir/output.txt" 2>"$case_dir/error.txt" ); then
@@ -746,6 +752,14 @@ EOF
     cat "$case_dir/error.txt" >&2
   fi
   assert_exit_eq "$status" 0 "$name (exit status)"
+  if [[ -n "$want_args" ]]; then
+    assert_file_eq "$apt_file" \
+      $'apt-get update -qq\napt-get install -y --no-install-recommends ffmpeg' \
+      "$name (FFmpeg provisioned)"
+  elif [[ -e "$apt_file" ]]; then
+    echo "FAIL $name provisioned FFmpeg with no runnable packages" >&2
+    ((FAIL++)) || true
+  fi
   if ! python3 - "$evidence/race-short-discovery.json" "$want_scope" \
     "$want_changed" "$want_reason" <<'PY'
 import json

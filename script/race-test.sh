@@ -46,7 +46,7 @@ race_short_diff_scope() { # <work-dir> <discovered-output> <changed-output>
   # On fallback (return 1), RACE_SHORT_FALLBACK_REASON says why full scope ran.
   local work_dir="$1" discovered_file="$2" changed_file="$3"
   local requested_base="${GATE_DIFF_BASE:-}" requested_head="${GATE_DIFF_HEAD:-HEAD}"
-  local base_sha head_sha path metadata_file changed_paths_file reason_file
+  local base_sha head_sha path metadata_file metadata_fields changed_paths_file reason_file
   local scope_status=0
   RACE_SHORT_FALLBACK_REASON="GATE_DIFF_BASE unset"
   [ -n "$requested_base" ] || return 1
@@ -74,13 +74,12 @@ race_short_diff_scope() { # <work-dir> <discovered-output> <changed-output>
     esac
   done <"$changed_paths_file"
 
-  # Keep the same fail-closed graph proof as ~/.agents/fleet/gate-delta.sh:
-  # enumerate the test dependency graph before deriving reverse dependencies.
-  RACE_SHORT_FALLBACK_REASON="go list -deps -test ./... failed"
-  go list -deps -test ./... >/dev/null 2>&1 || return 1
+  # Enumerate the complete test dependency graph and collect the package
+  # fields used for reverse dependencies and embed checks in the same pass.
   metadata_file="$work_dir/package-metadata.json"
-  RACE_SHORT_FALLBACK_REASON="go list -test -json ./... failed"
-  go list -test -json ./... >"$metadata_file" 2>/dev/null || return 1
+  metadata_fields='Dir,ImportPath,ForTest,Deps,DepOnly,EmbedFiles,TestEmbedFiles,XTestEmbedFiles,EmbedPatterns,TestEmbedPatterns,XTestEmbedPatterns'
+  RACE_SHORT_FALLBACK_REASON="go list test dependency metadata failed"
+  go list -deps -test "-json=$metadata_fields" ./... >"$metadata_file" 2>/dev/null || return 1
 
   reason_file="$work_dir/fallback-reason.txt"
   python3 - "$PWD" "$metadata_file" "$changed_paths_file" \
@@ -113,7 +112,7 @@ for record in records:
     if for_test:
         test_deps.setdefault(for_test, set()).update(record.get("Deps", []))
         continue
-    if not import_path or import_path.endswith(".test") or " [" in import_path:
+    if record.get("DepOnly") or not import_path or import_path.endswith(".test") or " [" in import_path:
         continue
     directory = record.get("Dir", "")
     if not directory:
@@ -660,6 +659,10 @@ PY
     fi
     if [ "${EXPLAIN:-0}" = 1 ]; then
       exit 0
+    fi
+    if [ "${RACE_SHORT_INSTALL_FFMPEG:-0}" = 1 ]; then
+      sudo apt-get update -qq
+      sudo apt-get install -y --no-install-recommends ffmpeg
     fi
     set +e
     json_log="$work_dir/go-test.jsonl"

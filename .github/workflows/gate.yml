@@ -82,8 +82,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: resolve race diff scope
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -111,6 +109,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: make gate-race
         env:
+          RACE_SHORT_INSTALL_FFMPEG: "1"
           RACE_SHORT_ORDINARY_TIMEOUT: "1800s"
           RACE_SHORT_ORDINARY_P: "2"
         run: make gate-race
