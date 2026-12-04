@@ -82,10 +82,10 @@ image-buildability-check:
 # otherwise never be linted, and Linux is the production server target. Each
 # GOOS keeps its own cache dir so the passes do not evict each other.
 lint:
-	@GOLANGCI_LINT_CACHE="$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")" \
-		golangci-lint run --allow-serial-runners ./...
-	@if [ "$$(go env GOOS)" != linux ]; then \
-		GOOS=linux GOLANGCI_LINT_CACHE="$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")-linux" \
+	@cache_dir="$${GOLANGCI_LINT_CACHE:-$${TMPDIR:-/tmp}/beamfall-golangci-lint-$$(basename "$$PWD")}"; \
+	GOLANGCI_LINT_CACHE="$$cache_dir" golangci-lint run --allow-serial-runners ./... && \
+	if [ "$$(go env GOOS)" != linux ]; then \
+		GOOS=linux GOLANGCI_LINT_CACHE="$$cache_dir-linux" \
 			golangci-lint run --allow-serial-runners ./...; \
 	fi
 
