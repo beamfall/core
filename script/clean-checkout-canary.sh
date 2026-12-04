@@ -110,7 +110,13 @@ while IFS=$'\t' read -r repo source gate contract pin; do
   esac
   case "$src" in
     file://*) ;;
-    *) is_git_repo "$src" || src="${CLEAN_CANARY_REMOTE_PREFIX:-https://github.com/beamfall}/$repo.git" ;;
+    *)
+      if ! is_git_repo "$src"; then
+        remote_repo="${repo#beamfall-}"
+        [ "$repo" != beamfall ] || remote_repo=core
+        src="${CLEAN_CANARY_REMOTE_PREFIX:-https://github.com/beamfall}/$remote_repo.git"
+      fi
+      ;;
   esac
   revision=""
   if [ "$release" = 1 ]; then
