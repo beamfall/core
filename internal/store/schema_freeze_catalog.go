@@ -186,4 +186,5 @@ package store
 // CORE-2992 adds 0158_collection_owner_cover, the private owner Profile and
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
-const schemaFreezeCatalogMigrations = 154
+// Catalog 0159 adds the partial index for the entity-card year existence check.
+const schemaFreezeCatalogMigrations = 155
