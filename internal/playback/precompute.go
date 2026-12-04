@@ -920,11 +920,9 @@ func EvictPrecomputedRenditionsOverBudget(ctx context.Context, st *store.Store, 
 	if cacheRoot == "" {
 		return nil, errors.New("cache root is required")
 	}
-	evicted, err := st.EvictPlaybackRenditionsOverBudget(ctx, maxBytes, now)
-	if err != nil {
-		return nil, err
-	}
-	var cleanupErr error
+	// The store can commit some evictions before a later one fails. Remove
+	// the committed artifacts even when the rest of the eviction must retry.
+	evicted, cleanupErr := st.EvictPlaybackRenditionsOverBudget(ctx, maxBytes, now)
 	for _, rendition := range evicted {
 		if err := validateKnownRungID(rendition.RungID, rendition.Height); err != nil {
 			cleanupErr = errors.Join(cleanupErr, err)
