@@ -34,6 +34,17 @@ if "$ROOT/script/clean-checkout-canary.sh" --commands "$commands" --repo red > "
   exit 1
 fi
 grep -q '^FAIL red exit=7 ' "$tmp/red.out"
+
+# Workspace checkout names differ from the GitHub repository slugs.
+mkdir -p "$tmp/remotes"
+git clone -q --bare "$tmp/ok" "$tmp/remotes/core.git"
+git clone -q --bare "$tmp/ok" "$tmp/remotes/plugin-sdk.git"
+printf 'beamfall\t%s\t./gate.sh\tno\nbeamfall-plugin-sdk\t%s\t./gate.sh\tyes\n' \
+  "$tmp/no-local-core" "$tmp/no-local-sdk" > "$tmp/remote-gates.tsv"
+CLEAN_CANARY_REMOTE_PREFIX="file://$tmp/remotes" \
+  "$ROOT/script/clean-checkout-canary.sh" --commands "$tmp/remote-gates.tsv" > "$tmp/remote.out"
+grep -q "^PASS beamfall .*commit=$ok_head " "$tmp/remote.out"
+grep -q "^PASS beamfall-plugin-sdk .*commit=$ok_head " "$tmp/remote.out"
 echo "clean-checkout-canary tests: passed"
 
 # ── release mode (RELGATE-NONVAC-2) ─────────────────────────────────────────
