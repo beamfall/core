@@ -124,7 +124,7 @@ func (h *Handler) libraryItems(ctx context.Context, scope auth.Scope, req reques
 	if err := libraryBrowseMediaFields(bundle, &query); err != nil {
 		return LibraryItemsResponse{}, err
 	}
-	kinds := h.libraryGroupingKinds(ctx, query.LibraryID)
+	kinds := libraryGroupingKinds(bundle)
 	for _, kind := range kinds {
 		query.FacetEntityKinds = append(query.FacetEntityKinds, kind.Name)
 	}
@@ -187,15 +187,7 @@ func (h *Handler) libraryItems(ctx context.Context, scope auth.Scope, req reques
 
 // libraryGroupingKinds lists the grouping Entity Kinds the Library's plugin
 // declares, in declaration order. A plugin-less Library has none.
-func (h *Handler) libraryGroupingKinds(ctx context.Context, libraryID store.LibraryID) []plugin.EntityKind {
-	pluginID, err := h.store.LibraryPluginID(ctx, libraryID)
-	if err != nil || pluginID == "" {
-		return nil
-	}
-	bundle, ok := h.plugins.Bundle(plugin.ID(pluginID))
-	if !ok {
-		return nil
-	}
+func libraryGroupingKinds(bundle plugin.Bundle) []plugin.EntityKind {
 	var kinds []plugin.EntityKind
 	for _, kind := range bundle.EntityKinds {
 		if kind.Archetype == libraryGroupingArchetype {
