@@ -22,6 +22,17 @@ if "$CHECK" --target "apple:missing-apple:$TMP/missing-apple" >/dev/null 2>&1; t
 fi
 "$CHECK" --allow-missing-repos --target "apple:missing-apple:$TMP/missing-apple" >/dev/null
 
+mkdir -p "$TMP/empty"
+"$CHECK" --target "apple:empty:$TMP/empty" >/dev/null
+
+unusual_name=$'Playback draft:\nfollow-up.swift'
+printf 'let keySession = AVContentKeySession.self\n' > "$TMP/apple/$unusual_name"
+if "$CHECK" --target "apple:fixture-apple:$TMP/apple" >/dev/null 2>&1; then
+  echo "client-drm-eme-check_test: marker in a filename containing whitespace and a colon did not fail" >&2
+  exit 1
+fi
+rm "$TMP/apple/$unusual_name"
+
 printf 'navigator.requestMediaKeySystemAccess("com.widevine.alpha", []);\n' > "$TMP/web/player.ts"
 if "$CHECK" --target "web:fixture-web:$TMP/web" >/dev/null 2>&1; then
   echo "client-drm-eme-check_test: web EME marker did not fail" >&2
