@@ -269,6 +269,10 @@ fi
 
 if [[ "${1:-}" == "list" ]]; then
   case "${GO_LIST_MODE:-pass}" in
+    full-lanes)
+      printf '%s\n' github.com/beamfall/core/internal/{app,graph,store,web}
+      exit 0
+      ;;
     pass)
       echo "example.com/beamfall/core/internal/racefixture"
       echo "github.com/beamfall/core/internal/app"
@@ -1040,6 +1044,39 @@ run_fixture_self_interruption_case() {
 if [[ "${1:-}" == "self-interruption-target" ]]; then
   run_interruption_case TERM 143
   exit 1
+fi
+
+test_full_lanes() {
+  local fake_go_dir="$TMP/full-lanes-go"
+  local calls="$TMP/full-lanes-calls"
+  local race_flags='test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s'
+  local lane status
+  make_fake_go "$fake_go_dir"
+  PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" "$RACE_TEST" full >/dev/null
+  for lane in graph store other; do
+    PATH="$fake_go_dir:$PATH" GO_LIST_MODE=full-lanes GO_TEST_ARGS_FILE="$calls" \
+      "$RACE_TEST" full-lane "$lane" >/dev/null
+  done
+  diff -u - "$calls" <<EOF
+$race_flags ./...
+$race_flags ./internal/graph
+$race_flags ./internal/store
+$race_flags github.com/beamfall/core/internal/app github.com/beamfall/core/internal/web
+EOF
+  status=0
+  PATH="$fake_go_dir:$PATH" GO_LIST_MODE=empty "$RACE_TEST" full-lane other >/dev/null 2>&1 || status=$?
+  assert_exit_eq "$status" 1 "empty full race lane"
+  status=0
+  PATH="$fake_go_dir:$PATH" GO_LIST_MODE=fail "$RACE_TEST" full-lane other >/dev/null 2>&1 || status=$?
+  assert_exit_eq "$status" 17 "full race discovery failure"
+  status=0
+  PATH="$fake_go_dir:$PATH" "$RACE_TEST" full-lane unknown >/dev/null 2>&1 || status=$?
+  assert_exit_eq "$status" 2 "unknown full race lane"
+}
+
+test_full_lanes
+if [[ "${1:-}" == "full-lanes" ]]; then
+  exit 0
 fi
 
 run_case pass 0 pass

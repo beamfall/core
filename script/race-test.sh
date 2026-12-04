@@ -17,8 +17,9 @@
 #            so the gate proves the detector is live.
 #   full   — the nightly tier. `-race ./...` over everything, with a raised
 #            per-package timeout and capped -p/-parallel so graph/store finish.
+#   full-lane — one part of the full CI matrix (graph, store, or other).
 #
-# Usage: script/race-test.sh {short|full}
+# Usage: script/race-test.sh {short|full|full-lane graph|full-lane store|full-lane other}
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -718,18 +719,44 @@ PY
       exit "$parser_status"
     fi
     ;;
-  full)
+  full|full-lane)
     require_c_toolchain
-    echo "==> race-test full: -race ./... (raised timeout, capped parallelism)"
+    packages=(./...)
+    if [[ "$mode" == full-lane ]]; then
+      case "${2:-}" in
+        graph|store)
+          packages=("./internal/$2")
+          ;;
+        other)
+          discovered="$(CGO_ENABLED=1 go list ./...)"
+          packages=()
+          while IFS= read -r pkg; do
+            case "$pkg" in
+              ""|github.com/beamfall/core/internal/graph|github.com/beamfall/core/internal/store) ;;
+              *) packages+=("$pkg") ;;
+            esac
+          done <<<"$discovered"
+          if [[ ${#packages[@]} -eq 0 ]]; then
+            echo "ERROR: the other full race lane discovered no packages" >&2
+            exit 1
+          fi
+          ;;
+        *)
+          echo "usage: $0 full-lane {graph|store|other}" >&2
+          exit 2
+          ;;
+      esac
+    fi
+    echo "==> race-test $mode ${2:-}: -race over ${#packages[@]} target(s)"
     # Cap -p (packages built/tested in parallel) and -parallel (tests within a
     # package) so the race detector's memory/CPU overhead on graph/store does
     # not thrash the runner into the timeout. Measured under these flags:
     # graph ~564s, store ~817s on an M-series dev box; the 1800s per-test budget
     # leaves headroom for the slower shared CI runners.
-    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s ./...
+    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s "${packages[@]}"
     ;;
   *)
-    echo "usage: $0 {short|full}" >&2
+    echo "usage: $0 {short|full|full-lane {graph|store|other}}" >&2
     exit 2
     ;;
 esac

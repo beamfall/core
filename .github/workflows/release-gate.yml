@@ -189,9 +189,13 @@ jobs:
         run: make bench
 
   race-full:
-    name: Release race-full
+    name: Release race-full (${{ matrix.lane }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [graph, store, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -202,8 +206,10 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: make race-full
-        run: make race-full
+      - name: Run full race lane
+        env:
+          RACE_LANE: ${{ matrix.lane }}
+        run: script/race-test.sh full-lane "$RACE_LANE"
 
   io-release:
     name: Release I/O checks
