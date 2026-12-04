@@ -352,6 +352,31 @@ func TestBackupIngestDurabilityPrecedesCatalogCommit(t *testing.T) {
 	}
 }
 
+func TestBackupIngestScratchSweepUsesLiteralDataDirectory(t *testing.T) {
+	parent := t.TempDir()
+	st := &Store{dataDir: filepath.Join(parent, "data-[x]")}
+	neighbor := &Store{dataDir: filepath.Join(parent, "data-x")}
+	orphan := filepath.Join(st.backupIngestWorkingDir(), ".backup-upload-orphan.plain")
+	unrelated := filepath.Join(neighbor.backupIngestWorkingDir(), filepath.Base(orphan))
+	for _, path := range []string{orphan, unrelated} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.sweepBackupIngestPlainScratch(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("orphan plaintext kept: %v", err)
+	}
+	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "fixture" {
+		t.Fatalf("neighboring scratch changed: %q, %v", got, err)
+	}
+}
+
 func TestBackupIngestOwnerSweepsOrphanedPlainScratch(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()

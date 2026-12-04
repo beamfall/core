@@ -949,8 +949,11 @@ func TestArtworkPinRejectsMoveBetweenStagingAndCandidateCommit(t *testing.T) {
 }
 
 func TestHoldUnverifiedPosterKeepsFirstCopyAndSkipsGeneratedFallbacks(t *testing.T) {
-	dst := filepath.Join(t.TempDir(), "poster.jpg")
-	glob := filepath.Join(filepath.Dir(dst), selectionDir, unverifiedPosterPrefix+"*", filepath.Base(dst))
+	dir := filepath.Join(t.TempDir(), "artwork-[x]")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, "poster.jpg")
 	if err := writeAtomicFile(dst, []byte("first")); err != nil {
 		t.Fatal(err)
 	}
@@ -966,13 +969,16 @@ func TestHoldUnverifiedPosterKeepsFirstCopyAndSkipsGeneratedFallbacks(t *testing
 			if err := writeAtomicFile(generatedMarkerPath(dst), nil); err != nil {
 				t.Fatal(err)
 			}
+		} else if err := os.Remove(generatedMarkerPath(dst)); err != nil {
+			t.Fatal(err)
 		}
 		if err := holdUnverifiedPoster(dst); err != nil {
 			t.Fatal(err)
 		}
 	}
-	held, err := filepath.Glob(glob)
-	if err != nil || len(held) != 1 || readSlot(t, held[0]) != "first" {
+	journal := filepath.Join(dir, selectionDir)
+	held, err := os.ReadDir(journal)
+	if err != nil || len(held) != 1 || readSlot(t, filepath.Join(journal, held[0].Name(), filepath.Base(dst))) != "first" {
 		t.Fatalf("held copies = %v, %v, want only the first", held, err)
 	}
 	if got := readSlot(t, dst); got != "generated" {

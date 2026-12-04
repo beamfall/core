@@ -411,10 +411,21 @@ func holdUnverifiedPoster(dst string) error {
 	dir := filepath.Dir(dst)
 	journalDir := filepath.Join(dir, selectionDir)
 	// Keep the first unverified copy; later sweeps must not add more.
-	if held, err := filepath.Glob(filepath.Join(journalDir, unverifiedPosterPrefix+"*", filepath.Base(dst))); err != nil {
+	entries, err := os.ReadDir(journalDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
-	} else if len(held) > 0 {
-		return nil
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), unverifiedPosterPrefix) {
+			continue
+		}
+		_, err := os.Lstat(filepath.Join(journalDir, entry.Name(), filepath.Base(dst)))
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	if err := os.MkdirAll(journalDir, 0o700); err != nil {
 		return err

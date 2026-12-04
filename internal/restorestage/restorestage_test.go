@@ -200,14 +200,41 @@ func TestStageRefusesADifferentIdentityUnlessReplacing(t *testing.T) {
 }
 
 func TestNewRemovesInterruptedScratchCopies(t *testing.T) {
-	dataDir := t.TempDir()
+	parent := t.TempDir()
+	dataDir := filepath.Join(parent, "data-[x]")
 	stale := filepath.Join(dataDir, workPrefix+"left")
-	if err := os.MkdirAll(stale, 0o700); err != nil {
-		t.Fatal(err)
+	unrelated := filepath.Join(parent, "data-x", workPrefix+"left")
+	for _, dir := range []string{stale, unrelated} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	New(dataDir, nil)
 	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
 		t.Fatalf("stale scratch copy kept: %v", err)
+	}
+	if _, err := os.Lstat(unrelated); err != nil {
+		t.Fatalf("scratch in neighboring data directory changed: %v", err)
+	}
+}
+
+func TestRemoveOrphanClaimsUsesLiteralDataDirectory(t *testing.T) {
+	parent := t.TempDir()
+	dataDir := filepath.Join(parent, "data-[x]")
+	const suffix = ".restore-applying-20261114T000000.000000000Z"
+	stale := dataDir + suffix
+	unrelated := filepath.Join(parent, "data-x"+suffix)
+	for _, dir := range []string{stale, unrelated} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	RemoveOrphanClaims(dataDir)
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Fatalf("orphan restore claim kept: %v", err)
+	}
+	if _, err := os.Lstat(unrelated); err != nil {
+		t.Fatalf("neighboring restore claim changed: %v", err)
 	}
 }
 
