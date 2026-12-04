@@ -348,10 +348,16 @@ func TestSearchEntitiesUsesUnsealedCatalogAndReveal(t *testing.T) {
 	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
 		t.Fatal(err)
 	}
+	upsertRelatedEntity(t, st, "entity-encrypted-search", libraryID, "widget", "Zyglotron Studio")
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "widget", FullTextSearchable: true}}); err != nil {
 		t.Fatal(err)
 	}
-	upsertRelatedEntity(t, st, "entity-encrypted-search", libraryID, "widget", "Zyglotron Studio")
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
 	for _, revealed := range []bool{false, true} {
 		items, err := st.SearchEntities(ctx, LibraryFilter{AllLibraries: true, Revealed: revealed}, "zyglotr", 50)
 		want := 0
