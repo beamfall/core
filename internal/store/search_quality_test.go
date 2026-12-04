@@ -332,3 +332,41 @@ func TestIndexedSearchBeyondFuzzyWindow(t *testing.T) {
 		t.Fatalf("revealed keyword search: %v, err %v, want two matches", sourceItemIDs(items), err)
 	}
 }
+
+func TestSearchEntitiesUsesUnsealedCatalogAndReveal(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(ctx, migratedDataDir(t), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	const libraryID LibraryID = "library-archive"
+	cipher := copyEncryptedLibraryDBCipher{}
+	if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RegisterEntityKindPolicies(ctx, []EntityKindPolicy{{Kind: "widget", FullTextSearchable: true}}); err != nil {
+		t.Fatal(err)
+	}
+	upsertRelatedEntity(t, st, "entity-encrypted-search", libraryID, "widget", "Zyglotron Studio")
+	for _, revealed := range []bool{false, true} {
+		items, err := st.SearchEntities(ctx, LibraryFilter{AllLibraries: true, Revealed: revealed}, "zyglotr", 50)
+		want := 0
+		if revealed {
+			want = 1
+		}
+		if err != nil || len(items) != want || want == 1 && (items[0].ID != "entity-encrypted-search" || !items[0].Restricted) {
+			t.Fatalf("search with Reveal=%v: %+v, %v", revealed, items, err)
+		}
+	}
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, cipher); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.SearchEntities(ctx, LibraryFilter{AllLibraries: true, Revealed: true}, "zyglotr", 50)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("search after sealing: %+v, %v", items, err)
+	}
+}

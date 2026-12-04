@@ -309,42 +309,29 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 	if len(matcher.terms) == 0 {
 		return []SourceItem{}, nil
 	}
-	placeholders, libraryArgs := libraryIDPlaceholders(visible)
-	predicate := `e.library_id IN (` + placeholders + `) AND e.trashed_at_ms IS NULL`
-	if kind != "" {
-		predicate += " AND e.kind = ?"
-		libraryArgs = append(libraryArgs, kind)
-	}
+	match := searchPrefixFTSQuery(matcher.terms, " AND ")
+	window := indexedSearchWindow(limit, 0)
+	var public []LibraryID
 	var ranked []rankedSourceItem
-	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
-	indexed, err := s.catalogR.QueryContext(ctx, `
-		SELECT e.id, e.title, e.library_id, entity_fts.fields
-		FROM entity_fts
-		CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+`
-		WHERE entity_fts MATCH ? AND `+predicate+`
-		ORDER BY entity_fts.rowid LIMIT ?
-	`, slices.Concat(filterArgs, []any{searchPrefixFTSQuery(matcher.terms, " AND ")}, libraryArgs, []any{indexedSearchWindow(limit, 0)})...)
-	if err != nil {
-		return nil, err
+	for _, id := range visible {
+		db := s.encryptedDBs[id]
+		if db == nil {
+			public = append(public, id)
+			continue
+		}
+		if db.state != "unsealed-registered" || db.reader == nil {
+			continue
+		}
+		ranked, err = appendRankedEntities(ctx, db.reader, []LibraryID{id}, kind, filterJoins, filterArgs, restricted, matcher, match, window, ranked)
+		if err != nil {
+			return nil, err
+		}
 	}
-	ranked, err = appendRankedEntityRows(indexed, matcher, restricted, ranked)
-	if err != nil {
-		return nil, err
-	}
-	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
-	rows, err := s.catalogR.QueryContext(ctx, `
-		SELECT e.id, e.title, e.library_id, f.fields
-		FROM entity e
-		JOIN entity_fts f ON f.entity_id = e.id`+filterJoins+`
-		WHERE `+predicate+`
-		ORDER BY e.title COLLATE NOCASE, e.id LIMIT ?
-	`, slices.Concat(filterArgs, libraryArgs, []any{fuzzySearchScanLimit})...)
-	if err != nil {
-		return nil, err
-	}
-	ranked, err = appendRankedEntityRows(rows, matcher, restricted, ranked)
-	if err != nil {
-		return nil, err
+	if len(public) > 0 {
+		ranked, err = appendRankedEntities(ctx, s.catalogR, public, kind, filterJoins, filterArgs, restricted, matcher, match, window, ranked)
+		if err != nil {
+			return nil, err
+		}
 	}
 	ranked = dedupeRankedSourceItems(ranked)
 	sortRankedSourceItems(ranked)
@@ -356,6 +343,42 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 		items[i] = item.item
 	}
 	return items, nil
+}
+
+func appendRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryID, kind, filterJoins string, filterArgs []any, restricted map[LibraryID]bool, matcher searchMatcher, match string, window int, ranked []rankedSourceItem) ([]rankedSourceItem, error) {
+	placeholders, libraryArgs := libraryIDPlaceholders(visible)
+	predicate := `e.library_id IN (` + placeholders + `) AND e.trashed_at_ms IS NULL`
+	if kind != "" {
+		predicate += " AND e.kind = ?"
+		libraryArgs = append(libraryArgs, kind)
+	}
+	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
+	indexed, err := reader.QueryContext(ctx, `
+		SELECT e.id, e.title, e.library_id, entity_fts.fields
+		FROM entity_fts
+		CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+`
+		WHERE entity_fts MATCH ? AND `+predicate+`
+		ORDER BY entity_fts.rowid LIMIT ?
+	`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window})...)
+	if err != nil {
+		return nil, err
+	}
+	ranked, err = appendRankedEntityRows(indexed, matcher, restricted, ranked)
+	if err != nil {
+		return nil, err
+	}
+	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
+	rows, err := reader.QueryContext(ctx, `
+		SELECT e.id, e.title, e.library_id, f.fields
+		FROM entity e
+		JOIN entity_fts f ON f.entity_id = e.id`+filterJoins+`
+		WHERE `+predicate+`
+		ORDER BY e.title COLLATE NOCASE, e.id LIMIT ?
+	`, slices.Concat(filterArgs, libraryArgs, []any{fuzzySearchScanLimit})...)
+	if err != nil {
+		return nil, err
+	}
+	return appendRankedEntityRows(rows, matcher, restricted, ranked)
 }
 
 func appendRankedEntityRows(rows *sql.Rows, matcher searchMatcher, restricted map[LibraryID]bool, ranked []rankedSourceItem) ([]rankedSourceItem, error) {
