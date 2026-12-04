@@ -79,6 +79,38 @@ tracked_files() {
   fi
 }
 
+# Only the inert declarations and assertions below belong in a clean scan.
+# Matching the complete line at its specific path keeps surrounding code in scope.
+is_inert_marker() {
+  local kind="$1" path="$2" line="$3"
+  case "$kind:$path" in
+    apple:Tests/BeamfallKitTests/NoClientDRMTests.swift)
+      case "$line" in
+        '/// protection-free media; no FairPlay / content-key session API may be used in'|\
+        '/// app or kit sources, and the apps may not declare a FairPlay entitlement.'|\
+        '        "AVContentKeySession", "AVContentKeyRecipient", "AVContentKeyRequest",'|\
+        '        "AVContentKeyResponse", "FairPlayStreaming", "FairPlay", "Widevine", "PlayReady",')
+          return 0 ;;
+      esac ;;
+    android:app-mobile/src/main/kotlin/com/beamfall/mobile/MultiPartPlayback.kt)
+      case "$line" in
+        'import androidx.media3.exoplayer.drm.DrmSessionManagerProvider'|\
+        '    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = this')
+          return 0 ;;
+      esac ;;
+    android:app-mobile/src/test/kotlin/com/beamfall/mobile/MultiPartPlaybackTest.kt)
+      case "$line" in
+        'import androidx.media3.exoplayer.drm.DrmSessionManagerProvider'|\
+        '        override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider) = apply { providerSet = true }'|\
+        '        assertTrue(factory.setDrmSessionManagerProvider { error("provider must stay unused") } === factory)')
+          return 0 ;;
+      esac ;;
+    android:app-mobile/src/test/kotlin/com/beamfall/mobile/MobileCaptionTracksMediaItemTest.kt)
+      [[ "$line" == '            assertEquals(null, configuration.drmConfiguration)' ]] && return 0 ;;
+  esac
+  return 1
+}
+
 scan_target() {
   local kind="$1" label="$2" root="$3" re
   if [[ ! -d "$root" ]]; then
@@ -116,7 +148,14 @@ scan_target() {
           [[ "$kind" == android && ( "$rel" == *.kt || "$rel" == *.kts || "$rel" == *.gradle || "$rel" == *.xml || "$rel" == *.pro || "$rel" == *.toml || "$rel" == *.lockfile || "$rel" == gradle.lockfile || "$rel" == *.properties ) ]]; }; then
           continue
         fi
-        rg -n -i --color never "$re" "$abs" | sed "s#^#$label:#" || true
+        local hits hit
+        hits="$(rg -n -i --color never "$re" "$abs" || true)"
+        [[ -n "$hits" ]] || continue
+        while IFS= read -r hit; do
+          if ! is_inert_marker "$kind" "$rel" "${hit#*:}"; then
+            printf '%s:%s:%s\n' "$label" "$rel" "$hit"
+          fi
+        done <<<"$hits"
       done
   )"
   if [[ -n "$matches" ]]; then

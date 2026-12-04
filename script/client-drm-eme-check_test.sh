@@ -36,6 +36,22 @@ if "$CHECK" --target "apple:fixture-apple:$TMP/apple" >/dev/null 2>&1; then
 fi
 printf 'import AVFoundation\nlet player = AVPlayer()\n' > "$TMP/apple/Player.swift"
 
+apple_diagnostic="$TMP/apple/Tests/BeamfallKitTests/NoClientDRMTests.swift"
+mkdir -p "$(dirname "$apple_diagnostic")"
+cat >"$apple_diagnostic" <<'SWIFT'
+/// protection-free media; no FairPlay / content-key session API may be used in
+/// app or kit sources, and the apps may not declare a FairPlay entitlement.
+        "AVContentKeySession", "AVContentKeyRecipient", "AVContentKeyRequest",
+        "AVContentKeyResponse", "FairPlayStreaming", "FairPlay", "Widevine", "PlayReady",
+SWIFT
+"$CHECK" --target "apple:fixture-apple:$TMP/apple" >/dev/null
+printf 'let keySession = AVContentKeySession.self\n' >>"$apple_diagnostic"
+if "$CHECK" --target "apple:fixture-apple:$TMP/apple" >/dev/null 2>&1; then
+  echo "client-drm-eme-check_test: additional CDM usage in the diagnostic fixture did not fail" >&2
+  exit 1
+fi
+rm "$apple_diagnostic"
+
 printf 'OTHER_LDFLAGS = "-framework AVContentKeySession";\n' > "$TMP/apple/project.pbxproj"
 if "$CHECK" --target "apple:fixture-apple:$TMP/apple" >/dev/null 2>&1; then
   echo "client-drm-eme-check_test: Apple build CDM marker did not fail" >&2
@@ -63,6 +79,20 @@ if "$CHECK" --target "android:fixture-android:$TMP/android" >/dev/null 2>&1; the
   exit 1
 fi
 rm "$TMP/android/Player.kt"
+
+android_factory="$TMP/android/app-mobile/src/main/kotlin/com/beamfall/mobile/MultiPartPlayback.kt"
+mkdir -p "$(dirname "$android_factory")"
+cat >"$android_factory" <<'KOTLIN'
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = this
+KOTLIN
+"$CHECK" --target "android:fixture-android:$TMP/android" >/dev/null
+printf '        delegate.setDrmSessionManagerProvider(provider)\n' >>"$android_factory"
+if "$CHECK" --target "android:fixture-android:$TMP/android" >/dev/null 2>&1; then
+  echo "client-drm-eme-check_test: forwarding a provider from the required Media3 factory did not fail" >&2
+  exit 1
+fi
+rm "$android_factory"
 
 printf 'dependencies { implementation("androidx.media3:media3-exoplayer-drm:1.4.0") }\n' > "$TMP/android/build.gradle.kts"
 if "$CHECK" --target "android:fixture-android:$TMP/android" >/dev/null 2>&1; then
