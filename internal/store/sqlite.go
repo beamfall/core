@@ -482,17 +482,18 @@ func (opts Options) resolvedSeedProfile() SeedProfile {
 
 // seedData is the small domain-agnostic development catalog for the first app handshake.
 type seedData struct {
-	libraries   []Library
-	profiles    []Profile
-	devices     []Device
-	sessions    []Session
-	media       []Media
-	mediaFiles  []MediaFile
-	mediaFields []seedMediaFields
-	entities    []Entity
-	relations   []EntityRelation
-	markers     []Marker
-	progress    []PlaybackProgress
+	libraryRoots map[LibraryID]string
+	libraries    []Library
+	profiles     []Profile
+	devices      []Device
+	sessions     []Session
+	media        []Media
+	mediaFiles   []MediaFile
+	mediaFields  []seedMediaFields
+	entities     []Entity
+	relations    []EntityRelation
+	markers      []Marker
+	progress     []PlaybackProgress
 	// mediaFileStreams records the per-file stream inventory (video/audio/...)
 	// for seeded Media Files whose playback-info surface must expose real track
 	// data (acceptance profile). insertSeedCatalog replaces the inventory rows
@@ -622,14 +623,19 @@ func developmentSeed() seedData {
 func conformanceSeed(dataDir string) seedData {
 	seed := developmentSeed()
 	mediaDir := filepath.Join(dataDir, "conformance-media")
+	seed.libraryRoots = make(map[LibraryID]string, len(seed.libraries))
 	for _, f := range []struct {
-		mediaID MediaID
-		content byte
+		mediaID   MediaID
+		libraryID LibraryID
+		content   byte
 	}{
-		{"media-alpha", 0x00},
-		{"media-archive", 0x01},
+		{"media-alpha", "library-local", 0x00},
+		{"media-archive", "library-archive", 0x01},
 	} {
-		path := filepath.Join(mediaDir, string(f.mediaID)+".bin")
+		// Register each fixture under its own Library root for descriptor-based serving.
+		root := filepath.Join(mediaDir, string(f.libraryID))
+		seed.libraryRoots[f.libraryID] = root
+		path := filepath.Join(root, string(f.mediaID)+".bin")
 		sum := sha256.Sum256([]byte{f.content})
 		seed.mediaFiles = append(seed.mediaFiles, MediaFile{
 			MediaID:            f.mediaID,
@@ -1251,6 +1257,11 @@ func insertSeedCatalog(ctx context.Context, tx *sql.Tx, seed seedData) error {
 			library.ID, library.Title, library.PluginID, boolInt(library.IsRestricted),
 		); err != nil {
 			return err
+		}
+		if root, ok := seed.libraryRoots[library.ID]; ok {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO library_roots(library_id, root) VALUES (?, ?)", library.ID, root); err != nil {
+				return err
+			}
 		}
 	}
 	for _, profile := range seed.profiles {

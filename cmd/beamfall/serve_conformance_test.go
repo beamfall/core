@@ -67,6 +67,66 @@ func TestServeConformanceServesCorpusGoldenOverHTTP(t *testing.T) {
 	}
 }
 
+// TestServeConformanceStreamsSeededMediaOverHTTP exercises the actual bytes,
+// including the trusted Library root requirement, after playback-info signs a URL.
+func TestServeConformanceStreamsSeededMediaOverHTTP(t *testing.T) {
+	base := "http://" + bootConformanceCorpusServer(t)
+	client := &http.Client{Timeout: 5 * time.Second}
+	infoReq, err := http.NewRequest(http.MethodPost, base+"/api/playback-info", strings.NewReader(
+		`{"mediaID":"media-alpha","capabilityProfile":{"client":"conformance","containers":["mp4"],"directCodecs":["h264"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	infoReq.Header.Set("X-Beamfall-Session", "session-revealed")
+	infoReq.Header.Set("X-Beamfall-Device", "device-tv")
+	infoReq.Header.Set("X-Beamfall-Device-Secret", "dev-tv-secret")
+	infoReq.Header.Set("Content-Type", "application/json")
+	infoResp, err := client.Do(infoReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer infoResp.Body.Close()
+	if infoResp.StatusCode != http.StatusOK {
+		t.Fatalf("playback-info status = %d", infoResp.StatusCode)
+	}
+	var info struct {
+		Streams []struct {
+			Kind string
+			URL  string
+		}
+	}
+	if err := json.NewDecoder(infoResp.Body).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	for _, stream := range info.Streams {
+		if stream.Kind != "direct-play" {
+			continue
+		}
+		req, err := http.NewRequest(http.MethodGet, base+stream.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Range", "bytes=0-0")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusPartialContent || len(data) != 1 || data[0] != 0 {
+			t.Fatalf("direct stream status = %d, bytes = %x; want 206 and 00", resp.StatusCode, data)
+		}
+		if got := resp.Header.Get("Content-Type"); got != "video/mp4" {
+			t.Fatalf("direct stream content type = %q; want video/mp4", got)
+		}
+		return
+	}
+	t.Fatal("playback-info did not return a direct stream")
+}
+
 // TestServeConformanceServesManifestGoldenOverHTTP is the manifest sibling of
 // the playback-info e2e: it boots the conformance corpus over a real HTTP
 // listener and asserts GET /api/manifest matches the committed revealed-adult
