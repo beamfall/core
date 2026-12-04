@@ -372,7 +372,7 @@ func TestBackupIngestScratchSweepUsesLiteralDataDirectory(t *testing.T) {
 	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("orphan plaintext kept: %v", err)
 	}
-	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "fixture" {
+	if got, err := os.ReadFile(unrelated); err != nil || string(got) != "fixture" { // #nosec G304 -- unrelated is a fixture under t.TempDir.
 		t.Fatalf("neighboring scratch changed: %q, %v", got, err)
 	}
 }
