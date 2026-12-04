@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"math"
 	"slices"
 	"sort"
@@ -610,29 +611,46 @@ func (s *Store) browseRatingsLocked(ctx context.Context, profileID ProfileID, ki
 // order.
 func libraryBrowseEntityTitles(ctx context.Context, reader *sql.DB, kind string, visible []LibraryID, candidates []libraryBrowseCandidate, includeMembers bool) (LibraryBrowseEntityFacet, error) {
 	facet := LibraryBrowseEntityFacet{Kind: kind, Titles: []string{}, Counts: []int{}}
-	placeholders := make([]string, len(visible))
-	args := make([]any, 0, len(visible)+1)
-	args = append(args, kind)
-	for i, id := range visible {
-		placeholders[i] = "?"
-		args = append(args, id)
+	if len(candidates) == 0 {
+		return facet, nil
 	}
-	// #nosec G202 -- only generated placeholders are interpolated.
+	libraries, libraryArgs := libraryIDPlaceholders(visible)
+	shown := make(map[MediaID]bool, len(candidates))
+	for _, candidate := range candidates {
+		shown[candidate.item.ID] = true
+	}
+
+	from := "entity e JOIN entity_relation r ON r.from_entity_id = e.id"
+	args := []any{kind}
+	// Drive a narrow browse from the candidate Media's reverse links. A
+	// large browse still scans the chosen kind's links once.
+	const maxCandidateDrivenFacet = 512
+	if len(shown) <= maxCandidateDrivenFacet {
+		ids := make([]MediaID, 0, len(shown))
+		for id := range shown {
+			ids = append(ids, id)
+		}
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return facet, err
+		}
+		from = `json_each(?) c
+			CROSS JOIN entity_relation r ON r.to_media_id = c.value
+			CROSS JOIN entity e ON e.id = r.from_entity_id`
+		args = []any{string(encoded), kind}
+	}
+	args = append(args, libraryArgs...)
+	// #nosec G202 -- fixed joins, generated placeholders and bound scope.
 	rows, err := reader.QueryContext(ctx, `
 		SELECT e.title, r.to_media_id
-		FROM entity e
-		JOIN entity_relation r ON r.from_entity_id = e.id
-		WHERE e.kind = ? AND e.library_id IN (`+strings.Join(placeholders, ", ")+`)
+		FROM `+from+`
+		WHERE e.kind = ? AND e.library_id IN (`+libraries+`)
 		  AND e.trashed_at_ms IS NULL AND r.to_media_id IS NOT NULL
 	`, args...)
 	if err != nil {
 		return facet, err
 	}
 	defer rows.Close()
-	shown := make(map[MediaID]bool, len(candidates))
-	for _, c := range candidates {
-		shown[c.item.ID] = true
-	}
 	// Two Entities may share a title; a Media reaching both counts once.
 	reached := map[string]map[MediaID]bool{}
 	for rows.Next() {
