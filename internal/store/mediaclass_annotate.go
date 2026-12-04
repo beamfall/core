@@ -317,8 +317,28 @@ func readEntityCardFacts(ctx context.Context, reader *sql.DB, ids, field string,
 	}
 	args = append(args, libraryArgs...)
 	args = append(args, certArgs...)
+	query := reader.QueryContext
+	if field == "" && certClause == "" {
+		// Probe and aggregate in the same snapshot. Keep the aggregate's
+		// relation-first plan when dated Media is present.
+		tx, err := reader.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var haveYears bool
+		// #nosec G202 -- library IDs are bound to generated placeholders.
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM media INDEXED BY media_library_live_year_idx
+			WHERE library_id IN (`+libraries+`) AND year > 0 AND trashed_at_ms IS NULL
+		)`, libraryArgs...).Scan(&haveYears)
+		if err != nil || !haveYears {
+			return err
+		}
+		query = tx.QueryContext
+	}
 	// #nosec G202 -- fixed fragments, placeholders and closed certification SQL.
-	rows, err := reader.QueryContext(ctx, `
+	rows, err := query(ctx, `
 		SELECT r.from_entity_id, MIN(CASE WHEN m.year > 0 THEN m.year END),
 		       `+textColumns+`
 		FROM entity_relation r

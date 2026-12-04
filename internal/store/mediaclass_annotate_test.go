@@ -107,6 +107,27 @@ func TestSectionSourceEntityYears(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("undated-library", func(t *testing.T) {
+		if _, err := st.catalogW.ExecContext(ctx, `UPDATE media SET year = NULL WHERE library_id = ?`, lib.ID); err != nil {
+			t.Fatal(err)
+		}
+		query := SourceQuery{Kind: "entity-items", EntityKind: "lid", LibraryID: lib.ID}
+		filter := LibraryFilter{AllLibraries: true, Revealed: true}
+		checkYears := func(want int) {
+			t.Helper()
+			items := mustSourceItems(t, st, filter, query)
+			if len(items) != 3 || items[0].ID != "entity-lid-1" || items[0].Year != want || items[1].Year != 0 || items[2].Year != 0 {
+				t.Fatalf("scoped entity cards = %+v, want first year %d and no other years", items, want)
+			}
+		}
+		checkYears(0) // The other Library still has dated Media.
+		year := 2023
+		if err := st.UpdateMediaMetadata(ctx, media["a"], MediaMetadata{Year: &year}); err != nil {
+			t.Fatal(err)
+		}
+		checkYears(year)
+	})
 }
 
 func TestSectionSourceEntityYearsReadOpenEncryptedCatalog(t *testing.T) {
