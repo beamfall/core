@@ -2,7 +2,6 @@ package playback
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -905,11 +904,7 @@ func TestEvictPrecomputedRenditionsCleansUpCommittedPartialEviction(t *testing.T
 	insertPrecomputeCacheRow(t, st, mediaID, "old-partial", oldPath, 100, now)
 	insertPrecomputeCacheRow(t, st, mediaID, "later-partial", laterPath, 100, now.Add(time.Second))
 
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "db", "catalog.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := storetest.OpenDataDirDB(t, dataDir, "catalog.db")
 	if _, err := db.ExecContext(ctx, `
 		CREATE TRIGGER stop_second_eviction BEFORE UPDATE OF status ON playback_rendition
 		WHEN NEW.id = 'later-partial' AND NEW.status = 'evicted'
