@@ -17,7 +17,7 @@
 #            so the gate proves the detector is live.
 #   full   — the nightly tier. `-race ./...` over everything, with a raised
 #            per-package timeout and capped -p/-parallel so graph/store finish.
-#   full-lane — one part of the full CI matrix (graph, store, or other).
+#   full-lane — one part of the full CI matrix (graph, store-1 through store-4, or other).
 #
 # Usage: script/race-test.sh {short|full|full-lane graph|full-lane store|full-lane other}
 set -euo pipefail
@@ -725,10 +725,28 @@ PY
   full|full-lane)
     require_c_toolchain
     packages=(./...)
+    selectors=()
     if [[ "$mode" == full-lane ]]; then
       case "${2:-}" in
         graph|store)
           packages=("./internal/$2")
+          ;;
+        store-[1-4])
+          packages=(./internal/store)
+          discovered="$(CGO_ENABLED=1 go test -race -list '^(Test|Fuzz|Example)' "${packages[@]}")"
+          selector="$(python3 -c '
+import re
+import sys
+
+names = sorted({name for name in sys.stdin.read().splitlines()
+                if re.fullmatch(r"(?:Test|Fuzz|Example)\w*", name)})
+shard = int(sys.argv[1]) - 1
+selected = names[shard::4]
+if not selected:
+    raise SystemExit("ERROR: the store race shard discovered no tests")
+print("^(" + "|".join(map(re.escape, selected)) + ")$")
+' "${2#store-}" <<<"$discovered")"
+          selectors=(-run "$selector")
           ;;
         other)
           discovered="$(CGO_ENABLED=1 go list ./...)"
@@ -745,7 +763,7 @@ PY
           fi
           ;;
         *)
-          echo "usage: $0 full-lane {graph|store|other}" >&2
+          echo "usage: $0 full-lane {graph|store|store-[1-4]|other}" >&2
           exit 2
           ;;
       esac
@@ -756,7 +774,7 @@ PY
     # not thrash the runner into the timeout. Measured under these flags:
     # graph ~564s, store ~817s on an M-series dev box; the 1800s per-test budget
     # leaves headroom for the slower shared CI runners.
-    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s "${packages[@]}"
+    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s "${selectors[@]}" "${packages[@]}"
     ;;
   *)
     echo "usage: $0 {short|full|full-lane {graph|store|other}}" >&2
