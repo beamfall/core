@@ -143,7 +143,12 @@ test("shell, service worker, keyboard, and HLS selection stay browser-compatible
   await page.getByRole("button", { name: "Playback details" }).click();
   const dialog = page.getByRole("dialog", { name: "Sample Media", exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(browserName === "webkit" ? "Native HLS" : "hls.js");
+  const prefersNativeHls = await page.evaluate(
+    () =>
+      navigator.vendor === "Apple Computer, Inc." &&
+      document.createElement("video").canPlayType("application/vnd.apple.mpegurl") !== "",
+  );
+  await expect(dialog).toContainText(prefersNativeHls ? "Native HLS" : "hls.js");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
@@ -183,6 +188,8 @@ test("migrated menu, dialog, listbox, and combobox keep axe and keyboard ARIA co
   const subtitlesOff = listbox.getByRole("option", { name: "Subtitles off", exact: true });
   await expect(spanish).toBeVisible();
   await expect(english).toBeVisible();
+  // Opening the portalled listbox moves focus asynchronously in WebKit.
+  await expect(listbox.getByRole("option").and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Home");
   await expect(subtitlesOff).toBeFocused();
   // The browser can supply its own tracks alongside the fixture tracks.
