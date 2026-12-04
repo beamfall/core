@@ -299,20 +299,34 @@ func (s *Store) annotateEntityCardsLocked(ctx context.Context, filter LibraryFil
 
 func readEntityCardFacts(ctx context.Context, reader *sql.DB, ids, field string, libraryIDs []LibraryID, certClause string, certArgs []any, years map[MediaID]int, votes map[MediaID]map[string]int) error {
 	libraries, libraryArgs := libraryIDPlaceholders(libraryIDs)
-	args := append([]any{field, ids}, libraryArgs...)
+	textColumns := "NULL, 0"
+	textJoin := ""
+	// Read the requested card relations by ID before visiting Media. A
+	// library-first plan can walk every Media row to annotate one page.
+	mediaJoin := "CROSS JOIN"
+	groupBy := "r.from_entity_id"
+	args := []any{ids}
+	if field != "" {
+		mediaJoin = "JOIN"
+		textColumns = "NULLIF(f.value, ''), COUNT(DISTINCT m.id)"
+		textJoin = `
+		LEFT JOIN media_field_text f ON f.media_id = m.id AND f.field = ? AND f.field_type = 'text'
+		  AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = m.id AND mf.missing_at_ms IS NULL)`
+		groupBy += ", NULLIF(f.value, '')"
+		args = []any{field, ids}
+	}
+	args = append(args, libraryArgs...)
 	args = append(args, certArgs...)
-	// #nosec G202 -- only generated placeholders and closed certification SQL are interpolated.
+	// #nosec G202 -- fixed fragments, placeholders and closed certification SQL.
 	rows, err := reader.QueryContext(ctx, `
 		SELECT r.from_entity_id, MIN(CASE WHEN m.year > 0 THEN m.year END),
-		       NULLIF(f.value, ''), COUNT(DISTINCT m.id)
+		       `+textColumns+`
 		FROM entity_relation r
-		JOIN media m ON m.id = r.to_media_id
-		LEFT JOIN media_field_text f ON f.media_id = m.id AND f.field = ? AND f.field_type = 'text'
-		  AND EXISTS (SELECT 1 FROM media_file mf WHERE mf.media_id = m.id AND mf.missing_at_ms IS NULL)
+		`+mediaJoin+` media m ON m.id = r.to_media_id`+textJoin+`
 		WHERE r.from_entity_id IN (SELECT value FROM json_each(?))
 		  AND m.library_id IN (`+libraries+`)
 		  AND m.trashed_at_ms IS NULL`+certClause+`
-		GROUP BY r.from_entity_id, NULLIF(f.value, '')`, args...)
+		GROUP BY `+groupBy, args...)
 	if err != nil {
 		return err
 	}
