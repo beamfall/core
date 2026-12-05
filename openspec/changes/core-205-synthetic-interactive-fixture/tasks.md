@@ -1,0 +1,13 @@
+## 1. Contract
+
+- [x] 1.1 Specify the isolated deterministic frame, marker, timestamp, and resource bounds.
+
+## 2. Fixture
+
+- [ ] 2.1 Add the bounded synthetic producer and marker decoder.
+- [ ] 2.2 Add causal trace, replay, corruption, capacity, and deterministic-frame tests.
+
+## 3. Verification
+
+- [ ] 3.1 Run strict OpenSpec validation, focused tests, formatting, vet, and static diff checks.
+- [ ] 3.2 Keep production wiring and the future transport benchmark explicitly out of this slice.
