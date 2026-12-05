@@ -22,14 +22,16 @@ the fixed proxy network whose CIDR is declared in `BEAMFALL_KNOWN_PROXIES`.
 The public Compose profile SHALL run Caddy with a read-only image filesystem. It SHALL mount only
 the certificate/state path `/data` and runtime config path `/config` as writable persistent named
 volumes, SHALL mount the Caddyfile read-only, and SHALL provide `/tmp` as a bounded tmpfs with
-execution, device and set-id semantics disabled.
+execution, device and set-id semantics disabled. Runtime-managed pseudo-filesystems such as `/dev`
+and `/dev/shm` MAY remain writable, but SHALL remain ephemeral rather than persistent storage.
 
 #### Scenario: Caddy provisions or renews a certificate
 
 - **WHEN** Caddy writes certificate state or generated runtime configuration
 - **THEN** those writes succeed only under `/data` or `/config` and survive container recreation
 
-#### Scenario: A compromised proxy writes outside its state paths
+#### Scenario: A compromised proxy attempts persistence outside its state paths
 
-- **WHEN** a process attempts to persist a file elsewhere in the container filesystem
-- **THEN** the write fails except for bounded, non-persistent scratch data under `/tmp`
+- **WHEN** a process attempts to persist a file outside `/data` or `/config`
+- **THEN** the read-only image filesystem prevents persistence, while writes to `/tmp` or
+  runtime-managed pseudo-filesystems remain ephemeral

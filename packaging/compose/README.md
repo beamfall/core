@@ -66,6 +66,8 @@ The proxy drops every Linux capability except `NET_BIND_SERVICE`, forbids
 privilege escalation, and runs with a read-only image filesystem. Only its
 named `/data` and `/config` volumes remain writable for certificates and Caddy
 runtime state; `/tmp` is a bounded, non-executable in-memory scratch mount.
+Docker-managed pseudo-filesystems such as `/dev` and `/dev/shm` remain ephemeral;
+they are not additional persistent storage.
 Back up the `/data` volume with the server state so certificate-account state
 survives a host loss. Caddy intentionally remains root inside the container:
 the official image must bind ports 80/443 and initialise fresh root-owned named

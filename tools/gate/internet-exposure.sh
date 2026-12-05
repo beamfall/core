@@ -39,7 +39,7 @@ security_opt="$(sed -n '/^    security_opt:$/,/^    [a-z_].*:/{s/^      - //p;}'
   emit "public proxy must prohibit privilege escalation"
 tmpfs="$(sed -n '/^    tmpfs:$/,/^    [a-z_].*:/{s/^      - //p;}' packaging/compose/compose.public.yml)"
 [[ "$tmpfs" == "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777" ]] ||
-  emit "public proxy must have only bounded, non-executable tmpfs scratch"
+  emit "public proxy must declare bounded, non-executable /tmp scratch"
 grep -q 'test: \["CMD", "caddy", "validate"' packaging/compose/compose.public.yml ||
   emit "public proxy must validate its effective Caddy configuration in its healthcheck"
 for mount in './Caddyfile:/etc/caddy/Caddyfile:ro' 'beamfall-caddy-data:/data' 'beamfall-caddy-config:/config'; do

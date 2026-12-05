@@ -6,16 +6,17 @@ Ticket: CORE-0192 (`queue:core:main`).
 
 The opt-in public Compose profile terminates Internet-facing TLS in a digest-pinned Caddy image,
 but leaves that container with Docker's default capability set and a writable root filesystem.
-Compromise of the proxy should expose only the two certificate/config volumes and the one low-port
-bind capability that the official image needs.
+Compromise of the proxy should expose only the two certificate/config volumes as persistent
+writable storage and the one low-port bind capability that the official image needs.
 
 ## What Changes
 
 - Drop every Linux capability and restore only `NET_BIND_SERVICE`, and prohibit privilege
   escalation with `no-new-privileges`.
 - Make the image root filesystem read-only. Keep Caddy's documented `/data` and `/config` named
-  volumes writable, keep the Caddyfile read-only, and provide a bounded, non-executable `/tmp`
-  tmpfs for library/runtime scratch files.
+  volumes as the only persistent writable mounts, keep the Caddyfile read-only, and provide a
+  bounded, non-executable `/tmp` tmpfs for library/runtime scratch files. Docker-managed pseudo-
+  filesystems such as `/dev` and `/dev/shm` remain ephemeral and do not provide persistence.
 - Add deployment-contract checks for the confinement, writable paths, public ports and all three
   hardware-overlay renderings.
 - Document the confinement and why the official image remains root for fresh-volume and low-port
