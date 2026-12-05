@@ -234,11 +234,12 @@ type LoudnessInfo struct {
 
 // VideoCodecCap is the direct-play envelope for one video codec. MaxHeight 0
 // means "no resolution ceiling", MaxBitrate 0 means "no bitrate ceiling", and
-// MaxLevel 0 means "no level ceiling". MaxBitrate is bits per second on the
-// wire and is checked only when the file size and duration are known. MaxLevel
-// uses ffprobe's integer level scale (H.264 4.1 => 41, HEVC 5.1 => 153) and is
-// checked only when the source stream reports a level. Profile matching is
-// case-insensitive on the ffprobe profile string ("Main 10", "High").
+// MaxLevel 0 means "no level ceiling". MaxBitrate is whole-stream bits per
+// second on the wire: direct playback checks it when source size and duration
+// are known, while live/cached HLS checks its advertised or persisted peak.
+// MaxLevel uses ffprobe's integer level scale (H.264 4.1 => 41, HEVC 5.1 =>
+// 153) and is checked only when the source stream reports a level. Profile
+// matching is case-insensitive on the ffprobe profile string ("Main 10", "High").
 type VideoCodecCap struct {
 	Codec      string   `json:"codec"`
 	Profiles   []string `json:"profiles,omitempty"`
@@ -2207,7 +2208,13 @@ func precomputedRenditionCompatible(ctx context.Context, r store.PlaybackRenditi
 		if !ok {
 			return false
 		}
-		return cap.MaxHeight <= 0 || r.Height <= cap.MaxHeight
+		if cap.MaxHeight > 0 && r.Height > cap.MaxHeight {
+			return false
+		}
+		// A positive decoder ceiling is a whole on-wire peak, not a video-only
+		// target. Ready renditions persist that peak in Bandwidth; legacy/invalid
+		// rows without one fail closed rather than claiming they fit.
+		return cap.MaxBitrate <= 0 || (r.Bandwidth > 0 && r.Bandwidth <= cap.MaxBitrate)
 	}
 	if len(profile.DirectCodecs) > 0 && !containsFold(profile.DirectCodecs, r.Codec) {
 		return false
@@ -2277,6 +2284,24 @@ func clientLadderCeiling(profile CapabilityProfile) int {
 	return ceiling
 }
 
+// clientLadderBitrate is the H.264 ladder's whole-variant decode ceiling. An
+// explicit H.264 capability governs directly; legacy profiles without one use
+// the tightest declared positive codec ceiling, matching clientLadderCeiling's
+// compatibility fallback.
+func clientLadderBitrate(profile CapabilityProfile) int {
+	if cap, ok := videoCodecCap(profile.VideoCodecs, "h264"); ok {
+		return cap.MaxBitrate
+	}
+	ceiling := 0
+	for _, c := range profile.VideoCodecs {
+		if c.MaxBitrate <= 0 {
+			continue
+		}
+		ceiling = minNonZero(ceiling, c.MaxBitrate)
+	}
+	return ceiling
+}
+
 // ladderCaps resolves the transcode ladder's ceilings. The quirk overlay is
 // applied HERE rather than laundered through the CapabilityProfile: a legacy
 // profile with an empty VideoCodecs has nowhere to store a ceiling, ladderCaps
@@ -2285,19 +2310,24 @@ func clientLadderCeiling(profile CapabilityProfile) int {
 // has to leave the transcode TARGET, or the transcode re-emits exactly what the
 // veto refused — HEVC has a grant channel (HLSHEVC) and is excluded here.
 func (s *Service) ladderCaps(profile CapabilityProfile, ov quirkOverlay, audio ffmpeg.AudioProfile, adjusted bool) ladderCaps {
-	caps := ladderCaps{ClientMaxHeight: clientLadderCeiling(profile)}
+	caps := ladderCaps{
+		ClientMaxHeight: clientLadderCeiling(profile),
+		H264MaxBitrate:  clientLadderBitrate(profile),
+	}
 	if s.sessions != nil && s.sessions.SupportsTranscodeCodec("hevc") && !ov.deniesVideoCodec("hevc") {
 		if cap, ok := videoCodecCap(profile.VideoCodecs, "hevc"); ok {
 			caps.HEVC = true
 			caps.HEVCMaxHeight = cap.MaxHeight
+			caps.HEVCMaxBitrate = cap.MaxBitrate
 		}
 	}
-	// A bitrate cap is exactly expressible as a height ceiling because the rung
-	// vocabulary is closed and fixed, so no new streamtoken.Grant field is
-	// needed: withHLSLadderGrant/LadderCapsFromGrant already round-trip both
-	// heights and the byte layer reconstructs the identical rung set.
-	// Each codec takes its own rung heights: an HEVC rung fits more picture
-	// under the same cap than the H.264 rung of that height.
+	// Quirk and remote-policy ceilings bind every emitted codec. Keep the exact
+	// whole-variant limit as well as the derived height so a future ladder change
+	// cannot silently escape the cap.
+	caps.H264MaxBitrate = minNonZero(caps.H264MaxBitrate, ov.maxBitrate())
+	if caps.HEVC {
+		caps.HEVCMaxBitrate = minNonZero(caps.HEVCMaxBitrate, ov.maxBitrate())
+	}
 	caps.ClientMaxHeight = minNonZero(caps.ClientMaxHeight, ov.heightCeilingFor(audio, adjusted))
 	caps.HEVCMaxHeight = minNonZero(caps.HEVCMaxHeight, ov.hevcHeightCeilingFor(audio, adjusted))
 	return caps
@@ -2667,16 +2697,20 @@ func withHLSAudioGrant(grant streamtoken.Grant, audio ffmpeg.AudioProfile) strea
 
 func withHLSLadderGrant(grant streamtoken.Grant, caps ladderCaps) streamtoken.Grant {
 	grant.HLSClientMaxHeight = caps.ClientMaxHeight
+	grant.HLSH264MaxBitrate = caps.H264MaxBitrate
 	grant.HLSHEVC = caps.HEVC
 	grant.HLSHEVCMaxHeight = caps.HEVCMaxHeight
+	grant.HLSHEVCMaxBitrate = caps.HEVCMaxBitrate
 	return grant
 }
 
 func LadderCapsFromGrant(grant streamtoken.Grant) ladderCaps {
 	return ladderCaps{
 		ClientMaxHeight: grant.HLSClientMaxHeight,
+		H264MaxBitrate:  grant.HLSH264MaxBitrate,
 		HEVC:            grant.HLSHEVC,
 		HEVCMaxHeight:   grant.HLSHEVCMaxHeight,
+		HEVCMaxBitrate:  grant.HLSHEVCMaxBitrate,
 	}
 }
 

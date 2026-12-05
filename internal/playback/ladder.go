@@ -49,8 +49,10 @@ var hevcLadderRungs = []Rung{
 
 type ladderCaps struct {
 	ClientMaxHeight int
+	H264MaxBitrate  int
 	HEVC            bool
 	HEVCMaxHeight   int
+	HEVCMaxBitrate  int
 }
 
 // sourceRungID names the single rung offered when the source dimensions are
@@ -217,9 +219,13 @@ func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio f
 		if fitHeight <= 0 {
 			continue // never advertise above the source or the client ceiling
 		}
+		bandwidth := bandwidthForAudio(rung.VideoKbps, audio, adjusted)
+		if maxBitrate := rungMaxBitrate(caps, rung.Codec); maxBitrate > 0 && bandwidth > maxBitrate {
+			continue
+		}
 		rung.Height = fitHeight
 		rung.Width = rungWidth(sourceWidth, sourceHeight, rung.Height)
-		rung.Bandwidth = bandwidthForAudio(rung.VideoKbps, audio, adjusted)
+		rung.Bandwidth = bandwidth
 		rungs = append(rungs, rung)
 	}
 	if len(rungs) == 0 {
@@ -227,6 +233,9 @@ func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio f
 		ceiling := sourceHeight
 		if caps.ClientMaxHeight > 0 && caps.ClientMaxHeight < ceiling {
 			ceiling = caps.ClientMaxHeight
+		}
+		if lowest.Height < ceiling {
+			ceiling = lowest.Height
 		}
 		rungs = []Rung{{
 			ID:        fmt.Sprintf("%dp", ceiling),
@@ -288,11 +297,11 @@ func unknownDimensionRung(caps ladderCaps) Rung {
 }
 
 func unknownDimensionRungAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) Rung {
-	if caps.ClientMaxHeight <= 0 {
+	if caps.ClientMaxHeight <= 0 && caps.H264MaxBitrate <= 0 && caps.HEVCMaxHeight <= 0 && caps.HEVCMaxBitrate <= 0 {
 		top := h264LadderRungs[0]
 		return Rung{ID: sourceRungID, VideoKbps: top.VideoKbps, Bandwidth: bandwidthForAudio(top.VideoKbps, audio, adjusted)}
 	}
-	rung, ceiling := bestRungWithinCaps(caps)
+	rung, ceiling := bestRungWithinCapsAudio(caps, audio, adjusted)
 	rung.ID = fmt.Sprintf("%dp", ceiling)
 	rung.Height = ceiling
 	rung.Width = 0
@@ -306,16 +315,39 @@ func unknownDimensionRungAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjus
 // in rungsForLadder exactly, so a sub-480 cap is bounded on a probe-less source
 // just as it is on a measured one.
 func bestRungWithinCaps(caps ladderCaps) (Rung, int) {
+	return bestRungWithinCapsAudio(caps, ffmpeg.AudioProfile{}, false)
+}
+
+func bestRungWithinCapsAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) (Rung, int) {
 	for _, rung := range ladderVocabulary(caps.HEVC) {
-		ceiling := caps.ClientMaxHeight
-		if rung.Codec == "hevc" && caps.HEVCMaxHeight > 0 && caps.HEVCMaxHeight < ceiling {
-			ceiling = caps.HEVCMaxHeight
+		ceiling := rung.Height
+		switch rung.Codec {
+		case "hevc":
+			if caps.HEVCMaxHeight > 0 && caps.HEVCMaxHeight < ceiling {
+				ceiling = caps.HEVCMaxHeight
+			}
+		default:
+			if caps.ClientMaxHeight > 0 && caps.ClientMaxHeight < ceiling {
+				ceiling = caps.ClientMaxHeight
+			}
 		}
-		if rung.Height <= ceiling {
+		if rung.Height <= ceiling && (rungMaxBitrate(caps, rung.Codec) <= 0 || bandwidthForAudio(rung.VideoKbps, audio, adjusted) <= rungMaxBitrate(caps, rung.Codec)) {
 			return rung, ceiling
 		}
 	}
-	return h264LadderRungs[len(h264LadderRungs)-1], caps.ClientMaxHeight
+	lowest := h264LadderRungs[len(h264LadderRungs)-1]
+	ceiling := lowest.Height
+	if caps.ClientMaxHeight > 0 && caps.ClientMaxHeight < ceiling {
+		ceiling = caps.ClientMaxHeight
+	}
+	return lowest, ceiling
+}
+
+func rungMaxBitrate(caps ladderCaps, codec string) int {
+	if codec == "hevc" {
+		return caps.HEVCMaxBitrate
+	}
+	return caps.H264MaxBitrate
 }
 
 func ladderVocabulary(hevc bool) []Rung {
