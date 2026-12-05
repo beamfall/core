@@ -388,7 +388,7 @@ func (h *HTTPHandlers) Key(w http.ResponseWriter, r *http.Request) {
 		)
 		return
 	}
-	if len(pack.WrappedCEK) != WrappedEnvelopeSize {
+	if err := validateStoredWrappedEnvelope(pack.WrappedCEK); err != nil {
 		h.writeKeyError(w, r, scope, http.StatusNotFound, "no key material", AuditError)
 		return
 	}

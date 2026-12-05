@@ -134,6 +134,7 @@ func (s *Service) RetryBuild(ctx context.Context, scope auth.Scope, id store.Off
 	payload, err := BuildJobPayloadFor(scope, BuildPackRequest{
 		TargetKind: job.TargetKind, TargetRef: job.TargetRef, ExpiresAt: job.ExpiresAt,
 		DevicePublicKey: job.DevicePublicKey, DeviceAttestation: job.DeviceAttestation,
+		WrapSuite: job.WrapSuite, HybridDevicePublicKey: job.HybridDevicePublicKey,
 		SelectedVersions: job.SelectedVersions, Quality: job.Quality, PackID: id,
 		ManifestParts: job.ManifestParts,
 	})

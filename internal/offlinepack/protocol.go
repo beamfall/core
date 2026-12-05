@@ -393,16 +393,16 @@ func ValidateManifestClaims(c ManifestClaims) error {
 		c.DeviceEnrollmentID == "" || c.DeviceKeyThumbprint == "" || c.ManifestRevision == 0 ||
 		!validDigest(c.ManifestSHA256) || !validDigest(c.GrantScopeSHA256) ||
 		c.PackExpiresAt <= 0 || !sortedUniqueNonEmpty(c.LibraryIDs) ||
-		c.Wrap.Suite != WrapSuite || c.Wrap.DeviceKID != c.DeviceKeyThumbprint ||
+		!supportedWrapSuite(c.Wrap.Suite) || c.Wrap.DeviceKID != c.DeviceKeyThumbprint ||
 		!validDigest(c.Wrap.EnvelopeSHA256) || len(c.Items) == 0 || len(c.Items) > MaxManifestItems ||
 		!validManifestMarkerBudget(c.Items) {
 		return ErrInvalidEnvelope
 	}
-	envelope, err := DecodeWrappedEnvelope(c.Wrap.Envelope)
+	envelope, err := DecodeWrappedEnvelopeForSuite(c.Wrap.Suite, c.Wrap.Envelope)
 	if err != nil {
 		return ErrInvalidEnvelope
 	}
-	envelopeDigest, err := WrappedEnvelopeSHA256(envelope)
+	envelopeDigest, err := wrappedEnvelopeSHA256ForSuite(c.Wrap.Suite, envelope)
 	if err != nil || envelopeDigest != c.Wrap.EnvelopeSHA256 {
 		return ErrInvalidEnvelope
 	}
@@ -435,7 +435,7 @@ func validateManifestBinding(c ManifestBinding) error {
 	if c.V != 1 || c.Iss == "" || c.Aud != OfflinePackAudience || c.PackID == "" || c.ProfileID == "" ||
 		!sortedUniqueNonEmpty(c.LibraryIDs) || c.DeviceEnrollmentID == "" || c.DeviceKeyThumbprint == "" ||
 		c.ManifestRevision == 0 || c.PackExpiresAt <= 0 || len(c.Items) == 0 ||
-		len(c.Items) > MaxManifestItems || c.WrapSuite != WrapSuite || !validManifestMarkerBudget(c.Items) {
+		len(c.Items) > MaxManifestItems || !supportedWrapSuite(c.WrapSuite) || !validManifestMarkerBudget(c.Items) {
 		return ErrInvalidEnvelope
 	}
 	for _, item := range c.Items {
