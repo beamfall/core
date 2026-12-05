@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
@@ -52,7 +52,7 @@ const activePlugin: PluginStandingFixture = {
   config: [
     {
       name: "baseURL",
-      type: "string",
+      type: "url",
       label: "Base URL",
       required: true,
       value: "https://meta.example.org",
@@ -60,10 +60,10 @@ const activePlugin: PluginStandingFixture = {
     },
     {
       name: "fetchArtwork",
-      type: "bool",
+      type: "flag",
       label: "Fetch artwork",
       required: false,
-      value: "true",
+      value: "1",
       configured: true,
     },
   ],
@@ -699,6 +699,85 @@ describe("Plugins", () => {
         [],
       ),
     );
+  });
+
+  it("preserves flag and number JSON scalar types when saving config", async () => {
+    const user = userEvent.setup();
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...activePlugin,
+          config: [
+            ...(activePlugin.config ?? []),
+            {
+              name: "limit",
+              type: "number",
+              label: "Result limit",
+              required: true,
+              value: "12",
+              configured: true,
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel();
+    await openDetails();
+
+    const flag = screen.getByRole("switch", { name: "Fetch artwork" });
+    expect(flag).toBeChecked();
+    await user.click(flag);
+    const limit = screen.getByLabelText("Result limit");
+    expect(limit).toHaveAttribute("type", "number");
+    await user.clear(limit);
+    await user.type(limit, "24.5");
+    await user.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() =>
+      expect(setPluginConfig).toHaveBeenCalledWith(
+        "studio-meta",
+        { fetchArtwork: false, limit: 24.5 },
+        [],
+      ),
+    );
+  });
+
+  it("keeps invalid required and non-finite values in the host editor", async () => {
+    const user = userEvent.setup();
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...activePlugin,
+          config: [
+            {
+              name: "limit",
+              type: "number",
+              label: "Result limit",
+              required: true,
+              value: "12",
+              configured: true,
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel();
+    await openDetails();
+
+    const limit = screen.getByLabelText("Result limit");
+    await user.clear(limit);
+    await user.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    expect(setPluginConfig).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Could not save the plugin configuration.",
+    );
+
+    fireEvent.change(limit, { target: { value: "1e999" } });
+    await user.click(screen.getByRole("button", { name: "Save configuration" }));
+    expect(setPluginConfig).not.toHaveBeenCalled();
   });
 
   it("disables config editing for an inactive plugin", async () => {
