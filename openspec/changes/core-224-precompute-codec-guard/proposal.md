@@ -13,9 +13,11 @@ codec can therefore publish metadata that does not describe the bytes.
 - Precompute validation accepts only the H.264 codec the generator implements.
 - Unsupported or differently cased codec values fail before a job is enqueued or
   an output artifact is generated.
-- The bounded fMP4 initialization section is parsed before publication; output
-  whose video sample entry is not H.264 fails closed and cannot displace a prior
-  Ready artifact.
+- The bounded fMP4 initialization section is parsed through one rooted file
+  descriptor before publication; ambiguous tracks/entries and output whose
+  video sample entry is not H.264 fail closed.
+- A rejected replacement can retain a prior Ready artifact only through an
+  atomic current-source, live-job and revocation predicate.
 
 ## Non-goals
 

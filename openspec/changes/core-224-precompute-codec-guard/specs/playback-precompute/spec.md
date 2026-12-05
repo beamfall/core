@@ -5,8 +5,10 @@
 The server SHALL accept a precomputed video rendition request only when its codec
 is exactly `h264`, the codec produced by the precompute generator and declared by
 its master playlist. It SHALL reject every other codec before enqueueing work or
-publishing rendition state. Before publication it SHALL inspect the bounded fMP4
-initialization section and fail closed unless its video sample entry is H.264.
+publishing rendition state. Before publication it SHALL read the fMP4
+initialization section through one bounded rooted file descriptor and fail
+closed unless it contains exactly one `moov`, one video track and one H.264
+video sample entry whose declared entry count is exact.
 
 #### Scenario: Supported codec
 
@@ -22,7 +24,8 @@ initialization section and fail closed unless its video sample entry is H.264.
 #### Scenario: Generator emits a different codec
 
 - **GIVEN** an H.264 request and an already Ready rendition
-- **WHEN** the staged output's bounded fMP4 initialization section names a
-  non-H.264 video sample entry
-- **THEN** publication is rejected, staging is removed, and the prior Ready
-  artifact remains selected
+- **WHEN** staged verification fails because the initialization section is
+  absent, malformed, ambiguous or names a non-H.264 video sample entry
+- **THEN** publication is rejected and staging is removed
+- **AND** a prior Ready artifact remains selected only while its source
+  fingerprint, job lease and encrypted-library revocation state are current
