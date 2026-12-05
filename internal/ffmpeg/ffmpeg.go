@@ -2212,13 +2212,27 @@ func (r Rendition) audioArgs() []string {
 		}
 		codec = "aac" // an adjusted stream is re-encoded
 	}
+	if codec == "opus" {
+		codec = "libopus"
+	}
 	channels := r.AudioChannels
-	if channels <= 0 {
+	if normalized, ok := EncodedAudioChannels(channels); ok {
+		channels = normalized
+	} else {
+		// Rendition construction is intentionally total, but malformed channel
+		// metadata must never reach FFmpeg as an absurd -ac value. Playback
+		// accounting fails the corresponding budget closed.
 		channels = 2
 	}
 	args := []string{"-c:a", codec, "-ac", strconv.Itoa(channels)}
 	if kbps := AudioBitrateKbps(codec, channels); kbps > 0 {
-		args = append(args, "-b:a", strconv.Itoa(kbps)+"k")
+		rate := strconv.Itoa(kbps) + "k"
+		args = append(args, "-b:a", rate, "-maxrate:a", rate, "-bufsize:a", strconv.Itoa(kbps*4)+"k")
+		if codec == "libopus" || codec == "opus" {
+			// libopus defaults to VBR, which can exceed -b:a. Hard CBR plus the
+			// generic maxrate/window makes the advertised segment bound enforceable.
+			args = append(args, "-vbr", "off")
+		}
 	}
 	filters := r.adjust.FiltersWithRubberband(r.useRubberband)
 	if r.AudioGainDB != nil {
@@ -2234,6 +2248,11 @@ func (r Rendition) audioArgs() []string {
 // FFmpeg. Playback bandwidth accounting consumes the same function so the HLS
 // master never describes a different encoded rate from the launched process.
 func AudioBitrateKbps(codec string, channels int) int {
+	var ok bool
+	channels, ok = EncodedAudioChannels(channels)
+	if !ok {
+		return 0
+	}
 	switch strings.ToLower(codec) {
 	case "eac3":
 		switch {
@@ -2267,6 +2286,20 @@ func AudioBitrateKbps(codec string, channels int) int {
 	default:
 		return 0
 	}
+}
+
+// EncodedAudioChannels normalizes the omitted channel count to stereo and
+// rejects values no supported HLS encoder profile can represent. Callers that
+// make admission decisions must fail closed on ok=false; command construction
+// uses the safe stereo fallback so malformed metadata never becomes argv.
+func EncodedAudioChannels(channels int) (normalized int, ok bool) {
+	if channels == 0 {
+		return 2, true
+	}
+	if channels < 1 || channels > 8 {
+		return 0, false
+	}
+	return channels, true
 }
 
 // videoFilters is the composed -vf graph. The tone-map chain leads it, because

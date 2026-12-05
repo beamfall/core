@@ -5,7 +5,7 @@
 For a video HLS variant whose audio is encoded, Core SHALL derive the advertised peak from the
 enforced video maxrate, the exact audio bitrate configured on FFmpeg, and the declared HLS/fMP4
 overhead allowance. The same audio bitrate selector SHALL drive the encoder arguments and playback
-bandwidth calculation.
+bandwidth calculation, and the encoded audio SHALL carry a matching maxrate/buffer constraint.
 
 #### Scenario: Stereo AAC is advertised
 
@@ -34,6 +34,22 @@ wrapping for malformed or maximum integer inputs.
 
 - **WHEN** an internal bitrate input would overflow the platform integer while converting or adding
 - **THEN** the calculated bandwidth saturates and cannot wrap below a cap
+
+#### Scenario: Channel metadata is malformed
+
+- **WHEN** an encoded-audio channel count is negative or exceeds the supported eight-channel domain
+- **THEN** bandwidth admission fails closed and the malformed count is not passed to FFmpeg
+
+### Requirement: Legacy precomputes do not retain the old bandwidth contract
+
+Core SHALL treat a ready precomputed rendition's exact current rung bandwidth as a cache-format
+compatibility requirement. A public or encrypted row produced with the legacy 256 kbit/s reserve
+SHALL be rejected and regenerated rather than served with under-advertised metadata.
+
+#### Scenario: A legacy ready row is discovered
+
+- **WHEN** a ready 720p precompute stores 4.256 Mbit/s instead of the current 4.320 Mbit/s budget
+- **THEN** it is incompatible whether its backing files are public or encrypted
 
 ### Requirement: Copied-media peaks require source evidence
 
