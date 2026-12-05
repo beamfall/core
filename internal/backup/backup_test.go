@@ -355,6 +355,26 @@ func TestPublicWrapKeyLegacyLoadAndExplicitHybridUpgrade(t *testing.T) {
 	if !loaded.Equal(mustPublicKey(t, key)) {
 		t.Fatal("explicit upgrade installed the wrong hybrid recipient")
 	}
+	fencedLegacy, err := os.ReadFile(filepath.Join(dataDir, publicWrapKeyFileName)) //nolint:gosec // fixed test-local path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(fencedLegacy, []byte(hybridLegacyFence)) {
+		t.Fatal("hybrid upgrade did not fence legacy-only binaries")
+	}
+	if _, err := StorePublicWrapKey(dataDir, legacy); err == nil {
+		t.Fatal("hybrid recipient was downgraded to legacy-only")
+	}
+	loaded, err = LoadPublicWrapKey(dataDir)
+	if err != nil || !loaded.HasHybrid() {
+		t.Fatalf("refused downgrade changed hybrid recipient: %+v, %v", loaded, err)
+	}
+	if err := os.Remove(filepath.Join(dataDir, hybridPublicWrapKeyFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadPublicWrapKey(dataDir); err == nil {
+		t.Fatal("fenced hybrid recipient loaded without its hybrid public key")
+	}
 }
 
 func TestStorePublicWrapKeyHybridFailurePreservesLegacyRecipient(t *testing.T) {

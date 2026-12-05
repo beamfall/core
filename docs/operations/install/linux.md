@@ -180,7 +180,10 @@ sudo systemctl start beamfall.service
 ```
 
 The command verifies that the key matches the installed legacy recipient and persists public
-recipient material only. Existing backups remain byte-for-byte unchanged and restorable.
+recipient material only. Existing backups remain byte-for-byte unchanged and restorable. The
+upgrade deliberately fences Beamfall binaries that predate hybrid recipient support: keep the
+current binary available for rollback, because an older binary will refuse the upgraded recipient
+instead of silently writing classical-only backups.
 
 Run it as root: restore first renames the data directory to a sibling
 `/var/lib/beamfall.pre-restore-*` rollback copy, which needs write access to `/var/lib`. The

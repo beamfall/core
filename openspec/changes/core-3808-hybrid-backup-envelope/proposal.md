@@ -36,8 +36,9 @@ payload size is absent from all three benchmark loops.
 
 - No existing ciphertext is rewritten or deleted.
 - Legacy BBK1 v1-v3 restore remains supported.
-- Older binaries ignore the additive hybrid public-key file and can still restore/write the legacy
-  envelope with the unchanged X25519 public-key file.
+- A successful hybrid recipient install fences the legacy public-key serialization, so binaries
+  that predate hybrid support fail to load it instead of silently resuming classical-only writes.
+  Historical v1-v3 ciphertext remains directly restorable with the human Backup Key.
 - The human Backup Key format does not change.
 
 ## Out of scope

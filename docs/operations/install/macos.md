@@ -154,7 +154,9 @@ Installations created before hybrid backup recipients can opt in without rewriti
 backups. With the agent unloaded, run
 `beamfall backup upgrade-key -data-dir DIR --key 'BACKUP-KEY'`, then reload the agent. The
 command first verifies the key against the installed legacy recipient and stores public
-recipient material only.
+recipient material only. Keep the current binary for rollback: after a successful upgrade, older
+binaries that do not understand hybrid recipients fail closed instead of writing classical-only
+backups.
 
 ## Uninstall
 

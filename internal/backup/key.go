@@ -22,6 +22,7 @@ const (
 	publicWrapKeyFileName         = "backup-wrap-public.key"
 	hybridPublicWrapKeyFileName   = "backup-wrap-hybrid-public.key"
 	hybridPublicWrapKeyFileMagic  = "BPK2"
+	hybridLegacyFence             = hybridPublicWrapKeyFileMagic + "\n"
 	hybridPublicWrapKeyFileLength = len(hybridPublicWrapKeyFileMagic) + publicWrapKeySize + hybridPublicWrapKeySize
 )
 
@@ -206,7 +207,8 @@ func (bk BackupKey) hybridPrivateKey() (hpke.PrivateKey, error) {
 
 // StorePublicWrapKey atomically stores each public recipient file in dataDir.
 // The directory and files are owner-only; no BackupKey or private key is
-// persisted. The legacy filename and serialization remain unchanged.
+// persisted. Legacy-only recipients retain their historical serialization;
+// hybrid recipients fence that filename so legacy-only binaries fail closed.
 func StorePublicWrapKey(dataDir string, key PublicWrapKey) (string, error) {
 	if dataDir == "" {
 		return "", errors.New("backup: data directory is required")
@@ -217,10 +219,14 @@ func StorePublicWrapKey(dataDir string, key PublicWrapKey) (string, error) {
 	if err := os.Chmod(dataDir, 0o700); err != nil { //nolint:gosec // directories require execute permission; 0700 is owner-only
 		return "", fmt.Errorf("backup: secure wrap-key directory: %w", err)
 	}
-	encoded := []byte(key.String() + "\n")
 	path := filepath.Join(dataDir, publicWrapKeyFileName)
 	hybridPath := filepath.Join(dataDir, hybridPublicWrapKeyFileName)
+	encoded := []byte(key.String() + "\n")
 	if key.hasHybrid {
+		// Fence binaries that predate hybrid recipients. They would otherwise
+		// ignore the additive hybrid file, parse the unchanged legacy file, and
+		// silently resume classical-only writes after an operator rollback.
+		encoded = []byte(hybridLegacyFence + key.String() + "\n")
 		hybridDisk := make([]byte, 0, hybridPublicWrapKeyFileLength)
 		hybridDisk = append(hybridDisk, hybridPublicWrapKeyFileMagic...)
 		hybridDisk = append(hybridDisk, key.bytes[:]...)
@@ -236,14 +242,13 @@ func StorePublicWrapKey(dataDir string, key PublicWrapKey) (string, error) {
 		if err := syncDirectory(dataDir); err != nil {
 			return "", fmt.Errorf("backup: sync hybrid public wrap key: %w", err)
 		}
+	} else if _, err := os.Lstat(hybridPath); err == nil {
+		return "", errors.New("backup: refusing to replace a hybrid recipient with a legacy-only recipient")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("backup: inspect hybrid public wrap key: %w", err)
 	}
 	if err := storeOwnerOnlyFile(dataDir, path, ".backup-wrap-public-*", encoded); err != nil {
 		return "", fmt.Errorf("backup: install public wrap key: %w", err)
-	}
-	if !key.hasHybrid {
-		if err := os.Remove(hybridPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("backup: remove stale hybrid public wrap key: %w", err)
-		}
 	}
 	if err := syncDirectory(dataDir); err != nil {
 		return "", fmt.Errorf("backup: sync public wrap-key directory: %w", err)
@@ -282,7 +287,12 @@ func LoadPublicWrapKey(dataDir string) (PublicWrapKey, error) {
 	if err != nil {
 		return PublicWrapKey{}, fmt.Errorf("backup: read public wrap key: %w", err)
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(string(bytesTrimSpace(raw)))
+	encoded := bytesTrimSpace(raw)
+	hybridRequired := bytes.HasPrefix(encoded, []byte(hybridLegacyFence))
+	if hybridRequired {
+		encoded = bytesTrimSpace(encoded[len(hybridLegacyFence):])
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(string(encoded))
 	if err != nil {
 		return PublicWrapKey{}, fmt.Errorf("backup: decode public wrap key: %w", err)
 	}
@@ -292,6 +302,9 @@ func LoadPublicWrapKey(dataDir string) (PublicWrapKey, error) {
 	}
 	hybridDisk, err := os.ReadFile(filepath.Join(dataDir, hybridPublicWrapKeyFileName)) //nolint:gosec // fixed filename beneath operator-selected data dir
 	if errors.Is(err, os.ErrNotExist) {
+		if hybridRequired {
+			return PublicWrapKey{}, errors.New("backup: hybrid public wrap key file is missing")
+		}
 		return key, nil
 	}
 	if err != nil {

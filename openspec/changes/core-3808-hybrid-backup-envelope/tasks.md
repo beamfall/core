@@ -3,6 +3,7 @@
 - [x] 1.1 Specify the versioned hybrid suite, authenticated context and dual-read migration
 - [x] 1.2 Derive the hybrid recipient from the existing human Backup Key with domain separation
 - [x] 1.3 Persist the additive public hybrid recipient and bind it to the legacy public key
+- [x] 1.4 Make hybrid installation crash-consistent and fence legacy-only binary rollback
 
 ## 2. Envelope implementation
 
