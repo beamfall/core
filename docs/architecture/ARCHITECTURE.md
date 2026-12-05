@@ -171,6 +171,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `photoexport` | Bulk photo-export job substrate and portable manifest writer | 0045 §2.9 |
 | `playback` | Capability Profiles, `playbackInfo` negotiation, playback/HLS session lifecycle, admission control, and canonical timeline | 0010 |
 | `plugin` | Plugin contract + loader: data-only `Bundle`, strict-YAML parse, validation, composition, and activation state | 0003 |
+| `producer` | Capability-safe, store-neutral producer staging/job/publication policy: bounded metadata, domain-separated bearer fingerprints, resumable bindings, quota fences, verified idempotent atomic publication seams (CORE-199; dormant until adapters are wired) | — |
 | `proxytee` | Stream-token-gated proxy-tee archive promotion for provisional media | 0052 §2 |
 | `push` | Push-registration seam and no-op stub | 0039 |
 | `qbittorrent` | Integration plugin state and job support for the qBittorrent bridge | 0020 |
@@ -247,6 +248,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `decodeverify` | store, jobs (decode-verify sampling job; FFmpeg remains a consumer-side seam, so there is no direct `ffmpeg` edge) |
 | `signatureagility` | — (leaf; CORE-3810 canonical container and Ed25519/ML-DSA-65 verification primitives) |
 | `plugin` | `capabilities`, `signatureagility` (package manifests validate capability IDs and may parse the optional signature extension) |
+| `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |
 | `web` | — (the `go:embed` shim only) |
 | `streamtoken` | store, auth (auth supplies the verifying `Scope`), serverrole (gates `Issue` on the ADR-0123 §2 / ADR-0129 §1 attached authority face — an attached Origin Node never issues) |
 | `release` | signatureagility (supply-chain integrity core — current Ed25519 trust policy plus the optional CORE-3810 extension format, PANEL-11 / ADR-0013 §A) |
