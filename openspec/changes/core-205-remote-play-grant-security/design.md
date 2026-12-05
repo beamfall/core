@@ -31,10 +31,16 @@ Session, Profile and Reveal generation, permission and target visibility, runtim
 artifact identity, accepted capability receipt and resource policy must still agree. A store or
 policy read failure refuses the transition; cached success is not authority.
 
-Every launch grant carries a random identifier, issuer/server-instance epoch, audience, enrolled
-Device ID, authenticated Session ID, Profile ID and Reveal generation, target ID, runtime artifact
-and configuration digests, capability-receipt digest, policy revision, issue/not-before/expiry
-times, and one-time redemption state. Web redemption additionally binds the exact HTTPS origin.
+Every launch grant carries a CSPRNG-generated identifier with at least 256 bits of entropy,
+issuer/server-instance epoch, audience, enrolled Device ID, authenticated Session ID, Profile ID and
+Reveal generation, target ID, runtime artifact and configuration digests, capability-receipt digest,
+policy revision, issue/not-before/expiry times, and one-time redemption state. Web redemption also
+binds the exact HTTPS origin.
+
+Redemption uses one serialized compare-and-consume transaction that also reserves the bounded
+runtime, GPU, encoder, relay/TURN and session capacity. Exactly one concurrent redeemer can win.
+Allocation happens only against that reservation; any allocation, startup or response failure
+releases every reservation and partial resource without making the grant redeemable again.
 
 Channel grants add remote-play Session ID, lease generation, channel kind, controller/player slot
 where applicable, and a transport channel-binding value derived from the authenticated handshake.
@@ -49,8 +55,10 @@ grant, retry and clock-skew interval. Missing or failed heartbeat/rotation close
 Before parsing or allocating SDP, ICE, DTLS, TURN, codecs or media state, Core authenticates the
 request and applies per-source, Device, Session, Profile, account/server and target admission quotas.
 Only then may a bounded signaling parser accept closed codecs, candidate counts and lengths,
-address classes, trickle rate and renegotiation count. Private, loopback, link-local, multicast,
-metadata-service and prohibited relay addresses fail policy rather than becoming probes.
+address classes, trickle rate and renegotiation count. Address policy is path-specific: a selected
+same-device path may use loopback, and authenticated LAN-direct peers may use same-scope private
+addresses. Metadata-service, multicast, cross-scope/private rebinding and addresses inappropriate
+to a relay path fail policy rather than becoming probes.
 
 Remote-play grants use purpose-separated versioned authenticated-token keys, closed algorithms and
 key IDs. Verification is constant-time where applicable; rotation has an explicit bounded overlap.
@@ -119,8 +127,10 @@ operator-approved build digest from runtime measurements and untrusted self-repo
 
 An accepted receipt binds client family, distinct form factor, build digest, enrollment, Device ID,
 OS/API level, registry version, supported limits, unavailable features, issue time and nonce. Core
-hashes the normalized receipt into the launch grant. A changed receipt requires new negotiation;
-the server never upgrades authority from an untrusted positive claim.
+derives family, form factor, build and minimum security revision from its verified catalog,
+enrollment and attestation evidence, never caller-provided identity fields. It hashes the normalized
+receipt into the launch grant. A changed receipt requires new negotiation; untrusted positive claims
+never upgrade authority.
 
 Core challenges each receipt with fresh server entropy and verifies enrollment/build proof, freshness
 and a monotonic minimum registry/build-security revision. A receipt from a revoked build or older
@@ -134,6 +144,10 @@ correlation ID and no stable cross-session identifier. Identical abuse events ar
 coalesced with bounded counts. Only authorized Managers with a fresh Admin Session may read them;
 retention is explicit and bounded, and deletion follows the server privacy lifecycle.
 
+Logs, audits, metrics, telemetry, diagnostics and crash reports contain no token, transport secret,
+raw input, restricted target, capability nonce or stable remote-play identifier. Observability uses
+bounded aggregate counters and ephemeral non-linkable correlation only.
+
 ## Conformance
 
 The security harness exercises expiry, duplicate redemption, cross-device/session/Profile/target/
@@ -141,6 +155,8 @@ origin/audience/channel substitution, replay and reordering, stale packets, reco
 concurrent handoff, lost button-up, process death and every revocation trigger. Ten thousand
 impairment/disconnect cycles must produce zero stuck inputs and release-all p99 no later than 250
 milliseconds. No event may reach the runtime after the applicable binding or generation is lost.
+Concurrent-redemption fixtures synchronize competing callers and prove exactly one reservation;
+allocation/startup/response-failure fixtures prove every partial resource is released.
 Fuzzers cover token/signaling/envelope parsers, NaN/range/length/sequence edges and state machines.
 Resource tests bound CPU, memory, goroutines, sockets, TURN allocations and audit growth before and
 after authorization. Restart/backup-restore fixtures prove old grants, handshakes and receipts fail.

@@ -8,6 +8,8 @@
 - [x] 1.5 Define pre-parser admission, signaling/input resource bounds and address policy.
 - [x] 1.6 Define atomic revocation, virtual-device confinement, haptic and sensor safety.
 - [x] 1.7 Define key rotation, restart/restore rollback resistance and audit privacy.
+- [x] 1.8 Define 256-bit grant entropy, atomic redemption/reservation and rollback cleanup.
+- [x] 1.9 Define server-derived client identity and path-specific ICE address policy.
 
 ## 2. Core implementation
 
@@ -19,6 +21,7 @@
 - [ ] 2.5 Add Core-owned per-session virtual controllers with no host HID/uinput access and a
   fail-closed runtime kill/quarantine fallback.
 - [ ] 2.6 Add dedicated purpose-separated keys, boot epoch, bounded rotation and restore rekeying.
+- [ ] 2.7 Implement atomic compare-consume-reserve redemption and failure cleanup.
 
 ## 3. Transport and clients
 
@@ -39,4 +42,6 @@
 - [ ] 4.4 Fuzz grant, signaling and input parsers and gate CPU, memory, goroutine, socket, TURN and
   audit-growth ceilings under hostile traffic.
 - [ ] 4.5 Prove key rotation, process restart and backup restore reject every old launch/channel proof.
+- [ ] 4.6 Race concurrent launch redemption and inject allocation/startup/response failures with no
+  leaked reservation, process, socket, encoder, relay/TURN allocation or session row.
 
