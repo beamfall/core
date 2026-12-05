@@ -1,17 +1,20 @@
-// Package interactivefixture provides an offline synthetic source for
+// Package latencyfixture provides an offline synthetic source for
 // interactive-session latency and safety conformance tests.
 //
 // The package has no server registration, transport, authorization, file,
 // process, device, or clock dependency. AcceptedInput means only that the
 // calling test harness already crossed the production authorization boundary;
 // constructing one does not grant any production authority.
-package interactivefixture
+package latencyfixture
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"image"
+	"image/color"
+	"image/draw"
 	"time"
 )
 
@@ -142,13 +145,9 @@ func (p *Producer) Render(frameCaptured time.Duration, dst []byte) (FrameTrace, 
 		inputSequence = p.latest.Sequence
 	}
 	shade := byte(48 + (uint64(frame)*17+uint64(inputSequence)*37)%128)
-	for offset := 0; offset < len(dst); offset += BytesPerPixel {
-		dst[offset] = shade
-		dst[offset+1] = shade
-		dst[offset+2] = shade
-		dst[offset+3] = 0xff
-	}
-	drawMarker(dst, encodeMarker(Marker{
+	rgba := rgbaFrame(dst)
+	draw.Draw(&rgba, rgba.Bounds(), &image.Uniform{C: color.RGBA{R: shade, G: shade, B: shade, A: 0xff}}, image.Point{}, draw.Src)
+	drawMarker(&rgba, encodeMarker(Marker{
 		Frame:         frame,
 		InputSequence: inputSequence,
 		HasInput:      p.hasInput,
@@ -182,6 +181,7 @@ func DecodeMarker(frame []byte) (Marker, error) {
 	if len(frame) != FrameBytes {
 		return Marker{}, ErrInvalidBuffer
 	}
+	rgba := rgbaFrame(frame)
 	var payload [markerBytes]byte
 	for bit := 0; bit < markerColumns*markerRows; bit++ {
 		column := bit % markerColumns
@@ -189,8 +189,8 @@ func DecodeMarker(frame []byte) (Marker, error) {
 		var luma uint32
 		for y := row * markerCell; y < (row+1)*markerCell; y++ {
 			for x := column * markerCell; x < (column+1)*markerCell; x++ {
-				offset := (y*Width + x) * BytesPerPixel
-				luma += uint32(frame[offset]) + uint32(frame[offset+1]) + uint32(frame[offset+2])
+				pixel := rgba.RGBAAt(x, y)
+				luma += uint32(pixel.R) + uint32(pixel.G) + uint32(pixel.B)
 			}
 		}
 		if luma >= 128*3*markerCell*markerCell {
@@ -231,7 +231,7 @@ func encodeMarker(marker Marker) [markerBytes]byte {
 	return payload
 }
 
-func drawMarker(frame []byte, payload [markerBytes]byte) {
+func drawMarker(frame *image.RGBA, payload [markerBytes]byte) {
 	for bit := 0; bit < markerColumns*markerRows; bit++ {
 		value := byte(16)
 		if payload[bit/8]&(1<<(7-uint(bit%8))) != 0 {
@@ -241,12 +241,16 @@ func drawMarker(frame []byte, payload [markerBytes]byte) {
 		row := bit / markerColumns
 		for y := row * markerCell; y < (row+1)*markerCell; y++ {
 			for x := column * markerCell; x < (column+1)*markerCell; x++ {
-				offset := (y*Width + x) * BytesPerPixel
-				frame[offset] = value
-				frame[offset+1] = value
-				frame[offset+2] = value
-				frame[offset+3] = 0xff
+				frame.SetRGBA(x, y, color.RGBA{R: value, G: value, B: value, A: 0xff})
 			}
 		}
+	}
+}
+
+func rgbaFrame(frame []byte) image.RGBA {
+	return image.RGBA{
+		Pix:    frame,
+		Stride: Width * BytesPerPixel,
+		Rect:   image.Rect(0, 0, Width, Height),
 	}
 }

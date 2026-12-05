@@ -1,8 +1,9 @@
-package interactivefixture
+package latencyfixture
 
 import (
 	"bytes"
 	"errors"
+	"image/color"
 	"testing"
 	"time"
 )
@@ -137,8 +138,14 @@ func TestProducerCapacityAndBufferBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := producer.Render(0, make([]byte, FrameBytes-1)); !errors.Is(err, ErrInvalidBuffer) {
-		t.Fatalf("short buffer error = %v", err)
+	for _, size := range []int{0, 1, FrameBytes - 1, FrameBytes + 1} {
+		buffer := make([]byte, size)
+		if _, err := producer.Render(0, buffer); !errors.Is(err, ErrInvalidBuffer) {
+			t.Fatalf("buffer size %d error = %v", size, err)
+		}
+		if _, err := DecodeMarker(buffer); !errors.Is(err, ErrInvalidBuffer) {
+			t.Fatalf("DecodeMarker buffer size %d error = %v", size, err)
+		}
 	}
 	frame := make([]byte, FrameBytes)
 	if _, err := producer.Render(0, frame); err != nil {
@@ -176,12 +183,11 @@ func TestMarkerRejectsCorruption(t *testing.T) {
 	bit := markerColumns*markerRows - 1
 	column := bit % markerColumns
 	row := bit / markerColumns
+	rgba := rgbaFrame(frame)
 	for y := row * markerCell; y < (row+1)*markerCell; y++ {
 		for x := column * markerCell; x < (column+1)*markerCell; x++ {
-			offset := (y*Width + x) * BytesPerPixel
-			for channel := 0; channel < 3; channel++ {
-				frame[offset+channel] = 255 - frame[offset+channel]
-			}
+			pixel := rgba.RGBAAt(x, y)
+			rgba.SetRGBA(x, y, color.RGBA{R: 255 - pixel.R, G: 255 - pixel.G, B: 255 - pixel.B, A: 0xff})
 		}
 	}
 	if _, err := DecodeMarker(frame); !errors.Is(err, ErrInvalidMarker) {
