@@ -79,6 +79,51 @@ tracked_files() {
   fi
 }
 
+# Most files have no matching marker. Batch the first pass so only files with
+# hits need a separate scan for line numbers and exact inert-marker filtering.
+matching_files() {
+  xargs -0 sh -c '
+    pattern=$1
+    shift
+    [ "$#" -gt 0 ] || exit 0
+    rg --files-with-matches --null -i --color never -e "$pattern" -- "$@"
+    status=$?
+    [ "$status" -le 1 ] || exit "$status"
+  ' scan "$1"
+}
+
+# Only the inert declarations and assertions below belong in a clean scan.
+# Matching the complete line at its specific path keeps surrounding code in scope.
+is_inert_marker() {
+  local kind="$1" path="$2" line="$3"
+  case "$kind:$path" in
+    apple:Tests/BeamfallKitTests/NoClientDRMTests.swift)
+      case "$line" in
+        '/// protection-free media; no FairPlay / content-key session API may be used in'|\
+        '/// app or kit sources, and the apps may not declare a FairPlay entitlement.'|\
+        '        "AVContentKeySession", "AVContentKeyRecipient", "AVContentKeyRequest",'|\
+        '        "AVContentKeyResponse", "FairPlayStreaming", "FairPlay", "Widevine", "PlayReady",')
+          return 0 ;;
+      esac ;;
+    android:app-mobile/src/main/kotlin/com/beamfall/mobile/MultiPartPlayback.kt)
+      case "$line" in
+        'import androidx.media3.exoplayer.drm.DrmSessionManagerProvider'|\
+        '    override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = this')
+          return 0 ;;
+      esac ;;
+    android:app-mobile/src/test/kotlin/com/beamfall/mobile/MultiPartPlaybackTest.kt)
+      case "$line" in
+        'import androidx.media3.exoplayer.drm.DrmSessionManagerProvider'|\
+        '        override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider) = apply { providerSet = true }'|\
+        '        assertTrue(factory.setDrmSessionManagerProvider { error("provider must stay unused") } === factory)')
+          return 0 ;;
+      esac ;;
+    android:app-mobile/src/test/kotlin/com/beamfall/mobile/MobileCaptionTracksMediaItemTest.kt)
+      [[ "$line" == '            assertEquals(null, configuration.drmConfiguration)' ]] && return 0 ;;
+  esac
+  return 1
+}
+
 scan_target() {
   local kind="$1" label="$2" root="$3" re
   if [[ ! -d "$root" ]]; then
@@ -97,7 +142,7 @@ scan_target() {
   esac
 
   local matches
-  matches="$(
+  if ! matches="$(
     tracked_files "$root" |
       while IFS= read -r -d '' file; do
         if [[ "$file" = /* ]]; then
@@ -116,9 +161,29 @@ scan_target() {
           [[ "$kind" == android && ( "$rel" == *.kt || "$rel" == *.kts || "$rel" == *.gradle || "$rel" == *.xml || "$rel" == *.pro || "$rel" == *.toml || "$rel" == *.lockfile || "$rel" == gradle.lockfile || "$rel" == *.properties ) ]]; }; then
           continue
         fi
-        rg -n -i --color never "$re" "$abs" | sed "s#^#$label:#" || true
+        printf '%s\0' "$abs"
+      done |
+      matching_files "$re" |
+      while IFS= read -r -d '' abs; do
+        rel="${abs#$root/}"
+        local hits hit
+        if hits="$(rg -n -i --color never -e "$re" -- "$abs")"; then
+          :
+        elif [[ "$?" -eq 1 ]]; then
+          continue
+        else
+          exit 1
+        fi
+        while IFS= read -r hit; do
+          if ! is_inert_marker "$kind" "$rel" "${hit#*:}"; then
+            printf '%s:%s:%s\n' "$label" "$rel" "$hit"
+          fi
+        done <<<"$hits"
       done
-  )"
+  )"; then
+    echo "client-drm-eme-check: FAIL $label could not scan all eligible client files" >&2
+    return 1
+  fi
   if [[ -n "$matches" ]]; then
     echo "$matches" >&2
     echo "client-drm-eme-check: FAIL $label contains media DRM/EME/CDM markers forbidden by ADR-0112" >&2
