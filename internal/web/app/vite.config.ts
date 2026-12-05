@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { brandSplash } from "./brand-splash-plugin";
+import { packLocaleCatalogs } from "./locale-catalog-plugin";
 import { beamfallShellSW } from "./sw-plugin";
 
 // Keep the development proxy on the loopback address used by `make dev-run`.
@@ -17,6 +18,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     brandSplash({ appDir: fileURLToPath(new URL(".", import.meta.url)) }),
+    packLocaleCatalogs(),
     beamfallShellSW({ base: "/web/" }),
   ],
   resolve: {
