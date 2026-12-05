@@ -96,7 +96,8 @@ gate_group_inventory() {
   local group="$1"
   if [ -f "${GATE_PROCESS_SUPERVISOR:-}" ]; then
     python3 "$GATE_PROCESS_SUPERVISOR" --inventory-group "$group" >&2 || true
-    return
+    # A bare return in a failed EXIT trap can reuse the trap's failure status.
+    return 0
   fi
   printf 'PID PPID PGID SID COMMAND\n' >&2
   { ps -ax -o pid=,ppid=,pgid=,sid=,command= 2>/dev/null || true; } \
@@ -209,41 +210,45 @@ gate_cleanup_children() {
       gate_group_inventory "$group"
     fi
   done
-  for group in "${groups[@]}"; do gate_signal_group TERM "$group"; done
-  # SIGTERM remains pending for stopped processes. Resume the group so default
-  # handlers and TERM traps can run during the grace period.
-  for group in "${groups[@]}"; do gate_signal_group CONT "$group"; done
-  ticks="${GATE_TERM_GRACE_TICKS:-20}"
-  case "$ticks" in ''|*[!0-9]*) ticks=20 ;; esac
-  for attempt in $(seq 1 "$ticks"); do
-    any=0
-    for group in "${groups[@]}"; do
-      if gate_group_alive "$group"; then
-        any=1
-        break
-      fi
+  # Bash can print asynchronous termination notices while polling, before
+  # wait would redirect them. Inventories and survivor diagnostics stay outside.
+  {
+    for group in "${groups[@]}"; do gate_signal_group TERM "$group"; done
+    # SIGTERM remains pending for stopped processes. Resume the group so default
+    # handlers and TERM traps can run during the grace period.
+    for group in "${groups[@]}"; do gate_signal_group CONT "$group"; done
+    ticks="${GATE_TERM_GRACE_TICKS:-20}"
+    case "$ticks" in ''|*[!0-9]*) ticks=20 ;; esac
+    for attempt in $(seq 1 "$ticks"); do
+      any=0
+      for group in "${groups[@]}"; do
+        if gate_group_alive "$group"; then
+          any=1
+          break
+        fi
+      done
+      [ "$any" -eq 1 ] || break
+      sleep 0.05
     done
-    [ "$any" -eq 1 ] || break
-    sleep 0.05
-  done
-  for group in "${groups[@]}"; do gate_signal_group KILL "$group"; done
-  # KILL delivery is asynchronous and grandchildren are reaped by their new
-  # parent after the visible wrapper dies. Do not return while the process group
-  # is still observable: a replacement coordinator could otherwise overlap it.
-  ticks="${GATE_KILL_WAIT_TICKS:-40}"
-  case "$ticks" in ''|*[!0-9]*) ticks=40 ;; esac
-  for attempt in $(seq 1 "$ticks"); do
-    any=0
-    for group in "${groups[@]}"; do
-      if gate_group_alive "$group"; then
-        any=1
-        break
-      fi
+    for group in "${groups[@]}"; do gate_signal_group KILL "$group"; done
+    # KILL delivery is asynchronous and grandchildren are reaped by their new
+    # parent after the visible wrapper dies. Do not return while the process group
+    # is still observable: a replacement coordinator could otherwise overlap it.
+    ticks="${GATE_KILL_WAIT_TICKS:-40}"
+    case "$ticks" in ''|*[!0-9]*) ticks=40 ;; esac
+    for attempt in $(seq 1 "$ticks"); do
+      any=0
+      for group in "${groups[@]}"; do
+        if gate_group_alive "$group"; then
+          any=1
+          break
+        fi
+      done
+      [ "$any" -eq 1 ] || break
+      sleep 0.05
     done
-    [ "$any" -eq 1 ] || break
-    sleep 0.05
-  done
-  for group in "${groups[@]}"; do wait "$group" 2>/dev/null || true; done
+    for group in "${groups[@]}"; do wait "$group" || true; done
+  } 2>/dev/null
   for group in "${groups[@]}"; do
     gate_group_alive "$group" && survivors="$survivors $group"
   done
