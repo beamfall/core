@@ -14,9 +14,11 @@ bound.
 
 ### Requirement: Unknown copied-audio peaks fail closed
 
-Copied-audio peak arithmetic SHALL saturate rather than wrap. An unknown copied codec, invalid
-channel count, or overflowing source fact SHALL be treated as unbounded for cap selection and SHALL
-NOT be assigned another codec's guessed peak.
+Copied-audio peak arithmetic SHALL saturate rather than wrap. An unknown copied codec, a DTS stream
+without an exact proven core or Master Audio profile, a negative source fact, or a channel count
+above that codec's defined maximum SHALL be treated as unbounded for cap selection and SHALL NOT be
+assigned another codec's guessed peak. A zero channel count is missing evidence and uses the
+codec-wide maximum where that maximum is independently bounded.
 
 #### Scenario: Unknown copied codec meets a remote cap
 
@@ -32,4 +34,3 @@ and used unchanged by the HTTP HLS master.
 
 - **WHEN** playback information selects a copied E-AC-3 audio-only rendition
 - **THEN** its rendition bandwidth exactly equals the master playlist `BANDWIDTH`
-

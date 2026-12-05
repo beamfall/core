@@ -28,11 +28,20 @@ func TestAudioOnlyBandwidthFollowsTheAudioProfile(t *testing.T) {
 		{"stereo aac keeps the ladder allowance", ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, store.MediaFileStream{}, false, bandwidthFor(0)},
 		{"unset channels encode stereo", ffmpeg.AudioProfile{Codec: "aac"}, store.MediaFileStream{}, false, 256_000},
 		{"eac3 5.1", ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, store.MediaFileStream{}, false, 6*96_000 + 128_000},
-		{"truehd passthrough at its PCM rate", ffmpeg.AudioProfile{Codec: "copy"}, truehd, false, 8*48_000*24 + 128_000},
+		{"copied stereo aac uses the aac bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "aac", 2), false, 2*aacCopyBitsPerChannel + audioOnlyMuxAllowance},
+		{"copied ac3 uses the ac3 bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "ac3", 6), false, ac3PeakBits + audioOnlyMuxAllowance},
+		{"copied eac3 uses the eac3 bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "eac3", 6), false, eac3PeakBits + audioOnlyMuxAllowance},
+		{"truehd passthrough uses the codec peak", ffmpeg.AudioProfile{Codec: "copy"}, truehd, false, trueHDPeakBits + audioOnlyMuxAllowance},
 		{"dts-hd ma passthrough at the codec peak", ffmpeg.AudioProfile{Codec: "copy"}, dtsMA, false, 24_500_000 + 128_000},
+		{"dts core passthrough uses the core peak", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "dts", Profile: "DTS", Channels: 6}, false, dtsCorePeakBits + audioOnlyMuxAllowance},
+		{"dts-hd hra is not guessed as core", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "dts", Profile: "DTS-HD HRA", Channels: 8}, false, maxAudioBandwidth()},
+		{"dts with unknown profile is unbounded", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "dts", 6), false, maxAudioBandwidth()},
 		{"truehd passthrough with no recorded channels", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd"}, false, 18_000_000 + 128_000},
-		{"passthrough with unknown rate and depth", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd", Channels: 2}, false, 2*192_000*24 + 128_000},
-		{"passthrough with no source stream takes the worst case", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{}, false, 24_500_000 + 128_000},
+		{"passthrough with unknown rate and depth uses the codec peak", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd", Channels: 2}, false, trueHDPeakBits + audioOnlyMuxAllowance},
+		{"passthrough with no source stream is unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{}, false, maxAudioBandwidth()},
+		{"unknown copied codec is unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "mystery", Channels: 2}, false, maxAudioBandwidth()},
+		{"negative copied facts are unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "aac", Channels: -1}, false, maxAudioBandwidth()},
+		{"impossible positive channel count is unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd", Channels: maxAudioBandwidth(), SampleRate: maxAudioBandwidth(), BitDepth: maxAudioBandwidth()}, false, maxAudioBandwidth()},
 		{"adjusted passthrough is re-encoded as stereo aac", ffmpeg.AudioProfile{Codec: "copy"}, truehd, true, 256_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,7 +94,11 @@ func TestAudioOnlyRenditionAdvertisesItsAudioPeak(t *testing.T) {
 		{"truehd passthrough", CapabilityProfile{
 			Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"}, DownstreamAudio: "passthrough",
 			AudioCodecs: []AudioCodecCap{{Codec: "truehd", MaxChannels: 8}},
-		}, store.MediaFileStream{Index: 0, Type: "audio", Codec: "truehd", Channels: 8, SampleRate: 48_000, BitDepth: 24}, 9_344_000},
+		}, store.MediaFileStream{Index: 0, Type: "audio", Codec: "truehd", Channels: 8, SampleRate: 48_000, BitDepth: 24}, trueHDPeakBits + audioOnlyMuxAllowance},
+		{"eac3 copy", CapabilityProfile{
+			Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"},
+			AudioCodecs: []AudioCodecCap{{Codec: "eac3", MaxChannels: 6}},
+		}, audioStream(0, "eac3", 6), eac3PeakBits + audioOnlyMuxAllowance},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			service, st, scope := liveComposedService(t)
@@ -127,5 +140,41 @@ func TestAudioOnlyRenditionAdvertisesItsAudioPeak(t *testing.T) {
 				t.Fatalf("master = %q, want BANDWIDTH=%d", text, tc.want)
 			}
 		})
+	}
+}
+
+// TestCopiedEAC3UsesItsOwnPeakForPolicyCaps proves CORE-222 removes both
+// sides of the former DTS-HD fallback: a cap above E-AC-3's real codec bound
+// keeps copy enabled, while a cap below it selects the bounded AAC fallback.
+func TestCopiedEAC3UsesItsOwnPeakForPolicyCaps(t *testing.T) {
+	profile := CapabilityProfile{
+		Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"},
+		AudioCodecs: []AudioCodecCap{{Codec: "eac3", MaxChannels: 6}},
+	}
+	stream := audioStream(0, "eac3", 6)
+	// 75 MB over the fixture's 120 seconds is a 5 Mbit/s source, below both
+	// policy caps. The incompatible Matroska container still selects HLS.
+	const sourceBytes = 75_000_000
+
+	loose := remoteCapAudioInfo(t, 8_000_000, profile, true, "mka", sourceBytes, stream)
+	if loose.Decision != "transcode" {
+		t.Fatalf("loose decision = %q/%q, want transcode", loose.Decision, loose.Reason)
+	}
+	if got := maxRenditionBandwidth(t, loose); got != eac3PeakBits+audioOnlyMuxAllowance {
+		t.Fatalf("loose E-AC-3 bandwidth = %d, want %d", got, eac3PeakBits+audioOnlyMuxAllowance)
+	}
+	if audio := HLSAudioProfileFromGrant(hlsGrant(t, loose.Streams[0].Token)); audio.Codec != "copy" {
+		t.Fatalf("loose audio profile = %+v, want copy", audio)
+	}
+
+	tight := remoteCapAudioInfo(t, 6_000_000, profile, true, "mka", sourceBytes, stream)
+	if tight.Decision != "transcode" {
+		t.Fatalf("tight decision = %q/%q, want transcode", tight.Decision, tight.Reason)
+	}
+	if got := maxRenditionBandwidth(t, tight); got > 6_000_000 {
+		t.Fatalf("tight fallback bandwidth = %d, exceeds cap", got)
+	}
+	if audio := HLSAudioProfileFromGrant(hlsGrant(t, tight.Streams[0].Token)); audio.Codec != "" || audio.Channels != 0 {
+		t.Fatalf("tight audio profile = %+v, want default stereo AAC", audio)
 	}
 }

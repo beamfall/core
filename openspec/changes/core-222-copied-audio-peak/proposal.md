@@ -11,7 +11,7 @@ integer arithmetic.
 
 - Dispatch copied-audio peak bounds by the normalized source codec.
 - Use conservative codec/protocol maxima for AAC, AC-3, E-AC-3, TrueHD, DTS and DTS-HD MA.
-- Saturate all channel/rate/depth multiplication and mux-overhead addition.
+- Saturate copied-audio bitrate arithmetic and mux-overhead addition.
 - Treat an unknown copied codec as unbounded instead of guessing it is DTS-HD MA.
 - Keep encoded-audio rate selection and mux budgeting in CORE-221; this change consumes that
   boundary without duplicating its encoder table.
@@ -21,4 +21,3 @@ integer arithmetic.
 The playback decision, signed HLS grant and generated master continue to carry one identical
 `BANDWIDTH` value. Common copied codecs stop receiving the DTS-HD MA bound, while unknown or
 malformed copied streams fail closed against configured caps.
-

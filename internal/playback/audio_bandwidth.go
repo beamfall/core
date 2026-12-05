@@ -1,6 +1,8 @@
 package playback
 
 import (
+	"strings"
+
 	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 )
@@ -19,12 +21,21 @@ const (
 	// 66k (AAC) and 75k to 98k (E-AC-3) per channel.
 	aacBitsPerChannel  = 64_000
 	eac3BitsPerChannel = 96_000
-	// Spec peaks of the two passthrough codecs (passthroughAudioCodecCap).
-	trueHDPeakBits  = 18_000_000
-	dtsHDMAPeakBits = 24_500_000
-	// Stand-ins for source facts a scan never recorded.
-	unknownSampleRate = 192_000
-	unknownBitDepth   = 24
+	// Conservative codec/protocol peaks for copied audio. AAC permits at most
+	// 48 output channels and 576 kbit/s per channel; AC-3, E-AC-3, TrueHD,
+	// DTS core and DTS-HD MA have fixed transport maxima. These are bounds,
+	// not estimates from whole-file averages (CORE-222).
+	aacCopyBitsPerChannel = 576_000
+	aacCopyMaxChannels    = 48
+	ac3CopyMaxChannels    = 6
+	eac3CopyMaxChannels   = 16
+	trueHDCopyMaxChannels = 16
+	dtsCopyMaxChannels    = 8
+	ac3PeakBits           = 640_000
+	eac3PeakBits          = 6_144_000
+	trueHDPeakBits        = 18_000_000
+	dtsCorePeakBits       = 1_536_000
+	dtsHDMAPeakBits       = 24_500_000
 )
 
 // audioOnlyBandwidth is the peak bits/s an audio-only stream encoded with
@@ -37,7 +48,7 @@ func audioOnlyBandwidth(audio ffmpeg.AudioProfile, source store.MediaFileStream,
 	}
 	switch {
 	case audio.Codec == "copy" && !adjusted:
-		return passthroughPeakBits(source) + audioOnlyMuxAllowance
+		return saturatingAudioAdd(passthroughPeakBits(source), audioOnlyMuxAllowance)
 	case audio.Codec == "eac3":
 		return channels*eac3BitsPerChannel + audioOnlyMuxAllowance
 	default:
@@ -45,27 +56,92 @@ func audioOnlyBandwidth(audio ffmpeg.AudioProfile, source store.MediaFileStream,
 	}
 }
 
-// passthroughPeakBits bounds a copied lossless stream (TrueHD or DTS-HD MA,
-// the only passthrough codecs) at the PCM rate it decodes to, which lossless
-// coding never exceeds, and at the codec's spec peak. Missing facts take the
-// worst case.
+// passthroughPeakBits returns a conservative codec-specific bound for copied
+// audio. Unknown codecs and malformed facts return MaxInt: they are unbounded
+// for cap selection rather than guessed to be DTS-HD MA. Missing probe facts
+// use the codec maximum. Source sample facts never tighten compressed-stream
+// peaks: they are decoder-output properties, not measured packet evidence.
 func passthroughPeakBits(source store.MediaFileStream) int {
-	codecPeak := trueHDPeakBits
-	if normalizedAudioCodec(source.Codec) != "truehd" {
-		codecPeak = dtsHDMAPeakBits
+	if source.Channels < 0 || source.SampleRate < 0 || source.BitDepth < 0 {
+		return maxAudioBandwidth()
 	}
-	if source.Channels <= 0 {
-		return codecPeak
+	switch audioCodecFamily(source.Codec) {
+	case "aac":
+		channels := source.Channels
+		if channels == 0 {
+			channels = aacCopyMaxChannels
+		}
+		if channels > aacCopyMaxChannels {
+			return maxAudioBandwidth()
+		}
+		return saturatingAudioMul(channels, aacCopyBitsPerChannel)
+	case "ac3":
+		if !validCopiedAudioChannels(source.Channels, ac3CopyMaxChannels) {
+			return maxAudioBandwidth()
+		}
+		return ac3PeakBits
+	case "eac3":
+		if !validCopiedAudioChannels(source.Channels, eac3CopyMaxChannels) {
+			return maxAudioBandwidth()
+		}
+		return eac3PeakBits
+	case "truehd":
+		if !validCopiedAudioChannels(source.Channels, trueHDCopyMaxChannels) {
+			return maxAudioBandwidth()
+		}
+		return trueHDPeakBits
+	case "dts-hd-ma":
+		if !validCopiedAudioChannels(source.Channels, dtsCopyMaxChannels) {
+			return maxAudioBandwidth()
+		}
+		return dtsHDMAPeakBits
+	case "dts":
+		if !validCopiedAudioChannels(source.Channels, dtsCopyMaxChannels) {
+			return maxAudioBandwidth()
+		}
+		if dtsHDMasterAudioProfile(source.Profile) {
+			return dtsHDMAPeakBits
+		}
+		if strings.EqualFold(strings.TrimSpace(source.Profile), "dts") {
+			return dtsCorePeakBits
+		}
+		return maxAudioBandwidth()
+	default:
+		return maxAudioBandwidth()
 	}
-	rate := source.SampleRate
-	if rate <= 0 {
-		rate = unknownSampleRate
+}
+
+func validCopiedAudioChannels(channels, codecMaximum int) bool {
+	return channels >= 0 && channels <= codecMaximum
+}
+
+func saturatingAudioMul(a, b int) int {
+	if a < 0 || b < 0 {
+		return maxAudioBandwidth()
 	}
-	depth := source.BitDepth
-	if depth <= 0 {
-		depth = unknownBitDepth
+	if a == 0 || b == 0 {
+		return 0
 	}
-	return min(source.Channels*rate*depth, codecPeak)
+	limit := maxAudioBandwidth()
+	if a > limit/b {
+		return limit
+	}
+	return a * b
+}
+
+func saturatingAudioAdd(a, b int) int {
+	if a < 0 || b < 0 {
+		return maxAudioBandwidth()
+	}
+	limit := maxAudioBandwidth()
+	if a > limit-b {
+		return limit
+	}
+	return a + b
+}
+
+func maxAudioBandwidth() int {
+	return int(^uint(0) >> 1)
 }
 
 // AudioSourceStream is the audio stream an audio-only encode maps: the
