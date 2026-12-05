@@ -6,7 +6,8 @@
 
 ## 2. Contracts and documentation
 
-- [x] 2.1 Gate the capability, filesystem, port, network and proxy-trust posture
+- [x] 2.1 Gate the rendered proxy service's capability, filesystem, port, network and proxy-trust
+  posture, including wrong-service adversarial fixtures
 - [x] 2.2 Render the CPU, Intel VAAPI and NVIDIA public Compose combinations
 - [x] 2.3 Document the confinement, required writable paths and non-root compatibility limit
 
