@@ -58,4 +58,3 @@ speech, book, model, or Library-domain vocabulary.
 
 This is an additive internal package and OpenSpec capability. Existing jobs, plugin actions, scans,
 ingest, and media publication are unchanged.
-

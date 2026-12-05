@@ -49,6 +49,15 @@ func validJob(t *testing.T) (Job, string) {
 	return job, sink
 }
 
+func validPublicationIntent(jobID string) PublicationIntent {
+	return PublicationIntent{
+		SchemaVersion: SchemaVersion,
+		JobID:         jobID,
+		ArtifactID:    "artifact-1",
+		CommitKey:     strings.Repeat("6", 64),
+	}
+}
+
 func TestStagedObjectValidationRejectsPathsLifetimeAndInputConsumption(t *testing.T) {
 	base, _ := validObject(t, ObjectInput)
 	cases := map[string]func(*StagedObject){
@@ -90,7 +99,7 @@ func TestCheckpointBindingPreventsCrossJobReplay(t *testing.T) {
 	input, _ := validObject(t, ObjectInput)
 	input.ID, input.JobID, input.PluginID, input.ActionID = first.InputIDs[0], first.ID, first.PluginID, first.ActionID
 	input.ExpiresAt = first.ExpiresAt
-	firstBinding, err := NewInvocationBinding(first, []StagedObject{input}, strings.Repeat("6", 64), strings.Repeat("7", 64), first.ExpiresAt)
+	firstBinding, err := NewInvocationBinding(first, []StagedObject{input}, validPublicationIntent(first.ID), strings.Repeat("7", 64), first.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +115,7 @@ func TestCheckpointBindingPreventsCrossJobReplay(t *testing.T) {
 	second.Checkpoint = nil
 	second.InvocationBindingSHA256 = ""
 	input.ID, input.JobID = second.InputIDs[0], second.ID
-	secondBinding, err := NewInvocationBinding(second, []StagedObject{input}, strings.Repeat("6", 64), strings.Repeat("7", 64), second.ExpiresAt)
+	secondBinding, err := NewInvocationBinding(second, []StagedObject{input}, validPublicationIntent(second.ID), strings.Repeat("7", 64), second.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +132,7 @@ func TestInvocationBindingRejectsMovedWorkerResult(t *testing.T) {
 	input, _ := validObject(t, ObjectInput)
 	input.ID, input.JobID, input.PluginID, input.ActionID = job.InputIDs[0], job.ID, job.PluginID, job.ActionID
 	input.ExpiresAt = job.ExpiresAt
-	binding, err := NewInvocationBinding(job, []StagedObject{input}, strings.Repeat("6", 64), strings.Repeat("7", 64), job.ExpiresAt)
+	binding, err := NewInvocationBinding(job, []StagedObject{input}, validPublicationIntent(job.ID), strings.Repeat("7", 64), job.ExpiresAt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,8 +156,64 @@ func TestInvocationBindingRejectsTerminalJob(t *testing.T) {
 	input, _ := validObject(t, ObjectInput)
 	input.ID, input.JobID, input.PluginID, input.ActionID = job.InputIDs[0], job.ID, job.PluginID, job.ActionID
 	input.ExpiresAt = job.ExpiresAt
-	if _, err := NewInvocationBinding(job, []StagedObject{input}, strings.Repeat("6", 64), strings.Repeat("7", 64), job.ExpiresAt); !errors.Is(err, ErrInvalidRecord) {
+	if _, err := NewInvocationBinding(job, []StagedObject{input}, validPublicationIntent(job.ID), strings.Repeat("7", 64), job.ExpiresAt); !errors.Is(err, ErrInvalidRecord) {
 		t.Fatalf("terminal binding = %v", err)
+	}
+}
+
+func TestInvocationBindingCommitsExactInputMetadataAndNanosecondExpiry(t *testing.T) {
+	job, _ := validJob(t)
+	job.InvocationBindingSHA256 = ""
+	input, _ := validObject(t, ObjectInput)
+	input.ID, input.JobID, input.PluginID, input.ActionID = job.InputIDs[0], job.ID, job.PluginID, job.ActionID
+	input.ExpiresAt = job.ExpiresAt
+	intent := validPublicationIntent(job.ID)
+	staging := strings.Repeat("7", 64)
+
+	base, err := NewInvocationBinding(job, []StagedObject{input}, intent, staging, job.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := input
+	renamed.Filename = "renamed.bin"
+	withFilename, err := NewInvocationBinding(job, []StagedObject{renamed}, intent, staging, job.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withFilename.BindingSHA256 == base.BindingSHA256 {
+		t.Fatal("binding ignored input filename")
+	}
+
+	nanosecondExpiry := job.ExpiresAt.Add(-time.Nanosecond)
+	withExactExpiry, err := NewInvocationBinding(job, []StagedObject{input}, intent, staging, nanosecondExpiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withExactExpiry.BindingSHA256 == base.BindingSHA256 {
+		t.Fatal("binding truncated expiry precision")
+	}
+}
+
+func TestInvocationBindingRejectsCallerChosenOrCrossJobPublicationIntent(t *testing.T) {
+	job, _ := validJob(t)
+	job.InvocationBindingSHA256 = ""
+	input, _ := validObject(t, ObjectInput)
+	input.ID, input.JobID, input.PluginID, input.ActionID = job.InputIDs[0], job.ID, job.PluginID, job.ActionID
+	input.ExpiresAt = job.ExpiresAt
+	intent := validPublicationIntent("other-job")
+	if _, err := NewInvocationBinding(job, []StagedObject{input}, intent, strings.Repeat("7", 64), job.ExpiresAt); !errors.Is(err, ErrInvalidRecord) {
+		t.Fatalf("cross-job publication intent = %v", err)
+	}
+	intent = validPublicationIntent(job.ID)
+	digest, err := PublicationIntentDigest(intent)
+	if err != nil || !digestPattern.MatchString(digest) {
+		t.Fatalf("canonical intent digest = %q, %v", digest, err)
+	}
+	changed := intent
+	changed.ArtifactID = "artifact-2"
+	changedDigest, err := PublicationIntentDigest(changed)
+	if err != nil || changedDigest == digest {
+		t.Fatalf("intent digest did not bind artifact: %q, %v", changedDigest, err)
 	}
 }
 
@@ -187,5 +252,10 @@ func TestQuotaReservationIsFencedAndIdempotent(t *testing.T) {
 	}
 	if _, err := TransitionReservation(committed, ReservationReleased, 4, token); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("stale release = %v", err)
+	}
+	overflow := r
+	overflow.Revision = ^uint64(0)
+	if _, err := TransitionReservation(overflow, ReservationCommitted, overflow.Revision, token); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("overflow transition = %v", err)
 	}
 }

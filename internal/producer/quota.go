@@ -60,6 +60,9 @@ func TransitionReservation(r QuotaReservation, next ReservationState, expectedRe
 	if r.Revision != expectedRevision {
 		return QuotaReservation{}, ErrInvalidTransition
 	}
+	if r.Revision == ^uint64(0) {
+		return QuotaReservation{}, ErrInvalidTransition
+	}
 	allowed := (r.State == ReservationHeld && (next == ReservationCommitted || next == ReservationReleased)) ||
 		(r.State == ReservationCommitted && next == ReservationReleased)
 	if !allowed {

@@ -93,7 +93,12 @@ type PublicationCoordinator struct {
 }
 
 // CommitKey returns the stable publication identity without bearer material.
+// It returns an empty string for invalid records, keeping oversized untrusted
+// fields from being concatenated before the fixed record ceilings are applied.
 func CommitKey(job Job, artifact StagedObject) string {
+	if job.Validate() != nil || artifact.Validate() != nil {
+		return ""
+	}
 	value := "beamfall-producer-publication/v1\x00" + job.PluginID + "\x00" + job.ActionID + "\x00" +
 		job.ID + "\x00" + artifact.ID + "\x00" + artifact.ContentSHA256 + "\x00" + artifact.MediaType + "\x00" +
 		fmt.Sprintf("%d", artifact.SizeBytes) + "\x00" + job.PublicationSinkSHA256
@@ -123,18 +128,23 @@ func (c PublicationCoordinator) Publish(ctx context.Context, job Job, artifact S
 	if c.Now != nil {
 		now = c.Now().UTC()
 	}
-	wantCommitKey := CommitKey(job, artifact)
 	if job.Validate() != nil || artifact.Validate() != nil || intent.Validate() != nil ||
 		artifact.Kind != ObjectArtifact ||
-		artifact.PluginID != job.PluginID || artifact.ActionID != job.ActionID || artifact.JobID != job.ID ||
-		intent.JobID != job.ID || intent.ArtifactID != artifact.ID || intent.CommitKey != wantCommitKey {
+		artifact.PluginID != job.PluginID || artifact.ActionID != job.ActionID || artifact.JobID != job.ID {
+		return PublicationReceipt{}, ErrPublicationDenied
+	}
+	wantCommitKey := CommitKey(job, artifact)
+	if intent.JobID != job.ID || intent.ArtifactID != artifact.ID || intent.CommitKey != wantCommitKey {
 		return PublicationReceipt{}, ErrPublicationDenied
 	}
 
 	// Lookup is authorization-gated so commit existence is not an oracle, but it
 	// does not allocate a one-shot commit fence.
 	if err := c.Authorize.CheckPublicationAuthority(ctx, job.PluginID, job.ActionID, job.ID); err != nil {
-		return PublicationReceipt{}, errors.Join(ErrPublicationDenied, err)
+		// Authorization implementations may distinguish missing, revoked and
+		// foreign records internally. Do not turn those details into an oracle at
+		// this package boundary.
+		return PublicationReceipt{}, ErrPublicationDenied
 	}
 	if receipt, ok, lookupErr := c.Sink.LookupCommit(ctx, intent.CommitKey); lookupErr != nil {
 		return PublicationReceipt{}, lookupErr
@@ -151,6 +161,7 @@ func (c PublicationCoordinator) Publish(ctx context.Context, job Job, artifact S
 	// Only creation of a new commit requires live job/object state and bearers.
 	// Reconciliation above remains possible after local expiry or consumption.
 	if job.State != JobRunning || artifact.State != ObjectAvailable ||
+		now.Before(job.CreatedAt) || now.Before(artifact.CreatedAt) ||
 		!now.Before(job.ExpiresAt) || !now.Before(artifact.ExpiresAt) ||
 		CapabilityMatches(CapabilityArtifact, artifactCapability, artifact.CapabilitySHA256) != nil ||
 		CapabilityMatches(CapabilitySink, sinkCapability, job.PublicationSinkSHA256) != nil {
@@ -161,7 +172,7 @@ func (c PublicationCoordinator) Publish(ctx context.Context, job Job, artifact S
 	// and verifies one stream before consuming the fence and making it visible.
 	fence, err := c.Authorize.AcquirePublicationFence(ctx, job.PluginID, job.ActionID, job.ID)
 	if err != nil || !fence.valid() {
-		return PublicationReceipt{}, errors.Join(ErrPublicationDenied, err)
+		return PublicationReceipt{}, ErrPublicationDenied
 	}
 	if err := c.Audit.RecordPublication(ctx, publicationAudit(job, artifact, intent.CommitKey, PublicationIntentRecorded, now)); err != nil {
 		return PublicationReceipt{}, err

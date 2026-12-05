@@ -12,16 +12,18 @@ import (
 
 type fakeAuthorizer struct {
 	acquires   int
+	checkErr   error
+	acquireErr error
 	consumeErr error
 }
 
 func (a *fakeAuthorizer) CheckPublicationAuthority(context.Context, string, string, string) error {
-	return nil
+	return a.checkErr
 }
 
 func (a *fakeAuthorizer) AcquirePublicationFence(context.Context, string, string, string) (AuthorizationFence, error) {
 	a.acquires++
-	return AuthorizationFence{Revision: "revision-1"}, nil
+	return AuthorizationFence{Revision: "revision-1"}, a.acquireErr
 }
 func (a *fakeAuthorizer) ConsumePublicationFence(context.Context, AuthorizationFence) error {
 	return a.consumeErr
@@ -124,6 +126,14 @@ func TestCommitKeyBindsImmutableContentIdentity(t *testing.T) {
 	}
 }
 
+func TestCommitKeyRejectsInvalidRecordsBeforeCanonicalization(t *testing.T) {
+	job, artifact, _, _, _, _, _, _, _, _ := publicationFixture(t)
+	artifact.Filename = strings.Repeat("x", MaxFilenameBytes+1)
+	if key := CommitKey(job, artifact); key != "" {
+		t.Fatalf("invalid record produced commit key %q", key)
+	}
+}
+
 func TestPublishRejectsMismatchBeforeVisibility(t *testing.T) {
 	job, artifact, artifactCap, sinkCap, intent, _, source, _, sink, coordinator := publicationFixture(t)
 	source.data = []byte("altered")
@@ -200,5 +210,23 @@ func TestPublishRejectsCrossDomainSinkTokenBeforeReading(t *testing.T) {
 	}
 	if source.opens != 0 || sink.publishes != 0 {
 		t.Fatalf("opens=%d publishes=%d", source.opens, sink.publishes)
+	}
+}
+
+func TestPublishRejectsPreCreationAndNormalizesAuthorizationErrors(t *testing.T) {
+	job, artifact, artifactCap, sinkCap, intent, auth, source, _, sink, coordinator := publicationFixture(t)
+	coordinator.Now = func() time.Time { return job.CreatedAt.Add(-time.Nanosecond) }
+	if _, err := coordinator.Publish(context.Background(), job, artifact, artifactCap, sinkCap, intent); !errors.Is(err, ErrPublicationDenied) {
+		t.Fatalf("pre-creation Publish = %v", err)
+	}
+	if source.opens != 0 || sink.publishes != 0 {
+		t.Fatalf("pre-creation opens=%d publishes=%d", source.opens, sink.publishes)
+	}
+
+	coordinator.Now = func() time.Time { return testNow.Add(time.Minute) }
+	auth.checkErr = errors.New("foreign tenant job exists")
+	_, err := coordinator.Publish(context.Background(), job, artifact, artifactCap, sinkCap, intent)
+	if !errors.Is(err, ErrPublicationDenied) || strings.Contains(err.Error(), "foreign tenant") {
+		t.Fatalf("authorization detail leaked: %v", err)
 	}
 }

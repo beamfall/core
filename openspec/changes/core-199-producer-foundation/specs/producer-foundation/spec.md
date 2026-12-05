@@ -46,6 +46,16 @@ causation, destination intent, and every capability expiry. These values grant n
   publication-intent digest or binding digest
 - **THEN** Core rejects it before artifact verification or publication
 
+### Requirement: Publication intent digests are canonical
+
+Core SHALL derive the publication-intent SHA-256 from the validated schema, job, artifact and stable
+commit key. Callers SHALL NOT supply an alternate intent encoding or digest.
+
+#### Scenario: Caller substitutes another intent digest
+
+- **WHEN** invocation construction receives a publication intent owned by another job or an invalid intent
+- **THEN** Core rejects it before issuing the worker binding
+
 ### Requirement: Producer jobs are durable and bounded
 
 A producer job SHALL identify its schema, plugin, action, plugin-owned kind, causation fingerprint,
