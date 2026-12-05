@@ -30,7 +30,7 @@ type renditionPipeRunner interface {
 // appLibEncryptDBCipher.
 type precomputeContent interface {
 	OpenDecryptReader(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) (io.ReadSeekCloser, error)
-	DecryptBytes(libraryID store.LibraryID, ciphertextPath, objectClass, immutableObjectID string) ([]byte, error)
+	DecryptFileBytes(libraryID store.LibraryID, ciphertext *os.File, objectClass, immutableObjectID string) ([]byte, error)
 	EncryptObject(libraryID store.LibraryID, src io.Reader, ciphertextPath, objectClass, immutableObjectID string) error
 }
 
@@ -130,11 +130,11 @@ func (g encryptedPrecomputeGenerator) PrecomputeEncryptedHLS(ctx context.Context
 	return put("master.m3u8", playback.PrecomputeMasterPlaylist(spec.PrecomputeSpec))
 }
 
-func (g encryptedPrecomputeGenerator) DecryptPrecomputeMember(libraryID store.LibraryID, renditionID store.PlaybackRenditionID, name, ciphertextPath string) ([]byte, error) {
+func (g encryptedPrecomputeGenerator) DecryptPrecomputeMember(libraryID store.LibraryID, renditionID store.PlaybackRenditionID, name string, ciphertext *os.File) ([]byte, error) {
 	if g.content == nil {
 		return nil, errors.New("encrypted precompute is not configured")
 	}
-	return g.content.DecryptBytes(libraryID, ciphertextPath, string(libencrypt.ObjectClassGeneratedAsset), playback.PrecomputeMemberObjectID(renditionID, name))
+	return g.content.DecryptFileBytes(libraryID, ciphertext, string(libencrypt.ObjectClassGeneratedAsset), playback.PrecomputeMemberObjectID(renditionID, name))
 }
 
 func (encryptedPrecomputeGenerator) IsPrecomputeCiphertext(r io.Reader) (bool, error) {

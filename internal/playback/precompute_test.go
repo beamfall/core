@@ -574,49 +574,135 @@ func TestPrecomputeRejectsPlaylistWithMissingReferencedSegment(t *testing.T) {
 }
 
 func TestPrecomputeRejectsWrongGeneratedCodecAndRestoresPriorReadyArtifact(t *testing.T) {
-	ctx := context.Background()
-	st := storetest.Open(t)
-	mediaID := importProbedMedia(t, st, "fp-precompute-codec-mismatch", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
-		videoStream("hevc", "Main 10", 0, ""),
-	})
-	cacheRoot := t.TempDir()
-	now := time.Unix(825, 0).UTC()
-	previousPath := filepath.Join(cacheRoot, "prior-ready")
-	writeCacheFile(t, previousPath, "prior valid segment")
-	previous := store.PlaybackRendition{
-		ID: "codec-mismatch-720p", MediaID: mediaID, ContentFingerprint: "fp-precompute-codec-mismatch",
-		Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady,
-		RungID: "720p", Codec: "h264", Height: 720, Bandwidth: 4_256_000,
-		Path: previousPath, SizeBytes: int64(len("prior valid segment")), CreatedAt: now.Add(-time.Hour), LastUsedAt: now.Add(-time.Hour),
-	}
-	if err := st.UpsertPlaybackRendition(ctx, previous); err != nil {
-		t.Fatalf("seed prior rendition: %v", err)
-	}
-	claimed := claimPrecomputeJob(t, st, PrecomputeRequest{
-		MediaID: mediaID, RenditionID: previous.ID, RungID: "720p", Codec: "h264",
-		Height: 720, Bandwidth: 4_256_000, Path: filepath.Join(cacheRoot, "replacement"),
-	}, now, "codec-mismatch-worker")
-	handler := PrecomputeJobHandler{
-		Store: st, Admission: NewPrecomputeResourceGovernor(1 << 30), Now: func() time.Time { return now },
-		Generator: precomputeGeneratorFunc(func(_ context.Context, spec PrecomputeSpec) error {
+	for _, tc := range []struct {
+		name         string
+		write        func(PrecomputeSpec) error
+		wantMismatch bool
+	}{
+		{name: "wrong codec", wantMismatch: true, write: func(spec PrecomputeSpec) error {
 			return writeCompletePrecomputeArtifactCodec(spec, "wrong codec", "hvc1")
-		}),
+		}},
+		{name: "missing init", write: func(spec PrecomputeSpec) error {
+			if err := writeCompletePrecomputeArtifact(spec, "missing init"); err != nil {
+				return err
+			}
+			return os.Remove(filepath.Join(spec.OutputDir, spec.RungID, "init.mp4"))
+		}},
+		{name: "malformed init", write: func(spec PrecomputeSpec) error {
+			if err := writeCompletePrecomputeArtifact(spec, "malformed init"); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(spec.OutputDir, spec.RungID, "init.mp4"), []byte{0, 0, 0, 32, 'm', 'o', 'o', 'v'}, 0o600)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st := storetest.Open(t)
+			fingerprint := "fp-precompute-restore-" + strings.ReplaceAll(tc.name, " ", "-")
+			mediaID := importProbedMedia(t, st, fingerprint, "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+				videoStream("hevc", "Main 10", 0, ""),
+			})
+			cacheRoot := t.TempDir()
+			now := time.Unix(825, 0).UTC()
+			previousPath := filepath.Join(cacheRoot, "prior-ready")
+			writeCacheFile(t, previousPath, "prior valid segment")
+			previous := store.PlaybackRendition{
+				ID: store.PlaybackRenditionID("restore-" + strings.ReplaceAll(tc.name, " ", "-") + "-720p"), MediaID: mediaID, ContentFingerprint: fingerprint,
+				Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady,
+				RungID: "720p", Codec: "h264", Height: 720, Bandwidth: 4_256_000,
+				Path: previousPath, SizeBytes: int64(len("prior valid segment")), CreatedAt: now.Add(-time.Hour), LastUsedAt: now.Add(-time.Hour),
+			}
+			if err := st.UpsertPlaybackRendition(ctx, previous); err != nil {
+				t.Fatalf("seed prior rendition: %v", err)
+			}
+			claimed := claimPrecomputeJob(t, st, PrecomputeRequest{
+				MediaID: mediaID, RenditionID: previous.ID, RungID: "720p", Codec: "h264",
+				Height: 720, Bandwidth: 4_256_000, Path: filepath.Join(cacheRoot, "replacement"),
+			}, now, "restore-worker")
+			handler := PrecomputeJobHandler{
+				Store: st, Admission: NewPrecomputeResourceGovernor(1 << 30), Now: func() time.Time { return now },
+				Generator: precomputeGeneratorFunc(func(_ context.Context, spec PrecomputeSpec) error { return tc.write(spec) }),
+			}
+			err := handler.Handle(ctx, claimed)
+			if !errors.Is(err, ErrPrecomputeIncomplete) || tc.wantMismatch != errors.Is(err, ErrPrecomputeCodecMismatch) {
+				t.Fatalf("Handle invalid artifact err = %v, mismatch=%v", err, tc.wantMismatch)
+			}
+			got, err := st.PlaybackRendition(ctx, previous.ID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+			if err != nil {
+				t.Fatalf("PlaybackRendition after refusal: %v", err)
+			}
+			if got.Status != store.PlaybackRenditionReady || got.Path != previousPath || got.SizeBytes != previous.SizeBytes {
+				t.Fatalf("rendition after refusal = %+v, want prior Ready artifact %+v", got, previous)
+			}
+			if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior valid segment" {
+				t.Fatalf("prior artifact = %q, %v", data, err)
+			}
+			assertPrecomputeResidueEmpty(t, cacheRoot)
+		})
 	}
-	err := handler.Handle(ctx, claimed)
-	if !errors.Is(err, ErrPrecomputeCodecMismatch) || !errors.Is(err, ErrPrecomputeIncomplete) {
-		t.Fatalf("Handle wrong-codec err = %v, want codec mismatch/incomplete", err)
+}
+
+func TestPrecomputeInvalidReplacementCannotRestoreAcrossSourceOrLeaseChange(t *testing.T) {
+	for _, invalidate := range []string{"source", "lease"} {
+		t.Run(invalidate, func(t *testing.T) {
+			ctx := context.Background()
+			st := storetest.Open(t)
+			fingerprint := "fp-precompute-invalid-restore-" + invalidate
+			mediaID := importProbedMedia(t, st, fingerprint, "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+				videoStream("hevc", "Main 10", 0, ""),
+			})
+			files, err := st.MediaFilesForMedia(ctx, mediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+			if err != nil || len(files) != 1 {
+				t.Fatalf("MediaFilesForMedia = %v, %v", files, err)
+			}
+			cacheRoot := t.TempDir()
+			now := time.Unix(827, 0).UTC()
+			previousPath := filepath.Join(cacheRoot, "prior-ready")
+			writeCacheFile(t, previousPath, "prior valid segment")
+			previous := store.PlaybackRendition{
+				ID: store.PlaybackRenditionID("invalid-restore-" + invalidate), MediaID: mediaID, ContentFingerprint: fingerprint,
+				Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady,
+				RungID: "720p", Codec: "h264", Height: 720, Bandwidth: 4_256_000,
+				Path: previousPath, SizeBytes: int64(len("prior valid segment")), CreatedAt: now.Add(-time.Hour), LastUsedAt: now.Add(-time.Hour),
+			}
+			if err := st.UpsertPlaybackRendition(ctx, previous); err != nil {
+				t.Fatalf("seed prior rendition: %v", err)
+			}
+			claimed := claimPrecomputeJob(t, st, PrecomputeRequest{
+				MediaID: mediaID, RenditionID: previous.ID, RungID: "720p", Codec: "h264",
+				Height: 720, Bandwidth: 4_256_000, Path: filepath.Join(cacheRoot, "replacement"),
+			}, now, "invalid-restore-worker")
+			generator := precomputeGeneratorFunc(func(_ context.Context, spec PrecomputeSpec) error {
+				if err := writeCompletePrecomputeArtifactCodec(spec, "wrong codec", "hvc1"); err != nil {
+					return err
+				}
+				switch invalidate {
+				case "source":
+					_, _, err := st.ImportMediaFile(ctx, store.ImportMediaFile{
+						LibraryID: "library-local", Path: files[0].Path, Title: "Replaced input", Container: "mkv", Codec: "hevc",
+						Class: store.MediaClassVideo, ContentFingerprint: fingerprint + "-new", DurationSecondsHint: 120,
+						VideoWidthHint: 1920, VideoHeightHint: 1080, Streams: []store.MediaFileStream{videoStream("hevc", "Main 10", 0, "")},
+					})
+					return err
+				case "lease":
+					return st.CancelJob(ctx, claimed.ID, now.Add(time.Second))
+				default:
+					return nil
+				}
+			})
+			handler := PrecomputeJobHandler{Store: st, Generator: generator, Admission: NewPrecomputeResourceGovernor(1 << 30), Now: func() time.Time { return now }}
+			if err := handler.Handle(ctx, claimed); !errors.Is(err, ErrPrecomputeCodecMismatch) {
+				t.Fatalf("Handle invalid replacement = %v", err)
+			}
+			got, err := st.PlaybackRendition(ctx, previous.ID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+			if err != nil {
+				t.Fatalf("PlaybackRendition: %v", err)
+			}
+			if got.Status == store.PlaybackRenditionReady {
+				t.Fatalf("stale prior rendition was restored: %+v", got)
+			}
+		})
 	}
-	got, err := st.PlaybackRendition(ctx, previous.ID, store.LibraryFilter{AllLibraries: true, Revealed: true})
-	if err != nil {
-		t.Fatalf("PlaybackRendition after mismatch: %v", err)
-	}
-	if got.Status != store.PlaybackRenditionReady || got.Path != previousPath || got.SizeBytes != previous.SizeBytes {
-		t.Fatalf("rendition after mismatch = %+v, want prior Ready artifact %+v", got, previous)
-	}
-	if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior valid segment" {
-		t.Fatalf("prior artifact = %q, %v", data, err)
-	}
-	assertPrecomputeResidueEmpty(t, cacheRoot)
 }
 
 func TestPrecomputeInitVideoCodecRejectsMetadataLookalikesAndMalformedBoxes(t *testing.T) {
@@ -629,6 +715,11 @@ func TestPrecomputeInitVideoCodecRejectsMetadataLookalikesAndMalformedBoxes(t *t
 		{name: "hevc", init: precomputeTestInit("hvc1"), want: "hevc"},
 		{name: "metadata lookalike", init: mp4Box("free", []byte("avc1"))},
 		{name: "truncated", init: []byte{0, 0, 0, 32, 'm', 'o', 'o', 'v'}},
+		{name: "dummy h264 before hevc track", init: precomputeTestInitWithTracks([][]string{{"avc1"}, {"hvc1"}})},
+		{name: "two entries in one track", init: precomputeTestInitWithTracks([][]string{{"avc1", "hvc1"}})},
+		{name: "declared entry count mismatch", init: append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", precomputeTestVideoTrak([]string{"avc1"}, 2))...)},
+		{name: "duplicate moov", init: append(precomputeTestInit("avc1"), mp4Box("moov", precomputeTestVideoTrak([]string{"hvc1"}, 1))...)},
+		{name: "duplicate handlers hide track", init: append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", append(precomputeTestTrak([]string{"hvc1"}, 1, []string{"soun", "vide"}), precomputeTestVideoTrak([]string{"avc1"}, 1)...))...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := precomputeInitVideoCodec(tc.init)
@@ -1104,15 +1195,37 @@ func writeCompletePrecomputeArtifactCodec(spec PrecomputeSpec, segment, sampleEn
 }
 
 func precomputeTestInit(sampleEntry string) []byte {
-	hdlr := make([]byte, 12)
-	copy(hdlr[8:12], "vide")
+	return precomputeTestInitWithTracks([][]string{{sampleEntry}})
+}
+
+func precomputeTestInitWithTracks(tracks [][]string) []byte {
+	var traks []byte
+	for _, sampleEntries := range tracks {
+		traks = append(traks, precomputeTestVideoTrak(sampleEntries, len(sampleEntries))...)
+	}
+	return append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", traks)...)
+}
+
+func precomputeTestVideoTrak(sampleEntries []string, declared int) []byte {
+	return precomputeTestTrak(sampleEntries, declared, []string{"vide"})
+}
+
+func precomputeTestTrak(sampleEntries []string, declared int, handlers []string) []byte {
 	stsd := make([]byte, 8)
-	binary.BigEndian.PutUint32(stsd[4:8], 1)
-	stsd = append(stsd, mp4Box(sampleEntry, nil)...)
+	binary.BigEndian.PutUint32(stsd[4:8], uint32(declared)) // #nosec G115 -- test counts are tiny and non-negative.
+	for _, sampleEntry := range sampleEntries {
+		stsd = append(stsd, mp4Box(sampleEntry, nil)...)
+	}
 	stbl := mp4Box("stbl", mp4Box("stsd", stsd))
 	minf := mp4Box("minf", stbl)
-	mdia := mp4Box("mdia", append(mp4Box("hdlr", hdlr), minf...))
-	return append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", mp4Box("trak", mdia))...)
+	var mdiaBody []byte
+	for _, handler := range handlers {
+		hdlr := make([]byte, 12)
+		copy(hdlr[8:12], handler)
+		mdiaBody = append(mdiaBody, mp4Box("hdlr", hdlr)...)
+	}
+	mdia := mp4Box("mdia", append(mdiaBody, minf...))
+	return mp4Box("trak", mdia)
 }
 
 func claimPrecomputeJob(t *testing.T, st *store.Store, req PrecomputeRequest, now time.Time, worker string) store.Job {
