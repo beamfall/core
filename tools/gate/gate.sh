@@ -1704,11 +1704,13 @@ run_scoped_step "runtime image buildability" image make image-buildability-check
 run_step "gofmt" bash -c 'unformatted=$(gofmt -l cmd internal tools 2>/dev/null || true); if [[ -n "$unformatted" ]]; then echo "gofmt needed:" >&2; echo "$unformatted" >&2; exit 1; fi'
 run_step "web app build" run_web_app verify:build
 
-# GATE-COMPILE-BUDGET-1: keep at most four compile-heavy jobs live. Launching
-# all eight at once drove load near 96 and made each compiler graph slower while
-# multiplying its resident set. Refill each slot as its measured incumbent
-# finishes instead of imposing a full-wave barrier.
+# GATE-COMPILE-BUDGET-1: lint has a hard five-minute deadline, so let its cold
+# type-analysis graph finish first. Besides preventing the other compiler jobs
+# from starving lint, that pass warms the shared Go build cache. The initial
+# overlapping wave is then capped at three jobs; refill each slot as its
+# measured incumbent finishes instead of imposing a full-wave barrier.
 start_parallel_step pid_golangci_lint "golangci-lint (staticcheck + gosec)" make lint
+wait_parallel "$pid_golangci_lint"
 start_parallel_step pid_go_build "go build" go build ./...
 
 # ADR-0121 Pillar B (TEST-CORE-2): fuzz targets run against committed seed
@@ -1720,7 +1722,6 @@ wait_parallel "$pid_fuzz"
 start_parallel_step pid_go_vet "go vet" go vet ./...
 wait_parallel "$pid_go_build"
 start_parallel_step pid_client_drm "client DRM/EME invariant" script/client-drm-eme-check.sh
-wait_parallel "$pid_golangci_lint"
 
 # ADR-0121 Pillar A: the feature-coverage ratchet is the per-target
 # anti-regression floor committed in testing/feature-coverage-ratchet.json.
