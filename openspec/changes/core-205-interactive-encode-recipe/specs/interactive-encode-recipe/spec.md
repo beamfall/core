@@ -64,4 +64,3 @@ input-to-photon budgets on the selected device and shall refuse or degrade when 
 
 - **WHEN** an encoder starts successfully with a valid plan
 - **THEN** Core still does not advertise remote-play capability until the independent runtime gates pass
-

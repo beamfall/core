@@ -24,4 +24,3 @@ an emulator adapter, or runtime allocation can depend on it.
 - Starting FFmpeg or opening a socket, pipe, RTP, WebRTC, relay, or emulator session.
 - Claiming that a syntactically valid encoder plan meets input-to-photon acceptance budgets.
 - Adding HEVC, AV1, surround audio, HDR, arbitrary frame rates, or unverified encoder options.
-
