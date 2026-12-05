@@ -9,7 +9,9 @@ services:
     networks:
       beamfall-proxy-net:
     environment:
-      BEAMFALL_KNOWN_PROXIES: "${BEAMFALL_KNOWN_PROXIES:-172.28.90.0/24}"
+      # This overlay owns both ends of the fixed bridge. Do not allow an
+      # ambient deployment variable to widen the server's trusted-proxy set.
+      BEAMFALL_KNOWN_PROXIES: "172.28.90.0/24"
 
   beamfall-proxy:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0

@@ -31,9 +31,12 @@ else
   trap 'rm -f "$compose_render"' EXIT
   for hardware in cpu intel-vaapi nvidia; do
     if ! (
-      unset BEAMFALL_KNOWN_PROXIES \
-        BEAMFALL_PUBLIC_HTTP_BIND BEAMFALL_PUBLIC_HTTP_PORT \
+      unset BEAMFALL_PUBLIC_HTTP_BIND BEAMFALL_PUBLIC_HTTP_PORT \
         BEAMFALL_PUBLIC_HTTPS_BIND BEAMFALL_PUBLIC_HTTPS_PORT
+      # Prove an ambient deployment value cannot widen the shipped overlay's
+      # fixed trust boundary. The rendered-contract checker still requires the
+      # exact 172.28.90.0/24 proxy bridge below.
+      BEAMFALL_KNOWN_PROXIES='0.0.0.0/0' \
       BEAMFALL_IMAGE='ghcr.io/beamfall/core:gate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
         BEAMFALL_PUBLIC_HOST='beamfall.invalid' docker compose \
         -f "packaging/compose/compose.$hardware.yml" \
