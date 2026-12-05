@@ -101,11 +101,11 @@ func audioCopyRungFor(audio ffmpeg.AudioProfile, adjusted bool) Rung {
 const (
 	// audioMuxOverhead is the established fMP4/HLS container and segmentation
 	// allowance above the configured encoded-audio rate.
-	audioMuxOverhead = 64_000
+	audioMuxOverhead = 128_000
 	// audioMuxReserve is the exact zero-profile budget: FFmpeg's 192 kbit/s
 	// stereo AAC target plus audioMuxOverhead. Keep this named constant for
 	// persisted/precomputed validation that encodes the zero profile.
-	audioMuxReserve = 256_000
+	audioMuxReserve = 320_000
 	// legacyCopiedAudioMuxReserve preserves the copied-audio path until
 	// CORE-220/CORE-222 provide measured source peak evidence. It must not be
 	// presented as an encoded-audio calculation.
@@ -142,10 +142,6 @@ func bandwidthForAudio(videoKbps int, audio ffmpeg.AudioProfile, adjusted bool) 
 }
 
 func encodedAudioMuxBudget(audio ffmpeg.AudioProfile, adjusted bool) int {
-	return encodedAudioMuxBudgetWithOverhead(audio, adjusted, audioMuxOverhead)
-}
-
-func encodedAudioMuxBudgetWithOverhead(audio ffmpeg.AudioProfile, adjusted bool, muxOverhead int) int {
 	codec := strings.ToLower(strings.TrimSpace(audio.Codec))
 	if codec == "" {
 		codec = "aac"
@@ -161,10 +157,10 @@ func encodedAudioMuxBudgetWithOverhead(audio ffmpeg.AudioProfile, adjusted bool,
 		channels = 2
 	}
 	kbps := ffmpeg.AudioBitrateKbps(codec, channels)
-	if muxOverhead < 0 || kbps <= 0 || kbps > (math.MaxInt-muxOverhead)/1000 {
+	if kbps <= 0 || kbps > (math.MaxInt-audioMuxOverhead)/1000 {
 		return math.MaxInt
 	}
-	return kbps*1000 + muxOverhead
+	return kbps*1000 + audioMuxOverhead
 }
 
 // rungsFor returns the rungs the source can honestly back, best first, with no

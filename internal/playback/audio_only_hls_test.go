@@ -55,7 +55,7 @@ func TestAudioClassTranscodeIsAnAudioOnlyRendition(t *testing.T) {
 			if resp.Decision != "transcode" || len(resp.Streams) != 1 || resp.Streams[0].Kind != "hls" {
 				t.Fatalf("decision = %q streams = %+v, want one HLS transcode", resp.Decision, resp.Streams)
 			}
-			want := RenditionInfo{ID: audioOnlyRungID, Bandwidth: 320_000}
+			want := RenditionInfo{ID: audioOnlyRungID, Bandwidth: bandwidthFor(0)}
 			if got := resp.Streams[0].Renditions; len(got) != 1 || got[0] != want {
 				t.Fatalf("renditions = %+v, want only %+v", got, want)
 			}
