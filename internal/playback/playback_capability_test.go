@@ -656,8 +656,8 @@ func TestTranscodeLadderAddsHEVC4KRungWithClientCapAndHardware(t *testing.T) {
 		Client:     "hevc-4k-tv",
 		Containers: []string{"mp4"},
 		VideoCodecs: []VideoCodecCap{
-			{Codec: "hevc", MaxHeight: 2160},
-			{Codec: "h264", MaxHeight: 1080},
+			{Codec: "hevc", MaxHeight: 2160, MaxBitrate: bandwidthFor(25_000)},
+			{Codec: "h264", MaxHeight: 1080, MaxBitrate: bandwidthFor(8_000)},
 		},
 		AudioCodecs: []AudioCodecCap{{Codec: "aac", MaxChannels: 6}},
 	}
@@ -680,8 +680,9 @@ func TestTranscodeLadderAddsHEVC4KRungWithClientCapAndHardware(t *testing.T) {
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
-	if !grant.HLSHEVC || grant.HLSHEVCMaxHeight != 2160 || grant.HLSClientMaxHeight != 1080 {
-		t.Fatalf("grant ladder caps = hevc:%v hevcHeight:%d h264Height:%d", grant.HLSHEVC, grant.HLSHEVCMaxHeight, grant.HLSClientMaxHeight)
+	if !grant.HLSHEVC || grant.HLSHEVCMaxHeight != 2160 || grant.HLSClientMaxHeight != 1080 ||
+		grant.HLSHEVCMaxBitrate != bandwidthFor(25_000) || grant.HLSH264MaxBitrate != bandwidthFor(8_000) {
+		t.Fatalf("grant ladder caps = %+v, want independent HEVC/H.264 height and bitrate caps", grant)
 	}
 }
 
