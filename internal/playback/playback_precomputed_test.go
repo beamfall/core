@@ -94,6 +94,9 @@ func TestPrecomputedRenditionAudioCompatibility(t *testing.T) {
 	if precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, true, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, quirkOverlay{}) {
 		t.Fatal("AAC stereo precompute was accepted for an E-AC-3 5.1 transcode profile")
 	}
+	if precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, true, ffmpeg.AudioProfile{Codec: "aac", Channels: -1}, quirkOverlay{}) {
+		t.Fatal("AAC stereo precompute was accepted for invalid negative channel metadata")
+	}
 	if !precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, true, ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, quirkOverlay{}) {
 		t.Fatal("AAC stereo precompute was rejected for an AAC stereo transcode profile")
 	}
