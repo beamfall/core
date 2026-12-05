@@ -1,6 +1,31 @@
 package subtitleingest
 
-import "strings"
+import (
+	"iter"
+	"strings"
+)
+
+// TextLines yields each subtitle line and its original terminator. Text
+// subtitle formats use LF, CRLF or CR, sometimes within the same file.
+func TextLines(text string) iter.Seq2[string, string] {
+	return func(yield func(line, ending string) bool) {
+		for rest := text; rest != ""; {
+			i := strings.IndexAny(rest, "\r\n")
+			if i < 0 {
+				yield(rest, "")
+				return
+			}
+			end := i + 1
+			if rest[i] == '\r' && end < len(rest) && rest[end] == '\n' {
+				end++
+			}
+			if !yield(rest[:i], rest[i:end]) {
+				return
+			}
+			rest = rest[end:]
+		}
+	}
+}
 
 // WebVTT cue payloads are exposed to the browser DOM by the web player, so a cue
 // carrying markup outside the WebVTT tag vocabulary is a documented XSS / cue-
@@ -98,28 +123,23 @@ func SanitizeWebVTT(vtt string) string {
 // so a block missing its trailing blank line (truncated/malformed input) is
 // still stripped up to EOF rather than passed through.
 func stripNonCueBlocks(vtt string) string {
-	lines := strings.Split(vtt, "\n")
-	out := make([]string, 0, len(lines))
-	sawHeader := false
-	for i := 0; i < len(lines); {
-		if strings.TrimRight(lines[i], "\r") == "" {
-			out = append(out, lines[i])
-			i++
-			continue
+	var out strings.Builder
+	out.Grow(len(vtt))
+	sawHeader, blockStart, strip := false, true, false
+	for line, ending := range TextLines(vtt) {
+		switch {
+		case line == "":
+			blockStart, strip = true, false
+		case blockStart:
+			strip = sawHeader && isNonCueBlockHeader(line)
+			sawHeader, blockStart = true, false
 		}
-		j := i + 1
-		for j < len(lines) && strings.TrimRight(lines[j], "\r") != "" {
-			j++
-		}
-		first := strings.TrimRight(lines[i], "\r")
-		strip := sawHeader && isNonCueBlockHeader(first)
 		if !strip {
-			out = append(out, lines[i:j]...)
+			out.WriteString(line)
+			out.WriteString(ending)
 		}
-		sawHeader = true
-		i = j
 	}
-	return strings.Join(out, "\n")
+	return out.String()
 }
 
 // isNonCueBlockHeader reports whether a block's first line marks it as a

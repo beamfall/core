@@ -1070,21 +1070,30 @@ func isBitmapSubtitleFormat(format string) bool {
 func srtToWebVTT(srt string) string {
 	srt = strings.TrimPrefix(srt, "\ufeff")
 	var b strings.Builder
+	b.Grow(len(srt) + len("WEBVTT\n\n") + 1)
 	b.WriteString("WEBVTT\n\n")
-	for _, line := range strings.Split(srt, "\n") {
-		if m := srtTimingLine.FindStringSubmatch(line); m != nil {
-			line = m[1] + webVTTStamp(m[2], m[3], m[4], m[5]) + m[6] + webVTTStamp(m[7], m[8], m[9], m[10]) + m[11]
+	timed := false
+	for line, ending := range subtitleingest.TextLines(srt) {
+		if strings.TrimSpace(line) == "" {
+			line = ""
+			timed = false
+		} else if !timed {
+			if m := srtTimingLine.FindStringSubmatch(line); m != nil {
+				line = m[1] + webVTTStamp(m[2], m[3], m[4], m[5]) + m[6] + webVTTStamp(m[7], m[8], m[9], m[10]) + m[11]
+				timed = true
+			}
 		}
 		b.WriteString(line)
-		b.WriteByte('\n')
+		b.WriteString(ending)
 	}
+	b.WriteByte('\n')
 	return b.String()
 }
 
 // srtTimingLine matches "h:mm:ss,mmm --> h:mm:ss,mmm" with one to two digits
 // per clock field (three or more for hours) and a one to nine digit fraction,
-// keeping the surrounding text (indent, arrow spacing, trailing coordinates
-// and a carriage return) in the capture groups.
+// keeping the surrounding text (indent, arrow spacing and trailing
+// coordinates) in the capture groups.
 var srtTimingLine = regexp.MustCompile(`^(\s*)(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})(\s*-->\s*)(\d{1,9}):(\d{1,2}):(\d{1,2})[,.](\d{1,9})(.*)$`)
 
 // webVTTStamp renders one timestamp in the WebVTT form. The fraction is read as
