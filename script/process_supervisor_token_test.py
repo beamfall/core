@@ -118,6 +118,116 @@ def stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 class ProcessSupervisorTokenTest(unittest.TestCase):
+    def test_supervisor_rejects_nonfinite_timeouts(self) -> None:
+        for value in ("nan", "inf", "-inf"):
+            with self.subTest(value=value):
+                env = os.environ.copy()
+                env[PROCESS_SUPERVISOR.TIMEOUT_SECONDS_ENV] = value
+                result = subprocess.run(
+                    [sys.executable, str(SUPERVISOR), "TIMEOUT_TEST", sys.executable, "-c", "pass"],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+
+    @unittest.skipUnless(
+        sys.platform in ("linux", "darwin"), "requires process generation identities"
+    )
+    def test_owner_contains_child_when_signalled_during_identity_publication(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            identity_file = Path(directory) / "identity"
+            env = os.environ.copy()
+            env["BEAMFALL_PROCESS_SUPERVISOR_OWNER_IDENTITY_DELAY_SECONDS"] = "1"
+            sentinel = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            owner = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(SUPERVISOR),
+                    "--owned-supervisor",
+                    str(identity_file),
+                    "0.2",
+                    "OWNER_WINDOW_TEST",
+                    sys.executable,
+                    "-c",
+                    "import signal; signal.pause()",
+                ],
+                stdin=subprocess.PIPE,
+                env=env,
+            )
+            try:
+                # Observe the child rather than sleeping: this places the
+                # signal inside the deliberate publication delay, after the
+                # owner has installed handlers and spawned its owned child.
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    if any(
+                        PROCESS_SUPERVISOR.process_parent_id(pid) == owner.pid
+                        for pid in PROCESS_SUPERVISOR.all_process_ids()
+                    ):
+                        break
+                    time.sleep(0.01)
+                else:
+                    self.fail("owner did not spawn its child during identity delay")
+                owner.send_signal(signal.SIGTERM)
+                self.assertIn(owner.wait(timeout=5), (137, 143))
+                identity = identity_file.read_text(encoding="ascii").strip()
+                child_pid = int(identity.split(":", 1)[0])
+                self.assertTrue(PROCESS_SUPERVISOR.pid_retired(child_pid))
+                self.assertIsNone(sentinel.poll())
+            finally:
+                if owner.poll() is None:
+                    owner.kill()
+                    owner.wait()
+                if sentinel.poll() is None:
+                    sentinel.kill()
+                sentinel.wait()
+
+    @unittest.skipUnless(
+        sys.platform in ("linux", "darwin"), "requires process generation identities"
+    )
+    def test_owner_fifo_eof_contains_child_after_parent_death(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            identity_file = Path(directory) / "identity"
+            sentinel = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+            owner = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(SUPERVISOR),
+                    "--owned-supervisor",
+                    str(identity_file),
+                    "0.2",
+                    "OWNER_EOF_TEST",
+                    sys.executable,
+                    "-c",
+                    "import signal, sys; sys.stdin.read(); signal.pause()",
+                ],
+                stdin=subprocess.PIPE,
+            )
+            try:
+                deadline = time.monotonic() + 3
+                while not identity_file.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(identity_file.exists())
+                assert owner.stdin is not None
+                owner.stdin.close()
+                self.assertIn(owner.wait(timeout=5), (137, 143))
+                child_pid = int(
+                    identity_file.read_text(encoding="ascii").split(":", 1)[0]
+                )
+                self.assertTrue(PROCESS_SUPERVISOR.pid_retired(child_pid))
+                self.assertIsNone(sentinel.poll())
+            finally:
+                if owner.poll() is None:
+                    owner.kill()
+                    owner.wait()
+                if sentinel.poll() is None:
+                    sentinel.kill()
+                sentinel.wait()
+
     def guardian_reaps_owner(self, guardian_token: str, owner_token: str, *, check_secrecy: bool) -> bool:
         owner = start_owner(owner_token)
         guardian = None

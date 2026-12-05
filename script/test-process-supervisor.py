@@ -6,8 +6,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import hashlib
+import math
 import re
 import secrets
+import select
 import signal
 import struct
 import subprocess
@@ -22,6 +24,10 @@ from typing import Optional
 
 TOKEN_ENV_PREFIX = "BEAMFALL_PROCESS_SUPERVISOR_TOKEN_"
 SIGNAL_GRACE_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SIGNAL_GRACE_SECONDS"
+TIMEOUT_SECONDS_ENV = "BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_SECONDS"
+TIMEOUT_MARKER_ENV = "BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_MARKER"
+SESSION_FILE_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE"
+SESSION_FILE_DELAY_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE_DELAY_SECONDS"
 CAPACITY_LOCK_FD = "BEAMFALL_GATE_CAPACITY_FD"
 SUBREAPER_IDENTITY_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SUBREAPER_IDENTITY"
 PR_SET_CHILD_SUBREAPER = 36
@@ -1127,7 +1133,98 @@ def print_group_inventory(group_id: int) -> int:
     return 0
 
 
+def owned_supervisor_main(identity_path: str, cleanup_seconds: float, args: list[str]) -> int:
+    """Own one supervisor child until every possible signal has completed.
+
+    The shell controls this owner through stdin, never through a numeric PID.
+    Python remains the child's sole waiter, so ``Popen`` serializes poll,
+    signal, kill, and reap on Linux and Darwin without a PID-reuse window.
+    """
+    try:
+        identity_delay = float(
+            os.environ.pop(
+                "BEAMFALL_PROCESS_SUPERVISOR_OWNER_IDENTITY_DELAY_SECONDS", "0"
+            )
+        )
+    except ValueError:
+        return 2
+    if identity_delay < 0:
+        return 2
+    requested_signal = 0
+
+    def request_cleanup(signum: int, _frame: object) -> None:
+        nonlocal requested_signal
+        requested_signal = signum
+
+    for caught in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(caught, request_cleanup)
+    if requested_signal:
+        return 128 + requested_signal
+
+    capacity_fd = inherited_capacity_fd()
+    inherited_fds = () if capacity_fd is None else (capacity_fd,)
+    child_env = os.environ.copy()
+    if capacity_fd is None:
+        child_env.pop(CAPACITY_LOCK_FD, None)
+    child = subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), *args],
+        env=child_env,
+        stdin=subprocess.DEVNULL,
+        pass_fds=inherited_fds,
+    )
+    identity = process_identity(child.pid)
+    if identity is None:
+        child.kill()
+        child.wait()
+        return 1
+    if identity_delay:
+        time.sleep(identity_delay)
+    try:
+        Path(identity_path).write_text(
+            f"{identity[0]}:{identity[1]}\n", encoding="ascii"
+        )
+    except OSError:
+        child.kill()
+        child.wait()
+        return 1
+
+    while child.poll() is None and not requested_signal:
+        try:
+            readable, _, _ = select.select([sys.stdin.buffer], [], [], 0.05)
+        except InterruptedError:
+            continue
+        if not readable:
+            continue
+        control = os.read(sys.stdin.fileno(), 64)
+        if not control or b"T" in control:
+            requested_signal = signal.SIGTERM
+            break
+
+    if requested_signal and child.poll() is None:
+        child.send_signal(signal.SIGTERM)
+        try:
+            child.wait(timeout=cleanup_seconds)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+    elif child.returncode is None:
+        child.wait()
+
+    return_code = child.returncode or 0
+    return 128 - return_code if return_code < 0 else return_code
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--owned-supervisor"]:
+        if len(sys.argv) < 6:
+            return 2
+        try:
+            cleanup_seconds = float(sys.argv[3])
+        except ValueError:
+            return 2
+        if cleanup_seconds <= 0:
+            return 2
+        return owned_supervisor_main(sys.argv[2], cleanup_seconds, sys.argv[4:])
     if sys.argv[1:2] == ["--supervised-child"]:
         if len(sys.argv) < 4:
             return 2
@@ -1169,6 +1266,35 @@ def main() -> int:
     quiescence_grace = quiescence_grace_seconds(env_flag)
     token = secrets.token_hex(24)
     env = supervised_environment(env_flag, token)
+    timeout_seconds = 0.0
+    timeout_marker = os.environ.get(TIMEOUT_MARKER_ENV, "")
+    session_file = os.environ.get(SESSION_FILE_ENV, "")
+    raw_session_delay = os.environ.get(SESSION_FILE_DELAY_ENV, "")
+    session_file_delay = 0.0
+    if raw_session_delay:
+        try:
+            session_file_delay = float(raw_session_delay)
+        except ValueError:
+            print(f"{SESSION_FILE_DELAY_ENV} must be numeric", file=sys.stderr)
+            return 2
+        if not math.isfinite(session_file_delay) or session_file_delay < 0:
+            print(f"{SESSION_FILE_DELAY_ENV} must be non-negative", file=sys.stderr)
+            return 2
+    raw_timeout = os.environ.get(TIMEOUT_SECONDS_ENV, "")
+    if raw_timeout:
+        try:
+            timeout_seconds = float(raw_timeout)
+        except ValueError:
+            print(f"{TIMEOUT_SECONDS_ENV} must be numeric", file=sys.stderr)
+            return 2
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            print(f"{TIMEOUT_SECONDS_ENV} must be positive", file=sys.stderr)
+            return 2
+    # A nested supervisor must establish its own timeout explicitly.
+    env.pop(TIMEOUT_SECONDS_ENV, None)
+    env.pop(TIMEOUT_MARKER_ENV, None)
+    env.pop(SESSION_FILE_ENV, None)
+    env.pop(SESSION_FILE_DELAY_ENV, None)
     # The supervised command receives the pre-subreaper environment above;
     # nested supervisors establish their own containment identity.
     enable_linux_child_subreaper()
@@ -1234,9 +1360,33 @@ def main() -> int:
         )
         raise
     session_id = child.pid
+    if session_file:
+        if session_file_delay:
+            time.sleep(session_file_delay)
+        try:
+            Path(session_file).write_text(f"{session_id}\n", encoding="ascii")
+        except OSError as error:
+            child.kill()
+            child.wait()
+            stop_guardian(
+                guardian,
+                guardian_control_fd,
+                session_id,
+                token,
+                runtime_protected,
+            )
+            print(
+                f"test process supervisor cannot write session file: {error}",
+                file=sys.stderr,
+            )
+            return 1
     forwarded_signal = 0
     forwarded_at = 0.0
     escalated = False
+    timed_out = False
+    timeout_deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds else 0.0
+    )
 
     def forward(signum: int, _frame: object) -> None:
         nonlocal forwarded_signal, forwarded_at
@@ -1274,6 +1424,20 @@ def main() -> int:
             return_code = child.poll()
             if return_code is not None:
                 break
+            if timeout_deadline and time.monotonic() >= timeout_deadline and not timed_out:
+                timed_out = True
+                forwarded_at = time.monotonic()
+                if timeout_marker:
+                    try:
+                        Path(timeout_marker).touch()
+                    except OSError as error:
+                        print(
+                            f"test process supervisor cannot write timeout marker: {error}",
+                            file=sys.stderr,
+                        )
+                signal_owned(
+                    session_id, token, signal.SIGTERM, runtime_protected
+                )
             if forwarded_at and time.monotonic() - forwarded_at >= signal_grace:
                 escalated = True
                 signal_owned(
@@ -1317,6 +1481,8 @@ def main() -> int:
 
     if return_code < 0:
         return_code = 128 - return_code
+    if timed_out:
+        return_code = 124
     if forwarded_signal and (return_code == 0 or escalated):
         return_code = 128 + forwarded_signal
     if leaked and return_code == 0:
