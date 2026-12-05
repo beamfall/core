@@ -219,9 +219,6 @@ func StorePublicWrapKey(dataDir string, key PublicWrapKey) (string, error) {
 	}
 	encoded := []byte(key.String() + "\n")
 	path := filepath.Join(dataDir, publicWrapKeyFileName)
-	if err := storeOwnerOnlyFile(dataDir, path, ".backup-wrap-public-*", encoded); err != nil {
-		return "", fmt.Errorf("backup: install public wrap key: %w", err)
-	}
 	hybridPath := filepath.Join(dataDir, hybridPublicWrapKeyFileName)
 	if key.hasHybrid {
 		hybridDisk := make([]byte, 0, hybridPublicWrapKeyFileLength)
@@ -231,8 +228,22 @@ func StorePublicWrapKey(dataDir string, key PublicWrapKey) (string, error) {
 		if err := storeOwnerOnlyFile(dataDir, hybridPath, ".backup-wrap-hybrid-public-*", hybridDisk); err != nil {
 			return "", fmt.Errorf("backup: install hybrid public wrap key: %w", err)
 		}
-	} else if err := os.Remove(hybridPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("backup: remove stale hybrid public wrap key: %w", err)
+		// Publish and durably order the hybrid file before replacing the legacy
+		// recipient. A crash or later legacy-file failure then leaves either the
+		// old consistent pair or a mismatched pair that LoadPublicWrapKey rejects;
+		// it cannot silently turn a requested hybrid install into legacy-only
+		// operation.
+		if err := syncDirectory(dataDir); err != nil {
+			return "", fmt.Errorf("backup: sync hybrid public wrap key: %w", err)
+		}
+	}
+	if err := storeOwnerOnlyFile(dataDir, path, ".backup-wrap-public-*", encoded); err != nil {
+		return "", fmt.Errorf("backup: install public wrap key: %w", err)
+	}
+	if !key.hasHybrid {
+		if err := os.Remove(hybridPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("backup: remove stale hybrid public wrap key: %w", err)
+		}
 	}
 	if err := syncDirectory(dataDir); err != nil {
 		return "", fmt.Errorf("backup: sync public wrap-key directory: %w", err)

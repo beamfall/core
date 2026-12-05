@@ -357,6 +357,38 @@ func TestPublicWrapKeyLegacyLoadAndExplicitHybridUpgrade(t *testing.T) {
 	}
 }
 
+func TestStorePublicWrapKeyHybridFailurePreservesLegacyRecipient(t *testing.T) {
+	dataDir := t.TempDir()
+	legacyKey := mintTestKey(t)
+	legacy := legacyPublicKey(t, legacyKey)
+	if _, err := StorePublicWrapKey(dataDir, legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dataDir, publicWrapKeyFileName)
+	before, err := os.ReadFile(legacyPath) //nolint:gosec // fixed test-local path
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A directory at the hybrid destination deterministically makes its atomic
+	// rename fail. The legacy recipient must not be replaced first: doing so
+	// would leave a silently downgraded, legacy-only installation after error.
+	hybridPath := filepath.Join(dataDir, hybridPublicWrapKeyFileName)
+	if err := os.Mkdir(hybridPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StorePublicWrapKey(dataDir, mustPublicKey(t, mintTestKey(t))); err == nil {
+		t.Fatal("hybrid recipient installation unexpectedly succeeded")
+	}
+	after, err := os.ReadFile(legacyPath) //nolint:gosec // fixed test-local path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, before) {
+		t.Fatal("failed hybrid installation replaced the legacy recipient")
+	}
+}
+
 func TestLoadPublicWrapKeyRejectsMixedAndMalformedHybridFiles(t *testing.T) {
 	key := mintTestKey(t)
 	other := mintTestKey(t)

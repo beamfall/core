@@ -104,13 +104,14 @@ func VerifyEnvelopeStructure(src io.Reader) (EnvelopeInfo, error) {
 		return EnvelopeInfo{}, ErrCorrupt
 	}
 	info := EnvelopeInfo{Version: int(version)}
-	if version == bbk1VersionV2 || version == bbk1VersionV3 {
+	switch version {
+	case bbk1VersionV2, bbk1VersionV3:
 		sender, err := ParsePublicWrapKey(wrapped[:x25519KeySize])
 		if err != nil {
 			return EnvelopeInfo{}, ErrCorrupt
 		}
 		info.EphemeralSenderPublicKey = sender
-	} else if version == bbk1VersionV4 {
+	case bbk1VersionV4:
 		info.WrapSuite = hybridWrapSuite
 	}
 	return info, nil

@@ -22,6 +22,11 @@ material SHALL remain outside persistent server state except for the existing co
 - **WHEN** the stopped server's owner supplies the matching saved Backup Key to the offline upgrade command
 - **THEN** the server adds only the derived public hybrid recipient, rejects a non-matching key, and does not rewrite historical ciphertext
 
+#### Scenario: Hybrid recipient installation is interrupted
+
+- **WHEN** installing or upgrading a hybrid public recipient fails between its public-file updates
+- **THEN** the previous legacy recipient remains unchanged or the mixed state fails closed, and the server does not silently resume legacy-only writes for the requested hybrid recipient
+
 ### Requirement: The hybrid suite is versioned and context bound
 
 The hybrid envelope SHALL identify one fixed ML-KEM-768 + X25519 HPKE suite using HKDF-SHA-256 and
