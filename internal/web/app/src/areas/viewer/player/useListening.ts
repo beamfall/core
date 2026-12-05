@@ -152,8 +152,8 @@ export function useLongPauseSkip(
  * Applies a container's skip-first and skip-last seconds to the item `mediaID`
  * (CORE-3670) while `enabled`. Once the item is playing, a start at 0 or inside
  * the skipped range jumps to the offset; a resume past it is left alone. Once
- * the playhead reaches the skip-last cutoff the playhead moves to the end, so the element's own
- * native `ended` event follows once and the queue advances as usual.
+ * the playhead reaches the skip-last cutoff the item ends once and the queue
+ * advances as usual. Multipart audio uses the whole item's timeline.
  * Offsets that would leave nothing to play are ignored.
  */
 export function useContainerSkips(
@@ -161,38 +161,52 @@ export function useContainerSkips(
   mediaID: string,
   skips: ContainerSkips,
   enabled: boolean,
+  multipart?: PartPlayback,
 ): void {
   const { first, last } = skips;
+  const startedMultipart = useRef<PartPlayback | undefined>(undefined);
   useEffect(() => {
+    if (startedMultipart.current !== multipart) startedMultipart.current = undefined;
     const video = videoRef.current;
     if (!enabled || !video || !mediaID || (first === 0 && last === 0)) return;
-    let started = false;
+    let started = multipart !== undefined && startedMultipart.current === multipart;
     let ended = false;
+    const duration = () => multipart?.durationSeconds ?? video.duration;
+    const position = () => multipart?.position() ?? video.currentTime;
+    const markStarted = () => {
+      started = true;
+      startedMultipart.current = multipart;
+    };
     const check = () => {
       // A preference changed mid-item: no `playing` event is coming, so a
       // running playhead past the start counts as begun (without a jump).
-      if (!started && !video.paused && video.currentTime > 0) started = true;
+      if (!started && !video.paused && position() > 0) markStarted();
       if (!started) return;
-      const effective = effectiveSkips({ first, last }, video.duration);
-      if (!skipLastReached(video.currentTime, video.duration, effective.last)) {
+      const runtime = duration();
+      const effective = effectiveSkips({ first, last }, runtime);
+      if (!skipLastReached(position(), runtime, effective.last)) {
         ended = false;
       } else if (!ended && !video.paused) {
-        // One ending per playback instance: the playhead goes to the end, so
-        // the element fires its own `ended` and every listener (queue advance,
-        // completion report, resume clear) sees the one native event.
+        // Both routes deliver the same end event to the progress and queue
+        // listeners. A multipart outro may begin before the final element.
         ended = true;
-        video.currentTime = video.duration;
+        if (multipart) multipart.finish();
+        else video.currentTime = runtime;
       }
     };
     const begin = () => {
       if (started) return;
-      started = true;
-      const effective = effectiveSkips({ first, last }, video.duration);
-      const target = skipFirstTarget(video.currentTime, effective.first);
-      if (target !== null) video.currentTime = target;
+      markStarted();
+      const effective = effectiveSkips({ first, last }, duration());
+      const target = skipFirstTarget(position(), effective.first);
+      if (target !== null) {
+        if (multipart) multipart.seek(target);
+        else video.currentTime = target;
+      }
       check();
     };
     const reload = () => {
+      if (multipart) return; // A Part load is still the same item.
       started = false;
       ended = false;
     };
@@ -204,7 +218,7 @@ export function useContainerSkips(
       video.removeEventListener("playing", begin);
       video.removeEventListener("timeupdate", check);
     };
-  }, [videoRef, mediaID, first, last, enabled]);
+  }, [videoRef, mediaID, first, last, enabled, multipart]);
 }
 
 /** How often the volume steps while the sleep timer fades it, so the fade sounds smooth. */
