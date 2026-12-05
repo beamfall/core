@@ -57,7 +57,8 @@ var archWhitelist = map[string][]string{
 	"racefixture":       {},                                                     // leaf; test-only deliberately-racy RED-proving fixture for the -race tier (ADR-0121 §3, TEST-CORE-1). Only a doc.go package clause + a *_test.go; no production imports.
 	"latencyfixture":    {},                                                     // leaf; offline CORE-205 deterministic frame/input correlation fixture. No server registration, transport, auth, files, processes, devices, or internal dependencies.
 	"push":              {},                                                     // leaf; ADR-0039 push primitive — persisting registrar + APNs/FCM/Web-Push dispatcher (owns its store/HTTP/credential seams, no internal deps)
-	"release":           {},                                                     // leaf; supply-chain integrity core (PANEL-11 / ADR-0013 §A) — signed release manifest, ed25519 sign/verify, pinned trust anchor, SBOM/provenance builders; stdlib only, no internal deps
+	"signatureagility":  {},                                                     // leaf; CORE-3810 canonical algorithm-agile signature extension and domain-separated verification primitives
+	"release":           {"signatureagility"},                                   // supply-chain integrity core (PANEL-11 / ADR-0013 §A) — current ed25519 policy plus the optional CORE-3810 extension format
 	"reveal":            {},
 	"skins":             {},                              // leaf; user-authored color Skins (ADR-0125) — server-side WCAG-2.2 contrast math for hard-role validation, stdlib only, no internal deps
 	"compat":            {"store", "auth"},               // ADR-0171 §2.2/§2.4 Jellyfin compat route group (JFCOMPAT-3): default-off, integration-session auth via auth, store for session/lookup; no other internal deps
@@ -81,10 +82,10 @@ var archWhitelist = map[string][]string{
 	"offlinepack":       {"store", "auth", "streamtoken", "encderiv"}, // ADR-0098 area 6: generic, domain-agnostic Offline Pack substrate — pack rows, Pack-subject Stream Token grants, target validation, manifest building + http.HandlerFunc serving with revoke/relock/seal byte denial. Music target resolvers live in the Music plugin, registered via a core adapter; never here.
 	"photoexport":       {"store", "photometa"},                       // ADR-0045 §2.9 mode 2: bulk photo-export job substrate — emits Custodial-Library originals (photometa strips location and device metadata while privacy.strip_photo_metadata is on, CORE-3806) + a Takeout-style sidecar manifest. Reads the plane-aware store walk; decrypts Encrypted-Library bytes through a composition-wired ByteDecryptor seam. Domain-agnostic (invariant 1): album membership is a generic (relation, kind, title) tuple.
 
-	"plugin":          {"capabilities"}, // near-leaf; package manifests validate capability IDs against the flat namespace (PLUGCONTRACT-CHAIN-1)
+	"plugin":          {"capabilities", "signatureagility"}, // near-leaf; package manifests validate capability IDs and may carry the optional CORE-3810 signature extension
 	"qbittorrent":     {"store", "jobs", "jsonstate"},
-	"integrationhost": {"causation", "store", "plugin"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
-	"webhook":         {"store", "jsonstate"},           // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
+	"integrationhost": {"causation", "store", "plugin", "signatureagility"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
+	"webhook":         {"store", "jsonstate"},                               // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
 	"scrape":          {"plugin"},
 	"remoteart":       {}, // leaf; CORE-2966 registry-gated remote artwork proxy: fetches only server-registered image addresses through a consumer-side egress-guarded fetcher (scrape.Engine, adapted by app)
 

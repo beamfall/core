@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "encoding": {
+    "integerByteOrder": "big-endian",
+    "fieldLengthBytes": 8,
+    "signatureEncoding": "base64url-unpadded",
+    "entryOrder": "algorithm then key_id, ascending UTF-8 bytes"
+  },
+  "budgets": {
+    "maximumEntries": 4,
+    "maximumKeyIDBytes": 128,
+    "maximumContainerBytes": 24576,
+    "ed25519SignatureBytes": 64,
+    "mlDsa65SignatureBytes": 3309,
+    "maximumCryptographicVerifications": 4
+  },
+  "coreProtocolDomains": [
+    "beamfall.release-manifest.v1",
+    "beamfall.plugin-artifact.v1",
+    "beamfall.integration-worker-artifact.v1"
+  ],
+  "signingInput": {
+    "protocolDomain": "beamfall.release-manifest.v1",
+    "algorithm": "Ed25519",
+    "keyID": "release-ed25519-2026",
+    "payloadUTF8": "{\"version\":\"1.2.3\",\"channel\":\"stable\",\"artifacts\":[]}",
+    "inputHex": "6265616d66616c6c2d7369676e61747572652d6167696c6974792d763100000000000000000101000000000000001c6265616d66616c6c2e72656c656173652d6d616e69666573742e7631000000000000000745643235353139000000000000001472656c656173652d656432353531392d3230323600000000000000357b2276657273696f6e223a22312e322e33222c226368616e6e656c223a22737461626c65222c22617274696661637473223a5b5d7d",
+    "inputSHA256": "98b22079fa34ea065dc277abf1181a6f1640817ab57a5867e5568323090744ed"
+  },
+  "ed25519": {
+    "seedHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "publicKeyBase64URL": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+    "signatureBase64URL": "OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg"
+  },
+  "canonicalContainerJSON": "{\"version\":1,\"signatures\":[{\"algorithm\":\"Ed25519\",\"key_id\":\"release-ed25519-2026\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"}]}",
+  "structuralNegatives": [
+    {
+      "name": "missing signatures",
+      "json": "{\"version\":1}"
+    },
+    {
+      "name": "missing algorithm",
+      "json": "{\"version\":1,\"signatures\":[{\"key_id\":\"release-ed25519-2026\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"}]}"
+    },
+    {
+      "name": "duplicate JSON key",
+      "json": "{\"version\":1,\"version\":1,\"signatures\":[]}"
+    },
+    {
+      "name": "unknown algorithm",
+      "json": "{\"version\":1,\"signatures\":[{\"algorithm\":\"RSA\",\"key_id\":\"release-ed25519-2026\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"}]}"
+    },
+    {
+      "name": "duplicate algorithm and key",
+      "json": "{\"version\":1,\"signatures\":[{\"algorithm\":\"Ed25519\",\"key_id\":\"release-ed25519-2026\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"},{\"algorithm\":\"Ed25519\",\"key_id\":\"release-ed25519-2026\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"}]}"
+    },
+    {
+      "name": "reordered entries",
+      "json": "{\"version\":1,\"signatures\":[{\"algorithm\":\"Ed25519\",\"key_id\":\"z-key\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"},{\"algorithm\":\"Ed25519\",\"key_id\":\"a-key\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"}]}"
+    },
+    {
+      "name": "rollback version",
+      "json": "{\"version\":0,\"signatures\":[{\"algorithm\":\"Ed25519\",\"key_id\":\"release-ed25519-2026\",\"signature\":\"OzGXsxuyOMHKfUOPU2G4hv4g2sj-DlWcMX7B2EemWvoRR9uSWAdDGGs8H-sBVaPh9TDGN0ke3DQaIYjM9O96Cg\"}]}"
+    }
+  ],
+  "mlDsa65Shape": {
+    "signatureBytes": 3309,
+    "allZeroSignatureSHA256": "df9826be378df054739174e932e8d9aaa4e4b17bdd91fcb9826387747afebb5a",
+    "note": "Shape-only negative fixture; an all-zero ML-DSA-65 signature must never verify."
+  }
+}
