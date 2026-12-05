@@ -45,9 +45,11 @@ func (passthroughLibraryDBCipher) SealDBFile(context.Context, store.LibraryID, s
 // plaintext writes one member unsealed (the mutation the verify step must
 // catch); during runs inside the generation, after the members are written.
 type fakeEncryptedPrecompute struct {
-	calls     []EncryptedPrecomputeSpec
-	plaintext string
-	during    func(EncryptedPrecomputeSpec) error
+	calls       []EncryptedPrecomputeSpec
+	plaintext   string
+	sampleEntry string
+	during      func(EncryptedPrecomputeSpec) error
+	onDecrypt   func(string)
 }
 
 func (f *fakeEncryptedPrecompute) PrecomputeEncryptedHLS(_ context.Context, spec EncryptedPrecomputeSpec) error {
@@ -56,12 +58,16 @@ func (f *fakeEncryptedPrecompute) PrecomputeEncryptedHLS(_ context.Context, spec
 	if err := os.MkdirAll(rungDir, 0o700); err != nil {
 		return err
 	}
+	sampleEntry := f.sampleEntry
+	if sampleEntry == "" {
+		sampleEntry = "avc1"
+	}
 	members := map[string][]byte{
 		masterPlaylistName: PrecomputeMasterPlaylist(spec.PrecomputeSpec),
 		filepath.Join(spec.RungID, "index.m3u8"): PrecomputeMediaPlaylist([]PrecomputeSegment{
 			{URI: "seg00000.m4s", Duration: 4 * time.Second},
 		}),
-		filepath.Join(spec.RungID, "init.mp4"):     []byte("....ftyp init"),
+		filepath.Join(spec.RungID, "init.mp4"):     precomputeTestInit(sampleEntry),
 		filepath.Join(spec.RungID, "seg00000.m4s"): []byte("....moof segment"),
 	}
 	for name, plain := range members {
@@ -79,8 +85,11 @@ func (f *fakeEncryptedPrecompute) PrecomputeEncryptedHLS(_ context.Context, spec
 	return nil
 }
 
-func (f *fakeEncryptedPrecompute) DecryptPrecomputeMember(_ store.LibraryID, _ store.PlaybackRenditionID, _, ciphertextPath string) ([]byte, error) {
-	data, err := os.ReadFile(ciphertextPath) // #nosec G304 -- test-owned temp path.
+func (f *fakeEncryptedPrecompute) DecryptPrecomputeMember(_ store.LibraryID, _ store.PlaybackRenditionID, name string, ciphertext *os.File) ([]byte, error) {
+	if f.onDecrypt != nil {
+		f.onDecrypt(name)
+	}
+	data, err := io.ReadAll(io.LimitReader(ciphertext, maxPrecomputeCiphertextInitBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +262,65 @@ func TestEncryptedPrecomputePublishesCiphertextInTheLibraryPlane(t *testing.T) {
 	}
 	if _, err := os.Stat(rendition.Path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rendition path after purge: %v, want removed", err)
+	}
+}
+
+func TestEncryptedPrecomputeCodecMismatchRestoresOnlyWhileUnsealed(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		sealOnProbe bool
+		wantStatus  store.PlaybackRenditionStatus
+	}{
+		{name: "unsealed restores prior", wantStatus: store.PlaybackRenditionReady},
+		{name: "seal during verification refuses restore", sealOnProbe: true, wantStatus: store.PlaybackRenditionFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newEncryptedPrecomputeFixture(t)
+			if jobs := f.enqueue(t); len(jobs) != 2 {
+				t.Fatalf("enqueued %d jobs, want 2", len(jobs))
+			}
+			id := EncryptedPrecomputeRenditionID(f.mediaID, "720p")
+			previousPath := filepath.Join(f.cacheRoot, "prior-encrypted-ready")
+			writeCacheFile(t, previousPath, "prior encrypted artifact")
+			previous := store.PlaybackRendition{
+				ID: id, MediaID: f.mediaID, ContentFingerprint: "fp-encrypted-precompute",
+				Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady,
+				RungID: "720p", Codec: "h264", Height: 720, Bandwidth: 4_256_000,
+				Path: previousPath, SizeBytes: int64(len("prior encrypted artifact")), CreatedAt: f.now.Add(-time.Hour), LastUsedAt: f.now.Add(-time.Hour),
+			}
+			if err := f.st.UpsertPlaybackRendition(context.Background(), previous); err != nil {
+				t.Fatalf("seed prior rendition: %v", err)
+			}
+			gen := &fakeEncryptedPrecompute{sampleEntry: "hvc1"}
+			if tc.sealOnProbe {
+				gen.onDecrypt = func(name string) {
+					if strings.HasSuffix(name, "/init.mp4") {
+						f.sealed.Store(true)
+					}
+				}
+			}
+			claimed, err := f.run(t, f.handler(gen))
+			if !errors.Is(err, ErrPrecomputeCodecMismatch) {
+				t.Fatalf("Handle wrong encrypted codec = %v", err)
+			}
+			var payload PrecomputePayload
+			if err := json.Unmarshal(claimed.Payload, &payload); err != nil || payload.RungID != "720p" {
+				t.Fatalf("claimed payload = %+v, %v, want 720p", payload, err)
+			}
+			got, err := f.st.PlaybackRendition(context.Background(), id, store.LibraryFilter{AllLibraries: true, Revealed: true})
+			if err != nil {
+				t.Fatalf("PlaybackRendition: %v", err)
+			}
+			if got.Status != tc.wantStatus {
+				t.Fatalf("status = %q, want %q", got.Status, tc.wantStatus)
+			}
+			if tc.wantStatus == store.PlaybackRenditionReady && (got.Path != previousPath || got.SizeBytes != previous.SizeBytes) {
+				t.Fatalf("restored = %+v, want prior path/size", got)
+			}
+			if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior encrypted artifact" { // #nosec G304 -- test-owned path under t.TempDir.
+				t.Fatalf("prior artifact = %q, %v", data, err)
+			}
+		})
 	}
 }
 

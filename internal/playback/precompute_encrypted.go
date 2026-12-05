@@ -73,7 +73,7 @@ type EncryptedPrecomputeGenerator interface {
 	// DecryptPrecomputeMember returns the plaintext of the member name
 	// (slash-separated, relative to the generation) stored at ciphertextPath,
 	// in memory.
-	DecryptPrecomputeMember(libraryID store.LibraryID, renditionID store.PlaybackRenditionID, name, ciphertextPath string) ([]byte, error)
+	DecryptPrecomputeMember(libraryID store.LibraryID, renditionID store.PlaybackRenditionID, name string, ciphertext *os.File) ([]byte, error)
 	// IsPrecomputeCiphertext reports whether r starts with the encrypted
 	// object header.
 	IsPrecomputeCiphertext(r io.Reader) (bool, error)
@@ -423,16 +423,24 @@ func (h PrecomputeJobHandler) encryptedRun(ctx context.Context, req PrecomputeRe
 	gen := h.Encrypted
 	renditionID := req.RenditionID
 	read := func(artifactRoot *os.Root, name string) ([]byte, error) {
-		// Lstat through the root first, so the path-based decrypt never
-		// follows a link out of the generation.
-		info, err := artifactRoot.Lstat(name)
+		// Open through the rooted descriptor and hand that exact descriptor to
+		// the decryptor, so a concurrent path swap cannot change what is read.
+		ciphertext, err := artifactRoot.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		defer ciphertext.Close()
+		info, err := ciphertext.Stat()
 		if err != nil {
 			return nil, err
 		}
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("member %s is not a regular file", filepath.ToSlash(name))
 		}
-		return gen.DecryptPrecomputeMember(libraryID, renditionID, filepath.ToSlash(name), filepath.Join(artifactRoot.Name(), name))
+		if info.Size() <= 0 || info.Size() > maxPrecomputeCiphertextInitBytes {
+			return nil, fmt.Errorf("member %s has invalid ciphertext size %d", filepath.ToSlash(name), info.Size())
+		}
+		return gen.DecryptPrecomputeMember(libraryID, renditionID, filepath.ToSlash(name), ciphertext)
 	}
 	member := func(artifactRoot *os.Root, name string) error {
 		f, err := artifactRoot.Open(name)
@@ -462,8 +470,8 @@ func (h PrecomputeJobHandler) encryptedRun(ctx context.Context, req PrecomputeRe
 				Revoked:         revoked,
 			})
 		},
-		verify: func(root, rungID string) error {
-			return verifyPrecomputeArtifactWith(root, rungID, read, member)
+		verify: func(root, rungID, expectedCodec string) error {
+			return verifyPrecomputeArtifactWith(root, rungID, expectedCodec, read, member)
 		},
 		revoked: revoked,
 	}, req, nil

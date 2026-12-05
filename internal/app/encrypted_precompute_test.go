@@ -107,15 +107,31 @@ func precomputeTestFullBox(typ string, version byte, flags uint32, parts ...[]by
 
 func precomputeTestBE32(v uint32) []byte { return binary.BigEndian.AppendUint32(nil, v) }
 
+func precomputeTestAVCSampleEntry() []byte {
+	body := make([]byte, 78)
+	binary.BigEndian.PutUint16(body[6:8], 1)
+	binary.BigEndian.PutUint16(body[24:26], 1920)
+	binary.BigEndian.PutUint16(body[26:28], 1080)
+	binary.BigEndian.PutUint32(body[28:32], 0x00480000)
+	binary.BigEndian.PutUint32(body[32:36], 0x00480000)
+	binary.BigEndian.PutUint16(body[40:42], 1)
+	binary.BigEndian.PutUint16(body[74:76], 0x18)
+	binary.BigEndian.PutUint16(body[76:78], 0xffff)
+	avcC := []byte{1, 100, 0, 31, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 31, 1, 0, 2, 0x68, 0xee}
+	return precomputeTestBox("avc1", body, precomputeTestBox("avcC", avcC))
+}
+
 func precomputeTestFMP4(payload []byte, fragments, seconds int) []byte {
 	const timescale, frames = 12288, 24
 	be32 := precomputeTestBE32
 	frameDuration := seconds * timescale / (fragments * frames)
+	stsd := precomputeTestFullBox("stsd", 0, 0, be32(1), precomputeTestAVCSampleEntry())
 	trak := precomputeTestBox("trak",
 		precomputeTestFullBox("tkhd", 0, 3, be32(0), be32(0), be32(1), make([]byte, 68)),
 		precomputeTestBox("mdia",
 			precomputeTestFullBox("mdhd", 0, 0, be32(0), be32(0), be32(timescale), be32(0), make([]byte, 4)),
-			precomputeTestFullBox("hdlr", 0, 0, be32(0), []byte("vide"), make([]byte, 13))))
+			precomputeTestFullBox("hdlr", 0, 0, be32(0), []byte("vide"), make([]byte, 13)),
+			precomputeTestBox("minf", precomputeTestBox("stbl", stsd))))
 	trex := precomputeTestFullBox("trex", 0, 0, be32(1), be32(1), be32(0), be32(0), be32(0x01010000))
 	out := precomputeTestBox("ftyp", []byte("iso5"), be32(512), []byte("iso5iso6mp41"))
 	out = append(out, precomputeTestBox("moov", precomputeTestFullBox("mvhd", 0, 0, make([]byte, 96)), trak, precomputeTestBox("mvex", trex))...)

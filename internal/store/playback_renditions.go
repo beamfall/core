@@ -309,6 +309,85 @@ func (s *Store) FailPlaybackRenditionGeneration(ctx context.Context, id Playback
 	return err
 }
 
+// RestorePlaybackRenditionGeneration atomically returns a rejected replacement
+// to its previously Ready artifact. The failed generation's epoch remains on
+// the row so a later generation cannot reuse its compare-and-swap token.
+func (s *Store) RestorePlaybackRenditionGeneration(ctx context.Context, previous PlaybackRendition, sourcePath string, generation int64, jobID JobID, leaseOwner string, allow func() error, now time.Time) error {
+	if previous.Status != PlaybackRenditionReady {
+		return errors.New("previous playback rendition must be ready")
+	}
+	if err := validatePlaybackRendition(previous); err != nil {
+		return err
+	}
+	if generation <= 0 {
+		return errors.New("playback rendition generation is required")
+	}
+	if strings.TrimSpace(sourcePath) == "" {
+		return errors.New("playback rendition source path is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	if err := s.verifyPlaybackRenditionJobLeaseLocked(ctx, jobID, leaseOwner); err != nil {
+		return err
+	}
+	// allow is the caller's non-Store revocation predicate (for example an
+	// Encrypted Library's Sealed state). It runs while the Store lock still
+	// serializes this restoration with publication and job transitions.
+	if allow != nil {
+		if err := allow(); err != nil {
+			return err
+		}
+	}
+	plane, err := s.playbackRenditionPlaneLocked(ctx, previous.ID)
+	if err != nil {
+		return err
+	}
+	tx, err := plane.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var sourceExists int
+	err = tx.QueryRowContext(ctx, `
+		SELECT 1 FROM media_file
+		WHERE media_id = ? AND content_fingerprint = ? AND path = ? AND missing_at_ms IS NULL
+	`, previous.MediaID, previous.ContentFingerprint, sourcePath).Scan(&sourceExists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPlaybackRenditionInputStale
+	}
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE playback_rendition
+		SET media_id = ?, content_fingerprint = ?, kind = ?, status = ?,
+			rung_id = ?, codec = ?, height = ?, bandwidth = ?, path = ?,
+			size_bytes = ?, created_at_ms = ?, last_used_at_ms = ?
+		WHERE id = ? AND status = ? AND created_at_ms = ?
+	`, previous.MediaID, previous.ContentFingerprint, previous.Kind, PlaybackRenditionReady,
+		previous.RungID, previous.Codec, previous.Height, previous.Bandwidth, previous.Path,
+		previous.SizeBytes, generation, timeToMillis(now.UTC()), previous.ID,
+		PlaybackRenditionGenerating, generation)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return ErrPlaybackRenditionGenerationStale
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.forgetLiveRenditionGenerationLocked(previous.ID, generation)
+	return nil
+}
+
 // forgetLiveRenditionGenerationLocked drops the in-process claim on id when it
 // still names generation; a newer run's claim is left alone.
 func (s *Store) forgetLiveRenditionGenerationLocked(id PlaybackRenditionID, generation int64) {
