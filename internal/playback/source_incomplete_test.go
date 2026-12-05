@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -445,12 +446,15 @@ type orderedSourceEndStore struct {
 	sourceEndObserver
 	calls                                       atomic.Int32
 	firstCallback, firstReturned, reaperStarted chan struct{}
+	secondReturned, retryStarted                chan struct{}
 	release                                     <-chan struct{}
+	retryRelease                                <-chan struct{}
 	// staged records that the first source's own observation was persisted. A
 	// busy TryLock makes production retry through a later call, so any call for
 	// the first fingerprint counts.
-	staged           atomic.Bool
-	firstFingerprint atomic.Pointer[string]
+	staged, firstStaged, secondStaged atomic.Bool
+	firstFingerprint                  atomic.Pointer[string]
+	retryOnce                         sync.Once
 }
 
 func TestT3PathlessEncryptedItemsKeepIndependentEOFObservations(t *testing.T) {
@@ -503,7 +507,8 @@ func TestT3PathlessEncryptedItemsKeepIndependentEOFObservations(t *testing.T) {
 }
 
 func (s *orderedSourceEndStore) ObserveSourceEnd(ctx context.Context, id store.MediaID, path, fingerprint, generation string, observe func() (float64, bool)) error {
-	switch s.calls.Add(1) {
+	call := s.calls.Add(1)
+	switch call {
 	case 1:
 		s.firstFingerprint.Store(&fingerprint)
 		defer close(s.firstReturned)
@@ -512,12 +517,32 @@ func (s *orderedSourceEndStore) ObserveSourceEnd(ctx context.Context, id store.M
 			<-s.release
 			end, ok := observe()
 			if ok {
+				s.firstStaged.Store(true)
 				s.staged.Store(true)
 			}
 			return end, ok
 		})
 	case 2:
-		close(s.reaperStarted)
+		if s.reaperStarted != nil {
+			close(s.reaperStarted)
+		}
+		if s.secondReturned != nil {
+			defer close(s.secondReturned)
+		}
+		inner := observe
+		observe = func() (float64, bool) {
+			end, ok := inner()
+			if ok {
+				s.secondStaged.Store(true)
+				s.staged.Store(true)
+			}
+			return end, ok
+		}
+	default:
+		if s.retryStarted != nil {
+			s.retryOnce.Do(func() { close(s.retryStarted) })
+			<-s.retryRelease
+		}
 	}
 	if first := s.firstFingerprint.Load(); first != nil && *first == fingerprint {
 		inner := observe
@@ -619,7 +644,11 @@ func TestT3SegmentRetriesOutsideStoreWhileReaperOwnsOutput(t *testing.T) {
 	observer := &orderedSourceEndStore{
 		sourceEndObserver: st, firstCallback: entered, release: release.ch,
 		firstReturned: make(chan struct{}), reaperStarted: make(chan struct{}),
+		secondReturned: make(chan struct{}),
 	}
+	retryStarted, releaseRetry := scratchLatch(t)
+	observer.retryStarted = retryStarted
+	observer.retryRelease = releaseRetry.ch
 	s.sourceStore = observer
 	key := SessionKey{SessionID: "eof", MediaID: item.ID}
 	path, err := s.FilePath(ctx, key, src, 120, 1280, 720, false, "720p/init.mp4")
@@ -641,15 +670,21 @@ func TestT3SegmentRetriesOutsideStoreWhileReaperOwnsOutput(t *testing.T) {
 	waitScratchSignal(t, observer.reaperStarted)
 	release.open()
 	waitScratchSignal(t, observer.firstReturned)
-	if observer.staged.Load() {
+	if observer.firstStaged.Load() {
 		t.Fatal("segment callback staged EOF ahead of the reaper")
 	}
 	waitScratchSignal(t, run.exited)
+	waitScratchSignal(t, observer.secondReturned)
+	if !observer.secondStaged.Load() {
+		t.Fatal("reaper did not stage the settled EOF observation")
+	}
+	waitScratchSignal(t, observer.retryStarted)
+	if got := observer.calls.Load(); got != 3 {
+		t.Fatalf("Store calls before releasing the settled retry = %d, want segment, reaper, and retry", got)
+	}
+	releaseRetry.open()
 	if err := waitScratchResult(t, result); !errors.Is(err, ErrSourceEnded) {
 		t.Fatalf("segment did not observe the settled result: %v", err)
-	}
-	if got := observer.calls.Load(); got != 3 {
-		t.Fatalf("Store calls = %d, want segment, reaper, and segment retry", got)
 	}
 }
 
