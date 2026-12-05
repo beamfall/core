@@ -3,7 +3,6 @@ package playback
 import (
 	"context"
 	"crypto/rand"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -2751,41 +2750,14 @@ func inspectMediaBoxes(r io.ReaderAt, size int64) (empty, readable bool) {
 	if size == 0 {
 		return false, false
 	}
-	var header [16]byte
-	for off := int64(0); off < size; {
-		if size-off < 8 {
-			return false, false // trailing bytes that are not a box
-		}
-		if _, err := r.ReadAt(header[:8], off); err != nil {
+	var box mediaBoxHeader
+	for off := int64(0); off < size; off += box.size {
+		if err := box.read(r, off, size-off); err != nil {
 			return false, false
 		}
-		boxSize := int64(binary.BigEndian.Uint32(header[:4]))
-		headerSize := int64(8)
-		switch boxSize {
-		case 0: // box extends to end of file
-			boxSize = size - off
-		case 1: // 64-bit largesize follows the type
-			if size-off < 16 {
-				return false, false
-			}
-			if _, err := r.ReadAt(header[8:16], off+8); err != nil {
-				return false, false
-			}
-			large := binary.BigEndian.Uint64(header[8:16])
-			// #nosec G115 -- size-off is positive (loop guard), so it fits in uint64.
-			if large > uint64(size-off) {
-				return false, false
-			}
-			boxSize = int64(large) // #nosec G115 -- large <= size-off, an int64, so it fits.
-			headerSize = 16
-		}
-		if boxSize < headerSize || boxSize > size-off {
-			return false, false
-		}
-		if string(header[4:8]) == "mdat" && boxSize > headerSize {
+		if string(box.bytes[4:8]) == "mdat" && box.size > box.headerSize {
 			return false, true
 		}
-		off += boxSize
 	}
 	return true, true
 }

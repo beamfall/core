@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -21,22 +22,49 @@ func joinFragments(dst *os.File, open func(string) (*os.File, error), parts []st
 		if err != nil {
 			return err
 		}
-		body, err := io.ReadAll(f)
+		err = writeJoinedPart(dst, f, i == 0, i == len(parts)-1)
 		_ = f.Close()
-		if err != nil {
-			return err
-		}
-		boxes, err := topLevelBoxes(body)
 		if err != nil {
 			return fmt.Errorf("join segment %s: %w", filepath.Base(part), err)
 		}
-		for _, box := range boxes {
-			if box.kind == "sidx" || (box.kind == "styp" && i > 0) {
-				continue
+	}
+	return nil
+}
+
+func writeJoinedPart(dst, src *os.File, first, last bool) error {
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	var box mediaBoxHeader
+	end := info.Size()
+	for off := int64(0); off < end; off += box.size {
+		if err := box.read(src, off, end-off); err != nil {
+			return err
+		}
+		kind := string(box.bytes[4:8])
+		if kind == "sidx" || (kind == "styp" && !first) {
+			continue
+		}
+		start, size := off, box.size
+		if box.toEOF && !last {
+			// In the joined file this box ends before the next Part. Replace
+			// size 0 with the actual size without shifting its payload offsets.
+			if size > math.MaxUint32 {
+				return errors.New("end-of-part box is too large for its original header")
 			}
-			if _, err := dst.Write(box.data); err != nil {
+			binary.BigEndian.PutUint32(box.bytes[:4], uint32(size)) // #nosec G115 -- box.size is within [8, MaxUint32].
+			if _, err := dst.Write(box.bytes[:box.headerSize]); err != nil {
 				return err
 			}
+			start += box.headerSize
+			size -= box.headerSize
+		}
+		if _, err := src.Seek(start, io.SeekStart); err != nil {
+			return err
+		}
+		if _, err := io.CopyN(dst, src, size); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -123,39 +151,43 @@ func (s *Sessions) joinArtifact(ctx context.Context, h *hlsSession, dst string, 
 	return err
 }
 
-// isoBox is one top-level ISO-BMFF box: its four-character type and its bytes,
-// header included.
-type isoBox struct {
-	kind string
-	data []byte
+// mediaBoxHeader holds the decoded boundaries and original bytes of one ISO-BMFF box.
+type mediaBoxHeader struct {
+	bytes      [16]byte
+	size       int64
+	headerSize int64
+	toEOF      bool
 }
 
-// topLevelBoxes splits body into its top-level boxes and refuses anything that
-// is not a whole sequence of them.
-func topLevelBoxes(body []byte) ([]isoBox, error) {
-	var boxes []isoBox
-	for off := 0; off < len(body); {
-		rest := body[off:]
-		if len(rest) < 8 {
-			return nil, errors.New("trailing bytes are not a box")
-		}
-		size := uint64(binary.BigEndian.Uint32(rest[:4]))
-		header := uint64(8)
-		switch size {
-		case 0: // the box runs to the end of the file
-			size = uint64(len(rest))
-		case 1: // a 64-bit size follows the type
-			if len(rest) < 16 {
-				return nil, errors.New("truncated box header")
-			}
-			size = binary.BigEndian.Uint64(rest[8:16])
-			header = 16
-		}
-		if size < header || size > uint64(len(rest)) {
-			return nil, fmt.Errorf("box %q has size %d with %d bytes left", rest[4:8], size, len(rest))
-		}
-		boxes = append(boxes, isoBox{kind: string(rest[4:8]), data: rest[:size]})
-		off += int(size) // #nosec G115 -- size <= len(rest), an int, so it fits.
+func (h *mediaBoxHeader) read(src io.ReaderAt, off, remaining int64) error {
+	if remaining < 8 {
+		return errors.New("trailing bytes are not a box")
 	}
-	return boxes, nil
+	if _, err := src.ReadAt(h.bytes[:8], off); err != nil {
+		return err
+	}
+	h.size = int64(binary.BigEndian.Uint32(h.bytes[:4]))
+	h.headerSize = 8
+	h.toEOF = h.size == 0
+	switch h.size {
+	case 0:
+		h.size = remaining
+	case 1:
+		if remaining < 16 {
+			return errors.New("truncated box header")
+		}
+		if _, err := src.ReadAt(h.bytes[8:16], off+8); err != nil {
+			return err
+		}
+		large := binary.BigEndian.Uint64(h.bytes[8:16])
+		if large > uint64(remaining) { // #nosec G115 -- remaining >= 16.
+			return fmt.Errorf("box %q has size %d with %d bytes left", h.bytes[4:8], large, remaining)
+		}
+		h.size = int64(large) // #nosec G115 -- large <= remaining, an int64.
+		h.headerSize = 16
+	}
+	if h.size < h.headerSize || h.size > remaining {
+		return fmt.Errorf("box %q has size %d with %d bytes left", h.bytes[4:8], h.size, remaining)
+	}
+	return nil
 }
