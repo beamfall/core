@@ -2,10 +2,11 @@
 
 ### Requirement: Interactive search work is bounded before dispatch
 
-Every internet-facing interactive search surface SHALL trim its query and reject text longer than
-200 Unicode characters before FTS construction, fuzzy ranking, semantic embedding, metadata
-identification, plugin or directory dispatch. The bound SHALL cover media titles, Entity titles
-and declared searchable fields, including performer, studio and category-style Entity kinds.
+Every internet-facing interactive search surface SHALL reject the raw client-supplied text when it
+is longer than 200 Unicode characters, before trimming or other normalization and before FTS
+construction, fuzzy ranking, semantic embedding, metadata identification, plugin or directory
+dispatch. The bound SHALL cover media titles, Entity titles and declared searchable fields,
+including performer, studio and category-style Entity kinds.
 
 #### Scenario: Oversized global search
 
@@ -29,3 +30,9 @@ and declared searchable fields, including performer, studio and category-style E
 
 - **WHEN** an interactive query contains exactly 200 multibyte Unicode characters
 - **THEN** the query is admitted because the budget counts characters rather than encoded bytes
+
+#### Scenario: Oversized whitespace cannot evade the budget
+
+- **WHEN** an interactive query contains more than 200 whitespace characters that trimming would
+  otherwise remove
+- **THEN** the server rejects it before trimming or dispatching search work

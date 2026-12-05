@@ -1,6 +1,6 @@
 ## 1. Implementation
 
-- [x] 1.1 Add the shared Unicode query budget and apply it at every interactive network boundary.
+- [x] 1.1 Add the shared raw-input Unicode query budget and apply it before normalization at every interactive network boundary.
 - [x] 1.2 Preserve trusted import and migration matching paths.
 
 ## 2. Verification

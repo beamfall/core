@@ -31,3 +31,31 @@ func TestValidateCountsRunesAndRejectsInvalidUTF8(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeBoundsRawTextBeforeTrimming(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name  string
+		query string
+		want  string
+		ok    bool
+	}{
+		{name: "trim admitted query", query: "  café\t", want: "café", ok: true},
+		{name: "whitespace boundary", query: strings.Repeat(" ", MaxRunes), want: "", ok: true},
+		{name: "oversized whitespace", query: strings.Repeat(" ", MaxRunes+1)},
+		{name: "oversized whitespace edge", query: strings.Repeat(" ", MaxRunes) + "x"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := Normalize(test.query)
+			if test.ok {
+				if err != nil || got != test.want {
+					t.Fatalf("Normalize = %q, %v; want %q, nil", got, err, test.want)
+				}
+				return
+			}
+			if !errors.Is(err, ErrTooLong) {
+				t.Fatalf("Normalize error = %v, want ErrTooLong", err)
+			}
+		})
+	}
+}

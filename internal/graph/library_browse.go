@@ -231,8 +231,8 @@ func libraryItemsQuery(scope auth.Scope, req request) (store.LibraryBrowseQuery,
 	if minRating < 0 || minRating > store.ItemRatingMax {
 		return store.LibraryBrowseQuery{}, clientError("minRating must be between 0 and 10")
 	}
-	text := trimmedVariable(req, "query")
-	if err := searchquery.Validate(text); err != nil {
+	text, err := searchquery.Normalize(stringVar(req, "query"))
+	if err != nil {
 		return store.LibraryBrowseQuery{}, clientError(err.Error())
 	}
 	// groupFilters maps an Entity Kind to the one value selected for it. The

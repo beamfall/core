@@ -342,8 +342,8 @@ func (s *Server) searchMediaUploadTargets(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusServiceUnavailable, "media upload planning unavailable")
 		return
 	}
-	query := strings.TrimSpace(req.Query)
-	if err := searchquery.Validate(query); err != nil {
+	query, err := searchquery.Normalize(req.Query)
+	if err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}

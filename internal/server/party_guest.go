@@ -284,8 +284,8 @@ func (s *Server) partyGuestSearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if err := searchquery.Validate(query); err != nil {
+	query, err := searchquery.Normalize(r.URL.Query().Get("q"))
+	if err != nil {
 		writeError(w, r, http.StatusBadRequest, err.Error())
 		return
 	}

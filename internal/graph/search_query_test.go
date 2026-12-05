@@ -59,3 +59,11 @@ func TestInteractiveSearchResolversRejectOversizedQueries(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundedSearchQueryRejectsOversizedWhitespaceBeforeTrimming(t *testing.T) {
+	t.Parallel()
+	query := strings.Repeat(" ", searchquery.MaxRunes+1)
+	if got, err := boundedSearchQuery(query); err == nil || got != "" || err.Error() != searchquery.ErrTooLong.Error() {
+		t.Fatalf("boundedSearchQuery = %q, %v; want oversized-query refusal", got, err)
+	}
+}

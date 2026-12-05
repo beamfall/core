@@ -69,6 +69,11 @@ func TestPartyGuestRoutes(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), searchquery.ErrTooLong.Error()) {
 		t.Fatalf("oversized search body = %s", rec.Body.String())
 	}
+	rec = partyGuestCall(t, srv, http.MethodGet, "/api/party/guest/search?q="+strings.Repeat("+", searchquery.MaxRunes+1), "", token)
+	wantDevicePairingStatus(t, rec, http.StatusBadRequest, "oversized whitespace search")
+	if !strings.Contains(rec.Body.String(), searchquery.ErrTooLong.Error()) {
+		t.Fatalf("oversized whitespace search body = %s", rec.Body.String())
+	}
 
 	var entryIDs []string
 	for range store.PartyMaxGuestWaiting {
