@@ -377,13 +377,17 @@ func BenchmarkRender720p(b *testing.B) {
 func evidenceDigest(frame []byte, trace FrameTrace) string {
 	hash := sha256.New()
 	_, _ = hash.Write(frame)
-	var encoded [40]byte
-	binary.BigEndian.PutUint32(encoded[0:4], trace.Frame)
-	binary.BigEndian.PutUint32(encoded[4:8], trace.InputSequence)
-	binary.BigEndian.PutUint64(encoded[8:16], uint64(trace.InputCaptured))
-	binary.BigEndian.PutUint64(encoded[16:24], uint64(trace.CoreReceived))
-	binary.BigEndian.PutUint64(encoded[24:32], uint64(trace.GuestApplied))
-	binary.BigEndian.PutUint64(encoded[32:40], uint64(trace.FrameCaptured))
-	_, _ = hash.Write(encoded[:])
+	for _, value := range []any{
+		trace.Frame,
+		trace.InputSequence,
+		int64(trace.InputCaptured),
+		int64(trace.CoreReceived),
+		int64(trace.GuestApplied),
+		int64(trace.FrameCaptured),
+	} {
+		if err := binary.Write(hash, binary.BigEndian, value); err != nil {
+			panic(err)
+		}
+	}
 	return hex.EncodeToString(hash.Sum(nil))
 }
