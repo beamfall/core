@@ -14,7 +14,12 @@
 ## 3. Evidence
 
 - [x] 3.1 Validate the OpenSpec change strictly
-- [ ] 3.2 Exercise the exact proxy image under the hardened runtime flags
+- [x] 3.2 Exercise the exact proxy image under the hardened runtime flags
+  - Evidence (2026-12-05, runtime tree `b0b99b94928d324a630a991c1d50a2ad363c5379`): the pinned
+    Caddy digest served on TCP/80 with only `NET_BIND_SERVICE`; the root filesystem rejected writes,
+    `/data` and `/config` were the only persistent writable mounts, `/tmp` was a bounded
+    `noexec,nosuid,nodev` tmpfs, and `NoNewPrivs` was active. The documented UID 0 compatibility
+    posture remained confined by those controls.
 
 ## 4. Completion
 
