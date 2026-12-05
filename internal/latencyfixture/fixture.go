@@ -2,9 +2,11 @@
 // interactive-session latency and safety conformance tests.
 //
 // The package has no server registration, transport, authorization, file,
-// process, device, or clock dependency. AcceptedInput means only that the
-// calling test harness already crossed the production authorization boundary;
-// constructing one does not grant any production authority.
+// process, device, or clock dependency. The marker CRC detects accidental
+// corruption only; it never authenticates a frame or input. AcceptedInput
+// means only that the calling test harness already crossed the production
+// authorization boundary; constructing one does not grant any production
+// authority.
 package latencyfixture
 
 import (
@@ -15,6 +17,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"sync"
 	"time"
 )
 
@@ -64,7 +67,8 @@ type FrameTrace struct {
 	FrameCaptured time.Duration
 }
 
-// Marker is the non-sensitive payload embedded visually in every frame.
+// Marker is the non-sensitive payload embedded visually in every frame. Its
+// CRC is corruption evidence, not authentication or transport integrity.
 type Marker struct {
 	Frame         uint32
 	InputSequence uint32
@@ -72,7 +76,10 @@ type Marker struct {
 }
 
 // Producer renders deterministic fixed-size frames and retains a bounded trace.
+// Its methods are safe for concurrent use. Each call is one serialized critical
+// section so harnesses can read evidence while their event loop runs.
 type Producer struct {
+	mu          sync.Mutex
 	traces      []FrameTrace
 	capacity    int
 	latest      AcceptedInput
@@ -105,6 +112,9 @@ func NominalCaptureAt(frameIndex uint32) (time.Duration, error) {
 
 // Accept applies one already-authorized synthetic input to the guest model.
 func (p *Producer) Accept(input AcceptedInput) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if input.Sequence == 0 || (p.hasInput && input.Sequence <= p.latest.Sequence) {
 		return ErrSequence
 	}
@@ -126,6 +136,9 @@ func (p *Producer) Accept(input AcceptedInput) error {
 // Render writes one 1280x720 RGBA frame into dst and records its causal trace.
 // It allocates no frame internally. All validation precedes the first write.
 func (p *Producer) Render(frameCaptured time.Duration, dst []byte) (FrameTrace, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if len(dst) != FrameBytes {
 		return FrameTrace{}, ErrInvalidBuffer
 	}
@@ -171,12 +184,16 @@ func (p *Producer) Render(frameCaptured time.Duration, dst []byte) (FrameTrace, 
 
 // Traces returns a copy so callers cannot mutate retained conformance evidence.
 func (p *Producer) Traces() []FrameTrace {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	return append([]FrameTrace(nil), p.traces...)
 }
 
 // DecodeMarker reads the visual marker from a rendered RGBA frame. Its
-// threshold sampling is deliberately independent of exact RGB values so the
-// same marker can later be checked after a lossy codec round trip.
+// threshold sampling tolerates bounded pixel noise that does not cross the
+// decision threshold. Actual codec round-trip behavior requires a separate
+// transport/codec benchmark.
 func DecodeMarker(frame []byte) (Marker, error) {
 	if len(frame) != FrameBytes {
 		return Marker{}, ErrInvalidBuffer
@@ -212,7 +229,7 @@ func DecodeMarker(frame []byte) (Marker, error) {
 		InputSequence: binary.BigEndian.Uint32(payload[8:12]),
 		HasInput:      flags&markerHasInput != 0,
 	}
-	if marker.Frame == 0 || marker.HasInput != (marker.InputSequence != 0) {
+	if marker.Frame == 0 || marker.Frame > MaxFrames || marker.HasInput != (marker.InputSequence != 0) {
 		return Marker{}, ErrInvalidMarker
 	}
 	return marker, nil

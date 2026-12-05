@@ -2,8 +2,12 @@ package latencyfixture
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"image/color"
+	"sync"
 	"testing"
 	"time"
 )
@@ -82,6 +86,32 @@ func TestProducerDeterministicMarkerAndTrace(t *testing.T) {
 		FrameCaptured: 4 * time.Millisecond,
 	}) {
 		t.Fatalf("trace = %#v", firstTrace)
+	}
+}
+
+func TestProducerGoldenEvidence(t *testing.T) {
+	t.Parallel()
+	producer, err := NewProducer(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := AcceptedInput{
+		Sequence:      41,
+		InputCaptured: time.Millisecond,
+		CoreReceived:  2 * time.Millisecond,
+		GuestApplied:  3 * time.Millisecond,
+	}
+	if err := producer.Accept(input); err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]byte, FrameBytes)
+	trace, err := producer.Render(4*time.Millisecond, frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "e3a9ee12dcb8236e42af0448ab3d6e3655b58b278eea5a9dc0e199a0c4969be1"
+	if got := evidenceDigest(frame, trace); got != want {
+		t.Fatalf("golden evidence digest = %s, want %s", got, want)
 	}
 }
 
@@ -195,6 +225,114 @@ func TestMarkerRejectsCorruption(t *testing.T) {
 	}
 }
 
+func TestMarkerFrameBoundaries(t *testing.T) {
+	t.Parallel()
+	frame := make([]byte, FrameBytes)
+	rgba := rgbaFrame(frame)
+	for _, test := range []struct {
+		name    string
+		frame   uint32
+		wantErr bool
+	}{
+		{name: "maximum", frame: MaxFrames},
+		{name: "above maximum", frame: MaxFrames + 1, wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			drawMarker(&rgba, encodeMarker(Marker{Frame: test.frame}))
+			marker, err := DecodeMarker(frame)
+			if test.wantErr {
+				if !errors.Is(err, ErrInvalidMarker) {
+					t.Fatalf("DecodeMarker frame %d error = %v", test.frame, err)
+				}
+				return
+			}
+			if err != nil || marker.Frame != test.frame {
+				t.Fatalf("DecodeMarker frame %d = %#v, %v", test.frame, marker, err)
+			}
+		})
+	}
+}
+
+func TestMarkerToleratesBoundedPixelNoise(t *testing.T) {
+	t.Parallel()
+	producer, err := NewProducer(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := make([]byte, FrameBytes)
+	if err := producer.Accept(AcceptedInput{Sequence: 9, InputCaptured: 1, CoreReceived: 2, GuestApplied: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := producer.Render(4, frame); err != nil {
+		t.Fatal(err)
+	}
+	want, err := DecodeMarker(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rgba := rgbaFrame(frame)
+	for y := 0; y < markerRows*markerCell; y++ {
+		for x := 0; x < markerColumns*markerCell; x++ {
+			pixel := rgba.RGBAAt(x, y)
+			value := uint8(96)
+			if pixel.R >= 128 {
+				value = 160
+			}
+			rgba.SetRGBA(x, y, color.RGBA{R: value, G: value, B: value, A: 0xff})
+		}
+	}
+	if got, err := DecodeMarker(frame); err != nil || got != want {
+		t.Fatalf("DecodeMarker noisy frame = %#v, %v; want %#v", got, err, want)
+	}
+}
+
+func TestProducerConcurrentTraceReads(t *testing.T) {
+	producer, err := NewProducer(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	errCh := make(chan error, 8)
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			<-start
+			for range 128 {
+				traces := producer.Traces()
+				for i, trace := range traces {
+					if trace.Frame != uint32(i+1) {
+						errCh <- errors.New("concurrent trace snapshot is out of order")
+						return
+					}
+				}
+			}
+		}()
+	}
+	close(start)
+	frame := make([]byte, FrameBytes)
+	for frameIndex := range uint32(64) {
+		captureAt, err := NominalCaptureAt(frameIndex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := producer.Render(captureAt, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readers.Wait()
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	default:
+	}
+	traces := producer.Traces()
+	if len(traces) != 64 || traces[63].Frame != 64 {
+		t.Fatalf("final traces = %d, last = %#v", len(traces), traces[len(traces)-1])
+	}
+}
+
 func TestFrameBeforeAnyInputHasNoSensitiveIdentity(t *testing.T) {
 	t.Parallel()
 	producer, err := NewProducer(1)
@@ -234,4 +372,18 @@ func BenchmarkRender720p(b *testing.B) {
 		}
 		rendered += batch
 	}
+}
+
+func evidenceDigest(frame []byte, trace FrameTrace) string {
+	hash := sha256.New()
+	_, _ = hash.Write(frame)
+	var encoded [40]byte
+	binary.BigEndian.PutUint32(encoded[0:4], trace.Frame)
+	binary.BigEndian.PutUint32(encoded[4:8], trace.InputSequence)
+	binary.BigEndian.PutUint64(encoded[8:16], uint64(trace.InputCaptured))
+	binary.BigEndian.PutUint64(encoded[16:24], uint64(trace.CoreReceived))
+	binary.BigEndian.PutUint64(encoded[24:32], uint64(trace.GuestApplied))
+	binary.BigEndian.PutUint64(encoded[32:40], uint64(trace.FrameCaptured))
+	_, _ = hash.Write(encoded[:])
+	return hex.EncodeToString(hash.Sum(nil))
 }

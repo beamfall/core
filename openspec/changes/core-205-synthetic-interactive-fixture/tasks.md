@@ -7,6 +7,7 @@
 - [x] 2.1 Add the bounded synthetic producer and marker decoder.
 - [x] 2.2 Add causal trace, replay, corruption, capacity, and deterministic-frame tests.
 - [x] 2.3 Register the new leaf in the mirrored architecture whitelist and ownership table.
+- [x] 2.4 Cover concurrency, marker frame boundaries, bounded pixel noise, and golden drift evidence.
 
 ## 3. Verification
 

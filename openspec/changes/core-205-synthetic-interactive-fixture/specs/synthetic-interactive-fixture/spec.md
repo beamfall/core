@@ -27,12 +27,29 @@ clock, random, network, file, process, or device input.
 
 Every frame SHALL contain a versioned threshold-decodable visual marker with a magic value, frame
 number, latest accepted input sequence, and checksum. The marker SHALL contain no Session, Profile,
-Device, target, content, grant, or controller identifier.
+Device, target, content, grant, or controller identifier. The checksum SHALL detect accidental
+corruption only and SHALL NOT be treated as authentication, integrity protection, or transport
+trust. Production transport and grant validation SHALL precede use of the fixture.
 
 #### Scenario: One marker cell is corrupted
 
 - **WHEN** a decoder observes a marker whose checksum no longer matches
 - **THEN** it rejects the marker instead of correlating it to an input
+
+#### Scenario: A caller treats the checksum as authentication
+
+- **WHEN** a caller needs to authenticate a controller input or frame
+- **THEN** it must use the production transport and grant boundary because the fixture checksum provides no authority
+
+#### Scenario: Marker pixels have bounded noise
+
+- **WHEN** every marker pixel changes intensity without crossing its bit-decision threshold
+- **THEN** the marker decodes to the same values, while codec round-trip behavior remains a separate benchmark
+
+#### Scenario: A marker frame exceeds the fixture bound
+
+- **WHEN** a decoder observes a valid-checksum marker numbered above 36,000
+- **THEN** it rejects the marker as outside the fixture contract
 
 ### Requirement: Input and trace ordering is causal
 
@@ -55,3 +72,25 @@ and refuse another frame when full. Input slots and marker payloads SHALL have f
 
 - **WHEN** a caller requests one more frame than the declared capacity
 - **THEN** rendering fails before changing the destination buffer or producer state
+
+### Requirement: Concurrent harness access is serialized
+
+Producer methods SHALL be safe for concurrent use and SHALL serialize each complete Accept, Render,
+and Traces call as one critical section. A trace snapshot SHALL remain immutable to subsequent
+producer operations and caller mutation. Callers that require a particular event ordering SHALL
+invoke Accept and Render from their serialized harness event loop.
+
+#### Scenario: Evidence is read while frames are rendered
+
+- **WHEN** one harness goroutine renders sequential frames while other goroutines read trace snapshots
+- **THEN** race detection reports no conflict and the final trace remains ordered and complete
+
+### Requirement: Golden evidence detects drift
+
+The fixture SHALL commit a SHA-256 golden digest over one fixed frame and its explicitly encoded
+trace fields so a cross-release byte or trace-format change is intentional and reviewable.
+
+#### Scenario: Deterministic output changes
+
+- **WHEN** frame bytes or the canonical trace encoding changes
+- **THEN** the golden digest test fails until the contract change is reviewed and accepted
