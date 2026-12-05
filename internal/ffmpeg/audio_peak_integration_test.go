@@ -54,7 +54,7 @@ func independentNoiseSource(layout string, channels int) string {
 
 func assertHLSSegmentsWithinAudioBudget(t *testing.T, dir string, budget int) {
 	t.Helper()
-	playlist, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+	playlist, err := os.ReadFile(filepath.Join(dir, "index.m3u8")) // #nosec G304 -- dir is a test-owned TempDir.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,11 @@ func assertHLSSegmentsWithinAudioBudget(t *testing.T, dir string, budget int) {
 		if err != nil || duration <= 0 {
 			t.Fatalf("invalid EXTINF %q", line)
 		}
-		info, err := os.Stat(filepath.Join(dir, lines[i+1]))
+		segment := lines[i+1]
+		if filepath.Base(segment) != segment || !strings.HasSuffix(segment, ".m4s") {
+			t.Fatalf("unsafe generated segment reference %q", segment)
+		}
+		info, err := os.Stat(filepath.Join(dir, segment)) // #nosec G703 -- segment is restricted to one test-owned path component above.
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,6 +83,6 @@ func assertHLSSegmentsWithinAudioBudget(t *testing.T, dir string, budget int) {
 		segments++
 	}
 	if segments < 3 {
-		t.Fatal(fmt.Sprintf("playlist contained only %d measured media segments: %s", segments, playlist))
+		t.Fatalf("playlist contained only %d measured media segments: %s", segments, playlist)
 	}
 }
