@@ -16,6 +16,6 @@
 ## 3. Verification
 
 - [x] 3.1 Cover cross-owner and cross-domain capabilities, expiry, traversal/URL-shaped metadata, resource/checkpoint bounds and secrecy, input rereads, invalid transitions, replay/lost responses, revocation races, audit/sink failure, short/long/digest-mismatched streams, quota fencing, and successful publication.
-- [ ] 3.2 Run `openspec validate --all --strict` and focused package tests when the shared validation lane is available.
+- [x] 3.2 Run `openspec validate --all --strict` and focused package tests when the shared validation lane is available.
 - [ ] 3.3 Run Corvint affected selection and the canonical gate before landing.
 - [ ] 3.4 Archive the OpenSpec change only after landing.
