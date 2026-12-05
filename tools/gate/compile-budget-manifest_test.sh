@@ -322,6 +322,7 @@ active_batch = [
 ]
 expected_batch = [
     'start_parallel_step pid_golangci_lint "golangci-lint (staticcheck + gosec)" make lint',
+    'wait_parallel "$pid_golangci_lint"',
     'start_parallel_step pid_go_build "go build" go build ./...',
     'start_parallel_step pid_fuzz "fuzz" make fuzz',
     'start_parallel_step pid_capability_manifest "capability manifest" script/capability-manifest-check.sh',
@@ -329,7 +330,6 @@ expected_batch = [
     'start_parallel_step pid_go_vet "go vet" go vet ./...',
     'wait_parallel "$pid_go_build"',
     'start_parallel_step pid_client_drm "client DRM/EME invariant" script/client-drm-eme-check.sh',
-    'wait_parallel "$pid_golangci_lint"',
     'start_parallel_step pid_feature_coverage "feature-coverage ratchet" go run ./cmd/featurecheck -ratchet testing/feature-coverage-ratchet.json -strict-areas api,ingest,legal,onboarding',
     'wait_parallel "$pid_capability_manifest"',
     'start_parallel_step pid_scenario_ledger "scenario ledger" go run ./cmd/scenariocheck -strict',
@@ -337,6 +337,26 @@ expected_batch = [
 ]
 if active_batch != expected_batch:
     raise SystemExit(f"compile budget schedule mismatch: {active_batch!r}")
+
+# Lint's internal five-minute timeout must not compete with another cold Go
+# compiler graph. Once lint has warmed the cache, the first overlapping wave is
+# deliberately limited to build, fuzz, and the capability manifest.
+lint_start = 'start_parallel_step pid_golangci_lint "golangci-lint (staticcheck + gosec)" make lint'
+lint_wait = 'wait_parallel "$pid_golangci_lint"'
+if active_batch[:2] != [lint_start, lint_wait]:
+    raise SystemExit("golangci-lint must finish before the overlapping compile wave")
+first_refill = active_batch.index('wait_parallel "$pid_fuzz"')
+initial_wave = [
+    line for line in active_batch[2:first_refill]
+    if line.startswith("start_parallel_step ")
+]
+expected_initial_wave = [
+    'start_parallel_step pid_go_build "go build" go build ./...',
+    'start_parallel_step pid_fuzz "fuzz" make fuzz',
+    'start_parallel_step pid_capability_manifest "capability manifest" script/capability-manifest-check.sh',
+]
+if initial_wave != expected_initial_wave or len(initial_wave) > 3:
+    raise SystemExit(f"initial compile wave exceeds the three-job budget: {initial_wave!r}")
 
 tagged = text.split("# ADR-0121 §4:", 1)[1].split("# Real-encoder wall-clock SLOs", 1)[0]
 active_tagged = [
