@@ -713,8 +713,11 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 	}
 	published = true
 	cacheRoot := filepath.Dir(req.Path)
-	if previousPath != "" && previousPath != publishedPath && pathWithinRoot(cacheRoot, previousPath) {
-		_ = os.RemoveAll(previousPath)
+	if relative, ok := precomputeCacheRelativePath(cacheRoot, previousPath); ok && previousPath != publishedPath {
+		if root, err := os.OpenRoot(cacheRoot); err == nil {
+			_ = removeRootedEntry(root, relative)
+			_ = root.Close()
+		}
 	}
 	return nil
 }
@@ -1238,36 +1241,51 @@ func EvictPrecomputedRenditionsOverBudget(ctx context.Context, st *store.Store, 
 	// The store can commit some evictions before a later one fails. Remove
 	// the committed artifacts even when the rest of the eviction must retry.
 	evicted, cleanupErr := st.EvictPlaybackRenditionsOverBudget(ctx, maxBytes, now)
+	var root *os.Root
+	if len(evicted) != 0 {
+		var openErr error
+		root, openErr = os.OpenRoot(cacheRoot)
+		if openErr == nil {
+			defer root.Close()
+		} else if !errors.Is(openErr, os.ErrNotExist) {
+			cleanupErr = errors.Join(cleanupErr, openErr)
+		}
+	}
 	for _, rendition := range evicted {
 		if err := validateKnownRungID(rendition.RungID, rendition.Height); err != nil {
 			cleanupErr = errors.Join(cleanupErr, err)
 			continue
 		}
-		if !pathWithinRoot(cacheRoot, rendition.Path) {
+		relative, ok := precomputeCacheRelativePath(cacheRoot, rendition.Path)
+		if !ok {
 			cleanupErr = errors.Join(cleanupErr, fmt.Errorf("playback rendition %s path outside cache root", rendition.ID))
 			continue
 		}
-		if err := os.RemoveAll(rendition.Path); err != nil {
-			cleanupErr = errors.Join(cleanupErr, err)
+		if root != nil {
+			if err := removeRootedEntry(root, relative); err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+			}
 		}
 	}
 	return evicted, cleanupErr
 }
 
-func pathWithinRoot(root, path string) bool {
+// precomputeCacheRelativePath translates a catalog path for rooted operations.
+// The filesystem operation must still enforce containment through an os.Root.
+func precomputeCacheRelativePath(root, path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
 	rootAbs, err := filepath.Abs(root)
 	if err != nil {
-		return false
+		return "", false
 	}
 	pathAbs, err := filepath.Abs(path)
 	if err != nil {
-		return false
+		return "", false
 	}
-	rel, err := filepath.Rel(rootAbs, pathAbs)
-	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) {
-		return false
-	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	relative, err := filepath.Rel(rootAbs, pathAbs)
+	return relative, err == nil && relative != "." && filepath.IsLocal(relative)
 }
 
 func precomputeEvictPayload(cacheRoot string, maxBytes int64) ([]byte, error) {

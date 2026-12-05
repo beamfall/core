@@ -1208,6 +1208,38 @@ func TestEvictPrecomputedRenditionsOverBudgetRefusesOutOfRootCleanup(t *testing.
 	}
 }
 
+func TestEvictPrecomputedRenditionsKeepsNonCacheFiles(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.Open(t)
+	mediaID := importProbedMedia(t, st, "fp-evict-cache-boundary", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+		videoStream("hevc", "Main 10", 0, ""),
+	})
+	cacheRoot := t.TempDir()
+	otherRoot := t.TempDir()
+	outsidePath := filepath.Join(otherRoot, "recorded")
+	writeCacheFile(t, outsidePath, "keep segment")
+	alias := filepath.Join(cacheRoot, "alias")
+	if err := os.Symlink(otherRoot, alias); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	insidePath := filepath.Join(cacheRoot, ".precompute-published", "media", "generation")
+	writeCacheFile(t, insidePath, "evict segment")
+	now := time.Unix(600, 0).UTC()
+	insertPrecomputeCacheRow(t, st, mediaID, "foreign-480p", filepath.Join(alias, "recorded"), 100, now)
+	insertPrecomputeCacheRow(t, st, mediaID, "local-480p", insidePath, 100, now.Add(time.Second))
+
+	evicted, err := EvictPrecomputedRenditionsOverBudget(ctx, st, cacheRoot, 0, now.Add(time.Hour))
+	if err == nil || len(evicted) != 2 {
+		t.Fatalf("evicted = %+v, err = %v, want both rows and a cleanup error", evicted, err)
+	}
+	if _, err := os.Stat(filepath.Join(outsidePath, "segment.m4s")); err != nil {
+		t.Fatalf("non-cache file stat err = %v, want retained", err)
+	}
+	if _, err := os.Stat(insidePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cache artifact stat err = %v, want not exist", err)
+	}
+}
+
 type fakePrecomputeGenerator struct {
 	calls []PrecomputeSpec
 }
