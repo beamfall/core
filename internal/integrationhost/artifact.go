@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 const (
@@ -69,6 +70,9 @@ type Pin struct {
 	// Signature is the detached Ed25519 signature over the artifact bytes
 	// (Kind == PinSigningKey).
 	Signature []byte
+	// SignatureExtension is optional future trust material. Current acceptance
+	// still requires the selected hash or Ed25519 pin.
+	SignatureExtension *signatureagility.Container
 }
 
 // ErrPlatformMismatch is returned when an artifact's declared target does not
@@ -96,6 +100,11 @@ func (a Artifact) Verify(pin Pin) error {
 }
 
 func verifyArtifactBytes(data []byte, pin Pin) error {
+	if pin.SignatureExtension != nil {
+		if err := pin.SignatureExtension.Validate(); err != nil {
+			return fmt.Errorf("%w: invalid signature extension", ErrVerification)
+		}
+	}
 	switch pin.Kind {
 	case PinHash:
 		return verifyHash(data, pin.Hash)

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://beamfall.dev/contracts/signature-agility/v1/schema.json",
+  "title": "Beamfall signature agility container v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "signatures"],
+  "properties": {
+    "version": {"const": 1},
+    "signatures": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["algorithm", "key_id", "signature"],
+        "properties": {
+          "algorithm": {"enum": ["Ed25519", "ML-DSA-65"]},
+          "key_id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:/@-]+$"},
+          "signature": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"}
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"algorithm": {"const": "Ed25519"}}},
+            "then": {"properties": {"signature": {"minLength": 86, "maxLength": 86}}}
+          },
+          {
+            "if": {"properties": {"algorithm": {"const": "ML-DSA-65"}}},
+            "then": {"properties": {"signature": {"minLength": 4412, "maxLength": 4412}}}
+          }
+        ]
+      }
+    }
+  }
+}

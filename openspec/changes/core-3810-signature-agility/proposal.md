@@ -25,3 +25,6 @@ confusion downgrade.
 - No ML-DSA private key provisioning or production signing in this change.
 - No change to short-lived relay tokens, WebAuthn, provider JWTs or public certificates.
 - No removal of legacy readers or fields.
+- No in-place change to Offline Pack compact JWS. Its exact header/claim contract requires a
+  separately versioned protocol change before it can assign a signature domain; the legacy reader
+  remains byte-for-byte unchanged here.
