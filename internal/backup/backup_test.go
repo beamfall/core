@@ -138,8 +138,8 @@ func TestBackupWithPublicKeyNeedsNoSecret(t *testing.T) {
 		t.Fatal("BackupWithPublicKey:", err)
 	}
 	stored := bucket.rawBytes("snap/public-only")
-	if len(stored) < bbk1HeaderFixed || stored[4] != bbk1VersionV2 {
-		t.Fatalf("envelope header = %x, want BBK1 v2", stored[:min(len(stored), bbk1HeaderFixed)])
+	if len(stored) < bbk1HeaderFixed || stored[4] != bbk1VersionV4 {
+		t.Fatalf("envelope header = %x, want BBK1 v4", stored[:min(len(stored), bbk1HeaderFixed)])
 	}
 	var got bytes.Buffer
 	if err := svc.Restore(context.Background(), key, "snap/public-only", &got); err != nil {
@@ -150,7 +150,7 @@ func TestBackupWithPublicKeyNeedsNoSecret(t *testing.T) {
 	}
 }
 
-func TestEnvelopeV2UsesFreshEphemeralSenderPerSet(t *testing.T) {
+func TestEnvelopeV4UsesFreshEncapsulationPerSet(t *testing.T) {
 	t.Parallel()
 	bucket := newMemBucket()
 	svc := NewService(bucket)
@@ -169,10 +169,10 @@ func TestEnvelopeV2UsesFreshEphemeralSenderPerSet(t *testing.T) {
 	}
 	one := bucket.rawBytes("snap/one")
 	two := bucket.rawBytes("snap/two")
-	oneSender := one[bbk1HeaderFixed : bbk1HeaderFixed+x25519KeySize]
-	twoSender := two[bbk1HeaderFixed : bbk1HeaderFixed+x25519KeySize]
+	oneSender := one[bbk1HeaderFixed : bbk1HeaderFixed+hybridHPKEEncLen]
+	twoSender := two[bbk1HeaderFixed : bbk1HeaderFixed+hybridHPKEEncLen]
 	if bytes.Equal(oneSender, twoSender) {
-		t.Fatal("two sets reused the same ephemeral X25519 sender public key")
+		t.Fatal("two sets reused the same hybrid HPKE encapsulation")
 	}
 }
 
@@ -213,30 +213,39 @@ func TestStorePublicWrapKeyPersistsNoPrivateMaterial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].Name() != publicWrapKeyFileName {
-		t.Fatalf("data dir entries = %v, want only %s", entries, publicWrapKeyFileName)
+	wantEntries := map[string]bool{publicWrapKeyFileName: true, hybridPublicWrapKeyFileName: true}
+	if len(entries) != len(wantEntries) {
+		t.Fatalf("data dir entries = %v, want public recipient files", entries)
 	}
-	stored, err := os.ReadFile(path) //nolint:gosec // path is returned from StorePublicWrapKey under t.TempDir
-	if err != nil {
-		t.Fatal(err)
+	for _, entry := range entries {
+		if !wantEntries[entry.Name()] {
+			t.Fatalf("unexpected public wrap-key entry %q", entry.Name())
+		}
 	}
 	secret := key.Bytes()
 	defer zero(secret)
-	if bytes.Contains(stored, secret) || strings.Contains(string(stored), key.Display()) {
-		t.Fatal("persisted wrap-key file contains private BackupKey material")
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("public wrap key mode = %o, want 600", got)
+	for _, entry := range entries {
+		entryPath := filepath.Join(dataDir, entry.Name())
+		stored, err := os.ReadFile(entryPath) //nolint:gosec // fixed test-local entries
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(stored, secret) || strings.Contains(string(stored), key.Display()) {
+			t.Fatalf("persisted public recipient %q contains private BackupKey material", entry.Name())
+		}
+		info, err := os.Stat(entryPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("public recipient %q mode = %o, want 600", entry.Name(), got)
+		}
 	}
 	loaded, err := LoadPublicWrapKey(filepath.Dir(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(loaded.Bytes(), publicKey.Bytes()) {
+	if !loaded.Equal(publicKey) {
 		t.Fatal("loaded public wrap key differs")
 	}
 }
@@ -249,11 +258,8 @@ func TestInspectEnvelopeDecryptsAndReportsV2(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []byte("inspectable plaintext")
-	if err := NewService(bucket).Backup(context.Background(), key, "snap/inspect", bytes.NewReader(want)); err != nil {
-		t.Fatal(err)
-	}
-	publicKey, err := key.PublicWrapKey()
-	if err != nil {
+	publicKey := legacyPublicKey(t, key)
+	if err := NewService(bucket).BackupWithPublicKey(context.Background(), publicKey, "snap/inspect", bytes.NewReader(want)); err != nil {
 		t.Fatal(err)
 	}
 	var got bytes.Buffer
@@ -279,7 +285,7 @@ func TestInspectEnvelopeRejectsV2WrappedDEKTampering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := NewService(bucket).Backup(context.Background(), key, "snap/tamper", strings.NewReader("authenticated payload")); err != nil {
+	if err := NewService(bucket).BackupWithPublicKey(context.Background(), legacyPublicKey(t, key), "snap/tamper", strings.NewReader("authenticated payload")); err != nil {
 		t.Fatal(err)
 	}
 	envelope := bucket.rawBytes("snap/tamper")
@@ -313,6 +319,137 @@ func TestInspectEnvelopeRejectsV2WrappedDEKTampering(t *testing.T) {
 			}
 		})
 	}
+}
+
+func legacyPublicKey(t *testing.T, key BackupKey) PublicWrapKey {
+	t.Helper()
+	public, err := key.PublicWrapKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := ParsePublicWrapKey(public.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+func TestPublicWrapKeyLegacyLoadAndExplicitHybridUpgrade(t *testing.T) {
+	key := mintTestKey(t)
+	dataDir := t.TempDir()
+	legacy := legacyPublicKey(t, key)
+	if _, err := StorePublicWrapKey(dataDir, legacy); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadPublicWrapKey(dataDir)
+	if err != nil || loaded.HasHybrid() {
+		t.Fatalf("legacy load = %+v, %v", loaded, err)
+	}
+	if _, err := UpgradePublicWrapKey(dataDir, key); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = LoadPublicWrapKey(dataDir)
+	if err != nil || !loaded.HasHybrid() {
+		t.Fatalf("upgraded load hasHybrid=%v, err=%v", loaded.HasHybrid(), err)
+	}
+	if !loaded.Equal(mustPublicKey(t, key)) {
+		t.Fatal("explicit upgrade installed the wrong hybrid recipient")
+	}
+	fencedLegacy, err := os.ReadFile(filepath.Join(dataDir, publicWrapKeyFileName)) //nolint:gosec // fixed test-local path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(fencedLegacy, []byte(hybridLegacyFence)) {
+		t.Fatal("hybrid upgrade did not fence legacy-only binaries")
+	}
+	if _, err := StorePublicWrapKey(dataDir, legacy); err == nil {
+		t.Fatal("hybrid recipient was downgraded to legacy-only")
+	}
+	loaded, err = LoadPublicWrapKey(dataDir)
+	if err != nil || !loaded.HasHybrid() {
+		t.Fatalf("refused downgrade changed hybrid recipient: %+v, %v", loaded, err)
+	}
+	if err := os.Remove(filepath.Join(dataDir, hybridPublicWrapKeyFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadPublicWrapKey(dataDir); err == nil {
+		t.Fatal("fenced hybrid recipient loaded without its hybrid public key")
+	}
+}
+
+func TestStorePublicWrapKeyHybridFailurePreservesLegacyRecipient(t *testing.T) {
+	dataDir := t.TempDir()
+	legacyKey := mintTestKey(t)
+	legacy := legacyPublicKey(t, legacyKey)
+	if _, err := StorePublicWrapKey(dataDir, legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(dataDir, publicWrapKeyFileName)
+	before, err := os.ReadFile(legacyPath) //nolint:gosec // fixed test-local path
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A directory at the hybrid destination deterministically makes its atomic
+	// rename fail. The legacy recipient must not be replaced first: doing so
+	// would leave a silently downgraded, legacy-only installation after error.
+	hybridPath := filepath.Join(dataDir, hybridPublicWrapKeyFileName)
+	if err := os.Mkdir(hybridPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StorePublicWrapKey(dataDir, mustPublicKey(t, mintTestKey(t))); err == nil {
+		t.Fatal("hybrid recipient installation unexpectedly succeeded")
+	}
+	after, err := os.ReadFile(legacyPath) //nolint:gosec // fixed test-local path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, before) {
+		t.Fatal("failed hybrid installation replaced the legacy recipient")
+	}
+}
+
+func TestLoadPublicWrapKeyRejectsMixedAndMalformedHybridFiles(t *testing.T) {
+	key := mintTestKey(t)
+	other := mintTestKey(t)
+	for _, test := range []struct {
+		name   string
+		mutate func([]byte) []byte
+	}{
+		{name: "truncated", mutate: func(raw []byte) []byte { return raw[:len(raw)-1] }},
+		{name: "unknown_magic", mutate: func(raw []byte) []byte { raw[0] ^= 0xff; return raw }},
+		{name: "mixed_legacy_recipient", mutate: func(raw []byte) []byte {
+			copy(raw[len(hybridPublicWrapKeyFileMagic):], legacyPublicKey(t, other).Bytes())
+			return raw
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			if _, err := StorePublicWrapKey(dataDir, mustPublicKey(t, key)); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dataDir, hybridPublicWrapKeyFileName)
+			raw, err := os.ReadFile(path) //nolint:gosec // test-local fixed path
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, test.mutate(raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadPublicWrapKey(dataDir); err == nil {
+				t.Fatal("malformed hybrid recipient file was accepted")
+			}
+		})
+	}
+}
+
+func mustPublicKey(t *testing.T, key BackupKey) PublicWrapKey {
+	t.Helper()
+	public, err := key.PublicWrapKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return public
 }
 
 func makeV1Envelope(t *testing.T, key BackupKey, plaintext []byte) []byte {

@@ -80,7 +80,7 @@ func VerifyEnvelopeStructure(src io.Reader) (EnvelopeInfo, error) {
 		return EnvelopeInfo{}, ErrCorrupt
 	}
 	version := fixed[4]
-	if version != bbk1VersionV1 && version != bbk1VersionV2 && version != bbk1VersionV3 {
+	if version != bbk1VersionV1 && version != bbk1VersionV2 && version != bbk1VersionV3 && version != bbk1VersionV4 {
 		return EnvelopeInfo{}, ErrCorrupt
 	}
 	wrappedLength := int(binary.BigEndian.Uint16(fixed[5:7]))
@@ -90,7 +90,10 @@ func VerifyEnvelopeStructure(src io.Reader) (EnvelopeInfo, error) {
 	if version == bbk1VersionV1 && wrappedLength > wrappedDEKV1Max {
 		return EnvelopeInfo{}, ErrCorrupt
 	}
-	if version != bbk1VersionV1 && wrappedLength != wrappedDEKV2Len {
+	if (version == bbk1VersionV2 || version == bbk1VersionV3) && wrappedLength != wrappedDEKV2Len {
+		return EnvelopeInfo{}, ErrCorrupt
+	}
+	if version == bbk1VersionV4 && wrappedLength != wrappedDEKV4Len {
 		return EnvelopeInfo{}, ErrCorrupt
 	}
 	wrapped := make([]byte, wrappedLength)
@@ -101,18 +104,21 @@ func VerifyEnvelopeStructure(src io.Reader) (EnvelopeInfo, error) {
 		return EnvelopeInfo{}, ErrCorrupt
 	}
 	info := EnvelopeInfo{Version: int(version)}
-	if version != bbk1VersionV1 {
+	switch version {
+	case bbk1VersionV2, bbk1VersionV3:
 		sender, err := ParsePublicWrapKey(wrapped[:x25519KeySize])
 		if err != nil {
 			return EnvelopeInfo{}, ErrCorrupt
 		}
 		info.EphemeralSenderPublicKey = sender
+	case bbk1VersionV4:
+		info.WrapSuite = hybridWrapSuite
 	}
 	return info, nil
 }
 
-// SealDirectory writes an envelope-v2 encrypted tar stream. No plaintext
-// archive is materialized.
+// SealDirectory writes a v4 encrypted tar stream for hybrid recipients, or v3
+// for a legacy-only recipient. No plaintext archive is materialized.
 func SealDirectory(ctx context.Context, key PublicWrapKey, sourceDir, dest string) error {
 	return sealDirectory(ctx, key, sourceDir, dest, nil)
 }
@@ -131,7 +137,7 @@ func sealDirectory(ctx context.Context, key PublicWrapKey, sourceDir, dest strin
 		_ = writer.CloseWithError(err)
 		tarDone <- err
 	}()
-	sealErr := NewService(&singleFileBucket{path: dest}).BackupWithPublicKey(ctx, key, "local-set", reader)
+	sealErr := NewService(&singleFileBucket{path: dest}).BackupObjectWithPublicKey(ctx, key, "local-set", reader)
 	_ = reader.CloseWithError(sealErr)
 	tarErr := <-tarDone
 	if sealErr != nil {
@@ -140,7 +146,7 @@ func sealDirectory(ctx context.Context, key PublicWrapKey, sourceDir, dest strin
 	return tarErr
 }
 
-// OpenDirectory decrypts an envelope-v1/v2 tar stream into a new owner-only
+// OpenDirectory decrypts an envelope-v1/v2/v3/v4 tar stream into a new owner-only
 // directory. Any authentication or extraction failure removes staged output.
 func OpenDirectory(ctx context.Context, key BackupKey, envelopePath, destDir string) (EnvelopeInfo, error) {
 	if strings.TrimSpace(envelopePath) == "" {
@@ -175,7 +181,7 @@ func OpenDirectory(ctx context.Context, key BackupKey, envelopePath, destDir str
 	}
 	decryptDone := make(chan decryptResult, 1)
 	go func() {
-		info, decryptErr := InspectEnvelope(key, src, writer)
+		info, decryptErr := InspectEnvelopeWithID(key, "local-set", src, writer)
 		_ = writer.CloseWithError(decryptErr)
 		decryptDone <- decryptResult{info: info, err: decryptErr}
 	}()

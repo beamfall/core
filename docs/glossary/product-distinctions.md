@@ -762,6 +762,9 @@ local or off-site. The server keeps only a public wrap key, so unattended backup
 without the secret ever resting on the box; losing the Backup Key loses every set sealed
 under it. The first-boot key stays in a server-side escrow until the owner confirms saving it,
 and confirming keeps that key, so sets taken before confirming still open with it (CORE-2175).
+New provisioning derives domain-separated legacy X25519 and ML-KEM-768 + X25519 hybrid public
+recipients; old installations can add the hybrid public recipient explicitly without
+rewriting historical backups.
 _Avoid_: server-side escrow beyond the first-boot save-gate, conflating with the
 Encrypted-Library **Recovery Key** (same shape, different secret).
 
