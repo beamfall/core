@@ -54,4 +54,24 @@ describe("useContainerSkips", () => {
     video.dispatchEvent(new Event("playing"));
     expect(video.currentTime).toBe(0);
   });
+
+  it("leaves the active Part alone while container skips are disabled", () => {
+    const video = fakeVideo(60, 10);
+    const videoRef = { current: video };
+    const multipart = {
+      videoRef,
+      durationSeconds: 120,
+      isFinalPart: () => false,
+      position: vi.fn(() => video.currentTime),
+      seek: vi.fn(),
+      finish: vi.fn(),
+    };
+    renderHook(() => useContainerSkips(videoRef, "m4", { first: 30, last: 70 }, false, multipart));
+    video.dispatchEvent(new Event("playing"));
+    video.currentTime = 50;
+    video.dispatchEvent(new Event("timeupdate"));
+    expect(video.currentTime).toBe(50);
+    expect(multipart.seek).not.toHaveBeenCalled();
+    expect(multipart.finish).not.toHaveBeenCalled();
+  });
 });

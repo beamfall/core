@@ -74,4 +74,6 @@ export interface PartPlayback {
   /** Media position of the active element, or of an explicit Part-local offset. */
   position: (offset?: number) => number;
   seek: (seconds: number) => void;
+  /** Finish the item at its Media-wide end without playing the skipped Parts. */
+  finish: () => void;
 }

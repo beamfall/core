@@ -1092,6 +1092,7 @@ export function usePlayer(
       boundVideo = video;
       let parts = partTimeline(info, stream);
       let partIndex = 0;
+      let multipartEnded = false;
       // Every caption track with a WebVTT URL rides as a <track> on every
       // route; a burned-in pick is in the picture, so none of them shows.
       captionTracksRef.current = info.captionTracks ?? [];
@@ -1145,7 +1146,11 @@ export function usePlayer(
       };
       const onTimeUpdate = () => {
         if (parts) {
-          if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+          if (
+            !multipartEnded &&
+            !video.seeking &&
+            video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+          ) {
             lastPositionRef.current = mediaPosition(parts, partIndex, playheadPosition());
           }
           return;
@@ -1658,9 +1663,21 @@ export function usePlayer(
       let standby: HTMLVideoElement | undefined;
       let pendingPartPlay = false;
       let partEnding = false;
+      let skippedEndEvent: Event | undefined;
       const clearSource = (element: HTMLVideoElement) => {
         element.removeAttribute("src");
         element.load();
+      };
+      const finishParts = (pause = false) => {
+        if (!parts || multipartEnded) return false;
+        multipartEnded = true;
+        if (pause) {
+          video.pause();
+          if (standby?.hasAttribute("src")) clearSource(standby);
+        }
+        lastPositionRef.current = parts.durationSeconds;
+        stopProgressReporting("end", parts.durationSeconds);
+        return true;
       };
       const consumePartEnd = (event: Event) => {
         if (event.currentTarget !== video || identity?.aborted) return;
@@ -1670,8 +1687,13 @@ export function usePlayer(
           stopProgressReporting("progress", video.currentTime * songScaleRef.current);
           return;
         }
+        if (event === skippedEndEvent) return; // The skip already reported completion.
+        if (multipartEnded) {
+          event.stopImmediatePropagation();
+          return;
+        }
         if (partIndex === parts.parts.length - 1) {
-          stopProgressReporting("end", parts.durationSeconds);
+          finishParts();
           return;
         }
         event.stopImmediatePropagation();
@@ -1687,14 +1709,18 @@ export function usePlayer(
         durationSeconds: timeline.durationSeconds,
         isFinalPart: () => partIndex === timeline.parts.length - 1,
         position: (offset?: number) =>
-          mediaPosition(
-            timeline,
-            partIndex,
-            offset ?? (partEnding ? timeline.parts[partIndex].durationSeconds : playheadPosition()),
-          ),
+          multipartEnded && offset === undefined
+            ? timeline.durationSeconds
+            : mediaPosition(
+                timeline,
+                partIndex,
+                offset ??
+                  (partEnding ? timeline.parts[partIndex].durationSeconds : playheadPosition()),
+              ),
         seek: (seconds: number) => {
           if (!alive || identity?.aborted || !parts) return;
           clearQueuedFinish(progressQueueRef.current);
+          multipartEnded = false;
           const target = partAt(parts, seconds);
           if (target.index === partIndex && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
             video.currentTime = target.offset;
@@ -1707,6 +1733,15 @@ export function usePlayer(
             });
           }
           openPart(target.index, target.offset, !video.paused || pendingPartPlay);
+        },
+        finish: () => {
+          if (!alive || identity?.aborted || !finishParts(true)) return;
+          // The container outro can begin before the final Part. Deliver the
+          // normal queue-ending signal without opening the skipped tail.
+          const ended = new Event("ended");
+          skippedEndEvent = ended;
+          video.dispatchEvent(ended);
+          skippedEndEvent = undefined;
         },
       });
       function openPart(index: number, offset: number, play: boolean, refresh = false) {
@@ -1755,6 +1790,7 @@ export function usePlayer(
         setLoadedVideo({ element: video });
         partIndex = index;
         partEnding = false;
+        multipartEnded = false;
         if (!multipartRef.current || refresh) multipartRef.current = makePartControl(parts);
 
         lastPositionRef.current = mediaPosition(parts, index, offset);
