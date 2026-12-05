@@ -548,7 +548,12 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 		{
 			name: "eac3 5.1",
 			r:    Rendition{AudioCodec: "eac3", AudioChannels: 6},
-			want: []string{"-c:a", "eac3", "-ac", "6", "-b:a", "448k"},
+			want: []string{"-c:a", "eac3", "-ac", "6", "-b:a", "448k", "-maxrate:a", "448k", "-bufsize:a", "1792k"},
+		},
+		{
+			name: "opus 7.1 is constant-rate",
+			r:    Rendition{AudioCodec: "opus", AudioChannels: 8},
+			want: []string{"-c:a", "libopus", "-ac", "8", "-b:a", "384k", "-maxrate:a", "384k", "-bufsize:a", "1536k", "-vbr", "off"},
 		},
 		{
 			name: "passthrough copy",
@@ -558,12 +563,17 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 		{
 			name: "aac stereo downmix with loudness gain",
 			r:    Rendition{AudioCodec: "aac", AudioChannels: 2, AudioGainDB: &gain},
-			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-af", "volume=-5.5dB"},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-maxrate:a", "192k", "-bufsize:a", "768k", "-af", "volume=-5.5dB"},
 		},
 		{
 			name: "legacy default is aac stereo downmix",
 			r:    Rendition{},
-			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k"},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-maxrate:a", "192k", "-bufsize:a", "768k"},
+		},
+		{
+			name: "malformed channels never reach argv",
+			r:    Rendition{AudioCodec: "aac", AudioChannels: math.MaxInt},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-maxrate:a", "192k", "-bufsize:a", "768k"},
 		},
 	}
 	for _, tc := range tests {

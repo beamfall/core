@@ -18,8 +18,12 @@ to produce.
 - Derive encoded-audio plus the existing conservative 128 kbit/s fMP4/HLS overhead allowance from
   the exact signed audio profile. The allowance remains separate from the encoder's average target:
   a 192 kbit/s stereo AAC target therefore advertises a 320 kbit/s audio-and-mux budget.
+- Apply FFmpeg audio maxrate/buffer controls (and constant-rate Opus) and verify generated high-
+  entropy AAC, E-AC-3 and Opus fMP4 segments remain within the advertised allowance.
 - Use that budget for playbackInfo, live-session masters, composed live output, and bitrate-cap rung
   selection with saturating arithmetic.
+- Reject malformed channel counts before argv construction and invalidate ready public/encrypted
+  precomputes whose stored bandwidth belongs to the legacy 256 kbit/s reserve model.
 - Keep copied-audio and copied-video peak accounting outside this change until measured source
   evidence is available under CORE-220/CORE-222.
 

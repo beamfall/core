@@ -89,7 +89,7 @@ type PrecomputeSegment struct {
 // precompute. Unlike PrecomputeRenditionID it carries no content fingerprint:
 // the ID reaches the shared job table and stream tokens.
 func EncryptedPrecomputeRenditionID(mediaID store.MediaID, rungID string) store.PlaybackRenditionID {
-	return store.PlaybackRenditionID(encryptedPrecomputeIDPrefix + string(mediaID) + ":" + rungID)
+	return store.PlaybackRenditionID(encryptedPrecomputeIDPrefix + string(mediaID) + ":" + precomputeRecipeVersion + ":" + rungID)
 }
 
 // IsEncryptedPrecomputeRenditionID reports whether id names an encrypted

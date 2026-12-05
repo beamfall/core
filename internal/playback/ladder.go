@@ -121,8 +121,8 @@ func bandwidthFor(videoKbps int) int {
 // bandwidthForAudio returns the whole encoded variant peak: enforced video
 // maxrate plus the exact audio target the FFmpeg command receives and the
 // fMP4/HLS overhead allowance. Copy mode deliberately retains the old reserve
-// until source packet/window evidence exists; this function never invents a
-// bitrate for copied media.
+// until source packet/window evidence exists; that opaque compatibility value
+// is not presented as a measured copied-media peak.
 func bandwidthForAudio(videoKbps int, audio ffmpeg.AudioProfile, adjusted bool) int {
 	audioBudget := encodedAudioMuxBudget(audio, adjusted)
 	if videoKbps < 0 {
@@ -152,9 +152,9 @@ func encodedAudioMuxBudget(audio ffmpeg.AudioProfile, adjusted bool) int {
 	if codec == "copy" {
 		codec = "aac"
 	}
-	channels := audio.Channels
-	if channels <= 0 {
-		channels = 2
+	channels, ok := ffmpeg.EncodedAudioChannels(audio.Channels)
+	if !ok {
+		return math.MaxInt
 	}
 	kbps := ffmpeg.AudioBitrateKbps(codec, channels)
 	if kbps <= 0 || kbps > (math.MaxInt-audioMuxOverhead)/1000 {

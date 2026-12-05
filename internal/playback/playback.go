@@ -2166,6 +2166,21 @@ func precomputedRenditionCompatible(ctx context.Context, r store.PlaybackRenditi
 	if r.Kind != store.PlaybackRenditionKindHLS || r.Status != store.PlaybackRenditionReady {
 		return false
 	}
+	expectedID := PrecomputeRenditionID(r.MediaID, r.ContentFingerprint, r.RungID)
+	if IsEncryptedPrecomputeRenditionID(r.ID) {
+		expectedID = EncryptedPrecomputeRenditionID(r.MediaID, r.RungID)
+	}
+	if r.ID != expectedID {
+		return false
+	}
+	// Ready rows created by the previous bandwidth model reserve only 256
+	// kbit/s for stereo AAC plus muxing. They cannot be relabelled safely: the
+	// cached media playlist was generated against that old contract. Treat the
+	// exact current rung budget as the cache-format compatibility version and
+	// regenerate both public and encrypted artifacts on mismatch.
+	if !precomputedRenditionHasCurrentBandwidth(r) {
+		return false
+	}
 	if ov.vetoesRendition(r) {
 		return false
 	}
@@ -2199,6 +2214,27 @@ func precomputedRenditionCompatible(ctx context.Context, r store.PlaybackRenditi
 	}
 	ceiling := clientLadderCeiling(profile)
 	return ceiling <= 0 || r.Height <= ceiling
+}
+
+func precomputedRenditionHasCurrentBandwidth(r store.PlaybackRendition) bool {
+	var videoKbps int
+	switch r.RungID {
+	case sourceRungID:
+		videoKbps = h264LadderRungs[0].VideoKbps
+	default:
+		for _, rung := range h264LadderRungs {
+			if r.RungID == rung.ID {
+				videoKbps = rung.VideoKbps
+				break
+			}
+		}
+		// A source below the vocabulary floor gets a synthesized <height>p ID
+		// at the lowest rung's video maxrate.
+		if videoKbps == 0 && r.Height > 0 && r.Height < h264LadderRungs[len(h264LadderRungs)-1].Height && r.RungID == fmt.Sprintf("%dp", r.Height) {
+			videoKbps = h264LadderRungs[len(h264LadderRungs)-1].VideoKbps
+		}
+	}
+	return videoKbps > 0 && r.Bandwidth == bandwidthFor(videoKbps)
 }
 
 func precomputedAudioCompatible(wanted ffmpeg.AudioProfile) bool {
