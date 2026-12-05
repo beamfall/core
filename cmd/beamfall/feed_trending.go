@@ -25,12 +25,14 @@ import (
 // User-Agent plus a two-letter region and language, nothing about an install,
 // Profile or library.
 const (
-	trendingLimit      = 25
-	trendingTTL        = time.Hour
-	trendingFailureTTL = 5 * time.Minute
-	indexTrendURL      = "https://api.podcastindex.org/api/1.0/podcasts/trending"
-	appleChartBase     = "https://rss.marketingtools.apple.com"
-	appleLookupBase    = "https://itunes.apple.com"
+	trendingLimit         = 25
+	trendingTTL           = time.Hour
+	trendingFailureTTL    = 5 * time.Minute
+	trendingCacheSize     = feedSearchCacheSize
+	trendingInFlightLimit = feedRequestsPerMin
+	indexTrendURL         = "https://api.podcastindex.org/api/1.0/podcasts/trending"
+	appleChartBase        = "https://rss.marketingtools.apple.com"
+	appleLookupBase       = "https://itunes.apple.com"
 )
 
 type trendingEntry struct {
@@ -64,6 +66,7 @@ type trendingState struct {
 	mu       sync.Mutex
 	cache    map[string]trendingEntry
 	inFlight map[string]*trendingCall
+	pruneAt  time.Time
 }
 
 func newTrendingState(appleChart bool) *trendingState {
@@ -87,15 +90,16 @@ func (s *feedDirectorySearcher) TrendingFeeds(ctx context.Context, region, langu
 	if state == nil {
 		return []graph.FeedTrendingResult{}, nil
 	}
+	localeKey := region + ":" + language
 	out := []graph.FeedTrendingResult{}
 	if key, secret, ok := s.indexCredentials(); ok {
-		out = append(out, state.cached(ctx, "pi:"+language, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
+		out = append(out, state.cached(ctx, "pi:"+localeKey, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
 			results, err := state.fetchIndex(ctx, s, key, secret, language, "")
 			return s.validTrendingResults(results), err
 		})...)
 	}
 	if state.appleChart {
-		out = append(out, state.cached(ctx, "apple:"+region, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
+		out = append(out, state.cached(ctx, "apple:"+localeKey, func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
 			results, err := state.fetchAppleChart(ctx, s, region)
 			return s.validTrendingResults(results), err
 		})...)
@@ -131,12 +135,29 @@ func (st *trendingState) cached(ctx context.Context, key string, fetch func(cont
 		return nil
 	}
 	st.mu.Lock()
-	if entry, ok := st.cache[key]; ok && st.now().Before(entry.expires) {
+	now := st.now()
+	// Drop expired entries for locales that may never be requested again.
+	if !now.Before(st.pruneAt) {
+		for cacheKey, entry := range st.cache {
+			if !now.Before(entry.expires) {
+				delete(st.cache, cacheKey)
+			}
+		}
+		st.pruneAt = now.Add(trendingFailureTTL)
+	}
+	if entry, ok := st.cache[key]; ok && now.Before(entry.expires) {
 		st.mu.Unlock()
 		return slices.Clone(entry.results)
 	}
 	call := st.inFlight[key]
 	if call == nil {
+		// A valid locale still has a large key space. Bound novel misses so a
+		// caller cannot turn that key space into unbounded goroutines and
+		// upstream work. Existing callers may always join their shared fetch.
+		if len(st.inFlight) >= trendingInFlightLimit {
+			st.mu.Unlock()
+			return nil
+		}
 		shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		call = &trendingCall{done: make(chan struct{}), cancel: cancel}
 		st.inFlight[key] = call
@@ -173,15 +194,38 @@ func (st *trendingState) run(ctx context.Context, key string, call *trendingCall
 		delete(st.inFlight, key)
 		switch {
 		case err == nil:
-			st.cache[key] = trendingEntry{results: results, expires: st.now().Add(trendingTTL)}
+			st.store(key, trendingEntry{results: results, expires: st.now().Add(trendingTTL)})
 		case ctx.Err() == nil && !budgetRefused(err):
-			st.cache[key] = trendingEntry{expires: st.now().Add(trendingFailureTTL)}
+			st.store(key, trendingEntry{expires: st.now().Add(trendingFailureTTL)})
 		}
 	}
 	if err == nil {
 		call.results = results
 	}
 	close(call.done)
+}
+
+// store keeps the locale cache at a fixed size. Expired rows are normally
+// removed by cached's periodic prune; when every retained row is live, evict
+// the one closest to expiry before admitting a new locale.
+//
+// The caller must hold st.mu.
+func (st *trendingState) store(key string, entry trendingEntry) {
+	if _, replacing := st.cache[key]; !replacing {
+		for len(st.cache) >= trendingCacheSize {
+			var oldestKey string
+			var oldestExpiry time.Time
+			for cacheKey, cached := range st.cache {
+				if oldestKey == "" || cached.expires.Before(oldestExpiry) ||
+					(cached.expires.Equal(oldestExpiry) && cacheKey < oldestKey) {
+					oldestKey = cacheKey
+					oldestExpiry = cached.expires
+				}
+			}
+			delete(st.cache, oldestKey)
+		}
+	}
+	st.cache[key] = entry
 }
 
 // budgetRefused reports a fetch the local request budget refused before any

@@ -6093,6 +6093,12 @@ func TestTrendingFeedsValidatesLocaleDedupesAndGatesRole(t *testing.T) {
 	if len(results) != 1 || results[0].Title != "A" {
 		t.Fatalf("results = %+v, want one deduped show", results)
 	}
+	execGraph(t, handler, authorizeViewer,
+		`query T($region: String, $language: String) { trendingFeeds(region: $region, language: $language) { title feedURL source } }`,
+		map[string]any{"region": " CA ", "language": "KA"}, "trendingFeeds", &results)
+	if gotRegion != "us" || gotLang != "en" {
+		t.Fatalf("region/language = %q/%q, want us/en for non-ASCII or padded input", gotRegion, gotLang)
+	}
 }
 
 func TestTrendingFeedsEmptyWithoutTrender(t *testing.T) {

@@ -62,9 +62,14 @@ func (h *Handler) trendingFeeds(ctx context.Context, scope auth.Scope, req reque
 // returns fallback for anything else, so no free-form client text reaches a
 // directory request.
 func TrendingCode(value, fallback string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if len(value) != 2 || value[0] < 'a' || value[0] > 'z' || value[1] < 'a' || value[1] > 'z' {
+	if len(value) != 2 {
 		return fallback
 	}
-	return value
+	for i := range len(value) {
+		c := value[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+			return fallback
+		}
+	}
+	return strings.ToLower(value)
 }

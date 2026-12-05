@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -151,6 +152,119 @@ func TestTrendingFeedsCachesAndDegradesPerSource(t *testing.T) {
 	_, _ = f.searcher.TrendingFeeds(context.Background(), "ca", "en")
 	if f.hits.Load() == before {
 		t.Fatal("expired entry was not refetched")
+	}
+}
+
+func TestTrendingFeedsCacheVariesByBothLocaleCodes(t *testing.T) {
+	t.Run("Podcast Index varies by region with the same language", func(t *testing.T) {
+		f := newTrendingFixture(t, mapSecrets{"podcast-index-key": "k", "podcast-index-secret": "s"}, false)
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "en")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "us", "en")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "us", "en")
+		if got := f.hits.Load(); got != 2 {
+			t.Fatalf("upstream requests = %d, want one per region/language pair", got)
+		}
+	})
+	t.Run("Apple varies by language with the same region", func(t *testing.T) {
+		f := newTrendingFixture(t, mapSecrets{}, true)
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "en")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "fr")
+		_, _ = f.searcher.TrendingFeeds(t.Context(), "ca", "fr")
+		if got := f.hits.Load(); got != 4 {
+			t.Fatalf("upstream requests = %d, want one chart and lookup per region/language pair", got)
+		}
+	})
+}
+
+func TestTrendingCachePrunesExpiredLocaleEntries(t *testing.T) {
+	state := newTrendingState(false)
+	now := time.Unix(1_000_000, 0)
+	state.now = func() time.Time { return now }
+	fetch := func(context.Context) ([]graph.FeedTrendingResult, error) { return nil, nil }
+	state.cached(t.Context(), "pi:ca:en", fetch)
+	now = now.Add(trendingTTL - time.Minute)
+	state.cached(t.Context(), "pi:us:en", fetch)
+	now = now.Add(trendingFailureTTL)
+	state.cached(t.Context(), "pi:ca:fr", fetch)
+	if _, ok := state.cache["pi:ca:en"]; ok {
+		t.Fatal("expired cache entry was retained")
+	}
+	if _, ok := state.cache["pi:us:en"]; !ok {
+		t.Fatal("unexpired cache entry was removed")
+	}
+}
+
+func TestTrendingCacheBoundsLiveLocaleEntries(t *testing.T) {
+	state := newTrendingState(false)
+	now := time.Unix(1_000_000, 0)
+	state.now = func() time.Time { return now }
+	fetch := func(context.Context) ([]graph.FeedTrendingResult, error) { return nil, nil }
+	for i := range trendingCacheSize + 1 {
+		state.cached(t.Context(), fmt.Sprintf("pi:locale-%03d", i), fetch)
+		now = now.Add(time.Second)
+	}
+	if got := len(state.cache); got != trendingCacheSize {
+		t.Fatalf("cache entries = %d, want %d", got, trendingCacheSize)
+	}
+	if _, ok := state.cache["pi:locale-000"]; ok {
+		t.Fatal("earliest-expiring locale was retained after capacity eviction")
+	}
+	if _, ok := state.cache[fmt.Sprintf("pi:locale-%03d", trendingCacheSize)]; !ok {
+		t.Fatal("new locale was not admitted at capacity")
+	}
+}
+
+func TestTrendingCacheBoundsNovelInFlightLocalesAndKeepsJoining(t *testing.T) {
+	state := newTrendingState(false)
+	release := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	var started atomic.Int32
+	fetch := func(ctx context.Context) ([]graph.FeedTrendingResult, error) {
+		started.Add(1)
+		select {
+		case <-release:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	results := make(chan []graph.FeedTrendingResult, trendingInFlightLimit+1)
+	for i := range trendingInFlightLimit {
+		key := fmt.Sprintf("pi:locale-%03d", i)
+		go func() { results <- state.cached(t.Context(), key, fetch) }()
+	}
+	waitForTrendingWaiters(t, state, trendingInFlightLimit)
+	if got := started.Load(); got != trendingInFlightLimit {
+		t.Fatalf("started fetches = %d, want %d", got, trendingInFlightLimit)
+	}
+	if got := state.cached(t.Context(), "pi:overflow", fetch); len(got) != 0 {
+		t.Fatalf("overflow result = %+v, want empty", got)
+	}
+	if got := started.Load(); got != trendingInFlightLimit {
+		t.Fatalf("overflow started fetch %d, want %d total", got, trendingInFlightLimit)
+	}
+
+	// Capacity must never reject a caller for a key already in flight.
+	go func() { results <- state.cached(t.Context(), "pi:locale-000", fetch) }()
+	waitForTrendingWaiters(t, state, trendingInFlightLimit+1)
+	if got := started.Load(); got != trendingInFlightLimit {
+		t.Fatalf("joining an existing key started fetch %d, want %d total", got, trendingInFlightLimit)
+	}
+
+	close(release)
+	for range trendingInFlightLimit + 1 {
+		select {
+		case <-results:
+		case <-time.After(5 * time.Second):
+			t.Fatal("bounded in-flight caller did not finish")
+		}
 	}
 }
 
