@@ -17,7 +17,7 @@
 #            so the gate proves the detector is live.
 #   full   — the nightly tier. `-race ./...` over everything, with a raised
 #            per-package timeout and capped -p/-parallel so graph/store finish.
-#   full-lane — one part of the full CI matrix (graph, store, or other).
+#   full-lane — one part of the hosted full race matrix.
 #
 # Usage: script/race-test.sh {short|full|full-lane graph|full-lane store|full-lane other}
 set -euo pipefail
@@ -725,27 +725,53 @@ PY
   full|full-lane)
     require_c_toolchain
     packages=(./...)
+    selectors=()
     if [[ "$mode" == full-lane ]]; then
       case "${2:-}" in
         graph|store)
           packages=("./internal/$2")
           ;;
-        other)
+        store-[1-4]|app-[1-3])
+          package="${2%-*}"
+          shard_count=3
+          if [[ "$package" == store ]]; then shard_count=4; fi
+          packages=("./internal/$package")
+          discovered="$(CGO_ENABLED=1 go test -race -list '^(Test|Fuzz|Example)' "${packages[@]}")"
+          selector="$(python3 -c '
+import re
+import sys
+
+lane, shard_count = sys.argv[1], int(sys.argv[2])
+shard = int(lane.rsplit("-", 1)[1]) - 1
+names = sorted({name for name in sys.stdin.read().splitlines()
+                if re.fullmatch(r"(?:Test|Fuzz|Example)\w*", name)})
+selected = names[shard::shard_count]
+if not selected:
+    raise SystemExit(f"ERROR: the {lane} race shard discovered no tests")
+print("^(" + "|".join(map(re.escape, selected)) + ")$")
+' "$2" "$shard_count" <<<"$discovered")"
+          selectors=(-run "$selector")
+          ;;
+        other|remaining)
           discovered="$(CGO_ENABLED=1 go list ./...)"
           packages=()
+          dedicated_app=""
+          if [[ "$2" == remaining ]]; then
+            dedicated_app=github.com/beamfall/core/internal/app
+          fi
           while IFS= read -r pkg; do
             case "$pkg" in
-              ""|github.com/beamfall/core/internal/graph|github.com/beamfall/core/internal/store) ;;
+              ""|github.com/beamfall/core/internal/graph|github.com/beamfall/core/internal/store|"$dedicated_app") ;;
               *) packages+=("$pkg") ;;
             esac
           done <<<"$discovered"
           if [[ ${#packages[@]} -eq 0 ]]; then
-            echo "ERROR: the other full race lane discovered no packages" >&2
+            echo "ERROR: the $2 full race lane discovered no packages" >&2
             exit 1
           fi
           ;;
         *)
-          echo "usage: $0 full-lane {graph|store|other}" >&2
+          echo "usage: $0 full-lane {graph|store|store-[1-4]|app-[1-3]|other|remaining}" >&2
           exit 2
           ;;
       esac
@@ -756,7 +782,7 @@ PY
     # not thrash the runner into the timeout. Measured under these flags:
     # graph ~564s, store ~817s on an M-series dev box; the 1800s per-test budget
     # leaves headroom for the slower shared CI runners.
-    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s "${packages[@]}"
+    CGO_ENABLED=1 go test -race -count=1 -p 2 -parallel 2 -test.timeout=1800s "${selectors[@]}" "${packages[@]}"
     ;;
   *)
     echo "usage: $0 {short|full|full-lane {graph|store|other}}" >&2

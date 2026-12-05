@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [graph, store, other]
+        lane: [graph, store-1, store-2, store-3, store-4, app-1, app-2, app-3, remaining]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -33,6 +33,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Install playback test dependencies
+        if: matrix.lane == 'remaining'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run full race lane
         env:
           RACE_LANE: ${{ matrix.lane }}

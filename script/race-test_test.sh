@@ -299,6 +299,12 @@ if [[ "${1:-}" == "list" ]]; then
 fi
 
 if [[ "${1:-}" == "test" ]]; then
+  if [[ " $* " == *" -list "* ]]; then
+    if [[ "${GO_LIST_MODE:-pass}" != empty ]]; then
+      printf '%s\n' TestDelta TestEcho TestBravo FuzzCodec TestAlpha ExampleStore TestCharlie
+    fi
+    exit 0
+  fi
   phase=ordinary
   [[ " $* " != *" -run "* ]] || phase=focused
   [[ " $* " != *" -p 1 "* ]] || phase=promoted
@@ -1067,19 +1073,36 @@ test_full_lanes() {
   local lane status
   make_fake_go "$fake_go_dir"
   PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" "$RACE_TEST" full >/dev/null
-  for lane in graph store other; do
+  for lane in graph store other remaining; do
     PATH="$fake_go_dir:$PATH" GO_LIST_MODE=full-lanes GO_TEST_ARGS_FILE="$calls" \
       "$RACE_TEST" full-lane "$lane" >/dev/null
+  done
+  for lane in store-{1..4} app-{1..3}; do
+    PATH="$fake_go_dir:$PATH" GO_TEST_ARGS_FILE="$calls" "$RACE_TEST" full-lane "$lane" >/dev/null
   done
   diff -u - "$calls" <<EOF
 $race_flags ./...
 $race_flags ./internal/graph
 $race_flags ./internal/store
 $race_flags github.com/beamfall/core/internal/app github.com/beamfall/core/internal/web
+$race_flags github.com/beamfall/core/internal/web
+$race_flags -run ^(ExampleStore|TestCharlie)$ ./internal/store
+$race_flags -run ^(FuzzCodec|TestDelta)$ ./internal/store
+$race_flags -run ^(TestAlpha|TestEcho)$ ./internal/store
+$race_flags -run ^(TestBravo)$ ./internal/store
+$race_flags -run ^(ExampleStore|TestBravo|TestEcho)$ ./internal/app
+$race_flags -run ^(FuzzCodec|TestCharlie)$ ./internal/app
+$race_flags -run ^(TestAlpha|TestDelta)$ ./internal/app
 EOF
   status=0
   PATH="$fake_go_dir:$PATH" GO_LIST_MODE=empty "$RACE_TEST" full-lane other >/dev/null 2>&1 || status=$?
   assert_exit_eq "$status" 1 "empty full race lane"
+  status=0
+  PATH="$fake_go_dir:$PATH" GO_LIST_MODE=empty "$RACE_TEST" full-lane store-1 >/dev/null 2>&1 || status=$?
+  assert_exit_eq "$status" 1 "empty store race shard"
+  status=0
+  PATH="$fake_go_dir:$PATH" GO_LIST_MODE=empty "$RACE_TEST" full-lane app-1 >/dev/null 2>&1 || status=$?
+  assert_exit_eq "$status" 1 "empty app race shard"
   status=0
   PATH="$fake_go_dir:$PATH" GO_LIST_MODE=fail "$RACE_TEST" full-lane other >/dev/null 2>&1 || status=$?
   assert_exit_eq "$status" 17 "full race discovery failure"
