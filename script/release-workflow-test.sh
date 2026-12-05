@@ -63,6 +63,21 @@ gates_release_mode() {
     | grep -q 'GATE_MODE: release'
 }
 
+full_web_e2e_installs_all_browsers() {
+  awk '/^  web-e2e-full:/{f=1} /^  [a-z-]+:$/ && !/^  web-e2e-full:/{if(f)exit} f' "$1" \
+    | grep -Fq 'npx playwright install --with-deps chromium firefox webkit'
+}
+
+full_web_e2e_uses_all_browser_cache() {
+  awk '/^  web-e2e-full:/{f=1} /^  [a-z-]+:$/ && !/^  web-e2e-full:/{if(f)exit} f' "$1" \
+    | grep -Fq '${{ runner.os }}-${{ runner.arch }}-playwright-web-all-${{ hashFiles('
+}
+
+dedicated_web_compat_lane_runs() {
+  awk '/^  nightly-freshness:/{f=1} /^  [a-z-]+:$/ && !/^  nightly-freshness:/{if(f)exit} f' "$1" \
+    | grep -Fq 'run: script/web-compat-nightly.sh'
+}
+
 # mutate <src> <sed-expression> -> path to the mutated copy
 mutate() {
   local out="$tmp/mutant.yml"
@@ -101,6 +116,14 @@ proves gates_release_mode "$GATE" "$gates_mutation" \
   "release test gates must run in release mode or mandatory lanes can skip"
 canary_release_mode "$(mutate "$GATE" "$gates_mutation")" \
   || fail "the release-gates and canary checks are reading the same env block"
+proves full_web_e2e_installs_all_browsers "$GATE" \
+  's/playwright install --with-deps chromium firefox webkit/playwright install --with-deps chromium/' \
+  "the unfiltered release web E2E job must install every configured browser"
+proves full_web_e2e_uses_all_browser_cache "$GATE" \
+  's/-playwright-web-all-/-playwright-web-/' \
+  "the full browser suite must not restore the immutable Chromium-only cache"
+proves dedicated_web_compat_lane_runs "$GATE" '/script\/web-compat-nightly.sh/d' \
+  "the dedicated Firefox and WebKit compatibility lane must remain enabled"
 
 # Signing integrity is not this ticket's to relax: the fail-closed key check and
 # the tamper-rejection step must still be present.

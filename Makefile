@@ -127,8 +127,8 @@ web-ui-e2e-smoke:
 	@script/web-ui-e2e-smoke.sh
 
 # Full Playwright suite (all tests, no grep filter). Used by the release gate.
-# Requires a browser runtime (Playwright Chromium); on CI install via
-# `npx playwright install --with-deps chromium` before running this target.
+# Requires every configured browser runtime; on CI install via
+# `npx playwright install --with-deps chromium firefox webkit` before running this target.
 web-e2e-full:
 	@script/web-ui-e2e-full.sh
 
@@ -440,7 +440,7 @@ flagship-visuals-photosensitivity-gate:
 #
 # Pre-requisites (CI must install before running this target):
 #   - ffmpeg (apt-get install -y ffmpeg) — required for io-journeys (real transcodes)
-#   - Playwright browser: npx playwright install --with-deps chromium
+#   - Playwright browsers: npx playwright install --with-deps chromium firefox webkit
 #   - Fixture corpus: make fixtures (or ensure testing/io-fixtures/generated/manifest.json exists)
 #
 # The slow journey tier (io_e2e) runs real ffmpeg ops over generated lavfi fixtures;
