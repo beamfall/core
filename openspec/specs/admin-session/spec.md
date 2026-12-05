@@ -1,4 +1,9 @@
-## ADDED Requirements
+# admin-session Specification
+
+## Purpose
+Admin Session authority, including its lifetime and invalidation when the owning Profile changes.
+
+## Requirements
 
 ### Requirement: Ownership transfer ends other Profiles' Admin Sessions
 

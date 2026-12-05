@@ -1721,7 +1721,7 @@ export interface ConsoleConfigInfo {
   backgroundWorkers: number;
   updateCheckEnabled: boolean;
   updateCheckChannel: string;
-  /** Remote (off-LAN) pairing-code enrollment toggle (ADR-0081). */
+  /** Remote (off-LAN) pairing-code and demo-grant enrollment toggle (ADR-0081). */
   remoteEnrollmentEnabled: boolean;
   /**
    * Server-wide remote (off-LAN) streaming cap in bits per second; 0 means

@@ -36,9 +36,9 @@ type ConsoleConfigInfo struct {
 	// UpdateCheckChannel is the release channel the check reads ("stable" or
 	// "beta").
 	UpdateCheckChannel string `json:"updateCheckChannel"`
-	// RemoteEnrollmentEnabled gates pairing-code enrollment from off-LAN clients
-	//. Default true (no override → today's behavior). When false, only
-	// local-network enrollments are accepted.
+	// RemoteEnrollmentEnabled gates pairing-code and demo-grant enrollment from
+	// off-LAN clients. Default false (no override → remote enrollment is
+	// refused). When false, only local-network enrollments are accepted.
 	RemoteEnrollmentEnabled bool `json:"remoteEnrollmentEnabled"`
 	// ViewerPairingCodesDisabled refuses Viewer-role pairing codes (CORE-0393):
 	// none can be minted and any already minted is refused at redemption.

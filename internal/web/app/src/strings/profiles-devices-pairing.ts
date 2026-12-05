@@ -35,7 +35,7 @@ export const profileDevicePairingStrings = {
     remoteEnrollLead: "Control whether devices can enroll from outside your local network.",
     remoteEnrollToggle: "Allow remote enrollment",
     remoteEnrollToggleHint:
-      "When off, only devices on your local network can redeem a pairing code. Remote enrollment over a relay is refused.",
+      "When off, only devices on your local network can redeem a pairing code or use demo enrollment. Remote enrollment over a relay is refused.",
     signinSecurityHeading: "Sign-in security",
     signinSecurityLead:
       "Choose whether the owner can sign a browser in with the admin password. Changing it needs the admin password.",
@@ -86,7 +86,7 @@ export const profileDevicePairingStrings = {
       "Choisissez si des appareils peuvent s’enregistrer depuis l’extérieur de votre réseau local.",
     remoteEnrollToggle: "Autoriser l’enregistrement à distance",
     remoteEnrollToggleHint:
-      "Désactivé, seuls les appareils de votre réseau local peuvent utiliser un code de jumelage. L’enregistrement à distance via un relais est refusé.",
+      "Désactivé, seuls les appareils de votre réseau local peuvent utiliser un code de jumelage ou l’inscription de démonstration. L’enregistrement à distance via un relais est refusé.",
     signinSecurityHeading: "Sécurité de connexion",
     signinSecurityLead:
       "Choisissez si le propriétaire peut connecter un navigateur avec le mot de passe administrateur. La modification demande le mot de passe administrateur.",
@@ -139,7 +139,7 @@ export const profileDevicePairingStrings = {
       "Lege fest, ob sich Geräte von außerhalb deines lokalen Netzwerks registrieren dürfen.",
     remoteEnrollToggle: "Registrierung aus der Ferne erlauben",
     remoteEnrollToggleHint:
-      "Wenn aus, können nur Geräte in deinem lokalen Netzwerk einen Kopplungscode einlösen. Die Registrierung aus der Ferne über ein Relay wird abgelehnt.",
+      "Wenn aus, können nur Geräte in deinem lokalen Netzwerk einen Kopplungscode oder die Demo-Registrierung verwenden. Die Registrierung aus der Ferne über ein Relay wird abgelehnt.",
     signinSecurityHeading: "Anmeldesicherheit",
     signinSecurityLead:
       "Lege fest, ob sich der Eigentümer mit dem Admin-Passwort in einem Browser anmelden darf. Für die Änderung brauchst du das Admin-Passwort.",
@@ -190,7 +190,7 @@ export const profileDevicePairingStrings = {
       "Controla si los dispositivos pueden registrarse desde fuera de tu red local.",
     remoteEnrollToggle: "Permitir el registro remoto",
     remoteEnrollToggleHint:
-      "Si está desactivado, solo los dispositivos de tu red local pueden canjear un código de emparejamiento. Se rechaza el registro remoto a través de un relay.",
+      "Si está desactivado, solo los dispositivos de tu red local pueden canjear un código de emparejamiento o usar el registro de demostración. Se rechaza el registro remoto a través de un relay.",
     signinSecurityHeading: "Seguridad del inicio de sesión",
     signinSecurityLead:
       "Elige si el propietario puede iniciar sesión en un navegador con la contraseña de administrador. Cambiarlo requiere la contraseña de administrador.",
@@ -242,7 +242,7 @@ export const profileDevicePairingStrings = {
     remoteEnrollLead: "Controle se dispositivos podem se cadastrar de fora da sua rede local.",
     remoteEnrollToggle: "Permitir cadastro remoto",
     remoteEnrollToggleHint:
-      "Quando desativado, só dispositivos da sua rede local podem usar um código de pareamento. O cadastro remoto por um relay é recusado.",
+      "Quando desativado, só dispositivos da sua rede local podem usar um código de pareamento ou o cadastro de demonstração. O cadastro remoto por um relay é recusado.",
     signinSecurityHeading: "Segurança de login",
     signinSecurityLead:
       "Escolha se o proprietário pode entrar em um navegador com a senha de administrador. Alterar isso exige a senha de administrador.",

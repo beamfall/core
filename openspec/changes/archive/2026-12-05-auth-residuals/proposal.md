@@ -1,5 +1,7 @@
 # Close three auth residuals: owner transfer, setup throttle, demo enrollment
 
+Archived after the landed behavior and focused regressions were verified on main.
+
 Ticket: CORE-0728 (`queue:core:main`).
 
 ## Why

@@ -1,4 +1,9 @@
-## ADDED Requirements
+# device-enrollment Specification
+
+## Purpose
+Security requirements shared by device-enrollment paths, including opt-in demo enrollment.
+
+## Requirements
 
 ### Requirement: Demo enrollment obeys the remote-enrollment policy
 
