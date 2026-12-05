@@ -18,6 +18,8 @@ func TestBandwidthForAudioMatchesEncoderTargetAndSaturates(t *testing.T) {
 	}{
 		{"stereo AAC", 4_000, ffmpeg.AudioProfile{}, false, 4_320_000},
 		{"surround E-AC-3", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, false, 4_576_000},
+		{"seven-channel E-AC-3 downmixes to 5.1", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 7}, false, 4_576_000},
+		{"eight-channel E-AC-3 downmixes to 5.1", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 8}, false, 4_576_000},
 		{"adjusted copy becomes AAC", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, true, 4_320_000},
 		{"unadjusted copy remains on the evidence-gated legacy path", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, false, 4_256_000},
 		{"negative video rate fails closed", -1, ffmpeg.AudioProfile{}, false, math.MaxInt},

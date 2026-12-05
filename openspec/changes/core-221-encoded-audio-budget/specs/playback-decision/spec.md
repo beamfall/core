@@ -40,6 +40,12 @@ wrapping for malformed or maximum integer inputs.
 - **WHEN** an encoded-audio channel count is negative or exceeds the supported eight-channel domain
 - **THEN** bandwidth admission fails closed and the malformed count is not passed to FFmpeg
 
+#### Scenario: E-AC-3 input exceeds the encoder layout
+
+- **WHEN** an E-AC-3 encode is requested with seven or eight input channels
+- **THEN** Core deliberately downmixes it to the native encoder's six-channel maximum before both
+  bandwidth accounting and FFmpeg command construction
+
 ### Requirement: Legacy precomputes do not retain the old bandwidth contract
 
 Core SHALL treat a ready precomputed rendition's exact current rung bandwidth as a cache-format

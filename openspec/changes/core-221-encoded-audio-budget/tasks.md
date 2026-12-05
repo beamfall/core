@@ -10,6 +10,7 @@
 
 ## 3. Verification
 
-- [x] Cover stereo AAC, surround E-AC-3, cap fallback, decision/master parity, and overflow.
+- [x] Cover stereo AAC, E-AC-3 5.1 and 7.1 downmix boundaries, Opus 7.1, cap fallback,
+  decision/master parity, malformed channel domains, and overflow.
 - [x] Run focused tests and the full affected playback package.
 - [ ] Run strict OpenSpec validation, affected tests, and the full gate.

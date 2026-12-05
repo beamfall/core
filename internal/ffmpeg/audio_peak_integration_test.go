@@ -20,17 +20,18 @@ func TestEncodedAudioRateControlBoundsHLSSegments(t *testing.T) {
 		t.Skip("ffmpeg is unavailable")
 	}
 	for _, tc := range []struct {
-		name, codec, pan string
-		channels         int
+		name, codec, source string
+		channels            int
 	}{
-		{"aac stereo", "aac", "pan=stereo|c0=c0|c1=c0", 2},
-		{"eac3 5.1", "eac3", "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0", 6},
-		{"opus 7.1", "libopus", "pan=7.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0|c6=c0|c7=c0", 8},
+		{"aac stereo", "aac", independentNoiseSource("stereo", 2), 2},
+		{"eac3 5.1", "eac3", independentNoiseSource("5.1", 6), 6},
+		{"eac3 7.1 downmixes to 5.1", "eac3", independentNoiseSource("7.1", 8), 8},
+		{"opus 7.1", "libopus", independentNoiseSource("7.1", 8), 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			rendition := Rendition{AudioCodec: tc.codec, AudioChannels: tc.channels}
-			args := []string{"-v", "error", "-f", "lavfi", "-i", "anoisesrc=color=white:sample_rate=48000:duration=13", "-map", "0:a:0", "-af", tc.pan}
+			args := []string{"-v", "error", "-f", "lavfi", "-i", tc.source, "-map", "0:a:0"}
 			args = append(args, rendition.audioArgs()...)
 			args = append(args, hlsMuxArgs(dir)...)
 			if out, err := exec.CommandContext(t.Context(), binary, args...).CombinedOutput(); err != nil { // #nosec G204 -- resolved ffmpeg binary and fixed test-owned argv.
@@ -39,6 +40,16 @@ func TestEncodedAudioRateControlBoundsHLSSegments(t *testing.T) {
 			assertHLSSegmentsWithinAudioBudget(t, dir, AudioBitrateKbps(tc.codec, tc.channels)*1000+128_000)
 		})
 	}
+}
+
+func independentNoiseSource(layout string, channels int) string {
+	expressions := make([]string, channels)
+	for channel := range channels {
+		// Each expression has its own PRNG state slot; unlike a pan of one mono
+		// source, this prevents the encoder exploiting cross-channel identity.
+		expressions[channel] = fmt.Sprintf("2*random(%d)-1", channel)
+	}
+	return fmt.Sprintf("aevalsrc=%s:channel_layout=%s:sample_rate=48000:duration=13", strings.Join(expressions, "|"), layout)
 }
 
 func assertHLSSegmentsWithinAudioBudget(t *testing.T, dir string, budget int) {

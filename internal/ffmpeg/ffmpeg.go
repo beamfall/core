@@ -2222,7 +2222,7 @@ func (r Rendition) audioArgs() []string {
 		codec = "libopus"
 	}
 	channels := r.AudioChannels
-	if normalized, ok := EncodedAudioChannels(channels); ok {
+	if normalized, ok := EncodedAudioChannels(codec, channels); ok {
 		channels = normalized
 	} else {
 		// Rendition construction is intentionally total, but malformed channel
@@ -2255,15 +2255,13 @@ func (r Rendition) audioArgs() []string {
 // master never describes a different encoded rate from the launched process.
 func AudioBitrateKbps(codec string, channels int) int {
 	var ok bool
-	channels, ok = EncodedAudioChannels(channels)
+	channels, ok = EncodedAudioChannels(codec, channels)
 	if !ok {
 		return 0
 	}
 	switch strings.ToLower(codec) {
 	case "eac3":
 		switch {
-		case channels >= 7:
-			return 640
 		case channels >= 5:
 			return 448
 		default:
@@ -2295,15 +2293,21 @@ func AudioBitrateKbps(codec string, channels int) int {
 }
 
 // EncodedAudioChannels normalizes the omitted channel count to stereo and
-// rejects values no supported HLS encoder profile can represent. Callers that
-// make admission decisions must fail closed on ok=false; command construction
-// uses the safe stereo fallback so malformed metadata never becomes argv.
-func EncodedAudioChannels(channels int) (normalized int, ok bool) {
+// constrains each codec to layouts its FFmpeg encoder can actually produce.
+// Native E-AC-3 tops out at 5.1, so a seven/eight-channel input is deliberately
+// downmixed to six before both bandwidth accounting and argv construction.
+// Callers that make admission decisions must fail closed on ok=false; command
+// construction uses the safe stereo fallback so malformed metadata never
+// becomes argv.
+func EncodedAudioChannels(codec string, channels int) (normalized int, ok bool) {
 	if channels == 0 {
 		return 2, true
 	}
 	if channels < 1 || channels > 8 {
 		return 0, false
+	}
+	if strings.EqualFold(strings.TrimSpace(codec), "eac3") && channels > 6 {
+		return 6, true
 	}
 	return channels, true
 }
