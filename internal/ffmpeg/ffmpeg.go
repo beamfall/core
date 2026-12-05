@@ -214,6 +214,12 @@ type Runner struct {
 	// hwLowPower that hwAccel encodes only in low-power mode (CORE-2094).
 	hwAV1      bool
 	hwLowPower bool
+	// interactiveHW is set only by the future exact CORE-205 interactive
+	// recipe probe. The ordinary HLS encoder probe is deliberately
+	// insufficient: PlanInteractiveEncode uses hardware only when this verdict
+	// matches hwAccel and its low-power mode. The zero value keeps the
+	// interactive plan on software.
+	interactiveHW HardwareEncode
 	// generationNiceness is the Unix niceness applied to background generation
 	// processes (frame grabs, sprite sheets, preview clips, image scales) on
 	// Linux so a realtime transcode — never niced — always wins the CPU.
