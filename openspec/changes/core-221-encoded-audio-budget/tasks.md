@@ -1,0 +1,14 @@
+## 1. Specification
+
+- [x] Define authoritative encoded-audio budgeting and copied-media boundary.
+
+## 2. Implementation
+
+- [ ] Share FFmpeg's selected audio rate with playback accounting.
+- [ ] Apply the exact encoded-audio budget to video ladders, caps, and live/composed masters.
+- [ ] Saturate malformed or overflowing calculations.
+
+## 3. Verification
+
+- [ ] Cover stereo AAC, surround E-AC-3, cap fallback, decision/master parity, and overflow.
+- [ ] Run strict OpenSpec validation, focused tests, affected tests, and the full gate.
