@@ -1,6 +1,61 @@
 package playback
 
-import "testing"
+import (
+	"math"
+	"testing"
+
+	"github.com/beamfall/core/internal/ffmpeg"
+	"github.com/beamfall/core/internal/store"
+)
+
+func TestBandwidthForAudioMatchesEncoderTargetAndSaturates(t *testing.T) {
+	cases := []struct {
+		name     string
+		video    int
+		audio    ffmpeg.AudioProfile
+		adjusted bool
+		want     int
+	}{
+		{"stereo AAC", 4_000, ffmpeg.AudioProfile{}, false, 4_320_000},
+		{"surround E-AC-3", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, false, 4_576_000},
+		{"adjusted copy becomes AAC", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, true, 4_320_000},
+		{"unadjusted copy remains on the evidence-gated legacy path", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, false, 4_256_000},
+		{"negative video rate fails closed", -1, ffmpeg.AudioProfile{}, false, math.MaxInt},
+		{"video conversion saturates", math.MaxInt, ffmpeg.AudioProfile{}, false, math.MaxInt},
+		{"unknown encoder rate fails closed", 0, ffmpeg.AudioProfile{Codec: "unknown", Channels: math.MaxInt}, false, math.MaxInt},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := bandwidthForAudio(tc.video, tc.audio, tc.adjusted); got != tc.want {
+				t.Fatalf("bandwidthForAudio = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBitrateCeilingIncludesSelectedEncodedAudio(t *testing.T) {
+	ov := quirkOverlay{MaxBitrate: 4_500_000}
+	if got := ov.heightCeilingFor(ffmpeg.AudioProfile{}, false); got != 720 {
+		t.Fatalf("stereo AAC ceiling height = %d, want 720", got)
+	}
+	if got := ov.heightCeilingFor(ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, false); got != 480 {
+		t.Fatalf("E-AC-3 ceiling height = %d, want 480: 720p video fits alone but not with selected audio", got)
+	}
+}
+
+func TestDecisionAndSessionLaddersShareEncodedAudioBudget(t *testing.T) {
+	audio := ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}
+	caps := ladderCaps{ClientMaxHeight: 1080}
+	media := store.Media{Class: store.MediaClassVideo, VideoWidth: 1920, VideoHeight: 1080}
+	decision := advertisedRungs(media, caps, 0, audio, false)
+	session := rungsForSession(media.VideoWidth, media.VideoHeight, false, false, caps, audio, ffmpeg.AudioAdjust{})
+	if !rungsEqual(decision, session) {
+		t.Fatalf("decision rungs = %+v, session rungs = %+v", decision, session)
+	}
+	if decision[0].Bandwidth != 8_576_000 {
+		t.Fatalf("1080p E-AC-3 bandwidth = %d, want 8576000", decision[0].Bandwidth)
+	}
+}
 
 func TestRungsForNeverAdvertiseAboveTheSource(t *testing.T) {
 	cases := []struct {

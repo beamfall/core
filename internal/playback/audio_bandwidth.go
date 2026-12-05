@@ -13,14 +13,12 @@ import (
 // section 8, honest ABR).
 const (
 	// audioOnlyMuxAllowance is the container and segment overhead on top of
-	// the audio rate. With stereo AAC it reproduces the ladder's
-	// audioMuxReserve exactly.
-	audioOnlyMuxAllowance = audioMuxReserve - 2*aacBitsPerChannel
-	// aacBitsPerChannel and eac3BitsPerChannel bound FFmpeg's default encode
-	// rate per channel. No -b:a is passed, and the defaults measure about
-	// 66k (AAC) and 75k to 98k (E-AC-3) per channel.
-	aacBitsPerChannel  = 64_000
-	eac3BitsPerChannel = 96_000
+	// the audio rate. The copied-audio model remains independent of the
+	// explicitly rate-controlled encoded-audio model.
+	audioOnlyMuxAllowance = legacyCopiedAudioMuxReserve - 2*aacBitsPerChannel
+	// The legacy AAC estimate is retained only to preserve the copied-source
+	// mux allowance; encoded output uses FFmpeg's shared target below.
+	aacBitsPerChannel = 64_000
 	// Conservative codec/protocol peaks for copied audio. AAC permits at most
 	// 48 output channels and 576 kbit/s per channel; AC-3, E-AC-3, TrueHD,
 	// DTS core and DTS-HD MA have fixed transport maxima. These are bounds,
@@ -49,10 +47,9 @@ func audioOnlyBandwidth(audio ffmpeg.AudioProfile, source store.MediaFileStream,
 	switch {
 	case audio.Codec == "copy" && !adjusted:
 		return saturatingAudioAdd(passthroughPeakBits(source), audioOnlyMuxAllowance)
-	case audio.Codec == "eac3":
-		return channels*eac3BitsPerChannel + audioOnlyMuxAllowance
 	default:
-		return channels*aacBitsPerChannel + audioOnlyMuxAllowance
+		audio.Channels = channels
+		return encodedAudioMuxBudget(audio, adjusted)
 	}
 }
 

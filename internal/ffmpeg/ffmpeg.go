@@ -2223,7 +2223,7 @@ func (r Rendition) audioArgs() []string {
 		channels = 2
 	}
 	args := []string{"-c:a", codec, "-ac", strconv.Itoa(channels)}
-	if kbps := audioBitrateKbps(codec, channels); kbps > 0 {
+	if kbps := AudioBitrateKbps(codec, channels); kbps > 0 {
 		args = append(args, "-b:a", strconv.Itoa(kbps)+"k")
 	}
 	filters := r.adjust.FiltersWithRubberband(r.useRubberband)
@@ -2236,9 +2236,10 @@ func (r Rendition) audioArgs() []string {
 	return args
 }
 
-// audioBitrateKbps selects a channel-scaled audio bitrate so surround encodes
-// never fall back to FFmpeg's 128 kbps native AAC default.
-func audioBitrateKbps(codec string, channels int) int {
+// AudioBitrateKbps selects the exact channel-scaled audio bitrate passed to
+// FFmpeg. Playback bandwidth accounting consumes the same function so the HLS
+// master never describes a different encoded rate from the launched process.
+func AudioBitrateKbps(codec string, channels int) int {
 	switch strings.ToLower(codec) {
 	case "eac3":
 		switch {

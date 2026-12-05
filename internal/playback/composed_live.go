@@ -144,13 +144,17 @@ var composedLiveRungs = []Rung{
 // ladder reserves (bandwidthFor), so a bitrate limit is held against what is
 // actually sent and the video maxrate never takes the audio's share.
 func composedRung(height, videoKbps int) Rung {
+	return composedRungForAudio(height, videoKbps, ffmpeg.AudioProfile{}, false)
+}
+
+func composedRungForAudio(height, videoKbps int, audio ffmpeg.AudioProfile, adjusted bool) Rung {
 	width, height := ffmpeg.ComposedCanvas(height)
 	return Rung{
 		ID:        ComposedRungID,
 		Height:    height,
 		Width:     width,
 		VideoKbps: videoKbps,
-		Bandwidth: bandwidthFor(videoKbps),
+		Bandwidth: bandwidthForAudio(videoKbps, audio, adjusted),
 	}
 }
 
@@ -158,7 +162,12 @@ func composedRung(height, videoKbps int) Rung {
 // maxHeight (0 = no height limit) and with a peak bandwidth no higher than
 // maxBitrate (0 = no bitrate limit). ok is false when none fits.
 func composedLiveRungWithin(maxHeight, maxBitrate int) (Rung, bool) {
-	for _, rung := range composedLiveRungs {
+	return composedLiveRungWithinAudio(maxHeight, maxBitrate, ffmpeg.AudioProfile{}, false)
+}
+
+func composedLiveRungWithinAudio(maxHeight, maxBitrate int, audio ffmpeg.AudioProfile, adjusted bool) (Rung, bool) {
+	for _, shape := range composedLiveRungs {
+		rung := composedRungForAudio(shape.Height, shape.VideoKbps, audio, adjusted)
 		if (maxHeight > 0 && rung.Height > maxHeight) || (maxBitrate > 0 && rung.Bandwidth > maxBitrate) {
 			continue
 		}
@@ -170,7 +179,11 @@ func composedLiveRungWithin(maxHeight, maxBitrate int) (Rung, bool) {
 // composedLiveRung is the single rung of a composed-picture session: the shape
 // decided at mint, which the grant carries as its client height ceiling.
 func composedLiveRung(caps ladderCaps) (Rung, error) {
-	rung, ok := composedLiveRungWithin(caps.ClientMaxHeight, 0)
+	return composedLiveRungForAudio(caps, ffmpeg.AudioProfile{}, false)
+}
+
+func composedLiveRungForAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) (Rung, error) {
+	rung, ok := composedLiveRungWithinAudio(caps.ClientMaxHeight, 0, audio, adjusted)
 	if !ok {
 		return Rung{}, ErrComposedPictureUnavailable
 	}
