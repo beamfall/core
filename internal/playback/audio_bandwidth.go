@@ -41,7 +41,7 @@ const (
 // which re-encodes even a passthrough profile (ffmpeg Rendition.audioArgs).
 func audioOnlyBandwidth(audio ffmpeg.AudioProfile, source store.MediaFileStream, adjusted bool) int {
 	channels := audio.Channels
-	if channels <= 0 {
+	if channels == 0 {
 		channels = 2
 	}
 	switch {
