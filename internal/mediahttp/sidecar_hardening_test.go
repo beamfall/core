@@ -138,6 +138,31 @@ func TestSidecarsAppliesPersistedOffsetNudge(t *testing.T) {
 	}
 }
 
+func TestSidecarsShiftsWebVTTWithCRLineEndings(t *testing.T) {
+	handler, token, dir := newSidecarTestHandler(t, "session-default", "media-alpha", false,
+		[]store.MediaFileSidecarCaption{{RelPath: "movie.en.vtt", Format: "vtt", Language: "en"}})
+	raw := []byte("WEBVTT\r\rcue-1\r00:00:01.000 --> 00:00:02.000 align:start\rSubtitle text\r")
+	if err := os.WriteFile(filepath.Join(dir, "movie.en.vtt"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := store.SubtitleTrackFingerprint(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.store.PutSubtitleOffset(t.Context(), "profile-default", fingerprint, 750, time.Unix(100, 0).UTC()); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	handler.Sidecars(rec, httptest.NewRequest(http.MethodGet, "/api/media/sidecar/"+token+"/0.vtt", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sidecar status = %d: %s", rec.Code, rec.Body.String())
+	}
+	want := "WEBVTT\r\rcue-1\r00:00:01.750 --> 00:00:02.750 align:start\rSubtitle text\r"
+	if got := rec.Body.String(); got != want {
+		t.Fatalf("shifted WebVTT = %q, want %q", got, want)
+	}
+}
+
 // A hostile .vtt sidecar reaches the browser DOM verbatim today; readSidecarAsWebVTT
 // must run it through the shared ingest-hardening boundary so injected markup is
 // defanged before serve.

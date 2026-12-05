@@ -24,39 +24,30 @@ func ShiftWebVTT(vtt string, offsetMS int) string {
 	if offsetMS == 0 {
 		return vtt
 	}
-	lines := strings.Split(vtt, "\n")
-	sawHeader := false
-	for blockStart := 0; blockStart < len(lines); {
-		if strings.TrimSuffix(lines[blockStart], "\r") == "" {
-			blockStart++
-			continue
+	var out strings.Builder
+	out.Grow(len(vtt))
+	sawHeader, blockStart, afterIdentifier := false, true, false
+	for line, ending := range TextLines(vtt) {
+		switch {
+		case line == "":
+			blockStart, afterIdentifier = true, false
+		case blockStart:
+			if sawHeader && !isNonCueBlockHeader(line) {
+				if strings.Contains(line, "-->") {
+					line = shiftCueTimingLine(line, offsetMS)
+				} else {
+					afterIdentifier = true
+				}
+			}
+			sawHeader, blockStart = true, false
+		case afterIdentifier:
+			line = shiftCueTimingLine(line, offsetMS)
+			afterIdentifier = false
 		}
-		blockEnd := blockStart + 1
-		for blockEnd < len(lines) && strings.TrimSuffix(lines[blockEnd], "\r") != "" {
-			blockEnd++
-		}
-		first := strings.TrimSuffix(lines[blockStart], "\r")
-		if !sawHeader || isNonCueBlockHeader(first) {
-			sawHeader = true
-			blockStart = blockEnd
-			continue
-		}
-
-		timingLine := blockStart
-		if !strings.Contains(first, "-->") {
-			timingLine++
-		}
-		if timingLine >= blockEnd {
-			blockStart = blockEnd
-			continue
-		}
-		line := lines[timingLine]
-		content := strings.TrimSuffix(line, "\r")
-		lineEnding := line[len(content):]
-		lines[timingLine] = shiftCueTimingLine(content, offsetMS) + lineEnding
-		blockStart = blockEnd
+		out.WriteString(line)
+		out.WriteString(ending)
 	}
-	return strings.Join(lines, "\n")
+	return out.String()
 }
 
 // shiftCueTimingLine shifts both timestamps of one "start --> end" cue line,
