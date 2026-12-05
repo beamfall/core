@@ -2091,6 +2091,13 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 	if h.store == nil {
 		return []SourceItem{}, nil
 	}
+	// Validate client text before any Library/Section lookup. Apart from
+	// avoiding needless catalog work, this makes the bound independent of
+	// whether a requested Library is visible to the caller.
+	queryText, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	reqLibraryIDs, hasLibraryIDs, err := requestedLibraryIDs(req)
 	if err != nil {
 		return nil, err
@@ -2157,10 +2164,6 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		// Keep the query aggregate so Home visibility is enforced on the
 		// already narrowed Library filter, even for a stale manifest.
 		kind, libraryID = "recently-added", ""
-	}
-	queryText, err := boundedSearchQuery(stringVar(req, "query"))
-	if err != nil {
-		return nil, err
 	}
 	if kind == "entity-media" && entityID == "" {
 		return nil, clientError("entityID is required")

@@ -18,7 +18,9 @@ func TestValidateCountsRunesAndRejectsInvalidUTF8(t *testing.T) {
 		{name: "unicode boundary", query: strings.Repeat("é", MaxRunes), ok: true},
 		{name: "ascii over", query: strings.Repeat("a", MaxRunes+1)},
 		{name: "unicode over", query: strings.Repeat("é", MaxRunes+1)},
+		{name: "impossible byte length", query: strings.Repeat("é", MaxRunes*2+1)},
 		{name: "invalid utf8", query: string([]byte{0xff})},
+		{name: "invalid utf8 after boundary", query: strings.Repeat("a", MaxRunes) + string([]byte{0xff})},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := Validate(test.query)

@@ -67,3 +67,15 @@ func TestBoundedSearchQueryRejectsOversizedWhitespaceBeforeTrimming(t *testing.T
 		t.Fatalf("boundedSearchQuery = %q, %v; want oversized-query refusal", got, err)
 	}
 }
+
+func TestSourceItemsRejectsOversizedQueryBeforeInvisibleLibraryShortCircuit(t *testing.T) {
+	t.Parallel()
+	handler := newTestHandler(t)
+	query := strings.Repeat("x", searchquery.MaxRunes+1)
+	resp := postGraphJSON(t, handler, authorizeViewer,
+		`query($query:String!){ sourceItems(kind:"all-items",libraryIDs:["not-visible"],query:$query){ id } }`,
+		map[string]any{"query": query})
+	if len(resp.Errors) != 1 || resp.Errors[0].Message != searchquery.ErrTooLong.Error() {
+		t.Fatalf("errors = %+v, want oversized-query refusal", resp.Errors)
+	}
+}
