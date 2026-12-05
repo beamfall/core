@@ -1,25 +1,12 @@
 ## ADDED Requirements
 
-### Requirement: Staged objects are capability-scoped and path-free
+### Requirement: Staged metadata is capability-scoped and path-free
 
-Core SHALL represent every staged producer input and generated artifact with versioned metadata
-bound to one plugin, action, producer job, declared object name, canonical media type, exact positive
-byte length, lower-case SHA-256 content digest, creation time, expiry, and SHA-256 fingerprint of an
-opaque bearer capability. Durable metadata SHALL NOT contain a usable bearer capability, host path,
-URL, credential, Library identifier, byte payload, or executable instruction. All strings and
-collections SHALL have fixed host ceilings.
-
-Input capabilities MAY be read repeatedly only by their same live bound job until expiry or
-cancellation so resumable work does not copy sources into checkpoints. Generated artifact and
-publication-sink capabilities are single-publication authorities: their stable commit key may
-resolve an already committed result but can never create a second visible output.
-
-The destination publication bearer SHALL remain server-side and SHALL NOT be sent to or echoed by
-an untrusted worker. A worker MAY receive a separate write-only artifact-staging capability. Its
-result SHALL bind a non-secret job identifier, staging-object identifier, publication-intent
-SHA-256 and Core-issued binding SHA-256; none of those values grants publication. The binding SHALL
-commit the plugin, action, job, ordered input metadata, generation plan, provider/runtime revision,
-destination intent, and every capability expiry.
+Core SHALL bind every staged input and artifact to one schema version, plugin, action, producer job,
+declared name, canonical media type, exact positive byte length, lower-case SHA-256 content digest,
+creation time, expiry, and bearer-capability fingerprint. Durable metadata SHALL contain no usable
+bearer, host path, URL, credential, Library identifier, byte payload, or executable instruction.
+All fields and collections SHALL have fixed host ceilings.
 
 #### Scenario: A bearer token is presented for another job
 
@@ -27,148 +14,172 @@ destination intent, and every capability expiry.
   action, job, object name, kind, or expired staged object
 - **THEN** Core rejects access without disclosing whether the other object exists
 
-#### Scenario: Worker result is moved to another destination
-
-- **WHEN** a worker result from one job or destination is returned with another job's identifier,
-  publication-intent digest or binding digest
-- **THEN** Core rejects the result before artifact verification or publication
-
 #### Scenario: Metadata tries to carry a path
 
 - **WHEN** staged metadata contains an absolute path, separator, traversal component, URL-shaped
   locator or control character in a display filename or declared name
 - **THEN** validation rejects the whole record without returning a partial value or bearer token
 
-### Requirement: Producer jobs and checkpoints are durable and bounded
+### Requirement: Input and publication authorities remain separate
 
-A producer job record SHALL identify its schema version, plugin, action, plugin-owned job kind,
-opaque causation fingerprint, input object identifiers, publication-sink fingerprint, state,
-resource ceiling, creation/expiry timestamps, and optional versioned opaque checkpoint. Checkpoint
-bytes and every resource dimension SHALL be bounded by fixed host ceilings. The job SHALL never
-grant network, shell, credential, device, model, or filesystem authority.
+An input capability MAY be read repeatedly only by its same live bound job until expiry or
+cancellation. Artifact and publication-sink authorities are single-publication authorities. The
+destination publication bearer SHALL remain server-side. A worker MAY receive a separate write-only
+artifact-staging capability, but SHALL NOT receive or echo the destination bearer.
 
-Checkpoints SHALL be treated as source-sensitive data: never logged or returned through status or
-error surfaces, retained no longer than the bound source/job, encrypted under the same at-rest plane
-where durable source material is encrypted, and excluded from backups that exclude staged source.
+#### Scenario: Resumed job reads its input again
 
-#### Scenario: Interrupted work checkpoints
+- **WHEN** an authorized unexpired job resumes from a checkpoint
+- **THEN** its same bound input capability may be read again
+- **AND** no publication authority follows from that input capability
 
-- **WHEN** a running producer yields after atomically recording a valid checkpoint
-- **THEN** reconciliation may return the job to queued state with that exact checkpoint
-- **AND** cannot reinterpret, enlarge, or move the checkpoint to another job
+### Requirement: Worker results are bound without publication authority
+
+A worker result SHALL bind a non-secret job identifier, staging-object identifier,
+publication-intent SHA-256 and Core-issued binding SHA-256. The binding SHALL commit the plugin,
+action, job, ordered input metadata, generation plan, provider/runtime revision, resource budget,
+causation, destination intent, and every capability expiry. These values grant no publication.
+
+#### Scenario: Worker result is moved to another destination
+
+- **WHEN** a result from one job or destination is returned with another job's identifier,
+  publication-intent digest or binding digest
+- **THEN** Core rejects it before artifact verification or publication
+
+### Requirement: Producer jobs are durable and bounded
+
+A producer job SHALL identify its schema, plugin, action, plugin-owned kind, causation fingerprint,
+ordered input identifiers, publication-sink fingerprint, invocation binding, state, resource budget,
+and creation/expiry times. CPU, memory, scratch disk, wall time, GPU posture and all collections
+SHALL have fixed ceilings. A job grants no network, shell, credential, device, model, or filesystem authority.
 
 #### Scenario: Resource request exceeds a ceiling
 
-- **WHEN** a job asks for zero or excessive CPU, memory, scratch disk, wall time, or an unknown GPU
-  posture
-- **THEN** validation rejects the job before it can acquire a worker or staged object
+- **WHEN** a job asks for zero or excessive CPU, memory, scratch disk, wall time, or an unknown GPU posture
+- **THEN** validation rejects it before it can acquire a worker or staged object
 
-### Requirement: Lifecycle transitions fail closed
+### Requirement: Checkpoints are invocation-bound sensitive data
 
-Staged objects SHALL use the closed states `available`, `consumed`, `expired`, and `cancelled`.
-Producer jobs SHALL use the closed states `queued`, `running`, `yielded`, `completed`, `failed`,
-`cancelled`, and `expired`. Only explicitly allowed forward transitions SHALL succeed. Terminal
-states SHALL never return to a runnable state, and a consumed artifact SHALL never be republished.
-An input remains `available` for repeat reads by only its live bound job and never transitions to
-`consumed`; terminal job cleanup moves it to `expired` or `cancelled`. Only artifacts may transition
-from `available` to `consumed`, after the sink confirms the stable commit key.
+A checkpoint SHALL carry a supported schema, positive producer format version, bound JobID, exact
+invocation-binding digest, and bounded opaque bytes. Core SHALL never log it or expose it through
+status/errors. It SHALL share the source's retention, at-rest encryption and backup-exclusion plane.
+A checkpoint copied to another invocation SHALL fail validation.
+
+#### Scenario: Interrupted work checkpoints
+
+- **WHEN** a running producer atomically records a valid checkpoint and yields
+- **THEN** reconciliation may return that job to queued state with the exact checkpoint
+- **AND** cannot reinterpret, enlarge, or move it to another invocation
+
+### Requirement: Job lifecycle transitions fail closed
+
+Jobs SHALL use only `queued`, `running`, `yielded`, `completed`, `failed`, `cancelled`, and `expired`.
+Only declared forward transitions SHALL succeed. Terminal jobs SHALL never become runnable. A
+running job without a live lease may resume from its last committed checkpoint only while its
+authority, binding, inputs and expiry remain valid.
 
 #### Scenario: Crash leaves a running job
 
 - **WHEN** reconciliation observes a running job without a live lease
-- **THEN** it may yield the job with its last atomically committed checkpoint if the job and inputs
-  remain authorized and unexpired
-- **AND** otherwise moves the job to a terminal state and schedules only uncommitted staged data for cleanup
+- **THEN** it may yield the job with its last atomically committed checkpoint if every bound value remains valid
+- **AND** otherwise moves the job terminal and schedules only uncommitted staged data for cleanup
+
+### Requirement: Input and artifact lifecycles differ
+
+Staged objects SHALL use only `available`, `consumed`, `expired`, and `cancelled`. An input remains
+`available` for repeat reads by its live bound job and never becomes `consumed`; terminal cleanup
+moves it to `expired` or `cancelled`. Only an artifact may move from `available` to `consumed`, after
+the sink confirms its stable commit key. Terminal objects SHALL never be revived.
 
 #### Scenario: Completed artifact is replayed
 
-- **WHEN** publication is requested for an artifact already consumed by a successful publication
-- **THEN** Core rejects the replay and does not call the atomic sink
+- **WHEN** new publication is requested for an artifact already consumed by successful publication
+- **THEN** Core rejects the new commit and does not create another visible output
 
-### Requirement: Publication rechecks authority and verifies bytes
+### Requirement: Publication identity binds immutable content
 
-Core SHALL publish through narrow consumer-owned seams. A stable idempotency key SHALL bind the
-plugin, action, job, artifact identifier, immutable content digest, size, media type, destination
-fingerprint and protocol version. Before publication Core SHALL verify that the artifact is available
-and unexpired. It SHALL record an intent audit, then pass a current authorization revision/fence and
-a bounded streaming verifier to an atomic sink. The sink SHALL privately stage at most the declared
-maximum, require the exact byte length and SHA-256 digest, and validate and consume the fence at the
-same linearization point that makes the idempotency key visible. The success path SHALL read the
-artifact once; multi-gigabyte output is not reread merely to hash it. A failed
-authorization, verification, intent audit, or precommit sink call SHALL expose no partial
-publication and SHALL NOT mark the artifact consumed.
-
-The sink SHALL provide status lookup by commit key. A retry after a lost/failed response SHALL query
-that status: an existing commit returns the same receipt and is never published twice. Core SHALL
-record distinct `intent`, `committed`, and `failed`/`reconciliation-required` audit outcomes. If a
-commit succeeds but the committed audit or caller response fails, reconciliation uses sink status
-to persist the receipt and consume the artifact; it does not repeat publication. Current authority
-and structural ownership are still required for status lookup, but a known committed result remains
-reconcilable after the local job/object expires or is marked completed/consumed.
-
-#### Scenario: Grant is revoked after generation
-
-- **WHEN** generation completes but the operator revokes the plugin's publication authority before
-  publication
-- **THEN** the fresh authorization check rejects publication even though the artifact capability remains valid
-
-#### Scenario: Grant is revoked during verification
-
-- **WHEN** authority is revoked after artifact verification begins but before the atomic sink commit
-- **THEN** the sink refuses the stale authorization fence at its commit linearization point
-- **AND** no visible output or commit key is created
+A stable commit key SHALL bind protocol version, plugin, action, job, artifact identifier, content
+digest, byte length, media type and destination fingerprint. Before a new commit Core SHALL require
+an available, unexpired artifact and running job, validate both domain-separated bearers, and record
+an intent audit. The success path SHALL stream the artifact once into private sink staging.
 
 #### Scenario: Artifact bytes differ
 
-- **WHEN** the staged artifact stream is shorter, longer, or has a different SHA-256 digest than its
-  authenticated metadata
-- **THEN** the sink discards its private stage, Core rejects publication, and no commit key or
-  visible output is created
+- **WHEN** the staged stream is shorter, longer, or has a different SHA-256 digest than its metadata
+- **THEN** the sink discards its private stage, Core rejects publication, and no commit key or visible output exists
+
+### Requirement: Authorization is fenced at atomic publication
+
+Core SHALL pass a current authorization fence and bounded streaming verifier to the atomic sink.
+The sink SHALL verify exact size/digest and consume the fence at the same linearization point that
+makes the commit key and output visible. Failed authorization, verification, intent audit or
+precommit sink work SHALL expose no partial publication and SHALL NOT consume the artifact.
+
+#### Scenario: Grant is revoked during generation or commit
+
+- **WHEN** authority is revoked after generation or verification begins but before the atomic commit
+- **THEN** the sink refuses the stale fence at its commit linearization point
+- **AND** no visible output or commit key is created
+
+### Requirement: Lost publication responses reconcile idempotently
+
+The sink SHALL support status lookup by commit key. Current authority and structural ownership SHALL
+gate lookup. An existing commit SHALL always return the same receipt, including after the local job
+or artifact completes, is consumed, or expires. Core SHALL audit distinct `intent`, `committed`,
+`failed`, and `reconciled` outcomes and SHALL never publish an existing key twice.
 
 #### Scenario: Sink commits but the response is lost
 
-- **WHEN** the sink durably commits a publication but Core does not receive the success response
-- **THEN** retry looks up the same stable commit key, returns the existing receipt, records the
-  reconciled committed outcome, and never creates a second visible output
+- **WHEN** the sink durably commits but Core does not receive success
+- **THEN** retry returns the existing receipt, records reconciliation, persists local consumed state,
+  and never creates a second output
 
-### Requirement: Cleanup is quota-aware and never removes committed output
+### Requirement: Quota reservations are multidimensional and fenced
 
-Core SHALL reserve byte, staged-object-count, active-job-count and per-job-object quotas before
-accepting input or artifact bytes, retain configured free-space headroom, release reservations on
-terminal cleanup, and reconcile orphaned partials and expired uncommitted objects after interruption.
-Reservation commit and release SHALL be idempotent, fenced to their plugin/job/lease revision and
-namespaced by plugin and producer job. Cleanup SHALL be idempotent. It SHALL NOT treat a committed
-publication as regenerable cache or delete it through this lifecycle.
+Core SHALL reserve bytes, staged-object count, active-job count and per-job object count before
+accepting staged bytes. It SHALL retain configured free-space headroom. Reservation commit and
+release SHALL be idempotent, revision-fenced, capability-scoped and namespaced to one plugin/job.
+Aggregate server policy MAY impose lower limits than the fixed record ceilings.
+
+#### Scenario: Stale cleanup releases a newer reservation
+
+- **WHEN** cleanup presents an old revision or another capability for a reservation
+- **THEN** Core rejects it without changing quota state
+
+### Requirement: Cleanup never removes committed output
+
+Core SHALL idempotently reconcile orphan partials and expired uncommitted objects, checkpoints and
+reservations after interruption. It SHALL release quota only through the fenced reservation. A
+committed publication is not regenerable staging/cache and SHALL NOT be deleted through this
+lifecycle, including when local publication state is repaired from sink status.
 
 #### Scenario: Crash occurs before publication commit
 
-- **WHEN** a crash leaves an uncommitted artifact or partial staging object whose job is terminal or expired
-- **THEN** reconciliation may remove the staged data and release its reservation idempotently
-- **AND** does not remove any artifact the atomic sink reports as committed
+- **WHEN** a crash leaves an uncommitted artifact or partial whose job is terminal or expired
+- **THEN** reconciliation may remove staged data and release its reservation idempotently
+- **AND** does not remove output the atomic sink reports as committed
 
 ### Requirement: Worker confinement remains mandatory
 
 The foundation SHALL grant no network, shell, host credential, unrestricted filesystem, device, or
-model access. A future worker adapter SHALL supply only admitted read capabilities, a private bounded
-work root, digest-pinned read-only resources, and a single staged-artifact sink under platform CPU,
-memory, GPU, scratch-disk and wall-clock governance.
+model access. A future worker adapter SHALL provide only admitted read capabilities, a private
+bounded work root, digest-pinned read-only resources, and one staged-artifact sink under platform
+CPU, memory, GPU, scratch-disk and wall-clock governance.
 
 #### Scenario: No worker adapter is configured
 
-- **WHEN** a producer declaration exists but Core has no confined worker adapter and publication implementation
-- **THEN** producer execution remains unavailable rather than falling back to an in-process parser,
+- **WHEN** Core has no confined worker adapter and publication implementation
+- **THEN** producer execution stays unavailable rather than falling back to an in-process parser,
   host path, broad Integration Host mutation seam, or direct network access
 
-### Requirement: Capabilities have cryptographic entropy and domain separation
+### Requirement: Capabilities have entropy and domain separation
 
-Every bearer capability SHALL contain at least 256 bits generated by a cryptographically secure
-random source. Durable fingerprints SHALL hash a closed protocol/domain prefix and the exact token,
-and comparisons SHALL be constant-time. Input, artifact, sink and quota-reservation capabilities
-SHALL use distinct domains or types so a valid token from one authority cannot be substituted for
-another.
+Every bearer SHALL contain at least 256 CSPRNG bits. A durable fingerprint SHALL hash a closed
+protocol/domain prefix and exact token, and comparisons SHALL be constant-time. Input, artifact,
+sink and quota-reservation capabilities SHALL use distinct domains so authority from one kind
+cannot substitute for another.
 
 #### Scenario: Artifact token is substituted as a sink token
 
 - **WHEN** an otherwise valid artifact bearer is presented to a publication-sink check
-- **THEN** domain-separated verification rejects it with the same denial returned for an unknown token
-
+- **THEN** domain-separated verification returns the same denial as an unknown token

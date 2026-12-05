@@ -102,7 +102,8 @@ func TestCheckpointBindingPreventsCrossJobReplay(t *testing.T) {
 	second := first
 	second.ID = "job-2"
 	second.InputIDs = []string{"input-2"}
-	second.Checkpoint = &Checkpoint{SchemaVersion: first.Checkpoint.SchemaVersion, FormatVersion: first.Checkpoint.FormatVersion, JobID: second.ID, BindingSHA256: first.Checkpoint.BindingSHA256, Data: append([]byte(nil), first.Checkpoint.Data...)}
+	copiedCheckpoint := &Checkpoint{SchemaVersion: first.Checkpoint.SchemaVersion, FormatVersion: first.Checkpoint.FormatVersion, JobID: second.ID, BindingSHA256: first.Checkpoint.BindingSHA256, Data: append([]byte(nil), first.Checkpoint.Data...)}
+	second.Checkpoint = nil
 	second.InvocationBindingSHA256 = ""
 	input.ID, input.JobID = second.InputIDs[0], second.ID
 	secondBinding, err := NewInvocationBinding(second, []StagedObject{input}, strings.Repeat("6", 64), strings.Repeat("7", 64), second.ExpiresAt)
@@ -110,6 +111,7 @@ func TestCheckpointBindingPreventsCrossJobReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	second.InvocationBindingSHA256 = secondBinding.BindingSHA256
+	second.Checkpoint = copiedCheckpoint
 	if !errors.Is(second.Validate(), ErrInvalidRecord) {
 		t.Fatalf("copied checkpoint validated for another job: %v", second.Validate())
 	}
