@@ -1,0 +1,3 @@
+- [ ] Reject non-H.264 precompute requests in shared request/spec validation.
+- [ ] Cover direct request, library request building, and generator spec validation.
+- [ ] Run focused precompute tests and strict OpenSpec validation.
