@@ -33,8 +33,19 @@ distinguish those cases.
   and offline installer consumers must provide monotonic compare-and-advance storage outside the
   restore set and export/import recovery UX before default restore can enable the protocol.
 - A fresh install cannot discover "latest" from an attacker-controlled bucket alone. It must import
-  an independently trusted high-water receipt or explicitly enter historical/offline recovery.
+  an independently trusted high-water receipt or explicitly enter historical/offline recovery. To
+  preserve ADR-0115's ciphertext-plus-Backup-Key continuity promise, that explicit path may proceed
+  without a surviving receipt/trust root after BBK1 authentication, while clearly forfeiting replay
+  detection.
 - Receipt publication and envelope replacement need consumer-owned transactional ordering. A
   failed or concurrent publication must not advance the trusted generation to an unavailable
   object or publish an object without its committed high-water receipt.
+
+## ADR alignment
+
+ADR-0115 sections 2, 4 and 5 remain binding: BYO storage and offline restore cannot depend on a
+Beamfall account, and the cloud never receives the Backup Key or plaintext. A local external
+high-water store is the normal account-free authority. If it and every export are lost, the
+operator's explicit unanchored historical choice preserves recovery from ciphertext plus the
+Backup Key; no code may describe that choice as replay-protected or current.
 

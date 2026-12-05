@@ -7,10 +7,10 @@
 
 ## 2. Core foundation
 
-- [ ] 2.1 Implement bounded canonical BFR1 marshal/parse and proof verification seam.
-- [ ] 2.2 Implement envelope binding and monotonic restore authorization.
-- [ ] 2.3 Define the external compare-and-advance high-water store contract.
-- [ ] 2.4 Add adversarial parser, proof, replay, equivocation, downgrade, rotation and historical-mode tests.
+- [x] 2.1 Implement bounded canonical BFR1 marshal/parse and proof verification seam.
+- [x] 2.2 Implement envelope binding and monotonic restore authorization.
+- [x] 2.3 Define the external compare-and-advance high-water store contract.
+- [x] 2.4 Add adversarial parser, proof, replay, equivocation, downgrade, rotation and historical-mode tests.
 
 ## 3. Consumer coordination (merge blockers)
 

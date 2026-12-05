@@ -44,17 +44,21 @@ A higher generation is admissible only after proof verification. The consumer re
 compare-and-advance after the restore is durably usable; equality with the same receipt permits a
 safe retry. Same-generation different receipts are permanent equivocation and never normalized.
 
-Historical recovery is a separate explicit operator mode. It may admit a lower generation or
-historical BBK1 version after all receipt, digest, backup-ID and authority checks succeed, but it
-never lowers or replaces trusted high-water state. The UI/CLI must identify it as rollback and
-require deliberate operator intent; a missing flag or unavailable account is not implicit consent.
+Historical recovery is a separate explicit operator mode. When receipts survive, it may admit a
+lower generation or historical BBK1 version after all receipt, digest, backup-ID and authority
+checks succeed, but it never lowers or replaces trusted high-water state. When neither a trusted
+anchor nor receipt/trust root survives, ADR-0115's continuity promise permits an explicitly
+unanchored historical restore using BBK1 authentication and the Backup Key alone. That path has no
+freshness claim and must say that replay detection is unavailable. The UI/CLI must identify both
+paths as rollback and require deliberate operator intent; a missing flag or unavailable account is
+not implicit consent.
 
 ## Failure, rotation and denial of service
 
 Wall clocks are diagnostic only and never decide freshness. Offline normal restore works with an
 exported trusted high-water receipt and trust roots; without them it fails closed. Disaster recovery
-can use explicit historical mode and must explain that later normal operation needs a new trusted
-anchor.
+can use explicit historical mode, including the unanchored BBK1-only continuity path, and must
+explain both the loss of replay detection and that later normal operation needs a new trusted anchor.
 
 Generation remains monotonic across authority key rotation. Key epoch also increases, and the trust
 policy must reject a receipt whose key is not authorized for its claimed epoch. A compromised old

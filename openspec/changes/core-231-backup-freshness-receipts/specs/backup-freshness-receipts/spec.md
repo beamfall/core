@@ -60,14 +60,27 @@ and key epoch.
 
 ### Requirement: Historical recovery is explicit and cannot lower the anchor
 
-An operator MAY deliberately authorize a verified historical envelope in a separate recovery mode.
-That mode SHALL still verify authority, receipt proof, backup ID and envelope digest, SHALL be
-clearly identified as rollback, and SHALL NOT lower or replace trusted high-water state.
+An operator MAY deliberately authorize a historical envelope in a separate recovery mode. When a
+receipt and trust root are present, that mode SHALL still verify authority, receipt proof, backup
+ID and envelope digest. The path SHALL be clearly identified as rollback and SHALL NOT lower or
+replace trusted high-water state.
 
 #### Scenario: Operator deliberately restores an older offline copy
 
 - **WHEN** the operator explicitly selects historical recovery and supplies a verified older receipt and envelope
 - **THEN** restore may return that historical plaintext while retaining the newer trusted high-water receipt
+
+### Requirement: Unanchored disaster recovery preserves offline continuity
+
+When no receipt or trust root survives, historical mode MAY explicitly use ADR-0115's BBK1
+ciphertext-plus-Backup-Key recovery path. It SHALL state that replay detection is unavailable,
+SHALL require BBK1 authentication before returning plaintext, and SHALL establish no trusted
+freshness state from the attacker-replaceable bucket.
+
+#### Scenario: Every freshness anchor is lost during disaster recovery
+
+- **WHEN** no receipt or trust root survives but the operator deliberately selects unanchored historical recovery and supplies valid BBK1 ciphertext plus its Backup Key
+- **THEN** restore may authenticate and recover the BBK1 plaintext, clearly reports that replay detection was unavailable, and establishes no trusted freshness claim
 
 ### Requirement: Trusted state has bounded lifecycle and recovery semantics
 
