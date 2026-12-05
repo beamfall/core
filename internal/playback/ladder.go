@@ -152,7 +152,7 @@ func encodedAudioMuxBudget(audio ffmpeg.AudioProfile, adjusted bool) int {
 	if codec == "copy" {
 		codec = "aac"
 	}
-	channels, ok := ffmpeg.EncodedAudioChannels(audio.Channels)
+	channels, ok := ffmpeg.EncodedAudioChannels(codec, audio.Channels)
 	if !ok {
 		return math.MaxInt
 	}
