@@ -937,19 +937,13 @@ func precomputeInitVideoCodec(init []byte) (string, error) {
 		}
 		declared := int(binary.BigEndian.Uint32(stsd[4:8]))
 		entries := 0
-		if !precomputeBMFFEach(stsd[8:], 0, func(sampleType string, _ []byte) bool {
+		if !precomputeBMFFEach(stsd[8:], 0, func(sampleType string, body []byte) bool {
 			entries++
-			switch sampleType {
-			case "avc1", "avc3":
-				codecs = append(codecs, "h264")
-			case "hvc1", "hev1":
-				codecs = append(codecs, "hevc")
-			case "av01":
-				codecs = append(codecs, "av1")
-			case "vp09":
-				codecs = append(codecs, "vp9")
-			default:
-				codecs = append(codecs, sampleType)
+			codec, valid := precomputeVisualSampleEntryCodec(sampleType, body)
+			if !valid {
+				malformed = true
+			} else {
+				codecs = append(codecs, codec)
 			}
 			return true
 		}) || declared != entries || declared != 1 {
@@ -966,6 +960,96 @@ func precomputeInitVideoCodec(init []byte) (string, error) {
 		return "", fmt.Errorf("expected exactly one video track and sample entry, got %d tracks and %d entries", videoTracks, len(codecs))
 	}
 	return codecs[0], nil
+}
+
+func precomputeVisualSampleEntryCodec(sampleType string, body []byte) (string, bool) {
+	// ISO/IEC 14496-12 VisualSampleEntry is 78 bytes before codec-specific
+	// child boxes. Pin the fixed fields that prove this is a real video sample
+	// entry rather than an empty box carrying a trusted-looking fourcc.
+	if len(body) < 78 || !allZero(body[:6]) || binary.BigEndian.Uint16(body[6:8]) == 0 ||
+		binary.BigEndian.Uint16(body[24:26]) == 0 || binary.BigEndian.Uint16(body[26:28]) == 0 ||
+		binary.BigEndian.Uint16(body[40:42]) == 0 {
+		return "", false
+	}
+	switch sampleType {
+	case "avc1", "avc3":
+		avcC, count, ok := precomputeBMFFNamedChildren(body[78:], "avcC", 0)
+		return "h264", ok && count == 1 && validAVCDecoderConfigurationRecord(avcC)
+	case "hvc1", "hev1":
+		return "hevc", true
+	case "av01":
+		return "av1", true
+	case "vp09":
+		return "vp9", true
+	default:
+		return sampleType, true
+	}
+}
+
+func validAVCDecoderConfigurationRecord(data []byte) bool {
+	if len(data) < 7 || data[0] != 1 || data[4]&0xfc != 0xfc || data[5]&0xe0 != 0xe0 {
+		return false
+	}
+	offset := 6
+	var ok bool
+	offset, ok = consumeAVCParameterSets(data, offset, int(data[5]&0x1f), 7)
+	if !ok || offset >= len(data) {
+		return false
+	}
+	offset, ok = consumeAVCParameterSets(data, offset+1, int(data[offset]), 8)
+	if !ok {
+		return false
+	}
+	if offset == len(data) {
+		return true
+	}
+	// High-profile records may append chroma/bit-depth fields and SPS-ext.
+	if !avcProfileHasExtensions(data[1]) || len(data)-offset < 4 ||
+		data[offset]&0xfc != 0xfc || data[offset+1]&0xf8 != 0xf8 || data[offset+2]&0xf8 != 0xf8 {
+		return false
+	}
+	extensions := int(data[offset+3])
+	if extensions == 0 {
+		return offset+4 == len(data)
+	}
+	offset, ok = consumeAVCParameterSets(data, offset+4, extensions, 13)
+	return ok && offset == len(data)
+}
+
+func consumeAVCParameterSets(data []byte, offset, count int, nalType byte) (int, bool) {
+	if count <= 0 {
+		return offset, false
+	}
+	for range count {
+		if len(data)-offset < 2 {
+			return offset, false
+		}
+		size := int(binary.BigEndian.Uint16(data[offset : offset+2]))
+		offset += 2
+		if size <= 0 || size > len(data)-offset || data[offset]&0x1f != nalType {
+			return offset, false
+		}
+		offset += size
+	}
+	return offset, true
+}
+
+func avcProfileHasExtensions(profile byte) bool {
+	switch profile {
+	case 44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 144:
+		return true
+	default:
+		return false
+	}
+}
+
+func allZero(data []byte) bool {
+	for _, value := range data {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func precomputeBMFFHandler(mdia []byte) (string, bool) {

@@ -720,6 +720,11 @@ func TestPrecomputeInitVideoCodecRejectsMetadataLookalikesAndMalformedBoxes(t *t
 		{name: "declared entry count mismatch", init: append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", precomputeTestVideoTrak([]string{"avc1"}, 2))...)},
 		{name: "duplicate moov", init: append(precomputeTestInit("avc1"), mp4Box("moov", precomputeTestVideoTrak([]string{"hvc1"}, 1))...)},
 		{name: "duplicate handlers hide track", init: append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", append(precomputeTestTrak([]string{"hvc1"}, 1, []string{"soun", "vide"}), precomputeTestVideoTrak([]string{"avc1"}, 1)...))...)},
+		{name: "empty avc1 entry", init: precomputeTestInitWithSampleEntryBox(mp4Box("avc1", nil))},
+		{name: "avc1 missing avcC", init: precomputeTestInitWithSampleEntryBox(mp4Box("avc1", make([]byte, 78)))},
+		{name: "truncated avcC", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0}))},
+		{name: "avcC missing PPS", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 1, 0x67, 0}))},
+		{name: "duplicate avcC", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntryWithConfigs([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 1, 0x67, 1, 0, 1, 0x68}, []byte{1, 100, 0, 31, 0xff, 0xe1, 0, 1, 0x67, 1, 0, 1, 0x68}))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := precomputeInitVideoCodec(tc.init)
@@ -1214,7 +1219,7 @@ func precomputeTestTrak(sampleEntries []string, declared int, handlers []string)
 	stsd := make([]byte, 8)
 	binary.BigEndian.PutUint32(stsd[4:8], uint32(declared)) // #nosec G115 -- test counts are tiny and non-negative.
 	for _, sampleEntry := range sampleEntries {
-		stsd = append(stsd, mp4Box(sampleEntry, nil)...)
+		stsd = append(stsd, precomputeTestSampleEntry(sampleEntry)...)
 	}
 	stbl := mp4Box("stbl", mp4Box("stsd", stsd))
 	minf := mp4Box("minf", stbl)
@@ -1226,6 +1231,45 @@ func precomputeTestTrak(sampleEntries []string, declared int, handlers []string)
 	}
 	mdia := mp4Box("mdia", append(mdiaBody, minf...))
 	return mp4Box("trak", mdia)
+}
+
+func precomputeTestSampleEntry(sampleEntry string) []byte {
+	body := make([]byte, 78)
+	binary.BigEndian.PutUint16(body[6:8], 1)
+	binary.BigEndian.PutUint16(body[24:26], 1920)
+	binary.BigEndian.PutUint16(body[26:28], 1080)
+	binary.BigEndian.PutUint32(body[28:32], 0x00480000)
+	binary.BigEndian.PutUint32(body[32:36], 0x00480000)
+	binary.BigEndian.PutUint16(body[40:42], 1)
+	binary.BigEndian.PutUint16(body[74:76], 0x18)
+	binary.BigEndian.PutUint16(body[76:78], 0xffff)
+	if sampleEntry == "avc1" || sampleEntry == "avc3" {
+		avcC := []byte{1, 100, 0, 31, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 31, 1, 0, 2, 0x68, 0xee}
+		body = append(body, mp4Box("avcC", avcC)...)
+	}
+	return mp4Box(sampleEntry, body)
+}
+
+func precomputeTestInitWithSampleEntryBox(sampleEntry []byte) []byte {
+	hdlr := make([]byte, 12)
+	copy(hdlr[8:12], "vide")
+	stsd := make([]byte, 8)
+	binary.BigEndian.PutUint32(stsd[4:8], 1)
+	stsd = append(stsd, sampleEntry...)
+	trak := mp4Box("trak", mp4Box("mdia", append(mp4Box("hdlr", hdlr), mp4Box("minf", mp4Box("stbl", mp4Box("stsd", stsd)))...)))
+	return append(mp4Box("ftyp", []byte("isom")), mp4Box("moov", trak)...)
+}
+
+func precomputeTestAVCEntry(config []byte) []byte {
+	return precomputeTestAVCEntryWithConfigs(config)
+}
+
+func precomputeTestAVCEntryWithConfigs(configs ...[]byte) []byte {
+	body := precomputeTestSampleEntry("hvc1")[8:]
+	for _, config := range configs {
+		body = append(body, mp4Box("avcC", config)...)
+	}
+	return mp4Box("avc1", body)
 }
 
 func claimPrecomputeJob(t *testing.T, st *store.Store, req PrecomputeRequest, now time.Time, worker string) store.Job {
