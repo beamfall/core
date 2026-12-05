@@ -351,12 +351,21 @@ func (s *Store) backupIngestWorkingDir() string {
 }
 
 func (s *Store) sweepBackupIngestPlainScratch() error {
-	matches, err := filepath.Glob(filepath.Join(s.backupIngestWorkingDir(), backupIngestPlainTempPattern))
+	dir := s.backupIngestWorkingDir()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	for _, path := range matches {
-		if err := wipeAndRemove(path); err != nil {
+	for _, entry := range entries {
+		// Match the fixed scratch pattern against the filename, not its parent path.
+		matches, _ := filepath.Match(backupIngestPlainTempPattern, entry.Name())
+		if entry.IsDir() || !matches {
+			continue
+		}
+		if err := wipeAndRemove(filepath.Join(dir, entry.Name())); err != nil {
 			return err
 		}
 	}

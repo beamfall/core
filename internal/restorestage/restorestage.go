@@ -29,6 +29,7 @@ const (
 	resultName   = "restore-result.json"
 	envelopeName = "set.bbk"
 	workPrefix   = "restore-work-"
+	claimSuffix  = ".restore-applying-"
 )
 
 // RefusalError is a reason a set cannot be inspected or staged that is safe
@@ -88,11 +89,7 @@ type Stager struct {
 // may choose to the sanctioned backup roots. It removes scratch copies an
 // interrupted inspect or stage left behind, since they hold decrypted data.
 func New(dataDir string, sets SetVerifier) *Stager {
-	if stale, err := filepath.Glob(filepath.Join(dataDir, workPrefix+"*")); err == nil {
-		for _, dir := range stale {
-			_ = os.RemoveAll(dir)
-		}
-	}
+	removeScratchDirs(dataDir, workPrefix)
 	return &Stager{dataDir: dataDir, sets: sets, now: time.Now}
 }
 
@@ -253,7 +250,7 @@ func Pending(dataDir string) (Marker, bool, error) {
 // data directory can be snapshotted and replaced, and returns that directory
 // and the manifest path inside it. Once claimed, a restart does not retry it.
 func Claim(dataDir string, now time.Time) (string, string, error) {
-	claimed := filepath.Clean(dataDir) + ".restore-applying-" + now.UTC().Format("20060102T150405.000000000Z")
+	claimed := filepath.Clean(dataDir) + claimSuffix + now.UTC().Format("20060102T150405.000000000Z")
 	if err := os.Rename(filepath.Join(dataDir, DirName), claimed); err != nil {
 		return "", "", err
 	}
@@ -312,9 +309,18 @@ func ClearJournal(dataDir string) error {
 // renaming the data directory left beside it: they hold decrypted data. The
 // caller must hold the server lock and have found no journal.
 func RemoveOrphanClaims(dataDir string) {
-	if orphans, err := filepath.Glob(filepath.Clean(dataDir) + ".restore-applying-*"); err == nil {
-		for _, dir := range orphans {
-			_ = os.RemoveAll(dir)
+	prefix := filepath.Clean(dataDir) + claimSuffix
+	removeScratchDirs(filepath.Dir(prefix), filepath.Base(prefix))
+}
+
+func removeScratchDirs(parent, prefix string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), prefix) {
+			_ = os.RemoveAll(filepath.Join(parent, entry.Name()))
 		}
 	}
 }
