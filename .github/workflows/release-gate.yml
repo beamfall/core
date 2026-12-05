@@ -227,15 +227,30 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Restore the pinned FFmpeg build cache
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/beamfall-ffmpeg-build-cache
+          key: beamfall-ffmpeg-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Dockerfile', 'internal/ffmpeg/ffmpeg.pin', 'internal/ffmpeg/ffmpeg.lock', 'tools/ffmpeg/build.sh', 'tools/ffmpeg/apt-snapshot.sh') }}
+
       # Build the container image's own ffmpeg stage from the same lock, so CI
       # exercises the identical FFmpeg the image ships, and run it from that
       # stage's root filesystem through its own dynamic loader, named by its
       # real path: Debian's /lib64 entry is an absolute symlink that would
       # resolve to the runner's loader outside $root.
       - name: Build the locked ffmpeg
+        shell: bash
         run: |
           python3 script/check-release-workflow-pins.py
-          docker build --target ffmpeg-runtime -t beamfall-ffmpeg-runtime .
+          cache_dir="$RUNNER_TEMP/beamfall-ffmpeg-build-cache"
+          if [ -f "$cache_dir/index.json" ]; then
+            cache_arg="--cache-from=type=local,src=$cache_dir"
+          else
+            cache_arg="--cache-to=type=local,dest=$cache_dir,mode=max"
+          fi
+          docker buildx build --load --target ffmpeg-runtime "$cache_arg" -t beamfall-ffmpeg-runtime .
           root=/opt/beamfall-ffmpeg
           sudo mkdir -p "$root"
           docker export "$(docker create beamfall-ffmpeg-runtime)" | sudo tar -x -C "$root"
@@ -246,6 +261,14 @@ jobs:
           done
           ffmpeg_version="$(ffmpeg -version | awk 'NR == 1 { print $3 }')"
           test "$ffmpeg_version" = "$(cat internal/ffmpeg/ffmpeg.pin)"
+
+      # Reuse a verified build even if a downstream I/O test fails.
+      - name: Save the pinned FFmpeg build cache
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/beamfall-ffmpeg-build-cache
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Generate I/O test fixtures
         run: make fixtures

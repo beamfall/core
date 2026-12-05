@@ -38,22 +38,52 @@ def positive_seconds(name: str, default: str) -> float:
     return value
 
 
+def group_has_live_members(group_id: int) -> Optional[bool]:
+    """Return whether a process group has an executing (non-zombie) member."""
+    try:
+        inventory = subprocess.run(
+            ["ps", "-axo", "pgid=,stat="],
+            capture_output=True,
+            text=True,
+            timeout=0.25,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if inventory.returncode != 0:
+        return None
+    for line in inventory.stdout.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[0] == str(group_id) and not fields[1].startswith("Z"):
+            return True
+    return False
+
+
 def terminate_tree(process: subprocess.Popen[Any]) -> None:
-    if process.poll() is not None:
+    if process.returncode is not None:
         return
+    # Do not poll/wait the group leader until escalation is complete. An
+    # exited-but-unreaped leader reserves its PID/PGID, so the numeric group
+    # cannot be recycled between the membership proof and kill on Linux or
+    # Darwin. Reaping first created a PID-reuse race and let TERM-ignoring
+    # descendants escape whenever the leader exited promptly.
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
+        process.wait()
         return
-    try:
-        process.wait(timeout=0.5)
-        return
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    deadline = time.monotonic() + 0.5
+    live: Optional[bool] = True
+    while time.monotonic() < deadline:
+        live = group_has_live_members(process.pid)
+        if live is False:
+            break
+        time.sleep(0.02)
+    if live is not False:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     process.wait()
 
 
@@ -73,6 +103,11 @@ def run_owned(command: list[str], timeout: float) -> tuple[int, str, bool]:
     previous: dict[int, Any] = {}
 
     def forward(signum: int, _frame: object) -> None:
+        # Python handlers and communicate()/wait() run on this same main
+        # thread. A None returncode therefore proves the owned leader is still
+        # unreaped (and reserves its PID/PGID) for the entire killpg call.
+        if process.returncode is not None:
+            return
         try:
             os.killpg(process.pid, signum)
         except ProcessLookupError:

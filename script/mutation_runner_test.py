@@ -34,7 +34,11 @@ if mode == "malformed":
     open(output, "w").write("{not-json")
     raise SystemExit(0)
 if mode in ("timeout-first", "timeboxed") and (mode == "timeout-first" or package.endswith("/webhook")):
-    child = subprocess.Popen(["sleep", "30"])
+    child = subprocess.Popen([
+        sys.executable,
+        "-c",
+        "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
+    ])
     if os.environ.get("FAKE_CHILD_PID"):
         open(os.environ["FAKE_CHILD_PID"], "w").write(str(child.pid))
     time.sleep(30)
@@ -56,6 +60,20 @@ if mode == "threshold-exit":
 
 
 class MutationRunnerTest(unittest.TestCase):
+    @staticmethod
+    def process_retired(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        inventory = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return inventory.returncode != 0 or inventory.stdout.strip().startswith("Z")
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.directory = Path(self.temp.name)
@@ -135,9 +153,7 @@ class MutationRunnerTest(unittest.TestCase):
         self.assertEqual(payload["remaining_packages"], ["./internal/webhook", "./internal/offlinepack"])
         child_pid = int(pid_path.read_text())
         for _ in range(20):
-            try:
-                os.kill(child_pid, 0)
-            except ProcessLookupError:
+            if self.process_retired(child_pid):
                 break
             time.sleep(0.025)
         else:

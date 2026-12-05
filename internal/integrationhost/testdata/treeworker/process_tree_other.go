@@ -2,8 +2,11 @@
 
 package main
 
-import "os"
+import (
+	"os"
+	"time"
+)
 
-func runProcessTree(_, _, _ string, _ bool) { os.Exit(15) }
+func runProcessTree(_, _, _ string, _ bool, _ time.Duration) { os.Exit(15) }
 
-func runDescendant(_ bool, _ string) { os.Exit(15) }
+func runDescendant(_ bool, _ string, _ time.Duration) { os.Exit(15) }

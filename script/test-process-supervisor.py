@@ -6,8 +6,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import hashlib
+import math
 import re
 import secrets
+import select
 import signal
 import struct
 import subprocess
@@ -22,9 +24,19 @@ from typing import Optional
 
 TOKEN_ENV_PREFIX = "BEAMFALL_PROCESS_SUPERVISOR_TOKEN_"
 SIGNAL_GRACE_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SIGNAL_GRACE_SECONDS"
+TIMEOUT_SECONDS_ENV = "BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_SECONDS"
+TIMEOUT_MARKER_ENV = "BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_MARKER"
+SESSION_FILE_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE"
+SESSION_FILE_DELAY_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE_DELAY_SECONDS"
 CAPACITY_LOCK_FD = "BEAMFALL_GATE_CAPACITY_FD"
+SUBREAPER_IDENTITY_ENV = "BEAMFALL_PROCESS_SUPERVISOR_SUBREAPER_IDENTITY"
+PR_SET_CHILD_SUBREAPER = 36
+PR_GET_CHILD_SUBREAPER = 37
 ORPHAN_INDETERMINATE_GRACE_SECONDS = 1.0
 SHARD_QUIESCENCE_GRACE_SECONDS = 1.0
+GROUP_RETIREMENT_QUIET_SECONDS = 0.1
+GROUP_RETIREMENT_MAX_PROBE_SECONDS = 0.3
+GROUP_RETIREMENT_POLL_SECONDS = 0.02
 ProcessIdentity = tuple[int, int]
 
 
@@ -37,6 +49,15 @@ def token_env_name(token: str) -> str:
     # the inherited environment. Reusing one key would make the inner boundary
     # invisible to an outer cancellation sweep.
     return f"{TOKEN_ENV_PREFIX}{token}"
+
+
+def supervised_environment(env_flag: str, token: str) -> dict[str, str]:
+    """Build the child environment without internal containment authority."""
+    env = os.environ.copy()
+    env.pop(SUBREAPER_IDENTITY_ENV, None)
+    env[env_flag] = "1"
+    env[token_env_name(token)] = token
+    return env
 
 
 def inherited_capacity_fd() -> Optional[int]:
@@ -207,6 +228,42 @@ def linux_process_identity(pid: int) -> Optional[ProcessIdentity]:
     return parse_linux_process_identity(pid, stat_text)
 
 
+def linux_process_is_zombie(pid: int) -> bool:
+    try:
+        process_stat = Path(f"/proc/{pid}/stat").read_bytes()
+    except OSError:
+        return False
+    _, delimiter, tail = process_stat.rpartition(b") ")
+    fields = tail.split()
+    # The leader can be a zombie before the last thread exits. Only a
+    # single-threaded zombie is proof that this process can no longer run.
+    # fields[17] is proc stat's num_threads (field 20).
+    return bool(delimiter) and len(fields) > 17 and fields[0] == b"Z" and fields[17] == b"1"
+
+
+def linux_proc_shows_all_pids() -> bool:
+    try:
+        if os.readlink("/proc/self") != str(os.getpid()):
+            return False
+        mounts = Path("/proc/self/mountinfo").read_bytes().splitlines()
+    except OSError:
+        return False
+    proc_found = False
+    for line in mounts:
+        mount, _, filesystem = line.partition(b" - ")
+        mount_fields = mount.split()
+        if len(mount_fields) < 5 or mount_fields[4] != b"/proc":
+            continue
+        filesystem_fields = filesystem.split()
+        if len(filesystem_fields) != 3 or filesystem_fields[0] != b"proc" or any(
+            option.startswith(b"hidepid=") and option not in (b"hidepid=0", b"hidepid=off")
+            for option in filesystem_fields[2].split(b",")
+        ):
+            return False
+        proc_found = True
+    return proc_found
+
+
 def process_identity(pid: int) -> Optional[ProcessIdentity]:
     """Return a PID-reuse-safe identity for a live process."""
     identity = linux_process_identity(pid)
@@ -221,6 +278,40 @@ def process_identity(pid: int) -> Optional[ProcessIdentity]:
     return None
 
 
+def enable_linux_child_subreaper() -> bool:
+    """Adopt detached descendants so their ownership remains provable."""
+    os.environ.pop(SUBREAPER_IDENTITY_ENV, None)
+    if sys.platform != "linux":
+        return False
+    libc = ctypes.CDLL(None, use_errno=True)
+    enabled = ctypes.c_int()
+    ctypes.set_errno(0)
+    if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        return False
+    if libc.prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(enabled), 0, 0, 0) != 0:
+        return False
+    identity = process_identity(os.getpid())
+    if enabled.value != 1 or identity is None:
+        return False
+    os.environ[SUBREAPER_IDENTITY_ENV] = f"{identity[0]}:{identity[1]}"
+    return True
+
+
+def active_subreaper_identity() -> Optional[ProcessIdentity]:
+    """Return the live supervisor identity that currently contains orphans."""
+    raw = os.environ.get(SUBREAPER_IDENTITY_ENV, "")
+    try:
+        pid_text, started_text = raw.split(":", 1)
+        expected = int(pid_text), int(started_text)
+    except (TypeError, ValueError):
+        return None
+    if process_identity(expected[0]) != expected:
+        return None
+    if sys.platform == "linux" and linux_process_is_zombie(expected[0]):
+        return None
+    return expected
+
+
 def preexisting_indeterminate_identities(token: str) -> Optional[frozenset[ProcessIdentity]]:
     """Snapshot protected identities before the supervised child can exist."""
     token_entry = f"{token_env_name(token)}={token}".encode()
@@ -229,6 +320,23 @@ def preexisting_indeterminate_identities(token: str) -> Optional[frozenset[Proce
         process_ids = all_process_ids()
     except (InspectionIndeterminate, OSError):
         return None
+    if sys.platform == "linux" and active_subreaper_identity() is not None:
+        # Before the supervised child exists, every currently live identity is
+        # conclusively a peer: none can have inherited this invocation's new
+        # token. Record PID/starttime directly instead of reading environ for
+        # thousands of same-UID processes on a shared CI host. If one remains
+        # live but cannot be identified, retry/fail closed as before.
+        for pid in process_ids:
+            identity = process_identity(pid)
+            if identity is not None:
+                identities.add(identity)
+                continue
+            try:
+                os.kill(pid, 0)
+            except (ProcessLookupError, PermissionError):
+                continue
+            return None
+        return frozenset(identities)
     for pid in process_ids:
         if process_matches_effective_uid(pid) is False:
             # Another user's process cannot carry our token, but it can be the
@@ -278,6 +386,7 @@ def descends_from_protected_process(
     remain indeterminate because their lineage can no longer prove either case.
     """
     current = pid
+    subreaper = active_subreaper_identity()
     seen: set[int] = set()
     # Another user's protected ancestor proves a peer only through a new
     # process of another user between it and the candidate, such as a new SSH
@@ -287,16 +396,27 @@ def descends_from_protected_process(
     while current > 1 and current not in seen:
         seen.add(current)
         parent = process_parent_id(current)
-        if parent is None or parent <= 1:
+        if parent is None:
             return None
+        if parent <= 1:
+            # While our verified Linux subreaper is alive, an owned orphan
+            # cannot reach PID 1: the kernel reparents it to us first. Without
+            # that containment guarantee, preserve the old fail-closed answer.
+            return True if subreaper is not None else None
         if parent == session_id:
             return False
         identity = process_identity(parent)
         if identity is None:
             return None
+        if subreaper is not None and identity == subreaper:
+            return False
         uid_match = process_matches_effective_uid(parent)
         if identity in protected:
-            return True if uid_match is not False or crossed_new_foreign else None
+            if subreaper is not None:
+                # A verified live subreaper would have adopted every escaped
+                # descendant before it could reach this preexisting process.
+                return True
+            return True if uid_match is False and crossed_new_foreign else None
         if uid_match is False:
             crossed_new_foreign = True
         current = parent
@@ -307,20 +427,25 @@ def owned_process_ids(
     session_id: Optional[int],
     token: str,
     preexisting_indeterminate: frozenset[ProcessIdentity] = frozenset(),
-) -> tuple[list[int], bool]:
+) -> tuple[list[ProcessIdentity], bool]:
     token_entry = f"{token_env_name(token)}={token}".encode()
     darwin_buffer = (
         ctypes.create_string_buffer(darwin_procargs_capacity())
         if sys.platform == "darwin"
         else None
     )
-    found: list[int] = []
+    found: list[ProcessIdentity] = []
     indeterminate = False
     try:
         process_ids = all_process_ids()
     except (InspectionIndeterminate, OSError):
         return found, True
     for pid in process_ids:
+        # Bind every relationship proof below to the exact PID generation that
+        # was inspected. A process can exit between getsid/ancestry inspection
+        # and signalling; capturing first and revalidating before append keeps
+        # a reused PID from turning an old ownership proof into a signal target.
+        identity = process_identity(pid)
         if session_id is not None:
             try:
                 same_session = os.getsid(pid) == session_id
@@ -331,37 +456,172 @@ def owned_process_ids(
                     indeterminate = True
                 continue
             if same_session:
-                if pid not in found:
-                    found.append(pid)
+                if sys.platform == "linux" and linux_process_is_zombie(pid):
+                    continue
+                if identity is None:
+                    indeterminate = True
+                elif process_identity(pid) != identity:
+                    indeterminate = True
+                elif identity not in found:
+                    found.append(identity)
                 continue
         if process_matches_effective_uid(pid) is False:
             continue
+        if identity is not None and identity in preexisting_indeterminate:
+            # This exact PID/starttime existed before the per-run token was
+            # minted, so it cannot belong to this invocation. Check this before
+            # environ: shared CI hosts may have thousands of protected peers.
+            continue
+        subreaper = active_subreaper_identity()
+        if session_id is not None and subreaper is not None:
+            peer = descends_from_protected_process(
+                pid, session_id, preexisting_indeterminate
+            )
+            if peer is True:
+                continue
+            if peer is False:
+                if identity is None:
+                    indeterminate = True
+                elif process_identity(pid) != identity:
+                    indeterminate = True
+                elif identity not in found:
+                    found.append(identity)
+                continue
         token_match = process_has_token(pid, token_entry, darwin_buffer)
         if token_match is True:
-            if pid not in found:
-                found.append(pid)
-        elif token_match is None:
-            identity = process_identity(pid)
-            if identity is not None and identity in preexisting_indeterminate:
-                continue
-            if session_id is not None and descends_from_protected_process(
-                pid, session_id, preexisting_indeterminate
-            ) is True:
-                continue
+            if identity is None:
+                indeterminate = True
+            elif identity not in found:
+                found.append(identity)
+            continue
+        if token_match is None:
+            if session_id is not None:
+                peer = descends_from_protected_process(
+                    pid, session_id, preexisting_indeterminate
+                )
+                if peer is True:
+                    continue
+                if peer is False:
+                    if identity is None:
+                        indeterminate = True
+                    elif process_identity(pid) != identity:
+                        indeterminate = True
+                    elif identity not in found:
+                        found.append(identity)
+                    continue
             indeterminate = True
     return found, indeterminate
 
 
-def group_alive(group_id: int) -> bool:
+def linux_zombie_group_snapshot(
+    group_id: int,
+) -> Optional[frozenset[ProcessIdentity]]:
+    """Return a complete, identity-bound zombie-only group inventory.
+
+    ``None`` means a live member was seen or the inventory could not prove
+    zombie-only membership. An empty set means the complete inventory saw no
+    member; callers must confirm that the process group also disappeared.
+    """
+    if not linux_proc_shows_all_pids():
+        return None
+    try:
+        process_ids = all_process_ids()
+    except (InspectionIndeterminate, OSError):
+        return None
+
+    zombies: set[ProcessIdentity] = set()
+    for pid in process_ids:
+        try:
+            matches = os.getpgid(pid) == group_id
+        except ProcessLookupError:
+            continue
+        except OSError:
+            return None
+        if not matches:
+            continue
+        # Avoid a /proc stat read for every unrelated system process. Once a
+        # preliminary group match is found, bind its identity and repeat the
+        # relationship proof so PID reuse cannot turn that shortcut unsafe.
+        identity = process_identity(pid)
+        try:
+            still_matches = os.getpgid(pid) == group_id
+        except OSError:
+            return None
+        if (
+            identity is None
+            or not still_matches
+            or not linux_process_is_zombie(pid)
+            or process_identity(pid) != identity
+        ):
+            return None
+        zombies.add(identity)
+    return frozenset(zombies)
+
+
+def group_exists(group_id: int) -> Optional[bool]:
     try:
         os.killpg(group_id, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        # EPERM proves the group exists but is not signalable by this caller.
-        # Only ESRCH is evidence that cleanup has completed.
-        return True
+        return None
     return True
+
+
+def group_alive(group_id: int) -> bool:
+    exists = group_exists(group_id)
+    if exists is False:
+        return False
+    if exists is None:
+        # EPERM cannot prove that all group members have exited.
+        return True
+    if sys.platform != "linux":
+        return True
+
+    # Linux's zero-signal probe succeeds while a zombie still occupies the
+    # group, even if PID 1 will never reap it. A single /proc snapshot is not
+    # enough: a leader can fork a child missed by that snapshot and then turn
+    # into a zombie. Require the same PID/start-time generations to remain a
+    # complete zombie-only inventory for a quiet interval. Membership churn
+    # resets the interval, and the overall probe remains bounded.
+    snapshot = linux_zombie_group_snapshot(group_id)
+    if snapshot is None:
+        return True
+    if not snapshot:
+        return group_exists(group_id) is not False
+
+    started = time.monotonic()
+    quiet_since = started
+    deadline = started + GROUP_RETIREMENT_MAX_PROBE_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(GROUP_RETIREMENT_POLL_SECONDS)
+        exists = group_exists(group_id)
+        if exists is False:
+            return False
+        if exists is None:
+            return True
+        current = linux_zombie_group_snapshot(group_id)
+        if current is None:
+            return True
+        if not current:
+            return group_exists(group_id) is not False
+        now = time.monotonic()
+        if current != snapshot:
+            snapshot = current
+            quiet_since = now
+        elif now - quiet_since >= GROUP_RETIREMENT_QUIET_SECONDS:
+            return False
+    return True
+
+
+def pid_retired(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return sys.platform == "linux" and linux_process_is_zombie(pid)
 
 
 def signal_group(group_id: int, sig: signal.Signals) -> None:
@@ -385,13 +645,16 @@ def signal_owned(
 
 
 def signal_owned_ids(
-    session_id: Optional[int], pids: list[int], sig: signal.Signals
+    _session_id: Optional[int], identities: list[ProcessIdentity], sig: signal.Signals
 ) -> None:
-    if not pids:
-        if session_id is not None:
-            signal_group(session_id, sig)
+    if not identities:
+        # A numeric session/group ID alone is not PID-reuse safe. Inventory
+        # must supply an exact live identity before any process is signalled.
         return
-    for pid in pids:
+    for identity in identities:
+        pid = identity[0]
+        if process_identity(pid) != identity:
+            continue
         try:
             os.kill(pid, sig)
         except (ProcessLookupError, PermissionError):
@@ -406,8 +669,9 @@ def owned_alive(
     pids, indeterminate = owned_process_ids(
         session_id, token, preexisting_indeterminate
     )
-    group_exists = session_id is not None and group_alive(session_id)
-    return bool(pids) or indeterminate or group_exists
+    return bool(pids) or indeterminate or (
+        session_id is not None and group_alive(session_id)
+    )
 
 
 def reap_owned(
@@ -420,7 +684,7 @@ def reap_owned(
     # the signal targets. A sweep is a full process-table scan; repeating it
     # per signal tripled every round's cost and stretched loaded cleanup far
     # past its grace windows.
-    def sweep() -> Optional[list[int]]:
+    def sweep() -> Optional[list[ProcessIdentity]]:
         pids, indeterminate = owned_process_ids(
             session_id, token, preexisting_indeterminate
         )
@@ -494,7 +758,7 @@ def owned_process_inventory(
         session_id, token, preexisting_indeterminate
     )
     rows: list[str] = []
-    for pid in sorted(pids):
+    for pid, _started in sorted(pids):
         rows.append(process_inventory_row(pid))
     if indeterminate:
         rows.append("? ? ? ? <process inventory indeterminate>")
@@ -567,8 +831,9 @@ def guardian_main(
         pids, indeterminate = owned_process_ids(
             session_id, token, preexisting_indeterminate
         )
-        group_exists = session_id is not None and group_alive(session_id)
-        if disarmed or pids or group_exists or not indeterminate:
+        if disarmed or pids or not indeterminate or (
+            session_id is not None and group_alive(session_id)
+        ):
             orphan_indeterminate_since = None
         elif orphan_indeterminate_since is None:
             orphan_indeterminate_since = time.monotonic()
@@ -722,7 +987,6 @@ def stop_guardian(
     try:
         guardian.wait(timeout=1.0)
     except subprocess.TimeoutExpired:
-        disarmed = False
         reap_owned(
             session_id,
             token,
@@ -734,12 +998,19 @@ def stop_guardian(
             # this supervisor exits. Never retire it while ownership remains
             # live or indeterminate.
             return False
-        guardian.terminate()
+        # A shared host can make the guardian's sustained-empty proof take
+        # longer than the fast-path second. The parent independently proved
+        # quiescence above, so give the authenticated disarm time to finish;
+        # a timeout is not itself a failed disarm.
         try:
-            guardian.wait(timeout=0.1)
+            guardian.wait(timeout=3.0)
         except subprocess.TimeoutExpired:
-            guardian.kill()
-            guardian.wait()
+            guardian.terminate()
+            try:
+                guardian.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                guardian.kill()
+                guardian.wait()
     return disarmed and guardian.returncode == 0
 
 
@@ -818,6 +1089,23 @@ def process_parent_id(pid: int) -> Optional[int]:
     return None
 
 
+def reap_adopted_children(excluded_pids: frozenset[int] = frozenset()) -> None:
+    """Reap exited children adopted by this Linux subreaper."""
+    if active_subreaper_identity() is None:
+        return
+    try:
+        process_ids = all_process_ids()
+    except (InspectionIndeterminate, OSError):
+        return
+    for pid in process_ids:
+        if pid in excluded_pids or process_parent_id(pid) != os.getpid():
+            continue
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except (ChildProcessError, ProcessLookupError):
+            pass
+
+
 def process_group_id(pid: int) -> Optional[int]:
     try:
         return os.getpgid(pid)
@@ -845,7 +1133,98 @@ def print_group_inventory(group_id: int) -> int:
     return 0
 
 
+def owned_supervisor_main(identity_path: str, cleanup_seconds: float, args: list[str]) -> int:
+    """Own one supervisor child until every possible signal has completed.
+
+    The shell controls this owner through stdin, never through a numeric PID.
+    Python remains the child's sole waiter, so ``Popen`` serializes poll,
+    signal, kill, and reap on Linux and Darwin without a PID-reuse window.
+    """
+    try:
+        identity_delay = float(
+            os.environ.pop(
+                "BEAMFALL_PROCESS_SUPERVISOR_OWNER_IDENTITY_DELAY_SECONDS", "0"
+            )
+        )
+    except ValueError:
+        return 2
+    if identity_delay < 0:
+        return 2
+    requested_signal = 0
+
+    def request_cleanup(signum: int, _frame: object) -> None:
+        nonlocal requested_signal
+        requested_signal = signum
+
+    for caught in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(caught, request_cleanup)
+    if requested_signal:
+        return 128 + requested_signal
+
+    capacity_fd = inherited_capacity_fd()
+    inherited_fds = () if capacity_fd is None else (capacity_fd,)
+    child_env = os.environ.copy()
+    if capacity_fd is None:
+        child_env.pop(CAPACITY_LOCK_FD, None)
+    child = subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), *args],
+        env=child_env,
+        stdin=subprocess.DEVNULL,
+        pass_fds=inherited_fds,
+    )
+    identity = process_identity(child.pid)
+    if identity is None:
+        child.kill()
+        child.wait()
+        return 1
+    if identity_delay:
+        time.sleep(identity_delay)
+    try:
+        Path(identity_path).write_text(
+            f"{identity[0]}:{identity[1]}\n", encoding="ascii"
+        )
+    except OSError:
+        child.kill()
+        child.wait()
+        return 1
+
+    while child.poll() is None and not requested_signal:
+        try:
+            readable, _, _ = select.select([sys.stdin.buffer], [], [], 0.05)
+        except InterruptedError:
+            continue
+        if not readable:
+            continue
+        control = os.read(sys.stdin.fileno(), 64)
+        if not control or b"T" in control:
+            requested_signal = signal.SIGTERM
+            break
+
+    if requested_signal and child.poll() is None:
+        child.send_signal(signal.SIGTERM)
+        try:
+            child.wait(timeout=cleanup_seconds)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+    elif child.returncode is None:
+        child.wait()
+
+    return_code = child.returncode or 0
+    return 128 - return_code if return_code < 0 else return_code
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--owned-supervisor"]:
+        if len(sys.argv) < 6:
+            return 2
+        try:
+            cleanup_seconds = float(sys.argv[3])
+        except ValueError:
+            return 2
+        if cleanup_seconds <= 0:
+            return 2
+        return owned_supervisor_main(sys.argv[2], cleanup_seconds, sys.argv[4:])
     if sys.argv[1:2] == ["--supervised-child"]:
         if len(sys.argv) < 4:
             return 2
@@ -861,21 +1240,64 @@ def main() -> int:
             if item
             for pid, started in [item.split(":", 1)]
         )
+        own_identity = process_identity(os.getpid())
+        if own_identity is not None:
+            protected = protected | frozenset({own_identity})
         return guardian_main(int(sys.argv[2]), int(sys.argv[3]), protected)
     if sys.argv[1:2] == ["--inventory-group"]:
         if len(sys.argv) != 3:
             print(f"usage: {sys.argv[0]} --inventory-group PGID", file=sys.stderr)
             return 2
         return print_group_inventory(int(sys.argv[2]))
+    if sys.argv[1:2] in (["--pid-retired"], ["--group-retired"]):
+        try:
+            target = int(sys.argv[2]) if len(sys.argv) == 3 else 0
+        except ValueError:
+            target = 0
+        if target <= 0:
+            print(f"usage: {sys.argv[0]} {sys.argv[1]} ID", file=sys.stderr)
+            return 2
+        retired = pid_retired(target) if sys.argv[1] == "--pid-retired" else not group_alive(target)
+        return 0 if retired else 1
     if len(sys.argv) < 3:
         print(f"usage: {sys.argv[0]} ENV_FLAG COMMAND [ARG ...]", file=sys.stderr)
         return 2
     env_flag, command = sys.argv[1], sys.argv[2:]
     quiescence_grace = quiescence_grace_seconds(env_flag)
-    env = os.environ.copy()
-    env[env_flag] = "1"
     token = secrets.token_hex(24)
-    env[token_env_name(token)] = token
+    env = supervised_environment(env_flag, token)
+    timeout_seconds = 0.0
+    timeout_marker = os.environ.get(TIMEOUT_MARKER_ENV, "")
+    session_file = os.environ.get(SESSION_FILE_ENV, "")
+    raw_session_delay = os.environ.get(SESSION_FILE_DELAY_ENV, "")
+    session_file_delay = 0.0
+    if raw_session_delay:
+        try:
+            session_file_delay = float(raw_session_delay)
+        except ValueError:
+            print(f"{SESSION_FILE_DELAY_ENV} must be numeric", file=sys.stderr)
+            return 2
+        if not math.isfinite(session_file_delay) or session_file_delay < 0:
+            print(f"{SESSION_FILE_DELAY_ENV} must be non-negative", file=sys.stderr)
+            return 2
+    raw_timeout = os.environ.get(TIMEOUT_SECONDS_ENV, "")
+    if raw_timeout:
+        try:
+            timeout_seconds = float(raw_timeout)
+        except ValueError:
+            print(f"{TIMEOUT_SECONDS_ENV} must be numeric", file=sys.stderr)
+            return 2
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            print(f"{TIMEOUT_SECONDS_ENV} must be positive", file=sys.stderr)
+            return 2
+    # A nested supervisor must establish its own timeout explicitly.
+    env.pop(TIMEOUT_SECONDS_ENV, None)
+    env.pop(TIMEOUT_MARKER_ENV, None)
+    env.pop(SESSION_FILE_ENV, None)
+    env.pop(SESSION_FILE_DELAY_ENV, None)
+    # The supervised command receives the pre-subreaper environment above;
+    # nested supervisors establish their own containment identity.
+    enable_linux_child_subreaper()
     preexisting_indeterminate = None
     # A just-reaped Darwin process can remain briefly enumerable while its
     # identity/argv image is already unavailable. Retry that indeterminate
@@ -903,6 +1325,18 @@ def main() -> int:
     guardian, guardian_control_fd = start_guardian(
         token, preexisting_indeterminate, inherited_fds
     )
+    guardian_identity = process_identity(guardian.pid)
+    if guardian_identity is None:
+        stop_guardian(
+            guardian,
+            guardian_control_fd,
+            None,
+            token,
+            preexisting_indeterminate,
+        )
+        print("test process supervisor cannot identify its guardian", file=sys.stderr)
+        return 1
+    runtime_protected = preexisting_indeterminate | frozenset({guardian_identity})
     try:
         child = subprocess.Popen(
             [
@@ -922,13 +1356,37 @@ def main() -> int:
             guardian_control_fd,
             None,
             token,
-            preexisting_indeterminate,
+            runtime_protected,
         )
         raise
     session_id = child.pid
+    if session_file:
+        if session_file_delay:
+            time.sleep(session_file_delay)
+        try:
+            Path(session_file).write_text(f"{session_id}\n", encoding="ascii")
+        except OSError as error:
+            child.kill()
+            child.wait()
+            stop_guardian(
+                guardian,
+                guardian_control_fd,
+                session_id,
+                token,
+                runtime_protected,
+            )
+            print(
+                f"test process supervisor cannot write session file: {error}",
+                file=sys.stderr,
+            )
+            return 1
     forwarded_signal = 0
     forwarded_at = 0.0
     escalated = False
+    timed_out = False
+    timeout_deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds else 0.0
+    )
 
     def forward(signum: int, _frame: object) -> None:
         nonlocal forwarded_signal, forwarded_at
@@ -936,7 +1394,7 @@ def main() -> int:
         if not forwarded_at:
             forwarded_at = time.monotonic()
         signal_owned(
-            session_id, token, signal.Signals(signum), preexisting_indeterminate
+            session_id, token, signal.Signals(signum), runtime_protected
         )
 
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
@@ -966,13 +1424,28 @@ def main() -> int:
             return_code = child.poll()
             if return_code is not None:
                 break
+            if timeout_deadline and time.monotonic() >= timeout_deadline and not timed_out:
+                timed_out = True
+                forwarded_at = time.monotonic()
+                if timeout_marker:
+                    try:
+                        Path(timeout_marker).touch()
+                    except OSError as error:
+                        print(
+                            f"test process supervisor cannot write timeout marker: {error}",
+                            file=sys.stderr,
+                        )
+                signal_owned(
+                    session_id, token, signal.SIGTERM, runtime_protected
+                )
             if forwarded_at and time.monotonic() - forwarded_at >= signal_grace:
                 escalated = True
                 signal_owned(
-                    session_id, token, signal.SIGKILL, preexisting_indeterminate
+                    session_id, token, signal.SIGKILL, runtime_protected
                 )
             time.sleep(0.05)
     finally:
+        reap_adopted_children(frozenset({guardian.pid}))
         # A successful shell may have joined its children while the kernel is
         # still retiring their process-group entries. Give that clean path a
         # short bounded drain; cancellation still starts containment at once.
@@ -981,7 +1454,7 @@ def main() -> int:
             and wait_owned_quiescent(
                 session_id,
                 token,
-                preexisting_indeterminate,
+                runtime_protected,
                 grace_seconds=quiescence_grace,
             )
         )
@@ -989,24 +1462,27 @@ def main() -> int:
             []
             if cleanly_drained
             else owned_process_inventory(
-                session_id, token, preexisting_indeterminate
+                session_id, token, runtime_protected
             )
         )
         leaked = (
             False
             if cleanly_drained
-            else reap_owned(session_id, token, preexisting_indeterminate)
+            else reap_owned(session_id, token, runtime_protected)
         )
+        reap_adopted_children(frozenset({guardian.pid}))
         guardian_stopped = stop_guardian(
             guardian,
             guardian_control_fd,
             session_id,
             token,
-            preexisting_indeterminate,
+            runtime_protected,
         )
 
     if return_code < 0:
         return_code = 128 - return_code
+    if timed_out:
+        return_code = 124
     if forwarded_signal and (return_code == 0 or escalated):
         return_code = 128 + forwarded_signal
     if leaked and return_code == 0:

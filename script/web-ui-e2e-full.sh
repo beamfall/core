@@ -18,6 +18,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROCESS_SUPERVISOR="${ROOT}/script/test-process-supervisor.py"
 cd "${ROOT}/internal/web/app"
 
 suite="${BEAMFALL_WEB_E2E_SUITE:-full}"
@@ -65,13 +66,19 @@ mkdir -p "${output_dir}"
 
 runner_pid=""
 runner_pgid=""
+runner_control_fd=0
+runner_control_open=0
 runner_group_file="${output_dir}/runner-process-group"
 rm -f -- "${runner_group_file}"
-watchdog_pid=""
+runner_identity_file="${output_dir}/runner-owner-identity"
+runner_control_fifo="${output_dir}/runner-owner-control"
+rm -f -- "${runner_identity_file}" "${runner_control_fifo}"
 exit_reason="exit"
+timeout_marker="${output_dir}/runner-timeout"
+rm -f -- "${timeout_marker}"
 
 group_alive() {
-  [[ -n "${1}" ]] && kill -0 -- "-${1}" 2>/dev/null
+  [[ -n "${1}" ]] && ! python3 "${ROOT}/script/test-process-supervisor.py" --group-retired "$1"
 }
 
 record_diagnostics() {
@@ -85,8 +92,28 @@ record_diagnostics() {
     printf 'runner_pid=%s\n' "${runner_pid}"
     printf 'runner_pgid=%s\n' "${runner_pgid}"
     printf 'process_inventory:\n'
-    ps -axo pid=,ppid=,pgid=,stat=,command= 2>/dev/null \
-      | awk -v owned="${runner_pgid}" '$3 == owned' || true
+    python3 -c '
+import subprocess
+import sys
+
+group = sys.argv[1]
+try:
+    result = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,pgid=,stat=,command="],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=2,
+        check=False,
+    )
+except subprocess.TimeoutExpired:
+    print("? ? ? ? <process inventory timed out>")
+else:
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 4)
+        if len(fields) >= 3 and fields[2] == group:
+            print(line)
+' "${runner_pgid}" || true
   } >>"${output_dir}/runner-diagnostics.txt"
 }
 
@@ -95,65 +122,58 @@ resolve_runner_group() {
   [[ -z "${runner_pgid}" ]] || return 0
   [[ -s "${runner_group_file}" ]] || return 0
   recorded="$(<"${runner_group_file}")"
-  [[ "${recorded}" == "${runner_pid}" ]] || return 1
+  # The trusted supervisor writes its newly-created child session before the
+  # command receives control; the untrusted command never receives this path.
+  [[ "${recorded}" =~ ^[0-9]+$ && "${recorded}" -gt 1 ]] || return 1
   runner_pgid="${recorded}"
 }
 
+stop_runner_owner() {
+  [[ -n "${runner_pid}" ]] || return 0
+  if [[ "${runner_control_open}" -eq 1 ]]; then
+    if [[ "${runner_control_fd}" -eq 19 ]]; then
+      printf 'T\n' >&19 2>/dev/null || true
+      exec 19>&-
+    else
+      printf 'T\n' >&17 2>/dev/null || true
+      exec 17>&-
+    fi
+    runner_control_open=0
+    runner_control_fd=0
+  fi
+  # The owner is the supervisor's sole waiter. Waiting for the Bash job never
+  # signals a numeric PID and therefore cannot target a reused process.
+  wait "${runner_pid}" 2>/dev/null || true
+  runner_pid=""
+}
+
 retire_runner_group() {
-  local ticks term_ticks kill_ticks
+  local kill_ticks kill_wait_seconds kill_deadline
   resolve_runner_group || {
     echo "Playwright runner recorded an invalid process group" >&2
     return 1
   }
-  [[ -n "${runner_pid}" ]] || return 0
-
-  if [[ -z "${runner_pgid}" ]] && kill -0 "${runner_pid}" 2>/dev/null; then
-    # The session handshake is written before npm execs or can create
-    # descendants. An interruption before that handshake owns only this PID.
-    kill -TERM "${runner_pid}" 2>/dev/null || true
-    sleep 0.05
-    kill -KILL "${runner_pid}" 2>/dev/null || true
-  fi
-
-  if [[ -n "${runner_pgid}" ]] && group_alive "${runner_pgid}"; then
-    kill -TERM -- "-${runner_pgid}" 2>/dev/null || true
-    kill -CONT -- "-${runner_pgid}" 2>/dev/null || true
-    term_ticks="${BEAMFALL_WEB_E2E_TERM_GRACE_TICKS:-40}"
-    case "${term_ticks}" in ''|*[!0-9]*) term_ticks=40 ;; esac
-    ticks="${term_ticks}"
-    while [[ "${ticks}" -gt 0 ]] && group_alive "${runner_pgid}"; do
-      sleep 0.05
-      ticks=$((ticks - 1))
-    done
-    if group_alive "${runner_pgid}"; then
-      kill -KILL -- "-${runner_pgid}" 2>/dev/null || true
-    fi
-  fi
-
-  wait "${runner_pid}" 2>/dev/null || true
+  stop_runner_owner
+  resolve_runner_group || return 1
 
   if [[ -n "${runner_pgid}" ]]; then
     kill_ticks="${BEAMFALL_WEB_E2E_KILL_WAIT_TICKS:-40}"
     case "${kill_ticks}" in ''|*[!0-9]*) kill_ticks=40 ;; esac
-    ticks="${kill_ticks}"
-    while [[ "${ticks}" -gt 0 ]] && group_alive "${runner_pgid}"; do
+    # KILL_WAIT_TICKS historically described 0.05-second polls. The retirement
+    # probe can now spend a bounded interval proving a zombie-only group, so a
+    # counter would multiply that inspection cost into the cleanup deadline.
+    # Preserve the configured wall-clock budget instead.
+    kill_wait_seconds=$(((kill_ticks + 19) / 20))
+    kill_deadline=$((SECONDS + kill_wait_seconds))
+    while [[ "${SECONDS}" -lt "${kill_deadline}" ]] && group_alive "${runner_pgid}"; do
       sleep 0.05
-      ticks=$((ticks - 1))
     done
     if group_alive "${runner_pgid}"; then
       echo "Playwright runner process group ${runner_pgid} survived cleanup" >&2
       return 1
     fi
   fi
-  runner_pid=""
   runner_pgid=""
-}
-
-stop_watchdog() {
-  [[ -n "${watchdog_pid}" ]] || return 0
-  kill -TERM "${watchdog_pid}" 2>/dev/null || true
-  wait "${watchdog_pid}" 2>/dev/null || true
-  watchdog_pid=""
 }
 
 cleanup() {
@@ -161,7 +181,6 @@ cleanup() {
   trap - EXIT INT TERM ALRM
   trap '' INT TERM ALRM
   set +e
-  stop_watchdog
   if [[ "${status}" -ne 0 ]]; then
     record_diagnostics "${status}"
   fi
@@ -182,20 +201,51 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit_reason=INT; exit 130' INT
 trap 'exit_reason=TERM; exit 143' TERM
-trap 'exit_reason=timeout; echo "Playwright runner exceeded ${runner_timeout_seconds}s; artifacts and process diagnostics will be retained" >&2; exit 124' ALRM
 
-python3 -c '
-import os
-import sys
-
-group_file = sys.argv[1]
-command = sys.argv[2:]
-os.setsid()
-with open(group_file, "w", encoding="utf-8") as handle:
-    handle.write(str(os.getpgrp()))
-os.execvp(command[0], command)
-' "${runner_group_file}" npm run e2e -- --output "${output_dir}" "$@" &
+mkfifo "${runner_control_fifo}"
+# Keep a parent-only RDWR anchor so the helper's distinct read endpoint never
+# blocks during launch. The helper closes both inherited fixed descriptors;
+# EOF or an explicit T then transfers cleanup to its exact unreaped child.
+if [[ "${BEAMFALL_GATE_CAPACITY_FD:-}" != 19 \
+  && "${BEAMFALL_GATE_CAPACITY_FD:-}" != 18 \
+  && ! -e /dev/fd/19 && ! -e /dev/fd/18 ]]; then
+  exec 19<>"${runner_control_fifo}"
+  exec 18<"${runner_control_fifo}"
+  runner_control_fd=19
+  BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_SECONDS="${runner_timeout_seconds}" \
+  BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_MARKER="${timeout_marker}" \
+  BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE="${runner_group_file}" \
+  python3 "${PROCESS_SUPERVISOR}" --owned-supervisor \
+    "${runner_identity_file}" 5 \
+    BEAMFALL_WEB_E2E_FULL_PROCESS_SUPERVISED \
+    npm run e2e -- --output "${output_dir}" "$@" <&18 18<&- 19<&- &
+  exec 18<&-
+elif [[ "${BEAMFALL_GATE_CAPACITY_FD:-}" != 17 \
+  && "${BEAMFALL_GATE_CAPACITY_FD:-}" != 16 \
+  && ! -e /dev/fd/17 && ! -e /dev/fd/16 ]]; then
+  exec 17<>"${runner_control_fifo}"
+  exec 16<"${runner_control_fifo}"
+  runner_control_fd=17
+  BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_SECONDS="${runner_timeout_seconds}" \
+  BEAMFALL_PROCESS_SUPERVISOR_TIMEOUT_MARKER="${timeout_marker}" \
+  BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE="${runner_group_file}" \
+  python3 "${PROCESS_SUPERVISOR}" --owned-supervisor \
+    "${runner_identity_file}" 5 \
+    BEAMFALL_WEB_E2E_FULL_PROCESS_SUPERVISED \
+    npm run e2e -- --output "${output_dir}" "$@" <&16 16<&- 17<&- &
+  exec 16<&-
+else
+  echo "Playwright runner has no reserved control descriptor" >&2
+  exit 1
+fi
 runner_pid=$!
+runner_control_open=1
+
+launch_barrier="${BEAMFALL_WEB_E2E_FULL_LAUNCH_BARRIER:-}"
+if [[ -n "${launch_barrier}" ]]; then
+  : >"${launch_barrier}.ready"
+  while [[ ! -e "${launch_barrier}.go" ]]; do sleep 0.01; done
+fi
 
 launch_ticks=100
 while [[ ! -s "${runner_group_file}" && "${launch_ticks}" -gt 0 ]] && kill -0 "${runner_pid}" 2>/dev/null; do
@@ -208,18 +258,17 @@ if ! resolve_runner_group || [[ -z "${runner_pgid}" ]]; then
   exit 1
 fi
 
-python3 -c '
-import os
-import signal
-import sys
-import time
-
-time.sleep(int(sys.argv[1]))
-os.kill(int(sys.argv[2]), signal.SIGALRM)
-' "${runner_timeout_seconds}" "$$" &
-watchdog_pid=$!
-
 runner_status=0
 wait "${runner_pid}" || runner_status=$?
-stop_watchdog
+if [[ "${runner_control_open}" -eq 1 ]]; then
+  if [[ "${runner_control_fd}" -eq 19 ]]; then exec 19>&-; else exec 17>&-; fi
+  runner_control_open=0
+  runner_control_fd=0
+fi
+runner_pid=""
+if [[ -e "${timeout_marker}" ]]; then
+  exit_reason=timeout
+  echo "Playwright runner exceeded ${runner_timeout_seconds}s; artifacts and process diagnostics will be retained" >&2
+  exit 124
+fi
 exit "${runner_status}"
