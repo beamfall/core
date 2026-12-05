@@ -170,6 +170,18 @@ sudo /usr/local/bin/beamfall restore -data-dir /var/lib/beamfall -manifest /path
 sudo chown -R beamfall:beamfall /var/lib/beamfall
 ```
 
+Installations created before hybrid backup recipients can opt in without rewriting any
+backup. Stop Beamfall, supply the saved Backup Key once, and restart:
+
+```sh
+sudo systemctl stop beamfall.service
+sudo -u beamfall /usr/local/bin/beamfall backup upgrade-key -data-dir /var/lib/beamfall --key 'BACKUP-KEY'
+sudo systemctl start beamfall.service
+```
+
+The command verifies that the key matches the installed legacy recipient and persists public
+recipient material only. Existing backups remain byte-for-byte unchanged and restorable.
+
 Run it as root: restore first renames the data directory to a sibling
 `/var/lib/beamfall.pre-restore-*` rollback copy, which needs write access to `/var/lib`. The
 `chown` hands the restored directory back to the service account. The

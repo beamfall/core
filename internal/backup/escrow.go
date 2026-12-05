@@ -351,7 +351,7 @@ func installEscrowPublicKey(dataDir string, escrow BootstrapEscrow) error {
 		return fmt.Errorf("backup: derive bootstrap public wrap key: %w", err)
 	}
 	current, loadErr := LoadPublicWrapKey(dataDir)
-	if loadErr == nil && current.String() == public.String() {
+	if loadErr == nil && current.Equal(public) {
 		return nil
 	}
 	if _, err := StorePublicWrapKey(dataDir, public); err != nil {

@@ -402,8 +402,8 @@ func TestReplicationBucketSeamHidesLibraryMetadata(t *testing.T) {
 			t.Errorf("metadata object %q is not a complete BBK1 envelope", objectKey)
 			continue
 		}
-		if stored[4] != bbk1VersionV3 {
-			t.Errorf("metadata object %q BBK version = %d, want context-bound v3", objectKey, stored[4])
+		if stored[4] != bbk1VersionV4 {
+			t.Errorf("metadata object %q BBK version = %d, want hybrid context-bound v4", objectKey, stored[4])
 			continue
 		}
 		payloadOffset := bbk1HeaderFixed + int(binary.BigEndian.Uint16(stored[5:7]))
