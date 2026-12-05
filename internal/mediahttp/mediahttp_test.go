@@ -2624,7 +2624,7 @@ func TestAssetsServesTokenGatedBytes(t *testing.T) {
 
 // waveformOnlyGen is a genassets.Generator that only produces waveform
 // amplitudes; every other generator method is unused by these tests.
-type waveformOnlyGen struct{ calls int }
+type waveformOnlyGen struct{ sources []string }
 
 func (g *waveformOnlyGen) SpriteSheets(context.Context, string, int, int, int, int, int, string) error {
 	return errors.New("unused")
@@ -2635,8 +2635,8 @@ func (g *waveformOnlyGen) SampleClip(context.Context, string, []float64, float64
 func (g *waveformOnlyGen) FrameGrab(context.Context, string, float64, int, string) error {
 	return errors.New("unused")
 }
-func (g *waveformOnlyGen) WaveformAmplitudes(context.Context, string) ([]float64, error) {
-	g.calls++
+func (g *waveformOnlyGen) WaveformAmplitudes(_ context.Context, path string) ([]float64, error) {
+	g.sources = append(g.sources, path)
 	return []float64{0.25, 1, 0.5}, nil
 }
 func (g *waveformOnlyGen) SilenceSpans(context.Context, string) ([][2]float64, error) {
@@ -2665,6 +2665,19 @@ func TestAssetsGeneratesMissingWaveformOnDemand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	alternatePath := filepath.Join(filepath.Dir(path), "alternate.mp3")
+	if err := os.WriteFile(alternatePath, []byte("alternate audio bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	alternateFingerprint, err := store.HashMediaFileContent(alternatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddMediaFileVersion(t.Context(), media.ID, store.MediaFile{
+		Path: alternatePath, ContentFingerprint: alternateFingerprint, VersionLabel: "Alternate",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
 	authService := auth.NewService(st)
 	scope, err := authService.Scope(context.Background(), "session-default")
 	if err != nil {
@@ -2672,29 +2685,38 @@ func TestAssetsGeneratesMissingWaveformOnDemand(t *testing.T) {
 	}
 	now := time.Unix(100, 0).UTC()
 	tokens := streamtoken.NewService([]byte("test-token-key"), func() time.Time { return now })
-	token, err := tokens.Issue(context.Background(), streamtoken.Grant{
-		Target: streamtoken.TargetMediaAssets, MediaID: media.ID, DeviceID: scope.DeviceID,
-		SessionID: scope.SessionID, ProfileID: scope.ProfileID, ExpiresAt: now.Add(time.Hour),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	gen := &waveformOnlyGen{}
 	assets := genassets.NewService(st, gen, t.TempDir())
 	handler := NewHandler(st, authService, tokens, artwork.NewService(st, nil, t.TempDir()), sessiontest.New(t, nil, t.TempDir(), nil))
 	handler.SetAssets(assets)
 
-	rec := httptest.NewRecorder()
-	handler.Assets(rec, httptest.NewRequest(http.MethodGet, "/api/media/assets/"+token+"/"+genassets.WaveformName, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
-	}
-	var env genassets.WaveformEnvelope
-	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || len(env.Points) != 3 {
-		t.Fatalf("body = %q (err %v), want a 3-point envelope", rec.Body.String(), err)
-	}
-	if gen.calls != 1 {
-		t.Fatalf("waveform generations = %d, want 1", gen.calls)
+	for _, tc := range []struct{ name, fingerprint, path string }{
+		{"selected version", alternateFingerprint, alternatePath},
+		{"default version", "", path},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token, err := tokens.Issue(t.Context(), streamtoken.Grant{
+				Target: streamtoken.TargetMediaAssets, MediaID: media.ID, DeviceID: scope.DeviceID,
+				SessionID: scope.SessionID, ProfileID: scope.ProfileID, ExpiresAt: now.Add(time.Hour),
+				FileFingerprint: tc.fingerprint,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen.sources = nil
+			rec := httptest.NewRecorder()
+			handler.Assets(rec, httptest.NewRequest(http.MethodGet, "/api/media/assets/"+token+"/"+genassets.WaveformName, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			var env genassets.WaveformEnvelope
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil || len(env.Points) != 3 {
+				t.Fatalf("body = %q (err %v), want a 3-point envelope", rec.Body.String(), err)
+			}
+			if len(gen.sources) != 1 || gen.sources[0] != tc.path {
+				t.Fatalf("waveform generator sources = %q, want [%q]", gen.sources, tc.path)
+			}
+		})
 	}
 }
 
