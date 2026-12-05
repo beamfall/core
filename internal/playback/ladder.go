@@ -2,8 +2,11 @@ package playback
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
+
+	"github.com/beamfall/core/internal/ffmpeg"
 )
 
 // Rung is one advertised HLS rendition (ADR-0010 §8: honest ABR). The ladder
@@ -83,22 +86,81 @@ func audioOnlyRung(bandwidth int) Rung {
 // allowance; with no per-stream source bitrate recorded, the top ladder rung's
 // ceiling stands in as an honest upper bound.
 func audioCopyRung() Rung {
+	return audioCopyRungFor(ffmpeg.AudioProfile{}, false)
+}
+
+func audioCopyRungFor(audio ffmpeg.AudioProfile, adjusted bool) Rung {
 	top := h264LadderRungs[0]
 	return Rung{
 		ID:        audioCopyRungID,
 		CopyVideo: true,
-		Bandwidth: bandwidthFor(top.VideoKbps),
+		Bandwidth: bandwidthForAudio(top.VideoKbps, audio, adjusted),
 	}
 }
 
-// audioMuxReserve is the stereo-AAC-and-mux allowance, in bits/s, every
-// advertised video rung reserves on top of its video maxrate.
-const audioMuxReserve = 256_000
+const (
+	// audioMuxOverhead is the established fMP4/HLS container and segmentation
+	// allowance above the configured encoded-audio rate.
+	audioMuxOverhead = 128_000
+	// audioMuxReserve is the exact zero-profile budget: FFmpeg's 192 kbit/s
+	// stereo AAC target plus audioMuxOverhead. Keep this named constant for
+	// persisted/precomputed validation that encodes the zero profile.
+	audioMuxReserve = 320_000
+	// legacyCopiedAudioMuxReserve preserves the copied-audio path until
+	// CORE-220/CORE-222 provide measured source peak evidence. It must not be
+	// presented as an encoded-audio calculation.
+	legacyCopiedAudioMuxReserve = 256_000
+)
 
 // bandwidthFor converts a video maxrate ceiling into the peak stream rate
 // advertised to clients: video plus a stereo-AAC-and-mux allowance.
 func bandwidthFor(videoKbps int) int {
-	return videoKbps*1000 + audioMuxReserve
+	return bandwidthForAudio(videoKbps, ffmpeg.AudioProfile{}, false)
+}
+
+// bandwidthForAudio returns the whole encoded variant peak: enforced video
+// maxrate plus the exact audio target the FFmpeg command receives and the
+// fMP4/HLS overhead allowance. Copy mode deliberately retains the old reserve
+// until source packet/window evidence exists; that opaque compatibility value
+// is not presented as a measured copied-media peak.
+func bandwidthForAudio(videoKbps int, audio ffmpeg.AudioProfile, adjusted bool) int {
+	audioBudget := encodedAudioMuxBudget(audio, adjusted)
+	if videoKbps < 0 {
+		return math.MaxInt
+	}
+	if videoKbps == 0 {
+		return audioBudget
+	}
+	if videoKbps > math.MaxInt/1000 {
+		return math.MaxInt
+	}
+	videoBits := videoKbps * 1000
+	if videoBits > math.MaxInt-audioBudget {
+		return math.MaxInt
+	}
+	return videoBits + audioBudget
+}
+
+func encodedAudioMuxBudget(audio ffmpeg.AudioProfile, adjusted bool) int {
+	codec := strings.ToLower(strings.TrimSpace(audio.Codec))
+	if codec == "" {
+		codec = "aac"
+	}
+	if codec == "copy" && !adjusted {
+		return legacyCopiedAudioMuxReserve
+	}
+	if codec == "copy" {
+		codec = "aac"
+	}
+	channels, ok := ffmpeg.EncodedAudioChannels(codec, audio.Channels)
+	if !ok {
+		return math.MaxInt
+	}
+	kbps := ffmpeg.AudioBitrateKbps(codec, channels)
+	if kbps <= 0 || kbps > (math.MaxInt-audioMuxOverhead)/1000 {
+		return math.MaxInt
+	}
+	return kbps*1000 + audioMuxOverhead
 }
 
 // rungsFor returns the rungs the source can honestly back, best first, with no
@@ -131,8 +193,12 @@ func rungsForClient(sourceWidth, sourceHeight, clientMaxHeight int) []Rung {
 }
 
 func rungsForLadder(sourceWidth, sourceHeight int, caps ladderCaps) []Rung {
+	return rungsForLadderAudio(sourceWidth, sourceHeight, caps, ffmpeg.AudioProfile{}, false)
+}
+
+func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) []Rung {
 	if sourceHeight <= 0 {
-		return []Rung{unknownDimensionRung(caps)}
+		return []Rung{unknownDimensionRungAudio(caps, audio, adjusted)}
 	}
 	var rungs []Rung
 	for _, rung := range ladderVocabulary(caps.HEVC) {
@@ -153,7 +219,7 @@ func rungsForLadder(sourceWidth, sourceHeight int, caps ladderCaps) []Rung {
 		}
 		rung.Height = fitHeight
 		rung.Width = rungWidth(sourceWidth, sourceHeight, rung.Height)
-		rung.Bandwidth = bandwidthFor(rung.VideoKbps)
+		rung.Bandwidth = bandwidthForAudio(rung.VideoKbps, audio, adjusted)
 		rungs = append(rungs, rung)
 	}
 	if len(rungs) == 0 {
@@ -167,7 +233,7 @@ func rungsForLadder(sourceWidth, sourceHeight int, caps ladderCaps) []Rung {
 			Height:    ceiling,
 			Width:     rungWidth(sourceWidth, sourceHeight, ceiling),
 			VideoKbps: lowest.VideoKbps,
-			Bandwidth: bandwidthFor(lowest.VideoKbps),
+			Bandwidth: bandwidthForAudio(lowest.VideoKbps, audio, adjusted),
 		}}
 	}
 	return rungs
@@ -218,15 +284,19 @@ func fittedRungHeight(sourceWidth, sourceHeight int, rung Rung, ceiling int) int
 // Its Height is an upper bound for the encoder, never an advertised measured
 // size — see advertisedRungHeight.
 func unknownDimensionRung(caps ladderCaps) Rung {
+	return unknownDimensionRungAudio(caps, ffmpeg.AudioProfile{}, false)
+}
+
+func unknownDimensionRungAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) Rung {
 	if caps.ClientMaxHeight <= 0 {
 		top := h264LadderRungs[0]
-		return Rung{ID: sourceRungID, VideoKbps: top.VideoKbps, Bandwidth: bandwidthFor(top.VideoKbps)}
+		return Rung{ID: sourceRungID, VideoKbps: top.VideoKbps, Bandwidth: bandwidthForAudio(top.VideoKbps, audio, adjusted)}
 	}
 	rung, ceiling := bestRungWithinCaps(caps)
 	rung.ID = fmt.Sprintf("%dp", ceiling)
 	rung.Height = ceiling
 	rung.Width = 0
-	rung.Bandwidth = bandwidthFor(rung.VideoKbps)
+	rung.Bandwidth = bandwidthForAudio(rung.VideoKbps, audio, adjusted)
 	return rung
 }
 
