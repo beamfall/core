@@ -20,14 +20,37 @@ for file in packaging/compose/compose.cpu.yml packaging/compose/compose.nvidia.y
   fi
 done
 
-grep -q 'profiles:[[:space:]]*\["public-bind"\]' packaging/compose/compose.public.yml ||
-  emit "public compose override must require the public-bind profile"
-# DD-10: accept caddy:2-alpine or caddy:2.x.y-alpine so operators can pin to
-# a specific patch version without breaking this gate.
-grep -Eq 'image:[[:space:]]*caddy:2' packaging/compose/compose.public.yml ||
-  emit "public compose override must provide a TLS reverse-proxy service"
-grep -q '\${BEAMFALL_PUBLIC_HTTPS_BIND:-0.0.0.0}:\${BEAMFALL_PUBLIC_HTTPS_PORT:-443}:443' packaging/compose/compose.public.yml ||
-  emit "public compose override must publish HTTPS explicitly"
+if ! python3 script/check_public_proxy_compose_test.py -q; then
+  emit "public proxy rendered-contract adversarial selftest failed"
+fi
+
+if ! docker compose version >/dev/null 2>&1; then
+  emit "Docker Compose is required to validate the rendered public proxy contract"
+else
+  compose_render="$(mktemp "${TMPDIR:-/tmp}/beamfall-public-compose.XXXXXX.json")"
+  trap 'rm -f "$compose_render"' EXIT
+  for hardware in cpu intel-vaapi nvidia; do
+    if ! (
+      unset BEAMFALL_PUBLIC_HTTP_BIND BEAMFALL_PUBLIC_HTTP_PORT \
+        BEAMFALL_PUBLIC_HTTPS_BIND BEAMFALL_PUBLIC_HTTPS_PORT
+      # Prove an ambient deployment value cannot widen the shipped overlay's
+      # fixed trust boundary. The rendered-contract checker still requires the
+      # exact 172.28.90.0/24 proxy bridge below.
+      BEAMFALL_KNOWN_PROXIES='0.0.0.0/0' \
+      BEAMFALL_IMAGE='ghcr.io/beamfall/core:gate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+        BEAMFALL_PUBLIC_HOST='beamfall.invalid' docker compose \
+        -f "packaging/compose/compose.$hardware.yml" \
+        -f packaging/compose/compose.public.yml \
+        --profile public-bind config --format json
+    ) >"$compose_render"; then
+      emit "public $hardware Compose stack must render"
+      continue
+    fi
+    if ! python3 script/check_public_proxy_compose.py "$compose_render"; then
+      emit "rendered public $hardware Compose stack violates the proxy contract"
+    fi
+  done
+fi
 grep -q 'reverse_proxy beamfall:2326' packaging/compose/Caddyfile ||
   emit "public compose profile must reverse-proxy to the internal Beamfall service"
 

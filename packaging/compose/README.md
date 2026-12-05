@@ -62,6 +62,18 @@ network to a fixed subnet and sets `BEAMFALL_KNOWN_PROXIES` to it automatically
 as non-LAN — the server refuses to treat a relayed request as LAN unless it can
 attribute the relay to a declared proxy.
 
+The proxy drops every Linux capability except `NET_BIND_SERVICE`, forbids
+privilege escalation, and runs with a read-only image filesystem. Only its
+named `/data` and `/config` volumes remain writable for certificates and Caddy
+runtime state; `/tmp` is a bounded, non-executable in-memory scratch mount.
+Docker-managed pseudo-filesystems such as `/dev` and `/dev/shm` remain ephemeral;
+they are not additional persistent storage.
+Back up the `/data` volume with the server state so certificate-account state
+survives a host loss. Caddy intentionally remains root inside the container:
+the official image must bind ports 80/443 and initialise fresh root-owned named
+volumes on generic Docker, Unraid and TrueNAS. Forcing a fixed non-root UID
+would break clean NAS installs without a platform-specific init/chown step.
+
 ## Environment variables
 
 | Variable | Default | Meaning |

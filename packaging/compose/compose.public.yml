@@ -9,12 +9,27 @@ services:
     networks:
       beamfall-proxy-net:
     environment:
-      BEAMFALL_KNOWN_PROXIES: "${BEAMFALL_KNOWN_PROXIES:-172.28.90.0/24}"
+      # This overlay owns both ends of the fixed bridge. Do not allow an
+      # ambient deployment variable to widen the server's trusted-proxy set.
+      BEAMFALL_KNOWN_PROXIES: "172.28.90.0/24"
 
   beamfall-proxy:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     profiles: ["public-bind"]
     restart: unless-stopped
+    # The official image starts as root so it can initialise fresh root-owned
+    # NAS named volumes and bind 80/443. Remove every other privilege and keep
+    # its image filesystem immutable; certificate state lives only in the two
+    # writable named volumes below.
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
     depends_on:
       - beamfall
     networks:
@@ -24,6 +39,12 @@ services:
       - "${BEAMFALL_PUBLIC_HTTPS_BIND:-0.0.0.0}:${BEAMFALL_PUBLIC_HTTPS_PORT:-443}:443"
     environment:
       BEAMFALL_PUBLIC_HOST: "${BEAMFALL_PUBLIC_HOST:?set BEAMFALL_PUBLIC_HOST to the HTTPS hostname}"
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - beamfall-caddy-data:/data
