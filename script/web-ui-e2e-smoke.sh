@@ -4,6 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROCESS_SUPERVISOR="${BEAMFALL_PROCESS_SUPERVISOR:-$ROOT/script/test-process-supervisor.py}"
 active_supervisor_pid=""
+active_supervisor_identity=""
+active_supervisor_owner_pid=""
+active_supervisor_control_open=0
+active_supervisor_control_fd=0
 launching_supervisor=0
 pending_exit=0
 watchdog_pid=""
@@ -14,11 +18,13 @@ pending_receipt=""
 watchdog_reason_file=""
 heartbeat_file=""
 watchdog_dir=""
+supervisor_identity_file=""
 server_binary=""
 preexisting_server_pids=""
 receipt_file=""
 publisher_file=""
 build_reuse_dir=""
+diagnostics_recorded=0
 global_timeout_seconds=600
 # CORE-0941: the runner fails a run that makes no progress, not one that is slow. The stall budget
 # is the longest silence (no Playwright test or output event, see
@@ -27,6 +33,7 @@ global_timeout_seconds=600
 # false-redded passing runs at host load above 120.
 runner_timeout_seconds="${BEAMFALL_WEB_E2E_RUNNER_TIMEOUT_SECONDS:-630}"
 runner_ceiling_seconds="${BEAMFALL_WEB_E2E_RUNNER_CEILING_SECONDS:-2100}"
+supervisor_cleanup_seconds="${BEAMFALL_WEB_E2E_SUPERVISOR_CLEANUP_SECONDS:-5}"
 # CORE-1063: a watchdog timeout that fires while load1 per CPU is at or above this threshold is
 # reported as load-attributed (exit 125, reason timeout-load) rather than as a hang (exit 124), so
 # a red smoke on an oversubscribed host is not read as a product hang. Both still fail the run.
@@ -41,6 +48,12 @@ esac
 case "${runner_ceiling_seconds}" in
   ''|*[!0-9]*|0)
     echo "BEAMFALL_WEB_E2E_RUNNER_CEILING_SECONDS must be a positive integer" >&2
+    exit 2
+    ;;
+esac
+case "${supervisor_cleanup_seconds}" in
+  ''|*[!0-9]*|0)
+    echo "BEAMFALL_WEB_E2E_SUPERVISOR_CLEANUP_SECONDS must be a positive integer" >&2
     exit 2
     ;;
 esac
@@ -64,10 +77,31 @@ record_diagnostics() {
     fi
     printf 'server_binary=%s\n' "${server_binary}"
     printf 'active_supervisor_pid=%s\n' "${active_supervisor_pid}"
+    printf 'active_supervisor_identity=%s\n' "${active_supervisor_identity}"
     printf 'process_inventory:\n'
     if [[ -n "${active_supervisor_pid}" ]]; then
-      ps -axo pid=,ppid=,pgid=,stat=,command= 2>/dev/null \
-        | awk -v owner="${active_supervisor_pid}" '$1 == owner || $2 == owner' || true
+      python3 -c '
+import subprocess
+import sys
+
+owner = sys.argv[1]
+try:
+    result = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,pgid=,stat=,command="],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=2,
+        check=False,
+    )
+except subprocess.TimeoutExpired:
+    print("? ? ? ? <process inventory timed out>")
+else:
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 4)
+        if fields and (fields[0] == owner or (len(fields) >= 2 and fields[1] == owner)):
+            print(line)
+' "${active_supervisor_pid}" || true
     fi
   } >>"${output_dir}/runner-diagnostics.txt"
 }
@@ -77,6 +111,25 @@ stop_watchdog() {
   kill -TERM "${watchdog_pid}" 2>/dev/null || true
   wait "${watchdog_pid}" 2>/dev/null || true
   watchdog_pid=""
+}
+
+stop_active_supervisor() {
+  [[ -n "${active_supervisor_owner_pid}" ]] || return 0
+  if [[ ${active_supervisor_control_open} -eq 1 ]]; then
+    if [[ ${active_supervisor_control_fd} -eq 19 ]]; then
+      printf 'T\n' >&19 2>/dev/null || true
+      exec 19>&-
+    else
+      printf 'T\n' >&17 2>/dev/null || true
+      exec 17>&-
+    fi
+    active_supervisor_control_open=0
+    active_supervisor_control_fd=0
+  fi
+  wait "${active_supervisor_owner_pid}" 2>/dev/null || true
+  active_supervisor_pid=""
+  active_supervisor_identity=""
+  active_supervisor_owner_pid=""
 }
 
 # A timeout kills Playwright before its global teardown runs, and an e2e server that outlives its
@@ -118,13 +171,12 @@ cleanup() {
   trap '' INT TERM ALRM
   set +e
   stop_watchdog
-  if [[ ${status} -ne 0 && -n "${output_dir}" && -d "${output_dir}" ]]; then
+  if [[ ${status} -ne 0 && ${diagnostics_recorded} -eq 0 \
+    && -n "${output_dir}" && -d "${output_dir}" ]]; then
     record_diagnostics "${status}"
+    diagnostics_recorded=1
   fi
-  if [[ -n "${active_supervisor_pid}" ]]; then
-    kill -TERM "${active_supervisor_pid}" 2>/dev/null || true
-    wait "${active_supervisor_pid}" 2>/dev/null || true
-  fi
+  stop_active_supervisor
   reap_server_binary
   if [[ -n "${pending_receipt}" ]]; then
     rm -f "${pending_receipt}"
@@ -160,14 +212,28 @@ on_signal() {
 trap 'on_signal 130 INT' INT
 trap 'on_signal 143 TERM' TERM
 on_watchdog() {
-  local reason
+  local reason status
   reason="$(cat "${watchdog_reason_file}" 2>/dev/null || echo "no progress for ${runner_timeout_seconds}s")"
   echo "Playwright smoke runner watchdog: ${reason}; artifacts and process diagnostics will be retained" >&2
   if [[ "${reason}" == *"(load-attributed)"* ]]; then
-    on_signal 125 timeout-load
+    status=125
+    exit_reason=timeout-load
   else
-    on_signal 124 timeout
+    status=124
+    exit_reason=timeout
   fi
+  if [[ ${launching_supervisor} -eq 1 ]]; then
+    pending_exit="${status}"
+    return
+  fi
+  if [[ -n "${output_dir}" && -d "${output_dir}" ]]; then
+    # Snapshot the bound supervisor identity and inventory before containment;
+    # killing/reaping it first would erase the evidence for this timeout.
+    record_diagnostics "${status}"
+    diagnostics_recorded=1
+  fi
+  stop_active_supervisor
+  on_signal "${status}" "${exit_reason}"
 }
 trap on_watchdog ALRM
 
@@ -223,6 +289,7 @@ mkdir -p "${output_dir}"
 watchdog_dir="$(mktemp -d "${TMPDIR:-/tmp}/beamfall-web-e2e-watchdog.XXXXXX")"
 watchdog_reason_file="${watchdog_dir}/watchdog-reason.txt"
 heartbeat_file="${watchdog_dir}/progress-heartbeat"
+supervisor_identity_file="${watchdog_dir}/supervisor-identity"
 rm -f -- "${watchdog_reason_file}"
 : >"${heartbeat_file}"
 export BEAMFALL_WEB_E2E_HEARTBEAT="${heartbeat_file}"
@@ -268,16 +335,78 @@ while True:
 watchdog_pid=$!
 
 run_tracked() {
-  local status=0
+  local status=0 identity_ticks control_fifo
+  identity_ticks="${BEAMFALL_WEB_E2E_SUPERVISOR_IDENTITY_WAIT_TICKS:-100}"
+  case "${identity_ticks}" in ''|*[!0-9]*|0) identity_ticks=100 ;; esac
+  rm -f -- "${supervisor_identity_file}"
+  control_fifo="${watchdog_dir}/supervisor-control"
+  rm -f -- "${control_fifo}"
+  mkfifo "${control_fifo}"
   launching_supervisor=1
-  python3 "${PROCESS_SUPERVISOR}" BEAMFALL_WEB_E2E_SMOKE_CHILD_PROCESS_SUPERVISED "$@" &
-  active_supervisor_pid=$!
+  # The parent keeps an RDWR anchor so opening the helper's distinct O_RDONLY
+  # endpoint can never block. The helper closes the inherited anchor before
+  # exec, so parent death still delivers EOF. Both descriptors must be unused:
+  # an inherited capacity lease is only one example of state we must preserve.
+  if [[ "${BEAMFALL_GATE_CAPACITY_FD:-}" != 19 \
+    && "${BEAMFALL_GATE_CAPACITY_FD:-}" != 18 \
+    && ! -e /dev/fd/19 && ! -e /dev/fd/18 ]]; then
+    exec 19<>"${control_fifo}"
+    exec 18<"${control_fifo}"
+    active_supervisor_control_fd=19
+    python3 "${PROCESS_SUPERVISOR}" --owned-supervisor \
+      "${supervisor_identity_file}" "${supervisor_cleanup_seconds}" \
+      BEAMFALL_WEB_E2E_SMOKE_CHILD_PROCESS_SUPERVISED "$@" <&18 18<&- 19<&- &
+    exec 18<&-
+  elif [[ "${BEAMFALL_GATE_CAPACITY_FD:-}" != 17 \
+    && "${BEAMFALL_GATE_CAPACITY_FD:-}" != 16 \
+    && ! -e /dev/fd/17 && ! -e /dev/fd/16 ]]; then
+    exec 17<>"${control_fifo}"
+    exec 16<"${control_fifo}"
+    active_supervisor_control_fd=17
+    python3 "${PROCESS_SUPERVISOR}" --owned-supervisor \
+      "${supervisor_identity_file}" "${supervisor_cleanup_seconds}" \
+      BEAMFALL_WEB_E2E_SMOKE_CHILD_PROCESS_SUPERVISED "$@" <&16 16<&- 17<&- &
+    exec 16<&-
+  else
+    launching_supervisor=0
+    echo "FAIL web-ui-e2e-smoke has no reserved control descriptor" >&2
+    return 1
+  fi
+  active_supervisor_owner_pid=$!
+  active_supervisor_control_open=1
+  while [[ ! -s "${supervisor_identity_file}" && "${identity_ticks}" -gt 0 ]] \
+    && kill -0 "${active_supervisor_owner_pid}" 2>/dev/null; do
+    sleep 0.01
+    identity_ticks=$((identity_ticks - 1))
+  done
+  active_supervisor_identity=""
+  if [[ -s "${supervisor_identity_file}" ]]; then
+    active_supervisor_identity="$(<"${supervisor_identity_file}")"
+  fi
+  active_supervisor_pid="${active_supervisor_identity%%:*}"
+  if ! [[ "${active_supervisor_identity}" =~ ^[0-9]+:[0-9]+$ ]]; then
+    launching_supervisor=0
+    stop_active_supervisor
+    echo "FAIL web-ui-e2e-smoke supervisor did not publish a bound identity" >&2
+    return 1
+  fi
   launching_supervisor=0
   if [[ ${pending_exit} -ne 0 ]]; then
     exit "${pending_exit}"
   fi
-  wait "${active_supervisor_pid}" || status=$?
+  wait "${active_supervisor_owner_pid}" || status=$?
+  if [[ ${active_supervisor_control_open} -eq 1 ]]; then
+    if [[ ${active_supervisor_control_fd} -eq 19 ]]; then
+      exec 19>&-
+    else
+      exec 17>&-
+    fi
+    active_supervisor_control_open=0
+    active_supervisor_control_fd=0
+  fi
   active_supervisor_pid=""
+  active_supervisor_identity=""
+  active_supervisor_owner_pid=""
   return "${status}"
 }
 

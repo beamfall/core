@@ -192,7 +192,7 @@ export function Plugins() {
     await publishMutation(() => setPluginActive(pluginID, active));
   }
 
-  async function saveConfig(pluginID: string, values: Record<string, string>, clear: string[]) {
+  async function saveConfig(pluginID: string, values: Record<string, unknown>, clear: string[]) {
     await publishMutation(() => setPluginConfig(pluginID, values, clear));
   }
 
@@ -294,7 +294,7 @@ function PluginCard({
   onCredential: (action: () => Promise<unknown>) => Promise<boolean>;
   onSaveConfig: (
     pluginID: string,
-    values: Record<string, string>,
+    values: Record<string, unknown>,
     clear: string[],
   ) => Promise<void>;
   onRunAction: (pluginID: string, actionID: string) => Promise<void>;
@@ -425,7 +425,7 @@ function PluginDetail({
   displayLocale: string;
   onSaveConfig: (
     pluginID: string,
-    values: Record<string, string>,
+    values: Record<string, unknown>,
     clear: string[],
   ) => Promise<void>;
   onRunAction: (pluginID: string, actionID: string) => Promise<void>;
@@ -583,7 +583,7 @@ function PluginConfigEditor({
   plugin: PluginActivationInfo;
   fields: PluginConfigFieldInfo[];
   displayLocale: string;
-  onSave: (pluginID: string, values: Record<string, string>, clear: string[]) => Promise<void>;
+  onSave: (pluginID: string, values: Record<string, unknown>, clear: string[]) => Promise<void>;
 }) {
   const t = useT();
   const initial = useMemo(() => fieldValues(fields), [fields]);
@@ -604,14 +604,36 @@ function PluginConfigEditor({
   const dirty = fields.some((f) => (draft[f.name] ?? "") !== (initial[f.name] ?? ""));
 
   async function save() {
-    const values: Record<string, string> = {};
+    const values: Record<string, unknown> = {};
     const clear: string[] = [];
     for (const field of fields) {
       const next = (draft[field.name] ?? "").trim();
       const prev = (initial[field.name] ?? "").trim();
       if (next === prev) continue;
-      if (next === "") clear.push(field.name);
-      else values[field.name] = next;
+      if (next === "") {
+        if (field.required && !field.default) {
+          setSaved(false);
+          setFailed(true);
+          return;
+        }
+        clear.push(field.name);
+        continue;
+      }
+      if (field.type === "flag") {
+        values[field.name] = next === "1" || next === "true";
+        continue;
+      }
+      if (field.type === "number") {
+        const number = Number(next);
+        if (!Number.isFinite(number)) {
+          setSaved(false);
+          setFailed(true);
+          return;
+        }
+        values[field.name] = number;
+        continue;
+      }
+      values[field.name] = next;
     }
     setBusy(true);
     setSaved(false);
@@ -695,12 +717,12 @@ function ConfigField({
   const help = field.required ? t("pluginConfigRequired") : undefined;
 
   let control: ReactNode;
-  if (field.type === "bool") {
+  if (field.type === "flag") {
     control = (
       <Switch
-        checked={value === "true"}
+        checked={value === "1" || value === "true"}
         disabled={disabled}
-        onCheckedChange={(c) => onChange(c ? "true" : "false")}
+        onCheckedChange={(c) => onChange(c ? "1" : "0")}
         aria-label={label}
       />
     );
@@ -722,7 +744,11 @@ function ConfigField({
   } else {
     control = (
       <Input
-        type={field.type === "number" ? "number" : "text"}
+        type={
+          field.type === "number" || field.type === "date" || field.type === "url"
+            ? field.type
+            : "text"
+        }
         value={value}
         disabled={disabled}
         placeholder={field.default || ""}
