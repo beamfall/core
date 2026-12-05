@@ -5,9 +5,9 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 set -euo pipefail
 
-# The gate that runs this selftest exports its own diff range and reuse
-# settings; none of them describe the fixture repository below.
-unset GATE_DIFF_BASE GATE_DIFF_HEAD GATE_MODE GATE_PREFLIGHT RELAY_VECTORS_PATH \
+# The caller's diff range, reuse settings, and Go workspace do not describe
+# the fixture repository below.
+unset GATE_DIFF_BASE GATE_DIFF_HEAD GATE_MODE GATE_PREFLIGHT RELAY_VECTORS_PATH GOWORK \
   GATE_STEP_REUSE GATE_STEP_REUSE_DIR GATE_STEP_REUSE_MAX_AGE_S PLAYWRIGHT_BROWSERS_PATH \
   npm_config_playwright_browsers_path npm_package_config_playwright_browsers_path XDG_CACHE_HOME
 
