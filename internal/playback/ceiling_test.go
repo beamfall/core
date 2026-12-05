@@ -273,8 +273,9 @@ func TestStreamingCeilingSeparatesFingerprints(t *testing.T) {
 }
 
 // TestStreamingCeilingHoldsAudioToStereoAAC checks that a ceiling transcode
-// does not pass lossless audio through: each rung reserves only 256 kbit/s
-// for audio, so passthrough would push the stream past the ceiling.
+// does not pass lossless audio through: the ceiling selects the exact
+// stereo-AAC target plus mux overhead, while copied lossless audio could push
+// the stream past the whole-stream ceiling.
 func TestStreamingCeilingHoldsAudioToStereoAAC(t *testing.T) {
 	profile := CapabilityProfile{
 		Client:          "passthrough-tv",

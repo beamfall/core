@@ -11,14 +11,12 @@ import (
 // section 8, honest ABR).
 const (
 	// audioOnlyMuxAllowance is the container and segment overhead on top of
-	// the audio rate. With stereo AAC it reproduces the ladder's
-	// audioMuxReserve exactly.
-	audioOnlyMuxAllowance = audioMuxReserve - 2*aacBitsPerChannel
-	// aacBitsPerChannel and eac3BitsPerChannel bound FFmpeg's default encode
-	// rate per channel. No -b:a is passed, and the defaults measure about
-	// 66k (AAC) and 75k to 98k (E-AC-3) per channel.
-	aacBitsPerChannel  = 64_000
-	eac3BitsPerChannel = 96_000
+	// the audio rate. The audio-only model is tracked separately by CORE-222;
+	// this change does not silently reinterpret copied-source evidence.
+	audioOnlyMuxAllowance = legacyCopiedAudioMuxReserve - 2*aacBitsPerChannel
+	// The legacy AAC estimate is retained only to preserve the copied-source
+	// mux allowance; encoded output uses FFmpeg's shared target below.
+	aacBitsPerChannel = 64_000
 	// Spec peaks of the two passthrough codecs (passthroughAudioCodecCap).
 	trueHDPeakBits  = 18_000_000
 	dtsHDMAPeakBits = 24_500_000
@@ -38,10 +36,9 @@ func audioOnlyBandwidth(audio ffmpeg.AudioProfile, source store.MediaFileStream,
 	switch {
 	case audio.Codec == "copy" && !adjusted:
 		return passthroughPeakBits(source) + audioOnlyMuxAllowance
-	case audio.Codec == "eac3":
-		return channels*eac3BitsPerChannel + audioOnlyMuxAllowance
 	default:
-		return channels*aacBitsPerChannel + audioOnlyMuxAllowance
+		audio.Channels = channels
+		return encodedAudioMuxBudget(audio, adjusted)
 	}
 }
 

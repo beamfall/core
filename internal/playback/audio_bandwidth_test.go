@@ -26,14 +26,14 @@ func TestAudioOnlyBandwidthFollowsTheAudioProfile(t *testing.T) {
 		want     int
 	}{
 		{"stereo aac keeps the ladder allowance", ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, store.MediaFileStream{}, false, bandwidthFor(0)},
-		{"unset channels encode stereo", ffmpeg.AudioProfile{Codec: "aac"}, store.MediaFileStream{}, false, 256_000},
-		{"eac3 5.1", ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, store.MediaFileStream{}, false, 6*96_000 + 128_000},
+		{"unset channels encode stereo", ffmpeg.AudioProfile{Codec: "aac"}, store.MediaFileStream{}, false, 320_000},
+		{"eac3 5.1", ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, store.MediaFileStream{}, false, 448_000 + 128_000},
 		{"truehd passthrough at its PCM rate", ffmpeg.AudioProfile{Codec: "copy"}, truehd, false, 8*48_000*24 + 128_000},
 		{"dts-hd ma passthrough at the codec peak", ffmpeg.AudioProfile{Codec: "copy"}, dtsMA, false, 24_500_000 + 128_000},
 		{"truehd passthrough with no recorded channels", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd"}, false, 18_000_000 + 128_000},
 		{"passthrough with unknown rate and depth", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd", Channels: 2}, false, 2*192_000*24 + 128_000},
 		{"passthrough with no source stream takes the worst case", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{}, false, 24_500_000 + 128_000},
-		{"adjusted passthrough is re-encoded as stereo aac", ffmpeg.AudioProfile{Codec: "copy"}, truehd, true, 256_000},
+		{"adjusted passthrough is re-encoded as stereo aac", ffmpeg.AudioProfile{Codec: "copy"}, truehd, true, 320_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := audioOnlyBandwidth(tc.audio, tc.source, tc.adjusted); got != tc.want {
@@ -77,11 +77,11 @@ func TestAudioOnlyRenditionAdvertisesItsAudioPeak(t *testing.T) {
 		stream store.MediaFileStream
 		want   int
 	}{
-		{"stereo aac", coverArtTranscodeClient, audioStream(0, "flac", 2), 256_000},
+		{"stereo aac", coverArtTranscodeClient, audioStream(0, "flac", 2), 320_000},
 		{"eac3 5.1", CapabilityProfile{
 			Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"},
 			AudioCodecs: []AudioCodecCap{{Codec: "eac3", MaxChannels: 6}},
-		}, audioStream(0, "flac", 6), 704_000},
+		}, audioStream(0, "flac", 6), 576_000},
 		{"truehd passthrough", CapabilityProfile{
 			Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"}, DownstreamAudio: "passthrough",
 			AudioCodecs: []AudioCodecCap{{Codec: "truehd", MaxChannels: 8}},

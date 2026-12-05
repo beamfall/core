@@ -64,13 +64,13 @@ func TestLiveComposedPictureHonoursClientAndQuirkLimits(t *testing.T) {
 		{"no limit keeps 540p", videoClientWithH264(0, 0), nil, 540},
 		{"client H.264 height ceiling", videoClientWithH264(360, 0), nil, 360},
 		{"client H.264 bitrate ceiling", videoClientWithH264(0, 1_200_000), nil, 360},
-		// Each rung's budget is its video maxrate plus the ladder's 256 kbps
-		// audio and mux allowance: 1756k, 1256k, 856k.
-		{"budget exactly the 540p total", videoClientWithH264(0, 1_756_000), nil, 540},
-		{"budget just under the 540p total", videoClientWithH264(0, 1_755_999), nil, 480},
-		{"budget exactly the 480p total", videoClientWithH264(0, 1_256_000), nil, 480},
-		{"budget just under the 480p total", videoClientWithH264(0, 1_255_999), nil, 360},
-		{"budget exactly the 360p total", videoClientWithH264(0, 856_000), nil, 360},
+		// Each rung's budget is its video maxrate plus stereo AAC at 192 kbps
+		// and the 128 kbps mux allowance: 1820k, 1320k, 920k.
+		{"budget exactly the 540p total", videoClientWithH264(0, 1_820_000), nil, 540},
+		{"budget just under the 540p total", videoClientWithH264(0, 1_819_999), nil, 480},
+		{"budget exactly the 480p total", videoClientWithH264(0, 1_320_000), nil, 480},
+		{"budget just under the 480p total", videoClientWithH264(0, 1_319_999), nil, 360},
+		{"budget exactly the 360p total", videoClientWithH264(0, 920_000), nil, 360},
 		{"server quirk height cap", videoClient, &cap360, 360},
 		{"quirk tighter than the client", videoClientWithH264(1080, 0), &cap360, 360},
 	}
@@ -98,12 +98,12 @@ func TestLiveComposedPictureHonoursClientAndQuirkLimits(t *testing.T) {
 			}
 			// The byte layer rebuilds the session from the grant alone, so the
 			// shape has to round-trip through it.
-			rung, err := composedLiveRung(LadderCapsFromGrant(grant))
+			rung, err := composedLiveRungForAudio(LadderCapsFromGrant(grant), HLSAudioProfileFromGrant(grant), !grantAudioAdjust(grant).IsZero())
 			if err != nil || rung.Height != tc.wantHeight || rung.Bandwidth != renditions[0].Bandwidth {
 				t.Fatalf("session rung = %+v err %v, want %dp advertised as %d", rung, err, tc.wantHeight, renditions[0].Bandwidth)
 			}
-			if rung.Bandwidth != rung.VideoKbps*1000+256_000 {
-				t.Fatalf("rung = %+v, want the advertised total to be the video maxrate plus the 256 kbps audio and mux allowance", rung)
+			if rung.Bandwidth != rung.VideoKbps*1000+320_000 {
+				t.Fatalf("rung = %+v, want the advertised total to be video maxrate plus exact stereo AAC and mux budget", rung)
 			}
 		})
 	}
@@ -116,7 +116,7 @@ func TestLiveComposedPictureFallsBackToAudioWhenNoShapeFits(t *testing.T) {
 	}{
 		{"client height below every shape", videoClientWithH264(240, 0)},
 		{"client bitrate below every shape", videoClientWithH264(0, 400_000)},
-		{"budget just under the 360p total", videoClientWithH264(0, 855_999)},
+		{"budget just under the 360p total", videoClientWithH264(0, 919_999)},
 		{"budget that only covers the 360p video", videoClientWithH264(0, 600_000)},
 		{"client declares no H.264", func() CapabilityProfile {
 			p := videoClient
@@ -176,7 +176,7 @@ func TestLiveComposedPictureNeedsCapableFFmpeg(t *testing.T) {
 }
 
 // The precomputed composed rendition is admitted and advertised at its whole
-// peak, the 1500k video maxrate plus the ladder's 256 kbps audio and mux
+// peak, the 1500k video maxrate plus stereo AAC and mux
 // allowance, exactly like the live 540p composed rung (CORE-1804). A budget
 // one bit under that total no longer admits it; the live 480p shape serves.
 func TestPrecomputedComposedRenditionHonoursBitrateBudget(t *testing.T) {
@@ -187,12 +187,12 @@ func TestPrecomputedComposedRenditionHonoursBitrateBudget(t *testing.T) {
 		wantPrecomputed bool
 	}{
 		{"no limit serves it", videoClientWithH264(0, 0), composedBandwidth, true},
-		{"budget exactly the precomputed total", videoClientWithH264(0, 1_756_000), composedBandwidth, true},
-		{"budget just under the precomputed total", videoClientWithH264(0, 1_755_999), composedBandwidth, false},
+		{"budget exactly the precomputed total", videoClientWithH264(0, 1_820_000), composedBandwidth, true},
+		{"budget just under the precomputed total", videoClientWithH264(0, 1_819_999), composedBandwidth, false},
 		{"budget just above the bare video maxrate", videoClientWithH264(0, 1_500_001), composedBandwidth, false},
 		{"client streaming ceiling exactly the total", func() CapabilityProfile {
 			p := videoClient
-			p.MaxStreamingBitrate = 1_756_000
+			p.MaxStreamingBitrate = 1_820_000
 			return p
 		}(), composedBandwidth, true},
 		// A row an earlier build stored at the bare 1.5 Mbps video maxrate holds
@@ -225,8 +225,8 @@ func TestPrecomputedComposedRenditionHonoursBitrateBudget(t *testing.T) {
 				t.Fatalf("decision = %q rendition = %+v, want the precomputed composed rendition", resp.Decision, rendition)
 			}
 			live, _ := composedLiveRungWithin(0, 0)
-			if rendition.Bandwidth != 1_756_000 || rendition.Bandwidth != live.Bandwidth {
-				t.Fatalf("advertised bandwidth = %d, want 1756000, the live 540p composed rung's %d", rendition.Bandwidth, live.Bandwidth)
+			if rendition.Bandwidth != 1_820_000 || rendition.Bandwidth != live.Bandwidth {
+				t.Fatalf("advertised bandwidth = %d, want 1820000, the live 540p composed rung's %d", rendition.Bandwidth, live.Bandwidth)
 			}
 		})
 	}

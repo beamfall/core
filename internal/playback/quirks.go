@@ -885,12 +885,16 @@ func (ov quirkOverlay) subtitleFormats(declared []string) []string {
 // the viewer's ceiling to it, and an admin cap below it refuses the transcode
 // (policyTranscodeRefusal), so a candidate always exists.
 func (ov quirkOverlay) bitrateHeightCeiling() int {
+	return ov.bitrateHeightCeilingFor(ffmpeg.AudioProfile{}, false)
+}
+
+func (ov quirkOverlay) bitrateHeightCeilingFor(audio ffmpeg.AudioProfile, adjusted bool) int {
 	maxBitrate := ov.maxBitrate()
 	if maxBitrate <= 0 {
 		return 0
 	}
 	for _, rung := range h264LadderRungs {
-		if bandwidthFor(rung.VideoKbps) <= maxBitrate {
+		if bandwidthForAudio(rung.VideoKbps, audio, adjusted) <= maxBitrate {
 			return rung.Height
 		}
 	}
@@ -903,28 +907,40 @@ func (ov quirkOverlay) bitrateHeightCeiling() int {
 // falls back to the H.264 answer, which is below every HEVC rung and so keeps
 // them all off the ladder.
 func (ov quirkOverlay) hevcBitrateHeightCeiling() int {
+	return ov.hevcBitrateHeightCeilingFor(ffmpeg.AudioProfile{}, false)
+}
+
+func (ov quirkOverlay) hevcBitrateHeightCeilingFor(audio ffmpeg.AudioProfile, adjusted bool) int {
 	maxBitrate := ov.maxBitrate()
 	if maxBitrate <= 0 {
 		return 0
 	}
 	for _, rung := range hevcLadderRungs {
-		if bandwidthFor(rung.VideoKbps) <= maxBitrate {
+		if bandwidthForAudio(rung.VideoKbps, audio, adjusted) <= maxBitrate {
 			return rung.Height
 		}
 	}
-	return ov.bitrateHeightCeiling()
+	return ov.bitrateHeightCeilingFor(audio, adjusted)
 }
 
 // heightCeiling is the height bound the overlay imposes on the H.264 rungs of
 // the transcode ladder: the tighter of the explicit cap and the bitrate cap's
 // rung height.
 func (ov quirkOverlay) heightCeiling() int {
-	return minNonZero(ov.MaxHeight, ov.bitrateHeightCeiling())
+	return ov.heightCeilingFor(ffmpeg.AudioProfile{}, false)
+}
+
+func (ov quirkOverlay) heightCeilingFor(audio ffmpeg.AudioProfile, adjusted bool) int {
+	return minNonZero(ov.MaxHeight, ov.bitrateHeightCeilingFor(audio, adjusted))
 }
 
 // hevcHeightCeiling is heightCeiling for the HEVC rungs.
 func (ov quirkOverlay) hevcHeightCeiling() int {
-	return minNonZero(ov.MaxHeight, ov.hevcBitrateHeightCeiling())
+	return ov.hevcHeightCeilingFor(ffmpeg.AudioProfile{}, false)
+}
+
+func (ov quirkOverlay) hevcHeightCeilingFor(audio ffmpeg.AudioProfile, adjusted bool) int {
+	return minNonZero(ov.MaxHeight, ov.hevcBitrateHeightCeilingFor(audio, adjusted))
 }
 
 // remuxPreservesHDR reports whether a container swap would carry this source's
