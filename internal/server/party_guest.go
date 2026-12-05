@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/beamfall/core/internal/searchquery"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -283,7 +284,12 @@ func (s *Server) partyGuestSearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	results, err := party.SearchPartyMedia(r.Context(), hash, strings.TrimSpace(r.URL.Query().Get("q")), partyGuestSearchLimit)
+	query, err := searchquery.Normalize(r.URL.Query().Get("q"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
+	results, err := party.SearchPartyMedia(r.Context(), hash, query, partyGuestSearchLimit)
 	if err != nil {
 		writePartyGuestError(w, r, err)
 		return
