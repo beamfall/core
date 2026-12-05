@@ -113,7 +113,7 @@
       "version": "1.0.0",
       "activeArtifactVersion": "1.0.0",
       "license": "AGPL",
-      "consumers": ["beamfall", "beamfall-apple", "beamfall-android", "beamfall-windows"],
+      "consumers": ["beamfall", "beamfall-cloud"],
       "conformanceTest": "internal/signatureagility/container_test.go",
       "knownDrift": []
     },

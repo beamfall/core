@@ -57,6 +57,9 @@ type Manifest struct {
 // null pointer to nil, making a malformed present extension indistinguishable
 // from an absent extension.
 func (m *Manifest) UnmarshalJSON(raw []byte) error {
+	if err := signatureagility.RejectDuplicateJSONKeys(raw); err != nil {
+		return fmt.Errorf("release: duplicate or malformed JSON: %w", err)
+	}
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &members); err != nil {
 		return err

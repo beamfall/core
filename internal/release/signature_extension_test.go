@@ -33,6 +33,9 @@ func TestSignatureExtensionCannotReplaceLegacySignature(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"version":"1.0.0","channel":"stable","artifacts":[],"signatureExtension":null}`), &decodedLegacy); err == nil {
 		t.Fatal("explicit null signature extension accepted")
 	}
+	if err := json.Unmarshal([]byte(`{"version":"1.0.0","channel":"stable","artifacts":[],"signatureExtension":{"version":1,"signatures":[{"algorithm":"Ed25519","key_id":"a","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}]},"signatureExtension":{"version":1,"signatures":[{"algorithm":"Ed25519","key_id":"b","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}]}}`), &decodedLegacy); err == nil {
+		t.Fatal("duplicate signature extension accepted")
+	}
 	signature, err := Sign(seed, manifest)
 	if err != nil {
 		t.Fatal(err)

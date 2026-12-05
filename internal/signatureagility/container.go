@@ -299,6 +299,14 @@ func rejectDuplicateJSONKeys(raw []byte) error {
 	return nil
 }
 
+// RejectDuplicateJSONKeys rejects duplicate object members at every nesting
+// level. Owning protocols use it before decoding an optional Container field
+// so two JSON implementations cannot disagree about which extension value was
+// presented.
+func RejectDuplicateJSONKeys(raw []byte) error {
+	return rejectDuplicateJSONKeys(raw)
+}
+
 func scanJSONValue(decoder *json.Decoder) error {
 	token, err := decoder.Token()
 	if err != nil {
