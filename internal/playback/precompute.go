@@ -1116,18 +1116,23 @@ func precomputeBMFFEach(data []byte, skip int, visit func(string, []byte) bool) 
 		if len(data)-offset < 8 {
 			return false
 		}
-		size := uint64(binary.BigEndian.Uint32(data[offset : offset+4]))
-		header := uint64(8)
-		if size == 1 {
+		size := int64(binary.BigEndian.Uint32(data[offset : offset+4]))
+		header := int64(8)
+		switch size {
+		case 1:
 			if len(data)-offset < 16 {
 				return false
 			}
-			size = binary.BigEndian.Uint64(data[offset+8 : offset+16])
+			large := binary.BigEndian.Uint64(data[offset+8 : offset+16])
+			if large > math.MaxInt64 {
+				return false
+			}
+			size = int64(large) // #nosec G115 -- large is bounded to MaxInt64 immediately above.
 			header = 16
-		} else if size == 0 {
-			size = uint64(len(data) - offset)
+		case 0:
+			size = int64(len(data) - offset)
 		}
-		if size < header || size > uint64(len(data)-offset) {
+		if size < header || size > int64(len(data)-offset) {
 			return false
 		}
 		end := offset + int(size) // #nosec G115 -- size <= len(data)-offset, an int, so it fits.

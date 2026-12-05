@@ -634,7 +634,7 @@ func TestPrecomputeRejectsWrongGeneratedCodecAndRestoresPriorReadyArtifact(t *te
 			if got.Status != store.PlaybackRenditionReady || got.Path != previousPath || got.SizeBytes != previous.SizeBytes {
 				t.Fatalf("rendition after refusal = %+v, want prior Ready artifact %+v", got, previous)
 			}
-			if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior valid segment" {
+			if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior valid segment" { // #nosec G304 -- test-owned path under t.TempDir.
 				t.Fatalf("prior artifact = %q, %v", data, err)
 			}
 			assertPrecomputeResidueEmpty(t, cacheRoot)

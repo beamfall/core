@@ -317,7 +317,7 @@ func TestEncryptedPrecomputeCodecMismatchRestoresOnlyWhileUnsealed(t *testing.T)
 			if tc.wantStatus == store.PlaybackRenditionReady && (got.Path != previousPath || got.SizeBytes != previous.SizeBytes) {
 				t.Fatalf("restored = %+v, want prior path/size", got)
 			}
-			if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior encrypted artifact" {
+			if data, err := os.ReadFile(filepath.Join(previousPath, "segment.m4s")); err != nil || string(data) != "prior encrypted artifact" { // #nosec G304 -- test-owned path under t.TempDir.
 				t.Fatalf("prior artifact = %q, %v", data, err)
 			}
 		})
