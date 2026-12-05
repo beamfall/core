@@ -10,6 +10,11 @@ import (
 func h264Only1080p() CapabilityProfile {
 	profile := main10_1080p
 	profile.VideoCodecs = []VideoCodecCap{{Codec: "h264", Profiles: []string{"High", "Main"}, MaxHeight: 1080}}
+	// This fixture exercises a viewer-selected encoded rendition. Keep audio
+	// encoded on both the Auto and ceiling requests so the quality-step check
+	// does not depend on the separate copied-audio peak work in CORE-220/222.
+	profile.AudioCodecs = []AudioCodecCap{{Codec: "aac", MaxChannels: 2}}
+	profile.DownstreamAudio = "stereo"
 	return profile
 }
 
