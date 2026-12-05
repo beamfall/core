@@ -235,6 +235,17 @@ Path(sys.argv[2]).write_text(
     "#!/usr/bin/env bash\nset -euo pipefail\n"
     + gate[start:end]
     + r'''
+if [ "${1:-}" = "--inventory-return-probe" ]; then
+  GATE_PROCESS_SUPERVISOR="$2"
+  inventory_return_probe() {
+    local status="$1"
+    gate_group_inventory "$$"
+    echo "inventory return probe continued"
+    exit "$status"
+  }
+  trap 'inventory_return_probe "$?"' EXIT
+  exit 7
+fi
 trap gate_cleanup_children EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -244,6 +255,17 @@ run_step "cleanup fixture" python3 "$4" "$1" "$2" "$3"
 )
 PY
 chmod +x "$TMP/cleanup-test.sh"
+cat >"$TMP/failing-inventory-supervisor.py" <<'PY'
+raise SystemExit(9)
+PY
+inventory_probe_status=0
+"$TMP/cleanup-test.sh" --inventory-return-probe \
+  "$TMP/failing-inventory-supervisor.py" >"$TMP/inventory-return.out" 2>&1 || inventory_probe_status=$?
+[ "$inventory_probe_status" -eq 7 ] && \
+  grep -qx "inventory return probe continued" "$TMP/inventory-return.out" || {
+    echo "failed inventory changed the EXIT trap status or aborted cleanup" >&2
+    exit 1
+  }
 cat >"$TMP/cleanup-fixture.py" <<'PY'
 import os
 import signal
@@ -263,16 +285,8 @@ if mode in {"detached-success", "detached-failure"}:
         handle.write(f"{child} {os.getpgid(child)}\n")
     raise SystemExit(0 if mode == "detached-success" else 7)
 
-with open(child_file, "w", encoding="utf-8") as handle:
-    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
-
-if mode == "success":
-    raise SystemExit(0)
-
 if mode == "ignore":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
-elif mode == "stopped":
-    os.kill(os.getpid(), signal.SIGSTOP)
 elif mode == "late-fork":
     def on_term(_signum, _frame):
         child = os.fork()
@@ -283,6 +297,15 @@ elif mode == "late-fork":
             handle.write(f"{child}\n")
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, on_term)
+
+# The harness can send TERM as soon as this readiness file is visible.
+with open(child_file, "w", encoding="utf-8") as handle:
+    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
+
+if mode == "success":
+    raise SystemExit(0)
+if mode == "stopped":
+    os.kill(os.getpid(), signal.SIGSTOP)
 
 while True:
     time.sleep(30)
@@ -465,9 +488,6 @@ import sys
 import time
 
 mode, child_file, fork_file = sys.argv[1:]
-with open(child_file, "w", encoding="utf-8") as handle:
-    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
-
 if mode == "ignore":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 elif mode == "late-fork":
@@ -482,6 +502,9 @@ elif mode == "late-fork":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, on_term)
 
+with open(child_file, "w", encoding="utf-8") as handle:
+    handle.write(f"{os.getpid()} {os.getpgrp()}\n")
+
 while True:
     time.sleep(30)
 PY
@@ -490,6 +513,7 @@ parallel_wrappers="$TMP/parallel-cleanup-wrappers"
 parallel_ignore="$TMP/parallel-cleanup-ignore"
 parallel_late="$TMP/parallel-cleanup-late"
 parallel_fork="$TMP/parallel-cleanup-fork"
+GATE_PROCESS_SUPERVISOR="$ROOT/script/test-process-supervisor.py" \
 "$TMP/parallel-cleanup-test.sh" \
   "$parallel_wrappers" "$parallel_ignore" "$parallel_late" "$parallel_fork" \
   "$TMP/parallel-cleanup-fixture.py" >"$TMP/parallel-cleanup.out" 2>&1 &
@@ -524,7 +548,12 @@ if kill -0 "$parallel_harness" 2>/dev/null; then
   kill -KILL "$parallel_harness" "$ignore_child" "$late_child" 2>/dev/null || true
   exit 1
 fi
-wait "$parallel_harness" 2>/dev/null || true
+parallel_status=0
+wait "$parallel_harness" 2>/dev/null || parallel_status=$?
+if [ "$parallel_status" -ne 143 ]; then
+  echo "parallel gate cleanup lost the TERM exit status: $parallel_status" >&2
+  exit 1
+fi
 [ -s "$parallel_fork" ] || {
   echo "late-fork parallel lane did not exercise TERM-time descendant cleanup" >&2
   exit 1
@@ -545,6 +574,11 @@ done
 unregister_test_group "$ignore_group"
 unregister_test_group "$late_group"
 rm -f "$parallel_wrappers" "$parallel_ignore" "$parallel_late" "$parallel_fork"
+if ! grep -Fq "gate failure process inventory for group $late_group (owner: parallel:late_wrapper):" \
+  "$TMP/parallel-cleanup.out"; then
+  echo "parallel gate cleanup dropped the process inventory: $(cat "$TMP/parallel-cleanup.out")" >&2
+  exit 1
+fi
 if grep -Eq '^\[[0-9]+\]|Terminated: [0-9]+|(^|[[:space:]])(Done|Killed)[[:space:]]' \
   "$TMP/parallel-cleanup.out"; then
   echo "parallel gate cleanup emitted job-control noise: $(cat "$TMP/parallel-cleanup.out")" >&2

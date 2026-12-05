@@ -141,9 +141,14 @@ test("shell, service worker, keyboard, and HLS selection stay browser-compatible
 
   await openSettings(page);
   await page.getByRole("button", { name: "Playback details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Playback details" });
+  const dialog = page.getByRole("dialog", { name: "Sample Media", exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(browserName === "webkit" ? "Native HLS" : "hls.js");
+  const prefersNativeHls = await page.evaluate(
+    () =>
+      navigator.vendor === "Apple Computer, Inc." &&
+      document.createElement("video").canPlayType("application/vnd.apple.mpegurl") !== "",
+  );
+  await expect(dialog).toContainText(prefersNativeHls ? "Native HLS" : "hls.js");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 });
@@ -179,14 +184,25 @@ test("migrated menu, dialog, listbox, and combobox keep axe and keyboard ARIA co
   expect(await listbox.getAttribute("aria-activedescendant")).toBeNull();
 
   const spanish = listbox.getByRole("option", { name: "Spanish", exact: true });
-  await page.keyboard.press("ArrowDown");
-  await expect(spanish).toHaveAttribute("data-highlighted", "");
-  await expect(spanish).toBeFocused();
+  const english = listbox.getByRole("option", { name: "English", exact: true });
+  const subtitlesOff = listbox.getByRole("option", { name: "Subtitles off", exact: true });
+  await expect(spanish).toBeVisible();
+  await expect(english).toBeVisible();
+  // Opening the portalled listbox moves focus asynchronously in WebKit.
+  await expect(listbox.getByRole("option").and(page.locator(":focus"))).toHaveCount(1);
   await page.keyboard.press("Home");
-  await expect(listbox.getByRole("option", { name: "Subtitles off", exact: true })).toHaveAttribute(
-    "data-highlighted",
-    "",
-  );
+  await expect(subtitlesOff).toBeFocused();
+  // The browser can supply its own tracks alongside the fixture tracks.
+  // Check the navigation order the listbox actually presents.
+  const nextOption = listbox
+    .getByRole("option")
+    .and(listbox.locator('[aria-disabled="false"]'))
+    .nth(1);
+  await page.keyboard.press("ArrowDown");
+  await expect(nextOption).toHaveAttribute("data-highlighted", "");
+  await expect(nextOption).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(subtitlesOff).toBeFocused();
   await page.keyboard.type("Spanish");
   await expect(spanish).toHaveAttribute("data-highlighted", "");
   await expect(spanish).toBeFocused();
@@ -201,7 +217,6 @@ test("migrated menu, dialog, listbox, and combobox keep axe and keyboard ARIA co
   await page.keyboard.press("ArrowUp");
   await expect(listbox).toBeVisible();
   await page.keyboard.type("English");
-  const english = listbox.getByRole("option", { name: "English", exact: true });
   await expect(english).toHaveAttribute("data-highlighted", "");
   await expect(english).toBeFocused();
   await page.keyboard.press("Escape");
@@ -210,7 +225,7 @@ test("migrated menu, dialog, listbox, and combobox keep axe and keyboard ARIA co
 
   await openSettings(page);
   await page.getByRole("button", { name: "Playback details" }).click();
-  const dialog = page.getByRole("dialog", { name: "Playback details" });
+  const dialog = page.getByRole("dialog", { name: "Sample Media", exact: true });
   await expect(dialog).toBeVisible();
   await expectNoAxeViolations(page);
   await page.keyboard.press("Escape");

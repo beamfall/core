@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -34,16 +35,6 @@ func (s *Store) SearchRowDetails(ctx context.Context, filter LibraryFilter, item
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	libraries, err := loadLibraries(ctx, s.catalogR)
-	if err != nil {
-		return nil, err
-	}
-	titles := make(map[LibraryID]string, len(libraries))
-	for _, library := range libraries {
-		if libraryVisible(library, filter) {
-			titles[library.ID] = library.Title
-		}
-	}
 	pending := make(map[sourceItemIdentity][]int, len(items))
 	for i := range items {
 		kind := "media"
@@ -53,7 +44,7 @@ func (s *Store) SearchRowDetails(ctx context.Context, filter LibraryFilter, item
 		key := sourceItemIdentity{kind: kind, id: items[i].ID}
 		pending[key] = append(pending[key], i)
 	}
-	if err := searchRowDetailsFromPlane(ctx, s.catalogR, titles, details, pending); err != nil {
+	if err := searchRowDetailsFromPlane(ctx, s.catalogR, details, pending); err != nil {
 		return nil, err
 	}
 	for _, db := range s.encryptedDBs {
@@ -63,17 +54,76 @@ func (s *Store) SearchRowDetails(ctx context.Context, filter LibraryFilter, item
 		if db == nil || db.state != "unsealed-registered" || db.reader == nil {
 			continue
 		}
-		if err := searchRowDetailsFromPlane(ctx, db.reader, titles, details, pending); err != nil {
+		if err := searchRowDetailsFromPlane(ctx, db.reader, details, pending); err != nil {
 			return nil, err
 		}
 	}
+	if err := resolveSearchRowLibraries(ctx, s.catalogR, filter, details); err != nil {
+		return nil, err
+	}
 	return details, nil
+}
+
+// Resolve titles and visibility for the owners the catalog actually found.
+// The caller supplied item IDs, which may be stale, so item library hints are
+// not used to decide visibility.
+func resolveSearchRowLibraries(ctx context.Context, db rowsQueryer, filter LibraryFilter, details []SearchRowDetail) error {
+	seen := make(map[LibraryID]struct{})
+	var ids []any
+	for _, detail := range details {
+		id := detail.LibraryID
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+
+	titles := make(map[LibraryID]string, len(ids))
+	for batch := range slices.Chunk(ids, 500) {
+		if err := loadSearchRowLibraryTitles(ctx, db, filter, batch, titles); err != nil {
+			return err
+		}
+	}
+	for i := range details {
+		if title, visible := titles[details[i].LibraryID]; visible {
+			details[i].LibraryTitle = title
+		} else {
+			// Hidden and missing libraries must not expose any row details.
+			details[i] = SearchRowDetail{}
+		}
+	}
+	return nil
+}
+
+func loadSearchRowLibraryTitles(ctx context.Context, db rowsQueryer, filter LibraryFilter, batch []any, titles map[LibraryID]string) error {
+	// #nosec G202 -- sqlPlaceholders emits only fixed SQL parameter markers.
+	rows, err := db.QueryContext(ctx, "SELECT id, title, is_restricted FROM library WHERE trashed_at_ms IS NULL AND id IN ("+sqlPlaceholders(len(batch))+")", batch...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var id LibraryID
+	var title string
+	var restricted int
+	for rows.Next() {
+		if err := rows.Scan(&id, &title, &restricted); err != nil {
+			return err
+		}
+		if libraryVisible(Library{ID: id, IsRestricted: restricted != 0}, filter) {
+			titles[id] = title
+		}
+	}
+	return rows.Err()
 }
 
 // searchRowDetailsFromPlane fills details for every still-pending item found
 // in one catalog plane. An item missing from this plane stays pending for the
 // next one.
-func searchRowDetailsFromPlane(ctx context.Context, db sourceItemLibraryQueryer, titles map[LibraryID]string, details []SearchRowDetail, pending map[sourceItemIdentity][]int) error {
+func searchRowDetailsFromPlane(ctx context.Context, db sourceItemLibraryQueryer, details []SearchRowDetail, pending map[sourceItemIdentity][]int) error {
 	queries := map[string]string{
 		"media":  `SELECT id, library_id, media_class, year FROM media WHERE id IN (`,
 		"entity": `SELECT id, library_id, kind, NULL FROM entity WHERE id IN (`,
@@ -103,16 +153,14 @@ func searchRowDetailsFromPlane(ctx context.Context, db sourceItemLibraryQueryer,
 				return fmt.Errorf("resolve %s search row detail: %w", kind, err)
 			}
 			key := sourceItemIdentity{kind: kind, id: id}
-			if title, visible := titles[libraryID]; visible {
-				detail := SearchRowDetail{LibraryID: libraryID, LibraryTitle: title, Year: int(year.Int64)}
-				if kind == "entity" {
-					detail.EntityKind = class
-				} else {
-					detail.MediaClass = class
-				}
-				for _, index := range pending[key] {
-					details[index] = detail
-				}
+			detail := SearchRowDetail{LibraryID: libraryID, Year: int(year.Int64)}
+			if kind == "entity" {
+				detail.EntityKind = class
+			} else {
+				detail.MediaClass = class
+			}
+			for _, index := range pending[key] {
+				details[index] = detail
 			}
 			delete(pending, key)
 		}
