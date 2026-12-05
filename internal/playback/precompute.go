@@ -998,7 +998,7 @@ func precomputeBMFFEach(data []byte, skip int, visit func(string, []byte) bool) 
 		if size < header || size > uint64(len(data)-offset) {
 			return false
 		}
-		end := offset + int(size)
+		end := offset + int(size) // #nosec G115 -- size <= len(data)-offset, an int, so it fits.
 		if !visit(string(data[offset+4:offset+8]), data[offset+int(header):end]) {
 			return true
 		}
