@@ -5,16 +5,20 @@
 Console > Plugins SHALL render one card per plugin with its configuration,
 permissions, status, actions and lifecycle controls collapsed behind a details
 toggle, and SHALL NOT render separate page-level scraper or credential tables.
-Configuration controls SHALL be rendered by the host from the closed plugin SDK
-field vocabulary. The host SHALL submit `flag` values as JSON booleans,
-`number` values as finite JSON numbers, and `text`, `date`, and `url` values as
-JSON strings. Plugin configuration descriptors SHALL NOT introduce markup,
-scripts, or secret fields.
 
 #### Scenario: Page opens
 
 - **WHEN** an admin opens Console > Plugins
 - **THEN** each plugin shows its name, activation switch and state, and its details stay collapsed
+
+## ADDED Requirements
+
+### Requirement: Plugin configuration preserves SDK field types
+
+Console SHALL render configuration controls from the closed plugin SDK field vocabulary. It SHALL
+submit `flag` values as JSON booleans, finite `number` values as JSON numbers, and `text`, `date`,
+and `url` values as JSON strings. Configuration descriptors SHALL NOT introduce markup, scripts,
+or secret fields.
 
 #### Scenario: Boolean plugin configuration
 
