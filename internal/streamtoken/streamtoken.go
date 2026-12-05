@@ -186,13 +186,16 @@ type Grant struct {
 	// had a measurement and selected a server transcode for another reason.
 	// Meaningful only for TargetMediaHLS.
 	HLSAudioGainDB *float64 `json:"hlsAudioGainDB,omitempty"`
-	// HLSClientMaxHeight/HLSHEVC/HLSHEVCMaxHeight carry the playbackInfo ladder
-	// shape to the byte layer, which has no CapabilityProfile. HEVC is additive
-	// and only minted when the client declared HEVC and the server has a verified
-	// hardware encoder; omitted fields preserve the legacy H.264 ladder.
+	// HLSClientMaxHeight/HLSH264MaxBitrate and the HEVC equivalents carry the
+	// playbackInfo ladder shape to the byte layer, which has no CapabilityProfile.
+	// Bitrate values are whole-variant peaks in bits/s. HEVC is additive and only
+	// minted when the client declared HEVC and the server has a verified hardware
+	// encoder; omitted fields preserve the legacy H.264 ladder.
 	HLSClientMaxHeight int  `json:"hlsClientMaxHeight,omitempty"`
+	HLSH264MaxBitrate  int  `json:"hlsH264MaxBitrate,omitempty"`
 	HLSHEVC            bool `json:"hlsHEVC,omitempty"`
 	HLSHEVCMaxHeight   int  `json:"hlsHEVCMaxHeight,omitempty"`
+	HLSHEVCMaxBitrate  int  `json:"hlsHEVCMaxBitrate,omitempty"`
 	// PlaybackRenditionID binds an HLS grant to a precomputed playback
 	// rendition cache object. The byte route still verifies the
 	// normal HLS Stream Token and reveal scope first; this field only selects
