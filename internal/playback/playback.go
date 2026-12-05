@@ -2248,7 +2248,10 @@ func precomputedAudioCompatible(wanted ffmpeg.AudioProfile) bool {
 	if wanted.Codec == "copy" {
 		return wanted.Channels > 0 && wanted.Channels <= 2
 	}
-	if wanted.Channels <= 0 {
+	if wanted.Channels < 0 {
+		return false
+	}
+	if wanted.Channels == 0 {
 		wanted.Channels = 2
 	}
 	return normalizedAudioCodec(wanted.Codec) == "aac" && wanted.Channels <= 2
