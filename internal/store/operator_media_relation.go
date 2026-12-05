@@ -350,17 +350,27 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 	if err != nil || len(libraries) == 0 {
 		return []Entity{}, err
 	}
-	placeholders, args := libraryIDPlaceholders(libraries)
 	pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
-	args = append(args, kind, pattern, limit)
 	entities := []Entity{}
-	for _, reader := range s.openCatalogReadersLocked() {
-		// #nosec G202 -- only generated placeholders are interpolated.
-		rows, err := reader.QueryContext(ctx, `
+	// Read one bounded page per visible Library, then merge the pages below.
+	// The global top limit is necessarily contained in the union of each
+	// partition's top limit: an Entity ranked below that within its own Library
+	// already has at least limit globally preceding Entities. Keeping library_id
+	// as the index's leading column also prevents a request from walking title
+	// prefixes in hidden Libraries before Reveal is applied.
+	for _, libraryID := range libraries {
+		plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
+		if errors.Is(err, ErrEncryptedLibraryDBDisabled) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		rows, err := plane.reader.QueryContext(ctx, `
 			SELECT id, library_id, kind, title FROM entity
-			WHERE library_id IN (`+placeholders+`) AND kind = ? AND title LIKE ? ESCAPE '\'
+			WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\'
 			  AND trashed_at_ms IS NULL
-			ORDER BY title COLLATE NOCASE, id LIMIT ?`, args...)
+			ORDER BY title COLLATE NOCASE, id LIMIT ?`, libraryID, kind, pattern, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -369,15 +379,25 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 			return nil, err
 		}
 		entities = append(entities, matches...)
+		// Retain only the global prefix after each partition. Every later
+		// Library can displace these rows but cannot make a discarded row enter
+		// the final top limit, so memory remains O(limit) rather than O(Libraries).
+		slices.SortFunc(entities, compareEntitySearchOrder)
+		entities = entities[:min(limit, len(entities))]
 	}
-	// Match SQLite NOCASE (ASCII) so merging per-plane pages preserves order.
-	slices.SortFunc(entities, func(a, b Entity) int {
-		if byTitle := compareSQLiteNoCase(a.Title, b.Title); byTitle != 0 {
-			return byTitle
-		}
-		return cmp.Compare(a.ID, b.ID)
-	})
-	return entities[:min(limit, len(entities))], nil
+	return entities, nil
+}
+
+func compareEntitySearchOrder(a, b Entity) int {
+	if byTitle := compareSQLiteNoCase(a.Title, b.Title); byTitle != 0 {
+		return byTitle
+	}
+	if byID := cmp.Compare(a.ID, b.ID); byID != 0 {
+		return byID
+	}
+	// Separate encrypted planes can legitimately carry the same plugin-derived
+	// Entity ID. Keep both and make their otherwise-equal merge deterministic.
+	return cmp.Compare(a.LibraryID, b.LibraryID)
 }
 
 func compareSQLiteNoCase(a, b string) int {

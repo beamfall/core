@@ -187,4 +187,5 @@ package store
 // chosen cover of a static Collection, read only by Collection reads and the
 // collection Source, off the entity-query hot path.
 // Catalog 0159 adds the partial index for the entity-card year existence check.
-const schemaFreezeCatalogMigrations = 155
+// Catalog 0160 adds the live Library, Entity kind and title prefix index.
+const schemaFreezeCatalogMigrations = 156

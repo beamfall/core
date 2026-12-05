@@ -1,7 +1,10 @@
 package store
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -363,5 +366,126 @@ func TestHydratedRelationWrittenReportsLock(t *testing.T) {
 	parent := EntityRelation{FromEntityID: "derived", ToEntityID: "operator", Name: "parent"}
 	if written, err := st.UpsertHydratedEntityRelationWritten(ctx, parent); err != nil || !written {
 		t.Fatalf("entity write = %t, %v; want written", written, err)
+	}
+}
+
+func TestOperatorEntityPrefixUsesTitleIndex(t *testing.T) {
+	st := openSeeded(t)
+	rows, err := st.catalogR.QueryContext(t.Context(), `
+		EXPLAIN QUERY PLAN
+		SELECT id, library_id, kind, title FROM entity
+		WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\'
+		  AND trashed_at_ms IS NULL
+		ORDER BY title COLLATE NOCASE, id LIMIT ?`, "library-local", "series", "north%", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, auxiliary int
+		var detail string
+		if err := rows.Scan(&id, &parent, &auxiliary, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	details := strings.Join(plan, "\n")
+	if !strings.Contains(details, "entity_library_kind_live_title_idx (library_id=? AND kind=? AND title>? AND title<?)") || strings.Contains(details, "TEMP B-TREE") {
+		t.Fatalf("expected a Library-scoped ordered title prefix seek, query plan:\n%s", details)
+	}
+}
+
+func TestOperatorEntityPrefixScopesBeforeTitleSeekAndMergesPages(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const kind = "operator-prefix-fixture"
+	if _, err := st.catalogW.ExecContext(ctx, `
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+		INSERT INTO entity(id, library_id, kind, title)
+		SELECT printf('hidden-prefix-%05d', i), 'library-archive', ?, printf('Needle %05d', i)
+		FROM n`, kind); err != nil {
+		t.Fatal(err)
+	}
+	for _, entity := range []Entity{
+		{ID: "visible-prefix-z", LibraryID: "library-local", Kind: kind, Title: "Needle 99999"},
+		{ID: "merge-local", LibraryID: "library-local", Kind: kind, Title: "Needle 00000"},
+		{ID: "merge-archive", LibraryID: "library-archive", Kind: kind, Title: "Needle 00000"},
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	visible, err := st.SearchEntitiesByName(ctx, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, kind, "needle", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(visible) != 2 || visible[0].ID != "merge-local" || visible[1].ID != "visible-prefix-z" {
+		t.Fatalf("visible prefix page = %+v, want only the two local Entities in title order", visible)
+	}
+
+	merged, err := st.SearchEntitiesByName(ctx, LibraryFilter{
+		AllowedIDs: []LibraryID{"library-local", "library-archive"}, Revealed: true,
+	}, kind, "needle 0000", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(merged) != 3 || merged[0].ID != "merge-archive" || merged[1].ID != "merge-local" || merged[2].ID != "hidden-prefix-00001" {
+		t.Fatalf("merged prefix page = %+v, want the global top three across bounded Library pages", merged)
+	}
+}
+
+func TestOperatorEntityPrefixDuplicateOrderIsDeterministic(t *testing.T) {
+	a := Entity{ID: "shared", LibraryID: "library-a", Title: "Same"}
+	b := Entity{ID: "shared", LibraryID: "library-b", Title: "same"}
+	if got := compareEntitySearchOrder(a, b); got >= 0 {
+		t.Fatalf("compareEntitySearchOrder(a, b) = %d, want library-a first", got)
+	}
+	if got := compareEntitySearchOrder(b, a); got <= 0 {
+		t.Fatalf("compareEntitySearchOrder(b, a) = %d, want library-b last", got)
+	}
+}
+
+// BenchmarkOperatorEntityPrefixHiddenVolume guards the privacy/performance
+// property behind the Library-first index: matching titles in a Library the
+// caller cannot see are outside the seek range, so they do not grow request
+// work. Compare the two sub-benchmarks with a fixed benchtime.
+func BenchmarkOperatorEntityPrefixHiddenVolume(b *testing.B) {
+	for _, hidden := range []int{0, 100000} {
+		b.Run(fmt.Sprintf("hidden=%d", hidden), func(b *testing.B) {
+			ctx := context.Background()
+			st, err := OpenOwner(ctx, migratedDataDir(b), Options{SeedDevelopmentData: true})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() { _ = st.Close() })
+			const kind = "operator-prefix-benchmark"
+			if hidden > 0 {
+				if _, err := st.catalogW.ExecContext(ctx, `
+					WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+					INSERT INTO entity(id, library_id, kind, title)
+					SELECT printf('hidden-bench-%06d', i), 'library-archive', ?, printf('Needle %06d', i)
+					FROM n`, hidden, kind); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := st.UpsertEntity(ctx, Entity{
+				ID: "visible-bench", LibraryID: "library-local", Kind: kind, Title: "Needle ZZZ",
+			}); err != nil {
+				b.Fatal(err)
+			}
+			filter := LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}
+			b.ResetTimer()
+			for range b.N {
+				rows, err := st.SearchEntitiesByName(ctx, filter, kind, "needle", 50)
+				if err != nil || len(rows) != 1 || rows[0].ID != "visible-bench" {
+					b.Fatalf("search = %+v, %v", rows, err)
+				}
+			}
+		})
 	}
 }
