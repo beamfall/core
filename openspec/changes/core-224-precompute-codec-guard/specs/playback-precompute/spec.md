@@ -8,7 +8,8 @@ its master playlist. It SHALL reject every other codec before enqueueing work or
 publishing rendition state. Before publication it SHALL read the fMP4
 initialization section through one bounded rooted file descriptor and fail
 closed unless it contains exactly one `moov`, one video track and one H.264
-video sample entry whose declared entry count is exact.
+VisualSampleEntry whose declared entry count is exact and whose single `avcC`
+record contains structurally valid SPS and PPS parameter sets.
 
 #### Scenario: Supported codec
 
