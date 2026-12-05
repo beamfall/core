@@ -282,7 +282,7 @@ func TestAudioCopyMasterUsesSignedHighBitrate(t *testing.T) {
 	const bandwidth = 100_256_000
 
 	artifact, err := sessions.LiveArtifactShaped(
-		context.Background(), key, fakeSourcePath, 120, 3840, 2160, true, false,
+		context.Background(), key, fakeSourcePath, 120, 3840, 2160, true, true,
 		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
 		StreamShape{CopyBandwidth: bandwidth}, PriorityNormal, masterPlaylistName,
 	)
