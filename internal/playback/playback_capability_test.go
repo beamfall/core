@@ -556,7 +556,9 @@ func TestDTSHDMAPassthroughRequiresMasterAudioProfile(t *testing.T) {
 // whose single rendition is the audio-copy rung — not a full video re-encode.
 func TestAudioOnlyTranscodeDecision(t *testing.T) {
 	service, st, scope := capabilityTestService(t)
-	mediaID := importProbedMedia(t, st, "fp-audio-copy", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+	// 1.5 GB over the helper's 120-second runtime is 100 Mbit/s: well above
+	// the encoded H.264 ladder fallback and representative of a UHD remux.
+	mediaID := importProbedMediaSized(t, st, "fp-audio-copy", "mkv", "hevc", 1920, 1080, 1_500_000_000, []store.MediaFileStream{
 		videoStream("hevc", "Main 10", 0, ""),
 		audioStream(1, "truehd", 8),
 	})
@@ -581,9 +583,20 @@ func TestAudioOnlyTranscodeDecision(t *testing.T) {
 	if len(choice.Renditions) != 1 || choice.Renditions[0].ID != audioCopyRungID {
 		t.Fatalf("renditions = %v, want one %q rung", choice.Renditions, audioCopyRungID)
 	}
+	wantBandwidth := 100_000_000 + audioMuxReserve
+	if got := choice.Renditions[0].Bandwidth; got != wantBandwidth {
+		t.Fatalf("audio-copy bandwidth = %d, want source plus audio/mux allowance %d", got, wantBandwidth)
+	}
+	grant, err := service.tokens.UnverifiedGrant(choice.Token, streamtoken.TargetMediaHLS)
+	if err != nil {
+		t.Fatalf("UnverifiedGrant: %v", err)
+	}
+	if grant.HLSCopyBandwidth != wantBandwidth {
+		t.Fatalf("signed copy bandwidth = %d, want %d", grant.HLSCopyBandwidth, wantBandwidth)
+	}
 	// The audio-copy rung must drive an -c:v copy ffmpeg rendition — the rung
 	// the decision selects is the one the session builds its Rendition from.
-	rung := audioCopyRung()
+	rung := audioCopyRung(grant.HLSCopyBandwidth)
 	if !rung.CopyVideo {
 		t.Fatal("audioCopyRung must set CopyVideo so the ffmpeg rendition copies the video")
 	}

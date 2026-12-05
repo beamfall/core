@@ -105,6 +105,12 @@ type Grant struct {
 	// to tokens minted before this field existed. Meaningful only for
 	// TargetMediaHLS; ignored for every other Target.
 	AudioCopy bool `json:"audioCopy,omitempty"`
+	// HLSCopyBandwidth is the whole-stream bandwidth playbackInfo calculated for
+	// an AudioCopy rendition from the selected file. The byte layer uses this
+	// signed value when it rebuilds the master playlist, keeping the decision and
+	// served HLS claims identical. Zero preserves the legacy fallback.
+	// Meaningful only for TargetMediaHLS when AudioCopy is true.
+	HLSCopyBandwidth int `json:"hlsCopyBandwidth,omitempty"`
 	// Degraded carries the capacity-degrade verdict (ADR-0010 §6 "drop to this
 	// quality"; PANEL-16) from the playbackInfo decision — where party membership
 	// and admission are known — to the byte layer, which holds only the signed

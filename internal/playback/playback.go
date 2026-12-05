@@ -1830,7 +1830,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 			if !barred && audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov) {
 				// Video direct-plays; only audio needs transcode — copy the video and
 				// transcode only the audio, lighter than a re-encode.
-				hls, err = s.degradedAudioCopyChoice(ctx, grant, suffix, hlsAudio, expiresAt)
+				hls, err = s.degradedAudioCopyChoice(ctx, grant, suffix, hlsAudio, estimatedSourceBitrate(media, file), expiresAt)
 			} else {
 				if reason := cmp.Or(sourceVideo.fullTranscodeRefusal(ctx), policyRefusal); reason != "" {
 					return decision{media: media, verdict: "unavailable", reason: reason, streams: []StreamChoice{}, timeline: timeline, parts: parts, assets: assets, captionTracks: captionTracks, overlayApplied: true}, nil
@@ -1865,7 +1865,7 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 	// the same rung: the video is copied and only the picked track re-encoded.
 	audioTrackCopy := audio.overridesDefault() && videoCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)
 	if !barred && (audioTrackCopy || audioCopyEligible(media, file, streams, profile, selectedSubtitleIndex, ov)) {
-		hls, err := s.audioCopyChoice(ctx, grant, suffix, hlsAudio, expiresAt)
+		hls, err := s.audioCopyChoice(ctx, grant, suffix, hlsAudio, estimatedSourceBitrate(media, file), expiresAt)
 		if err != nil {
 			return decision{}, err
 		}
@@ -2298,19 +2298,20 @@ func advertisedRungHeight(media store.Media, rung Rung) int {
 // case: the master advertises the single audio-copy rendition —
 // video copied through, only audio transcoded — so there is no resolution
 // ladder (a copied stream keeps the source size by construction).
-func (s *Service) audioCopyChoice(ctx context.Context, grant streamtoken.Grant, suffix string, audio ffmpeg.AudioProfile, expiresAt time.Time) (StreamChoice, error) {
+func (s *Service) audioCopyChoice(ctx context.Context, grant streamtoken.Grant, suffix string, audio ffmpeg.AudioProfile, sourceBitrate int, expiresAt time.Time) (StreamChoice, error) {
 	grant.Target = streamtoken.TargetMediaHLS
 	// Carry the audio-only-transcode verdict into the grant so the byte layer
 	// seeds the audio-copy rung on the shared master.m3u8 fetch too, not only on
 	// audio-copy/* artifact requests (PLAY-3b residual: the master URL is shared
 	// with the standard transcode, so rung-name ordering can no longer decide it).
 	grant.AudioCopy = true
+	rung := audioCopyRung(sourceBitrate)
+	grant.HLSCopyBandwidth = rung.Bandwidth
 	grant = withHLSAudioGrant(grant, audio)
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := audioCopyRung()
 	return StreamChoice{
 		ID:         "audio-copy-" + suffix,
 		Kind:       "hls",
@@ -2354,16 +2355,17 @@ func (s *Service) degradedHLSChoice(ctx context.Context, grant streamtoken.Grant
 // the audio is transcoded — already the cheapest single-rung encode — admitted
 // over the cap for a party member via grant.Degraded. It is audioCopyChoice with
 // the degrade flag set.
-func (s *Service) degradedAudioCopyChoice(ctx context.Context, grant streamtoken.Grant, suffix string, audio ffmpeg.AudioProfile, expiresAt time.Time) (StreamChoice, error) {
+func (s *Service) degradedAudioCopyChoice(ctx context.Context, grant streamtoken.Grant, suffix string, audio ffmpeg.AudioProfile, sourceBitrate int, expiresAt time.Time) (StreamChoice, error) {
 	grant.Target = streamtoken.TargetMediaHLS
 	grant.AudioCopy = true
 	grant.Degraded = true
+	rung := audioCopyRung(sourceBitrate)
+	grant.HLSCopyBandwidth = rung.Bandwidth
 	grant = withHLSAudioGrant(grant, audio)
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := audioCopyRung()
 	return StreamChoice{
 		ID:         "audio-copy-" + suffix,
 		Kind:       "hls",

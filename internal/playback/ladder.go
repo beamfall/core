@@ -82,12 +82,22 @@ func audioOnlyRung(bandwidth int) Rung {
 // audio. Bandwidth advertises the source video rate ceiling plus the AAC
 // allowance; with no per-stream source bitrate recorded, the top ladder rung's
 // ceiling stands in as an honest upper bound.
-func audioCopyRung() Rung {
+func audioCopyRung(sourceBitrate int) Rung {
 	top := h264LadderRungs[0]
+	bandwidth := bandwidthFor(top.VideoKbps)
+	if sourceBitrate > 0 {
+		maxInt := int(^uint(0) >> 1)
+		if sourceBitrate > maxInt-audioMuxReserve {
+			sourceBitrate = maxInt
+		} else {
+			sourceBitrate += audioMuxReserve
+		}
+		bandwidth = max(bandwidth, sourceBitrate)
+	}
 	return Rung{
 		ID:        audioCopyRungID,
 		CopyVideo: true,
-		Bandwidth: bandwidthFor(top.VideoKbps),
+		Bandwidth: bandwidth,
 	}
 }
 

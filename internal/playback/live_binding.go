@@ -38,6 +38,7 @@ type setupInputs struct {
 	videoWidth, videoHeight                  int
 	duration, burnSubtitle                   int
 	audioCopy, degraded, composed, audioOnly bool
+	copyBandwidth                            int
 	caps                                     ladderCaps
 	video                                    VideoSignal
 	audio                                    ffmpeg.AudioProfile
@@ -50,6 +51,7 @@ func (x setupInputs) matches(y setupInputs) bool {
 		x.duration == y.duration && x.burnSubtitle == y.burnSubtitle &&
 		x.audioCopy == y.audioCopy && x.degraded == y.degraded &&
 		x.composed == y.composed && x.audioOnly == y.audioOnly &&
+		x.copyBandwidth == y.copyBandwidth &&
 		x.caps == y.caps && x.video == y.video && audioProfilesEqual(x.audio, y.audio) &&
 		equalOptionalInt(x.stream, y.stream) && x.adjust == y.adjust
 }

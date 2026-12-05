@@ -274,6 +274,31 @@ func TestAudioCopySelectionServesCopyVideoRung(t *testing.T) {
 	}
 }
 
+func TestAudioCopyMasterUsesSignedHighBitrate(t *testing.T) {
+	t.Parallel()
+	sessions := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+	defer sessions.Close()
+	key := SessionKey{SessionID: "session-high-bitrate", MediaID: "media-alpha"}
+	const bandwidth = 100_256_000
+
+	artifact, err := sessions.LiveArtifactShaped(
+		context.Background(), key, fakeSourcePath, 120, 3840, 2160, true, false,
+		ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil,
+		StreamShape{CopyBandwidth: bandwidth}, PriorityNormal, masterPlaylistName,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer artifact.Release()
+	data, err := os.ReadFile(artifact.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); !strings.Contains(got, "BANDWIDTH=100256000") {
+		t.Fatalf("master did not preserve the signed copied-video bandwidth:\n%s", got)
+	}
+}
+
 func TestSessionRenditionCarriesAudioProfile(t *testing.T) {
 	t.Parallel()
 	transcoder := &fakeTranscoder{}

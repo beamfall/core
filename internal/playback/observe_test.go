@@ -143,7 +143,7 @@ func TestPlayObservationKeepsSourceBitrateForCopiedVideo(t *testing.T) {
 		t.Fatalf("Info returned error: %v", err)
 	}
 	source, _ := service.PlayObservation(scope.SessionID, "media-alpha")
-	copied := audioCopyRung()
+	copied := audioCopyRung(0)
 	session := &hlsSession{rungs: []Rung{copied}, started: true, deliveredRung: copied.ID, lastAccess: service.now().Add(time.Second)}
 	service.sessions = newTestSessionsInDir(t, nil, t.TempDir(), time.Now)
 	service.sessions.sessions[SessionKey{SessionID: scope.SessionID, MediaID: "media-alpha"}] = session

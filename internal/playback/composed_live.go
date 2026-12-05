@@ -36,6 +36,9 @@ type StreamShape struct {
 	// Media is audio-class, so any picture stream it carries is embedded art,
 	// not video to re-encode. A composed picture still takes precedence.
 	AudioOnly bool
+	// CopyBandwidth is the signed whole-stream bandwidth for an AudioCopy
+	// rendition. Zero retains the legacy fallback.
+	CopyBandwidth int
 	// AudioSource is the source audio stream the session maps
 	// (AudioSourceStream). It sizes the audio-only rung's BANDWIDTH to match
 	// what the mint advertised (CORE-1849). The zero value takes the worst
@@ -72,6 +75,7 @@ func StreamShapeFromGrant(grant streamtoken.Grant, media store.Media) StreamShap
 		ComposedPicture: grant.ComposedPicture,
 		Adjust:          grantAudioAdjust(grant),
 		AudioOnly:       media.Class == store.MediaClassAudio,
+		CopyBandwidth:   grant.HLSCopyBandwidth,
 	}
 }
 

@@ -1194,7 +1194,8 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 		videoWidth: videoWidth, videoHeight: videoHeight,
 		duration: durationSeconds, burnSubtitle: burnSubtitleIndex,
 		audioCopy: audioCopy, degraded: degraded, composed: shape.ComposedPicture, audioOnly: shape.AudioOnly,
-		caps: caps, video: sourceVideo, audio: audioProfile, stream: audioStreamIndex, adjust: shape.Adjust,
+		copyBandwidth: shape.CopyBandwidth,
+		caps:          caps, video: sourceVideo, audio: audioProfile, stream: audioStreamIndex, adjust: shape.Adjust,
 	}
 	claim, err := b.claimSetup(ctx, source, inputs)
 	if err != nil {
@@ -1252,7 +1253,7 @@ func (b *LiveBinding) prepare(ctx context.Context, src string, durationSeconds, 
 			return nil, nil, errSetupUnavailable
 		}
 		audioOnlyPeak := audioOnlyBandwidth(audioProfile, shape.AudioSource, !shape.Adjust.IsZero())
-		prepared, preparedScratch, err = s.session(ctx, b, source, durationSeconds, timeline, videoWidth, videoHeight, audioCopy, degraded, caps, sourceVideo, burnSubtitleIndex, shape.BurnSubtitleText, audioProfile, audioStreamIndex, claim.picture, shape.Adjust, shape.AudioOnly, shape.AudioSource, audioOnlyPeak, shape.Encrypted, b.library, priority)
+		prepared, preparedScratch, err = s.session(ctx, b, source, durationSeconds, timeline, videoWidth, videoHeight, audioCopy, degraded, shape.CopyBandwidth, caps, sourceVideo, burnSubtitleIndex, shape.BurnSubtitleText, audioProfile, audioStreamIndex, claim.picture, shape.Adjust, shape.AudioOnly, shape.AudioSource, audioOnlyPeak, shape.Encrypted, b.library, priority)
 		if !errors.Is(err, errDurationChanged) {
 			return prepared, preparedScratch, err
 		}
@@ -1669,7 +1670,7 @@ func (s *Sessions) transcodeLatencyBudget(session *hlsSession, path string) time
 // non-zero adjust stretches durationSeconds (a source duration) onto the
 // adjusted output timeline and, without a picture, offers the single
 // audio-only rung. audioOnly (an audio-class Media) offers that rung too.
-func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sourceCapture, durationSeconds int, timeline *keyframeTimeline, videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, burnText bool, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, picture *ComposedPicture, adjust ffmpeg.AudioAdjust, audioOnly bool, audioSourceStream store.MediaFileStream, audioOnlyPeak int, secure *EncryptedSource, library store.LibraryID, priority Priority) (*hlsSession, *scratchPath, error) {
+func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sourceCapture, durationSeconds int, timeline *keyframeTimeline, videoWidth, videoHeight int, audioCopy, degraded bool, copyBandwidth int, caps ladderCaps, sourceVideo VideoSignal, burnSubtitleIndex int, burnText bool, audioProfile ffmpeg.AudioProfile, audioStreamIndex *int, picture *ComposedPicture, adjust ffmpeg.AudioAdjust, audioOnly bool, audioSourceStream store.MediaFileStream, audioOnlyPeak int, secure *EncryptedSource, library store.LibraryID, priority Priority) (*hlsSession, *scratchPath, error) {
 	key, src := binding.session.key, source.path
 	sourceInfo, sourceGeneration := source.info, source.generation
 	var discard, predecessor *sessionTeardown
@@ -1713,7 +1714,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		caps.HEVC = false
 		caps.HEVCMaxHeight = 0
 	}
-	requestedRungs := rungsForSession(videoWidth, videoHeight, audioCopy, degraded, caps)
+	requestedRungs := rungsForSession(videoWidth, videoHeight, audioCopy, degraded, copyBandwidth, caps)
 	if picture != nil {
 		rung, err := composedLiveRung(caps)
 		if err != nil {
@@ -1724,7 +1725,7 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		requestedRungs = []Rung{audioOnlyRung(audioOnlyPeak)}
 	} else if !adjust.IsZero() {
 		// Video-class karaoke adjustment re-encodes video so tempo/pitch stay in sync.
-		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, caps)
+		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, 0, caps)
 	}
 	sourceDuration := durationSeconds
 	durationSeconds = adjust.OutputSeconds(sourceDuration)
@@ -1925,10 +1926,10 @@ func audioProfilesEqual(a, b ffmpeg.AudioProfile) bool {
 	}
 }
 
-func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps) []Rung {
+func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, copyBandwidth int, caps ladderCaps) []Rung {
 	rungs := rungsForLadder(videoWidth, videoHeight, caps)
 	if audioCopy {
-		rungs = []Rung{audioCopyRung()}
+		rungs = []Rung{audioCopyRung(copyBandwidth)}
 	}
 	// Capacity-degrade: cap to the single lowest rung so
 	// the session advertises one rendition (also honors §8: one rendition per

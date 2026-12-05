@@ -2,6 +2,19 @@ package playback
 
 import "testing"
 
+func TestAudioCopyRungAdvertisesKnownSourceBitrate(t *testing.T) {
+	fallback := bandwidthFor(h264LadderRungs[0].VideoKbps)
+	if got := audioCopyRung(0).Bandwidth; got != fallback {
+		t.Fatalf("unknown source bandwidth = %d, want legacy fallback %d", got, fallback)
+	}
+	if got, want := audioCopyRung(100_000_000).Bandwidth, 100_000_000+audioMuxReserve; got != want {
+		t.Fatalf("high-bitrate source bandwidth = %d, want %d", got, want)
+	}
+	if got := audioCopyRung(1_000_000).Bandwidth; got != fallback {
+		t.Fatalf("low-bitrate source bandwidth = %d, want fallback floor %d", got, fallback)
+	}
+}
+
 func TestRungsForNeverAdvertiseAboveTheSource(t *testing.T) {
 	cases := []struct {
 		name          string
