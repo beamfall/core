@@ -294,15 +294,15 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-web-${{ hashFiles('internal/web/app/package-lock.json') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-web-all-${{ hashFiles('internal/web/app/package-lock.json') }}
 
       - name: Install web dependencies
         working-directory: internal/web/app
         run: npm ci
 
-      - name: Install Playwright browser
+      - name: Install Playwright browsers
         working-directory: internal/web/app
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Full web E2E
         run: script/run-with-evidence.sh --label web-e2e-full -- make web-e2e-full
