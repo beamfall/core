@@ -12,6 +12,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 // PluginTrustState is advisory integrity standing. It never decides whether a
@@ -66,6 +68,9 @@ type ArtifactTrustEnvelope struct {
 	ChecksVersion            string
 	RegistryKeyID            string
 	RegistryCountersignature string
+	// SignatureExtension is an optional, strictly parsed future-signature seam.
+	// It cannot replace either active Ed25519 signature.
+	SignatureExtension *signatureagility.Container
 }
 
 type artifactManifest struct {
@@ -82,10 +87,11 @@ type authorSignedArtifact struct {
 }
 
 type countersignedArtifact struct {
-	AuthorSigned             authorSignedArtifact `json:"author_signed"`
-	ChecksVersion            string               `json:"checks_version"`
-	RegistryKeyID            string               `json:"registry_key_id"`
-	RegistryCountersignature string               `json:"registry_countersignature"`
+	AuthorSigned             authorSignedArtifact        `json:"author_signed"`
+	ChecksVersion            string                      `json:"checks_version"`
+	RegistryKeyID            string                      `json:"registry_key_id"`
+	RegistryCountersignature string                      `json:"registry_countersignature"`
+	SignatureExtension       *signatureagility.Container `json:"signature_extension,omitempty"`
 }
 
 // AssessPluginTrust verifies cached bytes without network, filesystem,
@@ -111,6 +117,7 @@ func AssessPluginTrust(artifact, envelopeJSON []byte, roots PluginTrustRoots, re
 		ChecksVersion:            envelope.ChecksVersion,
 		RegistryKeyID:            envelope.RegistryKeyID,
 		RegistryCountersignature: envelope.RegistryCountersignature,
+		SignatureExtension:       envelope.SignatureExtension,
 	}, roots, revokedAuthorKeyIDs)
 }
 
@@ -125,6 +132,9 @@ func AssessArtifactTrust(
 ) PluginTrustAssessment {
 	if envelope == nil {
 		return trustAssessment(PluginUnsigned)
+	}
+	if envelope.SignatureExtension != nil && envelope.SignatureExtension.Validate() != nil {
+		return trustAssessment(PluginTampered)
 	}
 	if !validArtifactTrustEnvelope(*envelope) {
 		return trustAssessment(PluginTampered)
@@ -199,6 +209,9 @@ func validTrustEnvelope(envelope countersignedArtifact) bool {
 		envelope.AuthorSigned.AuthorSignature == "" || envelope.ChecksVersion == "" || envelope.RegistryKeyID == "" || envelope.RegistryCountersignature == "" {
 		return false
 	}
+	if envelope.SignatureExtension != nil && envelope.SignatureExtension.Validate() != nil {
+		return false
+	}
 	return validArtifactHash(manifest.ArtifactSHA256)
 }
 
@@ -241,8 +254,12 @@ func requireExactTrustEnvelopeKeys(raw []byte) error {
 	if err := json.Unmarshal(raw, &outer); err != nil {
 		return err
 	}
-	if !hasExactJSONKeys(outer, "author_signed", "checks_version", "registry_key_id", "registry_countersignature") {
+	if !hasExactJSONKeys(outer, "author_signed", "checks_version", "registry_key_id", "registry_countersignature") &&
+		!hasExactJSONKeys(outer, "author_signed", "checks_version", "registry_key_id", "registry_countersignature", "signature_extension") {
 		return errors.New("plugin trust envelope has invalid keys")
+	}
+	if extension, present := outer["signature_extension"]; present && bytes.Equal(bytes.TrimSpace(extension), []byte("null")) {
+		return errors.New("plugin trust signature extension must not be null")
 	}
 
 	var signed map[string]json.RawMessage

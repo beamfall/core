@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 const pluginTrustManifestSHA256 = "e2dd6bc0a650be8fc43d5e14986876b6b5a28ce7eaef3bf714e1ae71415cbd60"
@@ -62,6 +64,42 @@ func TestAssessPluginTrustProducerVectors(t *testing.T) {
 				t.Fatalf("assessment = %#v, want %#v", got, want[vector.Expected])
 			}
 		})
+	}
+}
+
+func TestAssessPluginTrustOptionalSignatureExtension(t *testing.T) {
+	keys, vectors := loadTrustContract(t)
+	roots := contractTrustRoots(t, keys)
+	valid := findTrustVector(t, vectors, "valid")
+	artifact := decodeTrustArtifact(t, valid)
+	var envelope countersignedArtifact
+	if err := decodeTrustEnvelope(valid.Envelope, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope.SignatureExtension = &signatureagility.Container{Version: 1, Signatures: []signatureagility.Entry{{
+		Algorithm: signatureagility.AlgorithmEd25519,
+		KeyID:     "plugin-ed25519-2026",
+		Signature: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
+	}}}
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := AssessPluginTrust(artifact, encoded, roots, nil); got != trustAssessment(PluginTrusted) {
+		t.Fatalf("valid optional extension changed legacy assessment: %#v", got)
+	}
+
+	malformed := mutateTrustEnvelope(t, valid.Envelope, func(object map[string]any) {
+		object["signature_extension"] = map[string]any{"version": 0, "signatures": []any{}}
+	})
+	if got := AssessPluginTrust(artifact, malformed, roots, nil); got != trustAssessment(PluginTampered) {
+		t.Fatalf("malformed extension assessment = %#v, want Tampered", got)
+	}
+	nullExtension := mutateTrustEnvelope(t, valid.Envelope, func(object map[string]any) {
+		object["signature_extension"] = nil
+	})
+	if got := AssessPluginTrust(artifact, nullExtension, roots, nil); got != trustAssessment(PluginTampered) {
+		t.Fatalf("null extension assessment = %#v, want Tampered", got)
 	}
 }
 
@@ -243,10 +281,23 @@ func TestAssessArtifactTrustReusesOfflineSignatureChain(t *testing.T) {
 	if got := AssessArtifactTrust(artifact, manifest, envelope, roots, nil); got != trustAssessment(PluginTrusted) {
 		t.Fatalf("trusted assessment = %#v", got)
 	}
+	envelope.SignatureExtension = &signatureagility.Container{Version: 1, Signatures: []signatureagility.Entry{{
+		Algorithm: signatureagility.AlgorithmEd25519,
+		KeyID:     "future-author-key",
+		Signature: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)),
+	}}}
+	if got := AssessArtifactTrust(artifact, manifest, envelope, roots, nil); got != trustAssessment(PluginTrusted) {
+		t.Fatalf("valid optional extension changed legacy assessment: %#v", got)
+	}
 	tampered := *envelope
 	tampered.AuthorSignature = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, ed25519.SignatureSize))
 	if got := AssessArtifactTrust(artifact, manifest, &tampered, roots, nil); got != trustAssessment(PluginTampered) {
 		t.Fatalf("tampered assessment = %#v", got)
+	}
+	malformed := *envelope
+	malformed.SignatureExtension = &signatureagility.Container{Version: 0, Signatures: envelope.SignatureExtension.Signatures}
+	if got := AssessArtifactTrust(artifact, manifest, &malformed, roots, nil); got != trustAssessment(PluginTampered) {
+		t.Fatalf("malformed extension assessment = %#v, want Tampered", got)
 	}
 }
 

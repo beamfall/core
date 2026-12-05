@@ -11,10 +11,11 @@
 // path reject an unsigned or tampered server artifact before
 // applying it.
 //
-// Leaf package: stdlib only, no internal imports (arch §4).
+// The package depends only on the signatureagility crypto leaf inside Core.
 package release
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -23,6 +24,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/beamfall/core/internal/signatureagility"
 )
 
 // Artifact is one signed release file: its name and lowercase-hex SHA-256.
@@ -43,6 +46,34 @@ type Manifest struct {
 	InvocationID string     `json:"invocationId,omitempty"`
 	Artifacts    []Artifact `json:"artifacts"`
 	Signature    string     `json:"signature,omitempty"`
+	// SignatureExtension carries optional algorithm-agile signatures. It is
+	// deliberately excluded from SigningBytes and cannot replace Signature;
+	// current acceptance continues to require the pinned Ed25519 signature.
+	SignatureExtension *signatureagility.Container `json:"signatureExtension,omitempty"`
+}
+
+// UnmarshalJSON preserves the legacy manifest decoder while making a present
+// signatureExtension fail closed. encoding/json otherwise maps an explicit
+// null pointer to nil, making a malformed present extension indistinguishable
+// from an absent extension.
+func (m *Manifest) UnmarshalJSON(raw []byte) error {
+	if err := signatureagility.RejectDuplicateJSONKeys(raw); err != nil {
+		return fmt.Errorf("release: duplicate or malformed JSON: %w", err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		return err
+	}
+	if extension, present := members["signatureExtension"]; present && bytes.Equal(bytes.TrimSpace(extension), []byte("null")) {
+		return fmt.Errorf("release: signatureExtension must not be null")
+	}
+	type manifestWire Manifest
+	var decoded manifestWire
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	*m = Manifest(decoded)
+	return nil
 }
 
 // normalized returns a copy with Artifacts sorted by name and Signature
@@ -92,6 +123,11 @@ func Sign(seed []byte, m Manifest) (string, error) {
 // fail-closed gate: an empty pub, an empty/garbled signature, or a payload that
 // does not match all refuse with a non-nil error.
 func Verify(pub ed25519.PublicKey, m Manifest) error {
+	if m.SignatureExtension != nil {
+		if err := m.SignatureExtension.Validate(); err != nil {
+			return fmt.Errorf("release: refused — invalid signature extension: %w", err)
+		}
+	}
 	if len(pub) != ed25519.PublicKeySize {
 		return fmt.Errorf("release: refused — no usable verification key")
 	}

@@ -107,6 +107,17 @@
       "knownDrift": []
     },
     {
+      "boundary": "signature-agility",
+      "producer": "beamfall",
+      "artifact": "contracts/signature-agility/v1/",
+      "version": "1.0.0",
+      "activeArtifactVersion": "1.0.0",
+      "license": "AGPL",
+      "consumers": ["beamfall", "beamfall-cloud"],
+      "conformanceTest": "internal/signatureagility/container_test.go",
+      "knownDrift": []
+    },
+    {
       "boundary": "visualsync-smart-preset",
       "producer": "beamfall",
       "artifact": "contracts/visualsync/smartpreset/v1/schema.json + contracts/visualsync/smartpreset/v1/curve-fixtures.json",
