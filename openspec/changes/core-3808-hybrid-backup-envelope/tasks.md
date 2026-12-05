@@ -1,14 +1,14 @@
 ## 1. Contract and key persistence
 
 - [x] 1.1 Specify the versioned hybrid suite, authenticated context and dual-read migration
-- [ ] 1.2 Derive the hybrid recipient from the existing human Backup Key with domain separation
-- [ ] 1.3 Persist the additive public hybrid recipient and bind it to the legacy public key
+- [x] 1.2 Derive the hybrid recipient from the existing human Backup Key with domain separation
+- [x] 1.3 Persist the additive public hybrid recipient and bind it to the legacy public key
 
 ## 2. Envelope implementation
 
-- [ ] 2.1 Write hybrid HPKE wraps for newly provisioned context-bound backups and Backup Sets
-- [ ] 2.2 Restore BBK1 v1-v3 and the new hybrid version without rewriting old ciphertext
-- [ ] 2.3 Fail closed on unknown suites, mixed fields, key substitution, downgrade and truncation
+- [x] 2.1 Write hybrid HPKE wraps for newly provisioned context-bound backups and Backup Sets
+- [x] 2.2 Restore BBK1 v1-v3 and the new hybrid version without rewriting old ciphertext
+- [x] 2.3 Fail closed on unknown suites, mixed fields, key substitution, downgrade and truncation
 
 ## 3. Evidence
 

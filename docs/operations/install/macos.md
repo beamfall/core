@@ -150,6 +150,12 @@ owns `DIR`'s parent folder. Follow the canonical
 [backup runbook](../../security/runbooks/backup-restore.md) and [offline recovery](../restore.md)
 for verification, keys, and restore paths before reloading it.
 
+Installations created before hybrid backup recipients can opt in without rewriting old
+backups. With the agent unloaded, run
+`beamfall backup upgrade-key -data-dir DIR --key 'BACKUP-KEY'`, then reload the agent. The
+command first verifies the key against the installed legacy recipient and stores public
+recipient material only.
+
 ## Uninstall
 
 Unload the LaunchAgent with the bootout command above, then remove its plist and

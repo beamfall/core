@@ -26,6 +26,9 @@ func backup(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) > 0 && args[0] == "inspect" {
 		return backupInspect(args[1:], stdout)
 	}
+	if len(args) > 0 && args[0] == "upgrade-key" {
+		return backupUpgradeKey(args[1:], stdout)
+	}
 
 	var opts cliHTTPOptions
 	var dest string
@@ -59,16 +62,50 @@ func backup(ctx context.Context, args []string, stdout io.Writer) error {
 	return nil
 }
 
+func backupUpgradeKey(args []string, stdout io.Writer) error {
+	keyText, args, err := extractHiddenKey(args)
+	if err != nil {
+		return err
+	}
+	var dataDir string
+	fs := commandFlagSet("beamfall backup upgrade-key", stdout)
+	fs.StringVar(&dataDir, "data-dir", "", "Beamfall data directory")
+	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if strings.TrimSpace(dataDir) == "" {
+		return fmt.Errorf("--data-dir is required")
+	}
+	if strings.TrimSpace(keyText) == "" {
+		return fmt.Errorf("--key is required")
+	}
+	key, err := backupcore.ParseBackupKey(keyText)
+	if err != nil {
+		return fmt.Errorf("invalid --key")
+	}
+	if _, err := backupcore.UpgradePublicWrapKey(dataDir, key); err != nil {
+		return err
+	}
+	if stdout != nil {
+		_, _ = fmt.Fprintln(stdout, "backup recipient upgraded to the hybrid suite")
+	}
+	return nil
+}
+
 func backupInspect(args []string, stdout io.Writer) error {
 	keyText, args, err := extractHiddenKey(args)
 	if err != nil {
 		return err
 	}
 
-	var inputPath, outputPath string
+	var inputPath, outputPath, backupID string
 	fs := commandFlagSet("beamfall backup inspect (debug-only)", stdout)
 	fs.StringVar(&inputPath, "input", "", "encrypted backup input path")
 	fs.StringVar(&outputPath, "output", "", "decrypted output path")
+	fs.StringVar(&backupID, "backup-id", "", "immutable backup ID for context-bound envelopes")
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err
 	}
@@ -109,7 +146,12 @@ func backupInspect(args []string, stdout io.Writer) error {
 		}
 	}()
 
-	info, err := backupcore.InspectEnvelope(key, src, dst)
+	var info backupcore.EnvelopeInfo
+	if backupID == "" {
+		info, err = backupcore.InspectEnvelope(key, src, dst)
+	} else {
+		info, err = backupcore.InspectEnvelopeWithID(key, backupID, src, dst)
+	}
 	if err != nil {
 		return err
 	}
@@ -124,14 +166,22 @@ func backupInspect(args []string, stdout io.Writer) error {
 	if stdout == nil {
 		return nil
 	}
+	senderFingerprint := ""
+	if info.WrapSuite == "" && info.Version >= 2 {
+		senderFingerprint = info.EphemeralSenderPublicKey.Fingerprint()
+	}
 	return json.NewEncoder(stdout).Encode(struct {
 		Version                       int    `json:"version"`
+		WrapSuite                     string `json:"wrap_suite,omitempty"`
 		RecipientKeyFingerprint       string `json:"recipient_key_fingerprint"`
-		EphemeralSenderKeyFingerprint string `json:"ephemeral_sender_key_fingerprint"`
+		HybridRecipientKeyFingerprint string `json:"hybrid_recipient_key_fingerprint,omitempty"`
+		EphemeralSenderKeyFingerprint string `json:"ephemeral_sender_key_fingerprint,omitempty"`
 	}{
 		Version:                       info.Version,
+		WrapSuite:                     info.WrapSuite,
 		RecipientKeyFingerprint:       info.RecipientKeyFingerprint,
-		EphemeralSenderKeyFingerprint: info.EphemeralSenderPublicKey.Fingerprint(),
+		HybridRecipientKeyFingerprint: info.HybridRecipientFingerprint,
+		EphemeralSenderKeyFingerprint: senderFingerprint,
 	})
 }
 

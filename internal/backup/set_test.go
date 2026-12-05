@@ -31,7 +31,7 @@ func (w *barrierWriter) Write(p []byte) (int, error) {
 	return w.dst.Write(p)
 }
 
-func TestSealDirectoryRoundTripUsesEnvelopeV2(t *testing.T) {
+func TestSealDirectoryRoundTripUsesEnvelopeV4(t *testing.T) {
 	key, err := MintBackupKey()
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +53,8 @@ func TestSealDirectoryRoundTripUsesEnvelopeV2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, want) || len(raw) < 5 || string(raw[:4]) != bbk1Magic || raw[4] != bbk1VersionV2 {
-		t.Fatal("sealed directory is not an opaque BBK1 v2 envelope")
+	if bytes.Contains(raw, want) || len(raw) < 5 || string(raw[:4]) != bbk1Magic || raw[4] != bbk1VersionV4 {
+		t.Fatal("sealed directory is not an opaque BBK1 v4 envelope")
 	}
 	restore := filepath.Join(t.TempDir(), "restored")
 	if _, err := OpenDirectory(context.Background(), key, envelope, restore); err != nil {

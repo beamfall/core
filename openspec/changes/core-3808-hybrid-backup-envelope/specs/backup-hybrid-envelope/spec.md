@@ -17,6 +17,11 @@ material SHALL remain outside persistent server state except for the existing co
 - **WHEN** an existing installation has only its legacy X25519 public recipient
 - **THEN** it can keep writing and restoring legacy envelopes without inventing a hybrid key
 
+#### Scenario: An owner upgrades a legacy recipient explicitly
+
+- **WHEN** the stopped server's owner supplies the matching saved Backup Key to the offline upgrade command
+- **THEN** the server adds only the derived public hybrid recipient, rejects a non-matching key, and does not rewrite historical ciphertext
+
 ### Requirement: The hybrid suite is versioned and context bound
 
 The hybrid envelope SHALL identify one fixed ML-KEM-768 + X25519 HPKE suite using HKDF-SHA-256 and
@@ -61,7 +66,9 @@ or unwrappable without modifying the source envelope.
 
 The hybrid recipient derivation, DEK wrap and DEK unwrap SHALL have deterministic size limits and a
 focused benchmark. The implementation SHALL avoid work proportional to the backup payload size and
-SHALL document its fixed envelope overhead and measured time/allocations before merge.
+SHALL document its fixed envelope overhead and measured time/allocations before merge. On the
+single-core slower-NAS benchmark profile, wrap and unwrap SHALL each remain within 50 ms/op and
+256 KiB/op.
 
 #### Scenario: Large backup does not amplify wrap work
 

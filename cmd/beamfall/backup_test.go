@@ -37,6 +37,7 @@ func TestBackupInspectDecryptsOnlyToExplicitOutput(t *testing.T) {
 		"inspect",
 		"--input", inputPath,
 		"--output", outputPath,
+		"--backup-id", "inspect-fixture",
 		"--key", key.Display(),
 	}, &stdout)
 	if err != nil {
@@ -60,7 +61,7 @@ func TestBackupInspectDecryptsOnlyToExplicitOutput(t *testing.T) {
 	if strings.Contains(stdout.String(), "inspect plaintext") || strings.Contains(stdout.String(), key.Display()) {
 		t.Fatalf("stdout exposed secret material: %q", stdout.String())
 	}
-	for _, field := range []string{`"version":`, `"recipient_key_fingerprint":`, `"ephemeral_sender_key_fingerprint":`} {
+	for _, field := range []string{`"version":4`, `"wrap_suite":`, `"recipient_key_fingerprint":`, `"hybrid_recipient_key_fingerprint":`} {
 		if !strings.Contains(stdout.String(), field) {
 			t.Errorf("stdout missing safe metadata %s: %q", field, stdout.String())
 		}
@@ -141,6 +142,7 @@ func TestBackupInspectWrongKeyPreservesErrUnwrapAndRemovesOutput(t *testing.T) {
 		"inspect",
 		"--input", inputPath,
 		"--output", outputPath,
+		"--backup-id", "inspect-fixture",
 		"--key", wrongKey.Display(),
 	}, &stdout)
 	if !errors.Is(err, libencrypt.ErrUnwrap) {
@@ -167,6 +169,51 @@ func TestBackupInspectHelpIsDebugOnlyAndHidesKeyFlag(t *testing.T) {
 	}
 	if strings.Contains(help, "--key") {
 		t.Fatalf("help exposed hidden key input flag: %q", help)
+	}
+}
+
+func TestBackupUpgradeKeyAddsHybridRecipientAndRejectsSubstitution(t *testing.T) {
+	key, err := backupcore.MintBackupKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := key.PublicWrapKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := backupcore.ParsePublicWrapKey(public.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	if _, err := backupcore.StorePublicWrapKey(dataDir, legacy); err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := backupcore.MintBackupKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backup(context.Background(), []string{
+		"upgrade-key", "--data-dir", dataDir, "--key", wrong.Display(),
+	}, io.Discard); err == nil {
+		t.Fatal("recipient substitution was accepted")
+	}
+	loaded, err := backupcore.LoadPublicWrapKey(dataDir)
+	if err != nil || loaded.HasHybrid() {
+		t.Fatalf("failed upgrade changed legacy recipient: %+v, %v", loaded, err)
+	}
+	var stdout bytes.Buffer
+	if err := backup(context.Background(), []string{
+		"upgrade-key", "--data-dir", dataDir, "--key", key.Display(),
+	}, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = backupcore.LoadPublicWrapKey(dataDir)
+	if err != nil || !loaded.HasHybrid() {
+		t.Fatalf("hybrid recipient not installed: %+v, %v", loaded, err)
+	}
+	if strings.Contains(stdout.String(), key.Display()) {
+		t.Fatal("upgrade output exposed the Backup Key")
 	}
 }
 

@@ -18,6 +18,15 @@ The suite identifier, envelope version, recipient public key and fingerprint, an
 context are authenticated. Unknown suites, mixed recipient material, downgrade edits, key
 substitution, malformed lengths and truncated hybrid ciphertext fail before plaintext is returned.
 
+## Fixed-size and performance budget
+
+- The serialized hybrid public recipient is 1,216 bytes (1,184-byte ML-KEM-768 key plus 32-byte
+  X25519 key).
+- A v4 wrapped DEK is exactly 1,168 bytes (1,120-byte hybrid encapsulation plus the 32-byte DEK and
+  16-byte AES-GCM tag), 1,076 bytes more than the 92-byte v3 wrap. Payload framing is unchanged.
+- On the single-core slower-NAS benchmark profile, DEK wrap and unwrap are each budgeted at no more
+  than 50 ms/op and 256 KiB/op. The benchmark is fixed-size and excludes payload streaming.
+
 ## Compatibility
 
 - No existing ciphertext is rewritten or deleted.

@@ -379,7 +379,7 @@ func assertActivePublicKey(t *testing.T, dataDir string, key BackupKey) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got.Bytes(), want.Bytes()) {
+	if !got.Equal(want) {
 		t.Fatal("installed public wrap key is not the expected key's")
 	}
 }
