@@ -41,7 +41,7 @@ HARNESS_DEADLINE_SECONDS=$((90 * ceiling_scale))
 # Runner timer for the INT and TERM cases, and the smoke absolute ceiling for every case: past the
 # harness deadline, so neither can race the signal.
 SIGNAL_RUNNER_TIMEOUT_SECONDS=$((HARNESS_DEADLINE_SECONDS + 60 * ceiling_scale))
-# Ceiling for a retired process to disappear.
+# Ceiling for the supervisor to confirm that a process has retired.
 EXIT_WAIT_SECONDS=$((30 * ceiling_scale))
 # Full runner's post-SIGKILL group wait, in its 0.05s ticks (30s per ceiling unit).
 KILL_WAIT_TICKS=$((600 * ceiling_scale))
@@ -95,7 +95,7 @@ case_groups() {
 }
 
 group_alive() {
-  ps -A -o pgid= | awk -v g="$1" '$1 == g { found = 1 } END { exit !found }'
+  ! python3 "${ROOT}/script/test-process-supervisor.py" --group-retired "$1"
 }
 
 # SIGKILLs every process group a case recorded. Each fake process records its own group, so the
@@ -181,16 +181,16 @@ for s in held:
 ' "$1"
 }
 
-assert_process_gone() {
+assert_process_retired() {
   local pid="$1" label="$2" deadline=$((SECONDS + EXIT_WAIT_SECONDS))
-  while kill -0 "${pid}" 2>/dev/null && [[ "${SECONDS}" -lt "${deadline}" ]]; do
+  until python3 "${ROOT}/script/test-process-supervisor.py" --pid-retired "${pid}"; do
+    if [[ "${SECONDS}" -ge "${deadline}" ]]; then
+      bad "${label} survived or could not be inspected"
+      return
+    fi
     sleep 0.02
   done
-  if kill -0 "${pid}" 2>/dev/null; then
-    bad "${label} survived"
-  else
-    ok "${label} retired"
-  fi
+  ok "${label} retired"
 }
 
 mkdir -p "${TMP}/bin"
@@ -249,6 +249,10 @@ printf '%s\n' "${invocation}" >"${metadata}/invocations"
 printf '%s\n' "$@" >>"${metadata}/args"
 printf '%s\n' "${BEAMFALL_E2E_URL:-}" >"${metadata}/url"
 printf '%s\n' "${BEAMFALL_WEB_E2E_SMOKE_GATE:-}" >"${metadata}/smoke-gate"
+if [[ -n "${BEAMFALL_GATE_CAPACITY_FD:-}" ]]; then
+  python3 -c 'import os, sys; os.fstat(int(sys.argv[1]))' "${BEAMFALL_GATE_CAPACITY_FD}"
+  printf '%s\n' "${invocation}" >>"${metadata}/capacity-valid"
+fi
 # CORE-0014: the group this invocation runs in (the supervisor's session), so the harness can reap
 # it when a case is killed at the deadline.
 ps -o pgid= -p "$$" | tr -d ' ' >"${metadata}/npm-${invocation}.group"
@@ -331,8 +335,17 @@ run_case() {
   # CORE-1063: the load-attribution threshold defaults far above any real host load so the hang
   # cases stay hangs on a loaded machine; 0 makes every watchdog timeout load-attributed.
   local load_attribution="${5:-1000000}"
+  local supervisor_signal_grace="${6:-1}"
+  local owner_identity_delay="${7:-0}"
+  local inherited_capacity_fd="${9:-}"
+  local signal_before_ready="${10:-}"
+  local session_file_delay="${11:-0}"
   local runner="${ROOT}/script/web-ui-e2e-${runner_name}.sh"
-  local case_dir="${TMP}/${runner_name}-${mode}-${signal:-none}${5:+-load${5}}"
+  local case_dir="${TMP}/${runner_name}-${mode}-${signal:-none}${5:+-load${5}}${6:+-grace${6}}${7:+-delay${7}}"
+  local launch_barrier=""
+  if [[ "${signal_before_ready}" == 1 ]]; then
+    launch_barrier="${case_dir}/launch-barrier"
+  fi
   local runner_pid watchdog_pid status=0 pid_file pid pgid deadline
   local runner_timeout_seconds="${LONG_RUNNER_TIMEOUT_SECONDS}"
   # Only the silent hang case without a signal tests the runner's timer. The INT and TERM cases
@@ -344,6 +357,9 @@ run_case() {
     runner_timeout_seconds="${HANG_RUNNER_TIMEOUT_SECONDS}"
   elif [[ "${mode}" == slow ]]; then
     runner_timeout_seconds="${SLOW_STALL_SECONDS}"
+  fi
+  if [[ -n "${8:-}" ]]; then
+    runner_timeout_seconds="$8"
   fi
   mkdir -p "${case_dir}/metadata" "${case_dir}/output"
   CURRENT_CASE_DIR="${case_dir}"
@@ -379,6 +395,12 @@ run_case() {
     BEAMFALL_WEB_E2E_RUNNER_TIMEOUT_SECONDS="${runner_timeout_seconds}" \
     BEAMFALL_WEB_E2E_RUNNER_CEILING_SECONDS="${SIGNAL_RUNNER_TIMEOUT_SECONDS}" \
     BEAMFALL_WEB_E2E_LOAD_ATTRIBUTION_PER_CPU="${load_attribution}" \
+    BEAMFALL_PROCESS_SUPERVISOR_SIGNAL_GRACE_SECONDS="${supervisor_signal_grace}" \
+    BEAMFALL_PROCESS_SUPERVISOR_OWNER_IDENTITY_DELAY_SECONDS="${owner_identity_delay}" \
+    BEAMFALL_PROCESS_SUPERVISOR_SESSION_FILE_DELAY_SECONDS="${session_file_delay}" \
+    BEAMFALL_WEB_E2E_FULL_LAUNCH_BARRIER="${launch_barrier}" \
+    BEAMFALL_WEB_E2E_SUPERVISOR_IDENTITY_WAIT_TICKS=500 \
+    BEAMFALL_WEB_E2E_SUPERVISOR_CLEANUP_SECONDS=2 \
     BEAMFALL_WEB_E2E_TERM_GRACE_TICKS=2 \
     BEAMFALL_WEB_E2E_KILL_WAIT_TICKS="${KILL_WAIT_TICKS}" \
     python3 -c '
@@ -388,8 +410,15 @@ import sys
 
 os.setsid()
 signal.signal(signal.SIGINT, signal.SIG_DFL)
-os.execv(sys.argv[1], sys.argv[1:])
-' "${runner}" >"${case_dir}/stdout" 2>"${case_dir}/stderr" &
+if sys.argv[2]:
+    capacity_fd = int(sys.argv[2])
+    source_fd = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(source_fd, capacity_fd, inheritable=True)
+    if source_fd != capacity_fd:
+        os.close(source_fd)
+    os.environ["BEAMFALL_GATE_CAPACITY_FD"] = str(capacity_fd)
+os.execv(sys.argv[1], [sys.argv[1]])
+' "${runner}" "${inherited_capacity_fd}" >"${case_dir}/stdout" 2>"${case_dir}/stderr" &
   runner_pid=$!
   register_group "${runner_pid}"
 
@@ -410,12 +439,19 @@ except ProcessLookupError:
   watchdog_pid=$!
   register_pid "${watchdog_pid}"
 
-  if ! wait_for_file "${case_dir}/metadata/ready" "${runner_pid}"; then
-    bad "${runner_name} ${mode} became ready"
-    sed -n '1,40p' "${case_dir}/stderr" >&2
-  fi
-  if [[ -n "${signal}" ]]; then
+  if [[ -n "${signal}" && "${signal_before_ready}" == 1 ]]; then
+    if ! wait_for_file "${launch_barrier}.ready" "${runner_pid}"; then
+      bad "${runner_name} ${mode} entered its launch barrier"
+    fi
     kill -"${signal}" "${runner_pid}" 2>/dev/null || true
+  else
+    if ! wait_for_file "${case_dir}/metadata/ready" "${runner_pid}"; then
+      bad "${runner_name} ${mode} became ready"
+      sed -n '1,40p' "${case_dir}/stderr" >&2
+    fi
+    if [[ -n "${signal}" ]]; then
+      kill -"${signal}" "${runner_pid}" 2>/dev/null || true
+    fi
   fi
   wait "${runner_pid}" || status=$?
   kill -TERM "${watchdog_pid}" 2>/dev/null || true
@@ -440,7 +476,7 @@ except ProcessLookupError:
   for pid_file in "${case_dir}/metadata/"*.pid; do
     [[ -e "${pid_file}" ]] || continue
     pid="$(<"${pid_file}")"
-    assert_process_gone "${pid}" "${runner_name} ${mode} $(basename "${pid_file}")"
+    assert_process_retired "${pid}" "${runner_name} ${mode} $(basename "${pid_file}")"
   done
   # CORE-0014: no process group the case started survives it.
   local group_survived=0
@@ -467,7 +503,7 @@ except ProcessLookupError:
     bad "${runner_name} ${mode} retains diagnostics"
   fi
   if [[ -n "${leftover_pid}" ]]; then
-    assert_process_gone "${leftover_pid}" "${runner_name} ${mode} leftover server binary reaped"
+    assert_process_retired "${leftover_pid}" "${runner_name} ${mode} leftover server binary reaped"
     if grep -q "^reaped_leftover_server_pids=.*${leftover_pid}" "${case_dir}/output/runner-diagnostics.txt" 2>/dev/null; then
       ok "${runner_name} ${mode} records reaped pid"
     else
@@ -506,14 +542,54 @@ if grep -q '^reason=timeout-load$' "${TMP}/smoke-hang-none-load0/output/runner-d
 else
   bad "smoke load-attributed timeout is recorded distinctly"
 fi
+# A wedged supervisor must not make smoke cleanup outlive the independent
+# harness. Its guardian owns detached descendants after the bounded kill.
+run_case smoke hang "" 124 1000000 30
+forced_timeout_diagnostics="${TMP}/smoke-hang-none-load1000000-grace30/output/runner-diagnostics.txt"
+if grep -q '^reason=timeout$' "${forced_timeout_diagnostics}" \
+  && grep -Eq '^active_supervisor_pid=[0-9]+$' "${forced_timeout_diagnostics}" \
+  && grep -q 'test-process-supervisor.py' "${forced_timeout_diagnostics}"; then
+  ok "smoke timeout retains bound supervisor identity and inventory"
+else
+  bad "smoke timeout retains bound supervisor identity and inventory"
+fi
+# Race the supervisor's own escalation against the cleanup deadline. Cleanup
+# must keep the exact child unreaped until it has finished every possible kill;
+# the case's unrelated sentinel proves no replacement PID is signalled.
+run_case smoke hang TERM 143 1000000 2
+# Fire ALRM while the owner is deliberately between child launch and identity
+# publication. The pending exit must wait for the bound identity, then retain
+# it in diagnostics before control-pipe cleanup.
+run_case smoke hang "" 124 1000000 1 3 1 19
+launch_timeout_diagnostics="${TMP}/smoke-hang-none-load1000000-grace1-delay3/output/runner-diagnostics.txt"
+if grep -q '^reason=timeout$' "${launch_timeout_diagnostics}" \
+  && grep -Eq '^active_supervisor_identity=[0-9]+:[0-9]+$' "${launch_timeout_diagnostics}" \
+  && grep -q 'test-process-supervisor.py' "${launch_timeout_diagnostics}"; then
+  ok "smoke launch-window timeout defers bound diagnostics"
+else
+  bad "smoke launch-window timeout defers bound diagnostics"
+fi
 
 for runner_name in smoke full; do
-  run_case "${runner_name}" success "" 0
+  if [[ "${runner_name}" == smoke ]]; then
+    # Three successive run_tracked calls must retain the same inherited lease.
+    run_case "${runner_name}" success "" 0 "" "" "" "" 19
+  else
+    run_case "${runner_name}" success "" 0
+  fi
   run_case "${runner_name}" failure "" 23
   run_case "${runner_name}" hang "" 124
   run_case "${runner_name}" hang INT 130
   run_case "${runner_name}" hang TERM 143
 done
+# The full runner's control FIFO must transfer a launch-window TERM to the
+# exact unreaped supervisor even while its owner delays identity publication.
+run_case full hang TERM 143 1000000 1 3 "" "" 1 3
+if [[ "$(wc -l <"${TMP}/smoke-success-none/metadata/capacity-valid")" -eq 3 ]]; then
+  ok "smoke preserves inherited capacity through successive tracked runs"
+else
+  bad "smoke preserves inherited capacity through successive tracked runs"
+fi
 if grep -q '^reason=timeout$' "${TMP}/smoke-hang-none/output/runner-diagnostics.txt" \
   && grep -q '(hang)' "${TMP}/smoke-hang-none/output/runner-diagnostics.txt"; then
   ok "smoke timeout below the load threshold is recorded as a hang"
@@ -575,6 +651,23 @@ if [[ "$(<"${TMP}/smoke-success-none/metadata/smoke-gate")" == 1 ]]; then
   ok "smoke owned-server run keeps strict smoke gate"
 else
   bad "smoke owned-server run keeps strict smoke gate"
+fi
+if grep -Fq 'kill_wait_seconds=$(((kill_ticks + 19) / 20))' "${ROOT}/script/web-ui-e2e-full.sh" \
+  && grep -Fq '[[ "${SECONDS}" -lt "${kill_deadline}" ]] && group_alive' "${ROOT}/script/web-ui-e2e-full.sh"; then
+  ok "full runner bounds slow retirement probes by wall clock"
+else
+  bad "full runner bounds slow retirement probes by wall clock"
+fi
+if grep -Fq '"${BEAMFALL_GATE_CAPACITY_FD:-}" != 19' "${ROOT}/script/web-ui-e2e-smoke.sh" \
+  && grep -Fq '"${BEAMFALL_GATE_CAPACITY_FD:-}" != 18' "${ROOT}/script/web-ui-e2e-smoke.sh" \
+  && grep -Fq '! -e /dev/fd/19 && ! -e /dev/fd/18' "${ROOT}/script/web-ui-e2e-smoke.sh" \
+  && grep -Fq 'exec 18<"${control_fifo}"' "${ROOT}/script/web-ui-e2e-smoke.sh" \
+  && grep -Fq '<&18 18<&- 19<&-' "${ROOT}/script/web-ui-e2e-smoke.sh" \
+  && ! grep -Eq 'exec \{[^}]+\}' "${ROOT}/script/web-ui-e2e-smoke.sh" \
+  && ! grep -Eq '(^|[^0-9])9>&-|>&9([^0-9]|$)' "${ROOT}/script/web-ui-e2e-smoke.sh"; then
+  ok "smoke control channel preserves capacity descriptors and Bash 3.2 syntax"
+else
+  bad "smoke control channel preserves capacity descriptors and Bash 3.2 syntax"
 fi
 
 printf '%s passed, %s failed\n' "${PASS}" "${FAIL}"

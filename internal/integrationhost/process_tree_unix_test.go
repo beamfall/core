@@ -21,15 +21,19 @@ import (
 	"time"
 )
 
+const fixturePIDPublicationTimeout = 8 * time.Second
+
 func TestSupervisorRetiresCompleteWorkerTree(t *testing.T) {
 	sentinel := startSentinel(t)
 	tests := []struct {
-		name      string
-		mode      string
-		resistant bool
-		cancel    bool
+		name       string
+		mode       string
+		resistant  bool
+		cancel     bool
+		readyDelay time.Duration
 	}{
 		{name: "success normal grandchild", mode: "success"},
+		{name: "success delayed grandchild", mode: "success", readyDelay: 2500 * time.Millisecond},
 		{name: "success resistant grandchild", mode: "success", resistant: true},
 		{name: "failure normal grandchild", mode: "failure"},
 		{name: "failure resistant grandchild", mode: "failure", resistant: true},
@@ -45,11 +49,15 @@ func TestSupervisorRetiresCompleteWorkerTree(t *testing.T) {
 				t.Fatal(err)
 			}
 			host := NewHost("tree-test", Deps{}, fixedGrants{}, nil)
+			args := []string{"--tree-mode", tc.mode, "--pid-file", pidFile, "--hold-file", pidFile + ".release", fmt.Sprintf("--term-resistant=%t", tc.resistant)}
+			if tc.readyDelay > 0 {
+				args = append(args, "--descendant-ready-delay="+tc.readyDelay.String())
+			}
 			supervisor := NewSupervisor(
 				"tree-test",
 				Artifact{
 					PluginID: "tree-test", Path: worker, VerifiedSHA256: digest,
-					Args:          []string{"--tree-mode", tc.mode, "--pid-file", pidFile, "--hold-file", pidFile + ".release", fmt.Sprintf("--term-resistant=%t", tc.resistant)},
+					Args:          args,
 					WritablePaths: []string{filepath.Dir(pidFile)},
 				},
 				host,
@@ -81,6 +89,43 @@ func TestSupervisorRetiresCompleteWorkerTree(t *testing.T) {
 			assertProcessAlive(t, sentinel.Process.Pid)
 		})
 	}
+}
+
+func TestSupervisorReadinessTimeoutRetiresCompleteTree(t *testing.T) {
+	sentinel := startSentinel(t)
+	pidFile := filepath.Join(t.TempDir(), "worker.pids")
+	digest, err := HashFile(treeWorkerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := NewHost("tree-test", Deps{}, fixedGrants{}, nil)
+	supervisor := NewSupervisor(
+		"tree-test",
+		Artifact{
+			PluginID: "tree-test", Path: treeWorkerPath, VerifiedSHA256: digest,
+			Args: []string{
+				"--tree-mode", "hang", "--pid-file", pidFile,
+				"--term-resistant=true", "--descendant-ready-delay=6s",
+			},
+			WritablePaths: []string{filepath.Dir(pidFile)},
+		},
+		host,
+		nil,
+		nil,
+	)
+	supervisor.SetHardeningShim(beamfallShimPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- supervisor.Run(ctx) }()
+	pids := hostPIDs(t, waitFixturePIDs(t, pidFile+".started"), os.Getpid())
+	assertOwnedProcessGroup(t, pids, sentinel.Process.Pid)
+	if err := waitResult(t, done); !errors.Is(err, ErrWorkerExited) {
+		t.Fatalf("Run error = %v, want ErrWorkerExited", err)
+	}
+	assertPIDsGone(t, pids)
+	assertProcessAlive(t, sentinel.Process.Pid)
 }
 
 func TestLocalInferenceCancellationRetiresCompleteTree(t *testing.T) {
@@ -141,6 +186,9 @@ func TestSupervisorSignalAndUnexpectedParentContainment(t *testing.T) {
 				"--pid-file", pidFile,
 				"--term-resistant="+strconv.FormatBool(tc.resistant),
 			)
+			// Preserve the supervisor fixture's summarized launch error if the
+			// harness exits before it can publish the worker PIDs.
+			harness.Stderr = os.Stderr
 			if err := harness.Start(); err != nil {
 				t.Fatalf("start supervisor fixture: %v", err)
 			}
@@ -195,7 +243,10 @@ func startSentinel(t *testing.T) *exec.Cmd {
 
 func waitFixturePIDs(t *testing.T, path string) []int {
 	t.Helper()
-	waitForPath(t, path)
+	// The worker's inner readiness window is five seconds. Leave three more
+	// seconds for sandbox launch and atomic PID publication before failing the
+	// outer observation.
+	waitForPathWithin(t, path, fixturePIDPublicationTimeout)
 	// #nosec G304 -- path is fixture PID evidence created under this test's t.TempDir.
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -217,7 +268,12 @@ func waitFixturePIDs(t *testing.T, path string) []int {
 
 func waitForPath(t *testing.T, path string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	waitForPathWithin(t, path, 5*time.Second)
+}
+
+func waitForPathWithin(t *testing.T, path string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(path); err == nil {
 			return
