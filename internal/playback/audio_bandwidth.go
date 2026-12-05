@@ -49,7 +49,7 @@ func audioOnlyBandwidth(audio ffmpeg.AudioProfile, source store.MediaFileStream,
 		return saturatingAudioAdd(passthroughPeakBits(source), audioOnlyMuxAllowance)
 	default:
 		audio.Channels = channels
-		return encodedAudioMuxBudget(audio, adjusted)
+		return encodedAudioMuxBudgetWithOverhead(audio, adjusted, audioOnlyMuxAllowance)
 	}
 }
 
