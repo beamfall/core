@@ -15,8 +15,7 @@ to produce.
 
 - Make the FFmpeg audio bitrate selector the shared authority for encoder arguments and playback
   bandwidth accounting.
-- Derive encoded-audio plus the established 64 kbit/s video-HLS overhead allowance from the exact
-  signed audio profile, preserving the historical 256 kbit/s stereo-AAC total.
+- Derive encoded-audio plus fMP4/HLS overhead from the exact signed audio profile.
 - Use that budget for playbackInfo, live-session masters, composed live output, and bitrate-cap rung
   selection with saturating arithmetic.
 - Keep copied-audio and copied-video peak accounting outside this change until measured source

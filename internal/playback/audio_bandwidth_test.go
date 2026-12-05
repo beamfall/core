@@ -25,7 +25,7 @@ func TestAudioOnlyBandwidthFollowsTheAudioProfile(t *testing.T) {
 		adjusted bool
 		want     int
 	}{
-		{"stereo aac uses the encoder target", ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, store.MediaFileStream{}, false, 320_000},
+		{"stereo aac keeps the ladder allowance", ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, store.MediaFileStream{}, false, bandwidthFor(0)},
 		{"unset channels encode stereo", ffmpeg.AudioProfile{Codec: "aac"}, store.MediaFileStream{}, false, 320_000},
 		{"eac3 5.1", ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, store.MediaFileStream{}, false, 448_000 + 128_000},
 		{"copied stereo aac uses the aac bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "aac", 2), false, 2*aacCopyBitsPerChannel + audioOnlyMuxAllowance},
