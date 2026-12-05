@@ -36,5 +36,7 @@ bind capability that the official image needs.
   `/data` and `/config`; host ports, volume ownership and NAS workflows are unchanged.
 - Failure modes: omitting `NET_BIND_SERVICE` prevents low-port binds; making `/data` or `/config`
   read-only prevents certificate persistence; an unbounded tmpfs can consume excess memory.
+- Acceptance evidence: strict OpenSpec validation; the focused Internet-exposure gate; successful
+  CPU, Intel VAAPI and NVIDIA public-overlay renders; and an exact-image hardened-runtime smoke.
 - Rollback: remove the confinement fields and the corresponding contract checks. Persistent Caddy
   data is unaffected.
