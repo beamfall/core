@@ -1,4 +1,6 @@
 - [x] Reject non-H.264 precompute requests in shared request/spec validation.
 - [x] Cover rejection before direct and Library requests can enqueue work.
+- [x] Verify the bounded staged fMP4 video sample entry before publication.
+- [x] Preserve a prior Ready artifact when a replacement's codec mismatches.
 - [x] Run focused and full playback package tests.
 - [ ] Run strict OpenSpec validation (CLI unavailable in this checkout).
