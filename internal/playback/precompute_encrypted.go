@@ -462,8 +462,8 @@ func (h PrecomputeJobHandler) encryptedRun(ctx context.Context, req PrecomputeRe
 				Revoked:         revoked,
 			})
 		},
-		verify: func(root, rungID string) error {
-			return verifyPrecomputeArtifactWith(root, rungID, read, member)
+		verify: func(root, rungID, expectedCodec string) error {
+			return verifyPrecomputeArtifactWith(root, rungID, expectedCodec, read, member)
 		},
 		revoked: revoked,
 	}, req, nil

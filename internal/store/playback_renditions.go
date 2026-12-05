@@ -309,6 +309,52 @@ func (s *Store) FailPlaybackRenditionGeneration(ctx context.Context, id Playback
 	return err
 }
 
+// RestorePlaybackRenditionGeneration atomically returns a rejected replacement
+// to its previously Ready artifact. The failed generation's epoch remains on
+// the row so a later generation cannot reuse its compare-and-swap token.
+func (s *Store) RestorePlaybackRenditionGeneration(ctx context.Context, previous PlaybackRendition, generation int64, now time.Time) error {
+	if previous.Status != PlaybackRenditionReady {
+		return errors.New("previous playback rendition must be ready")
+	}
+	if err := validatePlaybackRendition(previous); err != nil {
+		return err
+	}
+	if generation <= 0 {
+		return errors.New("playback rendition generation is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.guardLocked(); err != nil {
+		return err
+	}
+	plane, err := s.playbackRenditionPlaneLocked(ctx, previous.ID)
+	if err != nil {
+		return err
+	}
+	result, err := plane.writer.ExecContext(ctx, `
+		UPDATE playback_rendition
+		SET media_id = ?, content_fingerprint = ?, kind = ?, status = ?,
+			rung_id = ?, codec = ?, height = ?, bandwidth = ?, path = ?,
+			size_bytes = ?, created_at_ms = ?, last_used_at_ms = ?
+		WHERE id = ? AND status = ? AND created_at_ms = ?
+	`, previous.MediaID, previous.ContentFingerprint, previous.Kind, PlaybackRenditionReady,
+		previous.RungID, previous.Codec, previous.Height, previous.Bandwidth, previous.Path,
+		previous.SizeBytes, generation, timeToMillis(now.UTC()), previous.ID,
+		PlaybackRenditionGenerating, generation)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed != 1 {
+		return ErrPlaybackRenditionGenerationStale
+	}
+	s.forgetLiveRenditionGenerationLocked(previous.ID, generation)
+	return nil
+}
+
 // forgetLiveRenditionGenerationLocked drops the in-process claim on id when it
 // still names generation; a newer run's claim is left alone.
 func (s *Store) forgetLiveRenditionGenerationLocked(id PlaybackRenditionID, generation int64) {

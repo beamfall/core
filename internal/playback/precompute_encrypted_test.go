@@ -61,7 +61,7 @@ func (f *fakeEncryptedPrecompute) PrecomputeEncryptedHLS(_ context.Context, spec
 		filepath.Join(spec.RungID, "index.m3u8"): PrecomputeMediaPlaylist([]PrecomputeSegment{
 			{URI: "seg00000.m4s", Duration: 4 * time.Second},
 		}),
-		filepath.Join(spec.RungID, "init.mp4"):     []byte("....ftyp init"),
+		filepath.Join(spec.RungID, "init.mp4"):     precomputeTestInit("avc1"),
 		filepath.Join(spec.RungID, "seg00000.m4s"): []byte("....moof segment"),
 	}
 	for name, plain := range members {

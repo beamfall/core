@@ -111,11 +111,13 @@ func precomputeTestFMP4(payload []byte, fragments, seconds int) []byte {
 	const timescale, frames = 12288, 24
 	be32 := precomputeTestBE32
 	frameDuration := seconds * timescale / (fragments * frames)
+	stsd := precomputeTestFullBox("stsd", 0, 0, be32(1), precomputeTestBox("avc1", make([]byte, 78)))
 	trak := precomputeTestBox("trak",
 		precomputeTestFullBox("tkhd", 0, 3, be32(0), be32(0), be32(1), make([]byte, 68)),
 		precomputeTestBox("mdia",
 			precomputeTestFullBox("mdhd", 0, 0, be32(0), be32(0), be32(timescale), be32(0), make([]byte, 4)),
-			precomputeTestFullBox("hdlr", 0, 0, be32(0), []byte("vide"), make([]byte, 13))))
+			precomputeTestFullBox("hdlr", 0, 0, be32(0), []byte("vide"), make([]byte, 13)),
+			precomputeTestBox("minf", precomputeTestBox("stbl", stsd))))
 	trex := precomputeTestFullBox("trex", 0, 0, be32(1), be32(1), be32(0), be32(0), be32(0x01010000))
 	out := precomputeTestBox("ftyp", []byte("iso5"), be32(512), []byte("iso5iso6mp41"))
 	out = append(out, precomputeTestBox("moov", precomputeTestFullBox("mvhd", 0, 0, make([]byte, 96)), trak, precomputeTestBox("mvex", trex))...)

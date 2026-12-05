@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,12 +23,14 @@ const (
 	PrecomputeJobKind        store.JobKind = "playback.precompute"
 	PrecomputeEvictJobKind   store.JobKind = "playback.precompute.evict"
 	precomputeEvictDedupeKey               = "playback-precompute-evict"
+	maxPrecomputeInitBytes                 = 16 << 20
 )
 
 var (
-	ErrPrecomputeAdmission    = errors.New("precompute disk budget is fully reserved")
-	ErrPrecomputeInputChanged = errors.New("precompute input generation changed")
-	ErrPrecomputeIncomplete   = errors.New("precompute artifact is incomplete")
+	ErrPrecomputeAdmission     = errors.New("precompute disk budget is fully reserved")
+	ErrPrecomputeInputChanged  = errors.New("precompute input generation changed")
+	ErrPrecomputeIncomplete    = errors.New("precompute artifact is incomplete")
+	ErrPrecomputeCodecMismatch = errors.New("precompute artifact codec does not match its metadata")
 )
 
 type PrecomputeRequest struct {
@@ -566,7 +569,7 @@ func (h PrecomputeJobHandler) Handle(ctx context.Context, job store.Job) error {
 		generate: func(ctx context.Context, spec PrecomputeSpec, _ int64) error {
 			return h.Generator.PrecomputeHLS(ctx, spec)
 		},
-		verify: verifyPrecomputeArtifact,
+		verify: verifyPrecomputeArtifactCodec,
 	})
 }
 
@@ -577,7 +580,7 @@ func (h PrecomputeJobHandler) Handle(ctx context.Context, job store.Job) error {
 type precomputeRun struct {
 	paths    func(req PrecomputeRequest, job store.Job, generation int64) (staging, published string)
 	generate func(ctx context.Context, spec PrecomputeSpec, estimateBytes int64) error
-	verify   func(root, rungID string) error
+	verify   func(root, rungID, expectedCodec string) error
 	revoked  func(ctx context.Context) error
 }
 
@@ -602,6 +605,13 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 	}
 	defer reservation.Release()
 
+	var previousReady *store.PlaybackRendition
+	previous, previousErr := h.Store.PlaybackRendition(ctx, req.RenditionID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if previousErr == nil && previous.Status == store.PlaybackRenditionReady {
+		previousReady = &previous
+	} else if previousErr != nil && !errors.Is(previousErr, store.ErrPlaybackRenditionNotFound) {
+		return previousErr
+	}
 	started := h.now()
 	generation, previousPath, err := h.Store.StartPlaybackRenditionGeneration(
 		ctx, req.playbackRendition(store.PlaybackRenditionGenerating, 0, started), job.ID, job.LeaseOwner,
@@ -609,7 +619,12 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 	if err != nil {
 		return err
 	}
-	failGeneration := func() {
+	failGeneration := func(restorePrevious bool) {
+		if restorePrevious && previousReady != nil {
+			if err := h.Store.RestorePlaybackRenditionGeneration(context.WithoutCancel(ctx), *previousReady, generation, h.now()); err == nil {
+				return
+			}
+		}
 		_ = h.Store.FailPlaybackRenditionGeneration(context.WithoutCancel(ctx), req.RenditionID, generation, h.now())
 	}
 
@@ -619,12 +634,12 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 	if req.RungID != ComposedRungID {
 		sourceVideo, err = precomputeSourceVideo(ctx, h.Store, req.ContentFingerprint)
 		if err != nil {
-			failGeneration()
+			failGeneration(false)
 			return err
 		}
 	}
 	if err := verifyPrecomputeInput(ctx, h.Store, req); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	stagingPath, publishedPath := run.paths(req, job, generation)
@@ -636,7 +651,7 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 		}
 	}()
 	if err := os.MkdirAll(filepath.Dir(stagingPath), 0o700); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 
@@ -644,47 +659,47 @@ func (h PrecomputeJobHandler) generate(ctx context.Context, job store.Job, req P
 	spec.OutputDir = stagingPath
 	spec.SourceVideo = sourceVideo
 	if err := run.generate(ctx, spec, estimateBytes); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	if err := run.check(ctx); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
-	if err := run.verify(stagingPath, req.RungID); err != nil {
-		failGeneration()
+	if err := run.verify(stagingPath, req.RungID, req.Codec); err != nil {
+		failGeneration(errors.Is(err, ErrPrecomputeCodecMismatch))
 		return err
 	}
 	if err := verifyPrecomputeInput(ctx, h.Store, req); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	sizeBytes, err := dirSize(stagingPath)
 	if err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	if sizeBytes > estimateBytes {
-		failGeneration()
+		failGeneration(false)
 		return fmt.Errorf("precompute artifact exceeds reserved bytes: %d > %d", sizeBytes, estimateBytes)
 	}
 	if err := os.MkdirAll(filepath.Dir(publishedPath), 0o700); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	if err := run.check(ctx); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	if err := os.Rename(stagingPath, publishedPath); err != nil {
-		failGeneration()
+		failGeneration(false)
 		return err
 	}
 	ready := req.playbackRendition(store.PlaybackRenditionReady, sizeBytes, h.now())
 	ready.Path = publishedPath
 	ready.CreatedAt = time.UnixMilli(generation).UTC()
 	if err := h.Store.PublishPlaybackRenditionGeneration(ctx, ready, req.SourcePath, generation, job.ID, job.LeaseOwner); err != nil {
-		failGeneration()
+		failGeneration(false)
 		if errors.Is(err, store.ErrPlaybackRenditionInputStale) {
 			return ErrPrecomputeInputChanged
 		}
@@ -755,7 +770,11 @@ func precomputeGenerationPaths(req PrecomputeRequest, job store.Job, generation 
 }
 
 func verifyPrecomputeArtifact(root, rungID string) error {
-	return verifyPrecomputeArtifactWith(root, rungID, func(artifactRoot *os.Root, name string) ([]byte, error) {
+	return verifyPrecomputeArtifactCodec(root, rungID, "h264")
+}
+
+func verifyPrecomputeArtifactCodec(root, rungID, expectedCodec string) error {
+	return verifyPrecomputeArtifactWith(root, rungID, expectedCodec, func(artifactRoot *os.Root, name string) ([]byte, error) {
 		return artifactRoot.ReadFile(name)
 	}, nil)
 }
@@ -763,7 +782,7 @@ func verifyPrecomputeArtifact(root, rungID string) error {
 // verifyPrecomputeArtifactWith verifies a staged generation. read returns a
 // playlist's text (an encrypted generation decrypts it in memory); member,
 // when set, additionally checks every file of the generation.
-func verifyPrecomputeArtifactWith(root, rungID string, read func(artifactRoot *os.Root, name string) ([]byte, error), member func(artifactRoot *os.Root, name string) error) error {
+func verifyPrecomputeArtifactWith(root, rungID, expectedCodec string, read func(artifactRoot *os.Root, name string) ([]byte, error), member func(artifactRoot *os.Root, name string) error) error {
 	artifactRoot, err := os.OpenRoot(root)
 	if err != nil {
 		return fmt.Errorf("%w: artifact root: %v", ErrPrecomputeIncomplete, err)
@@ -787,6 +806,32 @@ func verifyPrecomputeArtifactWith(root, rungID string, read func(artifactRoot *o
 	}
 	if err := verifyPrecomputePlaylistReferences(artifactRoot, rungID, mediaText); err != nil {
 		return err
+	}
+	initReference, ok := precomputeInitReference(mediaText)
+	if !ok {
+		return fmt.Errorf("%w: media playlist has no initialization section", ErrPrecomputeIncomplete)
+	}
+	initName := filepath.Join(rungID, initReference)
+	initInfo, err := artifactRoot.Lstat(initName)
+	if err != nil {
+		return fmt.Errorf("%w: initialization section: %v", ErrPrecomputeIncomplete, err)
+	}
+	if !initInfo.Mode().IsRegular() || initInfo.Size() <= 0 || initInfo.Size() > maxPrecomputeInitBytes {
+		return fmt.Errorf("%w: invalid initialization section size %d", ErrPrecomputeIncomplete, initInfo.Size())
+	}
+	initData, err := read(artifactRoot, initName)
+	if err != nil {
+		return fmt.Errorf("%w: initialization section: %v", ErrPrecomputeIncomplete, err)
+	}
+	if len(initData) == 0 || len(initData) > maxPrecomputeInitBytes {
+		return fmt.Errorf("%w: invalid decrypted initialization section size %d", ErrPrecomputeIncomplete, len(initData))
+	}
+	codec, err := precomputeInitVideoCodec(initData)
+	if err != nil {
+		return fmt.Errorf("%w: initialization codec: %v", ErrPrecomputeIncomplete, err)
+	}
+	if codec != expectedCodec {
+		return errors.Join(ErrPrecomputeIncomplete, fmt.Errorf("%w: generated video codec %q does not match requested %q", ErrPrecomputeCodecMismatch, codec, expectedCodec))
 	}
 	segments := 0
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -827,6 +872,139 @@ func verifyPrecomputeArtifactWith(root, rungID string, read func(artifactRoot *o
 		return fmt.Errorf("%w: no media segments", ErrPrecomputeIncomplete)
 	}
 	return nil
+}
+
+func precomputeInitReference(playlist string) (string, bool) {
+	for _, line := range strings.Split(playlist, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#EXT-X-MAP:") {
+			continue
+		}
+		reference, ok := quotedPlaylistAttribute(line, "URI")
+		return reference, ok && validPrecomputePlaylistReference(reference)
+	}
+	return "", false
+}
+
+// precomputeInitVideoCodec reads the video sample entry from a bounded fMP4
+// initialization section. It parses BMFF box boundaries rather than searching
+// arbitrary bytes, so a codec-looking string in metadata cannot satisfy it.
+func precomputeInitVideoCodec(init []byte) (string, error) {
+	moov, ok := precomputeBMFFChild(init, "moov", 0)
+	if !ok {
+		return "", errors.New("missing moov box")
+	}
+	var codec string
+	videoTrack := false
+	sampleTable := false
+	videoStage := "video track"
+	var videoMdiaTypes []string
+	if !precomputeBMFFEach(moov, 0, func(typ string, body []byte) bool {
+		if typ != "trak" {
+			return true
+		}
+		mdia, ok := precomputeBMFFChild(body, "mdia", 0)
+		if !ok || !precomputeBMFFVideoHandler(mdia) {
+			return true
+		}
+		videoTrack = true
+		precomputeBMFFEach(mdia, 0, func(typ string, _ []byte) bool {
+			videoMdiaTypes = append(videoMdiaTypes, typ)
+			return true
+		})
+		minf, ok := precomputeBMFFChild(mdia, "minf", 0)
+		if !ok {
+			return true
+		}
+		videoStage = "minf"
+		stbl, ok := precomputeBMFFChild(minf, "stbl", 0)
+		if !ok {
+			return true
+		}
+		videoStage = "stbl"
+		stsd, ok := precomputeBMFFChild(stbl, "stsd", 0)
+		if !ok || len(stsd) < 8 {
+			return true
+		}
+		videoStage = "stsd"
+		sampleTable = true
+		precomputeBMFFEach(stsd[8:], 0, func(sampleType string, _ []byte) bool {
+			switch sampleType {
+			case "avc1", "avc3":
+				codec = "h264"
+			case "hvc1", "hev1":
+				codec = "hevc"
+			case "av01":
+				codec = "av1"
+			case "vp09":
+				codec = "vp9"
+			default:
+				codec = sampleType
+			}
+			return false
+		})
+		return codec == ""
+	}) {
+		return "", errors.New("malformed BMFF box")
+	}
+	if codec == "" {
+		if !videoTrack {
+			return "", errors.New("missing video track")
+		}
+		if !sampleTable {
+			return "", fmt.Errorf("missing video sample table after %s (mdia boxes %s)", videoStage, strings.Join(videoMdiaTypes, ","))
+		}
+		return "", errors.New("missing video sample entry")
+	}
+	return codec, nil
+}
+
+func precomputeBMFFVideoHandler(mdia []byte) bool {
+	hdlr, ok := precomputeBMFFChild(mdia, "hdlr", 0)
+	return ok && len(hdlr) >= 12 && string(hdlr[8:12]) == "vide"
+}
+
+func precomputeBMFFChild(data []byte, wanted string, skip int) ([]byte, bool) {
+	var found []byte
+	ok := precomputeBMFFEach(data, skip, func(typ string, body []byte) bool {
+		if typ == wanted {
+			found = body
+			return false
+		}
+		return true
+	})
+	return found, ok && found != nil
+}
+
+func precomputeBMFFEach(data []byte, skip int, visit func(string, []byte) bool) bool {
+	if skip < 0 || skip > len(data) {
+		return false
+	}
+	for offset := skip; offset < len(data); {
+		if len(data)-offset < 8 {
+			return false
+		}
+		size := uint64(binary.BigEndian.Uint32(data[offset : offset+4]))
+		header := uint64(8)
+		if size == 1 {
+			if len(data)-offset < 16 {
+				return false
+			}
+			size = binary.BigEndian.Uint64(data[offset+8 : offset+16])
+			header = 16
+		} else if size == 0 {
+			size = uint64(len(data) - offset)
+		}
+		if size < header || size > uint64(len(data)-offset) {
+			return false
+		}
+		end := offset + int(size)
+		if !visit(string(data[offset+4:offset+8]), data[offset+int(header):end]) {
+			return true
+		}
+		offset = end
+	}
+	return true
 }
 
 func verifyPrecomputePlaylistReferences(root *os.Root, rungID, playlist string) error {
