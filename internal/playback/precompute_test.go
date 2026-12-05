@@ -888,6 +888,47 @@ func TestEvictPrecomputedRenditionsOverBudgetRemovesCacheDirectories(t *testing.
 	}
 }
 
+func TestEvictPrecomputedRenditionsCleansUpCommittedPartialEviction(t *testing.T) {
+	ctx := t.Context()
+	dataDir := storetest.MigratedDataDir(t)
+	st := storetest.OpenAt(t, dataDir)
+	mediaID := importProbedMedia(t, st, "fp-evict-partial", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+		videoStream("hevc", "Main 10", 0, ""),
+	})
+	cacheRoot := t.TempDir()
+	now := time.Unix(500, 0).UTC()
+	oldPath := filepath.Join(cacheRoot, "old-partial")
+	laterPath := filepath.Join(cacheRoot, "later-partial")
+	writeCacheFile(t, oldPath, "old segment")
+	writeCacheFile(t, laterPath, "later segment")
+	insertPrecomputeCacheRow(t, st, mediaID, "old-partial", oldPath, 100, now)
+	insertPrecomputeCacheRow(t, st, mediaID, "later-partial", laterPath, 100, now.Add(time.Second))
+
+	db := storetest.OpenDataDirDB(t, dataDir, "catalog.db")
+	if _, err := db.ExecContext(ctx, `
+		CREATE TRIGGER stop_second_eviction BEFORE UPDATE OF status ON playback_rendition
+		WHEN NEW.id = 'later-partial' AND NEW.status = 'evicted'
+		BEGIN
+			SELECT RAISE(ABORT, 'fixture eviction stopped');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+
+	evicted, err := EvictPrecomputedRenditionsOverBudget(ctx, st, cacheRoot, 0, now.Add(time.Hour))
+	if err == nil || !strings.Contains(err.Error(), "fixture eviction stopped") {
+		t.Fatalf("expected the database eviction error, got %v", err)
+	}
+	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("already evicted artifact was not removed: %v", err)
+	}
+	if len(evicted) != 1 || evicted[0].ID != "old-partial" {
+		t.Fatalf("evicted = %+v, want only old-partial", evicted)
+	}
+	if _, err := os.Stat(laterPath); err != nil {
+		t.Fatalf("artifact whose eviction failed was not preserved: %v", err)
+	}
+}
+
 func TestEvictPrecomputedRenditionsOverBudgetRejectsUnsafeRungBeforeDelete(t *testing.T) {
 	ctx := context.Background()
 	st := storetest.Open(t)
