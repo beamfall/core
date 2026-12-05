@@ -12,12 +12,15 @@ import (
 	"time"
 )
 
-func runProcessTree(mode, pidFile, holdFile string, termResistant bool) {
+const descendantReadyTimeout = 5 * time.Second
+
+func runProcessTree(mode, pidFile, holdFile string, termResistant bool, descendantReadyDelay time.Duration) {
 	readyFile := pidFile + ".child-ready"
 	child := exec.Command(os.Args[0],
 		"--descendant",
 		"--term-resistant="+strconv.FormatBool(termResistant),
 		"--ready-file="+readyFile,
+		"--descendant-ready-delay="+descendantReadyDelay.String(),
 	)
 	// Explicit stdio: a nil Stdin/Stdout/Stderr makes os/exec open /dev/null,
 	// which the worker sandbox does not expose.
@@ -26,19 +29,19 @@ func runProcessTree(mode, pidFile, holdFile string, termResistant bool) {
 		fmt.Fprintf(os.Stderr, "start descendant: %v\n", err)
 		os.Exit(10)
 	}
-	if err := waitForFile(readyFile, 2*time.Second); err != nil {
+	if err := publishPIDs(pidFile+".started", child.Process.Pid); err != nil {
+		_ = child.Process.Kill()
+		fmt.Fprintf(os.Stderr, "publish startup pid evidence: %v\n", err)
+		os.Exit(12)
+	}
+	// Give the descendant the full fixture readiness window before declaring
+	// startup failed.
+	if err := waitForFile(readyFile, descendantReadyTimeout); err != nil {
 		_ = child.Process.Kill()
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(11)
 	}
-	pids := fmt.Sprintf("%d\n%d\n", os.Getpid(), child.Process.Pid)
-	pidFileTemp := pidFile + ".tmp"
-	if err := os.WriteFile(pidFileTemp, []byte(pids), 0o600); err != nil {
-		_ = child.Process.Kill()
-		fmt.Fprintf(os.Stderr, "write pid file: %v\n", err)
-		os.Exit(12)
-	}
-	if err := os.Rename(pidFileTemp, pidFile); err != nil {
+	if err := publishPIDs(pidFile, child.Process.Pid); err != nil {
 		_ = child.Process.Kill()
 		fmt.Fprintf(os.Stderr, "publish pid file: %v\n", err)
 		os.Exit(12)
@@ -64,10 +67,20 @@ func runProcessTree(mode, pidFile, holdFile string, termResistant bool) {
 	}
 }
 
-func runDescendant(termResistant bool, readyFile string) {
+func publishPIDs(path string, childPID int) error {
+	pids := fmt.Sprintf("%d\n%d\n", os.Getpid(), childPID)
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, []byte(pids), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(temp, path)
+}
+
+func runDescendant(termResistant bool, readyFile string, readyDelay time.Duration) {
 	if termResistant {
 		signal.Ignore(syscall.SIGTERM, os.Interrupt)
 	}
+	time.Sleep(readyDelay)
 	if err := os.WriteFile(readyFile, []byte("ready\n"), 0o600); err != nil {
 		os.Exit(14)
 	}

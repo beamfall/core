@@ -345,6 +345,23 @@ func TestPluginConfigSurfacePersistsAndAudits(t *testing.T) {
 		t.Fatalf("persisted plugin config = %#v", values)
 	}
 
+	for _, test := range []struct {
+		name    string
+		values  string
+		message string
+	}{
+		{name: "flag string", values: `{"enabled":"true"}`, message: "enabled must be a boolean"},
+		{name: "number string", values: `{"limit":"12"}`, message: "limit must be a number"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := `{"query":"mutation($pluginID:String!,$values:JSON!){ setPluginConfig(pluginID:$pluginID, values:$values){ plugins { id } } }","variables":{"pluginID":"demo","values":` + test.values + `}}`
+			_, errs := post(t, handler, body, authorizeManager)
+			if len(errs) == 0 || !strings.Contains(errs[0].Message, test.message) {
+				t.Fatalf("setPluginConfig errors = %#v, want %q", errs, test.message)
+			}
+		})
+	}
+
 	logData, logErrs := post(t, handler,
 		`{"query":"query { activityLog { action targetType targetID } }"}`,
 		authorizeManager)
