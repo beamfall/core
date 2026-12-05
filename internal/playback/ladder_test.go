@@ -22,6 +22,9 @@ func TestBandwidthForAudioMatchesEncoderTargetAndSaturates(t *testing.T) {
 		{"unadjusted copy remains on the evidence-gated legacy path", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, false, 4_256_000},
 		{"negative video rate fails closed", -1, ffmpeg.AudioProfile{}, false, math.MaxInt},
 		{"video conversion saturates", math.MaxInt, ffmpeg.AudioProfile{}, false, math.MaxInt},
+		{"negative AAC channels fail closed", 4_000, ffmpeg.AudioProfile{Codec: "aac", Channels: -1}, false, math.MaxInt},
+		{"impossible E-AC-3 channels fail closed", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 9}, false, math.MaxInt},
+		{"max-int Opus channels fail closed", 4_000, ffmpeg.AudioProfile{Codec: "opus", Channels: math.MaxInt}, false, math.MaxInt},
 		{"unknown encoder rate fails closed", 0, ffmpeg.AudioProfile{Codec: "unknown", Channels: math.MaxInt}, false, math.MaxInt},
 	}
 	for _, tc := range cases {

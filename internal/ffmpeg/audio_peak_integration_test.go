@@ -1,0 +1,73 @@
+package ffmpeg
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// TestEncodedAudioRateControlBoundsHLSSegments exercises the actual encoders
+// and fMP4 HLS muxer with high-entropy audio. BANDWIDTH is a segment peak, not
+// merely the -b:a target, so every generated media segment must fit inside the
+// target plus playback's conservative 128 kbit/s mux/segment allowance.
+func TestEncodedAudioRateControlBoundsHLSSegments(t *testing.T) {
+	binary, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is unavailable")
+	}
+	for _, tc := range []struct {
+		name, codec, pan string
+		channels         int
+	}{
+		{"aac stereo", "aac", "pan=stereo|c0=c0|c1=c0", 2},
+		{"eac3 5.1", "eac3", "pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0", 6},
+		{"opus 7.1", "libopus", "pan=7.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0|c6=c0|c7=c0", 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			rendition := Rendition{AudioCodec: tc.codec, AudioChannels: tc.channels}
+			args := []string{"-v", "error", "-f", "lavfi", "-i", "anoisesrc=color=white:sample_rate=48000:duration=13", "-map", "0:a:0", "-af", tc.pan}
+			args = append(args, rendition.audioArgs()...)
+			args = append(args, hlsMuxArgs(dir)...)
+			if out, err := exec.CommandContext(t.Context(), binary, args...).CombinedOutput(); err != nil { // #nosec G204 -- resolved ffmpeg binary and fixed test-owned argv.
+				t.Fatalf("encode: %v: %s", err, out)
+			}
+			assertHLSSegmentsWithinAudioBudget(t, dir, AudioBitrateKbps(tc.codec, tc.channels)*1000+128_000)
+		})
+	}
+}
+
+func assertHLSSegmentsWithinAudioBudget(t *testing.T, dir string, budget int) {
+	t.Helper()
+	playlist, err := os.ReadFile(filepath.Join(dir, "index.m3u8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(playlist)), "\n")
+	segments := 0
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "#EXTINF:") || i+1 >= len(lines) {
+			continue
+		}
+		duration, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimPrefix(line, "#EXTINF:"), ","), 64)
+		if err != nil || duration <= 0 {
+			t.Fatalf("invalid EXTINF %q", line)
+		}
+		info, err := os.Stat(filepath.Join(dir, lines[i+1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bitsPerSecond := int(float64(info.Size()*8) / duration)
+		if bitsPerSecond > budget {
+			t.Fatalf("segment %s = %d bit/s, exceeds enforced audio+fMP4 budget %d", lines[i+1], bitsPerSecond, budget)
+		}
+		segments++
+	}
+	if segments < 3 {
+		t.Fatal(fmt.Sprintf("playlist contained only %d measured media segments: %s", segments, playlist))
+	}
+}

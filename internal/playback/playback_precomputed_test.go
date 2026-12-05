@@ -53,19 +53,25 @@ func TestInfoSelectsCompatiblePrecomputedRenditionBeforeLiveTranscode(t *testing
 	if err != nil {
 		t.Fatalf("cached stream token did not verify as HLS: %v", err)
 	}
-	if grant.PlaybackRenditionID != "precompute-720p" {
-		t.Fatalf("PlaybackRenditionID = %q, want precompute-720p", grant.PlaybackRenditionID)
+	wantRenditionID := PrecomputeRenditionID(mediaID, "fp-precompute-4k", "720p")
+	if grant.PlaybackRenditionID != wantRenditionID {
+		t.Fatalf("PlaybackRenditionID = %q, want %q", grant.PlaybackRenditionID, wantRenditionID)
 	}
 }
 
 func TestPrecomputedRenditionRequiresToneMapMarkerForHDRSource(t *testing.T) {
 	dir := t.TempDir()
 	rendition := store.PlaybackRendition{
-		Kind:   store.PlaybackRenditionKindHLS,
-		Status: store.PlaybackRenditionReady,
-		Codec:  "h264",
-		Height: 720,
-		Path:   dir,
+		ID:                 PrecomputeRenditionID("media-tone", "fp-tone", "720p"),
+		MediaID:            "media-tone",
+		ContentFingerprint: "fp-tone",
+		Kind:               store.PlaybackRenditionKindHLS,
+		Status:             store.PlaybackRenditionReady,
+		RungID:             "720p",
+		Codec:              "h264",
+		Height:             720,
+		Bandwidth:          bandwidthFor(4_000),
+		Path:               dir,
 	}
 	profile := CapabilityProfile{VideoCodecs: []VideoCodecCap{{Codec: "h264", MaxHeight: 720}}}
 	sourceVideo := VideoSignal{ColorTransfer: "smpte2084", ColorPrimaries: "bt2020"}
@@ -82,7 +88,7 @@ func TestPrecomputedRenditionRequiresToneMapMarkerForHDRSource(t *testing.T) {
 }
 
 func TestPrecomputedRenditionAudioCompatibility(t *testing.T) {
-	rendition := store.PlaybackRendition{Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady, Codec: "h264", Height: 720}
+	rendition := store.PlaybackRendition{ID: PrecomputeRenditionID("media-audio", "fp-audio", "720p"), MediaID: "media-audio", ContentFingerprint: "fp-audio", Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady, RungID: "720p", Codec: "h264", Height: 720, Bandwidth: bandwidthFor(4_000)}
 	profile := CapabilityProfile{VideoCodecs: []VideoCodecCap{{Codec: "h264", MaxHeight: 720}}}
 
 	if precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, true, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, quirkOverlay{}) {
@@ -93,6 +99,42 @@ func TestPrecomputedRenditionAudioCompatibility(t *testing.T) {
 	}
 	if !precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, false, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, quirkOverlay{}) {
 		t.Fatal("video-only precompute was rejected for an irrelevant audio target")
+	}
+}
+
+func TestPrecomputedRenditionRejectsLegacyBandwidthModel(t *testing.T) {
+	profile := CapabilityProfile{VideoCodecs: []VideoCodecCap{{Codec: "h264", MaxHeight: 720}}}
+	for _, encrypted := range []bool{false, true} {
+		name := "public"
+		id := store.PlaybackRenditionID("precompute:media-legacy:fp-legacy:720p")
+		path := t.TempDir()
+		if encrypted {
+			name = "encrypted"
+			id = "precompute-enc:media-legacy:720p"
+			if err := os.WriteFile(filepath.Join(path, masterPlaylistName), []byte("#EXTM3U\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Run(name, func(t *testing.T) {
+			rendition := store.PlaybackRendition{
+				ID: id, MediaID: "media-legacy", ContentFingerprint: "fp-legacy", Kind: store.PlaybackRenditionKindHLS, Status: store.PlaybackRenditionReady,
+				RungID: "720p", Codec: "h264", Height: 720, Bandwidth: 4_256_000, Path: path,
+			}
+			if precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, false, ffmpeg.AudioProfile{}, quirkOverlay{}) {
+				t.Fatal("legacy 256 kbit/s audio-reserve rendition remained compatible")
+			}
+			rendition.Bandwidth = bandwidthFor(4_000)
+			if encrypted {
+				rendition.ID = EncryptedPrecomputeRenditionID("media-legacy", "720p")
+			} else {
+				rendition.ID = PrecomputeRenditionID("media-legacy", "fp-legacy", "720p")
+				rendition.MediaID = "media-legacy"
+				rendition.ContentFingerprint = "fp-legacy"
+			}
+			if !precomputedRenditionCompatible(context.Background(), rendition, profile, VideoSignal{}, false, ffmpeg.AudioProfile{}, quirkOverlay{}) {
+				t.Fatal("current encoded-audio budget rendition was rejected")
+			}
+		})
 	}
 }
 
@@ -278,14 +320,14 @@ func insertReadyPlaybackRendition(t *testing.T, st *store.Store, mediaID store.M
 	insertReadyPlaybackRenditionWithFingerprint(t, st, mediaID, id, files[0].ContentFingerprint, height)
 }
 
-func insertReadyPlaybackRenditionWithFingerprint(t *testing.T, st *store.Store, mediaID store.MediaID, id string, fingerprint string, height int) {
+func insertReadyPlaybackRenditionWithFingerprint(t *testing.T, st *store.Store, mediaID store.MediaID, _ string, fingerprint string, height int) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, toneMappedSDRMarker), []byte("ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertPlaybackRendition(context.Background(), store.PlaybackRendition{
-		ID:                 store.PlaybackRenditionID(id),
+		ID:                 PrecomputeRenditionID(mediaID, fingerprint, rendID(height)),
 		MediaID:            mediaID,
 		ContentFingerprint: fingerprint,
 		Kind:               store.PlaybackRenditionKindHLS,
@@ -293,7 +335,7 @@ func insertReadyPlaybackRenditionWithFingerprint(t *testing.T, st *store.Store, 
 		RungID:             rendID(height),
 		Codec:              "h264",
 		Height:             height,
-		Bandwidth:          4_256_000,
+		Bandwidth:          bandwidthFor(map[int]int{1080: 8_000, 720: 4_000, 480: 1_500}[height]),
 		Path:               dir,
 		SizeBytes:          1024,
 		CreatedAt:          time.Unix(100, 0).UTC(),
@@ -319,7 +361,12 @@ func rendID(height int) string {
 func insertReadyPlaybackRenditionCodec(t *testing.T, st *store.Store, mediaID store.MediaID, id, codec string, height int) {
 	t.Helper()
 	insertReadyPlaybackRendition(t, st, mediaID, id, height)
-	rendition, err := st.PlaybackRendition(context.Background(), store.PlaybackRenditionID(id), store.LibraryFilter{AllLibraries: true, Revealed: true})
+	files, err := st.MediaFilesForMedia(context.Background(), mediaID, store.LibraryFilter{AllLibraries: true, Revealed: true})
+	if err != nil || len(files) == 0 {
+		t.Fatalf("MediaFilesForMedia: %v", err)
+	}
+	renditionID := PrecomputeRenditionID(mediaID, files[0].ContentFingerprint, rendID(height))
+	rendition, err := st.PlaybackRendition(context.Background(), renditionID, store.LibraryFilter{AllLibraries: true, Revealed: true})
 	if err != nil {
 		t.Fatalf("PlaybackRendition(%s): %v", id, err)
 	}
