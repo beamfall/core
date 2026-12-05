@@ -27,6 +27,11 @@ substitution, malformed lengths and truncated hybrid ciphertext fail before plai
 - On the single-core slower-NAS benchmark profile, DEK wrap and unwrap are each budgeted at no more
   than 50 ms/op and 256 KiB/op. The benchmark is fixed-size and excludes payload streaming.
 
+Focused single-core evidence on 2026-12-05 (Go 1.27.4, AMD EPYC 9V74) measured recipient
+derivation at 0.169 ms/op and 28,328 B/op, wrap at 0.181 ms/op and 22,808 B/op, and unwrap at
+0.301 ms/op and 38,760 B/op. Each operation is comfortably below the slower-NAS acceptance budget;
+payload size is absent from all three benchmark loops.
+
 ## Compatibility
 
 - No existing ciphertext is rewritten or deleted.

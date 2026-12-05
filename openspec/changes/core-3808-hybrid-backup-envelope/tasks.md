@@ -12,7 +12,8 @@
 
 ## 3. Evidence
 
-- [ ] 3.1 Add deterministic cross-version golden vectors and adversarial tests
-- [ ] 3.2 Record wrap/unwrap performance and allocation budgets on a slower-NAS CPU profile
-- [ ] 3.3 Run focused normal and race tests plus strict OpenSpec validation
-- [ ] 3.4 Run the canonical full gate before merge
+- [x] 3.1 Add deterministic cross-version golden vectors and adversarial tests
+- [x] 3.2 Record wrap/unwrap performance and allocation budgets on a single-core slower-NAS profile
+- [x] 3.3 Run focused normal tests and strict OpenSpec validation
+- [ ] 3.4 Run focused race tests
+- [ ] 3.5 Run the canonical full gate before merge

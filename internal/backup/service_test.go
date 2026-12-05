@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -240,6 +241,46 @@ func TestV4EnvelopeReportsBoundSuiteAndRecipients(t *testing.T) {
 		info.RecipientKeyFingerprint != public.Fingerprint() ||
 		info.HybridRecipientFingerprint != public.HybridFingerprint() {
 		t.Fatalf("hybrid envelope metadata = %+v", info)
+	}
+}
+
+func TestBackupEnvelopeGoldenVectors(t *testing.T) {
+	rawKey := bytes.Repeat([]byte{0x38}, 32)
+	recoveryKey, err := libencrypt.RecoveryKeyFromBytes(rawKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := BackupKey{rk: recoveryKey}
+	const backupID = "golden/cross-version"
+	plaintext := []byte("Beamfall BBK1 deterministic cross-version golden payload\n")
+	vectors := []struct {
+		version byte
+		length  int
+		encoded string
+	}{
+		{bbk1VersionV1, 165, "QkJLMQEAPAEBAQEBAQEBAQEBAdSgb1MwlGrJffe3YQKn2itSuYij4ymVC8cFo3EN0uv3mo1n/2kLgnmjEASRAqbTvEJGRTEBAAEAAAAAAFUBAQEBAQEBAQEBAQHwHNv3D5Zpn8rnTdafHCrMaVEcaTiRMhH5ZO9ey4DKX17ZoBxQ625jCr+JeeYs68iUWlwqOSq1Z2iBr7mHzS6J7hzVDwKRmd4O"},
+		{bbk1VersionV2, 197, "QkJLMQIAXDBr6UdlNL90C15jO2T1+JqONfI7ac927tyVr+ZY3PNUAgICAgICAgICAgICh4eg1Iuv3/C7ZBvAilbNaxV4jf7mmxTMo/T835j6VT7H6rczXutRHLMMSXBwDHJbQkZFMQEAAQAAAAAAVQICAgICAgICAgICAiqhD+j0jBczlAB290Pxdb3qvAjfh4z8CWiht1h/xrBaiK5v3kpzL+WVnsBZ7+KNMltbWHmu2LkbRoJ1y/sC0QUHat0XRaS6e/Q="},
+		{bbk1VersionV3, 217, "QkJLMQMAXALf8BfwzVV08F/7OVTMKMUt9zag6n2r7mZqoGdN2LNxAwMDAwMDAwMDAwMD2VpaRPtvQ932FqoP+grK+YlPYxMxRNfcvua0HXFbzK0P4LPDP2ImnyJYcnHEOeQfQkZFMgIAAQAAAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMAAABJVAmgcPMJ8Xadz1Quodx5EA9TZgWNJwtGhFlHUX/+S2AgtL52AzhSTBwHWRcADuVxRPKHN1MYWk2L5djOVc4BXWehquGjGf0Jdg=="},
+		{bbk1VersionV4, 1293, "QkJLMQQEkKHME4td7cKoBZ09QkdRpkkQPErj8wP+HZqF7vU6m8sA40XyBON3fbgGVxeLpF2lZGnOD6gET+MivndYWK+PwCSXKZHRCAyYSN717szZqgwckOifS0CeF+10MZ7HDwiIqnAnRMflaGWmsjrG18uoaRqv8bYpi2otA/Ct+OeMenIW4p3fqOMAQHU4FvzeRwr/dzgOnGpZZYBp3dbtSCgX2lKBTWVPUz9yqDyVuTpWFGmAOICt0N8HllmiitoxN1l8k6VAoNjIPVan0WkmxIZBic83Zvd59i4hnPn2quO3KZuGDJXI59FgKjBVyIozygrbU0wPjcUYkVSDbTMBZskLibeff/InbAUj9jk/755UkzDyHs7wM6Mv5nMaycQncMctaOFdn09tc97FUgjVQbwFJ44JYgIKZ64LIjKr7ZEksK2XPcXScUFVMAh4HHdeOFLF3Gh99MJS/CcgxsW0yvMNrmQGNlLLgGNUBsNCbZcj/sO87UhW7daWBxYPYlcfcPxLKipGAOHRkcgTavJ8XJa/SIyaRjku+THbEuzPqqI0qMLgO2u+lA9jIuLWtlgvgaeE2LFGYiqo6X5zx3EpgBY3pOh5ve0zh80FSEBJK1+P94WaUMXBlAvSqUIsp8AJYiDdrhmHwVgCa9tOKeyeMOkeBU2DR2ftKxnBY3CVO9ArCHHE0cMTdxXRcmabghinDNLLoK1xJ1+5tJos53vHjp0Le3vtnYo1E5SVdVVs5PLVkxlIN4yyDk6x8HhljBvzbi7j126ib2WlT1s1V0guGiE117ghh5aec9hY8WIWfwwHiLKVmjLXMb+2SGOt0A9WdyQmmlHwbvtCNDqOXQ9h1X19hsZH31oj6mRxdrbOPiCEplUquyWlMKNZ+xwpIThVCLxdLaUCoaSeR1zEPzKykJZDx8nRUD5QD/2w7mrLje70iZn8zDFiUjWQLgkhSX86QB4SW/mw977MtHRMYtPF0yZRI0sr0mbtiWZBOp6D/947FVUrZyaTPe9grA7LLuTOOkGBouAPHpVLr/II2xdqd6EOOO7an8zTC7Opp9rWvJ/iQFE/D3bnOl6oZwEqzq/GMQbcDhzglmOLTbwOjesdY7kdBCunUUvSdlR6Eje+8QyIjh9w+ttRBxVurrDwzsVPU/k899avfCGZGz6wpwf33KkHVTwgMWFMRf1U7j9PbRx+xICOW2jFce5EJv+C2xRfyXT0e7dy5RWuzHDv+qpglFR76lKWZUypuiCeIBkKz2o7ALrXpL/y/jUZmnR3zUIDC/N9d2UYDgp1/tikYQc1/L6Xl6rnMOV8sEk4BqFVOxgCnVYlohzSq7SYv+Iau6L4JKIwHgmDwGu0O5SPT2/DOTcJsI3pXOpBbVuFceUPu3gc2gY0dD2tH/dZpQBieXWUwI0FXwJmbKX/LXGLONF5hJkwb6p06EV34w/urCZNHenXMSzvVkaMAj3Mh5KawibAtsml7BJI27t8445Fuycpo97oHQy4wq9La9OQz3r5+kYoKbh5v/I+epBfHn7/HvbYF7e87vVnF+zO/HUBoyBF6JQ2KY9CRkUyAgABAAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAAAAEnaC/szk+vQtltguxuSyDwfUfH7GkKr+f8ci/lZuvQ11gk8ph3oklbUE77QC6WE/y8jwkCTwlma/wjYrfLH2PXaLZPOvERlMN7S"},
+	}
+
+	for _, vector := range vectors {
+		envelope, err := base64.StdEncoding.DecodeString(vector.encoded)
+		if err != nil {
+			t.Fatalf("decode v%d golden: %v", vector.version, err)
+		}
+		if len(envelope) != vector.length || len(envelope) < bbk1HeaderFixed || envelope[4] != vector.version {
+			t.Fatalf("v%d golden framing = length %d header %x", vector.version, len(envelope), envelope[:min(len(envelope), bbk1HeaderFixed)])
+		}
+		var restored bytes.Buffer
+		if vector.version <= bbk1VersionV2 {
+			_, err = InspectEnvelope(key, bytes.NewReader(envelope), &restored)
+		} else {
+			_, err = InspectEnvelopeWithID(key, backupID, bytes.NewReader(envelope), &restored)
+		}
+		if err != nil || !bytes.Equal(restored.Bytes(), plaintext) {
+			t.Fatalf("restore v%d golden: payload %q, err %v", vector.version, restored.Bytes(), err)
+		}
 	}
 }
 
