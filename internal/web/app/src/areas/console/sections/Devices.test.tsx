@@ -346,6 +346,7 @@ describe("Devices (ADR-0081 administration)", () => {
   it("explains pairing codes and remote enrollment and links to remote access (CORE-2445)", async () => {
     renderDevices();
     await screen.findByRole("switch", { name: /allow remote enrollment/i });
+    expect(screen.getByText(/pairing code or use demo enrollment/i)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Help: Viewer and manager codes" }),
     ).toBeInTheDocument();

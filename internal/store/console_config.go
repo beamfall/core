@@ -130,7 +130,8 @@ type ConsoleConfig struct {
 	// UpdateCheckChannel selects which release channel's version manifest the
 	// check reads: "stable" (the default) or "beta". Closed vocabulary.
 	UpdateCheckChannel string
-	// RemoteEnrollmentEnabled gates pairing-code enrollment from off-LAN clients.
+	// RemoteEnrollmentEnabled gates pairing-code and demo-grant enrollment from
+	// off-LAN clients.
 	// Default OFF: a missing override refuses remote enrollment.
 	// When ON, off-LAN enrollments are accepted.
 	RemoteEnrollmentEnabled bool

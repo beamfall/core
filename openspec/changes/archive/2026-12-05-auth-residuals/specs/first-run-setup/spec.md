@@ -1,5 +1,7 @@
 ## ADDED Requirements
 
+<!-- Archived into the canonical first-run-setup specification. -->
+
 ### Requirement: Setup throttle is per source
 
 The server SHALL throttle failed first-run setup attempts per request source only, with no lane
