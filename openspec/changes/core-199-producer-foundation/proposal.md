@@ -22,26 +22,30 @@ speech, book, model, or Library-domain vocabulary.
 - Bind every staged object to one plugin, action, producer job, declared name, exact size/digest,
   expiry, and hashed bearer capability. Durable metadata never contains a usable bearer token or a
   host path.
+- Keep destination publication authority entirely inside Core. A worker receives a distinct
+  write-only artifact-staging capability and non-secret job/publication/binding digests; it never
+  receives or echoes the destination sink bearer.
 - Define a closed staged-object and producer-job lifecycle with fail-closed transitions, explicit
   cancellation/expiry, and reconciliation rules for interrupted work.
-- Define narrow authorization, artifact-reading, atomic-publication, and audit seams. Publication
-  requires a fresh authorization decision and byte-for-byte size/digest verification before the
-  atomic sink is called.
+- Define narrow authorization, artifact-reading, atomic-publication, status-lookup, and audit seams.
+  Publication uses a stable commit key, verifies bytes, and carries a revocation fence that the
+  sink consumes at its publication linearization point.
 - Keep the foundation dormant: no public endpoint, worker transport, parser, inference provider,
   Store migration, or Integration Host file/ingest capability is activated in this slice.
 
 ## Security and failure posture
 
-- Bearer capabilities are random, bounded, compared through SHA-256 fingerprints, never embedded in
-  errors, and never accepted as paths or URLs.
+- Bearer capabilities contain at least 256 bits from a CSPRNG, use domain-separated SHA-256
+  fingerprints and constant-time comparison, never appear in errors, and are never accepted as
+  paths or URLs.
 - Expired, consumed, cancelled, cross-plugin, cross-job, or digest-mismatched objects fail closed.
-- Authorization is rechecked immediately before publication; a revoked grant cannot be rescued by
-  an older staged object or job lease.
-- Publication is audit-first and atomic. A failed audit or verification performs no publication;
-  an interrupted atomic sink remains the sink owner's reconciliation responsibility and cannot
-  turn a partial artifact into visible Media.
-- Reconciliation may remove expired/uncommitted inputs, artifacts and checkpoints after their job
-  is terminal, but never removes a committed publication.
+- Authorization is fenced: the sink validates and consumes a current revision at its atomic commit
+  point, so a revoked grant cannot be rescued by an older staged object or job lease.
+- Publication is idempotent and atomic by a stable plugin/action/job/artifact/destination commit key.
+  A lost response is resolved through sink status lookup rather than a second publication. Audits
+  distinguish intent, committed and failed/reconciliation outcomes.
+- Reconciliation may remove expired/uncommitted inputs, artifacts and sensitive checkpoints after
+  their job is terminal, but never removes a committed publication.
 
 ## Non-goals
 

@@ -170,6 +170,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `photoexport` | Bulk photo-export job substrate and portable manifest writer | 0045 §2.9 |
 | `playback` | Capability Profiles, `playbackInfo` negotiation, playback/HLS session lifecycle, admission control, and canonical timeline | 0010 |
 | `plugin` | Plugin contract + loader: data-only `Bundle`, strict-YAML parse, validation, composition, and activation state | 0003 |
+| `producer` | Capability-safe, store-neutral producer staging/job/publication policy: bounded metadata, domain-separated bearer fingerprints, resumable bindings, quota fences, verified idempotent atomic publication seams (CORE-199; dormant until adapters are wired) | — |
 | `proxytee` | Stream-token-gated proxy-tee archive promotion for provisional media | 0052 §2 |
 | `push` | Push-registration seam and no-op stub | 0039 |
 | `qbittorrent` | Integration plugin state and job support for the qBittorrent bridge | 0020 |
@@ -243,6 +244,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `conductor` | store (Ambient Group Conductor, ADR-0035 §8 / AV-4: in-memory ephemeral group registry + four-timestamp NTP and drift math; imports `store` only for its id/time types — group state is never persisted, sync signals ride the existing `/api/events` outbox) |
 | `decodeverify` | store, jobs (decode-verify sampling job; FFmpeg remains a consumer-side seam, so there is no direct `ffmpeg` edge) |
 | `plugin` | `capabilities` (package manifests validate capability IDs against the flat namespace) |
+| `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |
 | `web` | — (the `go:embed` shim only) |
 | `streamtoken` | store, auth (auth supplies the verifying `Scope`), serverrole (gates `Issue` on the ADR-0123 §2 / ADR-0129 §1 attached authority face — an attached Origin Node never issues) |
 | `release` | — (leaf; supply-chain integrity core — signed release manifest, ed25519 sign/verify, pinned trust-anchor public key, SBOM/provenance builders; stdlib only, PANEL-11 / ADR-0013 §A) |
