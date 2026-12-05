@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +30,7 @@ func TestEncodedAudioRateControlBoundsHLSSegments(t *testing.T) {
 		{"opus 7.1", "libopus", independentNoiseSource("7.1", 8), 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			assertNoiseChannelsIndependent(t, binary, tc.source, tc.channels)
 			dir := t.TempDir()
 			rendition := Rendition{AudioCodec: tc.codec, AudioChannels: tc.channels}
 			args := []string{"-v", "error", "-f", "lavfi", "-i", tc.source, "-map", "0:a:0"}
@@ -45,11 +47,52 @@ func TestEncodedAudioRateControlBoundsHLSSegments(t *testing.T) {
 func independentNoiseSource(layout string, channels int) string {
 	expressions := make([]string, channels)
 	for channel := range channels {
-		// Each expression has its own PRNG state slot; unlike a pan of one mono
-		// source, this prevents the encoder exploiting cross-channel identity.
-		expressions[channel] = fmt.Sprintf("2*random(%d)-1", channel)
+		// FFmpeg initializes every random() state slot to the same seed. Seed each
+		// slot explicitly on its first sample so the encoder cannot exploit
+		// byte-identical channels in what is meant to be adversarial surround.
+		expressions[channel] = fmt.Sprintf(
+			"if(eq(n,0),st(%d,%d),0);2*random(%d)-1",
+			channel, channel+1, channel,
+		)
 	}
-	return fmt.Sprintf("aevalsrc=%s:channel_layout=%s:sample_rate=48000:duration=13", strings.Join(expressions, "|"), layout)
+	return fmt.Sprintf("aevalsrc='%s':channel_layout=%s:sample_rate=48000:duration=13", strings.Join(expressions, "|"), layout)
+}
+
+func assertNoiseChannelsIndependent(t *testing.T, binary, source string, channels int) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), binary,
+		"-v", "error", "-f", "lavfi", "-i", source,
+		"-t", "0.05", "-f", "f32le", "-c:a", "pcm_f32le", "pipe:1",
+	) // #nosec G204 -- resolved ffmpeg binary and fixed test-owned argv.
+	raw, err := cmd.Output()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("render independent noise probe: %v: %s", err, exitErr.Stderr)
+		}
+		t.Fatalf("render independent noise probe: %v", err)
+	}
+	const sampleBytes = 4
+	frameBytes := channels * sampleBytes
+	if len(raw) < frameBytes*10 || len(raw)%frameBytes != 0 {
+		t.Fatalf("noise probe returned %d bytes for %d channels", len(raw), channels)
+	}
+	for left := range channels {
+		for right := left + 1; right < channels; right++ {
+			different := false
+			for frame := 0; frame < len(raw)/frameBytes; frame++ {
+				base := frame * frameBytes
+				leftSample := raw[base+left*sampleBytes : base+(left+1)*sampleBytes]
+				rightSample := raw[base+right*sampleBytes : base+(right+1)*sampleBytes]
+				if !slices.Equal(leftSample, rightSample) {
+					different = true
+					break
+				}
+			}
+			if !different {
+				t.Fatalf("noise probe channels %d and %d are byte-identical", left, right)
+			}
+		}
+	}
 }
 
 func assertHLSSegmentsWithinAudioBudget(t *testing.T, dir string, budget int) {
