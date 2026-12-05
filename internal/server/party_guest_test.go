@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/searchquery"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -62,6 +63,11 @@ func TestPartyGuestRoutes(t *testing.T) {
 	}](t, rec)
 	if len(search.Items) != 1 || search.Items[0].MediaID != "media-alpha" {
 		t.Fatalf("search = %+v", search.Items)
+	}
+	rec = partyGuestCall(t, srv, http.MethodGet, "/api/party/guest/search?q="+strings.Repeat("x", searchquery.MaxRunes+1), "", token)
+	wantDevicePairingStatus(t, rec, http.StatusBadRequest, "oversized search")
+	if !strings.Contains(rec.Body.String(), searchquery.ErrTooLong.Error()) {
+		t.Fatalf("oversized search body = %s", rec.Body.String())
 	}
 
 	var entryIDs []string

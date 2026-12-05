@@ -327,7 +327,10 @@ func (h *Handler) searchResultRows(ctx context.Context, scope auth.Scope, req re
 	if err != nil {
 		return SearchResultResponse{}, err
 	}
-	text := strings.TrimSpace(stringVar(req, "query"))
+	text, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return SearchResultResponse{}, err
+	}
 	reqLibraryIDs, hasLibraryIDs, err := requestedLibraryIDs(req)
 	if err != nil {
 		return SearchResultResponse{}, err

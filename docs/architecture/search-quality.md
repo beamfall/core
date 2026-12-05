@@ -20,9 +20,10 @@ diacritic-insensitive and punctuation-insensitive (`beyonce` matches `Beyoncé`;
 does not match at all. The folded query is split into terms; every term must match, and its cost is
 the best (lowest) of:
 
-- substring hit anywhere in the concatenated candidate text → `10`;
-- per-word `wordSearchScore(term, word)`: exact `0`, prefix `1`, substring `4`, else a bounded
-  Levenshtein distance `d` → `20 + d`.
+- an exact word → `0`;
+- a word prefix → `1`;
+- any other substring hit in the concatenated candidate text → `4`;
+- otherwise, a bounded per-word Levenshtein distance `d` → `20 + d`.
 
 Edit-distance tolerance scales with term length: `maxEdits = 1`, or `2` for terms longer than 5
 runes (`boundedEditDistance` early-exits once the bound is exceeded). A term with no match under any
@@ -42,7 +43,8 @@ match.
 `searchResult` unions media results (`SearchMedia`) and generic entities
 (`SearchEntities`, Artist/Album/Track/Playlist and other archetypes), then re-sorts the combined set
 by `SearchRank(query, Title)`. Unmatched items (`-1`) sort last via a large sentinel; ties break by
-`Kind`, then `ID`, for a stable order. The merged list is truncated to the response limit (50).
+`Kind`, then `ID`, for a stable order. The merged list is paged at the requested response limit;
+the default is 50 and the maximum is 200.
 
 ## 5. Graceful degradation
 
