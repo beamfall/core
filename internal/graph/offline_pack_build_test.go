@@ -707,3 +707,19 @@ func TestOfflinePackDedupeKeySeparatesManifestParts(t *testing.T) {
 		t.Fatal("parts-aware build shares the legacy dedupe key")
 	}
 }
+
+func TestOfflinePackWrapRecipientKeySeparatesHybridCapability(t *testing.T) {
+	legacy := wrapRecipientKey(offlinepack.BuildPackRequest{})
+	if legacy != "" {
+		t.Fatalf("legacy wrap key = %q, want empty compatibility suffix", legacy)
+	}
+	first := wrapRecipientKey(offlinepack.BuildPackRequest{
+		WrapSuite: offlinepack.HybridWrapSuite, HybridDevicePublicKey: []byte("first"),
+	})
+	second := wrapRecipientKey(offlinepack.BuildPackRequest{
+		WrapSuite: offlinepack.HybridWrapSuite, HybridDevicePublicKey: []byte("second"),
+	})
+	if first == "" || first == second {
+		t.Fatalf("hybrid wrap suffixes not isolated: %q / %q", first, second)
+	}
+}
