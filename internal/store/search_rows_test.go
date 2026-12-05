@@ -10,7 +10,12 @@ import (
 func TestSearchRowDetailsHonoursLibraryVisibility(t *testing.T) {
 	st := openSeeded(t)
 	ctx := context.Background()
-	items := []SourceItem{{ID: "media-alpha", Kind: "media"}, {ID: "media-archive", Kind: "media"}, {ID: "missing", Kind: "entity"}}
+	items := []SourceItem{
+		{ID: "media-alpha", Kind: "media"},
+		{ID: "media-archive", Kind: "media", LibraryID: "library-local"},
+		{ID: "missing", Kind: "entity"},
+		{ID: "media-alpha", Kind: "media"},
+	}
 	allowed := []LibraryID{"library-local", "library-archive"}
 
 	hidden, err := st.SearchRowDetails(ctx, LibraryFilter{AllowedIDs: allowed}, items)
@@ -22,6 +27,9 @@ func TestSearchRowDetailsHonoursLibraryVisibility(t *testing.T) {
 	}
 	if hidden[1] != (SearchRowDetail{}) || hidden[2] != (SearchRowDetail{}) {
 		t.Errorf("restricted and missing rows = %+v, %+v, want zero detail", hidden[1], hidden[2])
+	}
+	if hidden[3] != hidden[0] {
+		t.Errorf("duplicate row detail = %+v, want %+v", hidden[3], hidden[0])
 	}
 
 	revealed, err := st.SearchRowDetails(ctx, LibraryFilter{AllowedIDs: allowed, Revealed: true}, items)
