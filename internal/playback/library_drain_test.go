@@ -849,17 +849,43 @@ func TestT4DrainScratchDebtAndFenceRetry(t *testing.T) {
 	}
 }
 
+type firstSourceEndReturnStore struct {
+	sourceEndObserver
+	firstReturned chan struct{}
+	once          sync.Once
+}
+
+func (s *firstSourceEndReturnStore) ObserveSourceEnd(ctx context.Context, id store.MediaID, path, fingerprint, generation string, observe func() (float64, bool)) error {
+	err := s.sourceEndObserver.ObserveSourceEnd(ctx, id, path, fingerprint, generation, observe)
+	s.once.Do(func() { close(s.firstReturned) })
+	return err
+}
+
 func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
-	for _, prior := range []bool{false, true} {
-		t.Run(fmt.Sprintf("EOF claim first %t", prior), func(t *testing.T) {
+	for _, tc := range []struct {
+		name, order string
+		contend     bool
+	}{
+		{name: "drain claim first", order: "drain"},
+		{name: "EOF claim first", order: "EOF"},
+		{name: "EOF claim first with session lock contention", order: "EOF", contend: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dataDir := storetest.MigratedDataDir(t)
 			st := storetest.OpenAt(t, dataDir)
 			id, source := importDrainMedia(t, st, drainLibraryA, store.MediaClassVideo, 120)
 			s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
 			entered, release := scratchLatch(t)
 			defer release.open()
-			if prior {
-				s.sourceStore = st
+			var firstStoreReturn <-chan struct{}
+			if tc.order == "EOF" {
+				if tc.contend {
+					returned := make(chan struct{})
+					firstStoreReturn = returned
+					s.sourceStore = &firstSourceEndReturnStore{sourceEndObserver: st, firstReturned: returned}
+				} else {
+					s.sourceStore = st
+				}
 			} else {
 				s.sourceStore = &orderedSourceEndStore{
 					sourceEndObserver: st, firstCallback: entered, release: release.ch,
@@ -874,14 +900,27 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 			}
 			h := artifact.session
 			var reads atomic.Int32
+			lockHeld, releaseLock, lockReleased := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			releaseSessionLock := sync.OnceFunc(func() { close(releaseLock) })
+			defer releaseSessionLock()
 			observed := make(chan error, 1)
 			go func() {
 				defer artifact.Release()
 				_, _, err := s.observeIncompleteSource(t.Context(), key, h, artifactObservation{version: artifact.version}, false, func() (time.Duration, bool) {
 					reads.Add(1)
-					if prior {
+					if tc.order == "EOF" {
 						close(entered)
 						<-release.ch
+					}
+					if tc.contend {
+						go func() {
+							s.mu.Lock()
+							close(lockHeld)
+							<-releaseLock
+							s.mu.Unlock()
+							close(lockReleased)
+						}()
+						waitScratchSignal(t, lockHeld)
 					}
 					return 20 * time.Second, true
 				})
@@ -892,6 +931,14 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 			waitScratchSignal(t, h.cutoffCtx.Done())
 			assertDrainWaiting(t, d)
 			release.open()
+			if tc.contend {
+				// The first Store callback deterministically loses its
+				// post-inspection TryLock. Release Sessions.mu only after Store
+				// has returned so the held inspection must retry its handoff.
+				waitScratchSignal(t, firstStoreReturn)
+				releaseSessionLock()
+				waitScratchSignal(t, lockReleased)
+			}
 			if err := waitScratchResult(t, observed); !errors.Is(err, ErrSessionEvicted) {
 				t.Fatalf("old EOF caller returned %v", err)
 			}
@@ -903,10 +950,11 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 				t.Fatal(err)
 			}
 			incomplete, err := st.MediaFileSourceIncomplete(t.Context(), file)
-			if err != nil || incomplete != prior || (reads.Load() == 1) != prior {
+			wantIncomplete := tc.order == "EOF"
+			if err != nil || incomplete != wantIncomplete || (reads.Load() == 1) != wantIncomplete {
 				t.Fatalf("EOF inspection reads = %d, incomplete = %t, err = %v", reads.Load(), incomplete, err)
 			}
-			if prior {
+			if wantIncomplete {
 				if end := storetest.RecordedSourceEnd(t, dataDir, file.ContentFingerprint, h.sourceGeneration); end != 20 {
 					t.Fatalf("staged source end = %v, want 20", end)
 				}

@@ -173,41 +173,45 @@ func (s *Sessions) observeIncompleteSource(ctx context.Context, key SessionKey, 
 		}
 		return nil
 	}
+	var end time.Duration
+	var observed, held bool
 	for {
-		var end time.Duration
-		var observed, busy, held bool
+		var busy, called bool
 		var settling <-chan struct{}
 		var claimErr error
 		inspect := func() (float64, bool) {
-			if !s.mu.TryLock() {
-				busy = true
-				return 0, false
-			}
-			claimErr = valid(false)
-			if claimErr == nil {
-				claimErr = ctx.Err()
-			}
-			if claimErr == nil {
-				if !reaping && run != nil && session.writing == run {
-					select {
-					case <-run.reaped:
-						settling = run.exited
-					default:
+			called = true
+			if !held {
+				if !s.mu.TryLock() {
+					busy = true
+					return 0, false
+				}
+				claimErr = valid(false)
+				if claimErr == nil {
+					claimErr = ctx.Err()
+				}
+				if claimErr == nil {
+					if !reaping && run != nil && session.writing == run {
+						select {
+						case <-run.reaped:
+							settling = run.exited
+						default:
+						}
+					}
+					if settling == nil {
+						s.holdInspectionLocked(session)
+						held = true
 					}
 				}
-				if settling == nil {
-					s.holdInspectionLocked(session)
-					held = true
+				s.mu.Unlock()
+				if !held {
+					return 0, false
 				}
-			}
-			s.mu.Unlock()
-			if !held {
-				return 0, false
-			}
-			end, observed = observe()
-			if observed && session.sourceGeneration != "" &&
-				!session.sourceCapture().matches(captureSource(session.src, session.secure, s.statSource)) {
-				observed = false
+				end, observed = observe()
+				if observed && session.sourceGeneration != "" &&
+					!session.sourceCapture().matches(captureSource(session.src, session.secure, s.statSource)) {
+					observed = false
+				}
 			}
 			if !s.mu.TryLock() {
 				busy = true
@@ -232,11 +236,27 @@ func (s *Sessions) observeIncompleteSource(ctx context.Context, key SessionKey, 
 			err = s.sourceStore.ObserveSourceEnd(ctx, key.MediaID, session.src, fingerprint, session.sourceGeneration, inspect)
 		}
 		s.mu.Lock()
-		if held {
-			s.releaseInspectionLocked(session)
+		// A callback that lost the post-inspection TryLock keeps its inspection
+		// claim across the Store retry. That lets an observation which started
+		// before a library drain finish its validated Store handoff without
+		// blocking on Sessions.mu while Store.mu is held.
+		currentErr := valid(held)
+		if claimErr == nil {
+			claimErr = ctx.Err()
 		}
-		currentErr := valid(false)
-		if currentErr == nil && claimErr == nil && !busy && observed && session.sourceInfo != nil {
+		if !called {
+			observed = false
+		}
+		draining := session.teardown != nil && session.teardown.libraryDrain
+		retryHeld := draining && held && currentErr == nil && claimErr == nil && err == nil && settling == nil && busy && called
+		if held && !retryHeld {
+			s.releaseInspectionLocked(session)
+			held = false
+			// Staging through a drain does not make the old caller live again.
+			// Preserve the original eviction result after its Store handoff.
+			currentErr = valid(false)
+		}
+		if currentErr == nil && claimErr == nil && !busy && called && observed && session.sourceInfo != nil {
 			s.incompleteSources.rememberVerified(session.src, session.sourceInfo)
 		}
 		s.mu.Unlock()
