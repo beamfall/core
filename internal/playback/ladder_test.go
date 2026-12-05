@@ -33,6 +33,23 @@ func TestBandwidthForAudioMatchesEncoderTargetAndSaturates(t *testing.T) {
 	}
 }
 
+// A configured 192 kbit/s AAC target is not itself an honest HLS BANDWIDTH:
+// container boxes, timestamps and segment framing still consume bytes. Pin
+// the existing conservative 128 kbit/s allowance so a future cleanup cannot
+// regress the advertised peak to the codec target or the old 256 kbit/s total.
+func TestStereoAACBudgetIncludesMuxPeakAllowance(t *testing.T) {
+	audio := ffmpeg.AudioProfile{Codec: "aac", Channels: 2}
+	if got := ffmpeg.AudioBitrateKbps(audio.Codec, audio.Channels); got != 192 {
+		t.Fatalf("stereo AAC encoder target = %d kbit/s, want 192", got)
+	}
+	if got := encodedAudioMuxBudget(audio, false); got != 320_000 {
+		t.Fatalf("stereo AAC audio-plus-mux peak = %d bit/s, want 320000", got)
+	}
+	if got := bandwidthForAudio(4_000, audio, false); got != 4_320_000 {
+		t.Fatalf("stereo AAC variant peak = %d bit/s, want 4320000", got)
+	}
+}
+
 func TestBitrateCeilingIncludesSelectedEncodedAudio(t *testing.T) {
 	ov := quirkOverlay{MaxBitrate: 4_500_000}
 	if got := ov.heightCeilingFor(ffmpeg.AudioProfile{}, false); got != 720 {
