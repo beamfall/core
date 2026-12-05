@@ -852,23 +852,51 @@ func TestT4DrainScratchDebtAndFenceRetry(t *testing.T) {
 type firstSourceEndReturnStore struct {
 	sourceEndObserver
 	firstReturned chan struct{}
+	storeContext  context.Context
 	once          sync.Once
 }
 
 func (s *firstSourceEndReturnStore) ObserveSourceEnd(ctx context.Context, id store.MediaID, path, fingerprint, generation string, observe func() (float64, bool)) error {
+	if s.storeContext != nil {
+		ctx = s.storeContext
+	}
 	err := s.sourceEndObserver.ObserveSourceEnd(ctx, id, path, fingerprint, generation, observe)
 	s.once.Do(func() { close(s.firstReturned) })
 	return err
 }
 
+type retainedInspectionCancelContext struct {
+	context.Context
+	done  chan struct{}
+	calls atomic.Int32
+	once  sync.Once
+}
+
+func newRetainedInspectionCancelContext() *retainedInspectionCancelContext {
+	return &retainedInspectionCancelContext{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *retainedInspectionCancelContext) Done() <-chan struct{} { return c.done }
+
+func (c *retainedInspectionCancelContext) Err() error {
+	// The first check admits the inspection and the second retains it under
+	// Sessions.mu. Cancel at the following, post-unlock check.
+	if c.calls.Add(1) < 3 {
+		return nil
+	}
+	c.once.Do(func() { close(c.done) })
+	return context.Canceled
+}
+
 func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 	for _, tc := range []struct {
-		name, order string
-		contend     bool
+		name, order          string
+		contend, cancelRetry bool
 	}{
 		{name: "drain claim first", order: "drain"},
 		{name: "EOF claim first", order: "EOF"},
 		{name: "EOF claim first with session lock contention", order: "EOF", contend: true},
+		{name: "canceled retained EOF claim", order: "EOF", contend: true, cancelRetry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := storetest.MigratedDataDir(t)
@@ -882,7 +910,13 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 				if tc.contend {
 					returned := make(chan struct{})
 					firstStoreReturn = returned
-					s.sourceStore = &firstSourceEndReturnStore{sourceEndObserver: st, firstReturned: returned}
+					observer := &firstSourceEndReturnStore{sourceEndObserver: st, firstReturned: returned}
+					if tc.cancelRetry {
+						// Keep Store's database context independent so only the EOF
+						// handoff observes the staged cancellation.
+						observer.storeContext = context.Background()
+					}
+					s.sourceStore = observer
 				} else {
 					s.sourceStore = st
 				}
@@ -903,10 +937,16 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 			lockHeld, releaseLock, lockReleased := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			releaseSessionLock := sync.OnceFunc(func() { close(releaseLock) })
 			defer releaseSessionLock()
+			observeCtx := context.Context(t.Context())
+			var cancelCtx *retainedInspectionCancelContext
+			if tc.cancelRetry {
+				cancelCtx = newRetainedInspectionCancelContext()
+				observeCtx = cancelCtx
+			}
 			observed := make(chan error, 1)
 			go func() {
 				defer artifact.Release()
-				_, _, err := s.observeIncompleteSource(t.Context(), key, h, artifactObservation{version: artifact.version}, false, func() (time.Duration, bool) {
+				_, _, err := s.observeIncompleteSource(observeCtx, key, h, artifactObservation{version: artifact.version}, false, func() (time.Duration, bool) {
 					reads.Add(1)
 					if tc.order == "EOF" {
 						close(entered)
@@ -939,8 +979,28 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 				releaseSessionLock()
 				waitScratchSignal(t, lockReleased)
 			}
-			if err := waitScratchResult(t, observed); !errors.Is(err, ErrSessionEvicted) {
-				t.Fatalf("old EOF caller returned %v", err)
+			wantCallerErr := error(ErrSessionEvicted)
+			if tc.cancelRetry {
+				wantCallerErr = context.Canceled
+			}
+			if err := waitScratchResult(t, observed); !errors.Is(err, wantCallerErr) {
+				t.Fatalf("old EOF caller returned %v, want %v", err, wantCallerErr)
+			}
+			if tc.cancelRetry {
+				if calls := cancelCtx.calls.Load(); calls != 3 {
+					t.Fatalf("context checked %d times, want cancellation at third check", calls)
+				}
+				s.mu.Lock()
+				inspections, inspectionDone := h.inspections, h.inspectionDone
+				s.mu.Unlock()
+				if inspections != 0 {
+					t.Fatalf("canceled handoff retained %d inspection claims", inspections)
+				}
+				select {
+				case <-inspectionDone:
+				default:
+					t.Fatal("canceled handoff left inspection claim open")
+				}
 			}
 			if result := testResult(t, d); result.err != nil {
 				t.Fatal(result.err)
@@ -950,8 +1010,9 @@ func TestT4DrainOrdersEOFStoreHandoff(t *testing.T) {
 				t.Fatal(err)
 			}
 			incomplete, err := st.MediaFileSourceIncomplete(t.Context(), file)
-			wantIncomplete := tc.order == "EOF"
-			if err != nil || incomplete != wantIncomplete || (reads.Load() == 1) != wantIncomplete {
+			wantIncomplete := tc.order == "EOF" && !tc.cancelRetry
+			wantSingleRead := tc.order == "EOF"
+			if err != nil || incomplete != wantIncomplete || (reads.Load() == 1) != wantSingleRead {
 				t.Fatalf("EOF inspection reads = %d, incomplete = %t, err = %v", reads.Load(), incomplete, err)
 			}
 			if wantIncomplete {

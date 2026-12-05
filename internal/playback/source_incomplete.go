@@ -280,6 +280,12 @@ func (s *Sessions) observeIncompleteSource(ctx context.Context, key SessionKey, 
 			return end, observed, nil
 		}
 		if err := ctx.Err(); err != nil {
+			if held {
+				s.mu.Lock()
+				s.releaseInspectionLocked(session)
+				held = false
+				s.mu.Unlock()
+			}
 			return 0, false, err
 		}
 	}
