@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/ffmpeg"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
 )
@@ -638,7 +639,8 @@ func TestQuirkBitrateCapClipsLadder(t *testing.T) {
 		}
 		resp := ladderCapResponse(t, 1920, 1080, QuirkOverride{MaxHeight: 300})
 		renditions := resp.Streams[0].Renditions
-		if len(renditions) != 1 || renditions[0].Height != 300 || renditions[0].Bandwidth != bandwidthFor(1500) {
+		copiedAudio := ffmpeg.AudioProfile{Codec: "copy"}
+		if len(renditions) != 1 || renditions[0].Height != 300 || renditions[0].Bandwidth != bandwidthForAudio(1500, copiedAudio, false) {
 			t.Fatalf("renditions = %#v, want one synthesized 300p rung at the lowest rung's bitrate", renditions)
 		}
 	})

@@ -112,8 +112,8 @@ func TestMasterPlaylistAdvertisesOnlySustainableRungs(t *testing.T) {
 	master := string(data)
 	for _, want := range []string{
 		"#EXTM3U",
-		"#EXT-X-STREAM-INF:BANDWIDTH=4256000,RESOLUTION=1280x720\n720p/index.m3u8",
-		"#EXT-X-STREAM-INF:BANDWIDTH=1756000,RESOLUTION=852x480\n480p/index.m3u8",
+		"#EXT-X-STREAM-INF:BANDWIDTH=4320000,RESOLUTION=1280x720\n720p/index.m3u8",
+		"#EXT-X-STREAM-INF:BANDWIDTH=1820000,RESOLUTION=852x480\n480p/index.m3u8",
 	} {
 		if !strings.Contains(master, want) {
 			t.Fatalf("master playlist missing %q:\n%s", want, master)
@@ -142,10 +142,10 @@ func TestSessionHEVCLadderFromGrantCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	master := string(data)
-	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=25256000,RESOLUTION=3840x2160\n2160p-hevc/index.m3u8") {
+	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=25320000,RESOLUTION=3840x2160\n2160p-hevc/index.m3u8") {
 		t.Fatalf("master playlist missing HEVC 2160p rung:\n%s", master)
 	}
-	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=8256000,RESOLUTION=1920x1080\n1080p/index.m3u8") {
+	if !strings.Contains(master, "#EXT-X-STREAM-INF:BANDWIDTH=8320000,RESOLUTION=1920x1080\n1080p/index.m3u8") {
 		t.Fatalf("master playlist missing capped H.264 1080p rung:\n%s", master)
 	}
 

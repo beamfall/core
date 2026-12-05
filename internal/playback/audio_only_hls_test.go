@@ -74,7 +74,7 @@ func TestAudioClassTranscodeIsAnAudioOnlyRendition(t *testing.T) {
 			}
 			text := string(body)
 			if strings.Count(text, "#EXT-X-STREAM-INF") != 1 || strings.Contains(text, "RESOLUTION") ||
-				!strings.Contains(text, "BANDWIDTH=256000") || !strings.Contains(text, audioOnlyRungID+"/index.m3u8") {
+				!strings.Contains(text, "BANDWIDTH=320000") || !strings.Contains(text, audioOnlyRungID+"/index.m3u8") {
 				t.Fatalf("master = %q, want one audio-only variant at the audio allowance", text)
 			}
 			if _, err := service.sessions.FilePathShaped(context.Background(), key, path, media.DurationSeconds, media.VideoWidth, media.VideoHeight,

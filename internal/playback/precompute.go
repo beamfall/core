@@ -336,9 +336,11 @@ func precomputeMediaRequests(ctx context.Context, st *store.Store, mediaID store
 // fingerprint, rung) precomputed rendition. It is deterministic so an explicit
 // re-trigger reuses the same cache object (regenerate, not duplicate) and so
 // the eviction/serving paths can address it.
+const precomputeRecipeVersion = "v2"
+
 func PrecomputeRenditionID(mediaID store.MediaID, fingerprint, rungID string) store.PlaybackRenditionID {
 	cleanFingerprint := strings.ReplaceAll(fingerprint, ":", "-")
-	return store.PlaybackRenditionID(fmt.Sprintf("precompute:%s:%s:%s", mediaID, cleanFingerprint, rungID))
+	return store.PlaybackRenditionID(fmt.Sprintf("precompute:%s:%s:%s:%s", mediaID, precomputeRecipeVersion, cleanFingerprint, rungID))
 }
 
 // PurgePrecomputedRenditionsForMedia removes every precomputed HLS rendition

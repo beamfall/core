@@ -234,11 +234,12 @@ type LoudnessInfo struct {
 
 // VideoCodecCap is the direct-play envelope for one video codec. MaxHeight 0
 // means "no resolution ceiling", MaxBitrate 0 means "no bitrate ceiling", and
-// MaxLevel 0 means "no level ceiling". MaxBitrate is bits per second on the
-// wire and is checked only when the file size and duration are known. MaxLevel
-// uses ffprobe's integer level scale (H.264 4.1 => 41, HEVC 5.1 => 153) and is
-// checked only when the source stream reports a level. Profile matching is
-// case-insensitive on the ffprobe profile string ("Main 10", "High").
+// MaxLevel 0 means "no level ceiling". MaxBitrate is whole-stream bits per
+// second on the wire: direct playback checks it when source size and duration
+// are known, while live/cached HLS checks its advertised or persisted peak.
+// MaxLevel uses ffprobe's integer level scale (H.264 4.1 => 41, HEVC 5.1 =>
+// 153) and is checked only when the source stream reports a level. Profile
+// matching is case-insensitive on the ffprobe profile string ("Main 10", "High").
 type VideoCodecCap struct {
 	Codec      string   `json:"codec"`
 	Profiles   []string `json:"profiles,omitempty"`
@@ -2094,13 +2095,14 @@ func (s *Service) transcodeRefusal(_ context.Context, scope auth.Scope, mediaID 
 func (s *Service) hlsChoice(ctx context.Context, grant streamtoken.Grant, suffix string, media store.Media, profile CapabilityProfile, audio ffmpeg.AudioProfile, audioOnlyPeak int, expiresAt time.Time, ov quirkOverlay) (StreamChoice, error) {
 	grant.Target = streamtoken.TargetMediaHLS
 	grant = withHLSAudioGrant(grant, audio)
-	caps := s.ladderCaps(profile, ov)
+	adjusted := !grantAudioAdjust(grant).IsZero()
+	caps := s.ladderCaps(profile, ov, audio, adjusted)
 	grant = withHLSLadderGrant(grant, caps)
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rungs := advertisedRungs(media, caps, audioOnlyPeak)
+	rungs := advertisedRungs(media, caps, audioOnlyPeak, audio, adjusted)
 	renditions := make([]RenditionInfo, 0, len(rungs))
 	for _, rung := range rungs {
 		renditions = append(renditions, RenditionInfo{ID: rung.ID, Height: advertisedRungHeight(media, rung), Bandwidth: rung.Bandwidth})
@@ -2165,6 +2167,21 @@ func precomputedRenditionCompatible(ctx context.Context, r store.PlaybackRenditi
 	if r.Kind != store.PlaybackRenditionKindHLS || r.Status != store.PlaybackRenditionReady {
 		return false
 	}
+	expectedID := PrecomputeRenditionID(r.MediaID, r.ContentFingerprint, r.RungID)
+	if IsEncryptedPrecomputeRenditionID(r.ID) {
+		expectedID = EncryptedPrecomputeRenditionID(r.MediaID, r.RungID)
+	}
+	if r.ID != expectedID {
+		return false
+	}
+	// Ready rows created by the previous bandwidth model reserve only 256
+	// kbit/s for stereo AAC plus muxing. They cannot be relabelled safely: the
+	// cached media playlist was generated against that old contract. Treat the
+	// exact current rung budget as the cache-format compatibility version and
+	// regenerate both public and encrypted artifacts on mismatch.
+	if !precomputedRenditionHasCurrentBandwidth(r) {
+		return false
+	}
 	if ov.vetoesRendition(r) {
 		return false
 	}
@@ -2191,13 +2208,40 @@ func precomputedRenditionCompatible(ctx context.Context, r store.PlaybackRenditi
 		if !ok {
 			return false
 		}
-		return cap.MaxHeight <= 0 || r.Height <= cap.MaxHeight
+		if cap.MaxHeight > 0 && r.Height > cap.MaxHeight {
+			return false
+		}
+		// A positive decoder ceiling is a whole on-wire peak, not a video-only
+		// target. Ready renditions persist that peak in Bandwidth; legacy/invalid
+		// rows without one fail closed rather than claiming they fit.
+		return cap.MaxBitrate <= 0 || (r.Bandwidth > 0 && r.Bandwidth <= cap.MaxBitrate)
 	}
 	if len(profile.DirectCodecs) > 0 && !containsFold(profile.DirectCodecs, r.Codec) {
 		return false
 	}
 	ceiling := clientLadderCeiling(profile)
 	return ceiling <= 0 || r.Height <= ceiling
+}
+
+func precomputedRenditionHasCurrentBandwidth(r store.PlaybackRendition) bool {
+	var videoKbps int
+	switch r.RungID {
+	case sourceRungID:
+		videoKbps = h264LadderRungs[0].VideoKbps
+	default:
+		for _, rung := range h264LadderRungs {
+			if r.RungID == rung.ID {
+				videoKbps = rung.VideoKbps
+				break
+			}
+		}
+		// A source below the vocabulary floor gets a synthesized <height>p ID
+		// at the lowest rung's video maxrate.
+		if videoKbps == 0 && r.Height > 0 && r.Height < h264LadderRungs[len(h264LadderRungs)-1].Height && r.RungID == fmt.Sprintf("%dp", r.Height) {
+			videoKbps = h264LadderRungs[len(h264LadderRungs)-1].VideoKbps
+		}
+	}
+	return videoKbps > 0 && r.Bandwidth == bandwidthFor(videoKbps)
 }
 
 func precomputedAudioCompatible(wanted ffmpeg.AudioProfile) bool {
@@ -2240,6 +2284,24 @@ func clientLadderCeiling(profile CapabilityProfile) int {
 	return ceiling
 }
 
+// clientLadderBitrate is the H.264 ladder's whole-variant decode ceiling. An
+// explicit H.264 capability governs directly; legacy profiles without one use
+// the tightest declared positive codec ceiling, matching clientLadderCeiling's
+// compatibility fallback.
+func clientLadderBitrate(profile CapabilityProfile) int {
+	if cap, ok := videoCodecCap(profile.VideoCodecs, "h264"); ok {
+		return cap.MaxBitrate
+	}
+	ceiling := 0
+	for _, c := range profile.VideoCodecs {
+		if c.MaxBitrate <= 0 {
+			continue
+		}
+		ceiling = minNonZero(ceiling, c.MaxBitrate)
+	}
+	return ceiling
+}
+
 // ladderCaps resolves the transcode ladder's ceilings. The quirk overlay is
 // applied HERE rather than laundered through the CapabilityProfile: a legacy
 // profile with an empty VideoCodecs has nowhere to store a ceiling, ladderCaps
@@ -2247,22 +2309,27 @@ func clientLadderCeiling(profile CapabilityProfile) int {
 // the overlay (an emptied list reads as "not gated"). A denied video codec also
 // has to leave the transcode TARGET, or the transcode re-emits exactly what the
 // veto refused — HEVC has a grant channel (HLSHEVC) and is excluded here.
-func (s *Service) ladderCaps(profile CapabilityProfile, ov quirkOverlay) ladderCaps {
-	caps := ladderCaps{ClientMaxHeight: clientLadderCeiling(profile)}
+func (s *Service) ladderCaps(profile CapabilityProfile, ov quirkOverlay, audio ffmpeg.AudioProfile, adjusted bool) ladderCaps {
+	caps := ladderCaps{
+		ClientMaxHeight: clientLadderCeiling(profile),
+		H264MaxBitrate:  clientLadderBitrate(profile),
+	}
 	if s.sessions != nil && s.sessions.SupportsTranscodeCodec("hevc") && !ov.deniesVideoCodec("hevc") {
 		if cap, ok := videoCodecCap(profile.VideoCodecs, "hevc"); ok {
 			caps.HEVC = true
 			caps.HEVCMaxHeight = cap.MaxHeight
+			caps.HEVCMaxBitrate = cap.MaxBitrate
 		}
 	}
-	// A bitrate cap is exactly expressible as a height ceiling because the rung
-	// vocabulary is closed and fixed, so no new streamtoken.Grant field is
-	// needed: withHLSLadderGrant/LadderCapsFromGrant already round-trip both
-	// heights and the byte layer reconstructs the identical rung set.
-	// Each codec takes its own rung heights: an HEVC rung fits more picture
-	// under the same cap than the H.264 rung of that height.
-	caps.ClientMaxHeight = minNonZero(caps.ClientMaxHeight, ov.heightCeiling())
-	caps.HEVCMaxHeight = minNonZero(caps.HEVCMaxHeight, ov.hevcHeightCeiling())
+	// Quirk and remote-policy ceilings bind every emitted codec. Keep the exact
+	// whole-variant limit as well as the derived height so a future ladder change
+	// cannot silently escape the cap.
+	caps.H264MaxBitrate = minNonZero(caps.H264MaxBitrate, ov.maxBitrate())
+	if caps.HEVC {
+		caps.HEVCMaxBitrate = minNonZero(caps.HEVCMaxBitrate, ov.maxBitrate())
+	}
+	caps.ClientMaxHeight = minNonZero(caps.ClientMaxHeight, ov.heightCeilingFor(audio, adjusted))
+	caps.HEVCMaxHeight = minNonZero(caps.HEVCMaxHeight, ov.hevcHeightCeilingFor(audio, adjusted))
 	return caps
 }
 
@@ -2280,11 +2347,11 @@ func (s *Service) ladderCaps(profile CapabilityProfile, ov quirkOverlay) ladderC
 // advertise a video rate. The byte layer reaches the same rung through
 // StreamShape.AudioOnly. audioOnlyPeak is that rung's BANDWIDTH
 // (audioOnlyBandwidth).
-func advertisedRungs(media store.Media, caps ladderCaps, audioOnlyPeak int) []Rung {
+func advertisedRungs(media store.Media, caps ladderCaps, audioOnlyPeak int, audio ffmpeg.AudioProfile, adjusted bool) []Rung {
 	if media.Class == store.MediaClassAudio {
 		return []Rung{audioOnlyRung(audioOnlyPeak)}
 	}
-	return rungsForLadder(media.VideoWidth, media.VideoHeight, caps)
+	return rungsForLadderAudio(media.VideoWidth, media.VideoHeight, caps, audio, adjusted)
 }
 
 func advertisedRungHeight(media store.Media, rung Rung) int {
@@ -2310,7 +2377,7 @@ func (s *Service) audioCopyChoice(ctx context.Context, grant streamtoken.Grant, 
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := audioCopyRung()
+	rung := audioCopyRungFor(audio, !grantAudioAdjust(grant).IsZero())
 	return StreamChoice{
 		ID:         "audio-copy-" + suffix,
 		Kind:       "hls",
@@ -2332,13 +2399,14 @@ func (s *Service) degradedHLSChoice(ctx context.Context, grant streamtoken.Grant
 	grant.Target = streamtoken.TargetMediaHLS
 	grant.Degraded = true
 	grant = withHLSAudioGrant(grant, audio)
-	caps := s.ladderCaps(profile, ov)
+	adjusted := !grantAudioAdjust(grant).IsZero()
+	caps := s.ladderCaps(profile, ov, audio, adjusted)
 	grant = withHLSLadderGrant(grant, caps)
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := lowestRung(advertisedRungs(media, caps, audioOnlyPeak))
+	rung := lowestRung(advertisedRungs(media, caps, audioOnlyPeak, audio, adjusted))
 	return StreamChoice{
 		ID:         "hls-" + suffix,
 		Kind:       "hls",
@@ -2363,7 +2431,7 @@ func (s *Service) degradedAudioCopyChoice(ctx context.Context, grant streamtoken
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := audioCopyRung()
+	rung := audioCopyRungFor(audio, !grantAudioAdjust(grant).IsZero())
 	return StreamChoice{
 		ID:         "audio-copy-" + suffix,
 		Kind:       "hls",
@@ -2565,18 +2633,18 @@ func hlsCopyableAudioStream(source *store.MediaFileStream, profile CapabilityPro
 	return audioDirectPlayable(single, profile) && !ov.vetoesAudioPassthrough(single)
 }
 
-// ceilingBindsAudio reports whether a video transcode runs on a ceiling-bound
-// ladder rung, whose 256 kbit/s audio reserve holds only stereo AAC.
+// ceilingBindsAudio reports whether a video transcode runs on a whole-stream
+// ceiling-bound ladder rung. The final cap includes encoded audio and muxing,
+// so a ceiling selects the stable stereo-AAC floor before rung fitting.
 // Audio-only items keep their audio: the ceiling never applies to them.
 func (ov quirkOverlay) ceilingBindsAudio(media store.Media, file store.MediaFile, streams []store.MediaFileStream) bool {
-	return ov.streamCeiling() > 0 && !audioOnlyMedia(media) && ov.vetoesVideoPassthrough(media, file, streams)
+	return ov.maxBitrate() > 0 && !audioOnlyMedia(media) && ov.vetoesVideoPassthrough(media, file, streams)
 }
 
-// ceilingBoundAudio holds a re-encoded stream's audio to stereo AAC under the
-// viewer's streaming ceiling. Each ladder rung reserves 256 kbit/s for audio
-// (bandwidthFor); passthrough or 5.1 E-AC-3 can exceed that on its own, which
-// would push the stream past the ceiling the viewer chose. Stereo AAC at the
-// encoder's default rate fits the reserve.
+// ceilingBoundAudio holds a re-encoded stream's audio to stereo AAC under a
+// whole-stream ceiling. bandwidthForAudio accounts for the exact 192 kbit/s
+// encoder target plus mux overhead, so the selected rung and launched process
+// share one cap calculation.
 func ceilingBoundAudio(audio ffmpeg.AudioProfile) ffmpeg.AudioProfile {
 	audio.Codec = "aac"
 	if audio.Channels <= 0 || audio.Channels > 2 {
@@ -2629,16 +2697,20 @@ func withHLSAudioGrant(grant streamtoken.Grant, audio ffmpeg.AudioProfile) strea
 
 func withHLSLadderGrant(grant streamtoken.Grant, caps ladderCaps) streamtoken.Grant {
 	grant.HLSClientMaxHeight = caps.ClientMaxHeight
+	grant.HLSH264MaxBitrate = caps.H264MaxBitrate
 	grant.HLSHEVC = caps.HEVC
 	grant.HLSHEVCMaxHeight = caps.HEVCMaxHeight
+	grant.HLSHEVCMaxBitrate = caps.HEVCMaxBitrate
 	return grant
 }
 
 func LadderCapsFromGrant(grant streamtoken.Grant) ladderCaps {
 	return ladderCaps{
 		ClientMaxHeight: grant.HLSClientMaxHeight,
+		H264MaxBitrate:  grant.HLSH264MaxBitrate,
 		HEVC:            grant.HLSHEVC,
 		HEVCMaxHeight:   grant.HLSHEVCMaxHeight,
+		HEVCMaxBitrate:  grant.HLSHEVCMaxBitrate,
 	}
 }
 
