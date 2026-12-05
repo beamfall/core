@@ -155,6 +155,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `identify` | Identify/apply pipeline, confidence thresholds, Unmatched queue, match pinning, and per-field source precedence | 0003 §4, 0009 §8 |
 | `ingest` | Subscription feed poller and enclosure ingest through the hardened scrape/scan path | 0030 §7, 0020 |
 | `integrationhost` | Third-party integration worker runtime and Host API permission gate | 0058 |
+| `latencyfixture` | Offline deterministic frame/input correlation fixture with no production route, transport, authorization, files, processes, or devices | CORE-205 |
 | `ioe2e` | Tagged I/O E2E journey package | 0121 |
 | `jobs` | Durable job substrate: job rows, queues, concurrency classes, checkpoints/resume, cancel, progress events | 0013 §1–2 |
 | `jsonstate` | Atomic JSON file helper for private file-backed state stores | 0012, 0039 |
@@ -227,6 +228,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `causation` | — (leaf; ADR-0125 Integration Worker global-chain budget, per-worker action rate, authenticated causation tokens, and bounded/coalesced abort feed; stdlib only) |
 | `apptest` | app, config, plugin, store (in-process E2E test harness, mirrors `store/storetest` but top-level next to `app`: boots the composition root over `httptest` for the I/O E2E track. Test-support only, never imported by production code) |
 | `ioe2e` | — (I/O E2E journey package: `io_e2e`-tagged `*_test.go` journeys only — real ffmpeg ops + harness lifecycle happy-paths — plus an empty untagged `doc.go`. Test imports are arch-walk-invisible; no production imports) |
+| `latencyfixture` | — (leaf; offline CORE-205 deterministic 720p frame/input correlation fixture, with no production route, listener, transport, authorization, filesystem, process, device, or internal dependency) |
 | `store` (+ subpackages) | serverrole, partyqueue, chapters (the only importer of the SQLite driver; imports `serverrole` for the ADR-0123 §2 attached-authority guard on catalog/engagement authors, `partyqueue` for rotation order, and `chapters` to recover legacy marker identities during document publication) |
 | `governor` | — |
 | `ffmpeg` | — |

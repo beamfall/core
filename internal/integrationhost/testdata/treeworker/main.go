@@ -20,16 +20,17 @@ func main() {
 	descendant := flag.Bool("descendant", false, "run as a descendant")
 	termResistant := flag.Bool("term-resistant", false, "ignore TERM in descendant mode")
 	readyFile := flag.String("ready-file", "", "descendant readiness file")
+	descendantReadyDelay := flag.Duration("descendant-ready-delay", 0, "test-only delay before descendant readiness")
 	// The supervisor always appends the Host API socket; the tree fixture never
 	// dials it.
 	flag.String("host-api-socket", "", "Host API unix-domain socket path (unused)")
 	flag.Parse()
 	if *descendant {
-		runDescendant(*termResistant, *readyFile)
+		runDescendant(*termResistant, *readyFile, *descendantReadyDelay)
 		return
 	}
 	if *treeMode != "" {
-		runProcessTree(*treeMode, *pidFile, *holdFile, *termResistant)
+		runProcessTree(*treeMode, *pidFile, *holdFile, *termResistant, *descendantReadyDelay)
 		return
 	}
 	os.Exit(2)

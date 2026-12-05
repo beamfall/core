@@ -5,6 +5,9 @@ import { defineConfig } from "vite";
 import { brandSplash } from "./brand-splash-plugin";
 import { beamfallShellSW } from "./sw-plugin";
 
+// Keep the development proxy on the loopback address used by `make dev-run`.
+const coreDevURL = "http://127.0.0.1:8090";
+
 // The bundle is served by the Go server via go:embed. Post-cutover it is the
 // canonical app at /web/. Output lands in the ignored app-dist/production
 // subtree; web.go falls back to the tracked placeholder in a standalone clone.
@@ -63,8 +66,8 @@ export default defineConfig({
   server: {
     // `npm run dev` proxies to the local Core server for API calls and build identity.
     proxy: {
-      "/api": "http://127.0.0.1:8080",
-      "/health": "http://127.0.0.1:8080",
+      "/api": coreDevURL,
+      "/health": coreDevURL,
     },
   },
 });
