@@ -724,6 +724,10 @@ func TestPrecomputeInitVideoCodecRejectsMetadataLookalikesAndMalformedBoxes(t *t
 		{name: "avc1 missing avcC", init: precomputeTestInitWithSampleEntryBox(mp4Box("avc1", make([]byte, 78)))},
 		{name: "truncated avcC", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0}))},
 		{name: "avcC missing PPS", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 1, 0x67, 0}))},
+		{name: "avcC reserved NAL length", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0, 31, 0xfe, 0xe1, 0, 4, 0x67, 0x64, 0, 31, 1, 0, 2, 0x68, 0xee}))},
+		{name: "avcC forbidden SPS bit", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 4, 0xe7, 0x64, 0, 31, 1, 0, 2, 0x68, 0xee}))},
+		{name: "avcC inconsistent SPS profile", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 4, 0x67, 0x42, 0, 31, 1, 0, 2, 0x68, 0xee}))},
+		{name: "avcC short PPS", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntry([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 4, 0x67, 0x64, 0, 31, 1, 0, 1, 0x68}))},
 		{name: "duplicate avcC", init: precomputeTestInitWithSampleEntryBox(precomputeTestAVCEntryWithConfigs([]byte{1, 100, 0, 31, 0xff, 0xe1, 0, 1, 0x67, 1, 0, 1, 0x68}, []byte{1, 100, 0, 31, 0xff, 0xe1, 0, 1, 0x67, 1, 0, 1, 0x68}))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

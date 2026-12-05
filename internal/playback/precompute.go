@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -987,7 +988,7 @@ func precomputeVisualSampleEntryCodec(sampleType string, body []byte) (string, b
 }
 
 func validAVCDecoderConfigurationRecord(data []byte) bool {
-	if len(data) < 7 || data[0] != 1 || data[4]&0xfc != 0xfc || data[5]&0xe0 != 0xe0 {
+	if len(data) < 7 || data[0] != 1 || data[4]&0xfc != 0xfc || data[4]&0x03 == 2 || data[5]&0xe0 != 0xe0 {
 		return false
 	}
 	offset := 6
@@ -1005,7 +1006,9 @@ func validAVCDecoderConfigurationRecord(data []byte) bool {
 	}
 	// High-profile records may append chroma/bit-depth fields and SPS-ext.
 	if !avcProfileHasExtensions(data[1]) || len(data)-offset < 4 ||
-		data[offset]&0xfc != 0xfc || data[offset+1]&0xf8 != 0xf8 || data[offset+2]&0xf8 != 0xf8 {
+		data[offset]&0xfc != 0xfc || data[offset]&0x03 > 3 ||
+		data[offset+1]&0xf8 != 0xf8 || data[offset+1]&0x07 > 6 ||
+		data[offset+2]&0xf8 != 0xf8 || data[offset+2]&0x07 > 6 {
 		return false
 	}
 	extensions := int(data[offset+3])
@@ -1026,7 +1029,13 @@ func consumeAVCParameterSets(data []byte, offset, count int, nalType byte) (int,
 		}
 		size := int(binary.BigEndian.Uint16(data[offset : offset+2]))
 		offset += 2
-		if size <= 0 || size > len(data)-offset || data[offset]&0x1f != nalType {
+		if size <= 0 || size > len(data)-offset || data[offset]&0x80 != 0 || data[offset]&0x1f != nalType {
+			return offset, false
+		}
+		if nalType == 7 && (size < 4 || !bytes.Equal(data[offset+1:offset+4], data[1:4])) {
+			return offset, false
+		}
+		if nalType == 8 && size < 2 {
 			return offset, false
 		}
 		offset += size
