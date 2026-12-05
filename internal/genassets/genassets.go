@@ -252,11 +252,12 @@ type classGate func(store.Media) bool
 
 // selectSource is the shared source picker for every Generated Asset (ADR-0098
 // area 2). It loads the Media, applies the asset's class gate, SKIPS Sealed
-// Libraries, and then deterministically picks an eligible Version primary.
+// Libraries, and then deterministically picks an eligible Version primary. A
+// supplied fingerprint restricts the choice to that file.
 // Later Parts are never substitutes: deriving a preview or waveform from the
 // middle of a multipart timeline would silently change the Media's semantics.
 // ok=false means "nothing to generate", which is not an error.
-func (s *Service) selectSource(ctx context.Context, id store.MediaID, gate classGate) (store.Media, store.MediaFile, bool, error) {
+func (s *Service) selectSource(ctx context.Context, id store.MediaID, fingerprint string, gate classGate) (store.Media, store.MediaFile, bool, error) {
 	media, err := s.store.Media(ctx, id, serverFilter)
 	if err != nil {
 		return store.Media{}, store.MediaFile{}, false, fmt.Errorf("loading media %s: %w", id, err)
@@ -280,6 +281,9 @@ func (s *Service) selectSource(ctx context.Context, id store.MediaID, gate class
 		return store.Media{}, store.MediaFile{}, false, nil
 	}
 	for _, file := range rankedGeneratedSources(files) {
+		if fingerprint != "" && file.ContentFingerprint != fingerprint {
+			continue
+		}
 		info, err := os.Lstat(file.Path)
 		if err == nil && info.Mode().IsRegular() {
 			return media, file, true, nil
@@ -584,7 +588,7 @@ var serverFilter = store.LibraryFilter{Revealed: true, AllLibraries: true}
 // Libraries and falling back to a non-primary unsealed source (ADR-0098 area 2).
 // ok=false means "nothing to generate", which is not an error.
 func (s *Service) videoSource(ctx context.Context, id store.MediaID) (store.Media, store.MediaFile, bool, error) {
-	return s.selectSource(ctx, id, func(m store.Media) bool {
+	return s.selectSource(ctx, id, "", func(m store.Media) bool {
 		return m.Class == store.MediaClassVideo && m.DurationSeconds > 0
 	})
 }
