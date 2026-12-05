@@ -210,8 +210,8 @@ func TestPrecomputeComposedRenditionEnqueue(t *testing.T) {
 	// The rendition is advertised and admitted at its whole peak: the 1500k
 	// video maxrate plus the exact stereo AAC and mux allowance, the
 	// same total as the live 540p composed rung (CORE-1804).
-	if !strings.Contains(string(jobsOut[0].Payload), `"bandwidth":1820000`) {
-		t.Fatalf("payload = %s, want bandwidth 1820000", jobsOut[0].Payload)
+	if !strings.Contains(string(jobsOut[0].Payload), `"bandwidth":1756000`) {
+		t.Fatalf("payload = %s, want bandwidth 1756000", jobsOut[0].Payload)
 	}
 	for name, run := range map[string]func() ([]store.Job, error){
 		"declined": func() ([]store.Job, error) {

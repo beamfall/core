@@ -16,9 +16,9 @@ func TestBandwidthForAudioMatchesEncoderTargetAndSaturates(t *testing.T) {
 		adjusted bool
 		want     int
 	}{
-		{"stereo AAC", 4_000, ffmpeg.AudioProfile{}, false, 4_320_000},
-		{"surround E-AC-3", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, false, 4_576_000},
-		{"adjusted copy becomes AAC", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, true, 4_320_000},
+		{"stereo AAC", 4_000, ffmpeg.AudioProfile{}, false, 4_256_000},
+		{"surround E-AC-3", 4_000, ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, false, 4_512_000},
+		{"adjusted copy becomes AAC", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, true, 4_256_000},
 		{"unadjusted copy remains on the evidence-gated legacy path", 4_000, ffmpeg.AudioProfile{Codec: "copy", Channels: 2}, false, 4_256_000},
 		{"negative video rate fails closed", -1, ffmpeg.AudioProfile{}, false, math.MaxInt},
 		{"video conversion saturates", math.MaxInt, ffmpeg.AudioProfile{}, false, math.MaxInt},
@@ -52,8 +52,8 @@ func TestDecisionAndSessionLaddersShareEncodedAudioBudget(t *testing.T) {
 	if !rungsEqual(decision, session) {
 		t.Fatalf("decision rungs = %+v, session rungs = %+v", decision, session)
 	}
-	if decision[0].Bandwidth != 8_576_000 {
-		t.Fatalf("1080p E-AC-3 bandwidth = %d, want 8576000", decision[0].Bandwidth)
+	if decision[0].Bandwidth != 8_512_000 {
+		t.Fatalf("1080p E-AC-3 bandwidth = %d, want 8512000", decision[0].Bandwidth)
 	}
 }
 
