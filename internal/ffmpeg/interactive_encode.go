@@ -22,16 +22,25 @@ const (
 	interactiveInputQueueSize = 1
 )
 
+// InteractiveCaptureFormat is the closed capture color/pixel format accepted
+// by the first CORE-205 encoder-plan slice.
+type InteractiveCaptureFormat string
+
+// InteractiveCaptureSDRBT709Limited8Bit is canonical 8-bit, limited-range
+// BT.709 YUV420P. HDR, wide-gamut, full-range and 10-bit inputs are refused.
+const InteractiveCaptureSDRBT709Limited8Bit InteractiveCaptureFormat = "sdr-bt709-limited-8bit-yuv420p"
+
 // InteractiveEncodeProfile is the closed first-slice H.264/Opus profile for
 // CORE-205. It describes encoder input already captured at Width x Height; it
 // does not name a source, output, packetizer, transport, runtime or emulator.
 type InteractiveEncodeProfile struct {
-	Width       int
-	Height      int
-	FPS         int
-	VideoKbps   int
-	AudioKbps   int
-	OpusFrameMS int
+	Width         int
+	Height        int
+	FPS           int
+	VideoKbps     int
+	AudioKbps     int
+	OpusFrameMS   int
+	CaptureFormat InteractiveCaptureFormat
 }
 
 // InteractiveEncodePlan is an immutable codec argument plan. The accessors
@@ -57,7 +66,9 @@ func (p InteractiveEncodePlan) VideoEncoder() string { return p.encoder }
 // Hardware reports whether VideoEncoder is a verified hardware encoder.
 func (p InteractiveEncodePlan) Hardware() bool { return p.hardware }
 
-// PreInputArgs returns the bounded options that must precede the capture input.
+// PreInputArgs returns options that must precede the capture input. Its
+// thread_queue_size applies only to the immediately following video input
+// packet queue; later spawn code must bound every other queue independently.
 func (p InteractiveEncodePlan) PreInputArgs() []string { return slices.Clone(p.preInput) }
 
 // VideoArgs returns codec/filter/rate arguments. It contains no output.
@@ -67,9 +78,10 @@ func (p InteractiveEncodePlan) VideoArgs() []string { return slices.Clone(p.vide
 func (p InteractiveEncodePlan) AudioArgs() []string { return slices.Clone(p.audio) }
 
 // PlanInteractiveEncode builds a transport-free H.264/Opus plan. It reuses
-// only the Runner's verified H.264 hardware selection and the operator's
-// software-only policy; ordinary Rendition/HLS settings are not mutated or
-// reused because those may intentionally select buffered quality features.
+// only a separate exact interactive recipe verdict together with the Runner's
+// ordinary verified H.264 hardware selection and the operator's software-only
+// policy. Ordinary Rendition/HLS settings are not mutated or reused because
+// those may intentionally select buffered quality features.
 //
 //io:ignore — pure argument construction; no process, file or network I/O.
 func (r *Runner) PlanInteractiveEncode(profile InteractiveEncodeProfile) (InteractiveEncodePlan, error) {
@@ -77,7 +89,11 @@ func (r *Runner) PlanInteractiveEncode(profile InteractiveEncodeProfile) (Intera
 		return InteractiveEncodePlan{}, err
 	}
 
-	accel := r.renditionHWAccel(Rendition{VideoCodec: "h264"}, r.EncodePolicy())
+	policy := r.EncodePolicy()
+	accel := HWAccel("")
+	if !policy.SoftwareOnly && r.interactiveHW.Accel == r.hwAccel && r.interactiveHW.LowPower == r.hwLowPower {
+		accel = r.interactiveHW.Accel
+	}
 	encoder := hwAccelVideoEncoder(accel, "h264")
 	if _, reviewed := interactiveHardwareVideoArgs(accel); encoder == "" || !reviewed {
 		accel = ""
@@ -90,7 +106,7 @@ func (r *Runner) PlanInteractiveEncode(profile InteractiveEncodeProfile) (Intera
 		"-max_delay", "0",
 	}
 	render := Rendition{VideoCodec: "h264"}.withHWAccel(accel)
-	render.hwLowPower = accel != "" && r.hwLowPower && hwAccelLowPowerCapable(accel)
+	render.hwLowPower = accel != "" && r.interactiveHW.LowPower && hwAccelLowPowerCapable(accel)
 	preInput = append(preInput, render.inputArgs()...)
 	preInput = append(preInput, "-thread_queue_size", strconv.Itoa(interactiveInputQueueSize))
 
@@ -129,6 +145,8 @@ func (p InteractiveEncodeProfile) validate() error {
 		return fmt.Errorf("ffmpeg interactive encode: audio bitrate must be from %d to %d kbps", interactiveMinAudioKbps, interactiveMaxAudioKbps)
 	case p.OpusFrameMS != 5 && p.OpusFrameMS != 10:
 		return errors.New("ffmpeg interactive encode: Opus frame duration must be 5 or 10 milliseconds")
+	case p.CaptureFormat != InteractiveCaptureSDRBT709Limited8Bit:
+		return errors.New("ffmpeg interactive encode: capture must be 8-bit limited-range BT.709 YUV420P")
 	default:
 		return nil
 	}
@@ -154,6 +172,12 @@ func interactiveVideoArgs(profile InteractiveEncodeProfile, render Rendition, en
 	return append(args,
 		"-fps_mode", "passthrough",
 		"-flags", "low_delay",
+		"-profile:v", "high",
+		"-level:v", "4.2",
+		"-color_primaries", "bt709",
+		"-color_trc", "bt709",
+		"-colorspace", "bt709",
+		"-color_range", "tv",
 		"-g", strconv.Itoa(profile.FPS),
 		"-keyint_min", strconv.Itoa(profile.FPS),
 		"-sc_threshold", "0",
@@ -169,13 +193,13 @@ func interactiveHardwareVideoArgs(accel HWAccel) ([]string, bool) {
 	case HWAccelNVENC:
 		return []string{"-preset", "p1", "-tune", "ull", "-rc", "cbr", "-zerolatency", "1", "-delay", "0", "-rc-lookahead", "0", "-forced-idr", "1"}, true
 	case HWAccelQSV:
-		return []string{"-preset", "veryfast", "-look_ahead", "0", "-async_depth", "1", "-forced_idr", "1"}, true
+		return []string{"-preset", "veryfast", "-look_ahead", "0", "-low_delay_brc", "1", "-async_depth", "1", "-forced_idr", "1"}, true
 	case HWAccelVAAPI:
 		return []string{"-rc_mode", "CBR", "-async_depth", "1"}, true
 	case HWAccelVideoToolbox:
-		return []string{"-realtime", "1", "-prio_speed", "1"}, true
+		return []string{"-realtime", "1", "-prio_speed", "1", "-constant_bit_rate", "1"}, true
 	case HWAccelAMF:
-		return []string{"-usage", "ultralowlatency", "-quality", "speed", "-preanalysis", "0", "-forced_idr", "1"}, true
+		return []string{"-usage", "ultralowlatency", "-quality", "speed", "-rc", "cbr", "-preanalysis", "0", "-forced_idr", "1"}, true
 	default:
 		return nil, false
 	}
