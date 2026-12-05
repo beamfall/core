@@ -293,7 +293,12 @@ type BuildPackRequest struct {
 	ExpiresAt         *time.Time
 	DevicePublicKey   []byte
 	DeviceAttestation []byte
-	SelectedVersions  map[store.MediaID]string
+	// WrapSuite is empty for the legacy BFKW v1 behavior. Hybrid BFKW v2 is
+	// emitted only when this is the exact HybridWrapSuite identifier and the
+	// caller also supplies HybridDevicePublicKey.
+	WrapSuite             string
+	HybridDevicePublicKey []byte
+	SelectedVersions      map[store.MediaID]string
 	// Quality is one of the Quality values; empty means original.
 	Quality string
 	// PackID, when set, is the ID the caller already handed out for a
@@ -309,24 +314,26 @@ type BuildPackRequest struct {
 // BuildJobPayload is the durable payload for BuildJobKind. It carries the
 // already-authorized caller scope because jobs run after the HTTP request exits.
 type BuildJobPayload struct {
-	TargetKind        string                          `json:"targetKind"`
-	TargetRef         string                          `json:"targetRef"`
-	ExpiresAt         *time.Time                      `json:"expiresAt,omitempty"`
-	SessionID         store.SessionID                 `json:"sessionID"`
-	DeviceID          store.DeviceID                  `json:"deviceID"`
-	DeviceRole        store.DeviceRole                `json:"deviceRole"`
-	ProfileID         store.ProfileID                 `json:"profileID"`
-	Profile           store.ProfileKind               `json:"profile"`
-	Revealed          bool                            `json:"revealed"`
-	LibraryIDs        []store.LibraryID               `json:"libraryIDs,omitempty"`
-	AllLibraries      bool                            `json:"allLibraries,omitempty"`
-	Certification     []store.CertificationConstraint `json:"certification,omitempty"`
-	DevicePublicKey   []byte                          `json:"devicePublicKey"`
-	DeviceAttestation []byte                          `json:"deviceAttestation"`
-	SelectedVersions  map[store.MediaID]string        `json:"selectedVersions,omitempty"`
-	Quality           string                          `json:"quality,omitempty"`
-	PackID            store.OfflinePackID             `json:"packID,omitempty"`
-	ManifestParts     bool                            `json:"manifestParts,omitempty"`
+	TargetKind            string                          `json:"targetKind"`
+	TargetRef             string                          `json:"targetRef"`
+	ExpiresAt             *time.Time                      `json:"expiresAt,omitempty"`
+	SessionID             store.SessionID                 `json:"sessionID"`
+	DeviceID              store.DeviceID                  `json:"deviceID"`
+	DeviceRole            store.DeviceRole                `json:"deviceRole"`
+	ProfileID             store.ProfileID                 `json:"profileID"`
+	Profile               store.ProfileKind               `json:"profile"`
+	Revealed              bool                            `json:"revealed"`
+	LibraryIDs            []store.LibraryID               `json:"libraryIDs,omitempty"`
+	AllLibraries          bool                            `json:"allLibraries,omitempty"`
+	Certification         []store.CertificationConstraint `json:"certification,omitempty"`
+	DevicePublicKey       []byte                          `json:"devicePublicKey"`
+	DeviceAttestation     []byte                          `json:"deviceAttestation"`
+	WrapSuite             string                          `json:"wrapSuite,omitempty"`
+	HybridDevicePublicKey []byte                          `json:"hybridDevicePublicKey,omitempty"`
+	SelectedVersions      map[store.MediaID]string        `json:"selectedVersions,omitempty"`
+	Quality               string                          `json:"quality,omitempty"`
+	PackID                store.OfflinePackID             `json:"packID,omitempty"`
+	ManifestParts         bool                            `json:"manifestParts,omitempty"`
 
 	// A legacy payload's zero value is valid only while the Device is still
 	// at its initial binding generation.
@@ -335,25 +342,30 @@ type BuildJobPayload struct {
 
 // BuildJobPayloadFor snapshots the caller's pack authority into a job payload.
 func BuildJobPayloadFor(scope auth.Scope, req BuildPackRequest) ([]byte, error) {
+	if err := ValidateWrapCapability(req.WrapSuite, req.HybridDevicePublicKey); err != nil {
+		return nil, err
+	}
 	return json.Marshal(BuildJobPayload{
-		TargetKind:        req.TargetKind,
-		TargetRef:         req.TargetRef,
-		ExpiresAt:         req.ExpiresAt,
-		SessionID:         scope.SessionID,
-		DeviceID:          scope.DeviceID,
-		DeviceRole:        scope.DeviceRole,
-		ProfileID:         scope.ProfileID,
-		Profile:           scope.Profile,
-		Revealed:          scope.Revealed,
-		LibraryIDs:        append([]store.LibraryID(nil), scope.LibraryIDs...),
-		AllLibraries:      scope.AllLibraries,
-		Certification:     append([]store.CertificationConstraint(nil), scope.Certification...),
-		DevicePublicKey:   append([]byte(nil), req.DevicePublicKey...),
-		DeviceAttestation: append([]byte(nil), req.DeviceAttestation...),
-		SelectedVersions:  req.SelectedVersions,
-		Quality:           req.Quality,
-		PackID:            req.PackID,
-		ManifestParts:     req.ManifestParts,
+		TargetKind:            req.TargetKind,
+		TargetRef:             req.TargetRef,
+		ExpiresAt:             req.ExpiresAt,
+		SessionID:             scope.SessionID,
+		DeviceID:              scope.DeviceID,
+		DeviceRole:            scope.DeviceRole,
+		ProfileID:             scope.ProfileID,
+		Profile:               scope.Profile,
+		Revealed:              scope.Revealed,
+		LibraryIDs:            append([]store.LibraryID(nil), scope.LibraryIDs...),
+		AllLibraries:          scope.AllLibraries,
+		Certification:         append([]store.CertificationConstraint(nil), scope.Certification...),
+		DevicePublicKey:       append([]byte(nil), req.DevicePublicKey...),
+		DeviceAttestation:     append([]byte(nil), req.DeviceAttestation...),
+		WrapSuite:             req.WrapSuite,
+		HybridDevicePublicKey: append([]byte(nil), req.HybridDevicePublicKey...),
+		SelectedVersions:      req.SelectedVersions,
+		Quality:               req.Quality,
+		PackID:                req.PackID,
+		ManifestParts:         req.ManifestParts,
 
 		PlayerBindingGeneration: scope.PlayerBindingGeneration,
 	})
@@ -384,15 +396,17 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 
 		PlayerBindingGeneration: job.PlayerBindingGeneration,
 	}, BuildPackRequest{
-		TargetKind:        job.TargetKind,
-		TargetRef:         job.TargetRef,
-		ExpiresAt:         job.ExpiresAt,
-		DevicePublicKey:   append([]byte(nil), job.DevicePublicKey...),
-		DeviceAttestation: append([]byte(nil), job.DeviceAttestation...),
-		SelectedVersions:  job.SelectedVersions,
-		Quality:           job.Quality,
-		PackID:            job.PackID,
-		ManifestParts:     job.ManifestParts,
+		TargetKind:            job.TargetKind,
+		TargetRef:             job.TargetRef,
+		ExpiresAt:             job.ExpiresAt,
+		DevicePublicKey:       append([]byte(nil), job.DevicePublicKey...),
+		DeviceAttestation:     append([]byte(nil), job.DeviceAttestation...),
+		WrapSuite:             job.WrapSuite,
+		HybridDevicePublicKey: append([]byte(nil), job.HybridDevicePublicKey...),
+		SelectedVersions:      job.SelectedVersions,
+		Quality:               job.Quality,
+		PackID:                job.PackID,
+		ManifestParts:         job.ManifestParts,
 	})
 	if err != nil {
 		if failErr := s.recordBuildFailure(ctx, job.PackID, err); failErr != nil {
@@ -410,6 +424,9 @@ func (s *Service) HandleBuildJob(ctx context.Context, payload []byte) (store.Off
 // set ManifestParts. Any other error is the same failure BuildPack would
 // report for the request.
 func (s *Service) AdmitBuild(ctx context.Context, scope auth.Scope, req BuildPackRequest) error {
+	if err := ValidateWrapCapability(req.WrapSuite, req.HybridDevicePublicKey); err != nil {
+		return err
+	}
 	quality, err := NormalizeQuality(req.Quality)
 	if err != nil {
 		return err
@@ -468,6 +485,28 @@ func (s *Service) resolveBuildSources(ctx context.Context, scope auth.Scope, req
 	return sources, nil
 }
 
+func selectWrapRecipient(req BuildPackRequest) (string, string, error) {
+	if err := ValidateWrapCapability(req.WrapSuite, req.HybridDevicePublicKey); err != nil {
+		return "", "", err
+	}
+	suite := req.WrapSuite
+	if suite == "" {
+		suite = WrapSuite
+	}
+	switch suite {
+	case WrapSuite:
+		kid, err := DeviceKID(req.DevicePublicKey)
+		return suite, kid, err
+	case HybridWrapSuite:
+		if err := ValidateHybridRecipientBinding(req.HybridDevicePublicKey, req.DevicePublicKey); err != nil {
+			return "", "", err
+		}
+		kid := hybridDeviceKIDBytesCanonical(req.HybridDevicePublicKey)
+		return suite, strictBase64URL.EncodeToString(kid[:]), nil
+	}
+	return "", "", fmt.Errorf("%w: unsupported wrap suite", errInvalidOfflinePackBytes)
+}
+
 // BuildPack is the server-only ADR-0157/0208 producer. It resolves an audio or
 // video target, transcodes video items when a non-original quality is asked, verifies the enrolled device key attestation, selects one immutable
 // Version per Media, seals BFOP bytes, wraps the per-revision CEK, signs the
@@ -486,15 +525,15 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		req.DevicePublicKey = registered.publicKey
 		req.DeviceAttestation = registered.attestation
 	}
-	deviceKID, err := DeviceKID(req.DevicePublicKey)
-	if err != nil {
-		return store.OfflinePack{}, err
-	}
 	if len(req.DeviceAttestation) == 0 {
 		return store.OfflinePack{}, fmt.Errorf("%w is required", ErrDeviceAttestation)
 	}
 	if err := s.attester.VerifyDeviceKey(ctx, string(scope.DeviceID), req.DevicePublicKey, req.DeviceAttestation); err != nil {
 		return store.OfflinePack{}, fmt.Errorf("%w: %w", ErrDeviceAttestation, err)
+	}
+	wrapSuite, deviceKID, err := selectWrapRecipient(req)
+	if err != nil {
+		return store.OfflinePack{}, err
 	}
 	quality, err := NormalizeQuality(req.Quality)
 	if err != nil {
@@ -506,6 +545,9 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		}
 		existing, err := s.store.OfflinePackByID(ctx, req.PackID, scope.ProfileID)
 		if err == nil {
+			if existing.DeviceKeyThumbprint != deviceKID || parseWrappedEnvelopeForSuite(wrapSuite, existing.WrappedCEK) != nil {
+				return store.OfflinePack{}, fmt.Errorf("%w: existing pack wrap capability mismatch", errInvalidOfflinePackBytes)
+			}
 			return existing, nil
 		}
 		if !errors.Is(err, store.ErrOfflinePackNotFound) {
@@ -594,7 +636,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		PackID: string(packID), ProfileID: string(scope.ProfileID), LibraryIDs: libraryIDs,
 		DeviceEnrollmentID: string(scope.DeviceID), DeviceKeyThumbprint: deviceKID,
 		ManifestRevision: revision, PackExpiresAt: expiry.Unix(), Items: manifestItems,
-		WrapSuite: WrapSuite,
+		WrapSuite: wrapSuite,
 	}
 	manifestDigest, err := ManifestSHA256(binding)
 	if err != nil {
@@ -605,19 +647,24 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 	if _, err := io.ReadFull(rand.Reader, cek); err != nil {
 		return store.OfflinePack{}, err
 	}
-	aad, err := BuildWrapAAD(WrapAADFields{
+	aad, err := BuildWrapAADForSuite(WrapAADFields{
 		Issuer: s.authority.Issuer(), PackID: string(packID), ProfileID: string(scope.ProfileID),
 		DeviceEnrollmentID: string(scope.DeviceID), DeviceKeyThumbprint: deviceKID,
 		ManifestSHA256: manifestDigest, ManifestRevision: "1",
-	})
+	}, wrapSuite)
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	envelope, err := WrapCEK(req.DevicePublicKey, aad, cek)
+	var envelope []byte
+	if wrapSuite == HybridWrapSuite {
+		envelope, err = WrapHybridCEK(req.HybridDevicePublicKey, aad, cek)
+	} else {
+		envelope, err = WrapCEK(req.DevicePublicKey, aad, cek)
+	}
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
-	envelopeDigest, err := WrappedEnvelopeSHA256(envelope)
+	envelopeDigest, err := wrappedEnvelopeSHA256ForSuite(wrapSuite, envelope)
 	if err != nil {
 		return store.OfflinePack{}, err
 	}
@@ -670,7 +717,7 @@ func (s *Service) BuildPack(ctx context.Context, scope auth.Scope, req BuildPack
 		ManifestRevision: binding.ManifestRevision, ManifestSHA256: manifestDigest,
 		GrantScopeSHA256: GrantScopeSHA256(scopeTemplate), PackExpiresAt: binding.PackExpiresAt,
 		Items: manifestItems, Wrap: ManifestWrap{
-			Suite: WrapSuite, DeviceKID: deviceKID,
+			Suite: wrapSuite, DeviceKID: deviceKID,
 			Envelope: base64.RawURLEncoding.EncodeToString(envelope), EnvelopeSHA256: envelopeDigest,
 		},
 	}

@@ -40,7 +40,8 @@ var (
 	strictBase64URL            = base64.RawURLEncoding.Strict()
 )
 
-// WrapAADFields are the seven AAD_wrap claims, in protocol order.
+// WrapAADFields are the seven shared AAD_wrap claims, in protocol order. BFKW
+// v2 prepends its exact suite identifier to these claims.
 type WrapAADFields struct {
 	Issuer              string
 	PackID              string
@@ -92,6 +93,13 @@ func parseP256PublicKey(encoded []byte) (*ecdh.PublicKey, error) {
 
 // BuildWrapAAD encodes the D6 transcript.
 func BuildWrapAAD(fields WrapAADFields) ([]byte, error) {
+	return BuildWrapAADForSuite(fields, WrapSuite)
+}
+
+// BuildWrapAADForSuite encodes the versioned key-wrap transcript. The legacy
+// branch deliberately delegates to the original byte layout so existing
+// Apple and Android clients remain byte-for-byte compatible.
+func BuildWrapAADForSuite(fields WrapAADFields, suite string) ([]byte, error) {
 	values := []string{
 		fields.Issuer,
 		fields.PackID,
@@ -116,9 +124,19 @@ func BuildWrapAAD(fields WrapAADFields) ([]byte, error) {
 		return nil, fmt.Errorf("%w: manifest_revision is not canonical decimal", errInvalidOfflinePackBytes)
 	}
 
-	out := make([]byte, 0, 20+7*4+sumStringLengths(values))
-	out = append(out, "BFOP-aad-v1\x00"...)
-	out = append(out, bfkwPrefix[:]...)
+	prefix := bfkwPrefix[:]
+	header := "BFOP-aad-v1\x00"
+	if suite == HybridWrapSuite {
+		header = "BFOP-aad-v2\x00"
+		prefix = hybridBFKWPrefix[:]
+		values = append([]string{suite}, values...)
+	} else if suite != WrapSuite {
+		return nil, fmt.Errorf("%w: unknown wrap suite", errInvalidOfflinePackBytes)
+	}
+
+	out := make([]byte, 0, len(header)+len(prefix)+len(values)*4+sumStringLengths(values))
+	out = append(out, header...)
+	out = append(out, prefix...)
 	var size [4]byte
 	for _, value := range values {
 		binary.BigEndian.PutUint32(size[:], uint32(len(value))) //nolint:gosec // validateAADField caps each value at 4096 bytes
@@ -287,12 +305,29 @@ func UnwrapCEK(devicePrivateKey *ecdh.PrivateKey, envelope, aad []byte, expected
 }
 
 func parseWrapAAD(aad []byte) ([7]string, error) {
+	return parseWrapAADForSuite(aad, WrapSuite)
+}
+
+func parseWrapAADForSuite(aad []byte, suite string) ([7]string, error) {
 	var fields [7]string
-	if len(aad) < 48 || !bytes.Equal(aad[:12], []byte("BFOP-aad-v1\x00")) || !bytes.Equal(aad[12:20], bfkwPrefix[:]) {
+	header := []byte("BFOP-aad-v1\x00")
+	prefix := bfkwPrefix[:]
+	fieldCount := len(fields)
+	if suite == HybridWrapSuite {
+		header = []byte("BFOP-aad-v2\x00")
+		prefix = hybridBFKWPrefix[:]
+		fieldCount++
+	} else if suite != WrapSuite {
+		return fields, fmt.Errorf("%w: unknown wrap suite", errInvalidOfflinePackBytes)
+	}
+	if len(aad) < len(header)+len(prefix)+fieldCount*5 ||
+		!bytes.Equal(aad[:len(header)], header) ||
+		!bytes.Equal(aad[len(header):len(header)+len(prefix)], prefix) {
 		return fields, fmt.Errorf("%w: invalid AAD_wrap prefix or length", errInvalidOfflinePackBytes)
 	}
-	offset := 20
-	for i := range fields {
+	offset := len(header) + len(prefix)
+	values := make([]string, fieldCount)
+	for i := range values {
 		if offset+4 > len(aad) {
 			return fields, fmt.Errorf("%w: truncated AAD_wrap", errInvalidOfflinePackBytes)
 		}
@@ -301,14 +336,22 @@ func parseWrapAAD(aad []byte) ([7]string, error) {
 		if length == 0 || length > 4096 || offset+length > len(aad) {
 			return fields, fmt.Errorf("%w: invalid AAD_wrap field length", errInvalidOfflinePackBytes)
 		}
-		fields[i] = string(aad[offset : offset+length])
-		if err := validateAADField(fields[i]); err != nil {
+		values[i] = string(aad[offset : offset+length])
+		if err := validateAADField(values[i]); err != nil {
 			return fields, err
 		}
 		offset += length
 	}
 	if offset != len(aad) {
 		return fields, fmt.Errorf("%w: trailing AAD_wrap bytes", errInvalidOfflinePackBytes)
+	}
+	if suite == HybridWrapSuite {
+		if values[0] != suite {
+			return fields, fmt.Errorf("%w: AAD_wrap suite mismatch", errInvalidOfflinePackBytes)
+		}
+		copy(fields[:], values[1:])
+	} else {
+		copy(fields[:], values)
 	}
 	if err := validateDigestText(fields[4]); err != nil {
 		return fields, err

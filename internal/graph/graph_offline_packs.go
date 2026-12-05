@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -174,6 +175,14 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 	if err != nil {
 		return OfflinePackInfo{}, err
 	}
+	build.WrapSuite = stringVar(req, "wrapSuite")
+	build.HybridDevicePublicKey, err = decodeOfflinePackBytes(req, "hybridDevicePublicKey")
+	if err != nil {
+		return OfflinePackInfo{}, err
+	}
+	if err := offlinepack.ValidateWrapCapability(build.WrapSuite, build.HybridDevicePublicKey); err != nil {
+		return OfflinePackInfo{}, clientError("invalid offline pack wrap capability")
+	}
 	if quality := trimmedVariable(req, "quality"); quality != "" {
 		build.Quality, err = offlinepack.NormalizeQuality(quality)
 		if err != nil {
@@ -195,7 +204,7 @@ func (h *Handler) createOfflinePack(ctx context.Context, scope auth.Scope, req r
 	if _, err := h.store.EnqueueJob(ctx, store.Job{
 		Kind:      offlinepack.BuildJobKind,
 		Class:     store.JobClassInteractive,
-		DedupeKey: offlinePackBuildDedupeKey(scope.ProfileID, kind, build.TargetRef) + manifestPartsKey(build.ManifestParts),
+		DedupeKey: offlinePackBuildDedupeKey(scope.ProfileID, kind, build.TargetRef) + manifestPartsKey(build.ManifestParts) + wrapRecipientKey(build),
 		Payload:   payload,
 		CreatedAt: started,
 	}); err != nil {
@@ -245,7 +254,7 @@ func (h *Handler) queueOfflinePackBuild(ctx context.Context, scope auth.Scope, b
 	job, err := h.store.EnqueueJob(ctx, store.Job{
 		Kind:      offlinepack.BuildJobKind,
 		Class:     store.JobClassBackground,
-		DedupeKey: offlinePackQueueDedupeKey(scope, build.TargetKind, build.TargetRef, build.Quality, build.SelectedVersions, build.ManifestParts),
+		DedupeKey: offlinePackQueueDedupeKey(scope, build.TargetKind, build.TargetRef, build.Quality, build.SelectedVersions, build.ManifestParts) + wrapRecipientKey(build),
 		Payload:   payload,
 		CreatedAt: time.Now().UTC(),
 	})
@@ -325,7 +334,9 @@ func (h *Handler) retryOfflinePack(ctx context.Context, scope auth.Scope, req re
 			// The original build's key: an operator jobRetry keeps that key, so
 			// a retry from either side joins the other's active job instead of
 			// running a second builder for the same pack ID.
-			DedupeKey: offlinePackQueueDedupeKey(scope, job.TargetKind, job.TargetRef, job.Quality, job.SelectedVersions, job.ManifestParts),
+			DedupeKey: offlinePackQueueDedupeKey(scope, job.TargetKind, job.TargetRef, job.Quality, job.SelectedVersions, job.ManifestParts) + wrapRecipientKey(offlinepack.BuildPackRequest{
+				WrapSuite: job.WrapSuite, HybridDevicePublicKey: job.HybridDevicePublicKey,
+			}),
 			Payload:   payload,
 			CreatedAt: time.Now().UTC(),
 		})
@@ -404,6 +415,17 @@ func selectedVersionsKey(selected map[store.MediaID]string) string {
 // Profile must not reuse this build.
 func offlinePackQueueDedupeKey(scope auth.Scope, kind, ref, quality string, selected map[store.MediaID]string, manifestParts bool) string {
 	return offlinePackBuildDedupeKey(scope.ProfileID, kind, ref) + "\x1f" + string(scope.DeviceID) + "\x1f" + quality + "\x1f" + selectedVersionsKey(selected) + manifestPartsKey(manifestParts)
+}
+
+// wrapRecipientKey prevents a capability-aware client from joining a legacy
+// build (or a build for a different hybrid key). It stays empty for legacy
+// requests to preserve the established dedupe key.
+func wrapRecipientKey(build offlinepack.BuildPackRequest) string {
+	if build.WrapSuite == "" || build.WrapSuite == offlinepack.WrapSuite {
+		return ""
+	}
+	digest := sha256.Sum256(build.HybridDevicePublicKey)
+	return "\x1fwrap=" + build.WrapSuite + ":" + base64.RawURLEncoding.EncodeToString(digest[:])
 }
 
 // manifestPartsKey separates the dedupe keys of builds whose manifests differ
