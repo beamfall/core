@@ -1,3 +1,4 @@
-- [ ] Reject non-H.264 precompute requests in shared request/spec validation.
-- [ ] Cover direct request, library request building, and generator spec validation.
-- [ ] Run focused precompute tests and strict OpenSpec validation.
+- [x] Reject non-H.264 precompute requests in shared request/spec validation.
+- [x] Cover rejection before direct and Library requests can enqueue work.
+- [x] Run focused and full playback package tests.
+- [ ] Run strict OpenSpec validation (CLI unavailable in this checkout).

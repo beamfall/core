@@ -88,6 +88,38 @@ func TestRequestPrecomputeRenditionRejectsUnsafeRungBeforeEnqueue(t *testing.T) 
 	}
 }
 
+func TestRequestPrecomputeRenditionRejectsUnsupportedCodecBeforeEnqueue(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	mediaID := importProbedMedia(t, st, "fp-request-unsupported-codec", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+		videoStream("hevc", "Main 10", 0, ""),
+	})
+	base := PrecomputeRequest{
+		MediaID:     mediaID,
+		RenditionID: "precompute-codec-720p",
+		RungID:      "720p",
+		Height:      720,
+		Bandwidth:   4_256_000,
+		Path:        filepath.Join(t.TempDir(), "precomputed", "precompute-codec-720p"),
+	}
+	for _, codec := range []string{"hevc", "H264", "av1", "unknown"} {
+		req := base
+		req.Codec = codec
+		if _, err := RequestPrecomputeRendition(ctx, st, req, time.Unix(200, 0).UTC()); err == nil || !strings.Contains(err.Error(), "only h264 is implemented") {
+			t.Fatalf("RequestPrecomputeRendition codec %q error = %v, want unsupported-codec refusal", codec, err)
+		}
+	}
+	jobs, err := st.ListJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range jobs {
+		if job.Kind == PrecomputeJobKind {
+			t.Fatalf("unsupported codec enqueued job: %+v", job)
+		}
+	}
+}
+
 func TestPrecomputeScheduleJobsBuildsExplicitBackgroundJobs(t *testing.T) {
 	now := time.Unix(300, 0).UTC()
 

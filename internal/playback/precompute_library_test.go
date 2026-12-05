@@ -3,12 +3,30 @@ package playback
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
+
+func TestPrecomputeLibraryJobsRejectsUnsupportedCodec(t *testing.T) {
+	ctx := context.Background()
+	st, _ := precomputeLibraryFixture(t)
+	jobs, err := PrecomputeLibraryJobs(ctx, st, PrecomputeLibrarySpec{
+		LibraryID:       "library-local",
+		RenditionTarget: "hevc",
+		CacheRoot:       t.TempDir(),
+		BudgetBytes:     unlimitedPrecomputeBudget,
+	}, time.Unix(900, 0).UTC())
+	if err == nil || !strings.Contains(err.Error(), "only h264 is implemented") {
+		t.Fatalf("PrecomputeLibraryJobs error = %v, want unsupported-codec refusal", err)
+	}
+	if len(jobs) != 0 {
+		t.Fatalf("unsupported codec built jobs: %+v", jobs)
+	}
+}
 
 const unlimitedPrecomputeBudget = int64(1) << 50
 

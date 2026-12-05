@@ -1065,6 +1065,12 @@ func validatePrecomputeRequest(req PrecomputeRequest) error {
 	if req.Codec == "" {
 		return errors.New("playback codec is required")
 	}
+	// The precompute generator and its master playlist currently produce H.264
+	// only. Fail closed here, before enqueue or generation, so a caller cannot
+	// publish H.264 bytes under HEVC (or arbitrary) rendition metadata.
+	if req.Codec != "h264" {
+		return fmt.Errorf("unsupported precompute codec %q: only h264 is implemented", req.Codec)
+	}
 	if req.Height <= 0 || req.Bandwidth <= 0 {
 		return errors.New("playback height and bandwidth must be positive")
 	}
