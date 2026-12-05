@@ -13,6 +13,7 @@ import (
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/reveal"
+	"github.com/beamfall/core/internal/searchquery"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -341,8 +342,13 @@ func (s *Server) searchMediaUploadTargets(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusServiceUnavailable, "media upload planning unavailable")
 		return
 	}
+	query := strings.TrimSpace(req.Query)
+	if err := searchquery.Validate(query); err != nil {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	targets, err := s.mediaUploadPlanner.SearchMediaUploadTargets(r.Context(), scope.LibraryFilter(),
-		store.LibraryID(strings.TrimSpace(req.LibraryID)), strings.TrimSpace(req.Query))
+		store.LibraryID(strings.TrimSpace(req.LibraryID)), query)
 	if err != nil {
 		writeMediaUploadError(w, r, err)
 		return

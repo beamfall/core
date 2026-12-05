@@ -11,6 +11,7 @@ import (
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/searchquery"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -101,7 +102,7 @@ func TestLibraryItemsRejectsUnknownSortAndFilters(t *testing.T) {
 		"unknown watch":   {"libraryID": "library-local", "watch": "abandoned"},
 		"unknown quality": {"libraryID": "library-local", "quality": "8k"},
 		"blank grouping":  {"libraryID": "library-local", "groupFilters": map[string]any{"sector": " "}},
-		"query too long":  {"libraryID": "library-local", "query": strings.Repeat("é", maxLibraryBrowseQueryRunes+1)},
+		"query too long":  {"libraryID": "library-local", "query": strings.Repeat("é", searchquery.MaxRunes+1)},
 	} {
 		resp := postGraphJSON(t, handler, authorizeViewer, libraryItemsTestQuery, variables)
 		if len(resp.Errors) == 0 {

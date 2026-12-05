@@ -2158,7 +2158,10 @@ func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request
 		// already narrowed Library filter, even for a stale manifest.
 		kind, libraryID = "recently-added", ""
 	}
-	queryText := trimmedVariable(req, "query")
+	queryText, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	if kind == "entity-media" && entityID == "" {
 		return nil, clientError("entityID is required")
 	}
@@ -4247,7 +4250,10 @@ func (h *Handler) associateSubscriptionEntry(ctx context.Context, scope auth.Sco
 
 // search returns reveal-filtered Media title matches for the session scope.
 func (h *Handler) search(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
-	text := stringVar(req, "query")
+	text, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	filter, err := h.homeMediaFilter(ctx, scope, req, scope.LibraryFilter(), manifest.SourceSpec{})
 	if err != nil {
 		return nil, err
@@ -4275,7 +4281,10 @@ func (h *Handler) searchFeeds(ctx context.Context, scope auth.Scope, req request
 	if scope.DeviceRole != store.DeviceRoleManager && scope.Profile != store.ProfileAdult {
 		return nil, clientError("adult profile or manager role required")
 	}
-	query := strings.TrimSpace(stringVar(req, "query"))
+	query, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	if query == "" {
 		return nil, clientError("query is required")
 	}
@@ -4310,7 +4319,10 @@ func (h *Handler) searchFeeds(ctx context.Context, scope auth.Scope, req request
 // beside search's Media list, kept a sibling field so the existing search
 // shape stays a bare item array.
 func (h *Handler) searchEntities(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
-	text := stringVar(req, "query")
+	text, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	items, err := h.store.SearchEntities(ctx, scope.LibraryFilter(), text, 50)
 	if err != nil {
 		return nil, err
@@ -6243,7 +6255,10 @@ func (h *Handler) setFavorite(ctx context.Context, scope auth.Scope, req request
 func (h *Handler) identifySearch(ctx context.Context, scope auth.Scope, req request) ([]IdentifyCandidate, error) {
 	pluginID := trimmedVariable(req, "pluginID")
 	scraperID := trimmedVariable(req, "scraperID")
-	text := stringVar(req, "query")
+	text, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	mediaID := trimmedVariable(req, "mediaID")
 	if pluginID == "" || scraperID == "" {
 		return nil, clientError("pluginID and scraperID are required")
