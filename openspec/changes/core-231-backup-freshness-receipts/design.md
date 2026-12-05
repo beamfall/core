@@ -1,0 +1,68 @@
+# Trusted backup freshness design
+
+## Trust boundary
+
+The bucket and everything stored in it are replaceable and replayable. A signed receipt beside an
+envelope authenticates fields but does not create freshness: an attacker can replay the old receipt
+with the old envelope. The restore decision therefore needs two independently obtained objects:
+
+1. the candidate envelope and its signed receipt; and
+2. a trusted high-water receipt held by an account authority or owner-controlled local store that
+   is outside both the bucket and the restored data directory.
+
+The high-water store provides serialized compare-and-advance semantics. It is bounded by the
+authority's admitted backup IDs, not attacker-supplied bucket listings. Deleting it is an explicit
+security reset, not cleanup. Recovery exports carry the latest verified receipt and trust roots;
+imports authenticate those roots before accepting the receipt.
+
+## Receipt and proof
+
+`BFR1` is a strict length-prefixed binary record. Its signed claim binds the format version,
+authority ID, authority key epoch, key ID, backup ID, positive generation, minimum accepted BBK1
+version, and the SHA-256 of the complete stored envelope. Variable fields and the proof have fixed
+caps and the parser rejects trailing bytes, malformed UTF-8, controls, unknown versions and
+non-canonical encodings before cryptographic work.
+
+The proof algorithm is deliberately owned by the trust policy. A verifier receives the complete
+claim, key ID and key epoch and must apply a closed algorithm/key policy, bind the key to the exact
+authority and epoch, and enforce revocation/rotation. Accepting any cryptographically valid key is
+not sufficient. This keeps account authority out of AGPL Core while preserving one canonical claim
+across online and offline implementations.
+
+## Restore decision
+
+Normal restore requires both receipts to verify under the configured trust policy. It then:
+
+- matches the candidate receipt to the requested backup ID, complete envelope digest and declared
+  BBK1 version;
+- requires the same authority as the trusted high-water receipt;
+- rejects a lower generation, authority key epoch or minimum BBK1 version;
+- rejects different claims at the same generation; and
+- enforces the maximum minimum-version floor from the candidate and high-water receipts.
+
+A higher generation is admissible only after proof verification. The consumer records it with
+compare-and-advance after the restore is durably usable; equality with the same receipt permits a
+safe retry. Same-generation different receipts are permanent equivocation and never normalized.
+
+Historical recovery is a separate explicit operator mode. It may admit a lower generation or
+historical BBK1 version after all receipt, digest, backup-ID and authority checks succeed, but it
+never lowers or replaces trusted high-water state. The UI/CLI must identify it as rollback and
+require deliberate operator intent; a missing flag or unavailable account is not implicit consent.
+
+## Failure, rotation and denial of service
+
+Wall clocks are diagnostic only and never decide freshness. Offline normal restore works with an
+exported trusted high-water receipt and trust roots; without them it fails closed. Disaster recovery
+can use explicit historical mode and must explain that later normal operation needs a new trusted
+anchor.
+
+Generation remains monotonic across authority key rotation. Key epoch also increases, and the trust
+policy must reject a receipt whose key is not authorized for its claimed epoch. A compromised old
+key therefore cannot mint a higher accepted epoch. Changing authority is a separately authenticated
+ownership transfer, outside this slice; ordinary restore rejects cross-authority substitution.
+
+Receipt parsing is constant-space with small fixed caps. The trusted store admits IDs only through
+authenticated backup publication and caps per-account/server entries and update rate. Bucket list
+contents never allocate high-water rows. The envelope hash itself remains streaming and linear in
+the bytes that must already be fetched.
+
