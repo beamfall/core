@@ -59,6 +59,32 @@ func TestInfoSelectsCompatiblePrecomputedRenditionBeforeLiveTranscode(t *testing
 	}
 }
 
+func TestInfoSkipsPrecomputedRenditionAboveCodecBitrateCap(t *testing.T) {
+	service, st, scope := capabilityTestService(t)
+	mediaID := importProbedMedia(t, st, "fp-precompute-cap", "mkv", "hevc", 1920, 1080, []store.MediaFileStream{
+		videoStream("hevc", "Main", 8, ""),
+	})
+	insertReadyPlaybackRendition(t, st, mediaID, "precompute-cap-720p", 720)
+
+	resp, err := service.Info(context.Background(), scope, InfoRequest{
+		MediaID: string(mediaID),
+		CapabilityProfile: CapabilityProfile{
+			Client:      "beamfall-test",
+			Containers:  []string{"mp4"},
+			VideoCodecs: []VideoCodecCap{{Codec: "h264", MaxHeight: 1080, MaxBitrate: 4_000_000}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Info returned error: %v", err)
+	}
+	if resp.Decision != "transcode" {
+		t.Fatalf("Decision = %q, want live transcode after oversized cache is skipped", resp.Decision)
+	}
+	if len(resp.Streams) != 1 || len(resp.Streams[0].Renditions) != 1 || resp.Streams[0].Renditions[0].ID != "480p" {
+		t.Fatalf("Streams = %#v, want one fitting live 480p rendition", resp.Streams)
+	}
+}
+
 func TestPrecomputedRenditionRequiresToneMapMarkerForHDRSource(t *testing.T) {
 	dir := t.TempDir()
 	rendition := store.PlaybackRendition{

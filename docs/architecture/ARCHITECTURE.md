@@ -184,6 +184,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `scan` | Walk → fingerprint → probe → sidecar → assemble → Identification handoff; runs as jobs | 0009 |
 | `schedule` | Scheduled job definitions and due-run selection | 0013 |
 | `scrape` | Declarative Scraper executor and enforced outbound allowlist (SSRF) | 0003 §3, 0012 §9 |
+| `searchquery` | Shared raw interactive-search text budget, enforced before normalization and backend dispatch | CORE-0189 |
 | `server` | HTTP wiring: recording `Handle` helper, middleware, web embed mount, `/health`, `/metrics`, TLS/ACME, first-run claim, `Routes()` | 0007, 0012, 0013 §6 |
 | `serverrole` | Attached/main authority role vocabulary and guard sentinel | 0123 §2 |
 | `skins` | Parked Skin contrast math island: WCAG-2.2 hard-role validation only; persistence, graph, store, and conformance wiring land in SKIN-2/3 | 0125 |
@@ -216,6 +217,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 |---|---|
 | `config` | serverrole (bootstrap config carries the ADR-0123 §2 attached/main `Role`) |
 | `partyqueue` | — (leaf; pure ordering and wait-estimate math for a shared request rotation, CORE-1662; stdlib only, no internal deps) |
+| `providerfetch` | — (leaf; opaque host-issued structured provider request capabilities over consumer-owned transport and atomic secret-store seams, CORE-249) |
 | `serverrole` | — (leaf; the ADR-0123 §2 two-face authority `Role` — `Main`/`Attached` — plus the `GuardAuthority` sentinel the catalog-row / Stream-Token / engagement seams consult; stdlib only, no internal deps) |
 | `nodehost` | — (leaf; the ADR-0123 §5 Origin-Node enrollment lifecycle + the ADR-0063 origin-node Compatibility Handshake gate + per-node revoke/rotate — NODE-3; operates on real x509 mTLS leaves, stdlib only, no internal deps) |
 | `nodehostd` | `nodehost` (node-facing mTLS SESSION transport, ADR-0129 §5: the node dials the main; main-side listener + node-side dialer pin SPKI in both directions. The `app` composition root prepares the cloned self-signed mTLS config + compatibility policy and passes them in, so no `remoteaccess`/`config` edge.) |
@@ -249,6 +251,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `signatureagility` | — (leaf; CORE-3810 canonical container and Ed25519/ML-DSA-65 verification primitives) |
 | `plugin` | `capabilities`, `signatureagility` (package manifests validate capability IDs and may parse the optional signature extension) |
 | `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |
+| `searchquery` | — (leaf; shared raw interactive-search text budget; stdlib only, no catalog or transport dependency) |
 | `web` | — (the `go:embed` shim only) |
 | `streamtoken` | store, auth (auth supplies the verifying `Scope`), serverrole (gates `Issue` on the ADR-0123 §2 / ADR-0129 §1 attached authority face — an attached Origin Node never issues) |
 | `release` | signatureagility (supply-chain integrity core — current Ed25519 trust policy plus the optional CORE-3810 extension format, PANEL-11 / ADR-0013 §A) |
@@ -264,7 +267,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `skipdetect` | store, jobs, ffmpeg (skip-segment detector, ENR-7 / ADR-0048: byte-level intro/recap/credits detection over the generic relation graph — markers + ordered-sibling walk in store, the sweep handler in jobs, chapter/fingerprint via the hardened ffmpeg seam) |
 | `scan` | store, jobs, ffmpeg |
 | `migrate` | store, jobs |
-| `scrape` | plugin |
+| `scrape` | plugin, providerfetch |
 | `remoteart` | — (leaf; CORE-2966: serves only image addresses the graph registered, through a consumer-side egress-guarded `Fetcher` seam that `app` fills with the `scrape` engine; size cap, image-type sniffing, fetch budget and bounded cache) |
 | `identify` | store, artwork, scrape, plugin, jobs (CORE-1136: the Library-wide metadata refresh job handler) |
 | `ingest` | store, jobs, scan, scrape |
@@ -282,7 +285,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `graphquery` | — |
 | `graphshape` | — |
 | `graph` | any capability above (incl. store, graphquery); never server, app |
-| `server` | auth, beam, l10n, manifest, moderation, pairing, mediahttp, playback, reveal, store, web |
+| `server` | auth, beam, capabilities, l10n, manifest, moderation, pairing, mediahttp, playback, reveal, searchquery, store, streamtoken, web |
 | `app` | anything except conformance |
 | `conformance` | anything (it is the enforcement layer) |
 | `cmd/beamfall` | anything (sole importer of `plugin/firstparty/**`) |
