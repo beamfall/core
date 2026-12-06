@@ -14,8 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -228,10 +226,7 @@ func (s *EncryptedStore) CompareAndSwap(ctx context.Context, expected uint64, ne
 	return cloneDurableState(next), nil
 }
 
-func (s *EncryptedStore) lock(ctx context.Context) (*os.File, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, errors.Join(ErrStoreUnavailable, err)
-	}
+func (s *EncryptedStore) openLockFile() (*os.File, error) {
 	file, err := s.root.OpenFile(persistLockName, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, ErrStoreUnavailable
@@ -246,40 +241,7 @@ func (s *EncryptedStore) lock(ctx context.Context) (*os.File, error) {
 		_ = file.Close()
 		return nil, ErrStoreUnavailable
 	}
-	lockErr := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	if lockErr == nil {
-		return file, nil
-	}
-	if !errors.Is(lockErr, unix.EWOULDBLOCK) && !errors.Is(lockErr, unix.EAGAIN) {
-		_ = file.Close()
-		return nil, ErrStoreUnavailable
-	}
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			_ = file.Close()
-			return nil, errors.Join(ErrStoreUnavailable, ctx.Err())
-		case <-ticker.C:
-			lockErr = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-			if lockErr == nil {
-				return file, nil
-			}
-			if !errors.Is(lockErr, unix.EWOULDBLOCK) && !errors.Is(lockErr, unix.EAGAIN) {
-				_ = file.Close()
-				return nil, ErrStoreUnavailable
-			}
-		}
-	}
-}
-
-func unlockStore(file *os.File) {
-	if file == nil {
-		return
-	}
-	_ = unix.Flock(int(file.Fd()), unix.LOCK_UN)
-	_ = file.Close()
+	return file, nil
 }
 
 func (s *EncryptedStore) loadLocked(ctx context.Context) (DurableState, int, error) {

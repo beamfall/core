@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 type staticStoreKey struct {
@@ -162,11 +160,8 @@ func TestEncryptedStoreLockWaitHonorsCancellation(t *testing.T) {
 	key := bytes.Repeat([]byte{0x34}, persistKeyBytes)
 	store := openTestEncryptedStore(t, dataDir, key)
 	other := openTestEncryptedStore(t, dataDir, key)
-	lock, err := other.root.OpenFile(persistLockName, os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := other.lock(context.Background())
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { unlockStore(lock) })
