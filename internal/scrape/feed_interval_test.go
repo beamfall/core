@@ -244,7 +244,6 @@ func TestCheckDocumentURLRejectsInvalidPortsAndExtendedCredentialParams(t *testi
 		"https://example.com/feed.xml?my_custom_secret=x",
 		"https://example.com/feed.xml?access.key_id=x",
 		"https://example.com/feed.xml?X-Amz-Credential=x",
-		"https://example.com/feed.xml?custom-token=x",
 	} {
 		parsed, err := url.Parse(raw)
 		if err != nil {
@@ -264,6 +263,19 @@ func TestCheckDocumentURLAndUndatedTextPosts(t *testing.T) {
 	}
 	if err := engine.CheckDocumentURL(allowed); err != nil {
 		t.Fatalf("CheckDocumentURL(semicolon query) refused: %v", err)
+	}
+	for _, raw := range []string{
+		"https://example.com/feed.xml?user=alice",
+		"https://example.com/feed.xml?username=alice",
+		"https://example.com/feed.xml?custom-token=page-2",
+	} {
+		parsed, parseErr := url.Parse(raw)
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		if err := engine.CheckDocumentURL(parsed); err != nil {
+			t.Fatalf("CheckDocumentURL(%q) changed legacy public behavior: %v", raw, err)
+		}
 	}
 	for _, bad := range []string{
 		"https://example.com/feed.xml?a=1;feed_token=secret",

@@ -384,13 +384,13 @@ func validateSchema(schema Schema) error {
 	}
 	seen := map[string]bool{}
 	for key, value := range schema.StaticQuery {
-		if !validQueryKey(key) || IsCredentialQueryKey(key) || !validValue(value, maxValueBytes) || seen[key] {
+		if !validQueryKey(key) || IsStructuredCredentialQueryKey(key) || !validValue(value, maxValueBytes) || seen[key] {
 			return ErrInvalidCapability
 		}
 		seen[key] = true
 	}
 	for key, rule := range schema.Parameters {
-		if !validQueryKey(key) || IsCredentialQueryKey(key) || seen[key] || rule.MaxBytes < 1 || rule.MaxBytes > maxValueBytes || len(rule.Values) > 32 {
+		if !validQueryKey(key) || IsStructuredCredentialQueryKey(key) || seen[key] || rule.MaxBytes < 1 || rule.MaxBytes > maxValueBytes || len(rule.Values) > 32 {
 			return ErrInvalidCapability
 		}
 		seen[key] = true
@@ -571,12 +571,16 @@ func decrementCounter(counters map[string]int, key string) {
 	counters[key]--
 }
 
-// IsCredentialQueryKey reports whether a normalized query key is commonly
-// used to carry authentication material. Public URLs and non-secret provider
-// schema fields share this policy so credentials can only enter provider
-// requests through SecretQuery.
-func IsCredentialQueryKey(key string) bool {
-	normalized := credentialKeySeparators.Replace(strings.ToLower(key))
+func normalizedCredentialQueryKey(key string) string {
+	return credentialKeySeparators.Replace(strings.ToLower(key))
+}
+
+// IsPublicCredentialQueryKey preserves the public document fetcher's
+// credential-key policy. Keys outside this closed historical denylist may be
+// legitimate provider pagination or selector fields, so structured provider
+// hardening must not silently broaden this public compatibility boundary.
+func IsPublicCredentialQueryKey(key string) bool {
+	normalized := normalizedCredentialQueryKey(key)
 	switch normalized {
 	case "token", "privatetoken", "feedtoken", "accesstoken", "refreshtoken", "authtoken", "bearertoken",
 		"idtoken", "apitoken", "oauthtoken", "securitytoken", "sessiontoken", "clienttoken",
@@ -587,15 +591,29 @@ func IsCredentialQueryKey(key string) bool {
 		"secret", "secretkey", "apisecret", "accesssecret", "clientsecret", "oauthtokensecret",
 		"password", "passwd", "pass", "pwd", "sessionid", "sig", "signature",
 		"xamzcredential", "xamzsecuritytoken", "xamzsignature",
-		"xgoogcredential", "xgoogsignature", "username", "user":
+		"xgoogcredential", "xgoogsignature":
 		return true
 	}
 	return strings.HasSuffix(normalized, "secret") ||
 		strings.HasSuffix(normalized, "password") ||
 		strings.HasSuffix(normalized, "passwd") ||
 		strings.HasSuffix(normalized, "credential") ||
-		strings.HasSuffix(normalized, "credentials") ||
-		strings.HasSuffix(normalized, "token")
+		strings.HasSuffix(normalized, "credentials")
+}
+
+// IsStructuredCredentialQueryKey is deliberately stricter than the public
+// URL classifier: provider schema StaticQuery and Parameters are declared
+// non-secret, so every credential-shaped alias must use SecretQuery instead.
+func IsStructuredCredentialQueryKey(key string) bool {
+	normalized := normalizedCredentialQueryKey(key)
+	if IsPublicCredentialQueryKey(key) {
+		return true
+	}
+	switch normalized {
+	case "username", "user":
+		return true
+	}
+	return strings.HasSuffix(normalized, "token")
 }
 
 func boundedDuration(value, limit time.Duration) int64 {

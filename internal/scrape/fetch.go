@@ -188,7 +188,7 @@ func checkDocumentQueryCredentials(rawQuery string) error {
 				return errors.New("scrape: refused invalid URL query")
 			}
 		}
-		if providerfetch.IsCredentialQueryKey(key) {
+		if providerfetch.IsPublicCredentialQueryKey(key) {
 			return errors.New("scrape: refused URL with query credentials")
 		}
 	}

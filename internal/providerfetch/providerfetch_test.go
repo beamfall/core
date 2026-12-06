@@ -862,6 +862,10 @@ func TestIssueRejectsCredentialAliasesBeforeCreatingCapability(t *testing.T) {
 		"OAuth_Token_Secret",
 		"custom-password",
 		"provider.credentials",
+		"user",
+		"username",
+		"custom-token",
+		"page_token",
 	}
 	for _, key := range credentialKeys {
 		for _, location := range []string{"static", "parameter"} {
@@ -908,5 +912,26 @@ func TestIssueRejectsCredentialAliasesBeforeCreatingCapability(t *testing.T) {
 	spec.Purposes["catalog.read"] = schema
 	if _, err := service.Issue(spec); err != nil {
 		t.Fatalf("credential aliases in SecretQuery rejected: %v", err)
+	}
+}
+
+func TestCredentialQueryKeyPoliciesPreservePublicCompatibility(t *testing.T) {
+	for _, key := range []string{"user", "username", "custom-token", "page_token"} {
+		if IsPublicCredentialQueryKey(key) {
+			t.Errorf("public classifier newly rejected legacy-compatible key %q", key)
+		}
+	}
+	for _, key := range []string{
+		"private_token", "feed-token", "X-API-Key", "my.custom.secret",
+		"access.key_id", "X-Amz-Credential", "signature", "provider-password",
+	} {
+		if !IsPublicCredentialQueryKey(key) {
+			t.Errorf("public classifier accepted credential key %q", key)
+		}
+	}
+	for _, key := range []string{"user", "username", "custom-token", "page_token"} {
+		if !IsStructuredCredentialQueryKey(key) {
+			t.Errorf("structured non-secret classifier accepted credential-shaped key %q", key)
+		}
 	}
 }
