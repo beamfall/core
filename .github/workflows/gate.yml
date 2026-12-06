@@ -6,8 +6,21 @@
 name: gate
 
 on:
+  # Pull requests already validate feature branches. Restrict push runs to the
+  # protected branch so each PR update does not consume a second identical
+  # pair of hosted runners.
   push:
+    branches:
+      - main
   pull_request:
+  workflow_dispatch:
+
+# A newer commit makes an older run unactionable. Cancelling the superseded
+# run also prevents long race jobs from consuming capacity needed by the head
+# that can actually merge.
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,8 +32,10 @@ env:
 jobs:
   gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       GOLANGCI_LINT_VERSION: v2.15.0
+      GOVULNCHECK_VERSION: v1.7.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -30,17 +45,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: internal/web/app/package-lock.json
       - name: check trust documents
         run: sh .github/check-trust-docs.sh
+      - name: Restore gate tool binaries
+        id: tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin
+          key: beamfall-gate-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-${{ env.GOLANGCI_LINT_VERSION }}-${{ env.GOVULNCHECK_VERSION }}
       - name: install govulncheck and golangci-lint
+        if: steps.tools-cache.outputs.cache-hit != 'true'
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+          go install golang.org/x/vuln/cmd/govulncheck@"$GOVULNCHECK_VERSION"
           go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@"$GOLANGCI_LINT_VERSION"
+      - name: Save gate tool binaries
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
       - name: release workflow pins
         run: make release-workflow-pins-check
       - name: gofmt
@@ -73,6 +96,15 @@ jobs:
 
   race:
     runs-on: ubuntu-latest
+    # Wait for fast static/lint checks (~1-2 min) before consuming 15-55 min of
+    # hosted race capacity on a broken commit.
+    needs:
+      - gate
+    # A promoted internal/store race scope has taken 43-57 minutes on hosted
+    # runners before its later focused-dependent phase completes. Keep a hard
+    # ceiling without killing healthy full-store promotions near their normal
+    # upper bound.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -112,7 +144,23 @@ jobs:
           RACE_SHORT_INSTALL_FFMPEG: "1"
           RACE_SHORT_ORDINARY_TIMEOUT: "1800s"
           RACE_SHORT_ORDINARY_P: "2"
-        run: make gate-race
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/gate-race.log"
+          if make gate-race 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          rc=$?
+          {
+            echo "### gate-race failure summary"
+            echo '```'
+            grep -E '(^--- FAIL:|^FAIL[[:space:]]|WARNING: DATA RACE|^panic:|timed out after)' "$log" | head -n 50 || tail -n 50 "$log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -E '(^--- FAIL:|^FAIL[[:space:]]|WARNING: DATA RACE|^panic:|timed out after)' "$log" | head -n 10 | while IFS= read -r line; do
+            echo "::error title=gate-race failure::${line}"
+          done
+          exit "$rc"
 
   gate-aggregate:
     runs-on: ubuntu-latest

@@ -1713,6 +1713,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	graphHandler.SetJellyfinCompatController(compatSettings)
 	srv.SetProxyTee(proxyTee.ServeProxy)
 	srv.SetRemoteArtwork(remoteArtwork)
+	playbackInfo.SetLiveStreams(liveStreamRegistrar{
+		providers: liveProviders,
+		tee:       proxyTee,
+	})
 	playbackInfo.SetFeedStreams(feedStreamRegistrar{
 		tee:     proxyTee,
 		secrets: secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")},

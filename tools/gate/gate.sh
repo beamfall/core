@@ -1617,6 +1617,8 @@ run_gate_preflight_steps() {
   preflight_step "secret scan (Core + present siblings; best-effort)" tools/gate/secret-scan.py
   preflight_step "App Store firewall static gate selftest" script/app-store-firewall-static-check_test.sh
   preflight_step "App Store firewall static gate" script/app-store-firewall-static-check.sh
+  preflight_step "Live TV store policy selftest" python3 tools/gate/live_tv_store_policy_test.py
+  preflight_step "Live TV store policy gate" python3 tools/gate/live-tv-store-policy.py --allow-missing-repos
   preflight_step "vidparity HDR tone-map gate selftest" tools/gate/vidparity-hdr-tonemap-gate_test.sh
   preflight_step "doc-links gate selftest" tools/gate/check-doc-links_test.sh
   preflight_step "doc-links gate" tools/gate/check-doc-links.sh
@@ -1812,6 +1814,8 @@ run_step "secret scan selftest" tools/gate/secret-scan_test.sh
 run_step "secret scan (Core + present siblings; best-effort)" tools/gate/secret-scan.py
 run_step "App Store firewall static gate selftest" script/app-store-firewall-static-check_test.sh
 run_step "App Store firewall static gate" script/app-store-firewall-static-check.sh
+run_step "Live TV store policy selftest" python3 tools/gate/live_tv_store_policy_test.py
+run_step "Live TV store policy gate" python3 tools/gate/live-tv-store-policy.py --allow-missing-repos
 
 # ADR-0075 Amendment 2026-07-26: planted-red coverage for the GA hardware HDR
 # tone-mapping launch gate. The gate itself is release-only (it stays RED until
