@@ -350,15 +350,18 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 	if err != nil || len(libraries) == 0 {
 		return []Entity{}, err
 	}
+	if err := validateSearchPartitionCount(len(libraries)); err != nil {
+		return nil, err
+	}
 	pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
 	entities := []Entity{}
-	// Read one bounded page per visible Library, then merge the pages below.
-	// The global top limit is necessarily contained in the union of each
-	// partition's top limit: an Entity ranked below that within its own Library
-	// already has at least limit globally preceding Entities. Keeping library_id
-	// as the index's leading column also prevents a request from walking title
-	// prefixes in hidden Libraries before Reveal is applied.
-	for _, libraryID := range libraries {
+	// Divide one global candidate budget fairly across visible Libraries, then
+	// merge the per-plane prefixes below. Up to 100 Libraries still receive the
+	// full API maximum of 50; beyond that the deterministic degradation keeps
+	// every Library represented without multiplying work by Library count.
+	// Keeping library_id as the index's leading column also prevents a request
+	// from walking title prefixes in hidden Libraries before Reveal is applied.
+	for partition, libraryID := range libraries {
 		plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
 		if errors.Is(err, ErrEncryptedLibraryDBDisabled) {
 			continue
@@ -366,11 +369,12 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 		if err != nil {
 			return nil, err
 		}
+		planeLimit := min(limit, searchPartitionWindow(fuzzySearchScanLimit, len(libraries), partition))
 		rows, err := plane.reader.QueryContext(ctx, `
 			SELECT id, library_id, kind, title FROM entity
 			WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\'
 			  AND trashed_at_ms IS NULL
-			ORDER BY title COLLATE NOCASE, id LIMIT ?`, libraryID, kind, pattern, limit)
+			ORDER BY title COLLATE NOCASE, id LIMIT ?`, libraryID, kind, pattern, planeLimit)
 		if err != nil {
 			return nil, err
 		}

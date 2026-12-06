@@ -4,10 +4,10 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/searchquery"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -24,10 +24,6 @@ const maxLibraryGroupFilters = 8
 // text Media field ("field:artist"), so the sort argument stays one string
 // (CORE-3362).
 const libraryFieldSortPrefix = "field:"
-
-// maxLibraryBrowseQueryRunes bounds the title text one browse may narrow by
-// (CORE-2568); a longer one is refused rather than cut.
-const maxLibraryBrowseQueryRunes = 200
 
 // LibraryItemsGrouping is one plugin-declared way to group the browsed
 // Library: the Entity Kind, the plugin's display name for it, the values the
@@ -235,9 +231,9 @@ func libraryItemsQuery(scope auth.Scope, req request) (store.LibraryBrowseQuery,
 	if minRating < 0 || minRating > store.ItemRatingMax {
 		return store.LibraryBrowseQuery{}, clientError("minRating must be between 0 and 10")
 	}
-	text := trimmedVariable(req, "query")
-	if utf8.RuneCountInString(text) > maxLibraryBrowseQueryRunes {
-		return store.LibraryBrowseQuery{}, clientError("query must be at most 200 characters")
+	text, err := searchquery.Normalize(stringVar(req, "query"))
+	if err != nil {
+		return store.LibraryBrowseQuery{}, clientError(err.Error())
 	}
 	// groupFilters maps an Entity Kind to the one value selected for it. The
 	// kinds are applied in name order so the same request always reads the

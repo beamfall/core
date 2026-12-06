@@ -26,7 +26,11 @@ func (h *Handler) entitySearch(ctx context.Context, scope auth.Scope, req reques
 	if kind == "" || !hasQuery {
 		return nil, relationInputError(clientError("kind and query are required"))
 	}
-	entities, err := h.store.SearchEntitiesByName(ctx, scope.LibraryFilter(), kind, strings.TrimSpace(query), boundedIntVar(req, "limit", 50, 50))
+	query, err := boundedSearchQuery(query)
+	if err != nil {
+		return nil, relationInputError(err)
+	}
+	entities, err := h.store.SearchEntitiesByName(ctx, scope.LibraryFilter(), kind, query, boundedIntVar(req, "limit", 50, 50))
 	if err != nil {
 		return nil, err
 	}

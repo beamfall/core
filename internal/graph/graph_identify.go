@@ -412,7 +412,10 @@ func (h *Handler) fixMatchCandidates(ctx context.Context, scope auth.Scope, req 
 	pluginID := trimmedVariable(req, "pluginID")
 	scraperID := trimmedVariable(req, "scraperID")
 	mediaID := trimmedVariable(req, "mediaID")
-	query := trimmedVariable(req, "query")
+	query, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return nil, err
+	}
 	if pluginID == "" || scraperID == "" {
 		return nil, clientError("pluginID and scraperID are required")
 	}
