@@ -17,9 +17,20 @@ type decisionGrantsKey struct{}
 
 type decisionGrants struct {
 	records    []func(context.Context)
+	abort      []func()
+	published  bool
 	observe    func(decision)
 	restricted *bool
 	grantID    string
+}
+
+func (g *decisionGrants) abortUnpublished() {
+	if g == nil || g.published {
+		return
+	}
+	for _, cleanup := range g.abort {
+		cleanup()
+	}
 }
 
 func unavailableDecision() decision {

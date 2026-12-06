@@ -663,6 +663,7 @@ type Service struct {
 	observed       observations
 
 	decisionLookup decisionLookup
+	liveStreams    LiveStreamRegistrar
 	feedStreams    FeedStreamRegistrar
 	feedEntries    feedEntryLookup
 	feedPreviews   FeedPreviewLookup
@@ -1196,6 +1197,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 		ctx = s.sessions.libraryProbeContext(op)
 	}
 	batch := &decisionGrants{}
+	defer batch.abortUnpublished()
 	if playerGrant != nil {
 		batch.grantID = playerGrant.GrantID
 	}
@@ -1253,6 +1255,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	for _, record := range batch.records {
 		record(parent)
 	}
+	batch.published = true
 	if batch.observe != nil {
 		batch.observe(dec)
 	}
@@ -1364,6 +1367,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		files = playableFiles(files)
 	}
 	if err != nil || len(files) == 0 {
+		// A visible file-less Live Source resolves its opaque locator and origin
+		// only now, then plays through the authenticated server proxy. The
+		// provider and origin never enter this decision's wire shape.
+		if live, ok, liveErr := s.liveStreamDecision(ctx, scope, media, suffix, timeline, profile, priority, ov); liveErr != nil || ok {
+			return live, liveErr
+		}
 		// A catalogued feed entry not yet downloaded streams its origin through
 		// the proxy (ADR-0238); anything else without a file is unavailable.
 		if feed, ok, feedErr := s.feedStreamDecision(ctx, scope, media, suffix, timeline, profile, priority, ov); feedErr != nil || ok {

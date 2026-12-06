@@ -27,6 +27,7 @@ var archWhitelist = map[string][]string{
 	"config":            {"serverrole"},                       // bootstrap config carries the ADR-0123 §2 attached/main Role
 	"partyqueue":        {},                                   // leaf; pure ordering and wait-estimate math for a shared request rotation (CORE-1662), stdlib only
 	"providerfetch":     {},                                   // leaf; opaque host-issued structured provider request capabilities; transport and secret store are consumer seams
+	"providerclient":    {"providerfetch"},                    // dormant composition adapter: validates internal receipts before projecting the provider-neutral document client seam
 	"searchquery":       {},                                   // leaf; shared raw interactive-search text budget, stdlib only
 	"serverrole":        {},                                   // leaf; the ADR-0123 §2 two-face authority Role (Main/Attached) + GuardAuthority sentinel, stdlib only, no internal deps
 	"nodehost":          {},                                   // leaf; ADR-0123 §5 Origin-Node enrollment lifecycle + ADR-0063 origin-node Compatibility Handshake gate + per-node revoke/rotate (NODE-3), stdlib only over real x509 material, no internal deps
