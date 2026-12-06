@@ -1,0 +1,75 @@
+## ADDED Requirements
+
+### Requirement: Live Source tune stays host-owned
+
+For a visible file-less live Media, Core SHALL resolve the opaque source locator only after applying
+the authenticated session's playback Library filter, resolve the origin through the active provider
+bound to that Library, and return only a server-owned `TargetMediaProxy` stream. Core SHALL NOT put
+the provider or plugin identifier, locator, origin URL, origin header value or credential in a wire
+payload, Stream Token, client-facing error or log.
+
+#### Scenario: Authorized tune
+
+- **WHEN** an authenticated viewer requests playback for a visible, unlocked Live Source whose
+  active provider resolves a valid origin
+- **THEN** playback returns `/api/media/proxy/<opaque-token>` and fetching it streams the origin
+  through Core without exposing origin metadata
+
+#### Scenario: Hidden or locked source
+
+- **WHEN** a session cannot see the Live Source's Library or its managed-profile ceiling locks the
+  source for playback
+- **THEN** Core neither calls the provider nor opens an origin and answers indistinguishably from an
+  unavailable Media
+
+#### Scenario: Unknown source
+
+- **WHEN** the stored locator is no longer recognized, its provider is inactive, or its provider
+  returns an invalid origin
+- **THEN** Core returns the provider-neutral live-stream-unavailable decision without disclosing the
+  provider response
+
+### Requirement: Live proxy registrations are ephemeral and bounded
+
+Core SHALL keep a live origin and its header values only in memory for the active registration,
+SHALL NOT tee or archive live bytes, and SHALL enforce the Live Source's non-zero concurrent-tune
+limit before opening another origin stream. Registration data SHALL be bounded by the SDK live
+origin limits (absolute HTTP(S) URL without user info, at most 16 validated headers) and the stored
+locator limit (1024 bytes). Request cancellation SHALL reach provider resolution and origin fetch.
+
+#### Scenario: Tune limit reached
+
+- **WHEN** the Live Source has reached its non-zero concurrent-tune limit
+- **THEN** another proxy request is refused before Core opens the origin
+
+#### Scenario: Session revoked
+
+- **WHEN** a session is revoked after it received a live proxy token
+- **THEN** the next proxy request fails authentication before Core opens the origin
+
+#### Scenario: SSRF target
+
+- **WHEN** a provider resolves a live origin to a loopback, private, link-local or otherwise refused
+  address
+- **THEN** the shared origin egress gate refuses it and no origin bytes reach the client
+
+### Requirement: Complete runtime gates feature advertisement
+
+Core SHALL advertise `live-read-v1` only when the production composition wires normalized lineup
+and bounded schedule reads, playback-filtered locator resolution, active-provider origin resolution,
+non-archival authenticated proxy delivery, tune limits and origin revocation/cancellation behavior.
+The named `TestLiveReadV1EndToEndProxiesOrigin` SHALL exercise the production route and prove that
+provider identity, plugin identity, locator, origin URL and origin credentials are absent from the
+health/read/playback/proxy wire payloads, logs and persisted server data.
+
+#### Scenario: Runtime is incomplete
+
+- **WHEN** any structural runtime prerequisite or the named end-to-end proof is absent
+- **THEN** `/health.features` omits `live-read-v1`
+
+#### Scenario: Runtime is complete
+
+- **WHEN** all runtime prerequisites and the named end-to-end proof are present and passing
+- **THEN** `/health.features` includes `live-read-v1` without admitting a provider bundle or
+  weakening any store-client acquisition filter
+
