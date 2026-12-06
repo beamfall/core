@@ -16,8 +16,8 @@ import {
   requestWatchPartyTransport,
   revokeWatchPartyJoinCode,
   type WatchPartyInfo,
-  watchPartyAutoSkip,
   type WatchPartyJoinCodeResult,
+  watchPartyAutoSkip,
   watchPartyTransport,
 } from "@/lib/graphql";
 import {

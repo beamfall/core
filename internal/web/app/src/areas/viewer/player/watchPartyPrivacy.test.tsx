@@ -21,7 +21,11 @@ vi.mock("./watchPartyStore", () => ({
   inviteToParty: vi.fn(async () => true),
   issuePartyJoinCode: vi.fn(async () => null),
   joinWatchPartyWithCode: vi.fn(async () => null),
-  normalizeWatchPartyCode: (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6),
+  normalizeWatchPartyCode: (raw: string) =>
+    raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 6),
   revokePartyJoinCode: vi.fn(async () => true),
   endParty: vi.fn(async () => {}),
   decidePartyRequest: vi.fn(async () => true),

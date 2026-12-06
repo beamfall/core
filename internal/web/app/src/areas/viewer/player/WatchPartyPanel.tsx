@@ -288,9 +288,7 @@ export function WatchPartyPanel({
                           ) : (
                             <Copy aria-hidden className="size-3.5" />
                           )}
-                          {copiedCode
-                            ? t("watchPartyJoinCodeCopied")
-                            : t("watchPartyJoinCodeCopy")}
+                          {copiedCode ? t("watchPartyJoinCodeCopied") : t("watchPartyJoinCodeCopy")}
                         </Button>
                       </div>
                       <div className="flex gap-2">

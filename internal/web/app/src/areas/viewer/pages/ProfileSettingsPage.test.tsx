@@ -397,9 +397,7 @@ describe("ProfileSettingsPage", () => {
     expect(screen.queryByRole("switch", { name: "Play intros and previews first" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Hide watched" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Hide details of unwatched items" })).toBeNull();
-    expect(
-      screen.queryByRole("switch", { name: "Auto-reclaim watched Offline Packs" }),
-    ).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Auto-reclaim watched Offline Packs" })).toBeNull();
     expect(screen.queryByLabelText("Theme")).toBeNull();
     expect(screen.queryByLabelText("Color scheme")).toBeNull();
     expect(screen.queryByRole("group", { name: "Colour" })).toBeNull();
