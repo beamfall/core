@@ -57,6 +57,7 @@ race_short_diff_scope() { # <work-dir> <discovered-output> <changed-output>
   RACE_SHORT_FALLBACK_REASON="diff base $base_sha is not an ancestor of head $head_sha"
   git merge-base --is-ancestor "$base_sha" "$head_sha" 2>/dev/null || return 1
   RACE_DIFF_BASE_SHA="$base_sha"
+  RACE_DIFF_HEAD_SHA="$head_sha"
   changed_paths_file="$work_dir/changed-paths.txt"
   # --no-renames lists both sides of a rename, so a moved file still selects
   # the package it left.
@@ -144,10 +145,16 @@ def fall_back(status, reason):
 
 paths = [line.strip() for line in open(paths_path, encoding="utf-8") if line.strip()]
 for path in paths:
-    if not path.endswith(".go") and is_embed_input(path):
+    if (not path.endswith(".go") or os.path.basename(path).endswith("_test.go")) and is_embed_input(path):
         fall_back(4, f"diff changes go:embed input {path}")
 
-go_dirs = {os.path.dirname(path) or "." for path in paths if path.endswith(".go")}
+go_paths = [path for path in paths if path.endswith(".go")]
+go_dirs = {os.path.dirname(path) or "." for path in go_paths}
+prod_go_dirs = {
+    os.path.dirname(path) or "."
+    for path in go_paths
+    if not os.path.basename(path).endswith("_test.go")
+}
 changed = sorted(
     import_path for import_path, (rel_dir, _) in normal.items() if rel_dir in go_dirs
 )
@@ -156,11 +163,14 @@ if go_dirs and not changed:
               " ".join(sorted(go_dirs)))
 
 changed_set = set(changed)
+prod_changed_set = {
+    import_path for import_path, (rel_dir, _) in normal.items() if rel_dir in prod_go_dirs
+}
 
 closure = []
 for import_path, (_, deps) in normal.items():
     combined_deps = deps | test_deps.get(import_path, set())
-    if import_path in changed_set or combined_deps & changed_set:
+    if import_path in changed_set or combined_deps & prod_changed_set:
         closure.append(import_path)
 closure.sort()
 
@@ -398,7 +408,9 @@ import sys
 shards = max(2, int(sys.argv[1]))
 jobs = max(1, int(sys.argv[2]))
 work_dir = sys.argv[3]
-packages = sys.argv[4:]
+shard_index_arg = sys.argv[4]
+selected_shard = int(shard_index_arg) if shard_index_arg != "" else None
+packages = sys.argv[5:]
 base = ["go", "test", "-race", "-short", "-count=1", "-p", "1", "-parallel", "2",
         "-test.timeout=3600s", "-json"]
 name_re = re.compile(r"(Test|Example|Fuzz)\w*")
@@ -410,14 +422,20 @@ for pkg in packages:
         ["go", "test", "-race", "-short", "-list", ".*", pkg],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if listed.returncode == 0:
-        names = [line for line in listed.stdout.splitlines()
-                 if name_re.fullmatch(line)]
+        names = sorted(line for line in listed.stdout.splitlines()
+                       if name_re.fullmatch(line))
     count = min(shards, len(names))
     if count < 2:
-        plan.append((pkg, None))
+        if selected_shard is None or selected_shard == 0:
+            plan.append((pkg, None))
         continue
     for index in range(count):
+        if selected_shard is not None and index != selected_shard:
+            continue
         plan.append((pkg, names[index::count]))
+
+if not plan:
+    sys.exit(0)
 
 
 def run(item):
@@ -476,20 +494,27 @@ PY
       local changed_file="$4" scope="$5" base_sha="$6"
       python3 - "$discovery_evidence_file" "$list_status" "$discovered_file" \
         "$runnable_file" "$changed_file" "$scope" "$base_sha" \
-        "$RACE_SHORT_FALLBACK_REASON" <<'PY'
+        "$RACE_SHORT_FALLBACK_REASON" "$promoted_list_file" "$sliced_list_file" \
+        "$corvint_scope" "$corvint_reason" <<'PY'
 import json
+import os
 import sys
 
 (output_path, status, discovered_path, runnable_path, changed_path, scope,
- base_sha, fallback_reason) = sys.argv[1:]
+ base_sha, fallback_reason, promoted_path, sliced_path, corvint_scope,
+ corvint_reason) = sys.argv[1:]
 
 def packages(path):
+    if not os.path.exists(path):
+        return []
     with open(path, encoding="utf-8") as f:
         return [line.strip() for line in f if line.strip()]
 
 discovered = packages(discovered_path)
 runnable = packages(runnable_path)
 changed = packages(changed_path)
+promoted = packages(promoted_path)
+sliced = packages(sliced_path)
 with open(output_path, "w", encoding="utf-8") as f:
     json.dump(
         {
@@ -497,13 +522,18 @@ with open(output_path, "w", encoding="utf-8") as f:
             "changed_packages": changed,
             "closure_packages": discovered,
             "closure_size": len(discovered),
+            "corvint_reason": corvint_reason or None,
+            "corvint_scope": corvint_scope,
             "go_list_status": int(status),
             "discovered_count": len(discovered),
             "discovered_packages": discovered,
             "fallback_reason": fallback_reason if scope == "full" else None,
+            "promoted_count": len(promoted),
+            "promoted_packages": promoted,
             "runnable_count": len(runnable),
             "runnable_packages": runnable,
             "scope": scope,
+            "sliced_packages": sliced,
         },
         f,
         sort_keys=True,
@@ -515,11 +545,18 @@ PY
     discovered_log="$work_dir/discovered.txt"
     changed_log="$work_dir/changed.txt"
     runnable_log="$work_dir/runnable.txt"
+    promoted_list_file="$work_dir/promoted.txt"
+    sliced_list_file="$work_dir/sliced.txt"
     : >"$changed_log"
     : >"$runnable_log"
+    : >"$promoted_list_file"
+    : >"$sliced_list_file"
+    corvint_scope="disabled"
+    corvint_reason=""
     scope=full
     base_sha=""
     RACE_DIFF_BASE_SHA=""
+    RACE_DIFF_HEAD_SHA=""
     RACE_SHORT_FALLBACK_REASON=""
     if race_short_diff_scope "$work_dir" "$discovered_log" "$changed_log"; then
       scope=diff
@@ -545,6 +582,8 @@ PY
     pkgs=()
     hot_pkgs=()
     promoted_pkgs=()
+    sliced_pkgs=()
+    sliced_patterns=()
     pkg_count=0
     hot_pkg_count=0
     discovered_count=0
@@ -592,12 +631,114 @@ PY
       echo "ERROR: race-test short package discovery returned zero packages" >&2
       exit 1
     fi
+
+    if [ "${RACE_SHORT_USE_CORVINT:-0}" = 1 ] && [ "$scope" = diff ] && [ "${#promoted_pkgs[@]}" -gt 0 ]; then
+      corvint_bin="${CORVINT:-corvint}"
+      head_now="$(git rev-parse --verify HEAD 2>/dev/null || true)"
+      if ! command -v "$corvint_bin" >/dev/null 2>&1 || [ -z "$RACE_DIFF_HEAD_SHA" ] || [ "$head_now" != "$RACE_DIFF_HEAD_SHA" ]; then
+        corvint_scope="unavailable"
+      else
+        corvint_manifest="$work_dir/corvint-manifest.json"
+        corvint_stderr="$work_dir/corvint-stderr.txt"
+        corvint_status=0
+        "$corvint_bin" test --base "$base_sha" --dry-run --manifest "$corvint_manifest" >/dev/null 2>"$corvint_stderr" || corvint_status=$?
+        if [ "$corvint_status" -eq 0 ] && [ -s "$corvint_manifest" ]; then
+          corvint_selected_tsv="$work_dir/corvint-selected.tsv"
+          corvint_meta="$work_dir/corvint-meta.txt"
+          if python3 - "$corvint_manifest" "$corvint_selected_tsv" "$corvint_meta" <<'PY'; then
+import json
+import sys
+
+manifest_path, selected_out, meta_out = sys.argv[1:]
+with open(manifest_path, encoding="utf-8") as f:
+    manifest = json.load(f)
+scope_val = manifest.get("scope") or "error"
+reason_val = (manifest.get("reason") or "").replace("\n", " ")
+incomplete = manifest.get("incomplete") or []
+pkg_units = {}
+if scope_val == "NARROWED" and not incomplete:
+    for unit in manifest.get("units", []):
+        if unit.get("adapter") == "go":
+            name = unit.get("unit", "")
+            if name.startswith("go:"):
+                pkg = name[len("go:"):]
+                pkg_units.setdefault(pkg, []).append(unit)
+with open(selected_out, "w", encoding="utf-8") as out:
+    for pkg, units in sorted(pkg_units.items()):
+        if len(units) == 1:
+            unit = units[0]
+            pattern = unit.get("pattern", "")
+            if unit.get("slice") == "selected" and unit.get("flag") == "-run" and pattern:
+                out.write(f"{pkg}\t{pattern}\n")
+with open(meta_out, "w", encoding="utf-8") as out:
+    out.write(f"{scope_val}\n{reason_val}\n")
+PY
+            corvint_scope="$(sed -n '1p' "$corvint_meta")"
+            corvint_reason="$(sed -n '2p' "$corvint_meta")"
+            if [ "$corvint_scope" = "NARROWED" ] && [ -s "$corvint_selected_tsv" ]; then
+              remaining_promoted=()
+              for p in "${promoted_pkgs[@]}"; do
+                matched_pattern=""
+                while IFS=$'\t' read -r sel_pkg sel_pat; do
+                  if [ "$sel_pkg" = "$p" ]; then
+                    matched_pattern="$sel_pat"
+                    break
+                  fi
+                done <"$corvint_selected_tsv"
+                if [ -n "$matched_pattern" ]; then
+                  sliced_pkgs+=("$p")
+                  sliced_patterns+=("$matched_pattern")
+                else
+                  remaining_promoted+=("$p")
+                fi
+              done
+              promoted_pkgs=("${remaining_promoted[@]+"${remaining_promoted[@]}"}")
+            fi
+          else
+            corvint_scope="error"
+            corvint_reason="manifest parse failed"
+          fi
+        else
+          corvint_scope="error"
+          corvint_first_err="$(grep -m1 '[^[:space:]]' "$corvint_stderr" 2>/dev/null || true)"
+          if [ -n "$corvint_first_err" ]; then
+            corvint_reason="exit ${corvint_status}: ${corvint_first_err}"
+          else
+            corvint_reason="exit ${corvint_status}"
+          fi
+          echo "==> race-test short: corvint dry-run failed ($corvint_reason); keeping full promoted suites"
+        fi
+      fi
+    fi
+
     hot_pkg_count="${#hot_pkgs[@]}"
     promoted_pkg_count="${#promoted_pkgs[@]}"
+    sliced_pkg_count="${#sliced_pkgs[@]}"
     promoted_shards="${RACE_SHORT_PROMOTED_SHARDS:-4}"
     case "$promoted_shards" in
       ''|*[!0-9]*) echo "ERROR: RACE_SHORT_PROMOTED_SHARDS must be a whole number" >&2; exit 2 ;;
     esac
+    shard_mode="${RACE_SHORT_SHARD_MODE:-all}"
+    case "$shard_mode" in
+      all|base|promoted) ;;
+      *) echo "ERROR: RACE_SHORT_SHARD_MODE must be all, base, or promoted" >&2; exit 2 ;;
+    esac
+    promoted_shard_index="${RACE_SHORT_PROMOTED_SHARD_INDEX:-}"
+    if [ "$shard_mode" = promoted ]; then
+      case "$promoted_shard_index" in
+        ''|*[!0-9]*)
+          echo "ERROR: RACE_SHORT_PROMOTED_SHARD_INDEX must be a whole number in [0, $promoted_shards) when RACE_SHORT_SHARD_MODE=promoted" >&2
+          exit 2
+          ;;
+      esac
+      if [ "$promoted_shards" -lt 1 ] || [ "$promoted_shard_index" -ge "$promoted_shards" ]; then
+        echo "ERROR: RACE_SHORT_PROMOTED_SHARD_INDEX=$promoted_shard_index out of range [0, $promoted_shards)" >&2
+        exit 2
+      fi
+    elif [ -n "$promoted_shard_index" ]; then
+      echo "ERROR: RACE_SHORT_PROMOTED_SHARD_INDEX requires RACE_SHORT_SHARD_MODE=promoted" >&2
+      exit 2
+    fi
     promoted_jobs="${RACE_SHORT_PROMOTED_JOBS:-}"
     if [ -z "$promoted_jobs" ]; then
       host_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
@@ -627,10 +768,15 @@ PY
     if [ "$hot_pkg_count" -gt 0 ]; then
       printf '%s\n' "${hot_pkgs[@]}" >>"$runnable_log"
     fi
+    if [ "$sliced_pkg_count" -gt 0 ]; then
+      printf '%s\n' "${sliced_pkgs[@]}" >>"$runnable_log"
+      printf '%s\n' "${sliced_pkgs[@]}" >"$sliced_list_file"
+    fi
     if [ "$promoted_pkg_count" -gt 0 ]; then
       printf '%s\n' "${promoted_pkgs[@]}" >>"$runnable_log"
+      printf '%s\n' "${promoted_pkgs[@]}" >"$promoted_list_file"
     fi
-    if [ "$((pkg_count + hot_pkg_count + promoted_pkg_count))" -eq 0 ]; then
+    if [ "$((pkg_count + hot_pkg_count + promoted_pkg_count + sliced_pkg_count))" -eq 0 ]; then
       write_discovery_evidence "$list_status" "$discovered_log" "$runnable_log" \
         "$changed_log" "$scope" "$base_sha"
       if [ "$scope" = diff ]; then
@@ -643,12 +789,17 @@ PY
     write_discovery_evidence "$list_status" "$discovered_log" "$runnable_log" \
       "$changed_log" "$scope" "$base_sha"
     if [ "$scope" = diff ]; then
-      echo "==> race-test short: scope=diff -race -short over $pkg_count closure packages + $promoted_pkg_count full promoted packages + $hot_pkg_count focused hot dependencies"
+      echo "==> race-test short: scope=diff -race -short over $pkg_count closure packages + $sliced_pkg_count corvint-sliced packages + $promoted_pkg_count full promoted packages + $hot_pkg_count focused hot dependencies"
     else
       echo "==> race-test short: -race -short over $pkg_count packages + $hot_pkg_count focused hot packages (excludes graph/store/web; capped parallelism)"
     fi
     if [ "$pkg_count" -gt 0 ]; then
       echo "resolved ordinary: go test -race -short -count=1 -p $ordinary_p -parallel 2 -test.timeout=$ordinary_timeout ${pkgs[*]}"
+    fi
+    if [ "$sliced_pkg_count" -gt 0 ]; then
+      for ((i = 0; i < sliced_pkg_count; i++)); do
+        echo "resolved corvint-sliced: go test -race -short -count=1 -p 1 -parallel 2 -test.timeout=1800s -run ${sliced_patterns[$i]} ${sliced_pkgs[$i]}"
+      done
     fi
     if [ "$promoted_pkg_count" -gt 0 ]; then
       echo "resolved promoted: go test -race -short -count=1 -p 1 -parallel 2 -test.timeout=3600s ${promoted_pkgs[*]}"
@@ -660,9 +811,122 @@ PY
     if [ "${EXPLAIN:-0}" = 1 ]; then
       exit 0
     fi
+    run_ordinary=0
+    run_sliced=0
+    run_promoted=0
+    run_focused=0
+    if [ "$shard_mode" != promoted ]; then
+      [ "$pkg_count" -eq 0 ] || run_ordinary=1
+      [ "$sliced_pkg_count" -eq 0 ] || run_sliced=1
+      [ "$hot_pkg_count" -eq 0 ] || run_focused=1
+    fi
+    if [ "$shard_mode" != base ] && [ "$promoted_pkg_count" -gt 0 ]; then
+      run_promoted=1
+    fi
     if [ "${RACE_SHORT_INSTALL_FFMPEG:-0}" = 1 ]; then
-      sudo apt-get update -qq
-      sudo apt-get install -y --no-install-recommends ffmpeg
+      active_log="$work_dir/active.txt"
+      : >"$active_log"
+      if [ "$run_ordinary" -eq 1 ]; then
+        printf '%s\n' "${pkgs[@]}" >>"$active_log"
+      fi
+      if [ "$run_sliced" -eq 1 ]; then
+        printf '%s\n' "${sliced_pkgs[@]}" >>"$active_log"
+      fi
+      if [ "$run_promoted" -eq 1 ]; then
+        printf '%s\n' "${promoted_pkgs[@]}" >>"$active_log"
+      fi
+      if [ "$run_focused" -eq 1 ]; then
+        printf '%s\n' "${hot_pkgs[@]}" >>"$active_log"
+      fi
+      need_ffmpeg=1
+      if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+        echo "==> race-test short: ffmpeg already installed; skipping apt-get"
+        need_ffmpeg=0
+      elif [ ! -s "$active_log" ]; then
+        echo "==> race-test short: no active packages in shard mode $shard_mode; skipping ffmpeg install"
+        need_ffmpeg=0
+      elif [ "$scope" = diff ] && [ -s "$work_dir/package-metadata.json" ]; then
+        if ! python3 - "$work_dir/package-metadata.json" "$active_log" <<'PY'; then
+import json
+import os
+import sys
+
+metadata_path, active_path = sys.argv[1:]
+try:
+    decoder = json.JSONDecoder()
+    raw = open(metadata_path, encoding="utf-8").read()
+    records = []
+    offset = 0
+    while offset < len(raw):
+        while offset < len(raw) and raw[offset].isspace():
+            offset += 1
+        if offset == len(raw):
+            break
+        rec, offset = decoder.raw_decode(raw, offset)
+        records.append(rec)
+
+    normal_deps = {}
+    normal_dir = {}
+    test_deps = {}
+    for rec in records:
+        imp = rec.get("ImportPath", "")
+        for_test = rec.get("ForTest", "")
+        if for_test:
+            test_deps.setdefault(for_test, set()).update(rec.get("Deps", []))
+            continue
+        if rec.get("DepOnly") or not imp or imp.endswith(".test") or " [" in imp:
+            continue
+        normal_deps[imp] = set(rec.get("Deps", []))
+        if rec.get("Dir"):
+            normal_dir[imp] = rec["Dir"]
+
+    dir_has_ffmpeg = {}
+
+    def scan_dir(pkg_dir):
+        if pkg_dir in dir_has_ffmpeg:
+            return dir_has_ffmpeg[pkg_dir]
+        if not pkg_dir or not os.path.isdir(pkg_dir):
+            dir_has_ffmpeg[pkg_dir] = True
+            return True
+        found = False
+        for entry in os.scandir(pkg_dir):
+            if entry.is_file() and entry.name.endswith(".go"):
+                with open(entry.path, encoding="utf-8", errors="ignore") as src:
+                    text = src.read()
+                if "ffmpeg" in text or "ffprobe" in text:
+                    found = True
+                    break
+        dir_has_ffmpeg[pkg_dir] = found
+        return found
+
+    ffmpeg_pkg = "github.com/beamfall/core/internal/ffmpeg"
+    with open(active_path, encoding="utf-8") as f:
+        active = [line.strip() for line in f if line.strip()]
+    for pkg in active:
+        deps = normal_deps.get(pkg, set()) | test_deps.get(pkg, set())
+        if pkg == ffmpeg_pkg or ffmpeg_pkg in deps:
+            raise SystemExit(0)
+        pkg_dir = normal_dir.get(pkg)
+        if not pkg_dir or not os.path.isdir(pkg_dir):
+            raise SystemExit(0)
+        for dep in ({pkg} | deps):
+            dep_dir = normal_dir.get(dep)
+            if dep_dir and scan_dir(dep_dir):
+                raise SystemExit(0)
+    raise SystemExit(1)
+except SystemExit:
+    raise
+except Exception:
+    raise SystemExit(0)
+PY
+          echo "==> race-test short: active packages do not reference ffmpeg; skipping apt-get"
+          need_ffmpeg=0
+        fi
+      fi
+      if [ "$need_ffmpeg" -eq 1 ]; then
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends ffmpeg
+      fi
     fi
     set +e
     json_log="$work_dir/go-test.jsonl"
@@ -671,21 +935,32 @@ PY
     : >"$ordinary_log"
     ordinary_status=0
     overlap=0
-    if [ "$pkg_count" -gt 0 ] && [ "$promoted_pkg_count" -gt 0 ] &&
+    if [ "$run_ordinary" -eq 1 ] && [ "$run_promoted" -eq 1 ] &&
       [ "${RACE_SHORT_OVERLAP:-1}" = 1 ]; then
       overlap=1
       start_side_phase "$ordinary_log" -race -short -count=1 -p "$ordinary_p" -parallel 2 \
         -test.timeout="$ordinary_timeout" -json "${pkgs[@]}"
-    elif [ "$pkg_count" -gt 0 ]; then
+    elif [ "$run_ordinary" -eq 1 ]; then
       run_race_phase truncate -race -short -count=1 -p "$ordinary_p" -parallel 2 \
         -test.timeout="$ordinary_timeout" -json "${pkgs[@]}"
       ordinary_status=$?
     fi
+    sliced_status=0
+    if [ "$run_sliced" -eq 1 ]; then
+      for ((i = 0; i < sliced_pkg_count; i++)); do
+        run_race_phase append -race -short -count=1 -p 1 -parallel 2 \
+          -test.timeout=1800s -run "${sliced_patterns[$i]}" -json "${sliced_pkgs[$i]}"
+        step_status=$?
+        if [ "$sliced_status" -eq 0 ] && [ "$step_status" -ne 0 ]; then
+          sliced_status="$step_status"
+        fi
+      done
+    fi
     promoted_status=0
-    if [ "$promoted_pkg_count" -gt 0 ]; then
+    if [ "$run_promoted" -eq 1 ]; then
       if [ "$promoted_shards" -gt 1 ]; then
         run_race_command append python3 "$shard_runner" "$promoted_shards" \
-          "$promoted_jobs" "$work_dir" "${promoted_pkgs[@]}"
+          "$promoted_jobs" "$work_dir" "$promoted_shard_index" "${promoted_pkgs[@]}"
       else
         run_race_phase append -race -short -count=1 -p 1 -parallel 2 \
           -test.timeout=3600s -json "${promoted_pkgs[@]}"
@@ -697,7 +972,7 @@ PY
       ordinary_status=$?
     fi
     focused_status=0
-    if [ "$hot_pkg_count" -gt 0 ]; then
+    if [ "$run_focused" -eq 1 ]; then
       run_race_phase append -race -short -count=1 -p 4 -parallel 2 \
         -test.timeout=600s -run "$RACE_SHORT_HOT_TESTS" -json "${hot_pkgs[@]}"
       focused_status=$?
@@ -708,9 +983,12 @@ PY
     set -e
     # Every phase executes so the evidence stream remains complete. The final
     # failure follows the documented phase order, not whichever command ended
-    # last: ordinary closure, promoted full suites, focused hot slice, parser.
+    # last: ordinary closure, corvint-sliced, promoted full suites, focused hot slice, parser.
     if [ "$ordinary_status" -ne 0 ]; then
       exit "$ordinary_status"
+    fi
+    if [ "$sliced_status" -ne 0 ]; then
+      exit "$sliced_status"
     fi
     if [ "$promoted_status" -ne 0 ]; then
       exit "$promoted_status"

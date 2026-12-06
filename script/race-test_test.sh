@@ -1149,6 +1149,591 @@ run_overlap_interruption_case INT 130
 run_fixture_self_interruption_case TERM 143
 run_fixture_self_interruption_case INT 130
 
+make_diff_fake_go() {
+  local target="$1" real_go="$2"
+  mkdir -p "$target"
+  cat > "$target/go" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+REAL_GO=$(printf '%q' "$real_go")
+EOF
+  cat >> "$target/go" <<'EOF'
+
+if [[ "${1:-}" == "env" ]]; then
+  shift
+  if [[ "${1:-}" == "CC" ]]; then
+    echo "${GO_STUB_CC:-sh}"
+  else
+    echo ""
+  fi
+  exit 0
+fi
+
+if [[ "${1:-}" == "list" ]]; then
+  exec env GOWORK=off "$REAL_GO" "$@"
+fi
+
+if [[ "${1:-}" == "test" ]]; then
+  if [[ " $* " == *" -list "* ]]; then
+    if [[ -n "${GO_LIST_TESTS:-}" ]]; then
+      printf '%s\n' ${GO_LIST_TESTS}
+    else
+      printf '%s\n' TestAlpha TestBravo
+    fi
+    exit 0
+  fi
+  if [[ -n "${GO_TEST_ARGS_FILE:-}" ]]; then
+    printf '%s\n' "$*" >>"$GO_TEST_ARGS_FILE"
+  fi
+  python3 - "$@" <<'PY'
+import json
+import os
+import re
+import sys
+
+args = sys.argv[1:]
+run_pat = ""
+i = 0
+while i < len(args):
+    if args[i] == "-run" and i + 1 < len(args):
+        run_pat = args[i + 1]
+        i += 2
+        continue
+    i += 1
+
+pkgs = [a for a in args if a.startswith("github.com/") or a.startswith("example.com/")]
+tests_env = os.environ.get("GO_LIST_TESTS", "")
+listed = tests_env.split() if tests_env.strip() else []
+for pkg in pkgs:
+    if run_pat and listed:
+        for t in listed:
+            if re.search(run_pat, t):
+                print(json.dumps({"Time": "2026-01-01T00:00:00Z", "Action": "pass", "Package": pkg, "Test": t, "Elapsed": 0.001}))
+    elif listed:
+        for t in listed:
+            print(json.dumps({"Time": "2026-01-01T00:00:00Z", "Action": "pass", "Package": pkg, "Test": t, "Elapsed": 0.001}))
+    print(json.dumps({"Time": "2026-01-01T00:00:00Z", "Action": "pass", "Package": pkg, "Elapsed": 0.001, "Cached": False}))
+PY
+  exit "${GO_EXIT_CODE:-0}"
+fi
+
+echo "unsupported go call: $*" >&2
+exit 1
+EOF
+  chmod +x "$target/go"
+}
+
+run_test_only_pruning_case() {
+  local name="diff-test-only-pruning"
+  local real_go
+  real_go="$(command -v go)"
+  local case_dir="$TMP/$name"
+  local repo="$case_dir/repo"
+  local fake_go="$case_dir/fake-go"
+  local ev1="$case_dir/evidence-testonly"
+  local ev2="$case_dir/evidence-prod"
+  local args1="$case_dir/args-testonly.txt"
+  local args2="$case_dir/args-prod.txt"
+  mkdir -p "$repo/script" "$repo/internal/foo" "$repo/internal/consumer" \
+    "$repo/internal/app" "$repo/internal/unrelated" "$ev1" "$ev2"
+  cp "$RACE_TEST" "$repo/script/race-test.sh"
+  chmod +x "$repo/script/race-test.sh"
+  cat >"$repo/go.mod" <<'EOF'
+module github.com/beamfall/core
+
+go 1.26
+EOF
+  printf 'package foo\n\nfunc Value() int { return 1 }\n' >"$repo/internal/foo/foo.go"
+  printf 'package foo\n\nimport "testing"\n\nfunc TestFoo(t *testing.T) {}\n' >"$repo/internal/foo/foo_test.go"
+  printf 'package consumer\n\nimport "github.com/beamfall/core/internal/foo"\n\nfunc Use() int { return foo.Value() }\n' >"$repo/internal/consumer/consumer.go"
+  printf 'package app\n\nimport "github.com/beamfall/core/internal/foo"\n\nfunc Use() int { return foo.Value() }\n' >"$repo/internal/app/app.go"
+  printf 'package unrelated\n\nfunc Other() int { return 2 }\n' >"$repo/internal/unrelated/unrelated.go"
+  git -C "$repo" init -qb main
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm base
+  local base_sha
+  base_sha="$(git -C "$repo" rev-parse HEAD)"
+
+  printf '\nfunc TestFooExtra(t *testing.T) {}\n' >>"$repo/internal/foo/foo_test.go"
+  git -C "$repo" add internal/foo/foo_test.go
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm test-only
+
+  make_diff_fake_go "$fake_go" "$real_go"
+
+  local status=0
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev1" \
+    GO_TEST_ARGS_FILE="$args1" GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/out1.txt" 2>"$case_dir/err1.txt"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name test-only (exit status)"
+  if ! python3 - "$ev1/race-short-discovery.json" <<'PY'; then
+import json
+import sys
+
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec.get("scope") == "diff", rec
+assert rec.get("changed_packages") == ["github.com/beamfall/core/internal/foo"], rec
+assert rec.get("closure_packages") == ["github.com/beamfall/core/internal/foo"], rec
+assert rec.get("runnable_packages") == ["github.com/beamfall/core/internal/foo"], rec
+PY
+    echo "FAIL $name test-only discovery mismatch" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+  if grep -qE 'internal/(consumer|app|unrelated)' "$args1"; then
+    echo "FAIL $name test-only pulled reverse dependency into go test" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+
+  local prod_base
+  prod_base="$(git -C "$repo" rev-parse HEAD)"
+  printf '\n// prod change\n' >>"$repo/internal/foo/foo.go"
+  git -C "$repo" add internal/foo/foo.go
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm prod-edit
+  status=0
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev2" \
+    GO_TEST_ARGS_FILE="$args2" GATE_DIFF_BASE="$prod_base" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/out2.txt" 2>"$case_dir/err2.txt"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name prod-edit (exit status)"
+  if ! python3 - "$ev2/race-short-discovery.json" <<'PY'; then
+import json
+import sys
+
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec.get("scope") == "diff", rec
+assert rec.get("changed_packages") == ["github.com/beamfall/core/internal/foo"], rec
+assert rec.get("closure_packages") == [
+    "github.com/beamfall/core/internal/app",
+    "github.com/beamfall/core/internal/consumer",
+    "github.com/beamfall/core/internal/foo",
+], rec
+PY
+    echo "FAIL $name prod-edit did not pull reverse dependencies" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+}
+
+run_corvint_slicing_case() {
+  local name="corvint-slicing"
+  local real_go
+  real_go="$(command -v go)"
+  local case_dir="$TMP/$name"
+  local repo="$case_dir/repo"
+  local fake_go="$case_dir/fake-go"
+  local fake_corvint="$case_dir/fake-corvint"
+  mkdir -p "$repo/script" "$repo/internal/graph" "$repo/internal/foo"
+  cp "$RACE_TEST" "$repo/script/race-test.sh"
+  chmod +x "$repo/script/race-test.sh"
+  cat >"$repo/go.mod" <<'EOF'
+module github.com/beamfall/core
+
+go 1.26
+EOF
+  printf 'package graph\n\nfunc Value() int { return 1 }\n' >"$repo/internal/graph/graph.go"
+  printf 'package graph\n\nimport "testing"\n\nfunc TestGraphTargeted(t *testing.T) {}\nfunc TestGraphOther(t *testing.T) {}\n' >"$repo/internal/graph/graph_test.go"
+  printf 'package foo\n\nfunc Value() int { return 2 }\n' >"$repo/internal/foo/foo.go"
+  git -C "$repo" init -qb main
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm base
+  local base_sha
+  base_sha="$(git -C "$repo" rev-parse HEAD)"
+
+  printf '\n// test-only touch\n' >>"$repo/internal/graph/graph_test.go"
+  git -C "$repo" add internal/graph/graph_test.go
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm touch-graph-test
+
+  make_diff_fake_go "$fake_go" "$real_go"
+  cat >"$fake_corvint" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+manifest=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --manifest) manifest="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [[ -n "${CORVINT_TEST_STDERR:-}" ]]; then
+  printf '%s\n' "$CORVINT_TEST_STDERR" >&2
+fi
+if [[ "${CORVINT_TEST_EXIT:-0}" -ne 0 ]]; then
+  exit "${CORVINT_TEST_EXIT}"
+fi
+if [[ -n "$manifest" && -n "${CORVINT_TEST_MANIFEST_JSON:-}" ]]; then
+  printf '%s\n' "$CORVINT_TEST_MANIFEST_JSON" >"$manifest"
+fi
+EOF
+  chmod +x "$fake_corvint"
+
+  # 1. NARROWED with single selected -run unit slices promoted graph.
+  local ev_narrow="$case_dir/ev-narrow" args_narrow="$case_dir/args-narrow.txt" status=0
+  mkdir -p "$ev_narrow"
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_narrow" \
+    GO_TEST_ARGS_FILE="$args_narrow" GO_LIST_TESTS="TestGraphTargeted" \
+    RACE_SHORT_USE_CORVINT=1 CORVINT="$fake_corvint" \
+    CORVINT_TEST_MANIFEST_JSON='{"scope":"NARROWED","incomplete":[],"units":[{"adapter":"go","flag":"-run","pattern":"^(TestGraphTargeted)$","slice":"selected","unit":"go:github.com/beamfall/core/internal/graph"}]}' \
+    GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/narrow.out" 2>"$case_dir/narrow.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name narrowed (exit status)"
+  if ! python3 - "$ev_narrow/race-short-discovery.json" <<'PY'; then
+import json
+import sys
+
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec.get("corvint_scope") == "NARROWED", rec
+assert rec.get("sliced_packages") == ["github.com/beamfall/core/internal/graph"], rec
+assert rec.get("promoted_packages") == [], rec
+assert rec.get("promoted_count") == 0, rec
+PY
+    echo "FAIL $name narrowed discovery mismatch" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+  if ! grep -Fq -- '-run ^(TestGraphTargeted)$ -json github.com/beamfall/core/internal/graph' "$args_narrow"; then
+    echo "FAIL $name narrowed missing targeted go test args" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+
+  # 2. NARROWED with non-empty incomplete fails closed to full promoted.
+  local ev_inc="$case_dir/ev-incomplete" args_inc="$case_dir/args-inc.txt"
+  mkdir -p "$ev_inc"
+  status=0
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_inc" \
+    GO_TEST_ARGS_FILE="$args_inc" GO_LIST_TESTS="TestGraphTargeted TestGraphOther" \
+    RACE_SHORT_USE_CORVINT=1 CORVINT="$fake_corvint" RACE_SHORT_PROMOTED_SHARDS=1 \
+    CORVINT_TEST_MANIFEST_JSON='{"scope":"NARROWED","incomplete":["python"],"units":[{"adapter":"go","flag":"-run","pattern":"^(TestGraphTargeted)$","slice":"selected","unit":"go:github.com/beamfall/core/internal/graph"}]}' \
+    GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/inc.out" 2>"$case_dir/inc.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name incomplete (exit status)"
+  if ! python3 - "$ev_inc/race-short-discovery.json" <<'PY'; then
+import json
+import sys
+
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec.get("corvint_scope") == "NARROWED", rec
+assert rec.get("sliced_packages") == [], rec
+assert rec.get("promoted_packages") == ["github.com/beamfall/core/internal/graph"], rec
+assert rec.get("promoted_count") == 1, rec
+PY
+    echo "FAIL $name incomplete failed to fail closed" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+
+  # 3. Multiple units for the same package (selected + whole) fails closed.
+  local ev_multi="$case_dir/ev-multi" args_multi="$case_dir/args-multi.txt"
+  mkdir -p "$ev_multi"
+  status=0
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_multi" \
+    GO_TEST_ARGS_FILE="$args_multi" GO_LIST_TESTS="TestGraphTargeted TestGraphOther" \
+    RACE_SHORT_USE_CORVINT=1 CORVINT="$fake_corvint" RACE_SHORT_PROMOTED_SHARDS=1 \
+    CORVINT_TEST_MANIFEST_JSON='{"scope":"NARROWED","incomplete":[],"units":[{"adapter":"go","flag":"-run","pattern":"^(TestGraphTargeted)$","slice":"selected","unit":"go:github.com/beamfall/core/internal/graph"},{"adapter":"go","slice":"whole","unit":"go:github.com/beamfall/core/internal/graph"}]}' \
+    GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/multi.out" 2>"$case_dir/multi.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name multi-unit (exit status)"
+  if ! python3 - "$ev_multi/race-short-discovery.json" <<'PY'; then
+import json
+import sys
+
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec.get("sliced_packages") == [], rec
+assert rec.get("promoted_packages") == ["github.com/beamfall/core/internal/graph"], rec
+assert rec.get("promoted_count") == 1, rec
+PY
+    echo "FAIL $name multi-unit failed to fail closed" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+
+  # 4. Non-zero corvint exit logs reason and fails closed.
+  local ev_err="$case_dir/ev-err" args_err="$case_dir/args-err.txt"
+  mkdir -p "$ev_err"
+  status=0
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_err" \
+    GO_TEST_ARGS_FILE="$args_err" GO_LIST_TESTS="TestGraphTargeted TestGraphOther" \
+    RACE_SHORT_USE_CORVINT=1 CORVINT="$fake_corvint" RACE_SHORT_PROMOTED_SHARDS=1 \
+    CORVINT_TEST_EXIT=3 CORVINT_TEST_STDERR="incomplete plan" \
+    GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/err.out" 2>"$case_dir/err.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name corvint-error (exit status)"
+  if ! python3 - "$ev_err/race-short-discovery.json" <<'PY'; then
+import json
+import sys
+
+rec = json.load(open(sys.argv[1], encoding="utf-8"))
+assert rec.get("corvint_scope") == "error", rec
+assert rec.get("corvint_reason") == "exit 3: incomplete plan", rec
+assert rec.get("sliced_packages") == [], rec
+assert rec.get("promoted_packages") == ["github.com/beamfall/core/internal/graph"], rec
+assert rec.get("promoted_count") == 1, rec
+PY
+    echo "FAIL $name corvint-error discovery mismatch" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+}
+
+run_shard_mode_and_ffmpeg_case() {
+  local name="shard-mode-and-ffmpeg"
+  local real_go
+  real_go="$(command -v go)"
+  local case_dir="$TMP/$name"
+  local repo="$case_dir/repo"
+  local fake_go="$case_dir/fake-go"
+  local ctrl_bin="$case_dir/ctrl-bin"
+  mkdir -p "$repo/script" "$repo/internal/foo" "$repo/internal/graph" "$ctrl_bin"
+  cp "$RACE_TEST" "$repo/script/race-test.sh"
+  chmod +x "$repo/script/race-test.sh"
+  cat >"$repo/go.mod" <<'EOF'
+module github.com/beamfall/core
+
+go 1.26
+EOF
+  printf 'package foo\n\nfunc Value() int { return 1 }\n' >"$repo/internal/foo/foo.go"
+  printf 'package graph\n\nfunc Value() int { return 2 }\n' >"$repo/internal/graph/graph.go"
+  printf 'package graph\n\nimport "testing"\n\nfunc TestA(t *testing.T) {}\n' >"$repo/internal/graph/graph_test.go"
+  git -C "$repo" init -qb main
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm base
+  local base_sha
+  base_sha="$(git -C "$repo" rev-parse HEAD)"
+
+  printf '\n// edit foo\n' >>"$repo/internal/foo/foo.go"
+  printf '\n// edit graph\n' >>"$repo/internal/graph/graph.go"
+  git -C "$repo" add internal/foo/foo.go internal/graph/graph.go
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm edit-both
+
+  make_diff_fake_go "$fake_go" "$real_go"
+
+  # base mode skips promoted graph
+  local ev_base="$case_dir/ev-base" args_base="$case_dir/args-base.txt" status=0
+  mkdir -p "$ev_base"
+  if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_base" \
+    GO_TEST_ARGS_FILE="$args_base" GO_LIST_TESTS="TestF TestB TestE TestA TestD TestC" \
+    RACE_SHORT_SHARD_MODE=base \
+    GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/base.out" 2>"$case_dir/base.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name base (exit status)"
+  if ! grep -Fq 'github.com/beamfall/core/internal/foo' "$args_base" || grep -Fq 'github.com/beamfall/core/internal/graph' "$args_base"; then
+    echo "FAIL $name base mode executed wrong packages" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+
+  # promoted mode shards 0..3 partition sorted tests cleanly without ordinary foo
+  local shard_args_dir="$case_dir/shard-args"
+  mkdir -p "$shard_args_dir"
+  local idx
+  for idx in 0 1 2 3; do
+    local ev_s="$case_dir/ev-s$idx"
+    mkdir -p "$ev_s"
+    status=0
+    if (cd "$repo" && PATH="$fake_go:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_s" \
+      GO_TEST_ARGS_FILE="$shard_args_dir/shard-$idx.txt" \
+      GO_LIST_TESTS="TestF TestB TestE TestA TestD TestC" \
+      RACE_SHORT_SHARD_MODE=promoted RACE_SHORT_PROMOTED_SHARDS=4 \
+      RACE_SHORT_PROMOTED_SHARD_INDEX="$idx" RACE_SHORT_PROMOTED_JOBS=1 \
+      GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+      bash "$repo/script/race-test.sh" short >"$case_dir/s$idx.out" 2>"$case_dir/s$idx.err"); then
+      status=0
+    else
+      status=$?
+    fi
+    assert_exit_eq "$status" 0 "$name shard $idx (exit status)"
+  done
+  if ! python3 - "$shard_args_dir" <<'PY'; then
+import os
+import re
+import sys
+
+args_dir = sys.argv[1]
+seen = []
+for idx in range(4):
+    path = os.path.join(args_dir, f"shard-{idx}.txt")
+    content = open(path, encoding="utf-8").read()
+    assert "internal/foo" not in content, f"shard {idx} ran ordinary package: {content}"
+    m = re.search(r"-run \^\(([^)]+)\)\$", content)
+    assert m, f"shard {idx} missing -run selector: {content}"
+    seen.extend(m.group(1).split("|"))
+assert len(seen) == 6, f"expected 6 test runs across shards, got {seen}"
+assert sorted(seen) == ["TestA", "TestB", "TestC", "TestD", "TestE", "TestF"], seen
+PY
+    echo "FAIL $name promoted shards partition mismatch" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+
+  # Controlled PATH without ffmpeg/ffprobe for conditional apt install check
+  python3 - "$ctrl_bin" <<'PY'
+import os
+import sys
+
+ctrl = sys.argv[1]
+skip = {"ffmpeg", "ffprobe", "sudo", "go"}
+for d in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"):
+    if not os.path.isdir(d):
+        continue
+    for entry in os.scandir(d):
+        name = entry.name
+        if name in skip or os.path.lexists(os.path.join(ctrl, name)):
+            continue
+        try:
+            os.symlink(entry.path, os.path.join(ctrl, name))
+        except OSError:
+            pass
+PY
+  cat >"$ctrl_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SUDO_LOG"
+EOF
+  chmod +x "$ctrl_bin/sudo"
+
+  local ev_no_ff="$case_dir/ev-no-ffmpeg" sudo_skip="$case_dir/sudo-skip.log"
+  mkdir -p "$ev_no_ff"
+  : >"$sudo_skip"
+  status=0
+  if (cd "$repo" && PATH="$fake_go:$ctrl_bin" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_no_ff" \
+    SUDO_LOG="$sudo_skip" RACE_SHORT_INSTALL_FFMPEG=1 RACE_SHORT_SHARD_MODE=base \
+    GATE_DIFF_BASE="$base_sha" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/noff.out" 2>"$case_dir/noff.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name ffmpeg-skip (exit status)"
+  assert_file_eq "$sudo_skip" "" "$name ffmpeg-skip sudo log"
+
+  # Transitive local dependency containing "ffprobe" triggers apt-get install
+  mkdir -p "$repo/internal/helper"
+  printf 'package helper\n\nconst Tool = "ffprobe"\n' >"$repo/internal/helper/helper.go"
+  git -C "$repo" add internal/helper/helper.go
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm add-helper
+  local helper_base
+  helper_base="$(git -C "$repo" rev-parse HEAD)"
+
+  cat >"$repo/internal/foo/foo.go" <<'EOF'
+package foo
+
+import "github.com/beamfall/core/internal/helper"
+
+func Value() string { return helper.Tool }
+EOF
+  git -C "$repo" add internal/foo/foo.go
+  git -C "$repo" -c user.name=t -c user.email=t@e.com commit -qm import-helper
+
+  local ev_ff="$case_dir/ev-ffmpeg" sudo_inst="$case_dir/sudo-install.log"
+  mkdir -p "$ev_ff"
+  : >"$sudo_inst"
+  status=0
+  if (cd "$repo" && PATH="$fake_go:$ctrl_bin" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$ev_ff" \
+    SUDO_LOG="$sudo_inst" RACE_SHORT_INSTALL_FFMPEG=1 RACE_SHORT_SHARD_MODE=all \
+    GATE_DIFF_BASE="$helper_base" GATE_DIFF_HEAD=HEAD \
+    bash "$repo/script/race-test.sh" short >"$case_dir/ff.out" 2>"$case_dir/ff.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 0 "$name ffmpeg-install (exit status)"
+  if ! grep -Fq 'apt-get install -y --no-install-recommends ffmpeg' "$sudo_inst"; then
+    echo "FAIL $name transitive ffprobe dep did not trigger apt-get install" >&2
+    ((FAIL++)) || true
+  else
+    ((PASS++)) || true
+  fi
+}
+
+run_shard_mode_validation_case() {
+  local name="shard-mode-validation"
+  local case_dir="$TMP/$name" fake_go_dir="$TMP/fake-go-$name"
+  mkdir -p "$case_dir/evidence"
+  make_fake_go "$fake_go_dir"
+
+  local status=0
+  if (unset RACE_SHORT_PROMOTED_SHARD_INDEX; PATH="$fake_go_dir:$PATH" GO_STUB_CC=sh \
+    AGENT_EVIDENCE_DIR="$case_dir/evidence" RACE_SHORT_SHARD_MODE=bogus \
+    bash "$RACE_TEST" short >/dev/null 2>"$case_dir/bogus.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 2 "$name bogus-mode"
+
+  status=0
+  if (unset RACE_SHORT_PROMOTED_SHARD_INDEX; PATH="$fake_go_dir:$PATH" GO_STUB_CC=sh \
+    AGENT_EVIDENCE_DIR="$case_dir/evidence" RACE_SHORT_SHARD_MODE=promoted \
+    bash "$RACE_TEST" short >/dev/null 2>"$case_dir/missing.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 2 "$name missing-index"
+
+  status=0
+  if (PATH="$fake_go_dir:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$case_dir/evidence" \
+    RACE_SHORT_SHARD_MODE=promoted RACE_SHORT_PROMOTED_SHARDS=4 RACE_SHORT_PROMOTED_SHARD_INDEX=4 \
+    bash "$RACE_TEST" short >/dev/null 2>"$case_dir/oob.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 2 "$name out-of-range-index"
+
+  status=0
+  if (PATH="$fake_go_dir:$PATH" GO_STUB_CC=sh AGENT_EVIDENCE_DIR="$case_dir/evidence" \
+    RACE_SHORT_SHARD_MODE=base RACE_SHORT_PROMOTED_SHARD_INDEX=0 \
+    bash "$RACE_TEST" short >/dev/null 2>"$case_dir/base-with-idx.err"); then
+    status=0
+  else
+    status=$?
+  fi
+  assert_exit_eq "$status" 2 "$name index-under-base"
+}
+
+run_test_only_pruning_case
+run_corvint_slicing_case
+run_shard_mode_and_ffmpeg_case
+run_shard_mode_validation_case
+
 echo ""
 if [[ "$FAIL" -gt 0 ]]; then
   echo "race-test short JSONL fixture tests: $PASS passed, $FAIL failed" >&2
