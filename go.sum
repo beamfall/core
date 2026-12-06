@@ -8,6 +8,8 @@ github.com/beamfall/plugin-filmtv v0.1.29 h1:CG2e9668yHX8j84gCBBfUPT8Ekai6YCDT44
 github.com/beamfall/plugin-filmtv v0.1.29/go.mod h1:UBO3hRVjAFT3F66JQEz/0A7RVC5HaljZQ+gfa0j2gAQ=
 github.com/beamfall/plugin-karaoke v0.1.15 h1:T3wHk0gddet9R69RfNt3gDk2qropGc6SI8zqgCadx3M=
 github.com/beamfall/plugin-karaoke v0.1.15/go.mod h1:Fn2NmOLbKpbBEqP6+IQOpcenDQb9bQgUgTK+iX/wC3g=
+github.com/beamfall/plugin-livetv v0.0.4 h1:aK7UcPOYG1MeFMYa0O9ckfN881YP20UUm0jibiVH1jY=
+github.com/beamfall/plugin-livetv v0.0.4/go.mod h1:+REAh7AzCGc0JjI2iMdk9NGT5bxUNDbgIvTynmeGooU=
 github.com/beamfall/plugin-music v0.1.22 h1:CSk1bkXZhQE9wQg8zPyXuQZQ8DmtmT3sl/Xi3QYuHmM=
 github.com/beamfall/plugin-music v0.1.22/go.mod h1:VBQDIjje5VcVR5MtS5tYb7Zsbp0IirDxm5hrj7uvbkk=
 github.com/beamfall/plugin-photos v0.1.16 h1:5aZATupSzWTMUVn1rWpDaUtsV2uybT2hwPs9NUovcok=
