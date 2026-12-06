@@ -99,8 +99,8 @@ func TestProbeKeyframesCountsFromTheContainerStart(t *testing.T) {
 
 func mp4Box(tag string, payload []byte) []byte {
 	out := make([]byte, 8+len(payload))
-	n := uint32(len(out)) //nolint:gosec // G115: tiny synthetic test box
-	out[0], out[1], out[2], out[3] = byte(n>>24), byte(n>>16), byte(n>>8), byte(n)
+	n := uint32(len(out))                                                          //nolint:gosec // G115: tiny synthetic test box
+	out[0], out[1], out[2], out[3] = byte(n>>24), byte(n>>16), byte(n>>8), byte(n) //nolint:gosec // G115: big-endian byte extraction
 	copy(out[4:8], tag)
 	copy(out[8:], payload)
 	return out

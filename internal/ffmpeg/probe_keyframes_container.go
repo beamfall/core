@@ -52,10 +52,10 @@ func roundUpMicros(num, den int64) (time.Duration, bool) {
 	if q > maxMicros/1_000_000 {
 		return 0, false
 	}
-	hi, lo := bits.Mul64(uint64(r), 1_000_000)
-	addLo, carry := bits.Add64(lo, uint64(den-1), 0)
-	remUs, _ := bits.Div64(hi+carry, addLo, uint64(den))
-	us := q*1_000_000 + int64(remUs) //nolint:gosec // G115: r < den guarantees remUs <= 1_000_000
+	hi, lo := bits.Mul64(uint64(r), 1_000_000)           //nolint:gosec // G115: num > 0 and den > 0 guarantee r >= 0
+	addLo, carry := bits.Add64(lo, uint64(den-1), 0)     //nolint:gosec // G115: den > 0 guarantees den-1 >= 0
+	remUs, _ := bits.Div64(hi+carry, addLo, uint64(den)) //nolint:gosec // G115: den > 0
+	us := q*1_000_000 + int64(remUs)                     //nolint:gosec // G115: r < den guarantees remUs <= 1_000_000
 	if us < 0 || us > maxMicros {
 		return 0, false
 	}

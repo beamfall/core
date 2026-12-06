@@ -392,7 +392,6 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 		s.settleUnspawned(run)
 	}
 	s.mu.Lock()
-	h = start.session
 	live := s.liveStartLocked(start)
 	canceled := !start.permitted && ctx.Err() != nil
 	s.mu.Unlock()
