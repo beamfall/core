@@ -1291,7 +1291,7 @@ func newLiveProxyHarness(t *testing.T, opener OriginOpener, maxStreams int) *liv
 	}
 	t.Cleanup(func() { _ = svc.Close() })
 	mediaID := sources[0].MediaID
-	if _, err := svc.RegisterLive(ctx, LiveRegistration{
+	if _, _, err := svc.RegisterLive(ctx, LiveRegistration{
 		LibraryID: library.ID, MediaID: mediaID, OriginURL: "https://origin.example.test/live", MaxStreams: maxStreams,
 	}); err != nil {
 		t.Fatal(err)
@@ -1328,7 +1328,7 @@ func TestLiveReadV1TuneRateLimit(t *testing.T) {
 	if secondMedia == h.mediaID {
 		secondMedia = sources[1].MediaID
 	}
-	if _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
 		LibraryID: h.libraryID, MediaID: secondMedia, OriginURL: "https://origin.example.test/two", MaxStreams: 1,
 	}); err != nil {
 		t.Fatal(err)
@@ -1434,7 +1434,7 @@ func TestLiveReadV1SessionRevocationStopsOriginOpen(t *testing.T) {
 
 func TestLiveReadV1SSRFRefusesPrivateOrigin(t *testing.T) {
 	h := newLiveProxyHarness(t, scrape.New(), 0)
-	if _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
 		LibraryID: h.libraryID, MediaID: h.mediaID, OriginURL: "http://169.254.169.254/latest/meta-data/",
 	}); err != nil {
 		t.Fatal(err)
@@ -1458,7 +1458,7 @@ func TestLiveRegistrationBoundsHeaders(t *testing.T) {
 		"reserved range": {"Range": {"bytes=0-1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+			if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
 				LibraryID: h.libraryID, MediaID: h.mediaID, OriginURL: "https://origin.example.test/live", OriginHeaders: headers,
 			}); err == nil {
 				t.Fatal("RegisterLive accepted out-of-bounds headers")
@@ -1470,7 +1470,7 @@ func TestLiveRegistrationBoundsHeaders(t *testing.T) {
 func TestLiveRegistrationLeaseCannotRetireNewGeneration(t *testing.T) {
 	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
 	stale := h.svc.LiveRegistrationLease(h.mediaID, h.libraryID)
-	if _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
 		LibraryID: h.libraryID, MediaID: h.mediaID,
 		OriginURL: "https://origin.example.test/replacement",
 	}); err != nil {
@@ -1482,6 +1482,51 @@ func TestLiveRegistrationLeaseCannotRetireNewGeneration(t *testing.T) {
 	current := h.svc.LiveRegistrationLease(h.mediaID, h.libraryID)
 	if !h.svc.RetireLive(current) || h.svc.Registered(h.mediaID) {
 		t.Fatal("current lease did not retire its own registration")
+	}
+}
+
+func TestLiveRegistrationExpiryCleansUpAfterActiveTune(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	now := time.Unix(10_000, 0).UTC()
+	h.svc.now = func() time.Time { return now }
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+		LibraryID: h.libraryID, MediaID: h.mediaID,
+		OriginURL: "https://origin.example.test/expiring", ExpiresAt: now.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	active, live, admitted := h.svc.acquireLiveStream(h.mediaID)
+	if !live || !admitted {
+		t.Fatal("live registration was not admitted")
+	}
+	now = now.Add(2 * time.Minute)
+	if !h.svc.Registered(h.mediaID) {
+		t.Fatal("active tune was evicted before completion")
+	}
+	h.svc.releaseLiveStream(active)
+	if h.svc.Registered(h.mediaID) {
+		t.Fatal("expired registration retained secrets after tune completion")
+	}
+}
+
+func TestLiveRegistrationCapacityEvictsIdleOldest(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	now := time.Unix(20_000, 0).UTC()
+	h.svc.mu.Lock()
+	h.svc.slots = make(map[store.MediaID]*streamSlot, maxLiveRegistrations)
+	for i := range maxLiveRegistrations {
+		mediaID := store.MediaID(fmt.Sprintf("live-capacity-%04d", i))
+		h.svc.slots[mediaID] = &streamSlot{
+			current: &stream{mediaID: mediaID, live: true, libraryID: h.libraryID, generation: 1, expiresAt: now.Add(time.Duration(i+1) * time.Second)},
+			changed: make(chan struct{}),
+		}
+	}
+	admitted := h.svc.makeLiveCapacityLocked()
+	_, oldestRetained := h.svc.slots["live-capacity-0000"]
+	remaining := len(h.svc.slots)
+	h.svc.mu.Unlock()
+	if !admitted || oldestRetained || remaining != maxLiveRegistrations-1 {
+		t.Fatalf("capacity eviction admitted=%v oldest=%v remaining=%d", admitted, oldestRetained, remaining)
 	}
 }
 
@@ -1518,14 +1563,22 @@ func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
 
 func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 	const secretOrigin = "https://secret-origin.example/segment.ts?credential=canary"
-	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
-		Body: io.NopCloser(strings.NewReader("#EXTM3U\n" + secretOrigin)), StatusCode: http.StatusOK,
-		ContentType: "application/vnd.apple.mpegurl",
-	}}, 0)
-	rec := httptest.NewRecorder()
-	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) {
-		t.Fatalf("playlist proxy = %d %q", rec.Code, rec.Body.String())
+	for _, contentType := range []string{
+		"application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
+		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl",
+	} {
+		t.Run(contentType, func(t *testing.T) {
+			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
+				Body: io.NopCloser(strings.NewReader("#EXTM3U\n" + secretOrigin)), StatusCode: http.StatusOK,
+				ContentType: contentType,
+			}}, 0)
+			rec := httptest.NewRecorder()
+			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) {
+				t.Fatalf("playlist proxy = %d %q", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 

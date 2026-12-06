@@ -22,6 +22,7 @@ type LiveStreamRequest struct {
 	MediaID   store.MediaID
 	LibraryID store.LibraryID
 	Filter    store.LibraryFilter
+	ExpiresAt time.Time
 }
 
 // LiveStreamRegistrar owns the provider boundary: it reads the stored opaque
@@ -30,7 +31,15 @@ type LiveStreamRequest struct {
 // file-less Media is not an authorized Live Source; every other failure is a
 // recognized Live Source that is currently unavailable.
 type LiveStreamRegistrar interface {
-	RegisterLiveStream(context.Context, LiveStreamRequest) (store.MediaID, error)
+	RegisterLiveStream(context.Context, LiveStreamRequest) (LiveStreamRegistration, error)
+}
+
+// LiveStreamRegistration is the just-created ephemeral proxy entry. Retire is
+// generation-bound and idempotent; playback invokes it if the decision/token
+// fails to publish so a secret-bearing slot cannot outlive an absent token.
+type LiveStreamRegistration struct {
+	MediaID store.MediaID
+	Retire  func()
 }
 
 // SetLiveStreams wires production Live Source tune resolution. Optional; nil
@@ -43,10 +52,18 @@ func (s *Service) liveStreamDecision(ctx context.Context, scope auth.Scope, medi
 	if s.liveStreams == nil {
 		return decision{}, false, nil
 	}
-	registered, err := s.liveStreams.RegisterLiveStream(ctx, LiveStreamRequest{
+	// Refuse attached-node authority before resolving a provider or retaining
+	// any origin secret. Token issuance would refuse later too, but that is too
+	// late for a side-effecting server-side tune.
+	if err := s.tokens.GuardIssueAuthority(); err != nil {
+		return decision{}, true, err
+	}
+	expiresAt := s.now().Add(time.Hour).UTC()
+	registration, err := s.liveStreams.RegisterLiveStream(ctx, LiveStreamRequest{
 		MediaID:   media.ID,
 		LibraryID: media.LibraryID,
 		Filter:    scope.PlaybackFilter(),
+		ExpiresAt: expiresAt,
 	})
 	if errors.Is(err, store.ErrLiveSourceNotFound) {
 		return decision{}, false, nil
@@ -57,14 +74,26 @@ func (s *Service) liveStreamDecision(ctx context.Context, scope auth.Scope, medi
 		}
 		return unavailableLiveDecision(media, timeline), true, nil
 	}
-	if registered != media.ID {
+	if registration.MediaID != media.ID {
+		if registration.Retire != nil {
+			registration.Retire()
+		}
 		return unavailableLiveDecision(media, timeline), true, nil
+	}
+	batch, _ := ctx.Value(decisionGrantsKey{}).(*decisionGrants)
+	if batch != nil && registration.Retire != nil {
+		batch.abort = append(batch.abort, registration.Retire)
+	}
+	cleanupUnbatched := func() {
+		if batch == nil && registration.Retire != nil {
+			registration.Retire()
+		}
 	}
 	restricted, err := s.decisionRestricted(ctx, media.LibraryID)
 	if err != nil {
+		cleanupUnbatched()
 		return decision{}, true, err
 	}
-	expiresAt := s.now().Add(time.Hour).UTC()
 	receiverBound := isReceiverCapabilityProfile(profile)
 	token, err := s.issueDecisionGrant(ctx, streamtoken.Grant{
 		MediaID:                 media.ID,
@@ -80,6 +109,7 @@ func (s *Service) liveStreamDecision(ctx context.Context, scope auth.Scope, medi
 		Target:                  streamtoken.TargetMediaProxy,
 	})
 	if err != nil {
+		cleanupUnbatched()
 		return decision{}, true, err
 	}
 	return decision{

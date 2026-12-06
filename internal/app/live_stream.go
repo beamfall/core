@@ -20,19 +20,19 @@ type liveStreamRegistrar struct {
 	tee       *proxytee.Service
 }
 
-func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playback.LiveStreamRequest) (store.MediaID, error) {
+func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playback.LiveStreamRequest) (playback.LiveStreamRegistration, error) {
 	// This is the authorization point for the internal locator. It applies the
 	// playback gate even when browse intentionally left a managed item visible
 	// but locked. Do not inspect or retire an existing registration before this
 	// succeeds: a hidden caller must not invalidate another profile's stream.
 	locator, err := r.providers.st.LiveSourceLocator(ctx, req.Filter, req.MediaID)
 	if err != nil {
-		return "", err
+		return playback.LiveStreamRegistration{}, err
 	}
 	lease := r.tee.LiveRegistrationLease(req.MediaID, req.LibraryID)
-	retire := func(err error) (store.MediaID, error) {
+	retire := func(err error) (playback.LiveStreamRegistration, error) {
 		r.tee.RetireLive(lease)
-		return "", err
+		return playback.LiveStreamRegistration{}, err
 	}
 	sources, err := r.providers.st.LiveSources(ctx, req.Filter, req.LibraryID)
 	if err != nil {
@@ -64,7 +64,7 @@ func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playbac
 	origin, err := provider.Resolve(ctx, locator)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", ctxErr
+			return playback.LiveStreamRegistration{}, ctxErr
 		}
 		return retire(errLiveStreamUnavailable)
 	}
@@ -75,12 +75,13 @@ func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playbac
 	for _, header := range origin.Headers {
 		headers.Add(header.Name, header.Value)
 	}
-	registered, err := r.tee.RegisterLive(ctx, proxytee.LiveRegistration{
+	registered, registeredLease, err := r.tee.RegisterLive(ctx, proxytee.LiveRegistration{
 		LibraryID:     req.LibraryID,
 		MediaID:       req.MediaID,
 		OriginURL:     origin.URL,
 		OriginHeaders: headers,
 		MaxStreams:    maxTunes,
+		ExpiresAt:     req.ExpiresAt,
 	})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -88,5 +89,8 @@ func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playbac
 		}
 		return retire(errLiveStreamUnavailable)
 	}
-	return registered, nil
+	return playback.LiveStreamRegistration{
+		MediaID: registered,
+		Retire:  func() { r.tee.RetireLive(registeredLease) },
+	}, nil
 }

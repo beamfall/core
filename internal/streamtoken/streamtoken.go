@@ -296,6 +296,13 @@ func (s *Service) SetRole(role serverrole.Role) {
 	s.role = role
 }
 
+// GuardIssueAuthority checks the process authority face without preparing or
+// signing a token. Callers use it before server-side origin resolution so an
+// Attached node cannot trigger work that only a Main node may authorize.
+func (s *Service) GuardIssueAuthority() error {
+	return s.role.GuardAuthority(serverrole.FaceStreamToken)
+}
+
 // SetRecorder wires the transparency ledger sink. Nil disables it.
 func (s *Service) SetRecorder(recorder Recorder) {
 	s.recorder = recorder
@@ -327,7 +334,7 @@ func (s *Service) Issue(ctx context.Context, grant Grant) (string, error) {
 func (s *Service) PrepareIssue(ctx context.Context, grant Grant) (token string, record func(context.Context), err error) {
 	// Authority face: an Attached Origin Node never issues Stream
 	// Tokens — the main server stays the sole issuer. Fail closed before signing.
-	if err := s.role.GuardAuthority(serverrole.FaceStreamToken); err != nil {
+	if err := s.GuardIssueAuthority(); err != nil {
 		return "", nil, err
 	}
 	if len(s.key) == 0 {

@@ -75,6 +75,7 @@ type OriginHeadersOpener interface {
 // in-progress tee path, and the final archive path promotion moves the
 // completed copy into. archiveDir is derived once at Register time.
 type stream struct {
+	mediaID         store.MediaID
 	originURL       string
 	authHeader      string
 	originHeaders   http.Header
@@ -89,6 +90,7 @@ type stream struct {
 	libraryID     store.LibraryID
 	maxStreams    int
 	activeStreams int
+	expiresAt     time.Time
 }
 
 type streamSlot struct {
@@ -119,6 +121,7 @@ type Service struct {
 	mu         sync.Mutex
 	slots      map[store.MediaID]*streamSlot
 	activeLive map[store.LibraryID]int
+	now        func() time.Time
 }
 
 var closeTeeFile = func(f *os.File) error { return f.Close() }
@@ -185,6 +188,7 @@ func New(st *store.Store, authService *auth.Service, tokens *streamtoken.Service
 		archiveInfo:         archiveInfo,
 		slots:               map[store.MediaID]*streamSlot{},
 		activeLive:          map[store.LibraryID]int{},
+		now:                 time.Now,
 		registerProvisional: st.RegisterProvisionalMedia,
 	}, nil
 }
@@ -263,6 +267,9 @@ type LiveRegistration struct {
 	// MaxStreams is the provider's concurrent-tune bound across LibraryID.
 	// Zero means no provider-declared limit.
 	MaxStreams int
+	// ExpiresAt bounds the in-memory origin and header lifetime to the Stream
+	// Token produced for this playback decision. Zero uses the live-token TTL.
+	ExpiresAt time.Time
 }
 
 // LiveRegistrationLease identifies one observed generation of a live
@@ -278,6 +285,8 @@ type LiveRegistrationLease struct {
 const (
 	maxLiveOriginHeaders     = 16
 	maxLiveOriginHeaderBytes = 16 << 10
+	maxLiveRegistrations     = 4096
+	maxLiveRegistrationTTL   = time.Hour
 )
 
 func scopedOriginAuth(feedURL, originURL, authHeader string) string {
@@ -320,55 +329,48 @@ func cloneLiveOriginHeaders(headers http.Header) (http.Header, error) {
 	return cloned, nil
 }
 
-func equalOriginHeaders(a, b http.Header) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for name, av := range a {
-		bv, ok := b[name]
-		if !ok || len(av) != len(bv) {
-			return false
-		}
-		for i := range av {
-			if av[i] != bv[i] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // RegisterLive records a validated live origin against an existing Live
-// Source Media. Re-registering an identical origin is a no-op, preserving the
-// active tune count. A changed origin atomically replaces future opens; an
-// already-open response retains only its own request context and body.
-func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store.MediaID, error) {
+// Source Media. Every authorized playback gets a fresh generation and bounded
+// expiry, even when the origin is unchanged. Replacement affects only future
+// opens; an already-open response retains its own request context and body.
+func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store.MediaID, LiveRegistrationLease, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", LiveRegistrationLease{}, err
 	}
 	if reg.LibraryID == "" || reg.MediaID == "" || strings.TrimSpace(reg.OriginURL) == "" || reg.MaxStreams < 0 {
-		return "", errors.New("invalid live registration")
+		return "", LiveRegistrationLease{}, errors.New("invalid live registration")
 	}
 	live, err := s.store.MediaIsLive(ctx, reg.MediaID)
 	if err != nil || !live {
-		return "", errors.New("invalid live registration")
+		return "", LiveRegistrationLease{}, errors.New("invalid live registration")
 	}
 	media, err := s.store.Media(ctx, reg.MediaID, store.LibraryFilter{AllLibraries: true, Revealed: true, PlaybackGate: true})
 	if err != nil || media.LibraryID != reg.LibraryID {
-		return "", errors.New("invalid live registration")
+		return "", LiveRegistrationLease{}, errors.New("invalid live registration")
 	}
 	headers, err := cloneLiveOriginHeaders(reg.OriginHeaders)
 	if err != nil {
-		return "", err
+		return "", LiveRegistrationLease{}, err
+	}
+
+	now := s.now().UTC()
+	expiresAt := reg.ExpiresAt.UTC()
+	if reg.ExpiresAt.IsZero() {
+		expiresAt = now.Add(maxLiveRegistrationTTL)
+	}
+	if !expiresAt.After(now) {
+		return "", LiveRegistrationLease{}, errors.New("invalid live registration")
+	}
+	if maximum := now.Add(maxLiveRegistrationTTL); expiresAt.After(maximum) {
+		expiresAt = maximum
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.evictExpiredLiveLocked(now)
 	slot := s.slots[reg.MediaID]
-	if slot != nil && slot.current != nil && slot.current.live &&
-		slot.current.libraryID == reg.LibraryID && slot.current.originURL == reg.OriginURL && slot.current.maxStreams == reg.MaxStreams &&
-		equalOriginHeaders(slot.current.originHeaders, headers) {
-		return reg.MediaID, nil
+	if (slot == nil || slot.current == nil || !slot.current.live) && !s.makeLiveCapacityLocked() {
+		return "", LiveRegistrationLease{}, errors.New("live registration capacity reached")
 	}
 	if slot == nil {
 		slot = &streamSlot{changed: make(chan struct{})}
@@ -379,12 +381,14 @@ func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store
 		generation = slot.current.generation + 1
 	}
 	slot.current = &stream{
+		mediaID:       reg.MediaID,
 		originURL:     reg.OriginURL,
 		originHeaders: headers,
 		generation:    generation,
 		live:          true,
 		libraryID:     reg.LibraryID,
 		maxStreams:    reg.MaxStreams,
+		expiresAt:     expiresAt,
 	}
 	if slot.changed == nil {
 		slot.changed = make(chan struct{})
@@ -392,7 +396,44 @@ func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store
 		close(slot.changed)
 		slot.changed = make(chan struct{})
 	}
-	return reg.MediaID, nil
+	return reg.MediaID, LiveRegistrationLease{mediaID: reg.MediaID, libraryID: reg.LibraryID, generation: generation}, nil
+}
+
+func (s *Service) evictExpiredLiveLocked(now time.Time) {
+	for mediaID, slot := range s.slots {
+		if slot == nil || slot.current == nil || !slot.current.live || slot.current.activeStreams != 0 || slot.current.expiresAt.After(now) {
+			continue
+		}
+		delete(s.slots, mediaID)
+		close(slot.changed)
+	}
+}
+
+// makeLiveCapacityLocked admits one additional live registration, evicting the
+// soonest-expiring idle live entry if the hard cap has been reached. It never
+// evicts an active tune or an archival/provisional registration.
+func (s *Service) makeLiveCapacityLocked() bool {
+	liveCount := 0
+	var candidateID store.MediaID
+	var candidate *streamSlot
+	for mediaID, slot := range s.slots {
+		if slot == nil || slot.current == nil || !slot.current.live {
+			continue
+		}
+		liveCount++
+		if slot.current.activeStreams == 0 && (candidate == nil || slot.current.expiresAt.Before(candidate.current.expiresAt)) {
+			candidateID, candidate = mediaID, slot
+		}
+	}
+	if liveCount < maxLiveRegistrations {
+		return true
+	}
+	if candidate == nil {
+		return false
+	}
+	delete(s.slots, candidateID)
+	close(candidate.changed)
+	return true
 }
 
 // LiveRegistrationLease returns an opaque lease for the current live
@@ -684,6 +725,11 @@ func (s *Service) lookup(mediaID store.MediaID) (*stream, bool) {
 	if slot == nil || slot.current == nil {
 		return nil, false
 	}
+	if slot.current.live && !slot.current.expiresAt.After(s.now()) && slot.current.activeStreams == 0 {
+		delete(s.slots, mediaID)
+		close(slot.changed)
+		return nil, false
+	}
 	return slot.current, true
 }
 
@@ -698,6 +744,13 @@ func (s *Service) acquireLiveStream(mediaID store.MediaID) (st *stream, live, ad
 		return nil, false, false
 	}
 	st = slot.current
+	if !st.expiresAt.After(s.now()) {
+		if st.activeStreams == 0 {
+			delete(s.slots, mediaID)
+			close(slot.changed)
+		}
+		return nil, false, false
+	}
 	if st.maxStreams > 0 && s.activeLive[st.libraryID] >= st.maxStreams {
 		return st, true, false
 	}
@@ -717,6 +770,13 @@ func (s *Service) releaseLiveStream(st *stream) {
 			delete(s.activeLive, st.libraryID)
 		} else {
 			s.activeLive[st.libraryID]--
+		}
+	}
+	if st.activeStreams == 0 && !st.expiresAt.After(s.now()) {
+		slot := s.slots[st.mediaID]
+		if slot != nil && slot.current == st {
+			delete(s.slots, st.mediaID)
+			close(slot.changed)
 		}
 	}
 	s.mu.Unlock()
@@ -967,13 +1027,19 @@ func proxyContentType(raw string) (header string, archiveAllowed bool) {
 	return "application/octet-stream", raw == ""
 }
 
-// liveProxyContentTypeAllowed rejects document and playlist responses. Passing
-// an HLS playlist through would put provider segment addresses in client-visible
-// bytes and make the client, rather than Core, fetch the origin. A live proxy
-// therefore accepts only an actual media byte stream.
+// liveProxyContentType rejects document and playlist responses and returns a
+// parameter-free canonical media type. Passing an HLS playlist through would
+// put provider segment addresses in client-visible bytes and make the client,
+// rather than Core, fetch the origin.
 func liveProxyContentType(raw string) (string, bool) {
 	mediaType, _, err := mime.ParseMediaType(raw)
 	if err != nil {
+		return "", false
+	}
+	switch mediaType {
+	case "application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
+		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl":
 		return "", false
 	}
 	allowed := mediaType == "application/octet-stream" || mediaType == "application/ogg" ||

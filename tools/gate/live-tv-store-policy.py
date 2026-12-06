@@ -88,6 +88,9 @@ def live_runtime_evidence(core: Path) -> None:
         "TestLiveReadV1SSRFRefusesPrivateOrigin",
         "TestLiveRegistrationLeaseCannotRetireNewGeneration",
         "TestLiveReadV1CanonicalizesOriginResponseHeaders",
+        "TestLiveRegistrationExpiryCleansUpAfterActiveTune",
+        "TestLiveRegistrationCapacityEvictsIdleOldest",
+        "TestLiveReadV1FailedTokenPublicationRetiresRegistration",
     )
     for test in required_tests:
         require(

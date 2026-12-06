@@ -8,6 +8,10 @@ bound to that Library, and return only a server-owned `TargetMediaProxy` stream.
 the provider or plugin identifier, locator, origin URL, origin header value or credential in a wire
 payload, Stream Token, client-facing error or log.
 
+An Attached node SHALL refuse Stream-Token authority before invoking a provider or creating a live
+registration. If later playback decision or token publication fails, Core SHALL generation-safely
+remove the registration created for that unpublished decision.
+
 #### Scenario: Authorized tune
 
 - **WHEN** an authenticated viewer requests playback for a visible, unlocked Live Source whose
@@ -33,12 +37,14 @@ payload, Stream Token, client-facing error or log.
 
 Core SHALL keep a live origin and its header values only in memory for the active registration,
 SHALL NOT tee or archive live bytes, and SHALL enforce the Live Source's non-zero concurrent-tune
-limit before opening another origin stream. Registration data SHALL be bounded by the SDK live
+limit before opening another origin stream. Secret-bearing registrations SHALL expire with their
+one-hour Stream Token, use a hard in-memory entry cap with idle eviction, and be generation-safely
+removed after an expired active tune completes. Registration data SHALL be bounded by the SDK live
 origin limits (absolute HTTP(S) URL without user info, at most 16 validated headers), a 16 KiB
 aggregate origin-header ceiling and the stored locator limit (1024 bytes). Live proxy delivery SHALL
-refuse document and playlist content types so an origin playlist cannot move provider segment
-addresses back into the client. Request cancellation SHALL reach provider resolution and origin
-fetch.
+refuse document and playlist content types, including the `audio/mpegurl` and `audio/x-mpegurl` HLS
+aliases, so an origin playlist cannot move provider segment addresses back into the client. Request
+cancellation SHALL reach provider resolution and origin fetch.
 
 #### Scenario: Tune limit reached
 

@@ -1197,6 +1197,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 		ctx = s.sessions.libraryProbeContext(op)
 	}
 	batch := &decisionGrants{}
+	defer batch.abortUnpublished()
 	if playerGrant != nil {
 		batch.grantID = playerGrant.GrantID
 	}
@@ -1254,6 +1255,7 @@ func (s *Service) decide(ctx context.Context, stamp DrainFence, scope auth.Scope
 	for _, record := range batch.records {
 		record(parent)
 	}
+	batch.published = true
 	if batch.observe != nil {
 		batch.observe(dec)
 	}

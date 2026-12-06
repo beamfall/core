@@ -17,21 +17,26 @@ type fakeLiveStreamRegistrar struct {
 	mediaID store.MediaID
 	err     error
 	calls   []LiveStreamRequest
+	retired int
 }
 
 func TestLiveReadV1AttachedRoleCannotIssueProxyToken(t *testing.T) {
 	service, scope := newTestService(t, "session-default")
 	service.tokens.SetRole(serverrole.Attached)
-	service.SetLiveStreams(&fakeLiveStreamRegistrar{mediaID: "media-alpha"})
+	registrar := &fakeLiveStreamRegistrar{mediaID: "media-alpha"}
+	service.SetLiveStreams(registrar)
 	resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: "media-alpha", CapabilityProfile: audioProfile()})
 	if !errors.Is(err, serverrole.ErrAttachedAuthorityRefused) || len(resp.Streams) != 0 {
 		t.Fatalf("attached live playback = %+v, %v", resp, err)
 	}
+	if len(registrar.calls) != 0 {
+		t.Fatalf("attached live playback resolved provider %d times", len(registrar.calls))
+	}
 }
 
-func (f *fakeLiveStreamRegistrar) RegisterLiveStream(_ context.Context, req LiveStreamRequest) (store.MediaID, error) {
+func (f *fakeLiveStreamRegistrar) RegisterLiveStream(_ context.Context, req LiveStreamRequest) (LiveStreamRegistration, error) {
 	f.calls = append(f.calls, req)
-	return f.mediaID, f.err
+	return LiveStreamRegistration{MediaID: f.mediaID, Retire: func() { f.retired++ }}, f.err
 }
 
 func TestLivePlaybackUsesFilteredTargetMediaProxy(t *testing.T) {
@@ -46,7 +51,7 @@ func TestLivePlaybackUsesFilteredTargetMediaProxy(t *testing.T) {
 	if resp.Decision != DecisionDirectPlay || resp.Reason != "" || len(resp.Streams) != 1 {
 		t.Fatalf("live decision = %+v", resp)
 	}
-	if len(registrar.calls) != 1 || !registrar.calls[0].Filter.PlaybackGate || registrar.calls[0].MediaID != "media-alpha" {
+	if len(registrar.calls) != 1 || !registrar.calls[0].Filter.PlaybackGate || registrar.calls[0].MediaID != "media-alpha" || registrar.calls[0].ExpiresAt.IsZero() {
 		t.Fatalf("registrar calls = %+v, want one playback-gated request", registrar.calls)
 	}
 	stream := resp.Streams[0]
@@ -76,6 +81,20 @@ func TestLivePlaybackUsesFilteredTargetMediaProxy(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestLiveReadV1FailedTokenPublicationRetiresRegistration(t *testing.T) {
+	service, scope := newTestService(t, "session-default")
+	service.tokens = streamtoken.NewService(nil, service.now)
+	registrar := &fakeLiveStreamRegistrar{mediaID: "media-alpha"}
+	service.SetLiveStreams(registrar)
+	resp, err := service.Info(t.Context(), scope, InfoRequest{MediaID: "media-alpha", CapabilityProfile: audioProfile()})
+	if err == nil || len(resp.Streams) != 0 {
+		t.Fatalf("failed token publication = %+v, %v", resp, err)
+	}
+	if len(registrar.calls) != 1 || registrar.retired != 1 {
+		t.Fatalf("registrar calls=%d retired=%d, want 1/1", len(registrar.calls), registrar.retired)
 	}
 }
 
