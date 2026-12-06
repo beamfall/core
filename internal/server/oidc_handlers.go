@@ -166,7 +166,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure mirrors requestIsHTTPS for LAN HTTP compatibility; HttpOnly and SameSite=Lax are set.
 		Name:     oidcStateCookieName,
 		Value:    tx.State,
 		Path:     "/api/web/oidc",
@@ -184,7 +184,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func clearOIDCStateCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure mirrors requestIsHTTPS for LAN HTTP compatibility; HttpOnly and SameSite=Lax are set.
 		Name:     oidcStateCookieName,
 		Value:    "",
 		Path:     "/api/web/oidc",

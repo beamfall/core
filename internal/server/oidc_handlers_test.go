@@ -228,7 +228,7 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	// Callback with mismatched state cookie is refused.
 	badCbReq := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?code=user-alice&state="+url.QueryEscape(startBody.State), nil)
 	badCbReq.RemoteAddr = "127.0.0.1:12345"
-	badCbReq.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: "wrong-state"}) // #nosec G101 -- test fixture cookie
+	badCbReq.AddCookie(&http.Cookie{Name: oidcStateCookieName, Value: "wrong-state"}) //nolint:gosec // test request cookie
 	badCbRec := httptest.NewRecorder()
 	srv.ServeHTTP(badCbRec, badCbReq)
 	if badCbRec.Code != http.StatusUnauthorized {
