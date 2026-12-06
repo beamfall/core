@@ -1,0 +1,133 @@
+package lanorigin
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/netip"
+	"testing"
+	"time"
+)
+
+func testScope() Scope {
+	return Scope{ServerID: "server-1", PluginID: "plugin-live", LibraryID: "library-tv", DeviceID: "device-1"}
+}
+
+func testPolicy() Policy {
+	return Policy{
+		Routes:         []RouteRule{{Method: "GET", PathPrefix: "/auto/", AllowedQueryKeys: []string{"profile"}}},
+		AllowedHeaders: []string{"Authorization", "X-Device-Ticket"}, MaxConcurrent: 2,
+		MaxResponseBytes: 1024, ConnectTimeout: time.Second, HeaderTimeout: time.Second,
+		IdleTimeout: time.Second, MaxHeaderBytes: 4096,
+	}
+}
+
+func testIssue() IssueRequest {
+	return IssueRequest{
+		Scope: testScope(), Peer: netip.MustParseAddrPort("192.168.1.20:8443"),
+		Transport: TransportTLS, Verifier: VerifierPolicy{ID: "spki-v1", Assurance: AssuranceCryptographic},
+		Policy: testPolicy(), OperatorApproved: true, ExpiresAt: time.Now().Add(time.Hour), Epoch: 1,
+	}
+}
+
+func TestRegistryIssuesOpaqueScopedImmutableBindings(t *testing.T) {
+	random := bytes.NewReader(bytes.Repeat([]byte{0x42}, 128))
+	r := newRegistry(random, time.Now)
+	binding, err := r.Issue(testIssue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !validOpaqueID(binding.ID) || len(binding.ID) < 32 {
+		t.Fatalf("binding ID %q is not an unguessable opaque reference", binding.ID)
+	}
+	binding.Policy.Routes[0].PathPrefix = "/management/"
+	binding.Policy.AllowedHeaders[0] = "Host"
+	stored, err := r.Lookup(testScope(), binding.ID, binding.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Policy.Routes[0].PathPrefix != "/auto/" || stored.Policy.AllowedHeaders[0] != "Authorization" {
+		t.Fatal("caller mutated the stored binding snapshot")
+	}
+	wrong := testScope()
+	wrong.LibraryID = "other-library"
+	if _, err := r.Lookup(wrong, binding.ID, binding.Epoch); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("cross-library lookup error = %v", err)
+	}
+	if _, err := r.Lookup(testScope(), binding.ID, binding.Epoch+1); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("stale-policy lookup error = %v", err)
+	}
+}
+
+func TestRegistryRevokeIsCASAndCancelsActiveOpen(t *testing.T) {
+	r := newRegistry(bytes.NewReader(bytes.Repeat([]byte{0x24}, 128)), time.Now)
+	binding, err := r.Issue(testIssue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lease, release, err := r.Acquire(context.Background(), testScope(), binding.ID, binding.Epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := r.Revoke(testScope(), binding.ID, binding.Version+1); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("wrong-version revoke = %v", err)
+	}
+	if err := r.Revoke(testScope(), binding.ID, binding.Version); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-lease.Done():
+		if !errors.Is(context.Cause(lease), ErrBindingRevoked) {
+			t.Fatalf("lease cause = %v", context.Cause(lease))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("revocation did not cancel active open")
+	}
+	if _, err := r.Lookup(testScope(), binding.ID, binding.Epoch); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("revoked lookup = %v", err)
+	}
+}
+
+func TestIssueRejectsPlaintextWithoutStreamIdentity(t *testing.T) {
+	for name, verifier := range map[string]VerifierPolicy{
+		"none":       {},
+		"discovered": {ID: "device-id-only"},
+		"silent LAN": {ID: "lan", Assurance: AssuranceTrustedLAN},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := testIssue()
+			req.Transport = TransportHTTP
+			req.Peer = netip.MustParseAddrPort("192.168.1.20:5004")
+			req.Verifier = verifier
+			if _, err := NewRegistry().Issue(req); !errors.Is(err, ErrInvalidBinding) {
+				t.Fatalf("Issue() = %v", err)
+			}
+		})
+	}
+	req := testIssue()
+	req.Transport = TransportHTTP
+	req.Peer = netip.MustParseAddrPort("192.168.1.20:5004")
+	req.Verifier = VerifierPolicy{ID: "explicit-lan-challenge", Assurance: AssuranceTrustedLAN, TrustedLANOptIn: true}
+	if _, err := NewRegistry().Issue(req); err != nil {
+		t.Fatalf("explicit verified trusted-LAN policy refused: %v", err)
+	}
+}
+
+func TestIssueRejectsAmbiguousPeersAndInvalidPolicy(t *testing.T) {
+	for _, peer := range []string{
+		"[::ffff:192.168.1.20]:5004", "[fe80::1]:5004", "[ff02::1]:5004", "0.0.0.0:5004",
+		"169.254.169.254:80", "[fd00:ec2::254]:80", "8.8.8.8:5004", "127.0.0.1:5004",
+	} {
+		req := testIssue()
+		req.Peer = netip.MustParseAddrPort(peer)
+		if _, err := NewRegistry().Issue(req); !errors.Is(err, ErrInvalidBinding) {
+			t.Fatalf("peer %s accepted: %v", peer, err)
+		}
+	}
+	req := testIssue()
+	req.Policy.Routes[0].PathPrefix = "/auto/../management"
+	if _, err := NewRegistry().Issue(req); !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("management traversal policy accepted: %v", err)
+	}
+}
