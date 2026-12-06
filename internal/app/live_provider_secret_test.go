@@ -41,7 +41,7 @@ func (liveDocumentFetcherStub) FetchDocumentLimited(context.Context, string, map
 }
 
 func TestSecretLiveSourceProviderFactoryKeepsConfigOpaqueAndLibraryBound(t *testing.T) {
-	const raw = `{"playlist":"https://viewer:secret@example.test/list"}`
+	const raw = `{"playlist":"https://viewer:secret@example.test/list"}` //nolint:gosec // G101: synthetic credential URL fixture for opaque config test
 	libraryID := store.LibraryID("library-live")
 	ref := liveSourceSecretRef("live-plugin", libraryID)
 	if ref == liveSourceSecretRef("live-plugin", "library-other") || ref == liveSourceSecretRef("other-plugin", libraryID) || strings.Contains(ref, string(libraryID)) || len(ref) > 64 {
@@ -128,10 +128,10 @@ func TestSecretLimitedRejectsSymlinkAndOverPermissiveConfig(t *testing.T) {
 		t.Fatal("symlinked config accepted")
 	}
 	open := filepath.Join(dir, "open")
-	if err := os.WriteFile(open, []byte("secret"), 0o644); err != nil {
+	if err := os.WriteFile(open, []byte("secret"), 0o644); err != nil { //nolint:gosec // G306: intentional world-readable fixture to verify permission rejection
 		t.Fatal(err)
 	}
-	if err := os.Chmod(open, 0o644); err != nil {
+	if err := os.Chmod(open, 0o644); err != nil { //nolint:gosec // G302: intentional world-readable mode to verify permission rejection
 		t.Fatal(err)
 	}
 	if _, err := files.SecretLimited("open", 64); err == nil {
