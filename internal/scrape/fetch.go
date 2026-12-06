@@ -363,12 +363,28 @@ type OriginResponse struct {
 // for the caller to copy + tee. The origin URL never leaves the server — only
 // the streamed bytes do. The caller owns Body and must Close it.
 func (e *Engine) OpenOriginRange(ctx context.Context, rawURL, rangeHeader string) (OriginResponse, error) {
-	return e.OpenOriginRangeAuth(ctx, rawURL, rangeHeader, "")
+	return e.openOriginRange(ctx, rawURL, rangeHeader, nil)
 }
 
 // OpenOriginRangeAuth opens rawURL like OpenOriginRange and sends authHeader
 // as the upstream Authorization header when non-empty.
 func (e *Engine) OpenOriginRangeAuth(ctx context.Context, rawURL, rangeHeader, authHeader string) (OriginResponse, error) {
+	headers := make(http.Header)
+	if strings.TrimSpace(authHeader) != "" {
+		headers.Set("Authorization", authHeader)
+	}
+	return e.openOriginRange(ctx, rawURL, rangeHeader, headers)
+}
+
+// OpenOriginRangeHeaders opens a live origin with validated provider headers.
+// Any header makes redirects same-origin-only so a provider credential carried
+// in a non-Authorization header cannot follow an anonymous media redirect to a
+// different host. Values never appear in an error returned by this method.
+func (e *Engine) OpenOriginRangeHeaders(ctx context.Context, rawURL, rangeHeader string, headers http.Header) (OriginResponse, error) {
+	return e.openOriginRange(ctx, rawURL, rangeHeader, headers)
+}
+
+func (e *Engine) openOriginRange(ctx context.Context, rawURL, rangeHeader string, headers http.Header) (OriginResponse, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		// Never wrap the parse error: it embeds the raw URL, which can carry
@@ -383,13 +399,21 @@ func (e *Engine) OpenOriginRangeAuth(ctx context.Context, rawURL, rangeHeader, a
 		return OriginResponse{}, safeFetchError("building request", err)
 	}
 	req.Header.Set("User-Agent", e.userAgent)
+	for name, values := range headers {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
 	if strings.TrimSpace(rangeHeader) != "" {
 		req.Header.Set("Range", rangeHeader)
 	}
-	if strings.TrimSpace(authHeader) != "" {
-		req.Header.Set("Authorization", authHeader)
+	client := e.streamClient
+	if len(headers) != 0 {
+		pinned := *e.streamClient
+		pinned.CheckRedirect = e.checkRedirect
+		client = &pinned
 	}
-	resp, err := e.streamClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return OriginResponse{}, sanitizedTransportError(parsed, err)
 	}
