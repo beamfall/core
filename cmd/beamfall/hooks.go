@@ -5,5 +5,7 @@ package main
 import "github.com/beamfall/core/internal/app"
 
 func firstPartyHooks() app.Hooks {
-	return firstPartyHooksForBundles(firstPartyBundles())
+	hooks := firstPartyHooksForBundles(firstPartyBundles())
+	addOptionalFirstPartyHooks(&hooks)
+	return hooks
 }

@@ -75,11 +75,11 @@ func TestNormalizeLineupRefusals(t *testing.T) {
 }
 
 func TestNormalizeLineupCleansFields(t *testing.T) {
-	got, err := NormalizeLineup([]Source{{Key: "k", Locator: "tuner/4", Title: "  News \xff ", MaxTunes: -3, ArtworkRef: " art:1 "}})
+	got, err := NormalizeLineup([]Source{{Key: "k", Locator: "tuner/4", Title: "  News \xff ", MaxTunes: -3, ArtworkRef: " " + strings.Repeat("a", maxTextBytes+100) + " "}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].Title != "News �" || got[0].MaxTunes != 0 || got[0].ArtworkRef != "art:1" {
+	if got[0].Title != "News �" || got[0].MaxTunes != 0 || len(got[0].ArtworkRef) != maxTextBytes {
 		t.Fatalf("cleaned = %+v", got[0])
 	}
 }
@@ -198,6 +198,13 @@ func TestCleanTextCutsOnRuneBoundary(t *testing.T) {
 	got := cleanText(s)
 	if len(got) > maxTextBytes || !strings.HasPrefix(s, got) || len(got)%2 != 0 {
 		t.Fatalf("cut to %d bytes", len(got))
+	}
+}
+
+func TestCleanTextSanitizesControlsAndCapsTags(t *testing.T) {
+	slot := cleanSlot(Slot{Title: "bad\x00title", Tags: []string{strings.Repeat("t", maxTagBytes+50)}})
+	if slot.Title != "bad�title" || len(slot.Tags) != 1 || len(slot.Tags[0]) != maxTagBytes {
+		t.Fatalf("cleaned slot = %+v", slot)
 	}
 }
 

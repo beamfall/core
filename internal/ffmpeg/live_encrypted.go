@@ -24,6 +24,107 @@ type EncryptedLiveEndpoint struct {
 	Timeout time.Duration
 }
 
+// UploadedLiveEndpoint is an ordinary file-source transcode's loopback-only
+// output. Core admits and atomically publishes every HLS upload before it
+// reaches scratch; FFmpeg retains read-only access to the source path.
+type UploadedLiveEndpoint struct {
+	Output string
+	Secret string
+}
+
+// StartUploadedHLS is StartHLS with a mutable event playlist and every output
+// file uploaded through the pre-publication sink.
+func (r *Runner) StartUploadedHLS(ctx context.Context, src string, ep UploadedLiveEndpoint, rendition Rendition) (*HLSProcess, error) {
+	return r.startUploadedHLSProcess(ctx, src, ep, rendition, func(io segmentIO, rendition Rendition) []string {
+		io.outputArgs = []string{
+			"-f", "hls",
+			"-hls_time", "4",
+			"-hls_playlist_type", "event",
+			"-hls_flags", "independent_segments",
+			"-hls_segment_type", "fmp4",
+			"-hls_fmp4_init_filename", "init.mp4",
+			"-method", "PUT",
+			"-protocol_whitelist", pipeProtocolAllowlist,
+			"-hls_segment_filename", ep.Output + "/seg%05d.m4s",
+			"--", ep.Output + "/index.m3u8",
+		}
+		return hlsArgsForIO(io, rendition)
+	})
+}
+
+// StartUploadedHLSSegments is StartHLSSegments with an HTTP PUT output sink.
+// The source remains a confined file, while no scratch path is writable by
+// the child process itself.
+func (r *Runner) StartUploadedHLSSegments(ctx context.Context, src string, ep UploadedLiveEndpoint, startSegment, segmentSeconds int, rendition Rendition) (*HLSProcess, error) {
+	if startSegment < 0 || segmentSeconds <= 0 {
+		return nil, fmt.Errorf("ffmpeg: invalid segment start %d of %ds", startSegment, segmentSeconds)
+	}
+	return r.startUploadedHLSProcess(ctx, src, ep, rendition, func(io segmentIO, rendition Rendition) []string {
+		return segmentArgsFor(io, startSegment, segmentSeconds, rendition)
+	})
+}
+
+// StartUploadedHLSKeyframeSegments is StartHLSKeyframeSegments with the same
+// pre-publication output boundary as StartUploadedHLSSegments.
+func (r *Runner) StartUploadedHLSKeyframeSegments(ctx context.Context, src string, ep UploadedLiveEndpoint, startSegment int, start time.Duration, rendition Rendition) (*HLSProcess, error) {
+	if !rendition.CopyVideo || !rendition.adjust.IsZero() || startSegment < 0 || start < 0 {
+		return nil, errors.New("ffmpeg: invalid uploaded keyframe segment request")
+	}
+	return r.startUploadedHLSProcess(ctx, src, ep, rendition, func(io segmentIO, rendition Rendition) []string {
+		return keyframeSegmentArgsFor(io, startSegment, start, rendition)
+	})
+}
+
+func (r *Runner) startUploadedHLSProcess(ctx context.Context, src string, ep UploadedLiveEndpoint, rendition Rendition, buildArgs func(segmentIO, Rendition) []string) (*HLSProcess, error) {
+	if err := checkPath(src); err != nil {
+		return nil, err
+	}
+	if _, ok := rendition.Picture(); ok {
+		return nil, errors.New("ffmpeg: uploaded HLS does not yet carry composed pictures")
+	}
+	if reason := rendition.toneMapRefusal(ctx); reason != "" {
+		return nil, errors.New("ffmpeg: " + reason)
+	}
+	if !rendition.AudioOnly {
+		rendition = r.launchRendition(ctx, rendition)
+	}
+	port, err := loopbackPort(ep.Output + "/")
+	if err != nil || strings.HasSuffix(ep.Output, "/") {
+		return nil, errPipeInput
+	}
+	io := segmentIO{
+		input:        src,
+		inputOptions: inputProtocolArgs(),
+		outputArgs:   uploadedSegmentOutputArgs(ep),
+	}
+	args := buildArgs(io, rendition)
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg is not available: %w", err)
+	}
+	conf := readConfinement(src).withGPU(rendition.hwAccel, rendition.toneMapAccel).withBurnText(rendition)
+	conf.LoopbackPort = port
+	cmd := r.confinedCommand(ctx, ffmpegPath, conf, args)
+	cmd.Env = pipeEnv(os.Environ())
+	// The authenticated output URL carries a bearer token. Withhold stderr so
+	// FFmpeg can never reflect it into logs on an HTTP failure.
+	process, err := startWithheldHLSProcessContext(ctx, cmd)
+	if err != nil {
+		return nil, fmt.Errorf("starting ffmpeg transcode: %s", redactSecret(err.Error(), ep.Secret))
+	}
+	return process, nil
+}
+
+func uploadedSegmentOutputArgs(ep UploadedLiveEndpoint) []string {
+	return []string{
+		"-method", "PUT",
+		"-protocol_whitelist", pipeProtocolAllowlist,
+		"-hls_flags", "independent_segments",
+		"-hls_segment_filename", ep.Output + "/seg%05d.m4s",
+		"--", ep.Output + "/live.m3u8",
+	}
+}
+
 // ErrEncryptedLiveShape refuses a rendition the encrypted plane does not carry
 // for 1.0: a burned-in subtitle or a composed picture (ADR-0236 D4).
 var ErrEncryptedLiveShape = errors.New("ffmpeg: this stream shape is not available on an encrypted Library")

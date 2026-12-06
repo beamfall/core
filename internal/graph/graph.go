@@ -750,8 +750,16 @@ type Handler struct {
 	playbackPaused         map[playbackStreamKey]time.Time
 	playerPresenceMu       sync.Mutex
 	playerStreams          map[store.SessionID]playerStreamPresence
-	nowFunc                func() time.Time
-	afterFunc              func(time.Duration, func()) func() bool
+	// liveCursorKey protects the opaque, process-local Live Source page cursors
+	// and scoped freshness validators (CORE-248). Restarting Core
+	// deliberately invalidates outstanding short-lived cursors; clients safely
+	// restart from the first page.
+	liveCursorKey [32]byte
+	// livePageSlots bounds concurrent lineup/guide work so slow consumers
+	// cannot multiply SQLite and JSON allocations without limit.
+	livePageSlots chan struct{}
+	nowFunc       func() time.Time
+	afterFunc     func(time.Duration, func()) func() bool
 }
 
 // OfflinePackService is the consumer-side seam for the Offline Pack substrate
@@ -892,6 +900,10 @@ func NewHandler(manifests *manifest.Service, authService *auth.Service, st *stor
 		audit:                     observability.NewAuditLogger(nil),
 		deviceTranscodeSessionIDs: st.DeviceTranscodeSessionIDs,
 	}
+	if _, err := rand.Read(h.liveCursorKey[:]); err != nil {
+		panic("graph: initialize live page cursor key: " + err.Error())
+	}
+	h.livePageSlots = make(chan struct{}, livePageMaxConcurrent)
 	h.engagementContainers = make(map[store.EngagementContainerKey]store.EngagementContainerRelations)
 	for _, id := range plugins.IDs() {
 		bundle, _ := plugins.Bundle(id)
@@ -7610,7 +7622,9 @@ var queryFields = map[string]bool{
 	"smartcollections":       true,
 	"channels":               true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
 	"livesources":            true, // ADR-0244 D2: a live Library's lineup with now/next
+	"livesourcepage":         true, // CORE-248: bounded keyset lineup page
 	"liveschedule":           true, // ADR-0244 D2: bounded guide-window read
+	"liveschedulepage":       true, // CORE-248: bounded visible-window guide page
 	"retentionrules":         true, // ADR-0051 RET-2; admin-gated (see adminFields)
 	// Stations (MUSIC-5, ADR-0098 area 5): saved-Station reads + the read-only
 	// generation preview (computes a rolling window, mutates nothing).

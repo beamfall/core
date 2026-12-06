@@ -234,13 +234,14 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 // and capacity charge from outgoing leader oldL to surviving follower newL so
 // revoking or closing oldL does not interrupt surviving viewers. Callers hold s.mu.
 func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSession) {
-	oldDir, oldScratch := newL.dir, newL.scratch
+	oldDir, oldScratch, oldUpload := newL.dir, newL.scratch, newL.upload
 	leaderDir := oldL.dir
 	newL.dirMu.Lock()
 	newL.dir = leaderDir
 	newL.sharedDir = ""
 	newL.dirMu.Unlock()
 	newL.scratch = oldL.scratch
+	newL.upload = oldL.upload
 	newL.proc = oldL.proc
 	newL.run = oldL.run
 	newL.start = oldL.start
@@ -264,12 +265,13 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 		oldL.charged = false
 		newL.charged = true
 	}
-	// Hand oldL's own scratch/dir to the promoted leader, and give oldL the
-	// follower's unused scratch/dir so oldL's teardown cleans up only the unused dir.
+	// Hand oldL's own scratch/dir/upload to the promoted leader, and give oldL the
+	// follower's unused scratch/dir/upload so oldL's teardown cleans up only the unused dir.
 	oldL.dirMu.Lock()
 	oldL.dir = oldDir
 	oldL.dirMu.Unlock()
 	oldL.scratch = oldScratch
+	oldL.upload = oldUpload
 	oldL.proc = nil
 	oldL.run = nil
 	oldL.start = nil

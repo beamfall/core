@@ -283,6 +283,66 @@ func (f secretFiles) Secret(ref string) (string, error) {
 	return secret, nil
 }
 
+// SecretLimited reads one secret only after the opened descriptor proves it
+// is a regular 0600 file within maxBytes. Live-source configuration uses this
+// seam so a planted but otherwise well-formed secret cannot force an unbounded
+// allocation before the plugin applies its own field limits.
+func (f secretFiles) SecretLimited(ref string, maxBytes int64) (string, error) {
+	if ref == "" || ref != filepath.Base(ref) || strings.HasPrefix(ref, ".") || maxBytes <= 0 {
+		return "", fmt.Errorf("invalid bounded credential ref %q", ref)
+	}
+	root, err := os.OpenRoot(f.dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	entry, err := root.Lstat(ref)
+	if err != nil {
+		return "", err
+	}
+	if !entry.Mode().IsRegular() || entry.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("credential %q must be a regular mode-0600 file", ref)
+	}
+	if entry.Size() > maxBytes {
+		return "", fmt.Errorf("credential %q exceeds its size limit", ref)
+	}
+	file, err := openBoundedSecretFile(root, ref)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	// Bind the descriptor to the exact regular entry approved above. Root-scoped
+	// open prevents an exchanged symlink from escaping the secret directory;
+	// SameFile also refuses an in-directory symlink or replacement that lands in
+	// the Lstat/open window. Only this descriptor is ever read.
+	if !info.Mode().IsRegular() || !os.SameFile(entry, info) || info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("credential %q must be a regular mode-0600 file", ref)
+	}
+	if info.Size() > maxBytes {
+		return "", fmt.Errorf("credential %q exceeds its size limit", ref)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(data)) > maxBytes {
+		return "", fmt.Errorf("credential %q exceeds its size limit", ref)
+	}
+	secret := strings.TrimSpace(string(data))
+	if secret == "" {
+		return "", fmt.Errorf("credential %q is empty", ref)
+	}
+	return secret, nil
+}
+
+var openBoundedSecretFile = func(root *os.Root, ref string) (*os.File, error) {
+	return root.OpenFile(ref, os.O_RDONLY, 0)
+}
+
 // SetSecret writes a secret to its 0600 file under the secrets directory
 // (invariant #5: secrets live in secure stores / 0600 files, never plaintext
 // config). It is the write half of Secret, used by the Console's

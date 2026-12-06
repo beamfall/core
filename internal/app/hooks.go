@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
 
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/identify"
@@ -38,11 +39,26 @@ type Hooks struct {
 	// plugin ID (ADR-0244 D2). One is used only while its plugin is active and
 	// its Bundle declares the live-source feature.
 	LiveSourceProviders map[string]LiveSourceProviderFactory
+	// LiveSourceProviderBuilders are executable-owned constructors for an
+	// optional live-source module. Core supplies opaque secret configuration
+	// and its existing SSRF-gated document fetcher; only the builder interprets
+	// plugin-domain fields. App Store builds compile no such builder.
+	LiveSourceProviderBuilders map[string]LiveSourceProviderBuilder
 }
 
 // LiveSourceProviderFactory returns the live source provider for one Library
 // bound to the hook's plugin.
 type LiveSourceProviderFactory func(libraryID store.LibraryID) (plugin.LiveSourceProvider, error)
+
+// LiveSourceDocumentFetcher is the bounded public-egress document seam shared
+// with scrapers. Every redirect and resolved address stays under its SSRF gate.
+type LiveSourceDocumentFetcher interface {
+	FetchDocumentLimited(context.Context, string, map[string]string, int64, func() error) ([]byte, *url.URL, error)
+}
+
+// LiveSourceProviderBuilder interprets one plugin's opaque secret config.
+// Implementations live at the executable composition root, never in Core.
+type LiveSourceProviderBuilder func(config []byte, fetcher LiveSourceDocumentFetcher) (plugin.LiveSourceProvider, error)
 
 type IdentifyScorerHook struct {
 	Scorer    identify.MatchScorer

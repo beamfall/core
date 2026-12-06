@@ -1,7 +1,7 @@
 ---
 name: developer-api-documentation
 description: Human and AI entry points for Beamfall Core's versioned developer API.
-updated: 2026-11-15
+updated: 2026-12-06
 ---
 
 # Developer API documentation
@@ -11,6 +11,7 @@ updated: 2026-11-15
 - Request-tool integration: [`request-tools.md`](request-tools.md)
 - Operator agents (private `/api/graphql`, token tiers, MCP): [`agents.md`](agents.md)
 - LAN discovery and pairing (private client surface): [`lan-pairing.md`](lan-pairing.md)
+- Live Source lineup and guide pages (private client surface): [`live-pages.md`](live-pages.md)
 - Compact AI reference: [`llms.txt`](llms.txt)
 - Full AI reference: [`llms-full.txt`](llms-full.txt)
 - Machine contract: [`openapi.json`](openapi.json)

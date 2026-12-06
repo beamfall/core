@@ -947,6 +947,86 @@ func TestStartLiveRunValidatesItsConfig(t *testing.T) {
 	}
 }
 
+func TestLiveSinkAdmitsEveryByteBeforeScratchWrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "r"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewPlainLiveSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := errors.New("scratch capacity refused")
+	var admitted int64
+	sink := &liveSink{session: session, rung: "r", admit: func(n int64) error {
+		admitted += n
+		return want
+	}}
+	err = sink.upload("seg00000.m4s", bytes.NewReader([]byte("plaintext must not land")), func(rename func() error) error { return rename() })
+	if !errors.Is(err, want) {
+		t.Fatalf("upload error = %v, want admission refusal", err)
+	}
+	if admitted == 0 {
+		t.Fatal("upload reached no pre-write admission hook")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "r", "seg00000.m4s")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("refused upload was published: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "r"))
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("refused upload left scratch files: %v, %v", entries, err)
+	}
+}
+
+func TestPlainLiveSinkPublishesExactBytesAtomically(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "r"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewPlainLiveSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var admitted int64
+	sink := &liveSink{session: session, rung: "r", admit: func(n int64) error { admitted += n; return nil }}
+	body := []byte("published segment")
+	if err := sink.upload("seg00000.m4s", bytes.NewReader(body), func(rename func() error) error { return rename() }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "r", "seg00000.m4s")) // #nosec G304 -- test-owned temporary directory
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("published bytes = %q, %v", got, err)
+	}
+	if admitted != int64(len(body))+liveUploadFileOverhead {
+		t.Fatalf("admitted bytes = %d, want %d", admitted, int64(len(body))+liveUploadFileOverhead)
+	}
+}
+
+func TestPlainLiveSinkAtomicallyReplacesUnknownDurationPlaylist(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "r"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewPlainLiveSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &liveSink{session: session, rung: "r"}
+	publish := func(rename func() error) error { return rename() }
+	for _, body := range [][]byte{[]byte("#EXTM3U\n"), []byte("#EXTM3U\n#EXTINF:4,\nseg00000.m4s\n")} {
+		if err := sink.upload(liveIndexName, bytes.NewReader(body), publish); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "r", liveIndexName)) // #nosec G304 -- test-owned temporary directory
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("playlist = %q, %v; want %q", got, err, body)
+		}
+	}
+}
+
 // TestLiveRunKeepsNoPlaintextWithRealFFmpeg runs the production encoder
 // against a live run and proves that no fragment it produced ever reached the
 // disk as plaintext (ADR-0236 D2).

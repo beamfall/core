@@ -140,6 +140,23 @@ func TestNestedSchemaSourceItemsArguments(t *testing.T) {
 	}
 }
 
+func TestNestedSchemaLivePageContracts(t *testing.T) {
+	lineup := topLevel(t, "livesourcepage")
+	if got, want := argumentNames(lineup.Arguments), []string{"at", "cursor", "ifVersion", "libraryID", "limit"}; !slices.Equal(got, want) {
+		t.Fatalf("liveSourcePage arguments = %v, want %v", got, want)
+	}
+	if got, want := childNames(lineup.Children), []string{"at", "items", "nextCursor", "notModified", "truncated", "version"}; !slices.Equal(got, want) {
+		t.Fatalf("liveSourcePage fields = %v, want %v", got, want)
+	}
+	guide := topLevel(t, "liveschedulepage")
+	if got, want := argumentNames(guide.Arguments), []string{"cursor", "from", "ifVersion", "libraryID", "limit", "liveSourceIDs", "to"}; !slices.Equal(got, want) {
+		t.Fatalf("liveSchedulePage arguments = %v, want %v", got, want)
+	}
+	if got, want := childNames(guide.Children), []string{"from", "nextCursor", "notModified", "slots", "to", "truncated", "version"}; !slices.Equal(got, want) {
+		t.Fatalf("liveSchedulePage fields = %v, want %v", got, want)
+	}
+}
+
 // TestNestedSchemaSourceItemShape pins the sourceItems wire shape — the H17/H2
 // client-drift case. The reflected SourceItem has id/kind/title/summary/
 // artworkSlots/artwork plus restricted (FIDELITY-IOS-REVEAL-QA: the Library-level
