@@ -1726,6 +1726,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		// Video-class karaoke adjustment re-encodes video so tempo/pitch stay in sync.
 		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, caps, audioProfile, adjust)
 	}
+	if len(requestedRungs) == 0 {
+		return nil, nil, errNoLegalVideoRung
+	}
 	sourceDuration := durationSeconds
 	durationSeconds = adjust.OutputSeconds(sourceDuration)
 	audioSource := videoWidth <= 0 && videoHeight <= 0 && picture == nil
@@ -1934,6 +1937,9 @@ func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, caps
 	// the session advertises one rendition (also honors §8: one rendition per
 	// live session). For audio-copy this is already one rung, so the cap is a no-op.
 	if degraded {
+		if len(rungs) == 0 {
+			return nil
+		}
 		rungs = []Rung{lowestRung(rungs)}
 	}
 	return rungs
