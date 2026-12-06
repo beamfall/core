@@ -488,7 +488,7 @@ func asciiHostname(host string) bool {
 			return false
 		}
 		for _, r := range label {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
 				return false
 			}
 		}
@@ -517,7 +517,7 @@ func validPurpose(value Purpose) bool {
 		return false
 	}
 	for i, r := range value {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || (r == '-' || r == '.') && i > 0) {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && ((r != '-' && r != '.') || i == 0) {
 			return false
 		}
 	}
@@ -529,7 +529,7 @@ func validQueryKey(value string) bool {
 		return false
 	}
 	for _, r := range value {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.-", r)) {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("_.-", r) {
 			return false
 		}
 	}
