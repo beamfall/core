@@ -51,10 +51,13 @@ the default is 50 and the maximum is 200.
 Fuzzy scoring runs in Go, so each SQL search phase has one global
 `fuzzySearchScanLimit = 5000`-row budget. Public catalog rows form one partition and each visible,
 unsealed Encrypted Library forms another; the budget is divided deterministically and fairly across
-those partitions before their queries run. Every admitted partition receives work, while more than
-5000 visible partitions is refused instead of silently starving later Libraries. Large or highly
-partitioned catalogs therefore degrade to a bounded, deterministic candidate window instead of
-multiplying 5000 rows of work and memory by the Encrypted-Library count.
+those partitions for an initial bounded-concurrency round. Quota unused by sparse partitions is
+then reassigned deterministically to saturated partitions; all rounds together still admit at most
+5000 candidates. Every admitted partition receives initial work, hidden and Sealed partitions are
+never queried, and more than 5000 visible partitions is refused instead of silently starving later
+Libraries. Large or highly partitioned catalogs therefore degrade to a bounded, deterministic
+candidate window instead of multiplying 5000 rows of work and memory by the Encrypted-Library count.
+One plane failure cancels its in-flight siblings and returns no partial page.
 
 ## Verification
 

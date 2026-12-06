@@ -40,6 +40,16 @@ func ingestLive(t *testing.T, st *Store, library LibraryID, sources []livesource
 	return result
 }
 
+func storedLiveSourceID(t *testing.T, st *Store, library LibraryID, key string) MediaID {
+	t.Helper()
+	var id MediaID
+	if err := st.catalogR.QueryRowContext(t.Context(),
+		"SELECT media_id FROM live_source WHERE library_id = ? AND source_key = ?", library, key).Scan(&id); err != nil {
+		t.Fatalf("stored Live Source %s/%s: %v", library, key, err)
+	}
+	return id
+}
+
 var allLibraries = LibraryFilter{AllLibraries: true}
 
 const (
@@ -97,7 +107,7 @@ func TestReplaceLiveLineupStoresFilelessLiveMedia(t *testing.T) {
 	if len(sources) != 2 || sources[0].Key != "k2" || sources[1].Key != "k10" {
 		t.Fatalf("lineup = %+v", sources)
 	}
-	if sources[0].ArtworkRef != "art:2" || sources[1].MaxTunes != 2 || sources[0].MediaID != liveSourceMediaID(liveTestLibrary, "k2") {
+	if sources[0].ArtworkRef != "art:2" || sources[1].MaxTunes != 2 || sources[0].MediaID != storedLiveSourceID(t, st, liveTestLibrary, "k2") {
 		t.Fatalf("lineup fields = %+v", sources)
 	}
 	var live, files int
@@ -128,7 +138,7 @@ func TestReplaceLiveLineupTrashesAndRevivesSources(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
-	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	dropped := storedLiveSourceID(t, st, liveTestLibrary, "k10")
 	result := ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], liveTestSlots())
 	if result.Trashed != 1 || result.TrashSkipped != 0 {
 		t.Fatalf("departure result = %+v", result)
@@ -180,7 +190,7 @@ func TestRestoredDepartedLiveSourceIsTunable(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
-	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	dropped := storedLiveSourceID(t, st, liveTestLibrary, "k10")
 	ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], nil)
 	if err := st.RestoreMedia(ctx, dropped, allLibraries); err != nil {
 		t.Fatalf("RestoreMedia: %v", err)
@@ -194,7 +204,7 @@ func TestDepartedLiveSourceGoesWithThePurge(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
-	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	dropped := storedLiveSourceID(t, st, liveTestLibrary, "k10")
 	ingestLive(t, st, liveTestLibrary, liveTestLineup()[1:], nil)
 	if _, err := st.PurgeTrashedBefore(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("PurgeTrashedBefore: %v", err)
@@ -209,7 +219,7 @@ func TestReplaceLiveLineupKeepsUserTrashedSourcesTrashed(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
-	two := liveSourceMediaID(liveTestLibrary, "k2")
+	two := storedLiveSourceID(t, st, liveTestLibrary, "k2")
 	if err := st.TrashMedia(ctx, two, allLibraries); err != nil {
 		t.Fatalf("TrashMedia: %v", err)
 	}
@@ -242,7 +252,7 @@ func TestReplaceLiveLineupWithTrashDisabledLeavesDeparturesInPlace(t *testing.T)
 	t.Cleanup(func() { _ = st.Close() })
 	addLiveTestLibraries(t, st)
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), nil)
-	dropped := liveSourceMediaID(liveTestLibrary, "k10")
+	dropped := storedLiveSourceID(t, st, liveTestLibrary, "k10")
 	result, err := st.ReplaceLiveLineup(ctx, liveTestLibrary, liveTestLineup()[1:], liveTestSlots(), livesource.RollingWindow(liveTestNow))
 	if !errors.Is(err, ErrTrashDisabledConfirmationRequired) {
 		t.Fatalf("err = %v, want ErrTrashDisabledConfirmationRequired", err)
@@ -316,7 +326,7 @@ func TestLiveReadsApplyLibraryFilter(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestHiddenLibrary, liveTestLineup(), liveTestSlots())
-	id := liveSourceMediaID(liveTestHiddenLibrary, "k2")
+	id := storedLiveSourceID(t, st, liveTestHiddenLibrary, "k2")
 	window := livesource.RollingWindow(liveTestNow)
 	hidden := []LibraryID{liveTestHiddenLibrary}
 	managed := func(constraint CertificationConstraint) LibraryFilter {
@@ -506,7 +516,7 @@ func TestLiveSlotsWithheldAboveTheCeiling(t *testing.T) {
 	}
 
 	granted := managed
-	granted.GrantedMediaIDs = []MediaID{liveSourceMediaID(liveTestLibrary, "k2")}
+	granted.GrantedMediaIDs = []MediaID{storedLiveSourceID(t, st, liveTestLibrary, "k2")}
 	slots, err = st.ScheduleSlots(ctx, granted, liveTestLibrary, liveTestNow.Add(-time.Hour), liveTestNow.Add(4*time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -533,7 +543,7 @@ func TestMediaIsLive(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
-	live, err := st.MediaIsLive(ctx, liveSourceMediaID(liveTestLibrary, "k2"))
+	live, err := st.MediaIsLive(ctx, storedLiveSourceID(t, st, liveTestLibrary, "k2"))
 	if err != nil || !live {
 		t.Fatalf("MediaIsLive(live source) = %v, %v", live, err)
 	}
