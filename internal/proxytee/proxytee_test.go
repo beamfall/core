@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/livesource"
 	"github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
@@ -28,6 +30,7 @@ type concurrentOrigin struct {
 	entered  chan struct{}
 	release  chan struct{}
 	peerBody []byte
+	live     bool
 }
 
 type fixedOrigin struct{ response scrape.OriginResponse }
@@ -149,6 +152,11 @@ func (o *concurrentOrigin) OpenOriginRange(context.Context, string, string) (scr
 	call := o.calls
 	o.mu.Unlock()
 	body := enclosureBody
+	contentType := "video/mp4"
+	if o.live {
+		body = liveProxyTSPacket("LIVE-TUNE-RATE-CANARY")
+		contentType = "video/mp2t"
+	}
 	if call == 1 {
 		close(o.entered)
 		<-o.release
@@ -160,7 +168,15 @@ func (o *concurrentOrigin) OpenOriginRange(context.Context, string, string) (scr
 	}
 	return scrape.OriginResponse{
 		Body: io.NopCloser(strings.NewReader(string(body))), StatusCode: http.StatusOK, TotalSize: int64(len(body)),
+		ContentType: contentType,
 	}, nil
+}
+
+func liveProxyTSPacket(canary string) []byte {
+	packet := bytes.Repeat([]byte{0xff}, 188)
+	copy(packet[:4], []byte{0x47, 0x01, 0x00, 0x10})
+	copy(packet[4:], []byte(canary))
+	return packet
 }
 
 // enclosureBody is the fixture origin enclosure the tests tee through.
@@ -1253,8 +1269,451 @@ func TestRegisterRefusesPrivateOrigin(t *testing.T) {
 	}
 }
 
+type liveProxyHarness struct {
+	svc       *Service
+	store     *store.Store
+	tokens    *streamtoken.Service
+	libraryID store.LibraryID
+	mediaID   store.MediaID
+	token     string
+}
+
+func newLiveProxyHarness(t *testing.T, opener OriginOpener, maxStreams int) *liveProxyHarness {
+	t.Helper()
+	ctx := t.Context()
+	st := storetest.Open(t)
+	library, err := st.CreateLibrary(ctx, "Live Proxy", false, "", "profile-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ReplaceLiveLineup(ctx, library.ID, []livesource.Source{{
+		Key: "one", Title: "One", Locator: "fixture/one", MaxTunes: maxStreams,
+	}}, nil, livesource.RollingWindow(time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := st.LiveSources(ctx, store.LibraryFilter{AllLibraries: true}, library.ID)
+	if err != nil || len(sources) != 1 {
+		t.Fatalf("sources = %+v, %v", sources, err)
+	}
+	authService := auth.NewService(st)
+	now := time.Unix(100, 0).UTC()
+	tokens := streamtoken.NewService([]byte("test-token-key"), func() time.Time { return now })
+	svc, err := New(st, authService, tokens, opener, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	mediaID := sources[0].MediaID
+	if _, _, err := svc.RegisterLive(ctx, LiveRegistration{
+		LibraryID: library.ID, MediaID: mediaID, OriginURL: "https://origin.example.test/live", MaxStreams: maxStreams,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := authService.Scope(ctx, "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue(ctx, streamtoken.Grant{
+		Target: streamtoken.TargetMediaProxy, MediaID: mediaID,
+		DeviceID: scope.DeviceID, SessionID: scope.SessionID, ProfileID: scope.ProfileID,
+		ExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &liveProxyHarness{svc: svc, store: st, tokens: tokens, libraryID: library.ID, mediaID: mediaID, token: token}
+}
+
+func TestLiveReadV1TuneRateLimit(t *testing.T) {
+	origin := &concurrentOrigin{entered: make(chan struct{}), release: make(chan struct{}), live: true}
+	h := newLiveProxyHarness(t, origin, 1)
+	if _, err := h.store.ReplaceLiveLineup(t.Context(), h.libraryID, []livesource.Source{
+		{Key: "one", Title: "One", Locator: "fixture/one", MaxTunes: 1},
+		{Key: "two", Title: "Two", Locator: "fixture/two", MaxTunes: 1},
+	}, nil, livesource.RollingWindow(time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := h.store.LiveSources(t.Context(), store.LibraryFilter{AllLibraries: true}, h.libraryID)
+	if err != nil || len(sources) != 2 {
+		t.Fatalf("sources = %+v, %v", sources, err)
+	}
+	secondMedia := sources[0].MediaID
+	if secondMedia == h.mediaID {
+		secondMedia = sources[1].MediaID
+	}
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+		LibraryID: h.libraryID, MediaID: secondMedia, OriginURL: "https://origin.example.test/two", MaxStreams: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := auth.NewService(h.store).Scope(t.Context(), "session-default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondToken, err := h.tokens.Issue(t.Context(), streamtoken.Grant{
+		Target: streamtoken.TargetMediaProxy, MediaID: secondMedia,
+		DeviceID: scope.DeviceID, SessionID: scope.SessionID, ProfileID: scope.ProfileID,
+		ExpiresAt: time.Unix(100, 0).UTC().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+		firstDone <- rec
+	}()
+	<-origin.entered
+	second := httptest.NewRecorder()
+	h.svc.ServeProxy(second, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+secondToken, nil))
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("second tune = %d, want 429", second.Code)
+	}
+	origin.mu.Lock()
+	calls := origin.calls
+	origin.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("origin opens = %d, want 1", calls)
+	}
+	close(origin.release)
+	if first := <-firstDone; first.Code != http.StatusOK {
+		t.Fatalf("first tune = %d", first.Code)
+	}
+}
+
+type cancellationOrigin struct {
+	entered chan struct{}
+	mu      sync.Mutex
+	calls   int
+}
+
+func (o *cancellationOrigin) OpenOriginRange(ctx context.Context, _, _ string) (scrape.OriginResponse, error) {
+	o.mu.Lock()
+	o.calls++
+	o.mu.Unlock()
+	close(o.entered)
+	<-ctx.Done()
+	return scrape.OriginResponse{}, ctx.Err()
+}
+
+func TestLiveReadV1CancellationReachesOrigin(t *testing.T) {
+	origin := &cancellationOrigin{entered: make(chan struct{})}
+	h := newLiveProxyHarness(t, origin, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil).WithContext(ctx))
+		done <- rec
+	}()
+	<-origin.entered
+	cancel()
+	if rec := <-done; rec.Code != http.StatusBadGateway {
+		t.Fatalf("cancelled proxy = %d, want 502", rec.Code)
+	}
+}
+
+type countingOrigin struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (o *countingOrigin) OpenOriginRange(context.Context, string, string) (scrape.OriginResponse, error) {
+	o.mu.Lock()
+	o.calls++
+	o.mu.Unlock()
+	return scrape.OriginResponse{
+		Body:       io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})),
+		StatusCode: http.StatusOK, ContentType: "application/octet-stream",
+	}, nil
+}
+
+func TestLiveReadV1SessionRevocationStopsOriginOpen(t *testing.T) {
+	origin := &countingOrigin{}
+	h := newLiveProxyHarness(t, origin, 0)
+	if err := h.store.RevokeDevice(t.Context(), "device-tv"); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked proxy = %d, want 401", rec.Code)
+	}
+	origin.mu.Lock()
+	calls := origin.calls
+	origin.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("revoked token opened origin %d times", calls)
+	}
+}
+
+func TestLiveReadV1SSRFRefusesPrivateOrigin(t *testing.T) {
+	h := newLiveProxyHarness(t, scrape.New(), 0)
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+		LibraryID: h.libraryID, MediaID: h.mediaID, OriginURL: "http://169.254.169.254/latest/meta-data/",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "169.254") {
+		t.Fatalf("private origin response = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLiveRegistrationBoundsHeaders(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	tooMany := make(http.Header)
+	for i := range maxLiveOriginHeaders + 1 {
+		tooMany.Set(fmt.Sprintf("X-Live-%d", i), "value")
+	}
+	for name, headers := range map[string]http.Header{
+		"too many":       tooMany,
+		"too large":      {"X-Live": {strings.Repeat("x", maxLiveOriginHeaderBytes+1)}},
+		"reserved range": {"Range": {"bytes=0-1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+				LibraryID: h.libraryID, MediaID: h.mediaID, OriginURL: "https://origin.example.test/live", OriginHeaders: headers,
+			}); err == nil {
+				t.Fatal("RegisterLive accepted out-of-bounds headers")
+			}
+		})
+	}
+}
+
+func TestLiveRegistrationLeaseCannotRetireNewGeneration(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	stale := h.svc.LiveRegistrationLease(h.mediaID, h.libraryID)
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+		LibraryID: h.libraryID, MediaID: h.mediaID,
+		OriginURL: "https://origin.example.test/replacement",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if h.svc.RetireLive(stale) || !h.svc.Registered(h.mediaID) {
+		t.Fatal("stale lease retired a replacement registration")
+	}
+	current := h.svc.LiveRegistrationLease(h.mediaID, h.libraryID)
+	if !h.svc.RetireLive(current) || h.svc.Registered(h.mediaID) {
+		t.Fatal("current lease did not retire its own registration")
+	}
+}
+
+func TestLiveRegistrationExpiryCleansUpAfterActiveTune(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	now := time.Unix(10_000, 0).UTC()
+	h.svc.now = func() time.Time { return now }
+	if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+		LibraryID: h.libraryID, MediaID: h.mediaID,
+		OriginURL: "https://origin.example.test/expiring", ExpiresAt: now.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	active, live, admitted := h.svc.acquireLiveStream(h.mediaID)
+	if !live || !admitted {
+		t.Fatal("live registration was not admitted")
+	}
+	now = now.Add(2 * time.Minute)
+	if !h.svc.Registered(h.mediaID) {
+		t.Fatal("active tune was evicted before completion")
+	}
+	h.svc.releaseLiveStream(active)
+	if h.svc.Registered(h.mediaID) {
+		t.Fatal("expired registration retained secrets after tune completion")
+	}
+}
+
+func TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	now := time.Unix(15_000, 0).UTC()
+	h.svc.now = func() time.Time { return now }
+	var callbacks []func()
+	h.svc.afterFunc = func(_ time.Duration, callback func()) *time.Timer {
+		callbacks = append(callbacks, callback)
+		return time.AfterFunc(time.Hour, func() {})
+	}
+	for _, origin := range []string{"first", "replacement"} {
+		if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+			LibraryID: h.libraryID, MediaID: h.mediaID,
+			OriginURL: "https://origin.example.test/" + origin, ExpiresAt: now.Add(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(callbacks) != 2 {
+		t.Fatalf("expiry callbacks = %d, want 2", len(callbacks))
+	}
+	callbacks[0]()
+	if !h.svc.Registered(h.mediaID) {
+		t.Fatal("stale expiry callback deleted replacement generation")
+	}
+	callbacks[1]()
+	h.svc.mu.Lock()
+	_, retained := h.svc.slots[h.mediaID]
+	h.svc.mu.Unlock()
+	if retained {
+		t.Fatal("unused registration retained secrets after scheduled expiry")
+	}
+}
+
+func TestLiveRegistrationCloseClearsSecrets(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if h.svc.Registered(h.mediaID) {
+		t.Fatal("closed service retained live registration")
+	}
+}
+
+func TestLiveRegistrationCapacityEvictsIdleOldest(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	now := time.Unix(20_000, 0).UTC()
+	h.svc.mu.Lock()
+	h.svc.slots = make(map[store.MediaID]*streamSlot, maxLiveRegistrations)
+	for i := range maxLiveRegistrations {
+		mediaID := store.MediaID(fmt.Sprintf("live-capacity-%04d", i))
+		h.svc.slots[mediaID] = &streamSlot{
+			current: &stream{mediaID: mediaID, live: true, libraryID: h.libraryID, generation: 1, expiresAt: now.Add(time.Duration(i+1) * time.Second)},
+			changed: make(chan struct{}),
+		}
+	}
+	admitted := h.svc.makeLiveCapacityLocked()
+	_, oldestRetained := h.svc.slots["live-capacity-0000"]
+	remaining := len(h.svc.slots)
+	h.svc.mu.Unlock()
+	if !admitted || oldestRetained || remaining != maxLiveRegistrations-1 {
+		t.Fatalf("capacity eviction admitted=%v oldest=%v remaining=%d", admitted, oldestRetained, remaining)
+	}
+}
+
+func liveOriginCanary(t *testing.T) string {
+	t.Helper()
+	return "origin-" + strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+}
+
+func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
+	originCanary := "https://provider.invalid/path?opaque=" + liveOriginCanary(t)
+	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
+		Body: io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})), StatusCode: http.StatusPartialContent,
+		ContentType:  `application/octet-stream; origin="` + originCanary + `"`,
+		ContentRange: "bytes 000-003/004",
+		AcceptRanges: "BYTES",
+	}}, 0)
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), []byte{0x00, 0x01, 0x02, 0x03}) ||
+		rec.Header().Get("Content-Type") != "application/octet-stream" ||
+		rec.Header().Get("Content-Range") != "bytes 0-3/4" ||
+		rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("canonical live response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	if strings.Contains(fmt.Sprint(rec.Header()), originCanary) {
+		t.Fatalf("origin metadata reached client: %v", rec.Header())
+	}
+
+	h.svc.origin = fixedOrigin{scrape.OriginResponse{
+		Body: io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})), StatusCode: http.StatusPartialContent,
+		ContentType: "application/octet-stream", ContentRange: "bytes 0-3/4; origin=" + originCanary,
+	}}
+	rec = httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+	if rec.Code != http.StatusBadGateway || strings.Contains(fmt.Sprint(rec.Header()), originCanary) || strings.Contains(rec.Body.String(), originCanary) {
+		t.Fatalf("reflected range response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+}
+
+func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
+	originCanary := "https://provider.invalid/segment.ts?opaque=" + liveOriginCanary(t)
+	for _, contentType := range []string{
+		"application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
+		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
+		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl",
+		"audio/m3u", "audio/x-m3u", "audio/scpls", "audio/x-scpls",
+		"application/smil", "application/smil+xml", "video/smil",
+		"application/vnd.ms-asf", "video/x-ms-asf",
+	} {
+		t.Run(contentType, func(t *testing.T) {
+			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
+				Body: io.NopCloser(strings.NewReader("#EXTM3U\n" + originCanary)), StatusCode: http.StatusOK,
+				ContentType: contentType,
+			}}, 0)
+			rec := httptest.NewRecorder()
+			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), originCanary) {
+				t.Fatalf("playlist proxy = %d %q", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
+	originCanary := "https://provider.invalid/segment.ts?opaque=" + liveOriginCanary(t)
+	textCanary := liveOriginCanary(t)
+	for name, body := range map[string]string{
+		"extended m3u":          "\ufeff  #EXTM3U\n" + originCanary,
+		"pls":                   " [playlist]\nFile1=" + originCanary,
+		"bare URL":              "  " + originCanary + "\n",
+		"relative m3u":          "segment-one.ts\nsegment-two.ts\n",
+		"one-line relative m3u": "segment.ts?opaque=" + textCanary,
+		"xml asx":               `<?xml version="1.0"?><ASX><Entry><Ref href="` + originCanary + `"/></Entry></ASX>`,
+		"xml smil":              `<SMIL><body><video src="` + originCanary + `"/></body></SMIL>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
+				Body: io.NopCloser(strings.NewReader(body)), StatusCode: http.StatusOK,
+				ContentType: "audio/mpeg",
+			}}, 0)
+			rec := httptest.NewRecorder()
+			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), originCanary) || strings.Contains(rec.Body.String(), textCanary) {
+				t.Fatalf("disguised playlist proxy = %d %q", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+type decisiveBinaryBody struct{ reads int }
+
+func (b *decisiveBinaryBody) Read(p []byte) (int, error) {
+	b.reads++
+	if b.reads == 1 {
+		p[0] = 0xff
+		return 1, nil
+	}
+	return 0, errors.New("sniff read past decisive binary byte")
+}
+
+func (*decisiveBinaryBody) Close() error { return nil }
+
+func TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary(t *testing.T) {
+	body := &decisiveBinaryBody{}
+	buffered, ok := liveProxyMediaBody(body)
+	if !ok || body.reads != 1 {
+		t.Fatalf("binary sniff accepted=%v reads=%d, want true/1", ok, body.reads)
+	}
+	if err := buffered.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLiveReadV1SniffPreservesShortBinaryBody(t *testing.T) {
+	want := []byte{'G', 0x00}
+	buffered, ok := liveProxyMediaBody(io.NopCloser(strings.NewReader(string(want))))
+	if !ok {
+		t.Fatal("short binary body was refused")
+	}
+	got, err := io.ReadAll(buffered)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("short binary body = %v, %v", got, err)
+	}
+}
+
 // ensure the scrape engine satisfies OriginOpener (compile-time contract).
 var _ OriginOpener = (*scrape.Engine)(nil)
+var _ OriginHeadersOpener = (*scrape.Engine)(nil)
 
 // TestRetireKeepsArchiveOwnedByAnotherRow: a promotion that kept an existing
 // archive (another catalog row owns the file) must not lose it when the

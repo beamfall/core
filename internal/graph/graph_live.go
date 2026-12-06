@@ -204,7 +204,7 @@ func (h *Handler) encodeLiveCursor(cursor livePageCursor) (string, error) {
 		return "", err
 	}
 	plain := make([]byte, livePageCursorPlainBytes)
-	binary.BigEndian.PutUint16(plain[:2], uint16(len(payload)))
+	binary.BigEndian.PutUint16(plain[:2], uint16(len(payload))) //nolint:gosec // G115: len(payload) is bounded above by livePageCursorPlainBytes-2 (< math.MaxUint16)
 	copy(plain[2:], payload)
 	if _, err := rand.Read(plain[2+len(payload):]); err != nil {
 		return "", err
