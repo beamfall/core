@@ -141,7 +141,9 @@ rewrites that ID, so progress, grants, references, and caches remain attached. I
 window resolves both generations and writes both aliases. Before retirement, rollback swaps active
 and previous generations without changing Media IDs. Retirement first stages deletion of the old
 aliases and verifier transactionally, then durably removes the secret; a persistence failure rolls
-the deletion back. After successful retirement, rollback to that generation is impossible and
+the deletion back. A restart after the file replacement but before catalog commit treats the stale
+generation as unreachable and atomically clears its aliases, verifier, and cursor before that
+version can be reused. After successful retirement, rollback to that generation is impossible and
 recovery requires the verified pre-retirement Backup Set.
 
 LAN connector activation remains a separate release decision. The existence of this key lifecycle

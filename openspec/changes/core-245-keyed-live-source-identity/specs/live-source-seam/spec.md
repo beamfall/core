@@ -102,3 +102,8 @@ the previous key and aliases. A retired generation SHALL NOT be recoverable exce
 
 - **WHEN** every Live Source has an active alias and the previous generation is retired
 - **THEN** the previous secret and aliases are removed and rollback to it is refused
+
+#### Scenario: Crash between retirement durability boundaries
+
+- **WHEN** retirement durably removes the previous secret but crashes before its catalog deletion commits
+- **THEN** the next rotation atomically discards the unreachable generation's stale aliases before reusing its version

@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -35,16 +37,23 @@ func identityFilePath(st *Store) string {
 
 func TestLiveSourceIdentityDefeatsPublicEnumerationAndIsolatesScopes(t *testing.T) {
 	first := openLive(t)
-	const sameKey = "low-entropy-provider-key"
+	knownProvider := sha256.Sum256([]byte("hdhomerun\x00" + "00000000" + "\x00" + "1"))
+	sameKey := hex.EncodeToString(knownProvider[:])[:20]
 	ingestLive(t, first, liveTestLibrary, oneLiveSource(sameKey), nil)
 	firstID := storedLiveSourceID(t, first, liveTestLibrary, sameKey)
 	material, err := first.liveSourceIdentityMaterial(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := liveSourceMediaID(liveSourceIdentity(
-		material.active, material.scope, liveTestLibrary, liveTestPlugin, sameKey,
-	))
+	mac := hmac.New(sha256.New, material.active.key[:])
+	_, _ = mac.Write([]byte(liveSourceIdentityDomain))
+	for _, field := range []string{material.scope, string(liveTestLibrary), liveTestPlugin, liveSourceIdentitySchema, sameKey} {
+		var size [4]byte
+		binary.BigEndian.PutUint32(size[:], uint32(len(field)))
+		_, _ = mac.Write(size[:])
+		_, _ = mac.Write([]byte(field))
+	}
+	expected := MediaID("media-live-" + hex.EncodeToString(mac.Sum(nil)[:liveSourceIdentityPublicIDBytes]))
 	if firstID != expected {
 		t.Fatalf("stored id = %q, direct keyed derivation = %q", firstID, expected)
 	}
@@ -493,6 +502,54 @@ func TestLiveSourceIdentityMigrationContinuesWhileRolledBack(t *testing.T) {
 	}
 	if rolled, err := st.RollbackLiveSourceIdentityRotation(t.Context()); err != nil || rolled.ActiveVersion != 2 {
 		t.Fatalf("roll forward = %+v err=%v", rolled, err)
+	}
+}
+
+func TestLiveSourceIdentityRotationRecoversRetirementCrashWhileRolledBack(t *testing.T) {
+	st := openLive(t)
+	sources := []livesource.Source{
+		{Key: "crash-a", Number: "1", Locator: "a"},
+		{Key: "crash-b", Number: "2", Locator: "b"},
+		{Key: "crash-c", Number: "3", Locator: "c"},
+	}
+	ingestLive(t, st, liveTestLibrary, sources, nil)
+	want := storedLiveSourceID(t, st, liveTestLibrary, "crash-a")
+	if _, err := st.BeginLiveSourceIdentityRotation(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if step, err := st.MigrateLiveSourceIdentities(t.Context(), 10); err != nil || step.Migrated != 3 || step.More {
+		t.Fatalf("migration = %+v err=%v", step, err)
+	}
+	if rolled, err := st.RollbackLiveSourceIdentityRotation(t.Context()); err != nil || rolled.ActiveVersion != 1 || rolled.PreviousVersion != 2 {
+		t.Fatalf("rollback = %+v err=%v", rolled, err)
+	}
+
+	// Reproduce a process death after retirement durably removed Previous from
+	// the file but before its catalog transaction committed: v2 aliases, key
+	// verifier and completed cursor all survive while the file names only v1.
+	file, err := readLiveSourceIdentityFile(identityFilePath(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Previous = nil
+	if err := persistLiveSourceIdentityFile(identityFilePath(st), file); err != nil {
+		t.Fatal(err)
+	}
+
+	rotation, err := st.BeginLiveSourceIdentityRotation(t.Context())
+	if err != nil || rotation.ActiveVersion != 2 || rotation.PreviousVersion != 1 {
+		t.Fatalf("begin after retirement crash = %+v err=%v", rotation, err)
+	}
+	var stale int
+	if err := st.catalogR.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM live_source_identity_alias WHERE key_version = 2").Scan(&stale); err != nil || stale != 0 {
+		t.Fatalf("stale reused-generation aliases = %d err=%v", stale, err)
+	}
+	if step, err := st.MigrateLiveSourceIdentities(t.Context(), 10); err != nil || step.Migrated != 3 || step.More {
+		t.Fatalf("replacement generation migration = %+v err=%v", step, err)
+	}
+	if got := storedLiveSourceID(t, st, liveTestLibrary, "crash-a"); got != want {
+		t.Fatalf("crash recovery changed Media id: %q -> %q", want, got)
 	}
 }
 

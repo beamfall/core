@@ -488,14 +488,28 @@ func (s *Store) BeginLiveSourceIdentityRotation(ctx context.Context) (LiveSource
 	}
 	nextVersion := material.active.version + 1
 	// A crash before the new key file is published may leave only these
-	// non-authoritative rows. No file generation names nextVersion yet, so they
-	// are safe to clear before retrying the begin step.
-	if _, err := s.catalogW.ExecContext(ctx,
+	// non-authoritative rows. A crash after retirement published its key file
+	// but before the catalog transaction committed may also leave aliases for a
+	// now-unreachable nextVersion. No file generation names it, so all three
+	// row types are safe to clear atomically before reusing the version.
+	cleanupTx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	defer cleanupTx.Rollback()
+	if _, err := cleanupTx.ExecContext(ctx,
+		"DELETE FROM live_source_identity_alias WHERE key_version = ?", nextVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if _, err := cleanupTx.ExecContext(ctx,
 		"DELETE FROM live_source_identity_key WHERE key_version = ?", nextVersion); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
-	if _, err := s.catalogW.ExecContext(ctx,
+	if _, err := cleanupTx.ExecContext(ctx,
 		"DELETE FROM live_source_identity_migration WHERE key_version = ?", nextVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if err := cleanupTx.Commit(); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
 	var raw [liveSourceIdentityKeyBytes]byte
