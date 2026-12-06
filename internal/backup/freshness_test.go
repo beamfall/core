@@ -233,6 +233,9 @@ func TestTrustedAnchorRequiresStoreProvenanceAndExactIdentity(t *testing.T) {
 	if _, err := LoadTrustedFreshnessAnchor(context.Background(), testFreshnessStore{err: ErrFreshnessRecordNotFound}, claim.AuthorityID, claim.BackupID, verifier); !errors.Is(err, ErrFreshnessStateRequired) {
 		t.Fatalf("missing record self-anchored: %v", err)
 	}
+	if _, err := LoadTrustedFreshnessAnchor(context.Background(), testFreshnessStore{err: ErrFreshnessRecordNotFound}, claim.AuthorityID, claim.BackupID, verifier); !errors.Is(err, ErrFreshnessRecordNotFound) {
+		t.Fatalf("missing-record sentinel was lost: %v", err)
+	}
 }
 
 func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
@@ -270,6 +273,24 @@ func TestUnprotectedHistoricalRestoreRequiresExplicitAcknowledgment(t *testing.T
 	}
 	if _, err := AcknowledgeUnprotectedHistoricalRestore(RestoreFreshnessMode(99)); !errors.Is(err, ErrFreshnessStateRequired) {
 		t.Fatalf("unknown unanchored restore mode error = %v", err)
+	}
+}
+
+func TestAnchoredHistoricalRestoreRequiresOpaqueAuthorization(t *testing.T) {
+	claim, privateKey, verifier := testFreshnessFixture(t, 2, 3, bbk1VersionV1, "current")
+	envelope := testRawEnvelopeV1()
+	claim.EnvelopeSHA256 = sha256.Sum256(envelope)
+	receipt := signFreshnessReceipt(t, claim, privateKey)
+	store := testFreshnessStore{receipt: receipt}
+	if _, err := VerifyAndAuthorizeHistoricalRestore(context.Background(), receipt, store, verifier, claim.AuthorityID, claim.BackupID, bytes.NewReader(envelope), UnprotectedHistoricalAuthorization{}); !errors.Is(err, ErrFreshnessStateRequired) {
+		t.Fatalf("zero historical authorization accepted: %v", err)
+	}
+	authorization, err := AcknowledgeUnprotectedHistoricalRestore(RestoreHistoricalExplicit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyAndAuthorizeHistoricalRestore(context.Background(), receipt, store, verifier, claim.AuthorityID, claim.BackupID, bytes.NewReader(envelope), authorization); err != nil {
+		t.Fatalf("explicit historical authorization rejected: %v", err)
 	}
 }
 

@@ -278,7 +278,7 @@ func LoadTrustedFreshnessAnchor(ctx context.Context, store TrustedFreshnessStore
 	}
 	receipt, err := store.Load(ctx, authorityID, backupID)
 	if err != nil {
-		return TrustedFreshnessAnchor{}, fmt.Errorf("%w: %v", ErrFreshnessStateRequired, err)
+		return TrustedFreshnessAnchor{}, fmt.Errorf("%w: %w", ErrFreshnessStateRequired, err)
 	}
 	verified, err := VerifyFreshnessReceipt(ctx, receipt, verifier)
 	if err != nil || verified.Claim().AuthorityID != authorityID || verified.Claim().BackupID != backupID {
@@ -371,8 +371,8 @@ func VerifyAndAuthorizeFreshRestore(
 // VerifyAndAuthorizeHistoricalRestore is the separate anchored recovery path.
 // It still derives envelope facts from bytes and requires deliberate historical
 // mode. Callers must never persist its result over the newer anchor.
-func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt FreshnessReceipt, store TrustedFreshnessStore, verifier FreshnessProofVerifier, authorityID, backupID string, envelope io.Reader, mode RestoreFreshnessMode) (VerifiedFreshnessReceipt, error) {
-	if mode != RestoreHistoricalExplicit {
+func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt FreshnessReceipt, store TrustedFreshnessStore, verifier FreshnessProofVerifier, authorityID, backupID string, envelope io.Reader, authorization UnprotectedHistoricalAuthorization) (VerifiedFreshnessReceipt, error) {
+	if !authorization.acknowledged {
 		return VerifiedFreshnessReceipt{}, ErrFreshnessStateRequired
 	}
 	anchor, err := LoadTrustedFreshnessAnchor(ctx, store, authorityID, backupID, verifier)
@@ -387,7 +387,7 @@ func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt F
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
-	if err := authorizeFreshRestore(candidate, anchor.verified, envelopeFreshness{BackupID: backupID, Version: version, SHA256: digest}, mode); err != nil {
+	if err := authorizeFreshRestore(candidate, anchor.verified, envelopeFreshness{BackupID: backupID, Version: version, SHA256: digest}, RestoreHistoricalExplicit); err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
 	return candidate, nil
