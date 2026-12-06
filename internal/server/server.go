@@ -1142,6 +1142,8 @@ func (s *Server) SetObservability(observability ObservabilityController) {
 // before enabling a control. They are protocol features, not power-tool
 // capabilities, so they stay out of the capability registry and compat policy.
 // "scan-preview" is the Graph scanPreview/commitScanPreview pair (CORE-1054).
+// `live-read-v1` is reserved by the CORE-243 policy, but MUST NOT be advertised
+// until Core has a production Live Source tune/proxy path and end-to-end proof.
 var serverFeatures = []string{"scan-preview"}
 
 // health answers liveness and readiness in one document. Liveness

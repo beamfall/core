@@ -33,6 +33,8 @@ Generated machine-readable API references live beside the API reference as `llms
 ## Understand the system
 
 - [Architecture and dependency rules](architecture/ARCHITECTURE.md)
+- [Store-normalized Live TV playback](architecture/store-normalized-live-playback.md) (CORE-243
+  App Store/Google Play policy)
 - [Testing architecture](architecture/TESTING.md)
 - [Server text localization](architecture/server-text-localization.md) (who localizes server text)
 - [Domain-language index](../CONTEXT.md)

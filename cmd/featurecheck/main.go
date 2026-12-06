@@ -22,8 +22,10 @@
 // is any target but `server`, is supported (in `applies` and proven), planned
 // (in `applies`, not yet proven), unsupported (an `unsupported:` reason) or
 // undecided (none of these). A feature may also name the ticket that tracks a
-// planned cell (`tickets:`) and the release a surface ships it from
-// (`release:`). The ratchet caps undecided and unticketed cells per surface.
+// planned cell (`tickets:`), the release a surface ships it from (`release:`),
+// and the distribution channels that carry it (`distributions:`). Platform
+// applicability never implies App Store, Google Play or direct availability.
+// The ratchet caps undecided and unticketed cells per surface.
 //
 //	go run ./cmd/featurecheck -release 1.0                 # release feature gate (strict)
 //	go run ./cmd/featurecheck -release 1.0 -report         # progress per surface, exit 0
@@ -60,7 +62,14 @@ const registryPath = "testing/features.yaml"
 const serverTarget = "server"
 
 // decisionBlocks are the per-feature `surface: value` block fields.
-var decisionBlocks = []string{"unsupported", "tickets", "release"}
+var decisionBlocks = []string{"unsupported", "tickets", "release", "distributions"}
+
+var distributionChannels = map[string]bool{
+	"app-store":   true,
+	"direct":      true,
+	"google-play": true,
+	"web":         true,
+}
 
 var (
 	ticketRE        = regexp.MustCompile(`^[A-Z][A-Z0-9]*-[0-9]+$`)
@@ -75,11 +84,13 @@ type feature struct {
 	adr     []string
 	applies []string
 	status  string
-	// unsupported, tickets and release map a surface to its reason, ticket ID
-	// or first release. Nil when the block is absent.
-	unsupported map[string]string
-	tickets     map[string]string
-	release     map[string]string
+	// unsupported, tickets, release and distributions map a surface to its
+	// reason, ticket ID, first release or one-line distribution-channel list.
+	// Nil when the block is absent.
+	unsupported   map[string]string
+	tickets       map[string]string
+	release       map[string]string
+	distributions map[string]string
 }
 
 func (f *feature) block(name string) *map[string]string {
@@ -88,8 +99,10 @@ func (f *feature) block(name string) *map[string]string {
 		return &f.unsupported
 	case "tickets":
 		return &f.tickets
-	default:
+	case "release":
 		return &f.release
+	default:
+		return &f.distributions
 	}
 }
 
@@ -646,7 +659,8 @@ func scanMarkers(dir, ext string) map[string]bool {
 // parseRegistry reads the regular subset of testing/features.yaml: the
 // top-level schema version, `targets: [...]` and `fullParity: [...]` flow
 // lists, plus each feature's required scalar/list fields and its optional
-// `unsupported:`, `tickets:` and `release:` blocks of `surface: value` lines.
+// `unsupported:`, `tickets:`, `release:` and `distributions:` blocks of
+// `surface: value` lines.
 // It is intentionally minimal (no YAML dependency — the project is
 // stdlib-only) and fail-closed against the scanner target vocabulary that
 // makes registry cells assessable.
@@ -846,8 +860,10 @@ func blockStart(trimmed string) (name string, inline, ok bool) {
 
 // validateDecisions enforces the ADR-0237 surface-decision rules: blocks name
 // surfaces only; an unsupported surface has a reason and is not in applies; a
-// ticket or release names a surface in applies; values are well formed; and an
-// exclusion on a full-parity surface records the owner's dated decision.
+// ticket, release or distribution names a surface in applies; values are well
+// formed; and an exclusion on a full-parity surface records the owner's dated
+// decision. A distributions block is complete when present so a platform claim
+// cannot silently stand in for an App Store, Google Play or direct claim.
 func validateDecisions(registryTargets map[string]bool, fullParity []string, features []feature) error {
 	if duplicate, ok := firstDuplicate(fullParity); ok {
 		return fmt.Errorf("registry has duplicate fullParity surface %q", duplicate)
@@ -891,6 +907,32 @@ func validateDecisions(registryTargets map[string]bool, fullParity []string, fea
 					if !releaseRE.MatchString(value) {
 						return fmt.Errorf("feature %q release %q for %q is not a version (want X.Y or X.Y.Z)", f.id, value, surface)
 					}
+				case "distributions":
+					if !applies[surface] {
+						return fmt.Errorf("feature %q has distributions for %q, which is not in applies", f.id, surface)
+					}
+					if !strings.HasPrefix(value, "[") || !strings.HasSuffix(value, "]") {
+						return fmt.Errorf("feature %q distributions for %q must be a one-line flow list `[channel, ...]`, got %q", f.id, surface, value)
+					}
+					channels := parseFlowList(value)
+					if len(channels) == 0 {
+						return fmt.Errorf("feature %q distributions for %q has no channels", f.id, surface)
+					}
+					if duplicate, ok := firstDuplicate(channels); ok {
+						return fmt.Errorf("feature %q distributions for %q has duplicate channel %q", f.id, surface, duplicate)
+					}
+					for _, channel := range channels {
+						if !distributionChannels[channel] {
+							return fmt.Errorf("feature %q distributions for %q names unknown channel %q", f.id, surface, channel)
+						}
+					}
+				}
+			}
+		}
+		if f.distributions != nil {
+			for _, surface := range f.applies {
+				if surface != serverTarget && f.distributions[surface] == "" {
+					return fmt.Errorf("feature %q distributions omits applicable surface %q", f.id, surface)
 				}
 			}
 		}
