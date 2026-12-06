@@ -81,7 +81,10 @@ func encryptedSessionRefusal(secure *EncryptedSource, durationSeconds int, burnS
 // FFmpeg against it. The run's token lives exactly as long as the process: the
 // reaper revokes it on exit, and an endpoint failure kills the process.
 func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, error) {
-	session, run := start.session, start.run
+	s.mu.Lock()
+	session := start.session
+	s.mu.Unlock()
+	run := start.run
 	starter, ok := s.transcoder.(encryptedTranscoder)
 	if !ok {
 		return nil, ErrEncryptedLiveUnavailable

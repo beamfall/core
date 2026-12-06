@@ -469,6 +469,7 @@ type hlsSession struct {
 	live       *encderiv.LiveSession
 	upload     *encderiv.LiveSession
 	revokeDone chan struct{}
+	dirMu      sync.RWMutex
 }
 
 // beyondSourceEndLocked reports whether a segment starts at or past the known
@@ -2158,8 +2159,10 @@ func (s *Sessions) rungArtifactReady(session *hlsSession, path string) bool {
 }
 
 func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, error) {
+	s.mu.Lock()
 	session := start.session
 	rungDir := filepath.Join(session.dir, rung.ID)
+	s.mu.Unlock()
 	if session.secure != nil {
 		return s.startEncryptedRung(ctx, start, rung, segment)
 	}
@@ -2292,10 +2295,11 @@ func (s *Sessions) maybePauseAhead(run *encoderRun) {
 		return
 	}
 	s.mu.Lock()
-	stillActive := run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
+	session = run.session
+	stillActive := session != nil && session.proc == run.proc && session.run == run && session.state == sessionRunning
 	if stillActive {
-		s.transitionLocked(run.session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
-		stillActive = frontier-run.session.requestedFrontier >= encodeAheadHighWater
+		s.transitionLocked(session, advanceFrontier{run: run, rungID: rungID, base: base, scanned: frontier})
+		stillActive = frontier-session.requestedFrontier >= encodeAheadHighWater
 	}
 	s.mu.Unlock()
 	if !stillActive || run.waiting.Load() > 0 {

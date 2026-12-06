@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"slices"
 	"time"
@@ -43,9 +44,19 @@ func roundUpMicros(num, den int64) (time.Duration, bool) {
 	if den <= 0 || num <= 0 {
 		return 0, num == 0 && den > 0
 	}
-	// ceil(num * 1e6 / den) without overflow for normal media durations.
-	us := (num*1_000_000 + den - 1) / den
-	if us < 0 {
+	// ceil(num * 1e6 / den) without int64 or time.Duration overflow:
+	// num = q*den + r  =>  ceil(num*1e6/den) = q*1e6 + ceil(r*1e6/den).
+	const maxMicros = math.MaxInt64 / int64(time.Microsecond)
+	q := num / den
+	r := num % den
+	if q > maxMicros/1_000_000 {
+		return 0, false
+	}
+	hi, lo := bits.Mul64(uint64(r), 1_000_000)           //nolint:gosec // G115: num > 0 and den > 0 guarantee r >= 0
+	addLo, carry := bits.Add64(lo, uint64(den-1), 0)     //nolint:gosec // G115: den > 0 guarantees den-1 >= 0
+	remUs, _ := bits.Div64(hi+carry, addLo, uint64(den)) //nolint:gosec // G115: den > 0
+	us := q*1_000_000 + int64(remUs)                     //nolint:gosec // G115: r < den guarantees remUs <= 1_000_000
+	if us < 0 || us > maxMicros {
 		return 0, false
 	}
 	return time.Duration(us) * time.Microsecond, true
@@ -317,25 +328,29 @@ func parseMP4VideoTrak(trak []byte) ([]time.Duration, time.Duration, bool) {
 			return nil, 0, false
 		}
 		for sampleIdx < syncSample {
-			step := syncSample - sampleIdx
-			if sttsIdx >= len(stts) {
-				return nil, 0, false
+			for sttsRem <= 0 {
+				sttsIdx++
+				if sttsIdx >= len(stts) {
+					return nil, 0, false
+				}
+				sttsRem = stts[sttsIdx].count
 			}
+			step := syncSample - sampleIdx
 			if sttsRem < step {
 				step = sttsRem
 			}
 			dts += step * stts[sttsIdx].delta
 			sampleIdx += step
 			sttsRem -= step
-			for sttsRem == 0 && sttsIdx+1 < len(stts) {
-				sttsIdx++
-				sttsRem = stts[sttsIdx].count
-			}
 			if len(ctts) > 0 {
 				adv := step
 				for adv > 0 {
-					if cttsIdx >= len(ctts) {
-						return nil, 0, false
+					for cttsRem <= 0 {
+						cttsIdx++
+						if cttsIdx >= len(ctts) {
+							return nil, 0, false
+						}
+						cttsRem = ctts[cttsIdx].count
 					}
 					take := adv
 					if cttsRem < take {
@@ -343,17 +358,17 @@ func parseMP4VideoTrak(trak []byte) ([]time.Duration, time.Duration, bool) {
 					}
 					adv -= take
 					cttsRem -= take
-					for cttsRem == 0 && cttsIdx+1 < len(ctts) {
-						cttsIdx++
-						cttsRem = ctts[cttsIdx].count
-					}
 				}
 			}
 		}
 		pts := dts - mediaStartOffset
 		if len(ctts) > 0 {
-			if cttsIdx >= len(ctts) {
-				return nil, 0, false
+			for cttsRem <= 0 {
+				cttsIdx++
+				if cttsIdx >= len(ctts) {
+					return nil, 0, false
+				}
+				cttsRem = ctts[cttsIdx].count
 			}
 			pts += ctts[cttsIdx].offset
 		}
