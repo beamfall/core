@@ -48,9 +48,13 @@ the default is 50 and the maximum is 200.
 
 ## 5. Graceful degradation
 
-Fuzzy scoring runs in Go, so the SQL scan is capped at `fuzzySearchScanLimit = 5000` rows per source
-(applied as a `LIMIT` on the visibility-filtered, `title`-ordered query). Large libraries therefore
-degrade to a bounded, deterministic candidate window instead of an unbounded full-table fuzzy scan.
+Fuzzy scoring runs in Go, so each SQL search phase has one global
+`fuzzySearchScanLimit = 5000`-row budget. Public catalog rows form one partition and each visible,
+unsealed Encrypted Library forms another; the budget is divided deterministically and fairly across
+those partitions before their queries run. Every admitted partition receives work, while more than
+5000 visible partitions is refused instead of silently starving later Libraries. Large or highly
+partitioned catalogs therefore degrade to a bounded, deterministic candidate window instead of
+multiplying 5000 rows of work and memory by the Encrypted-Library count.
 
 ## Verification
 

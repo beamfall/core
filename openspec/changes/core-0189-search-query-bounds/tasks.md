@@ -2,6 +2,7 @@
 
 - [x] 1.1 Add the shared raw-input Unicode query budget and apply it before normalization at every interactive network boundary.
 - [x] 1.2 Preserve trusted import and migration matching paths.
+- [x] 1.3 Divide catalog candidate windows across visible storage planes under one global budget.
 
 ## 2. Verification
 

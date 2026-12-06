@@ -36,3 +36,15 @@ including performer, studio and category-style Entity kinds.
 - **WHEN** an interactive query contains more than 200 whitespace characters that trimming would
   otherwise remove
 - **THEN** the server rejects it before trimming or dispatching search work
+
+### Requirement: Candidate work is globally bounded across catalog planes
+
+Each interactive catalog search phase SHALL admit at most 5000 candidates in aggregate across the
+public catalog and every visible, unsealed Encrypted Library. The budget SHALL be divided
+deterministically so every admitted visible plane receives work; a request spanning more planes
+than the budget SHALL fail rather than silently omitting later planes.
+
+#### Scenario: Search spans many Encrypted Libraries
+
+- **WHEN** an interactive search spans multiple visible, unsealed Encrypted Libraries
+- **THEN** their per-plane candidate windows sum to at most 5000 and differ by at most one candidate
