@@ -29,6 +29,8 @@ func (s *EncryptedStore) lock(ctx context.Context) (*storeLock, error) {
 		return nil, err
 	}
 	lock := &storeLock{file: file}
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		lockErr := windows.LockFileEx(
 			windows.Handle(file.Fd()),
@@ -49,15 +51,11 @@ func (s *EncryptedStore) lock(ctx context.Context) (*storeLock, error) {
 			_ = file.Close()
 			return nil, ErrStoreUnavailable
 		}
-		timer := time.NewTimer(5 * time.Millisecond)
 		select {
 		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
 			_ = file.Close()
 			return nil, errors.Join(ErrStoreUnavailable, ctx.Err())
-		case <-timer.C:
+		case <-ticker.C:
 		}
 	}
 }

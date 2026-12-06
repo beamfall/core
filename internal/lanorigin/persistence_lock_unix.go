@@ -23,6 +23,8 @@ func (s *EncryptedStore) lock(ctx context.Context) (*storeLock, error) {
 	if err != nil {
 		return nil, err
 	}
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
 	for {
 		lockErr := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if lockErr == nil {
@@ -32,15 +34,11 @@ func (s *EncryptedStore) lock(ctx context.Context) (*storeLock, error) {
 			_ = file.Close()
 			return nil, ErrStoreUnavailable
 		}
-		timer := time.NewTimer(5 * time.Millisecond)
 		select {
 		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
 			_ = file.Close()
 			return nil, errors.Join(ErrStoreUnavailable, ctx.Err())
-		case <-timer.C:
+		case <-ticker.C:
 		}
 	}
 }
