@@ -9,7 +9,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/beamfall/core/internal/serverrole"
@@ -313,9 +313,8 @@ func liveSourceIdentity(key liveSourceIdentityDecodedKey, scope string, libraryI
 	mac := hmac.New(sha256.New, key.key[:])
 	_, _ = mac.Write([]byte(liveSourceIdentityDomain))
 	for _, field := range []string{scope, string(libraryID), pluginID, liveSourceIdentitySchema, sourceKey} {
-		var size [4]byte
-		binary.BigEndian.PutUint32(size[:], uint32(len(field)))
-		_, _ = mac.Write(size[:])
+		_, _ = io.WriteString(mac, strconv.Itoa(len(field)))
+		_, _ = mac.Write([]byte{0})
 		_, _ = mac.Write([]byte(field))
 	}
 	var identity [sha256.Size]byte
@@ -326,10 +325,11 @@ func liveSourceIdentity(key liveSourceIdentityDecodedKey, scope string, libraryI
 func liveSourceIdentityKeyCheck(key liveSourceIdentityDecodedKey, scope string) [sha256.Size]byte {
 	mac := hmac.New(sha256.New, key.key[:])
 	_, _ = mac.Write([]byte(liveSourceIdentityKeyCheckDomain))
-	_, _ = mac.Write([]byte(scope))
-	var version [8]byte
-	binary.BigEndian.PutUint64(version[:], uint64(key.version))
-	_, _ = mac.Write(version[:])
+	for _, field := range []string{scope, strconv.Itoa(key.version)} {
+		_, _ = io.WriteString(mac, strconv.Itoa(len(field)))
+		_, _ = mac.Write([]byte{0})
+		_, _ = mac.Write([]byte(field))
+	}
 	var check [sha256.Size]byte
 	copy(check[:], mac.Sum(nil))
 	return check

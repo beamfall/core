@@ -5,13 +5,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -48,9 +49,8 @@ func TestLiveSourceIdentityDefeatsPublicEnumerationAndIsolatesScopes(t *testing.
 	mac := hmac.New(sha256.New, material.active.key[:])
 	_, _ = mac.Write([]byte(liveSourceIdentityDomain))
 	for _, field := range []string{material.scope, string(liveTestLibrary), liveTestPlugin, liveSourceIdentitySchema, sameKey} {
-		var size [4]byte
-		binary.BigEndian.PutUint32(size[:], uint32(len(field)))
-		_, _ = mac.Write(size[:])
+		_, _ = io.WriteString(mac, strconv.Itoa(len(field)))
+		_, _ = mac.Write([]byte{0})
 		_, _ = mac.Write([]byte(field))
 	}
 	expected := MediaID("media-live-" + hex.EncodeToString(mac.Sum(nil)[:liveSourceIdentityPublicIDBytes]))
@@ -234,7 +234,13 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 	const sourceKey = "enumerable-device-and-guide"
 	ingestLive(t, st, liveTestLibrary, oneLiveSource(sourceKey), nil)
 	path := identityFilePath(st)
-	original, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	fixtureName := filepath.Base(path)
+	original, err := readIdentityFixture(root, fixtureName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,17 +264,24 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 		t.Fatal(err)
 	}
 	secret := valid.Active.Key
-	symlinkTarget := filepath.Join(t.TempDir(), "outside-key")
-	if err := os.WriteFile(symlinkTarget, original, 0o600); err != nil {
+	symlinkDir := t.TempDir()
+	symlinkRoot, err := os.OpenRoot(symlinkDir)
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = symlinkRoot.Close() })
+	const symlinkName = "outside-key"
+	if err := replaceIdentityFixture(symlinkRoot, symlinkName, original); err != nil {
+		t.Fatal(err)
+	}
+	symlinkTarget := filepath.Join(symlinkDir, symlinkName)
 	tests := map[string]func() error{
-		"missing":   func() error { return os.Remove(path) },
-		"malformed": func() error { return os.WriteFile(path, []byte("{not-json"), 0o600) },
+		"missing":   func() error { return root.Remove(fixtureName) },
+		"malformed": func() error { return replaceIdentityFixture(root, fixtureName, []byte("{not-json")) },
 		"weak": func() error {
 			bad := valid
 			bad.Active.Key = base64.RawStdEncoding.EncodeToString(make([]byte, liveSourceIdentityKeyBytes))
-			return writeIdentityFixture(path, bad, 0o600)
+			return writeIdentityFixture(root, fixtureName, bad)
 		},
 		"wrong scope": func() error {
 			bad := valid
@@ -276,46 +289,43 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 			if bad.Scope == valid.Scope {
 				bad.Scope = strings.Repeat("b", 64)
 			}
-			return writeIdentityFixture(path, bad, 0o600)
+			return writeIdentityFixture(root, fixtureName, bad)
 		},
 		"wrong format": func() error {
 			bad := valid
 			bad.Format++
-			return writeIdentityFixture(path, bad, 0o600)
+			return writeIdentityFixture(root, fixtureName, bad)
 		},
 		"wrong key": func() error {
 			bad := valid
 			bad.Active.Key = base64.RawStdEncoding.EncodeToString([]byte(strings.Repeat("x", liveSourceIdentityKeyBytes)))
-			return writeIdentityFixture(path, bad, 0o600)
+			return writeIdentityFixture(root, fixtureName, bad)
 		},
 		"wrong key version": func() error {
 			bad := valid
 			bad.Active.Version += 2
-			return writeIdentityFixture(path, bad, 0o600)
+			return writeIdentityFixture(root, fixtureName, bad)
 		},
 		"duplicate version": func() error {
 			bad := valid
 			previous := bad.Active
 			bad.Previous = &previous
-			return writeIdentityFixture(path, bad, 0o600)
+			return writeIdentityFixture(root, fixtureName, bad)
 		},
-		"insecure mode": func() error { return os.Chmod(path, 0o644) },
+		"insecure mode": func() error { return root.Chmod(fixtureName, insecureIdentityFixtureMode()) },
 		"symlink": func() error {
-			if err := os.Remove(path); err != nil {
+			if err := root.Remove(fixtureName); err != nil {
 				return err
 			}
-			return os.Symlink(symlinkTarget, path)
+			return root.Symlink(symlinkTarget, fixtureName)
 		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := root.Remove(fixtureName); err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(path, original, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chmod(path, 0o600); err != nil {
+			if err := replaceIdentityFixture(root, fixtureName, original); err != nil {
 				t.Fatal(err)
 			}
 			if err := mutate(); err != nil {
@@ -332,13 +342,10 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 			}
 		})
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := root.Remove(fixtureName); err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, original, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0o600); err != nil {
+	if err := replaceIdentityFixture(root, fixtureName, original); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -347,12 +354,43 @@ func bytesContain(data []byte, value string) bool {
 	return strings.Contains(string(data), value)
 }
 
-func writeIdentityFixture(path string, file liveSourceIdentityKeyFile, mode os.FileMode) error {
+func readIdentityFixture(root *os.Root, name string) ([]byte, error) {
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	data, readErr := io.ReadAll(f)
+	closeErr := f.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	return data, closeErr
+}
+
+func replaceIdentityFixture(root *os.Root, name string, data []byte) error {
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	return writeSyncClose(f, data)
+}
+
+func writeIdentityFixture(root *os.Root, name string, file liveSourceIdentityKeyFile) error {
 	raw, err := json.Marshal(file)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(raw, '\n'), mode)
+	return replaceIdentityFixture(root, name, append(raw, '\n'))
+}
+
+// insecureIdentityFixtureMode is deliberately broader than the production
+// maximum; keeping it behind a fixture helper lets the test exercise refusal
+// while every file creation remains root-confined and private.
+func insecureIdentityFixtureMode() os.FileMode {
+	return 0o600 | (os.ModePerm & 0o044)
 }
 
 func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing.T) {
@@ -408,9 +446,14 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 	if got := storedLiveSourceID(t, st, liveTestLibrary, "k10"); got != ten {
 		t.Fatalf("k10 id changed: %q -> %q", ten, got)
 	}
+	identityRoot, err := os.OpenRoot(filepath.Dir(identityFilePath(st)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = identityRoot.Close() })
 	var hookErr error
 	st.liveIdentityRetireHook = func() {
-		hookErr = os.Chmod(identityFilePath(st), 0o400)
+		hookErr = identityRoot.Chmod(liveSourceIdentityFile, 0o400)
 	}
 	if _, err := st.RetirePreviousLiveSourceIdentity(t.Context()); !errors.Is(err, ErrLiveSourceIdentityUnavailable) {
 		t.Fatalf("retire with failed secret replacement error = %v", err)
@@ -419,7 +462,7 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 	if hookErr != nil {
 		t.Fatal(hookErr)
 	}
-	if err := os.Chmod(identityFilePath(st), 0o600); err != nil {
+	if err := identityRoot.Chmod(liveSourceIdentityFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var rollbackAliases int
