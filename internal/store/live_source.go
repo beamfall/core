@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -92,13 +90,6 @@ type liveLineupChanges struct {
 	trashed  []MediaID
 }
 
-// liveSourceMediaID derives a Live Source's stable Media ID from its Library
-// and key, so every ingest of the same lineup keeps the same Media.
-func liveSourceMediaID(libraryID LibraryID, key string) MediaID {
-	sum := sha256.Sum256([]byte(string(libraryID) + "\x00" + key))
-	return MediaID("media-live-" + hex.EncodeToString(sum[:])[:20])
-}
-
 // ReplaceLiveLineup stores one ingest of a live Library: the normalized
 // lineup as live, file-less Media and the Schedule Slots inside window. It
 // replaces the Library's previous lineup and slots in one transaction and
@@ -136,6 +127,11 @@ func (s *Store) ReplaceLiveLineup(ctx context.Context, libraryID LibraryID, sour
 		return LiveLineupResult{}, ValidationError(err.Error())
 	}
 
+	// Key first-use, alias resolution and rotation share this lock. Keeping it
+	// through the catalog commit prevents two concurrent first ingests from
+	// observing different generations or minting divergent identities.
+	s.liveIdentityMu.Lock()
+	defer s.liveIdentityMu.Unlock()
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if err := s.guardLocked(); err != nil {
@@ -184,7 +180,12 @@ func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, li
 		return LiveLineupResult{}, changes, err
 	}
 	defer tx.Rollback()
-	if err := liveLibraryTargetTx(ctx, tx, libraryID); err != nil {
+	pluginID, err := liveLibraryTargetTx(ctx, tx, libraryID)
+	if err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	material, err := s.liveSourceIdentityMaterial(ctx)
+	if err != nil {
 		return LiveLineupResult{}, changes, err
 	}
 
@@ -196,11 +197,26 @@ func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, li
 	ids := make(map[string]MediaID, len(lineup))
 	nowMillis := timeToMillis(now)
 	for position, src := range lineup {
-		id := liveSourceMediaID(libraryID, src.Key)
+		id, err := resolveLiveSourceIdentityTx(ctx, tx, material, libraryID, pluginID, src.Key)
+		if err != nil {
+			return LiveLineupResult{}, changes, err
+		}
 		ids[src.Key] = id
 		isNew, restored, err := upsertLiveSourceTx(ctx, tx, libraryID, id, src, position)
 		if err != nil {
 			return LiveLineupResult{}, changes, err
+		}
+		activeIdentity := liveSourceIdentity(material.active, material.scope, libraryID, pluginID, src.Key)
+		if err := insertLiveSourceIdentityAliasTx(ctx, tx, id, material.active.version, activeIdentity); err != nil {
+			return LiveLineupResult{}, changes, err
+		}
+		// A source first seen during a rotation also receives the previous alias,
+		// so rollback remains a metadata-only generation swap.
+		if material.previous != nil {
+			previousIdentity := liveSourceIdentity(*material.previous, material.scope, libraryID, pluginID, src.Key)
+			if err := insertLiveSourceIdentityAliasTx(ctx, tx, id, material.previous.version, previousIdentity); err != nil {
+				return LiveLineupResult{}, changes, err
+			}
 		}
 		switch {
 		case isNew:
@@ -284,27 +300,32 @@ func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, li
 // trashed, Encrypted (ADR-0244 D7), or holding file-backed Media. Core has no
 // Library kind for live, so a Library with any Media that is not live is the
 // one case the store can tell is not a live Library.
-func liveLibraryTargetTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) error {
+func liveLibraryTargetTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) (string, error) {
 	var encrypted int
-	err := tx.QueryRowContext(ctx, "SELECT encrypted FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&encrypted)
+	var pluginID sql.NullString
+	err := tx.QueryRowContext(ctx,
+		"SELECT encrypted, plugin_id FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&encrypted, &pluginID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ValidationError("library not found")
+		return "", ValidationError("library not found")
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if encrypted != 0 {
-		return ErrEncryptedLiveLibrary
+		return "", ErrEncryptedLiveLibrary
 	}
 	var fileBacked bool
 	if err := tx.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM media WHERE library_id = ? AND live = 0)", libraryID).Scan(&fileBacked); err != nil {
-		return err
+		return "", err
 	}
 	if fileBacked {
-		return ErrNotLiveLibrary
+		return "", ErrNotLiveLibrary
 	}
-	return nil
+	if !pluginID.Valid || pluginID.String == "" {
+		return "", ValidationError("live Library must be bound to a plugin provider")
+	}
+	return pluginID.String, nil
 }
 
 func liveSourceIDsTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) (map[MediaID]struct{}, error) {

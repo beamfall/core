@@ -1,12 +1,15 @@
 # Runbook: Key lifecycle
 
-Custody, rotation, and compromise response for encrypted-library, signing, and stream-token keys.
+Custody, rotation, and compromise response for encrypted-library, Live Source identity, signing,
+and stream-token keys.
 
 ## Keys in scope
 
 - Encrypted-library DEKs, KEKs, passphrases, and Recovery Keys (`internal/libencrypt`).
 - Stream-token signing material (`internal/streamtoken`; keys live in the secure store / `0600`
   files — never plaintext, inv. 5).
+- Live Source identity material (`<DataDir>/secrets/live-source-identity.json`; generated on first
+  Live Source ingest, directory `0700`, file `0600`).
 - Release/image signing custody (DEC-7: cosign keyless via GitHub OIDC — no long-lived signing key
   to custody for releases).
 
@@ -112,3 +115,30 @@ restore the pre-operation encrypted backup under the previous custody material.
 - Rotation cadence: every 12 months or immediately on suspected compromise.
 - Grace-window length: expire immediately on compromise; otherwise keep the prior `kid` valid only
   for the shortest deployed-token lifetime, then revoke it.
+
+## Live Source identity lifecycle
+
+Core projects a provider's opaque source key through a domain-separated HMAC bound to the catalog's
+random server scope, the Library, the Library's plugin/provider binding, and the source-key schema
+version. The 256-bit HMAC key is generated from the operating-system cryptographic random source on
+first ingest. Only the projected Media ID leaves the Store; neither the provider key nor identity
+key belongs in logs, support bundles, API responses, or diagnostics.
+
+The catalog scope and the key file are one recovery unit. Encrypted Backup Sets include the key
+file as protected operational identity state and the database snapshot carries the scope and
+versioned aliases. Restore both together. A database with Live Source aliases but no key, a key
+from another scope, malformed or weak key material, or owner permissions wider than `0700`/`0600`
+fails Live Source ingest closed. Do not create a replacement key: it cannot recover the old
+bindings.
+
+Rotation keeps exactly one prior generation. Start rotation, run bounded alias migration until it
+reports no remaining rows, then retire the prior generation. The alias migration maps the new HMAC
+to each existing canonical Media ID; it never rewrites that ID, so progress, grants, references,
+and caches remain attached. Ingest during the window resolves both generations and writes both
+aliases. Before retirement, rollback swaps active and previous generations without changing Media
+IDs. Retirement is refused until every Live Source has an active alias; after it removes the old
+secret, rollback to that generation is impossible and recovery requires the verified pre-retirement
+Backup Set.
+
+LAN connector activation remains a separate release decision. The existence of this key lifecycle
+does not itself activate a connector.
