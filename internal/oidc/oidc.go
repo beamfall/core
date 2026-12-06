@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -992,20 +991,16 @@ func parseJWK(entry jwkEntry) (parsedJWK, bool) {
 		}, true
 
 	case "EC":
-		var ecdhCurve ecdh.Curve
 		var ecCurve elliptic.Curve
 		var coordLen int
 		switch entry.Crv {
 		case "P-256":
-			ecdhCurve = ecdh.P256()
 			ecCurve = elliptic.P256()
 			coordLen = 32
 		case "P-384":
-			ecdhCurve = ecdh.P384()
 			ecCurve = elliptic.P384()
 			coordLen = 48
 		case "P-521":
-			ecdhCurve = ecdh.P521()
 			ecCurve = elliptic.P521()
 			coordLen = 66
 		default:
@@ -1023,19 +1018,16 @@ func parseJWK(entry jwkEntry) (parsedJWK, bool) {
 		uncompressed[0] = 0x04
 		copy(uncompressed[1:1+coordLen], xBytes)
 		copy(uncompressed[1+coordLen:], yBytes)
-		// ecdh.Curve.NewPublicKey checks curve membership and rejects the identity point.
-		if _, err := ecdhCurve.NewPublicKey(uncompressed); err != nil {
+		// ParseUncompressedPublicKey checks curve membership and rejects the identity point.
+		pub, err := ecdsa.ParseUncompressedPublicKey(ecCurve, uncompressed)
+		if err != nil {
 			return parsedJWK{}, false
 		}
 		return parsedJWK{
 			kid: entry.Kid,
 			alg: entry.Alg,
 			kty: entry.Kty,
-			pub: &ecdsa.PublicKey{
-				Curve: ecCurve,
-				X:     new(big.Int).SetBytes(xBytes),
-				Y:     new(big.Int).SetBytes(yBytes),
-			},
+			pub: pub,
 		}, true
 
 	case "OKP":

@@ -41,7 +41,7 @@ func TestValidateEndpointURL(t *testing.T) {
 		{name: "http localhost allowed with opt-in", raw: "http://localhost:8080", loopback: true},
 		{name: "http 127.0.0.1 allowed with opt-in", raw: "http://127.0.0.1:9000/dex", loopback: true},
 		{name: "http ipv6 loopback allowed with opt-in", raw: "http://[::1]:5556", loopback: true},
-		{name: "userinfo rejected", raw: "https://user:pass@auth.example.com", loopback: false, wantErr: ErrUnsafeEndpoint},
+		{name: "userinfo rejected", raw: "https://user:pass@auth.example.com", loopback: false, wantErr: ErrUnsafeEndpoint}, // #nosec G101 -- test URL fixture verifying userinfo rejection.
 		{name: "non-http scheme rejected", raw: "file:///etc/passwd", loopback: true, wantErr: ErrUnsafeEndpoint},
 		{name: "empty rejected", raw: "", loopback: false, wantErr: ErrUnsafeEndpoint},
 	}
@@ -108,7 +108,7 @@ func TestDiscoverAndExchange(t *testing.T) {
 		}
 		gotForm = r.PostForm
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(TokenResponse{
+		_ = json.NewEncoder(w).Encode(TokenResponse{ // #nosec G117 -- synthetic test token endpoint response.
 			AccessToken: "at-1",
 			TokenType:   "Bearer",
 			IDToken:     "header.payload.sig",
@@ -175,11 +175,12 @@ func TestDiscoverRejections(t *testing.T) {
 	t.Run("issuer mismatch", func(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			const wrongIssuer = "https://wrong-issuer.example.com"
 			_ = json.NewEncoder(w).Encode(DiscoveryMetadata{
-				Issuer:                "https://wrong-issuer.example.com",
-				AuthorizationEndpoint: "https://wrong-issuer.example.com/auth",
-				TokenEndpoint:         "https://wrong-issuer.example.com/token",
-				JWKSURI:               "https://wrong-issuer.example.com/jwks",
+				Issuer:                wrongIssuer,
+				AuthorizationEndpoint: wrongIssuer + "/auth",
+				TokenEndpoint:         wrongIssuer + "/token",
+				JWKSURI:               wrongIssuer + "/jwks",
 			})
 		}))
 		defer srv.Close()
@@ -297,7 +298,7 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rsa.GenerateKey: %v", err)
 	}
-	weakRSA, err := rsa.GenerateKey(rand.Reader, 1024)
+	weakRSA, err := rsa.GenerateKey(rand.Reader, 1024) // #nosec G403 -- intentionally weak 1024-bit RSA key to verify rejection of keys < 2048 bits.
 	if err != nil {
 		t.Fatalf("rsa.GenerateKey 1024: %v", err)
 	}
@@ -504,14 +505,20 @@ func rsaJWK(kid, alg string, pub *rsa.PublicKey) jwkEntry {
 
 func ecJWK(t *testing.T, kid, alg string, pub *ecdsa.PublicKey, coordLen int) jwkEntry {
 	t.Helper()
-	xb := make([]byte, coordLen)
-	yb := make([]byte, coordLen)
-	pub.X.FillBytes(xb)
-	pub.Y.FillBytes(yb)
+	raw, err := pub.Bytes()
+	if err != nil {
+		t.Fatalf("pub.Bytes: %v", err)
+	}
+	if len(raw) != 1+2*coordLen {
+		t.Fatalf("unexpected EC key length %d, want %d", len(raw), 1+2*coordLen)
+	}
+	xb := raw[1 : 1+coordLen]
+	yb := raw[1+coordLen:]
 	crv := "P-256"
-	if coordLen == 48 {
+	switch coordLen {
+	case 48:
 		crv = "P-384"
-	} else if coordLen == 66 {
+	case 66:
 		crv = "P-521"
 	}
 	return jwkEntry{
