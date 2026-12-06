@@ -2,10 +2,12 @@ package store
 
 import (
 	"cmp"
+	"container/heap"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -346,31 +348,50 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 	if err := s.guardLocked(); err != nil {
 		return nil, err
 	}
-	libraries, err := s.visibleLibraryIDsLocked(ctx, filter)
-	if err != nil || len(libraries) == 0 {
+	libraries, err := loadLibraries(ctx, s.catalogR)
+	if err != nil {
+		return nil, err
+	}
+	var public []LibraryID
+	type entityNamePlane struct {
+		reader    *sql.DB
+		libraries []LibraryID
+	}
+	planes := make([]entityNamePlane, 0, len(libraries))
+	for _, library := range libraries {
+		if !libraryVisible(library, filter) {
+			continue
+		}
+		if !library.Encrypted {
+			public = append(public, library.ID)
+			continue
+		}
+		db := s.encryptedDBs[library.ID]
+		if db == nil || db.state != "unsealed-registered" || db.reader == nil {
+			continue
+		}
+		planes = append(planes, entityNamePlane{reader: db.reader, libraries: []LibraryID{library.ID}})
+	}
+	if len(public) > 0 {
+		planes = append(planes, entityNamePlane{reader: s.catalogR, libraries: public})
+	}
+	if len(planes) == 0 {
 		return []Entity{}, err
 	}
-	if err := validateSearchPartitionCount(len(libraries)); err != nil {
+	if err := validateSearchPartitionCount(len(planes)); err != nil {
 		return nil, err
 	}
 	pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
-	queries := make([]searchPlaneQuery[Entity], 0, len(libraries))
-	for _, libraryID := range libraries {
-		plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
-		if errors.Is(err, ErrEncryptedLibraryDBDisabled) {
+	queries := make([]searchPlaneQuery[Entity], 0, len(planes))
+	for _, plane := range planes {
+		db, ids := plane.reader, append([]LibraryID(nil), plane.libraries...)
+		if len(ids) > entityNameMergeLibraries {
+			queries = append(queries, newEntityNameMergeQuery(db, ids, kind, pattern))
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		db := plane.reader
-		id := libraryID
 		queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[Entity], error) {
-			rows, err := db.QueryContext(queryCtx, `
-				SELECT id, library_id, kind, title FROM entity
-				WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\'
-				  AND trashed_at_ms IS NULL
-				ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?`, id, kind, pattern, window, offset)
+			statement, args := entityNameWindow(ids, kind, pattern, window, offset)
+			rows, err := db.QueryContext(queryCtx, statement, args...)
 			if err != nil {
 				return searchPlanePage[Entity]{}, err
 			}
@@ -397,7 +418,11 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 		}
 		return needed
 	}
-	byPlane, err := adaptiveSearchFanout(ctx, fuzzySearchScanLimit, queries, keep)
+	// Every plane is already ordered by the final comparator, so its first
+	// limit rows are sufficient to choose the global first limit rows. Preserve
+	// that window per plane when it fits under the global candidate ceiling.
+	budget := searchPerPlaneBudget(limit, len(queries))
+	byPlane, err := adaptiveSearchFanout(ctx, budget, queries, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +433,142 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 	slices.SortFunc(entities, compareEntitySearchOrder)
 	entities = entities[:min(limit, len(entities))]
 	return entities, nil
+}
+
+const (
+	entityNameMergeLibraries = 32
+	entityNameMergeRefill    = 32
+)
+
+// entityNameWindow merges the ordered Library-local index streams that share
+// one physical catalog. Keeping public Libraries in one query avoids one
+// query preparation, connection checkout, and fanout job per Library while
+// preserving the exact global title/ID/Library order. Callers pass at most
+// entityNameMergeLibraries Libraries so SQLite always uses bounded UNION
+// branches and never falls back to a global IN-list sort.
+func entityNameWindow(libraries []LibraryID, kind, pattern string, window, offset int) (string, []any) {
+	const selectFrom = `SELECT id, library_id, kind, title FROM entity WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\' AND trashed_at_ms IS NULL`
+	const order = ` ORDER BY title COLLATE NOCASE, id, library_id LIMIT ? OFFSET ?`
+	branches := make([]string, len(libraries))
+	args := make([]any, 0, len(libraries)*3+2)
+	for i, library := range libraries {
+		branches[i] = selectFrom
+		args = append(args, library, kind, pattern)
+	}
+	return strings.Join(branches, " UNION ALL ") + order, append(args, window, offset)
+}
+
+// entityNameLibraryChunks keeps each compound SELECT below both SQLite's
+// compound-term and bind-variable ceilings. The copies make a query's stream
+// state independent of the caller's Library slice.
+func entityNameLibraryChunks(libraries []LibraryID) [][]LibraryID {
+	chunks := make([][]LibraryID, 0, (len(libraries)+entityNameMergeLibraries-1)/entityNameMergeLibraries)
+	for len(libraries) > 0 {
+		width := min(entityNameMergeLibraries, len(libraries))
+		chunks = append(chunks, append([]LibraryID(nil), libraries[:width]...))
+		libraries = libraries[width:]
+	}
+	return chunks
+}
+
+type entityNameChunk struct {
+	libraries []LibraryID
+	offset    int
+	buffer    []Entity
+	exhausted bool
+}
+
+// entityNameMergeQuery is one physical catalog-plane query backed by bounded
+// ordered index streams. It retains each stream's cursor across adaptive
+// fanout rounds, reads one head per chunk, and advances only streams that can
+// contribute to the requested global page.
+type entityNameMergeQuery struct {
+	db            *sql.DB
+	kind, pattern string
+	chunks        []entityNameChunk
+	emitted       int
+}
+
+func newEntityNameMergeQuery(db *sql.DB, libraries []LibraryID, kind, pattern string) searchPlaneQuery[Entity] {
+	query := &entityNameMergeQuery{db: db, kind: kind, pattern: pattern}
+	for _, libraries := range entityNameLibraryChunks(libraries) {
+		query.chunks = append(query.chunks, entityNameChunk{libraries: libraries})
+	}
+	return query.page
+}
+
+func (q *entityNameMergeQuery) page(ctx context.Context, offset, window int) (searchPlanePage[Entity], error) {
+	if offset != q.emitted {
+		return searchPlanePage[Entity]{}, fmt.Errorf("entity name merge offset %d does not follow %d emitted rows", offset, q.emitted)
+	}
+	if window <= 0 {
+		return searchPlanePage[Entity]{}, nil
+	}
+	queue := entityNameHeap{}
+	for i := range q.chunks {
+		if len(q.chunks[i].buffer) == 0 && !q.chunks[i].exhausted {
+			if err := q.fill(ctx, i, 1); err != nil {
+				return searchPlanePage[Entity]{}, err
+			}
+		}
+		if len(q.chunks[i].buffer) > 0 {
+			heap.Push(&queue, entityNameHeapItem{entity: q.chunks[i].buffer[0], chunk: i})
+		}
+	}
+	out := make([]Entity, 0, window)
+	for len(out) < window && queue.Len() > 0 {
+		item := heap.Pop(&queue).(entityNameHeapItem)
+		chunk := &q.chunks[item.chunk]
+		out = append(out, item.entity)
+		chunk.buffer = chunk.buffer[1:]
+		q.emitted++
+		if len(chunk.buffer) == 0 && !chunk.exhausted && len(out) < window {
+			if err := q.fill(ctx, item.chunk, min(entityNameMergeRefill, window-len(out))); err != nil {
+				return searchPlanePage[Entity]{}, err
+			}
+		}
+		if len(chunk.buffer) > 0 {
+			heap.Push(&queue, entityNameHeapItem{entity: chunk.buffer[0], chunk: item.chunk})
+		}
+	}
+	return searchPlanePage[Entity]{Rows: out, Scanned: len(out)}, nil
+}
+
+func (q *entityNameMergeQuery) fill(ctx context.Context, chunkIndex, window int) error {
+	chunk := &q.chunks[chunkIndex]
+	statement, args := entityNameWindow(chunk.libraries, q.kind, q.pattern, window, chunk.offset)
+	rows, err := q.db.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return err
+	}
+	matches, err := scanEntities(rows)
+	if err != nil {
+		return err
+	}
+	chunk.offset += len(matches)
+	chunk.buffer = append(chunk.buffer, matches...)
+	chunk.exhausted = len(matches) < window
+	return nil
+}
+
+type entityNameHeapItem struct {
+	entity Entity
+	chunk  int
+}
+
+type entityNameHeap []entityNameHeapItem
+
+func (h entityNameHeap) Len() int { return len(h) }
+func (h entityNameHeap) Less(i, j int) bool {
+	return compareEntitySearchOrder(h[i].entity, h[j].entity) < 0
+}
+func (h entityNameHeap) Swap(i, j int)   { h[i], h[j] = h[j], h[i] }
+func (h *entityNameHeap) Push(value any) { *h = append(*h, value.(entityNameHeapItem)) }
+func (h *entityNameHeap) Pop() any {
+	prior := *h
+	last := prior[len(prior)-1]
+	*h = prior[:len(prior)-1]
+	return last
 }
 
 func compareEntitySearchOrder(a, b Entity) int {

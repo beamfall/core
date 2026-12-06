@@ -399,6 +399,33 @@ func TestOperatorEntityPrefixUsesTitleIndex(t *testing.T) {
 	}
 }
 
+func TestOperatorEntityPrefixMergesPublicLibraryIndexStreams(t *testing.T) {
+	st := openSeeded(t)
+	statement, args := entityNameWindow([]LibraryID{"library-local", "library-archive"}, "series", "north%", 50, 0)
+	rows, err := st.catalogR.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+statement, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, auxiliary int
+		var detail string
+		if err := rows.Scan(&id, &parent, &auxiliary, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	details := strings.Join(plan, "\n")
+	const seek = "entity_library_kind_live_title_idx (library_id=? AND kind=? AND title>? AND title<?)"
+	if strings.Count(details, seek) != 2 || strings.Contains(details, "TEMP B-TREE") {
+		t.Fatalf("expected two ordered Library-local title seeks merged without a temporary sort, query plan:\n%s", details)
+	}
+}
+
 func TestOperatorEntityPrefixScopesBeforeTitleSeekAndMergesPages(t *testing.T) {
 	st := openSeeded(t)
 	ctx := t.Context()
@@ -450,6 +477,33 @@ func TestOperatorEntityPrefixDuplicateOrderIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestOperatorEntityPrefixEscapesWildcardsAndCancels(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const kind = "operator-prefix-literal"
+	for _, entity := range []Entity{
+		{ID: "literal-percent", LibraryID: "library-local", Kind: kind, Title: "Needle% Literal"},
+		{ID: "wildcard-bystander", LibraryID: "library-local", Kind: kind, Title: "NeedleX Bystander"},
+	} {
+		if err := st.UpsertEntity(ctx, entity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.SearchEntitiesByName(ctx, LibraryFilter{AllowedIDs: []LibraryID{"library-local"}}, kind, "needle%", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "literal-percent" {
+		t.Fatalf("literal wildcard prefix = %+v, want literal-percent only", got)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := st.SearchEntitiesByName(canceled, LibraryFilter{AllLibraries: true}, kind, "needle", 50); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled prefix search error = %v, want context.Canceled", err)
+	}
+}
+
 func TestOperatorEntityPrefixReclaimsSparsePlaneQuota(t *testing.T) {
 	st := openSeeded(t)
 	ctx := t.Context()
@@ -478,6 +532,98 @@ func TestOperatorEntityPrefixReclaimsSparsePlaneQuota(t *testing.T) {
 	}
 	if len(got) != 50 || got[0].ID != "skew-001" || got[49].ID != "skew-050" {
 		t.Fatalf("adaptive skew page = %d [%v..%v], want 50 [skew-001..skew-050]", len(got), got[0].ID, got[len(got)-1].ID)
+	}
+}
+
+func TestOperatorEntityPrefixMergesDenseManyLibraryChunks(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const (
+		kind           = "operator-prefix-dense"
+		libraryCount   = 100
+		rowsPerLibrary = 100
+	)
+	allowed := make([]LibraryID, libraryCount)
+	tx, err := st.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for library := range libraryCount {
+		libraryID := LibraryID(fmt.Sprintf("library-dense-%03d", library))
+		allowed[library] = libraryID
+		if _, err := tx.ExecContext(ctx, `INSERT INTO library(id, title, is_restricted) VALUES (?, ?, 0)`, libraryID, fmt.Sprintf("Dense %03d", library)); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?)
+			INSERT INTO entity(id, library_id, kind, title)
+			SELECT printf('dense-%03d-%03d', ?, i), ?, ?, printf('Needle %03d %03d', i, ?)
+			FROM n`, rowsPerLibrary, library, libraryID, kind, library); err != nil {
+			_ = tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	merge := newEntityNameMergeQuery(st.catalogR, allowed, kind, "needle%")
+	first, err := merge(ctx, 0, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := merge(ctx, 17, 17)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergedPages := append(first.Rows, second.Rows...)
+	for i, entity := range mergedPages {
+		want := EntityID(fmt.Sprintf("dense-%03d-000", i))
+		if entity.ID != want {
+			t.Fatalf("dense incremental merge row %d = %s, want %s", i, entity.ID, want)
+		}
+	}
+
+	got, err := st.SearchEntitiesByName(ctx, LibraryFilter{AllowedIDs: allowed}, kind, "needle", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 50 {
+		t.Fatalf("dense chunk merge page = %d, want 50", len(got))
+	}
+	for i, entity := range got {
+		want := EntityID(fmt.Sprintf("dense-%03d-000", i))
+		if entity.ID != want {
+			t.Fatalf("dense chunk merge row %d = %s, want %s", i, entity.ID, want)
+		}
+	}
+}
+
+// TestOperatorEntityPrefixChunksPastSQLiteBindLimit is a construction-safety
+// test, not a latency benchmark. Executing a search across all 40,000 Libraries
+// would intentionally read one head from each of the 1,250 bounded streams.
+func TestOperatorEntityPrefixChunksPastSQLiteBindLimit(t *testing.T) {
+	const libraryCount = 40_000 // exceeds modernc SQLite's 32,766 bind-variable ceiling
+	libraries := make([]LibraryID, libraryCount)
+	for i := range libraries {
+		libraries[i] = LibraryID(fmt.Sprintf("library-bind-%05d", i))
+	}
+	chunks := entityNameLibraryChunks(libraries)
+	wantChunks := (libraryCount + entityNameMergeLibraries - 1) / entityNameMergeLibraries
+	if len(chunks) != wantChunks {
+		t.Fatalf("chunks = %d, want %d", len(chunks), wantChunks)
+	}
+	for i, chunk := range chunks {
+		if len(chunk) == 0 || len(chunk) > entityNameMergeLibraries {
+			t.Fatalf("chunk %d width = %d, want 1..%d", i, len(chunk), entityNameMergeLibraries)
+		}
+		statement, args := entityNameWindow(chunk, "actor", "needle%", 1, 0)
+		if strings.Contains(statement, " IN (") || strings.Contains(statement, "TEMP") {
+			t.Fatalf("chunk %d uses an unbounded query: %s", i, statement)
+		}
+		if len(args) > entityNameMergeLibraries*3+2 {
+			t.Fatalf("chunk %d bind count = %d, want <= %d", i, len(args), entityNameMergeLibraries*3+2)
+		}
 	}
 }
 
@@ -515,6 +661,62 @@ func BenchmarkOperatorEntityPrefixHiddenVolume(b *testing.B) {
 				rows, err := st.SearchEntitiesByName(ctx, filter, kind, "needle", 50)
 				if err != nil || len(rows) != 1 || rows[0].ID != "visible-bench" {
 					b.Fatalf("search = %+v, %v", rows, err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkOperatorEntityPrefixPublicLibraries guards the physical-plane
+// property: plaintext Library count may grow, but prefix search uses bounded
+// ordered index streams instead of scheduling one query per Library or sorting
+// the whole matching set.
+func BenchmarkOperatorEntityPrefixPublicLibraries(b *testing.B) {
+	for _, libraryCount := range []int{1, 100} {
+		b.Run(fmt.Sprintf("libraries=%d", libraryCount), func(b *testing.B) {
+			ctx := context.Background()
+			st, err := OpenOwner(ctx, migratedDataDir(b), Options{SeedDevelopmentData: true})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() { _ = st.Close() })
+			allowed := make([]LibraryID, libraryCount)
+			tx, err := st.catalogW.BeginTx(ctx, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for i := range libraryCount {
+				libraryID := LibraryID(fmt.Sprintf("library-prefix-bench-%03d", i))
+				allowed[i] = libraryID
+				if _, err := tx.ExecContext(ctx, `INSERT INTO library(id, title, is_restricted) VALUES (?, ?, 0)`, libraryID, fmt.Sprintf("Prefix benchmark %03d", i)); err != nil {
+					_ = tx.Rollback()
+					b.Fatal(err)
+				}
+				if _, err := tx.ExecContext(ctx, `
+					WITH RECURSIVE n(row_number) AS (VALUES(0) UNION ALL SELECT row_number + 1 FROM n WHERE row_number < 99)
+					INSERT INTO entity(id, library_id, kind, title)
+					SELECT printf('prefix-bench-%03d-%03d', ?, row_number), ?, 'operator-prefix-benchmark', printf('Needle %03d %03d', row_number, ?)
+					FROM n`, i, libraryID, i); err != nil {
+					_ = tx.Rollback()
+					b.Fatal(err)
+				}
+			}
+			if err := tx.Commit(); err != nil {
+				b.Fatal(err)
+			}
+			filter := LibraryFilter{AllowedIDs: allowed}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				rows, err := st.SearchEntitiesByName(ctx, filter, "operator-prefix-benchmark", "needle", 50)
+				if err != nil || len(rows) != 50 {
+					b.Fatalf("search = %d, %v", len(rows), err)
+				}
+				for position, row := range rows {
+					want := EntityID(fmt.Sprintf("prefix-bench-%03d-%03d", position%libraryCount, position/libraryCount))
+					if row.ID != want {
+						b.Fatalf("search row %d = %s, want %s", position, row.ID, want)
+					}
 				}
 			}
 		})
