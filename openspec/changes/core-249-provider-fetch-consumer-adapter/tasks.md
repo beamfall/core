@@ -1,14 +1,14 @@
 ## 1. Adapter
 
 - [x] 1.1 Specify the receipt-validating, secret-blind structural client seam
-- [ ] 1.2 Implement the adapter without importing an untagged SDK revision
-- [ ] 1.3 Keep production composition and provider activation absent
+- [x] 1.2 Implement the adapter without importing an untagged SDK revision
+- [x] 1.3 Keep production composition and provider activation absent
 
 ## 2. Evidence
 
-- [ ] 2.1 Exercise account, category, catalogue and XMLTV purposes over the real Core transport
-- [ ] 2.2 Exercise empty/stale/revoked authority, redirects, private peers and leak resistance
-- [ ] 2.3 Exercise cancellation, response limits and receipt mismatches with no partial bytes
+- [x] 2.1 Exercise account, category, catalogue and XMLTV purposes over the real Core transport
+- [x] 2.2 Exercise empty/stale/revoked authority, redirects, private peers and leak resistance
+- [x] 2.3 Exercise cancellation, response limits and receipt mismatches with no partial bytes
 
 ## 3. Verification and release
 
