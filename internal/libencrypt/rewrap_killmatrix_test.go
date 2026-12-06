@@ -410,7 +410,7 @@ func TestRewrapScrubsCommittedJournalAndBackups(t *testing.T) {
 	if err := m.commitRewrapJournal(testLib, []stagedRewrapFile{{dst: paths[0], tmp: paths[0] + ".tmp"}}); err != nil {
 		t.Fatalf("commitRewrapJournal: %v", err)
 	}
-	raw, err := store.Get(rewrapJournalRef(testLib))
+	raw, err := store.Secret(rewrapJournalRef(testLib))
 	if err != nil {
 		t.Fatalf("Get committed journal: %v", err)
 	}
