@@ -215,7 +215,7 @@ func TestAuthorizeFreshRestoreRejectsSubstitutionAndOldKeyEpoch(t *testing.T) {
 
 func TestAuthorizeFreshRestoreRequiresVerifiedHighWater(t *testing.T) {
 	claim, privateKey, verifier := testFreshnessFixture(t, 1, 1, bbk1VersionV4, "current")
-	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), signFreshnessReceipt(t, claim, privateKey), testFreshnessStore{err: ErrFreshnessRecordNotFound}, verifier, claim.AuthorityID, claim.BackupID, []byte("bucket-controlled")); !errors.Is(err, ErrFreshnessStateRequired) {
+	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), signFreshnessReceipt(t, claim, privateKey), testFreshnessStore{err: ErrFreshnessRecordNotFound}, verifier, claim.AuthorityID, claim.BackupID, bytes.NewReader([]byte("bucket-controlled"))); !errors.Is(err, ErrFreshnessStateRequired) {
 		t.Fatalf("missing high-water error = %v", err)
 	}
 }
@@ -240,7 +240,7 @@ func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
 	envelope := testRawEnvelopeV1()
 	claim.EnvelopeSHA256 = sha256.Sum256(envelope)
 	receipt := signFreshnessReceipt(t, claim, privateKey)
-	verified, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, testFreshnessStore{receipt: receipt}, verifier, claim.AuthorityID, claim.BackupID, envelope)
+	verified, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, testFreshnessStore{receipt: receipt}, verifier, claim.AuthorityID, claim.BackupID, bytes.NewReader(envelope))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
 		t.Fatalf("proof verifier calls = %d, want 2", verifier.calls)
 	}
 
-	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, testFreshnessStore{receipt: receipt}, verifier, claim.AuthorityID, claim.BackupID, append(envelope, 0)); !errors.Is(err, ErrBackupIdentity) {
+	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, testFreshnessStore{receipt: receipt}, verifier, claim.AuthorityID, claim.BackupID, bytes.NewReader(append(envelope, 0))); !errors.Is(err, ErrBackupIdentity) {
 		t.Fatalf("caller could override envelope digest: %v", err)
 	}
 }

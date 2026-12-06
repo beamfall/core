@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"unicode/utf8"
 )
 
@@ -347,7 +348,7 @@ func VerifyAndAuthorizeFreshRestore(
 	verifier FreshnessProofVerifier,
 	authorityID string,
 	backupID string,
-	envelopeBytes []byte,
+	envelope io.Reader,
 ) (VerifiedFreshnessReceipt, error) {
 	anchor, err := LoadTrustedFreshnessAnchor(ctx, store, authorityID, backupID, verifier)
 	if err != nil {
@@ -357,7 +358,7 @@ func VerifyAndAuthorizeFreshRestore(
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
-	version, digest, err := inspectFreshnessEnvelope(envelopeBytes)
+	version, digest, err := inspectFreshnessEnvelope(envelope)
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
@@ -370,7 +371,7 @@ func VerifyAndAuthorizeFreshRestore(
 // VerifyAndAuthorizeHistoricalRestore is the separate anchored recovery path.
 // It still derives envelope facts from bytes and requires deliberate historical
 // mode. Callers must never persist its result over the newer anchor.
-func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt FreshnessReceipt, store TrustedFreshnessStore, verifier FreshnessProofVerifier, authorityID, backupID string, envelopeBytes []byte, mode RestoreFreshnessMode) (VerifiedFreshnessReceipt, error) {
+func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt FreshnessReceipt, store TrustedFreshnessStore, verifier FreshnessProofVerifier, authorityID, backupID string, envelope io.Reader, mode RestoreFreshnessMode) (VerifiedFreshnessReceipt, error) {
 	if mode != RestoreHistoricalExplicit {
 		return VerifiedFreshnessReceipt{}, ErrFreshnessStateRequired
 	}
@@ -382,7 +383,7 @@ func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt F
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
-	version, digest, err := inspectFreshnessEnvelope(envelopeBytes)
+	version, digest, err := inspectFreshnessEnvelope(envelope)
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
@@ -434,15 +435,22 @@ func authorizeFreshRestore(candidate, highWater VerifiedFreshnessReceipt, envelo
 	return nil
 }
 
-func inspectFreshnessEnvelope(raw []byte) (uint8, [sha256.Size]byte, error) {
-	if len(raw) == 0 {
+func inspectFreshnessEnvelope(src io.Reader) (uint8, [sha256.Size]byte, error) {
+	if src == nil {
 		return 0, [sha256.Size]byte{}, ErrCorrupt
 	}
-	info, err := VerifyEnvelopeStructure(bytes.NewReader(raw))
+	hasher := sha256.New()
+	tee := io.TeeReader(src, hasher)
+	info, err := VerifyEnvelopeStructure(tee)
 	if err != nil {
 		return 0, [sha256.Size]byte{}, err
 	}
-	return uint8(info.Version), sha256.Sum256(raw), nil
+	if _, err := io.Copy(io.Discard, tee); err != nil {
+		return 0, [sha256.Size]byte{}, err
+	}
+	var digest [sha256.Size]byte
+	copy(digest[:], hasher.Sum(nil))
+	return uint8(info.Version), digest, nil
 }
 
 func equalFreshnessClaim(left, right FreshnessClaim) bool {
