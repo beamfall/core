@@ -19,7 +19,9 @@ per-plane SQL also makes latency grow directly with the visible plane count.
 - Apply the same policy to operator actor/studio/category/entity prefixes,
   Entity FTS/fuzzy search, indexed and fuzzy media titles, and searchable
   plugin-defined media fields.
-- Add skewed-plane integration coverage and actual SQLite benchmarks.
+- Add skewed-plane integration coverage and actual SQLite benchmarks spanning
+  the public catalog, multiple readable Encrypted Library databases, sealed
+  Libraries that must not be queried, the eight-worker fanout, and cancellation.
 
 ## Degradation contract
 

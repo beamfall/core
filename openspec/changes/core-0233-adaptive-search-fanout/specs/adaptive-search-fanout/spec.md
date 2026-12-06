@@ -4,7 +4,17 @@
 
 Core SHALL distribute one bounded candidate budget across authorized readable
 catalog planes and SHALL deterministically reclaim quota unused by sparse
-planes. A search phase SHALL admit no more than 5,000 candidates.
+planes. Indexed search SHALL preserve its established per-plane candidate
+window whenever those windows fit within the global budget; adding a second
+plane SHALL NOT reinterpret one plane's window as a total window. A search
+phase SHALL admit no more than 5,000 candidates.
+
+#### Scenario: Two indexed planes both have later high-quality hits
+
+- **WHEN** the indexed recall window is 256 and both physical planes have a
+  better candidate after their first 128 FTS rows
+- **THEN** Core admits up to 256 indexed candidates from each plane because
+  the combined 512 candidates remain below the global 5,000 cap
 
 #### Scenario: One visible plane is dense and the others are sparse
 

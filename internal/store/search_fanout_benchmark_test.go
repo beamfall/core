@@ -2,52 +2,55 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"testing"
 )
 
-// BenchmarkSearchManyPlaneSQL exercises the actual SQLite paths behind every
-// interactive catalog search family. It intentionally uses enough Libraries
-// to cross both the per-plane fanout and merged-IN query strategies.
+const searchBenchmarkRowsPerLibrary = 8
+
+// BenchmarkSearchManyPlaneSQL exercises actual public, readable Encrypted
+// Library, and sealed Encrypted Library SQLite paths. Nine readable physical
+// planes force the eight-worker fanout to schedule more than one wave; sealed
+// planes remain in the caller's filter but must never be opened or queried.
 func BenchmarkSearchManyPlaneSQL(b *testing.B) {
 	ctx := context.Background()
-	st, err := OpenOwner(ctx, migratedDataDir(b), Options{SeedDevelopmentData: true})
+	st, err := OpenOwner(ctx, migratedDataDir(b), Options{SeedDevelopmentData: true, EnableEncryptedLibraryDBLifecycle: true})
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { _ = st.Close() })
 
-	const planes = 64
-	allowed := make([]LibraryID, 0, planes)
-	tx, err := st.catalogW.BeginTx(ctx, nil)
-	if err != nil {
-		b.Fatal(err)
-	}
-	for plane := range planes {
-		libraryID := LibraryID(fmt.Sprintf("library-search-bench-%03d", plane))
+	const (
+		publicLibraries   = 8
+		unsealedLibraries = 8
+		sealedLibraries   = 4
+	)
+	allowed := make([]LibraryID, 0, publicLibraries+unsealedLibraries+sealedLibraries)
+	for plane := range publicLibraries {
+		libraryID := LibraryID(fmt.Sprintf("library-search-public-%02d", plane))
 		allowed = append(allowed, libraryID)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO library(id, title, plugin_id, is_restricted) VALUES (?, ?, 'photos', 0)`, libraryID, fmt.Sprintf("Search %03d", plane)); err != nil {
-			b.Fatal(err)
-		}
-		for _, kind := range []string{"actor", "studio", "category", "benchmark-entity"} {
-			entityID, title := fmt.Sprintf("%s-%03d", kind, plane), fmt.Sprintf("Needle %03d", plane)
-			if _, err := tx.ExecContext(ctx, `INSERT INTO entity(id, library_id, kind, title) VALUES (?, ?, ?, ?)`, entityID, libraryID, kind, title); err != nil {
-				b.Fatal(err)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO entity_fts(entity_id, title, fields) VALUES (?, ?, '')`, entityID, title); err != nil {
-				b.Fatal(err)
-			}
-		}
-		mediaID := MediaID(fmt.Sprintf("media-search-bench-%03d", plane))
-		if _, err := tx.ExecContext(ctx, `INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES (?, ?, ?, 60, 'mkv', 'h264', 'video')`, mediaID, libraryID, fmt.Sprintf("Needle title %03d", plane)); err != nil {
-			b.Fatal(err)
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO media_field_text(media_id, field, field_type, value) VALUES (?, 'place', 'text', ?)`, mediaID, fmt.Sprintf("Customneedle %03d", plane)); err != nil {
-			b.Fatal(err)
-		}
+		seedSearchBenchmarkLibrary(b, ctx, st.catalogW, libraryID, plane)
 	}
-	if err := tx.Commit(); err != nil {
-		b.Fatal(err)
+	for plane := range unsealedLibraries + sealedLibraries {
+		libraryID := LibraryID(fmt.Sprintf("library-search-encrypted-%02d", plane))
+		allowed = append(allowed, libraryID)
+		if _, err := st.catalogW.ExecContext(ctx, `INSERT INTO library(id, title, plugin_id, is_restricted) VALUES (?, ?, 'photos', 0)`, libraryID, fmt.Sprintf("Encrypted search %02d", plane)); err != nil {
+			b.Fatal(err)
+		}
+		if err := st.SetLibraryBacking(ctx, libraryID, false, true); err != nil {
+			b.Fatal(err)
+		}
+		if err := st.UnsealEncryptedLibraryDB(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+			b.Fatal(err)
+		}
+		seedSearchBenchmarkRows(b, ctx, st.encryptedDBs[libraryID].writer, libraryID, publicLibraries+plane)
+		if plane >= unsealedLibraries {
+			if err := st.SealEncryptedLibraryDB(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+				b.Fatal(err)
+			}
+		}
 	}
 	if err := st.ReplaceMediaFieldSearchPolicies(ctx, []MediaFieldSearchPolicy{{PluginID: "photos", Field: "place", Type: EntityFieldText, Searchable: true}}); err != nil {
 		b.Fatal(err)
@@ -88,4 +91,48 @@ func BenchmarkSearchManyPlaneSQL(b *testing.B) {
 			}
 		}
 	})
+	b.Run("canceled-fanout", func(b *testing.B) {
+		for range b.N {
+			canceled, cancel := context.WithCancel(ctx)
+			cancel()
+			if _, err := st.SearchMedia(canceled, filter, "needle title", 50); !errors.Is(err, context.Canceled) {
+				b.Fatalf("canceled search error = %v, want context.Canceled", err)
+			}
+		}
+	})
+}
+
+type searchBenchmarkExecer interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func seedSearchBenchmarkLibrary(b *testing.B, ctx context.Context, db searchBenchmarkExecer, libraryID LibraryID, plane int) {
+	b.Helper()
+	if _, err := db.ExecContext(ctx, `INSERT INTO library(id, title, plugin_id, is_restricted) VALUES (?, ?, 'photos', 0)`, libraryID, fmt.Sprintf("Public search %02d", plane)); err != nil {
+		b.Fatal(err)
+	}
+	seedSearchBenchmarkRows(b, ctx, db, libraryID, plane)
+}
+
+func seedSearchBenchmarkRows(b *testing.B, ctx context.Context, db searchBenchmarkExecer, libraryID LibraryID, plane int) {
+	b.Helper()
+	for row := range searchBenchmarkRowsPerLibrary {
+		for _, kind := range []string{"actor", "studio", "category", "benchmark-entity"} {
+			entityID := fmt.Sprintf("%s-%02d-%02d", kind, plane, row)
+			title := fmt.Sprintf("Needle %02d %02d", plane, row)
+			if _, err := db.ExecContext(ctx, `INSERT INTO entity(id, library_id, kind, title) VALUES (?, ?, ?, ?)`, entityID, libraryID, kind, title); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, `INSERT INTO entity_fts(entity_id, title, fields) VALUES (?, ?, '')`, entityID, title); err != nil {
+				b.Fatal(err)
+			}
+		}
+		mediaID := MediaID(fmt.Sprintf("media-search-%02d-%02d", plane, row))
+		if _, err := db.ExecContext(ctx, `INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class) VALUES (?, ?, ?, 60, 'mkv', 'h264', 'video')`, mediaID, libraryID, fmt.Sprintf("Needle title %02d %02d", plane, row)); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `INSERT INTO media_field_text(media_id, field, field_type, value) VALUES (?, 'place', 'text', ?)`, mediaID, fmt.Sprintf("Customneedle %02d %02d", plane, row)); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

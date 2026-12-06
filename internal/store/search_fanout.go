@@ -8,6 +8,20 @@ import (
 
 const searchFanoutConcurrency = 8
 
+// searchPerPlaneBudget preserves the established indexed-search recall window
+// for every physical plane while retaining the one global candidate ceiling.
+// Sparse planes may leave budget unused; callers can reclaim that quota, but a
+// second plane must never silently halve the first pass from 256 to 128.
+func searchPerPlaneBudget(perPlane, planes int) int {
+	if perPlane <= 0 || planes <= 0 {
+		return 0
+	}
+	if perPlane >= fuzzySearchScanLimit || planes > fuzzySearchScanLimit/perPlane {
+		return fuzzySearchScanLimit
+	}
+	return perPlane * planes
+}
+
 // searchPlaneQuery returns the next ordered rows for one already-authorized
 // catalog plane. offset is the number of rows this fanout has admitted from
 // that plane; limit is charged against the one global candidate budget.

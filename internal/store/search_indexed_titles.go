@@ -65,7 +65,7 @@ func (s *Store) appendIndexedMediaTitlesLocked(ctx context.Context, filter Libra
 			return queryIndexedMediaTitles(queryCtx, reader, matcher, match, ids, scope, includeSummary, cert, certArgs, offset, min(planeWindow, max(0, window-offset)))
 		})
 	}
-	budget := min(fuzzySearchScanLimit, max(window, len(queries)))
+	budget := searchPerPlaneBudget(window, len(queries))
 	byPlane, err := adaptiveSearchFanout(ctx, budget, queries, nil)
 	if err != nil {
 		return nil, err

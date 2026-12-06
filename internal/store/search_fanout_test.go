@@ -97,3 +97,58 @@ func TestAdaptiveSearchFanoutNeverAdmitsBeyondGlobalBudget(t *testing.T) {
 		t.Fatalf("admitted candidates = %d, want %d", total, fuzzySearchScanLimit)
 	}
 }
+
+func TestSearchPerPlaneBudgetPreservesIndexedRecall(t *testing.T) {
+	tests := []struct {
+		name             string
+		perPlane, planes int
+		want             int
+	}{
+		{name: "two ordinary planes", perPlane: 256, planes: 2, want: 512},
+		{name: "nineteen ordinary planes", perPlane: 256, planes: 19, want: 4864},
+		{name: "global cap", perPlane: 256, planes: 20, want: fuzzySearchScanLimit},
+		{name: "overflow-safe", perPlane: int(^uint(0) >> 1), planes: 2, want: fuzzySearchScanLimit},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := searchPerPlaneBudget(test.perPlane, test.planes); got != test.want {
+				t.Fatalf("searchPerPlaneBudget(%d, %d) = %d, want %d", test.perPlane, test.planes, got, test.want)
+			}
+		})
+	}
+}
+
+func TestIndexedFanoutKeepsLaterHighQualityCandidateFromEveryPlane(t *testing.T) {
+	const (
+		planes   = 2
+		window   = 256
+		bestSlot = 200
+	)
+	queries := make([]searchPlaneQuery[int], planes)
+	for plane := range queries {
+		plane := plane
+		queries[plane] = func(_ context.Context, offset, limit int) (searchPlanePage[int], error) {
+			remaining := window - offset
+			if remaining <= 0 {
+				return searchPlanePage[int]{}, nil
+			}
+			count := min(limit, remaining)
+			rows := make([]int, count)
+			for i := range rows {
+				rows[i] = plane*1000 + offset + i
+			}
+			return searchPlanePage[int]{Rows: rows, Scanned: count}, nil
+		}
+	}
+
+	byPlane, err := adaptiveSearchFanout(t.Context(), searchPerPlaneBudget(window, planes), queries, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for plane, rows := range byPlane {
+		want := plane*1000 + bestSlot
+		if len(rows) != window || rows[bestSlot] != want {
+			t.Fatalf("plane %d retained %d rows and slot %d = %d, want %d rows and %d", plane, len(rows), bestSlot, rows[bestSlot], window, want)
+		}
+	}
+}

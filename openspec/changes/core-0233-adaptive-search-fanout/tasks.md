@@ -11,5 +11,6 @@
 ## 3. Verification
 
 - [x] Cover skewed partitions, cancellation, concurrency, and hard candidate bounds.
-- [x] Add real SQLite many-Library actor/studio/category/entity/title/custom-field benchmarks.
+- [x] Add real SQLite public/readable-encrypted/sealed actor/studio/category/entity/title/custom-field
+  benchmarks with eight-worker fanout and cancellation.
 - [ ] Run focused race tests, benchmark evidence, strict OpenSpec validation, and hosted draft checks.

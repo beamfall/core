@@ -405,7 +405,7 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 		}
 		budget := fuzzySearchScanLimit
 		if indexed {
-			budget = min(fuzzySearchScanLimit, max(requestedWindow, len(queries)))
+			budget = searchPerPlaneBudget(requestedWindow, len(queries))
 		}
 		byPlane, err := adaptiveSearchFanout(ctx, budget, queries, nil)
 		if err != nil {
