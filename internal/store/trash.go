@@ -108,6 +108,9 @@ func (s *Store) trashMediaReporting(ctx context.Context, id MediaID, filter Libr
 	if !moved {
 		return false, errPlaneMediaNotFound
 	}
+	if err := bumpLiveLineupGenerationForMediaTx(ctx, tx, id); err != nil {
+		return false, err
+	}
 	if err := s.commitLibraryWrite(tx, live); err != nil {
 		return false, err
 	}
@@ -278,6 +281,9 @@ func restoreMediaTx(ctx context.Context, tx *sql.Tx, id MediaID, now time.Time) 
 	}
 	restored, err := result.RowsAffected()
 	if err != nil || restored == 0 {
+		return false, err
+	}
+	if err := bumpLiveLineupGenerationForMediaTx(ctx, tx, id); err != nil {
 		return false, err
 	}
 	// A previous pass could have skipped the trashed item. Advance the refresh

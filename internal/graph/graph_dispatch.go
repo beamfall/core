@@ -660,7 +660,9 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"managedlivesessions":                newFieldHandler("managedLiveSessions", "managedLiveSessions", fieldRead, roleSession, 161),
 	"offlineowner":                       newFieldHandler("offlineOwner", "offlineOwner", fieldRead, roleSession, 163),
 	"livesources":                        newFieldHandler("liveSources", "liveSources", fieldRead, roleSession, 164),
+	"livesourcepage":                     newFieldHandler("liveSourcePage", "liveSourcePage", fieldRead, roleSession, 164),
 	"liveschedule":                       newFieldHandler("liveSchedule", "liveSchedule", fieldRead, roleSession, 164),
+	"liveschedulepage":                   newFieldHandler("liveSchedulePage", "liveSchedulePage", fieldRead, roleSession, 164),
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
@@ -5167,9 +5169,17 @@ func dispatchFieldBlock164(dispatch *fieldDispatchContext) response {
 		sources, err := h.liveSources(ctx, scope, req)
 		return resolveField(dispatch, "livesources", sources, err)
 	}
+	if fields["livesourcepage"] {
+		page, err := h.liveSourcePage(ctx, scope, req)
+		return resolveField(dispatch, "livesourcepage", page, err)
+	}
 	if fields["liveschedule"] {
 		schedule, err := h.liveSchedule(ctx, scope, req)
 		return resolveField(dispatch, "liveschedule", schedule, err)
+	}
+	if fields["liveschedulepage"] {
+		page, err := h.liveSchedulePage(ctx, scope, req)
+		return resolveField(dispatch, "liveschedulepage", page, err)
 	}
 	return response{}
 }

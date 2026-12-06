@@ -355,6 +355,12 @@ func TestLiveReadsApplyLibraryFilter(t *testing.T) {
 			if entries, err := st.LiveNowNext(ctx, filter, liveTestHiddenLibrary, liveTestNow); err != nil || len(entries) != 0 {
 				t.Fatalf("LiveNowNext = %+v, err %v", entries, err)
 			}
+			if page, err := st.LiveSourcesPage(ctx, filter, liveTestHiddenLibrary, 0, "", 10); err != nil || len(page.Sources) != 0 {
+				t.Fatalf("LiveSourcesPage = %+v, err %v", page, err)
+			}
+			if page, err := st.ScheduleSlotsPage(ctx, filter, liveTestHiddenLibrary, window.From, window.To, nil, time.Time{}, "", 10); err != nil || len(page.Slots) != 0 {
+				t.Fatalf("ScheduleSlotsPage = %+v, err %v", page, err)
+			}
 			if _, err := st.LiveSourceLocator(ctx, filter, id); !errors.Is(err, ErrLiveSourceNotFound) {
 				t.Fatalf("LiveSourceLocator err = %v", err)
 			}
@@ -382,6 +388,9 @@ func TestLiveReadsApplyLibraryFilter(t *testing.T) {
 	sources, err := st.LiveSources(ctx, locked, liveTestHiddenLibrary)
 	if err != nil || len(sources) != 2 || !sources[0].Locked || !sources[1].Locked {
 		t.Fatalf("locked LiveSources = %+v, err %v", sources, err)
+	}
+	if page, err := st.LiveSourcesPage(ctx, locked, liveTestHiddenLibrary, 0, "", 10); err != nil || len(page.Sources) != 2 || !page.Sources[0].Locked || !page.Sources[1].Locked {
+		t.Fatalf("locked LiveSourcesPage = %+v, err %v", page, err)
 	}
 	if slots, err := st.ScheduleSlots(ctx, locked, liveTestHiddenLibrary, window.From, window.To); err != nil || len(slots) != 4 {
 		t.Fatalf("locked ScheduleSlots = %+v, err %v", slots, err)
@@ -411,6 +420,112 @@ func TestScheduleSlotsBoundsTheRange(t *testing.T) {
 	}
 }
 
+func TestLiveSourcesPageUsesStableKeysetAndGeneration(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+
+	first, err := st.LiveSourcesPage(ctx, allLibraries, liveTestLibrary, 0, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Sources) != 1 || first.Sources[0].Number != "2" || !first.HasMore || first.Generation == 0 {
+		t.Fatalf("first page = %+v", first)
+	}
+	last := first.Sources[0]
+	second, err := st.LiveSourcesPage(ctx, allLibraries, liveTestLibrary, last.Position, last.MediaID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Sources) != 1 || second.Sources[0].Number != "10" || second.HasMore || second.Generation != first.Generation {
+		t.Fatalf("second page = %+v", second)
+	}
+	if err := st.TrashMedia(ctx, last.MediaID, allLibraries); err != nil {
+		t.Fatal(err)
+	}
+	manualGeneration, ok, err := st.LiveLineupGeneration(ctx, allLibraries, liveTestLibrary)
+	if err != nil || !ok || manualGeneration <= first.Generation {
+		t.Fatalf("manual-trash generation = %d, ok %v, err %v; want > %d", manualGeneration, ok, err, first.Generation)
+	}
+
+	// The store clock is fixed in this fixture. A second replacement must still
+	// advance the generation so a cursor cannot mix snapshots in one millisecond.
+	if _, err := st.ReplaceLiveLineup(ctx, liveTestLibrary, liveTestLineup(), liveTestSlots(), livesource.RollingWindow(liveTestNow)); err != nil {
+		t.Fatal(err)
+	}
+	newGeneration, ok, err := st.LiveLineupGeneration(ctx, allLibraries, liveTestLibrary)
+	if err != nil || !ok || newGeneration <= first.Generation {
+		t.Fatalf("generation = %d, ok %v, err %v; want > %d", newGeneration, ok, err, first.Generation)
+	}
+}
+
+func TestLivePageIndexesReplaceTheBroaderGuideIndex(t *testing.T) {
+	st := openLive(t)
+	rows, err := st.catalogR.QueryContext(t.Context(), `
+		SELECT name FROM sqlite_master
+		WHERE type = 'index' AND name IN (
+			'live_source_library_position_media',
+			'schedule_slot_library_start_media',
+			'schedule_slot_library_start'
+		) ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"live_source_library_position_media", "schedule_slot_library_start_media"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("live page indexes = %v, want %v", names, want)
+	}
+}
+
+func TestScheduleSlotsPageScopesSourcesAndHonorsCancellation(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	sources, err := st.LiveSources(ctx, allLibraries, liveTestLibrary)
+	if err != nil || len(sources) != 2 {
+		t.Fatalf("sources = %+v, err %v", sources, err)
+	}
+	window := livesource.RollingWindow(liveTestNow)
+	first, err := st.ScheduleSlotsPage(ctx, allLibraries, liveTestLibrary, window.From, window.To, []MediaID{sources[0].MediaID}, time.Time{}, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Slots) != 1 || first.Slots[0].MediaID != sources[0].MediaID || !first.HasMore {
+		t.Fatalf("first schedule page = %+v", first)
+	}
+	last := first.Slots[0]
+	second, err := st.ScheduleSlotsPage(ctx, allLibraries, liveTestLibrary, window.From, window.To, []MediaID{sources[0].MediaID}, last.Start, last.MediaID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range second.Slots {
+		if slot.MediaID != sources[0].MediaID || !slot.Start.After(last.Start) {
+			t.Fatalf("second schedule page leaked/repeated row: %+v", second)
+		}
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := st.LiveSourcesPage(cancelled, allLibraries, liveTestLibrary, 0, "", 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled lineup page err = %v", err)
+	}
+	if _, err := st.ScheduleSlotsPage(cancelled, allLibraries, liveTestLibrary, window.From, window.To, nil, time.Time{}, "", 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled schedule page err = %v", err)
+	}
+}
+
 func TestLiveNowNext(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
@@ -432,12 +547,79 @@ func TestPruneScheduleSlotsDropsSlotsBehindTheWindow(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	before, visible, err := st.LiveLineupGeneration(ctx, allLibraries, liveTestLibrary)
+	if err != nil || !visible {
+		t.Fatalf("generation before prune = %d, visible %v, err %v", before, visible, err)
+	}
 	pruned, err := st.PruneScheduleSlots(ctx, liveTestNow.Add(livesource.KeepBehind+2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pruned != 2 {
 		t.Fatalf("pruned = %d, want 2 (Morning, Noon)", pruned)
+	}
+	after, visible, err := st.LiveLineupGeneration(ctx, allLibraries, liveTestLibrary)
+	if err != nil || !visible || after != before+1 {
+		t.Fatalf("generation after prune = %d, visible %v, err %v; want %d", after, visible, err, before+1)
+	}
+}
+
+func TestLivePageKeysetsDoNotSkipTiedRows(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	if _, err := st.catalogW.ExecContext(ctx, "UPDATE live_source SET position = 7 WHERE library_id = ?", liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	var sourceIDs []MediaID
+	afterPosition := 0
+	var afterID MediaID
+	for {
+		page, err := st.LiveSourcesPage(ctx, allLibraries, liveTestLibrary, afterPosition, afterID, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Sources) == 0 {
+			break
+		}
+		sourceIDs = append(sourceIDs, page.Sources[0].MediaID)
+		afterPosition = page.Sources[0].Position
+		afterID = page.Sources[0].MediaID
+		if !page.HasMore {
+			break
+		}
+	}
+	if len(sourceIDs) != 2 || sourceIDs[0] == sourceIDs[1] {
+		t.Fatalf("tied lineup pages = %v", sourceIDs)
+	}
+
+	start := liveTestNow.Add(-time.Hour)
+	if _, err := st.catalogW.ExecContext(ctx, "DELETE FROM schedule_slot WHERE library_id = ? AND title IN ('Noon', 'Later')", liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, "UPDATE schedule_slot SET start_ms = ? WHERE library_id = ?", start.UnixMilli(), liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	var slotIDs []MediaID
+	var afterStart time.Time
+	afterID = ""
+	for {
+		page, err := st.ScheduleSlotsPage(ctx, allLibraries, liveTestLibrary, start.Add(-time.Minute), liveTestNow.Add(5*time.Hour), nil, afterStart, afterID, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Slots) == 0 {
+			break
+		}
+		slotIDs = append(slotIDs, page.Slots[0].MediaID)
+		afterStart = page.Slots[0].Start
+		afterID = page.Slots[0].MediaID
+		if !page.HasMore {
+			break
+		}
+	}
+	if len(slotIDs) != 2 || slotIDs[0] == slotIDs[1] {
+		t.Fatalf("tied schedule pages = %v", slotIDs)
 	}
 }
 

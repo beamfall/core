@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/livesource"
@@ -21,6 +22,10 @@ var ErrEncryptedLiveLibrary = ValidationError("live lineups are not available in
 // ErrLiveSourceNotFound reports a Live Source that does not exist or that the
 // caller's Library filter hides.
 var ErrLiveSourceNotFound = errors.New("live source not found")
+
+// ErrLiveSnapshotChanged asks a paged reader to restart when a provider
+// refresh committed between its bounded generation and row reads.
+var ErrLiveSnapshotChanged = errors.New("live lineup changed during read")
 
 // ErrNotLiveLibrary refuses a live lineup in a Library that already holds
 // file-backed Media: a live Library holds only Live Sources.
@@ -67,6 +72,31 @@ type LiveNowNext struct {
 	Now     *ScheduleSlot
 	Next    *ScheduleSlot
 }
+
+// LiveSourcePage is one stable keyset page of a live Library's visible
+// lineup. Generation changes whenever ReplaceLiveLineup commits, so a graph
+// cursor can fail closed instead of mixing two provider snapshots. HasMore is
+// derived from one bounded look-ahead row; no total count is exposed.
+type LiveSourcePage struct {
+	Sources    []LiveSource
+	Generation int64
+	HasMore    bool
+}
+
+// ScheduleSlotPage is one stable keyset page of a visible guide window.
+// Generation is shared with LiveSourcePage because lineup and Schedule Slots
+// are replaced in the same transaction.
+type ScheduleSlotPage struct {
+	Slots      []ScheduleSlot
+	Generation int64
+	HasMore    bool
+}
+
+const (
+	maxLiveSourcePageLimit = 200
+	maxSchedulePageLimit   = 5000 // legacy guide compatibility; new page wire caps at 200
+	maxSchedulePageIDs     = 128
+)
 
 // LiveLineupResult reports what ReplaceLiveLineup stored. Restored counts Live
 // Sources that returned to the lineup after an earlier ingest trashed them for
@@ -289,7 +319,11 @@ func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, li
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO live_lineup(library_id, window_from_ms, window_to_ms, updated_at_ms) VALUES (?, ?, ?, ?)
 		ON CONFLICT(library_id) DO UPDATE SET window_from_ms = excluded.window_from_ms,
-			window_to_ms = excluded.window_to_ms, updated_at_ms = excluded.updated_at_ms
+			window_to_ms = excluded.window_to_ms,
+			updated_at_ms = CASE
+				WHEN excluded.updated_at_ms > live_lineup.updated_at_ms THEN excluded.updated_at_ms
+				ELSE live_lineup.updated_at_ms + 1
+			END
 	`, libraryID, window.From.UnixMilli(), window.To.UnixMilli(), nowMillis); err != nil {
 		return LiveLineupResult{}, changes, err
 	}
@@ -426,11 +460,33 @@ func (s *Store) PruneScheduleSlots(ctx context.Context, now time.Time) (int64, e
 		return 0, err
 	}
 	cutoff := livesource.RollingWindow(now).From.UnixMilli()
-	result, err := s.catalogW.ExecContext(ctx, "DELETE FROM schedule_slot WHERE end_ms <= ?", cutoff)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	defer tx.Rollback()
+	// Guide pages share the lineup generation. Advance every affected
+	// Library before deleting its old slots so a conditional read cannot
+	// mistake a pruned representation for its prior snapshot.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE live_lineup SET updated_at_ms = updated_at_ms + 1
+		WHERE library_id IN (
+			SELECT DISTINCT library_id FROM schedule_slot WHERE end_ms <= ?
+		)`, cutoff); err != nil {
+		return 0, err
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM schedule_slot WHERE end_ms <= ?", cutoff)
+	if err != nil {
+		return 0, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return removed, nil
 }
 
 // LiveSources returns a live Library's untrashed lineup in display order,
@@ -444,6 +500,103 @@ func (s *Store) LiveSources(ctx context.Context, filter LibraryFilter, libraryID
 		return nil, err
 	}
 	return s.liveSourcesLocked(ctx, filter, libraryID)
+}
+
+// LiveLineupGeneration returns the generation of a visible live Library's
+// last committed lineup/schedule snapshot. The boolean is false for an
+// unknown, hidden, sealed or not-yet-ingested Library, keeping those cases
+// indistinguishable at the store boundary.
+func (s *Store) LiveLineupGeneration(ctx context.Context, filter LibraryFilter, libraryID LibraryID) (int64, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return 0, false, err
+	}
+	visible, err := s.libraryVisibleLocked(ctx, libraryID, filter)
+	if err != nil || !visible {
+		return 0, false, err
+	}
+	var generation int64
+	err = s.catalogR.QueryRowContext(ctx, "SELECT updated_at_ms FROM live_lineup WHERE library_id = ?", libraryID).Scan(&generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return generation, true, nil
+}
+
+// LiveSourcesPage returns at most limit visible Live Sources after the
+// (position, media id) keyset. The database reads only limit+1 rows so a first
+// page never materializes the rest of a 5,000-source lineup. The caller must
+// round-trip a keyset from a prior page; graph owns its authenticated encoding.
+func (s *Store) LiveSourcesPage(ctx context.Context, filter LibraryFilter, libraryID LibraryID, afterPosition int, afterID MediaID, limit int) (LiveSourcePage, error) {
+	limit = min(max(limit, 1), maxLiveSourcePageLimit)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return LiveSourcePage{}, err
+	}
+	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
+		return LiveSourcePage{}, err
+	}
+	var page LiveSourcePage
+	if err := s.catalogR.QueryRowContext(ctx, "SELECT updated_at_ms FROM live_lineup WHERE library_id = ?", libraryID).Scan(&page.Generation); errors.Is(err, sql.ErrNoRows) {
+		return page, nil
+	} else if err != nil {
+		return LiveSourcePage{}, err
+	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	args := []any{libraryID}
+	keyset := ""
+	if afterID != "" {
+		keyset = " AND (ls.position > ? OR (ls.position = ? AND ls.media_id > ?))"
+		args = append(args, afterPosition, afterPosition, afterID)
+	}
+	args = append(args, certArgs...)
+	args = append(args, limit+1)
+	// #nosec G202 -- keyset and certification predicates are closed SQL fragments; every value is bound.
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT ls.media_id, ls.library_id, ls.source_key, ls.display_number, m.title, ls.artwork_ref, ls.max_tunes, ls.position
+		FROM live_source ls JOIN media m ON m.id = ls.media_id
+		WHERE ls.library_id = ? AND m.trashed_at_ms IS NULL`+keyset+certClause+`
+		ORDER BY ls.position, ls.media_id LIMIT ?`, args...)
+	if err != nil {
+		return LiveSourcePage{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return LiveSourcePage{}, err
+		}
+		var src LiveSource
+		if err := rows.Scan(&src.MediaID, &src.LibraryID, &src.Key, &src.Number, &src.Title, &src.ArtworkRef, &src.MaxTunes, &src.Position); err != nil {
+			return LiveSourcePage{}, err
+		}
+		page.Sources = append(page.Sources, src)
+	}
+	if err := rows.Err(); err != nil {
+		return LiveSourcePage{}, err
+	}
+	if len(page.Sources) > limit {
+		page.HasMore = true
+		page.Sources = page.Sources[:limit]
+	}
+	if filter.PlaybackGate || len(page.Sources) == 0 {
+		return page, s.ensureLiveGenerationLocked(ctx, libraryID, page.Generation)
+	}
+	items := make([]SourceItem, len(page.Sources))
+	for i, src := range page.Sources {
+		items[i] = SourceItem{ID: src.MediaID, Kind: "media"}
+	}
+	if err := s.annotateLockedLocked(ctx, filter.Certification, items, filter.GrantedMediaIDs); err != nil {
+		return LiveSourcePage{}, err
+	}
+	for i := range page.Sources {
+		page.Sources[i].Locked = items[i].Locked
+	}
+	return page, s.ensureLiveGenerationLocked(ctx, libraryID, page.Generation)
 }
 
 func (s *Store) liveSourcesLocked(ctx context.Context, filter LibraryFilter, libraryID LibraryID) ([]LiveSource, error) {
@@ -564,6 +717,180 @@ func (s *Store) ScheduleSlots(ctx context.Context, filter LibraryFilter, library
 		out = append(out, withhold(slot))
 	}
 	return out, rows.Err()
+}
+
+// ScheduleSlotsPage returns one bounded visible-window guide page ordered by
+// (start, Live Source Media id). only is an optional bounded set of rows a
+// virtualized guide currently displays; it is folded into this one SQL read,
+// avoiding an N+1 query or provider refresh per source.
+func (s *Store) ScheduleSlotsPage(ctx context.Context, filter LibraryFilter, libraryID LibraryID, from, to time.Time, only []MediaID, afterStart time.Time, afterID MediaID, limit int) (ScheduleSlotPage, error) {
+	if err := (livesource.Window{From: from, To: to}).Validate(); err != nil {
+		return ScheduleSlotPage{}, ValidationError(err.Error())
+	}
+	if len(only) > maxSchedulePageIDs {
+		return ScheduleSlotPage{}, ValidationError("too many live source IDs")
+	}
+	limit = min(max(limit, 1), maxSchedulePageLimit)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return ScheduleSlotPage{}, err
+	}
+	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
+		return ScheduleSlotPage{}, err
+	}
+	var page ScheduleSlotPage
+	if err := s.catalogR.QueryRowContext(ctx, "SELECT updated_at_ms FROM live_lineup WHERE library_id = ?", libraryID).Scan(&page.Generation); errors.Is(err, sql.ErrNoRows) {
+		return page, nil
+	} else if err != nil {
+		return ScheduleSlotPage{}, err
+	}
+	if only != nil && len(only) == 0 {
+		return page, nil
+	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	args := []any{libraryID, from.UnixMilli(), to.UnixMilli()}
+	idClause := ""
+	if len(only) > 0 {
+		idClause = " AND ss.media_id IN (?" + strings.Repeat(",?", len(only)-1) + ")"
+		for _, id := range only {
+			args = append(args, id)
+		}
+	}
+	keyset := ""
+	if afterID != "" {
+		keyset = " AND (ss.start_ms > ? OR (ss.start_ms = ? AND ss.media_id > ?))"
+		startMillis := afterStart.UnixMilli()
+		args = append(args, startMillis, startMillis, afterID)
+	}
+	args = append(args, certArgs...)
+	args = append(args, limit+1)
+	// #nosec G202 -- ID, keyset and certification predicates contain only fixed placeholders/closed fragments; values are bound.
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT `+scheduleSlotColumns+` FROM schedule_slot ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.library_id = ? AND ss.end_ms > ? AND ss.start_ms < ? AND m.trashed_at_ms IS NULL`+idClause+keyset+certClause+`
+		ORDER BY ss.start_ms, ss.media_id LIMIT ?`, args...)
+	if err != nil {
+		return ScheduleSlotPage{}, err
+	}
+	defer rows.Close()
+	withhold, err := s.slotWithholderLocked(ctx, filter, libraryID)
+	if err != nil {
+		return ScheduleSlotPage{}, err
+	}
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return ScheduleSlotPage{}, err
+		}
+		slot, err := scanScheduleSlot(rows)
+		if err != nil {
+			return ScheduleSlotPage{}, err
+		}
+		page.Slots = append(page.Slots, withhold(slot))
+	}
+	if err := rows.Err(); err != nil {
+		return ScheduleSlotPage{}, err
+	}
+	if len(page.Slots) > limit {
+		page.HasMore = true
+		page.Slots = page.Slots[:limit]
+	}
+	return page, s.ensureLiveGenerationLocked(ctx, libraryID, page.Generation)
+}
+
+func (s *Store) ensureLiveGenerationLocked(ctx context.Context, libraryID LibraryID, expected int64) error {
+	var current int64
+	if err := s.catalogR.QueryRowContext(ctx, "SELECT updated_at_ms FROM live_lineup WHERE library_id = ?", libraryID).Scan(&current); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrLiveSnapshotChanged
+		}
+		return err
+	}
+	if current != expected {
+		return ErrLiveSnapshotChanged
+	}
+	return nil
+}
+
+// bumpLiveLineupGenerationForMediaTx invalidates page cursors when a Live
+// Source is manually trashed or restored outside provider replacement. It is
+// a no-op for ordinary file-backed Media.
+func bumpLiveLineupGenerationForMediaTx(ctx context.Context, tx *sql.Tx, mediaID MediaID) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE live_lineup SET updated_at_ms = updated_at_ms + 1
+		WHERE library_id = (SELECT library_id FROM live_source WHERE media_id = ?)`, mediaID)
+	return err
+}
+
+// LiveNowNextForSources returns now/next only for the bounded visible source
+// page supplied by the caller. It preserves the normal Library and
+// certification policy while avoiding the legacy all-lineup now/next scan.
+func (s *Store) LiveNowNextForSources(ctx context.Context, filter LibraryFilter, libraryID LibraryID, at time.Time, ids []MediaID) ([]LiveNowNext, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > maxLiveSourcePageLimit {
+		return nil, ValidationError("too many live source IDs")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	if visible, err := s.libraryVisibleLocked(ctx, libraryID, filter); err != nil || !visible {
+		return nil, err
+	}
+	certClause, certArgs := certificationFilterSQL(filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+	args := []any{libraryID, at.UnixMilli()}
+	idClause := " AND media_id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	args = append(args, certArgs...)
+	// #nosec G202 -- idClause is a bounded list of placeholders and certClause is closed; values are bound.
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT `+scheduleSlotColumns+` FROM (
+			SELECT *, ROW_NUMBER() OVER (PARTITION BY media_id ORDER BY start_ms) AS rn
+			FROM schedule_slot WHERE library_id = ? AND end_ms > ?`+idClause+`
+		) ss JOIN media m ON m.id = ss.media_id
+		WHERE ss.rn <= 2 AND m.trashed_at_ms IS NULL`+certClause+`
+		ORDER BY ss.media_id, ss.start_ms`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	withhold, err := s.slotWithholderLocked(ctx, filter, libraryID)
+	if err != nil {
+		return nil, err
+	}
+	upcoming := make(map[MediaID][]ScheduleSlot, len(ids))
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		slot, err := scanScheduleSlot(rows)
+		if err != nil {
+			return nil, err
+		}
+		upcoming[slot.MediaID] = append(upcoming[slot.MediaID], withhold(slot))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]LiveNowNext, 0, len(ids))
+	for _, id := range ids {
+		entry := LiveNowNext{MediaID: id}
+		slots := upcoming[id]
+		if len(slots) > 0 && !slots[0].Start.After(at) {
+			entry.Now = &slots[0]
+			slots = slots[1:]
+		}
+		if len(slots) > 0 {
+			entry.Next = &slots[0]
+		}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 // LiveNowNext returns, for each Live Source in a live Library's lineup, the
