@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -247,22 +248,36 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 			t.Fatalf("logs leaked %q: %s", secret, logs.String())
 		}
 	}
-	if err := filepath.WalkDir(cfg.DataDir, func(path string, entry fs.DirEntry, walkErr error) error {
+	dataRoot, err := os.OpenRoot(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dataRoot.Close() })
+	var persistedFiles []string
+	if err := fs.WalkDir(dataRoot.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || entry.IsDir() {
 			return walkErr
 		}
-		raw, readErr := os.ReadFile(path) // #nosec G304 -- path is beneath the test's private DataDir.
-		if readErr != nil {
-			return readErr
-		}
-		for _, forbidden := range []string{originURL, headerValue, body} {
-			if bytes.Contains(raw, []byte(forbidden)) {
-				t.Fatalf("persisted file %s contains %q", path, forbidden)
-			}
-		}
+		persistedFiles = append(persistedFiles, path)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	for _, relative := range persistedFiles {
+		file, err := dataRoot.Open(relative)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, readErr := io.ReadAll(file)
+		closeErr := file.Close()
+		if readErr != nil || closeErr != nil {
+			t.Fatal(errors.Join(readErr, closeErr))
+		}
+		for _, forbidden := range []string{originURL, headerValue, body} {
+			if bytes.Contains(raw, []byte(forbidden)) {
+				t.Fatalf("persisted file %s contains %q", relative, forbidden)
+			}
+		}
 	}
 }
 

@@ -1589,11 +1589,16 @@ func TestLiveRegistrationCapacityEvictsIdleOldest(t *testing.T) {
 	}
 }
 
+func liveOriginCanary(t *testing.T) string {
+	t.Helper()
+	return "origin-" + strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
+}
+
 func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
-	const secret = "https://provider-secret.example/path?credential=canary"
+	originCanary := "https://provider.invalid/path?opaque=" + liveOriginCanary(t)
 	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
 		Body: io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})), StatusCode: http.StatusPartialContent,
-		ContentType:  `application/octet-stream; origin="` + secret + `"`,
+		ContentType:  `application/octet-stream; origin="` + originCanary + `"`,
 		ContentRange: "bytes 000-003/004",
 		AcceptRanges: "BYTES",
 	}}, 0)
@@ -1605,23 +1610,23 @@ func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
 		rec.Header().Get("Accept-Ranges") != "bytes" {
 		t.Fatalf("canonical live response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
 	}
-	if strings.Contains(fmt.Sprint(rec.Header()), secret) {
+	if strings.Contains(fmt.Sprint(rec.Header()), originCanary) {
 		t.Fatalf("origin metadata reached client: %v", rec.Header())
 	}
 
 	h.svc.origin = fixedOrigin{scrape.OriginResponse{
 		Body: io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})), StatusCode: http.StatusPartialContent,
-		ContentType: "application/octet-stream", ContentRange: "bytes 0-3/4; origin=" + secret,
+		ContentType: "application/octet-stream", ContentRange: "bytes 0-3/4; origin=" + originCanary,
 	}}
 	rec = httptest.NewRecorder()
 	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-	if rec.Code != http.StatusBadGateway || strings.Contains(fmt.Sprint(rec.Header()), secret) || strings.Contains(rec.Body.String(), secret) {
+	if rec.Code != http.StatusBadGateway || strings.Contains(fmt.Sprint(rec.Header()), originCanary) || strings.Contains(rec.Body.String(), originCanary) {
 		t.Fatalf("reflected range response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
 	}
 }
 
 func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
-	const secretOrigin = "https://secret-origin.example/segment.ts?credential=canary"
+	originCanary := "https://provider.invalid/segment.ts?opaque=" + liveOriginCanary(t)
 	for _, contentType := range []string{
 		"application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
 		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
@@ -1632,12 +1637,12 @@ func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 	} {
 		t.Run(contentType, func(t *testing.T) {
 			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
-				Body: io.NopCloser(strings.NewReader("#EXTM3U\n" + secretOrigin)), StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader("#EXTM3U\n" + originCanary)), StatusCode: http.StatusOK,
 				ContentType: contentType,
 			}}, 0)
 			rec := httptest.NewRecorder()
 			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) {
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), originCanary) {
 				t.Fatalf("playlist proxy = %d %q", rec.Code, rec.Body.String())
 			}
 		})
@@ -1645,15 +1650,16 @@ func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 }
 
 func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
-	const secretOrigin = "https://secret-origin.example/segment.ts?credential=canary"
+	originCanary := "https://provider.invalid/segment.ts?opaque=" + liveOriginCanary(t)
+	textCanary := liveOriginCanary(t)
 	for name, body := range map[string]string{
-		"extended m3u":          "\ufeff  #EXTM3U\n" + secretOrigin,
-		"pls":                   " [playlist]\nFile1=" + secretOrigin,
-		"bare URL":              "  " + secretOrigin + "\n",
+		"extended m3u":          "\ufeff  #EXTM3U\n" + originCanary,
+		"pls":                   " [playlist]\nFile1=" + originCanary,
+		"bare URL":              "  " + originCanary + "\n",
 		"relative m3u":          "segment-one.ts\nsegment-two.ts\n",
-		"one-line relative m3u": "segment.ts?credential=canary",
-		"xml asx":               `<?xml version="1.0"?><ASX><Entry><Ref href="` + secretOrigin + `"/></Entry></ASX>`,
-		"xml smil":              `<SMIL><body><video src="` + secretOrigin + `"/></body></SMIL>`,
+		"one-line relative m3u": "segment.ts?opaque=" + textCanary,
+		"xml asx":               `<?xml version="1.0"?><ASX><Entry><Ref href="` + originCanary + `"/></Entry></ASX>`,
+		"xml smil":              `<SMIL><body><video src="` + originCanary + `"/></body></SMIL>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
@@ -1662,7 +1668,7 @@ func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
 			}}, 0)
 			rec := httptest.NewRecorder()
 			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) || strings.Contains(rec.Body.String(), "credential=canary") {
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), originCanary) || strings.Contains(rec.Body.String(), textCanary) {
 				t.Fatalf("disguised playlist proxy = %d %q", rec.Code, rec.Body.String())
 			}
 		})
