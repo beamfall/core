@@ -1747,10 +1747,12 @@ func (s *Service) decideMedia(ctx context.Context, op *libraryOperation, batch *
 		// actually start right now.
 		if transcodeRefusal == "" && sourceVideo.fullTranscodeRefusal(ctx) == "" && policyRefusal == "" {
 			hls, err := s.hlsChoice(ctx, grant, suffix, media, profile, hlsAudio, audioOnlyPeak, expiresAt, ov)
-			if err != nil {
+			if err != nil && !errors.Is(err, errNoLegalVideoRung) {
 				return decision{}, err
 			}
-			streams = append(streams, hls)
+			if err == nil {
+				streams = append(streams, hls)
+			}
 		}
 		reason := ""
 		if p7BaseLayer {
