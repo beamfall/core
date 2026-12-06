@@ -150,9 +150,24 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             self.core,
             "internal/playback/live_source.go",
             'func tune() { store.LiveSourceLocator(ctx, filter, id); '
-            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/" }\n',
+            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/"; '
+            'proxy.RegisterLive(ctx, registration); service.SetLiveStreams(registrar) }\n',
         )
         with self.assertRaisesRegex(POLICY.PolicyError, "without TestLiveReadV1EndToEnd"):
+            self.audit()
+
+    def test_live_read_advertisement_without_registration_fails(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text().replace(
+            '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
+        ))
+        self.write(
+            self.core,
+            "internal/playback/live_source.go",
+            'func tune() { store.LiveSourceLocator(ctx, filter, id); '
+            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/" }\n',
+        )
+        with self.assertRaisesRegex(POLICY.PolicyError, "without an ephemeral live proxy registration"):
             self.audit()
 
     def test_proved_live_read_advertisement_passes(self) -> None:
@@ -164,7 +179,8 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             self.core,
             "internal/playback/live_source.go",
             'func tune() { store.LiveSourceLocator(ctx, filter, id); '
-            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/" }\n',
+            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/"; '
+            'proxy.RegisterLive(ctx, registration); service.SetLiveStreams(registrar) }\n',
         )
         self.write(
             self.core,
@@ -176,6 +192,29 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             '  t.Fatal("locator reached client")\n'
             '}\n',
         )
+        required_tests = (
+            "TestLiveReadV1AttachedRoleCannotIssueProxyToken",
+            "TestLiveReadV1HiddenLibraryAndLockedChildNeverResolve",
+            "TestLiveReadV1UnknownSourceIsProviderNeutral",
+            "TestLiveReadV1SessionRevocationStopsOriginOpen",
+            "TestLiveReadV1CancellationReachesProvider",
+            "TestLiveReadV1CancellationReachesOrigin",
+            "TestLiveReadV1TuneRateLimit",
+            "TestLiveReadV1SSRFRefusesPrivateOrigin",
+            "TestLiveRegistrationLeaseCannotRetireNewGeneration",
+            "TestLiveReadV1CanonicalizesOriginResponseHeaders",
+            "TestLiveRegistrationExpiryCleansUpAfterActiveTune",
+            "TestLiveRegistrationCapacityEvictsIdleOldest",
+            "TestLiveReadV1FailedTokenPublicationRetiresRegistration",
+            "TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely",
+            "TestLiveRegistrationCloseClearsSecrets",
+            "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
+            "TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary",
+            "TestLiveReadV1SniffPreservesShortBinaryBody",
+        )
+        with (self.core / "internal/playback/live_source_integration_test.go").open("a") as proof:
+            for test in required_tests:
+                proof.write(f"func {test}(t *testing.T) {{}}\n")
         self.audit()
 
     def test_live_wire_acquisition_field_drift_fails(self) -> None:
