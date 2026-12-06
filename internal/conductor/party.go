@@ -481,8 +481,15 @@ func (r *Registry) leaveParty(id string, session store.SessionID, expired bool) 
 	g.mu.Unlock()
 	if leave.Dissolved {
 		r.mu.Lock()
-		delete(r.groups, id)
-		delete(r.formedAt, id)
+		if r.groups[id] == g {
+			g.mu.Lock()
+			if len(g.members) == 0 {
+				r.clearGroupJoinCodeLocked(g)
+				delete(r.groups, id)
+				delete(r.formedAt, id)
+			}
+			g.mu.Unlock()
+		}
 		r.mu.Unlock()
 	}
 	return leave, nil
@@ -509,8 +516,13 @@ func (r *Registry) EndParty(id string, host store.SessionID) ([]Member, error) {
 	g.order = nil
 	g.mu.Unlock()
 	r.mu.Lock()
-	delete(r.groups, id)
-	delete(r.formedAt, id)
+	if r.groups[id] == g {
+		g.mu.Lock()
+		r.clearGroupJoinCodeLocked(g)
+		delete(r.groups, id)
+		delete(r.formedAt, id)
+		g.mu.Unlock()
+	}
 	r.mu.Unlock()
 	return members, nil
 }
