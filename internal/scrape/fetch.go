@@ -11,11 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
+	pathpkg "path"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/beamfall/core/internal/providerfetch"
 )
 
 // ConditionalResult is one conditional-GET response: either NotModified (the
@@ -27,6 +33,8 @@ type ConditionalResult struct {
 	LastModified string
 	NotModified  bool
 }
+
+var errStructuredProviderRequest = errors.New("scrape: structured provider request failed")
 
 func (e *Engine) FetchDocument(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error) {
 	data, _, err := e.fetchDocument(ctx, rawURL, headers, e.maxResponseBytes, func(req *http.Request) (*http.Response, error) {
@@ -56,6 +64,110 @@ func (e *Engine) CheckDocumentURL(u *url.URL) error {
 		return err
 	}
 	return e.vetURL(u)
+}
+
+// CheckStructuredProviderOrigin validates a secret-bearing provider's exact
+// public origin without accepting a path, query, fragment or credentials. It
+// deliberately does not weaken CheckDocumentURL: only the structured transport
+// below may assemble credential query fields after this preflight succeeds.
+func (e *Engine) CheckStructuredProviderOrigin(raw string) error {
+	origin, err := url.Parse(raw)
+	if err != nil || origin.Scheme == "" || origin.Host == "" || origin.User != nil ||
+		origin.Path != "" || origin.RawPath != "" || origin.RawQuery != "" || origin.Fragment != "" {
+		return errStructuredProviderRequest
+	}
+	if err := e.vetURL(origin); err != nil {
+		return errStructuredProviderRequest
+	}
+	return nil
+}
+
+// FetchStructuredProviderDocument performs a single no-redirect request whose
+// URL is assembled only inside the hardened transport. The shared transport
+// has proxy inheritance disabled and its DialContext re-checks the concrete IP
+// against the public-address policy immediately before connect.
+func (e *Engine) FetchStructuredProviderDocument(ctx context.Context, request providerfetch.TransportRequest) ([]byte, error) {
+	if err := e.CheckStructuredProviderOrigin(request.Origin); err != nil {
+		return nil, err
+	}
+	if !validStructuredProviderPath(request.Path) || request.MaxResponseBytes < 1 || request.MaxResponseBytes > 16<<20 || len(request.Query) > 32 || len(request.AllowedContentTypes) == 0 || len(request.AllowedContentTypes) > 8 {
+		return nil, errStructuredProviderRequest
+	}
+	for _, contentType := range request.AllowedContentTypes {
+		mediaType, params, err := mime.ParseMediaType(contentType)
+		if err != nil || len(params) != 0 || mediaType != contentType {
+			return nil, errStructuredProviderRequest
+		}
+	}
+	endpoint, _ := url.Parse(request.Origin)
+	endpoint.Path = request.Path
+	query := make(url.Values, len(request.Query))
+	for key, value := range request.Query {
+		if key == "" || len(key) > 64 || len(value) > 4096 || !utf8.ValidString(key) || !utf8.ValidString(value) || strings.ContainsFunc(key, unicode.IsControl) || strings.ContainsFunc(value, unicode.IsControl) {
+			return nil, errStructuredProviderRequest
+		}
+		query.Set(key, value)
+	}
+	endpoint.RawQuery = query.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, errStructuredProviderRequest
+	}
+	req.Header.Set("User-Agent", e.userAgent)
+	// Setting identity ourselves prevents net/http's transparent decompressor;
+	// an upstream that ignores it is rejected before its body is read.
+	req.Header.Set("Accept-Encoding", "identity")
+	if len(request.AllowedContentTypes) > 0 {
+		req.Header.Set("Accept", strings.Join(request.AllowedContentTypes, ", "))
+	}
+
+	client := *e.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req) // #nosec G704 -- origin preflighted, URL assembled here, transport re-vets the resolved peer.
+	if err != nil {
+		return nil, errStructuredProviderRequest
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode > 299 {
+		return nil, errStructuredProviderRequest
+	}
+	if encoding := strings.TrimSpace(resp.Header.Get("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
+		return nil, errStructuredProviderRequest
+	}
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || !containsString(request.AllowedContentTypes, mediaType) {
+		return nil, errStructuredProviderRequest
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, request.MaxResponseBytes+1))
+	if err != nil {
+		return nil, errStructuredProviderRequest
+	}
+	if int64(len(data)) > request.MaxResponseBytes {
+		return nil, errStructuredProviderRequest
+	}
+	return data, nil
+}
+
+func validStructuredProviderPath(value string) bool {
+	if value == "" || len(value) > 1024 || value[0] != '/' || strings.HasPrefix(value, "//") || strings.Contains(value, "%") || strings.ContainsAny(value, "?#\\") || pathpkg.Clean(value) != value || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x21 || r > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func containsString(values []string, wanted string) bool {
+	for _, value := range values {
+		if value == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 func checkDocumentQueryCredentials(rawQuery string) error {

@@ -15,6 +15,7 @@ restating it.
 - [Metrics and alerts](security/runbooks/metrics.md)
 - [Incident response](security/runbooks/incident.md)
 - [Security policy](../SECURITY.md)
+- [Structured provider fetch security boundary](security/provider-fetch.md)
 
 ## Integrate with Core
 
