@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -25,6 +26,23 @@ import (
 func TestLandlockRuntimeDoesNotGrantEtcTree(t *testing.T) {
 	if slices.Contains(runtimePaths("/usr/bin/ffmpeg"), "/etc") {
 		t.Fatal("runtime grants expose the whole /etc tree")
+	}
+}
+
+func TestLandlockRulesetAttrV049ABIAndPolicy(t *testing.T) {
+	const handled = uint64(0x5a5a)
+	attr := landlockFilesystemRulesetAttr(handled)
+	if attr.Handled_access_fs != handled {
+		t.Fatalf("handled filesystem mask = %#x, want %#x", attr.Handled_access_fs, handled)
+	}
+	if attr.Handled_access_net != 0 || attr.Scoped != 0 || attr.Quiet_access_fs != 0 || attr.Quiet_access_net != 0 || attr.Quiet_scoped != 0 {
+		t.Fatalf("non-filesystem Landlock policy unexpectedly populated: %+v", attr)
+	}
+	if got := unsafe.Offsetof(attr.Handled_access_fs); got != 0 {
+		t.Fatalf("handled filesystem mask offset = %d, want kernel ABI offset 0", got)
+	}
+	if got := unsafe.Sizeof(attr); got != 48 {
+		t.Fatalf("Landlock ruleset attribute size = %d, want x/sys v0.49 ABI size 48", got)
 	}
 }
 
@@ -97,7 +115,7 @@ func TestLandlockDevNullUsesFileValidAccess(t *testing.T) {
 		t.Skip("Landlock is unavailable on this kernel")
 	}
 
-	attr := unix.LandlockRulesetAttr{Access_fs: handledAccess(abi)}
+	attr := landlockFilesystemRulesetAttr(handledAccess(abi))
 	rulesetFD, err := landlockCreateRuleset(&attr)
 	if err != nil {
 		t.Fatalf("landlockCreateRuleset: %v", err)
@@ -601,7 +619,7 @@ func TestHardwareDeviceRulesAreLandlockValid(t *testing.T) {
 	}
 	setDRIPaths(t, dri, vendors)
 
-	attr := unix.LandlockRulesetAttr{Access_fs: handledAccess(abi)}
+	attr := landlockFilesystemRulesetAttr(handledAccess(abi))
 	rulesetFD, err := landlockCreateRuleset(&attr)
 	if err != nil {
 		t.Fatalf("landlockCreateRuleset: %v", err)
@@ -819,7 +837,7 @@ func TestNVIDIADeviceRulesAreLandlockValid(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	attr := unix.LandlockRulesetAttr{Access_fs: handledAccess(abi)}
+	attr := landlockFilesystemRulesetAttr(handledAccess(abi))
 	rulesetFD, err := landlockCreateRuleset(&attr)
 	if err != nil {
 		t.Fatalf("landlockCreateRuleset: %v", err)
