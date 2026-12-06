@@ -2014,6 +2014,20 @@
       ]
     },
     {
+      "field": "liveschedulepage",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "from",
+        "nextCursor",
+        "notModified",
+        "slots",
+        "to",
+        "truncated",
+        "version"
+      ]
+    },
+    {
       "field": "livesessions",
       "effect": "read",
       "tier": "admin",
@@ -2034,6 +2048,19 @@
         "sessionID",
         "title",
         "transcoding"
+      ]
+    },
+    {
+      "field": "livesourcepage",
+      "effect": "read",
+      "tier": "session",
+      "children": [
+        "at",
+        "items",
+        "nextCursor",
+        "notModified",
+        "truncated",
+        "version"
       ]
     },
     {

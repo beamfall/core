@@ -5,9 +5,7 @@
 Core SHALL expose provider-neutral keyset pages for a live Library's lineup. A page SHALL use the
 stable order `(position, Media id)`, enforce a conservative item and byte maximum, return an
 explicit `truncated` flag and opaque continuation cursor, and SHALL NOT require the full lineup to
-be materialized before returning the first page. The cursor SHALL be authenticated, bounded,
-expiring and bound to the Library, Profile authorization scope, query, sort and lineup generation.
-It SHALL contain no provider key, locator, endpoint, credential, header or hidden-Library count.
+be materialized before returning the first page.
 
 #### Scenario: First page of a large lineup
 
@@ -26,6 +24,17 @@ It SHALL contain no provider key, locator, endpoint, credential, header or hidde
 
 - **WHEN** a provider refresh changes the lineup generation after a page was read
 - **THEN** Core refuses the prior cursor and tells the client to restart from the first page
+
+### Requirement: Live Source continuation safety
+
+A Live Source cursor SHALL be authenticated, bounded, expiring and bound to the Library, Profile
+authorization scope, query, sort and lineup generation. It SHALL contain no provider key, locator,
+endpoint, credential, header or hidden-Library count.
+
+#### Scenario: Cursor content is provider neutral
+
+- **WHEN** Core returns a continuation for a provider-backed lineup
+- **THEN** the opaque token exposes neither provider configuration nor hidden-Library cardinality
 
 ### Requirement: Visible-window guide pages
 
@@ -48,11 +57,8 @@ SHALL be evaluated on every page.
 ### Requirement: Live page freshness validators
 
 Each Live Source and guide page SHALL return an opaque version bound to its representation,
-lineup generation and current authorization scope. When the client supplies that version as
-`ifVersion` and the authorized representation is unchanged, Core SHALL return `notModified`, no
-items, and no continuation. A lineup page SHALL echo the exact now/next instant used so a client
-can repeat the identical conditional request. A version minted for another Profile, Library, query or policy SHALL
-not suppress a response.
+lineup generation and current authorization scope. A version minted for another Profile, Library,
+query or policy SHALL not suppress a response.
 
 #### Scenario: Unchanged page
 
@@ -63,6 +69,17 @@ not suppress a response.
 
 - **WHEN** the Profile's Reveal, Library or certification scope changes after a version was minted
 - **THEN** the old version does not match and Core evaluates and returns the newly authorized page
+
+### Requirement: Conditional Live page response
+
+When the client supplies `ifVersion` and the authorized representation is unchanged, Core SHALL
+return `notModified`, no items, and no continuation. A lineup page SHALL echo the exact now/next
+instant used so a client can repeat the identical conditional request.
+
+#### Scenario: Reuse the evaluated instant
+
+- **WHEN** a client repeats a lineup request using the returned `at` and version
+- **THEN** Core evaluates the identical now/next representation for conditional reuse
 
 ### Requirement: Live page resource limits and cancellation
 
