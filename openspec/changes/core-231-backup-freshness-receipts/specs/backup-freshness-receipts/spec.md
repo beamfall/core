@@ -23,7 +23,9 @@ whether an envelope is current.
 A receipt SHALL bind its version, authority, authority key epoch, key ID, backup ID, positive
 generation, complete envelope SHA-256 and expected minimum BBK1 envelope version under one
 domain-separated proof. Its parser SHALL bound every variable field, reject malformed or
-non-canonical input before proof verification, and reject trailing data.
+non-canonical input before proof verification, reject non-ASCII identifiers, and reject trailing
+data. Restore SHALL derive the envelope version and digest from the exact parsed envelope bytes,
+not from caller-supplied metadata.
 
 #### Scenario: Envelope or backup identity is substituted
 
@@ -41,7 +43,8 @@ Normal restore SHALL reject a candidate below the trusted generation, key epoch 
 version. The same generation SHALL be retryable only for the byte-identical claim; a different
 digest or policy at that generation SHALL be rejected as equivocation. Generation SHALL remain
 monotonic across key rotation, and the verifier SHALL bind each accepted key to the exact authority
-and key epoch.
+and key epoch. Opaque proof bytes SHALL NOT define retry identity because supported proof schemes
+may be nondeterministic; canonical authenticated claim bytes SHALL define it.
 
 #### Scenario: Hybrid backup is replaced by a valid legacy envelope
 

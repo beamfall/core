@@ -22,10 +22,17 @@ const (
 	MaxFreshnessReceiptBytes   = 26 << 10
 )
 
+type envelopeFreshness struct {
+	BackupID string
+	Version  uint8
+	SHA256   [sha256.Size]byte
+}
+
 var (
 	ErrInvalidFreshnessReceipt = errors.New("backup: invalid freshness receipt")
 	ErrInvalidFreshnessProof   = errors.New("backup: invalid freshness proof")
 	ErrFreshnessStateRequired  = errors.New("backup: trusted freshness state is required")
+	ErrFreshnessRecordNotFound = errors.New("backup: trusted freshness record not found")
 	ErrBackupReplay            = errors.New("backup: freshness generation replay")
 	ErrBackupEquivocation      = errors.New("backup: freshness generation equivocation")
 	ErrBackupDowngrade         = errors.New("backup: freshness policy downgrade")
@@ -118,7 +125,8 @@ func (receipt FreshnessReceipt) MarshalBinary() ([]byte, error) {
 	}
 	encoded := make([]byte, 0, len(claim)+4+len(receipt.Proof))
 	encoded = append(encoded, claim...)
-	encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(receipt.Proof)))
+	// Proof was bounded by MaxFreshnessProofBytes above, well below uint32.
+	encoded = binary.BigEndian.AppendUint32(encoded, uint32(len(receipt.Proof))) //nolint:gosec
 	encoded = append(encoded, receipt.Proof...)
 	if len(encoded) > MaxFreshnessReceiptBytes {
 		return nil, invalidFreshness("encoded size")
@@ -208,18 +216,27 @@ type FreshnessProofVerifier interface {
 // into the restore policy.
 type VerifiedFreshnessReceipt struct {
 	receipt FreshnessReceipt
+	valid   bool
 }
 
 // Receipt returns a defensive copy suitable for trusted-state persistence or
 // recovery export.
 func (verified VerifiedFreshnessReceipt) Receipt() FreshnessReceipt {
+	if !verified.valid {
+		return FreshnessReceipt{}
+	}
 	receipt := verified.receipt
 	receipt.Proof = append([]byte(nil), receipt.Proof...)
 	return receipt
 }
 
 // Claim returns the authenticated freshness claim.
-func (verified VerifiedFreshnessReceipt) Claim() FreshnessClaim { return verified.receipt.Claim }
+func (verified VerifiedFreshnessReceipt) Claim() FreshnessClaim {
+	if !verified.valid {
+		return FreshnessClaim{}
+	}
+	return verified.receipt.Claim
+}
 
 // VerifyFreshnessReceipt validates structure and verifies the authority proof.
 func VerifyFreshnessReceipt(ctx context.Context, receipt FreshnessReceipt, verifier FreshnessProofVerifier) (VerifiedFreshnessReceipt, error) {
@@ -241,13 +258,38 @@ func VerifyFreshnessReceipt(ctx context.Context, receipt FreshnessReceipt, verif
 	if err := verifier.VerifyBackupFreshness(ctx, parsed.Claim, signingBytes, append([]byte(nil), parsed.Proof...)); err != nil {
 		return VerifiedFreshnessReceipt{}, fmt.Errorf("%w: %v", ErrInvalidFreshnessProof, err)
 	}
-	return VerifiedFreshnessReceipt{receipt: parsed}, nil
+	return VerifiedFreshnessReceipt{receipt: parsed, valid: true}, nil
+}
+
+// TrustedFreshnessAnchor is provenance-bearing high-water state. It can only
+// be constructed by loading an independently trusted store and verifying its
+// receipt. A valid bucket receipt alone can therefore never self-anchor.
+type TrustedFreshnessAnchor struct {
+	verified VerifiedFreshnessReceipt
+}
+
+// LoadTrustedFreshnessAnchor loads and verifies the independent high-water.
+// Stores must return ErrFreshnessRecordNotFound for absence; absence never
+// authorizes bootstrap from an attacker-replaceable bucket.
+func LoadTrustedFreshnessAnchor(ctx context.Context, store TrustedFreshnessStore, authorityID, backupID string, verifier FreshnessProofVerifier) (TrustedFreshnessAnchor, error) {
+	if store == nil {
+		return TrustedFreshnessAnchor{}, ErrFreshnessStateRequired
+	}
+	receipt, err := store.Load(ctx, authorityID, backupID)
+	if err != nil {
+		return TrustedFreshnessAnchor{}, fmt.Errorf("%w: %v", ErrFreshnessStateRequired, err)
+	}
+	verified, err := VerifyFreshnessReceipt(ctx, receipt, verifier)
+	if err != nil || verified.Claim().AuthorityID != authorityID || verified.Claim().BackupID != backupID {
+		return TrustedFreshnessAnchor{}, fmt.Errorf("%w: invalid trusted anchor", ErrFreshnessStateRequired)
+	}
+	return TrustedFreshnessAnchor{verified: verified}, nil
 }
 
 // TrustedFreshnessStore is implemented by an account service or by an
 // owner-controlled store outside both the restored data directory and the
 // attacker-replaceable backup bucket. CompareAndAdvance must be serialized and
-// accept equality only for the identical receipt, so concurrent publishers
+// accept equality only for the identical canonical claim, so concurrent publishers
 // cannot reuse a generation or lower any floor. expected may be nil only for
 // authenticated first creation of an admitted backup ID; nil is never inferred
 // from a bucket listing or used to authorize restore.
@@ -260,6 +302,13 @@ type TrustedFreshnessStore interface {
 	CompareAndAdvance(ctx context.Context, expected *VerifiedFreshnessReceipt, next VerifiedFreshnessReceipt) error
 }
 
+// SameFreshnessState defines idempotent CAS identity. Proof encodings may be
+// randomized or refreshed, so equality is the canonical authenticated claim,
+// never byte equality of the opaque proof.
+func SameFreshnessState(left, right VerifiedFreshnessReceipt) bool {
+	return left.valid && right.valid && equalFreshnessClaim(left.receipt.Claim, right.receipt.Claim)
+}
+
 // RestoreFreshnessMode distinguishes normal current-only restore from the
 // deliberately selected historical/offline rollback path.
 type RestoreFreshnessMode uint8
@@ -269,62 +318,86 @@ const (
 	RestoreHistoricalExplicit
 )
 
-// EnvelopeFreshness identifies the exact stored envelope being authorized.
-// SHA256 covers every stored byte, including the BBK1 header and ciphertext.
-type EnvelopeFreshness struct {
-	BackupID string
-	Version  uint8
-	SHA256   [sha256.Size]byte
+// UnprotectedHistoricalAuthorization is an opaque acknowledgment for the
+// ADR-0115 continuity path. Future restore wiring must require this token so an
+// ordinary boolean or omitted trusted state cannot silently select that path.
+type UnprotectedHistoricalAuthorization struct {
+	acknowledged bool
 }
 
-// AuthorizeUnanchoredHistoricalRestore is the explicit ADR-0115 continuity
-// gate for a disaster in which neither a trusted high-water receipt nor its
-// trust root survives. It provides no replay or downgrade protection: the
-// caller must still authenticate the BBK1 envelope with the Backup Key, must
-// report that freshness was unavailable, and must not establish trusted state
-// from the bucket object. Normal restore must never call this function.
-func AuthorizeUnanchoredHistoricalRestore(mode RestoreFreshnessMode) error {
+// AcknowledgeUnprotectedHistoricalRestore deliberately acknowledges that no
+// replay or downgrade protection is available. The caller must still
+// authenticate BBK1 with the Backup Key and must not establish trusted state
+// from the bucket object. Normal restore never accepts this token.
+func AcknowledgeUnprotectedHistoricalRestore(mode RestoreFreshnessMode) (UnprotectedHistoricalAuthorization, error) {
 	if mode != RestoreHistoricalExplicit {
-		return ErrFreshnessStateRequired
+		return UnprotectedHistoricalAuthorization{}, ErrFreshnessStateRequired
 	}
-	return nil
+	return UnprotectedHistoricalAuthorization{acknowledged: true}, nil
 }
 
-// VerifyAndAuthorizeFreshRestore verifies both receipts under the same trust
-// policy, then compares the candidate with the independently stored high-water
-// receipt. Verifying both here prevents a caller from mixing receipts accepted
-// under different authority policies. The returned candidate may be passed to
-// TrustedFreshnessStore.CompareAndAdvance after restore is durably usable.
-//
-// In historical mode this may admit a lower generation/floor, but callers must
-// never replace the high-water record with the returned historical receipt.
+// VerifyAndAuthorizeFreshRestore verifies the candidate under the current
+// policy, compares it with a provenance-bearing independently loaded anchor,
+// and derives the digest and version from the exact BBK1 bytes. It has no
+// historical-mode parameter, preventing normal callers from weakening policy.
 func VerifyAndAuthorizeFreshRestore(
 	ctx context.Context,
-	candidateReceipt, highWaterReceipt FreshnessReceipt,
+	candidateReceipt FreshnessReceipt,
+	store TrustedFreshnessStore,
 	verifier FreshnessProofVerifier,
-	envelope EnvelopeFreshness,
-	mode RestoreFreshnessMode,
+	authorityID string,
+	backupID string,
+	envelopeBytes []byte,
 ) (VerifiedFreshnessReceipt, error) {
-	if len(highWaterReceipt.Proof) == 0 {
-		return VerifiedFreshnessReceipt{}, ErrFreshnessStateRequired
-	}
-	highWater, err := VerifyFreshnessReceipt(ctx, highWaterReceipt, verifier)
+	anchor, err := LoadTrustedFreshnessAnchor(ctx, store, authorityID, backupID, verifier)
 	if err != nil {
-		return VerifiedFreshnessReceipt{}, fmt.Errorf("%w: %v", ErrFreshnessStateRequired, err)
+		return VerifiedFreshnessReceipt{}, err
 	}
 	candidate, err := VerifyFreshnessReceipt(ctx, candidateReceipt, verifier)
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
-	if err := authorizeFreshRestore(candidate, highWater, envelope, mode); err != nil {
+	version, digest, err := inspectFreshnessEnvelope(envelopeBytes)
+	if err != nil {
+		return VerifiedFreshnessReceipt{}, err
+	}
+	if err := authorizeFreshRestore(candidate, anchor.verified, envelopeFreshness{BackupID: backupID, Version: version, SHA256: digest}, RestoreCurrentOnly); err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
 	return candidate, nil
 }
 
-func authorizeFreshRestore(candidate, highWater VerifiedFreshnessReceipt, envelope EnvelopeFreshness, mode RestoreFreshnessMode) error {
+// VerifyAndAuthorizeHistoricalRestore is the separate anchored recovery path.
+// It still derives envelope facts from bytes and requires deliberate historical
+// mode. Callers must never persist its result over the newer anchor.
+func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt FreshnessReceipt, store TrustedFreshnessStore, verifier FreshnessProofVerifier, authorityID, backupID string, envelopeBytes []byte, mode RestoreFreshnessMode) (VerifiedFreshnessReceipt, error) {
+	if mode != RestoreHistoricalExplicit {
+		return VerifiedFreshnessReceipt{}, ErrFreshnessStateRequired
+	}
+	anchor, err := LoadTrustedFreshnessAnchor(ctx, store, authorityID, backupID, verifier)
+	if err != nil {
+		return VerifiedFreshnessReceipt{}, err
+	}
+	candidate, err := VerifyFreshnessReceipt(ctx, candidateReceipt, verifier)
+	if err != nil {
+		return VerifiedFreshnessReceipt{}, err
+	}
+	version, digest, err := inspectFreshnessEnvelope(envelopeBytes)
+	if err != nil {
+		return VerifiedFreshnessReceipt{}, err
+	}
+	if err := authorizeFreshRestore(candidate, anchor.verified, envelopeFreshness{BackupID: backupID, Version: version, SHA256: digest}, mode); err != nil {
+		return VerifiedFreshnessReceipt{}, err
+	}
+	return candidate, nil
+}
+
+func authorizeFreshRestore(candidate, highWater VerifiedFreshnessReceipt, envelope envelopeFreshness, mode RestoreFreshnessMode) error {
 	if mode != RestoreCurrentOnly && mode != RestoreHistoricalExplicit {
 		return invalidFreshness("restore mode")
+	}
+	if !candidate.valid || !highWater.valid {
+		return ErrFreshnessStateRequired
 	}
 	if err := candidate.receipt.Claim.validate(); err != nil {
 		return err
@@ -361,6 +434,17 @@ func authorizeFreshRestore(candidate, highWater VerifiedFreshnessReceipt, envelo
 	return nil
 }
 
+func inspectFreshnessEnvelope(raw []byte) (uint8, [sha256.Size]byte, error) {
+	if len(raw) == 0 {
+		return 0, [sha256.Size]byte{}, ErrCorrupt
+	}
+	info, err := VerifyEnvelopeStructure(bytes.NewReader(raw))
+	if err != nil {
+		return 0, [sha256.Size]byte{}, err
+	}
+	return uint8(info.Version), sha256.Sum256(raw), nil
+}
+
 func equalFreshnessClaim(left, right FreshnessClaim) bool {
 	leftBytes, leftErr := left.marshalCanonical()
 	rightBytes, rightErr := right.marshalCanonical()
@@ -372,7 +456,7 @@ func validFreshnessText(value string, max int) bool {
 		return false
 	}
 	for _, character := range value {
-		if character < 0x20 || character == 0x7f {
+		if character < 0x21 || character > 0x7e {
 			return false
 		}
 	}
@@ -381,7 +465,8 @@ func validFreshnessText(value string, max int) bool {
 
 func writeFreshnessString(encoded *bytes.Buffer, value string) {
 	var size [2]byte
-	binary.BigEndian.PutUint16(size[:], uint16(len(value)))
+	// Every caller first applies a field cap no larger than 1024 bytes.
+	binary.BigEndian.PutUint16(size[:], uint16(len(value))) //nolint:gosec
 	encoded.Write(size[:])
 	encoded.WriteString(value)
 }

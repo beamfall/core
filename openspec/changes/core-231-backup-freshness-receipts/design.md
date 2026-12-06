@@ -22,7 +22,7 @@ roots before accepting the receipt.
 `BFR1` is a strict length-prefixed binary record. Its signed claim binds the format version,
 authority ID, authority key epoch, key ID, backup ID, positive generation, minimum accepted BBK1
 version, and the SHA-256 of the complete stored envelope. Variable fields and the proof have fixed
-caps and the parser rejects trailing bytes, malformed UTF-8, controls, unknown versions and
+caps and the parser rejects trailing bytes, non-ASCII identifiers, controls, unknown versions and
 non-canonical encodings before cryptographic work.
 
 The proof algorithm is deliberately owned by the trust policy. A verifier receives the complete
@@ -35,16 +35,17 @@ across online and offline implementations.
 
 Normal restore requires both receipts to verify under the configured trust policy. It then:
 
-- matches the candidate receipt to the requested backup ID, complete envelope digest and declared
-  BBK1 version;
+- matches the candidate receipt to the requested backup ID and derives both the complete envelope
+  digest and BBK1 version from the exact stored bytes rather than caller metadata;
 - requires the same authority as the trusted high-water receipt;
 - rejects a lower generation, authority key epoch or minimum BBK1 version;
 - rejects different claims at the same generation; and
 - enforces the maximum minimum-version floor from the candidate and high-water receipts.
 
 A higher generation is admissible only after proof verification. The consumer records it with
-compare-and-advance after the restore is durably usable; equality with the same receipt permits a
-safe retry. Same-generation different receipts are permanent equivocation and never normalized.
+compare-and-advance after the restore is durably usable; equality of the canonical authenticated
+claim permits a safe retry even when an authority refreshes a nondeterministic opaque proof.
+Same-generation different claims are permanent equivocation and never normalized.
 
 Historical recovery is a separate explicit operator mode. When receipts survive, it may admit a
 lower generation or historical BBK1 version after all receipt, digest, backup-ID and authority

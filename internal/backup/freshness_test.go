@@ -19,6 +19,19 @@ type testFreshnessVerifier struct {
 	calls     int
 }
 
+type testFreshnessStore struct {
+	receipt FreshnessReceipt
+	err     error
+}
+
+func (store testFreshnessStore) Load(context.Context, string, string) (FreshnessReceipt, error) {
+	return store.receipt, store.err
+}
+
+func (testFreshnessStore) CompareAndAdvance(context.Context, *VerifiedFreshnessReceipt, VerifiedFreshnessReceipt) error {
+	return nil
+}
+
 func (verifier *testFreshnessVerifier) VerifyBackupFreshness(_ context.Context, claim FreshnessClaim, signingBytes, proof []byte) error {
 	verifier.calls++
 	if claim.AuthorityID != verifier.authority || claim.AuthorityKeyEpoch != verifier.epoch || claim.KeyID != verifier.keyID {
@@ -123,7 +136,7 @@ func TestFreshnessProofBindsEveryClaimFieldAndAuthorityEpoch(t *testing.T) {
 func TestAuthorizeFreshRestoreRejectsReplayEquivocationAndDowngrade(t *testing.T) {
 	baseClaim, privateKey, verifier := testFreshnessFixture(t, 4, 10, bbk1VersionV4, "current")
 	highWater := verifyTestReceipt(t, signFreshnessReceipt(t, baseClaim, privateKey), verifier)
-	currentEnvelope := EnvelopeFreshness{BackupID: baseClaim.BackupID, Version: bbk1VersionV4, SHA256: baseClaim.EnvelopeSHA256}
+	currentEnvelope := envelopeFreshness{BackupID: baseClaim.BackupID, Version: bbk1VersionV4, SHA256: baseClaim.EnvelopeSHA256}
 	if err := authorizeFreshRestore(highWater, highWater, currentEnvelope, RestoreCurrentOnly); err != nil {
 		t.Fatalf("identical retry rejected: %v", err)
 	}
@@ -132,7 +145,7 @@ func TestAuthorizeFreshRestoreRejectsReplayEquivocationAndDowngrade(t *testing.T
 	older.Generation--
 	older.EnvelopeSHA256 = sha256.Sum256([]byte("older"))
 	olderVerified := verifyTestReceipt(t, signFreshnessReceipt(t, older, privateKey), verifier)
-	olderEnvelope := EnvelopeFreshness{BackupID: older.BackupID, Version: bbk1VersionV4, SHA256: older.EnvelopeSHA256}
+	olderEnvelope := envelopeFreshness{BackupID: older.BackupID, Version: bbk1VersionV4, SHA256: older.EnvelopeSHA256}
 	if err := authorizeFreshRestore(olderVerified, highWater, olderEnvelope, RestoreCurrentOnly); !errors.Is(err, ErrBackupReplay) {
 		t.Fatalf("older generation error = %v", err)
 	}
@@ -143,7 +156,7 @@ func TestAuthorizeFreshRestoreRejectsReplayEquivocationAndDowngrade(t *testing.T
 	equivocation := baseClaim
 	equivocation.EnvelopeSHA256 = sha256.Sum256([]byte("equivocation"))
 	equivocationVerified := verifyTestReceipt(t, signFreshnessReceipt(t, equivocation, privateKey), verifier)
-	equivocationEnvelope := EnvelopeFreshness{BackupID: equivocation.BackupID, Version: bbk1VersionV4, SHA256: equivocation.EnvelopeSHA256}
+	equivocationEnvelope := envelopeFreshness{BackupID: equivocation.BackupID, Version: bbk1VersionV4, SHA256: equivocation.EnvelopeSHA256}
 	if err := authorizeFreshRestore(equivocationVerified, highWater, equivocationEnvelope, RestoreCurrentOnly); !errors.Is(err, ErrBackupEquivocation) {
 		t.Fatalf("same-generation equivocation error = %v", err)
 	}
@@ -156,7 +169,7 @@ func TestAuthorizeFreshRestoreRejectsReplayEquivocationAndDowngrade(t *testing.T
 	legacy.MinimumEnvelopeVersion = bbk1VersionV3
 	legacy.EnvelopeSHA256 = sha256.Sum256([]byte("legacy"))
 	legacyVerified := verifyTestReceipt(t, signFreshnessReceipt(t, legacy, privateKey), verifier)
-	legacyEnvelope := EnvelopeFreshness{BackupID: legacy.BackupID, Version: bbk1VersionV3, SHA256: legacy.EnvelopeSHA256}
+	legacyEnvelope := envelopeFreshness{BackupID: legacy.BackupID, Version: bbk1VersionV3, SHA256: legacy.EnvelopeSHA256}
 	if err := authorizeFreshRestore(legacyVerified, highWater, legacyEnvelope, RestoreCurrentOnly); !errors.Is(err, ErrBackupDowngrade) {
 		t.Fatalf("legacy downgrade error = %v", err)
 	}
@@ -169,11 +182,11 @@ func TestAuthorizeFreshRestoreRejectsSubstitutionAndOldKeyEpoch(t *testing.T) {
 	baseClaim, privateKey, verifier := testFreshnessFixture(t, 8, 20, bbk1VersionV4, "current")
 	highWater := verifyTestReceipt(t, signFreshnessReceipt(t, baseClaim, privateKey), verifier)
 
-	wrongDigest := EnvelopeFreshness{BackupID: baseClaim.BackupID, Version: bbk1VersionV4, SHA256: sha256.Sum256([]byte("wrong"))}
+	wrongDigest := envelopeFreshness{BackupID: baseClaim.BackupID, Version: bbk1VersionV4, SHA256: sha256.Sum256([]byte("wrong"))}
 	if err := authorizeFreshRestore(highWater, highWater, wrongDigest, RestoreHistoricalExplicit); !errors.Is(err, ErrBackupIdentity) {
 		t.Fatalf("historical digest substitution error = %v", err)
 	}
-	wrongID := EnvelopeFreshness{BackupID: "backup:other", Version: bbk1VersionV4, SHA256: baseClaim.EnvelopeSHA256}
+	wrongID := envelopeFreshness{BackupID: "backup:other", Version: bbk1VersionV4, SHA256: baseClaim.EnvelopeSHA256}
 	if err := authorizeFreshRestore(highWater, highWater, wrongID, RestoreCurrentOnly); !errors.Is(err, ErrBackupIdentity) {
 		t.Fatalf("backup-ID substitution error = %v", err)
 	}
@@ -185,7 +198,7 @@ func TestAuthorizeFreshRestoreRejectsSubstitutionAndOldKeyEpoch(t *testing.T) {
 	oldKeyVerifier := *verifier
 	oldKeyVerifier.epoch--
 	oldKey := verifyTestReceipt(t, signFreshnessReceipt(t, oldKeyClaim, privateKey), &oldKeyVerifier)
-	oldKeyEnvelope := EnvelopeFreshness{BackupID: oldKeyClaim.BackupID, Version: bbk1VersionV4, SHA256: oldKeyClaim.EnvelopeSHA256}
+	oldKeyEnvelope := envelopeFreshness{BackupID: oldKeyClaim.BackupID, Version: bbk1VersionV4, SHA256: oldKeyClaim.EnvelopeSHA256}
 	if err := authorizeFreshRestore(oldKey, highWater, oldKeyEnvelope, RestoreCurrentOnly); !errors.Is(err, ErrBackupDowngrade) {
 		t.Fatalf("old authority-key epoch error = %v", err)
 	}
@@ -195,24 +208,39 @@ func TestAuthorizeFreshRestoreRejectsSubstitutionAndOldKeyEpoch(t *testing.T) {
 	otherAuthorityVerifier := *verifier
 	otherAuthorityVerifier.authority = otherAuthority.AuthorityID
 	other := verifyTestReceipt(t, signFreshnessReceipt(t, otherAuthority, privateKey), &otherAuthorityVerifier)
-	if err := authorizeFreshRestore(other, highWater, EnvelopeFreshness{BackupID: otherAuthority.BackupID, Version: bbk1VersionV4, SHA256: otherAuthority.EnvelopeSHA256}, RestoreHistoricalExplicit); !errors.Is(err, ErrBackupIdentity) {
+	if err := authorizeFreshRestore(other, highWater, envelopeFreshness{BackupID: otherAuthority.BackupID, Version: bbk1VersionV4, SHA256: otherAuthority.EnvelopeSHA256}, RestoreHistoricalExplicit); !errors.Is(err, ErrBackupIdentity) {
 		t.Fatalf("cross-authority historical error = %v", err)
 	}
 }
 
 func TestAuthorizeFreshRestoreRequiresVerifiedHighWater(t *testing.T) {
 	claim, privateKey, verifier := testFreshnessFixture(t, 1, 1, bbk1VersionV4, "current")
-	envelope := EnvelopeFreshness{BackupID: claim.BackupID, Version: bbk1VersionV4, SHA256: claim.EnvelopeSHA256}
-	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), signFreshnessReceipt(t, claim, privateKey), FreshnessReceipt{}, verifier, envelope, RestoreCurrentOnly); !errors.Is(err, ErrFreshnessStateRequired) {
+	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), signFreshnessReceipt(t, claim, privateKey), testFreshnessStore{err: ErrFreshnessRecordNotFound}, verifier, claim.AuthorityID, claim.BackupID, []byte("bucket-controlled")); !errors.Is(err, ErrFreshnessStateRequired) {
 		t.Fatalf("missing high-water error = %v", err)
 	}
 }
 
-func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
-	claim, privateKey, verifier := testFreshnessFixture(t, 2, 3, bbk1VersionV4, "current")
+func TestTrustedAnchorRequiresStoreProvenanceAndExactIdentity(t *testing.T) {
+	claim, privateKey, verifier := testFreshnessFixture(t, 1, 1, bbk1VersionV4, "current")
 	receipt := signFreshnessReceipt(t, claim, privateKey)
-	envelope := EnvelopeFreshness{BackupID: claim.BackupID, Version: bbk1VersionV4, SHA256: claim.EnvelopeSHA256}
-	verified, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, receipt, verifier, envelope, RestoreCurrentOnly)
+	anchor, err := LoadTrustedFreshnessAnchor(context.Background(), testFreshnessStore{receipt: receipt}, claim.AuthorityID, claim.BackupID, verifier)
+	if err != nil || !anchor.verified.valid {
+		t.Fatalf("load trusted anchor: %#v, %v", anchor, err)
+	}
+	if _, err := LoadTrustedFreshnessAnchor(context.Background(), testFreshnessStore{receipt: receipt}, "account:other", claim.BackupID, verifier); !errors.Is(err, ErrFreshnessStateRequired) {
+		t.Fatalf("cross-authority anchor accepted: %v", err)
+	}
+	if _, err := LoadTrustedFreshnessAnchor(context.Background(), testFreshnessStore{err: ErrFreshnessRecordNotFound}, claim.AuthorityID, claim.BackupID, verifier); !errors.Is(err, ErrFreshnessStateRequired) {
+		t.Fatalf("missing record self-anchored: %v", err)
+	}
+}
+
+func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
+	claim, privateKey, verifier := testFreshnessFixture(t, 2, 3, bbk1VersionV1, "current")
+	envelope := testRawEnvelopeV1()
+	claim.EnvelopeSHA256 = sha256.Sum256(envelope)
+	receipt := signFreshnessReceipt(t, claim, privateKey)
+	verified, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, testFreshnessStore{receipt: receipt}, verifier, claim.AuthorityID, claim.BackupID, envelope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,22 +251,24 @@ func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
 		t.Fatalf("proof verifier calls = %d, want 2", verifier.calls)
 	}
 
-	tamperedAnchor := receipt
-	tamperedAnchor.Proof = append([]byte(nil), receipt.Proof...)
-	tamperedAnchor.Proof[0] ^= 0x80
-	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, tamperedAnchor, verifier, envelope, RestoreCurrentOnly); !errors.Is(err, ErrFreshnessStateRequired) {
-		t.Fatalf("tampered high-water error = %v", err)
+	if _, err := VerifyAndAuthorizeFreshRestore(context.Background(), receipt, testFreshnessStore{receipt: receipt}, verifier, claim.AuthorityID, claim.BackupID, append(envelope, 0)); !errors.Is(err, ErrBackupIdentity) {
+		t.Fatalf("caller could override envelope digest: %v", err)
 	}
 }
 
-func TestUnanchoredHistoricalRestoreRequiresExplicitMode(t *testing.T) {
-	if err := AuthorizeUnanchoredHistoricalRestore(RestoreCurrentOnly); !errors.Is(err, ErrFreshnessStateRequired) {
+func testRawEnvelopeV1() []byte {
+	return []byte{'B', 'B', 'K', '1', bbk1VersionV1, 0, 1, 0x42, 0x99}
+}
+
+func TestUnprotectedHistoricalRestoreRequiresExplicitAcknowledgment(t *testing.T) {
+	if _, err := AcknowledgeUnprotectedHistoricalRestore(RestoreCurrentOnly); !errors.Is(err, ErrFreshnessStateRequired) {
 		t.Fatalf("normal unanchored restore error = %v", err)
 	}
-	if err := AuthorizeUnanchoredHistoricalRestore(RestoreHistoricalExplicit); err != nil {
+	authorization, err := AcknowledgeUnprotectedHistoricalRestore(RestoreHistoricalExplicit)
+	if err != nil || !authorization.acknowledged {
 		t.Fatalf("explicit unanchored historical restore rejected: %v", err)
 	}
-	if err := AuthorizeUnanchoredHistoricalRestore(RestoreFreshnessMode(99)); !errors.Is(err, ErrFreshnessStateRequired) {
+	if _, err := AcknowledgeUnprotectedHistoricalRestore(RestoreFreshnessMode(99)); !errors.Is(err, ErrFreshnessStateRequired) {
 		t.Fatalf("unknown unanchored restore mode error = %v", err)
 	}
 }
@@ -292,6 +322,20 @@ func TestFreshnessReceiptDefensiveCopies(t *testing.T) {
 	copyTwo := verified.Receipt()
 	if bytes.Equal(copyOne.Proof, copyTwo.Proof) {
 		t.Fatal("mutating returned receipt changed verified proof")
+	}
+}
+
+func TestFreshnessStateIdentityIgnoresOpaqueProofButRejectsZeroValue(t *testing.T) {
+	claim, privateKey, verifier := testFreshnessFixture(t, 1, 1, bbk1VersionV4, "current")
+	verified := verifyTestReceipt(t, signFreshnessReceipt(t, claim, privateKey), verifier)
+	refreshedProof := verified
+	refreshedProof.receipt.Proof = append([]byte(nil), verified.receipt.Proof...)
+	refreshedProof.receipt.Proof[0] ^= 0x80
+	if !SameFreshnessState(verified, refreshedProof) {
+		t.Fatal("identical claim with refreshed opaque proof was not idempotent")
+	}
+	if SameFreshnessState(verified, VerifiedFreshnessReceipt{}) || (VerifiedFreshnessReceipt{}).Claim() != (FreshnessClaim{}) {
+		t.Fatal("zero verified receipt was treated as authenticated")
 	}
 }
 
