@@ -78,4 +78,3 @@ Receipt parsing is constant-space with small fixed caps. The trusted store admit
 authenticated backup publication and caps per-account/server entries and update rate. Bucket list
 contents never allocate high-water rows. The envelope hash itself remains streaming and linear in
 the bytes that must already be fetched.
-

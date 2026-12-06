@@ -24,4 +24,3 @@
 
 - [ ] 4.1 Run focused package tests, race tests, affected/preflight and full gates.
 - [ ] 4.2 Publish cross-repository deterministic vectors before enabling default restore enforcement.
-

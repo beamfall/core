@@ -118,4 +118,3 @@ SHALL be treated as a security reset requiring authenticated import or explicit 
 
 - **WHEN** the owner deletes the external high-water state without importing a trusted replacement
 - **THEN** normal restore fails closed and explains the explicit recovery choices
-

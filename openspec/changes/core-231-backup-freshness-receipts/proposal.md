@@ -48,4 +48,3 @@ Beamfall account, and the cloud never receives the Backup Key or plaintext. A lo
 high-water store is the normal account-free authority. If it and every export are lost, the
 operator's explicit unanchored historical choice preserves recovery from ciphertext plus the
 Backup Key; no code may describe that choice as replay-protected or current.
-
