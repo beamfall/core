@@ -54,13 +54,13 @@ const (
 	TargetMediaSidecar Target = "media-sidecar"
 	// TargetArtworkCandidate authorizes server-fetched candidate preview bytes.
 	TargetArtworkCandidate Target = "artwork-candidate"
-	// TargetMediaProxy authorizes the proxy-tee stream of a provisional Media
-	//: the server ranges the origin enclosure to the client and
-	// tees the bytes to disk. The token fronts the PROXY endpoint — the origin
-	// URL is resolved server-side and never reaches the client. The grant scopes
-	// the same (device, Profile, reveal, media, expiry) tuple as the other media
-	// targets, so a restricted provisional's stream requires the verifying
-	// session to currently hold reveal.
+	// TargetMediaProxy authorizes a server-held origin stream: either proxy-tee
+	// for a provisional Media or the explicitly non-archival proxy for a Live
+	// Source. The token fronts the PROXY endpoint — the origin URL is resolved
+	// server-side and never reaches the client. The grant scopes the same
+	// (device, Profile, reveal, media, expiry) tuple as the other media targets,
+	// so a restricted stream requires the verifying session to currently hold
+	// reveal.
 	TargetMediaProxy Target = "media-proxy"
 )
 

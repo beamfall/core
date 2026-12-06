@@ -33,6 +33,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ import (
 	"github.com/beamfall/core/internal/scrape"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/streamtoken"
+	"golang.org/x/net/http/httpguts"
 )
 
 // OriginOpener opens a vetted origin enclosure for streaming, forwarding the
@@ -58,6 +60,14 @@ type OriginAuthOpener interface {
 	OpenOriginRangeAuth(ctx context.Context, rawURL, rangeHeader, authHeader string) (scrape.OriginResponse, error)
 }
 
+// OriginHeadersOpener extends OriginOpener with bounded provider-supplied
+// headers for a live origin. The implementation owns redirect and SSRF policy;
+// header values are server-only secrets and must never enter an error or log.
+type OriginHeadersOpener interface {
+	OriginOpener
+	OpenOriginRangeHeaders(ctx context.Context, rawURL, rangeHeader string, headers http.Header) (scrape.OriginResponse, error)
+}
+
 // Stream is the server-only record of one provisional play: the origin URL to
 // range (never persisted, never client-visible), the optional upstream
 // Authorization header (in memory only, never persisted, never logged), the
@@ -66,11 +76,18 @@ type OriginAuthOpener interface {
 type stream struct {
 	originURL       string
 	authHeader      string
+	originHeaders   http.Header
 	teePath         string
 	teeRelative     string
 	archivePath     string
 	archiveRelative string
 	generation      uint64
+	// live marks an ephemeral non-archival registration. maxStreams bounds
+	// simultaneous origin bodies; zero means the provider declared no limit.
+	live          bool
+	libraryID     store.LibraryID
+	maxStreams    int
+	activeStreams int
 }
 
 type streamSlot struct {
@@ -98,8 +115,9 @@ type Service struct {
 	afterCAS            func()
 	registerProvisional func(context.Context, store.ProvisionalMedia) (store.MediaID, string, error)
 
-	mu    sync.Mutex
-	slots map[store.MediaID]*streamSlot
+	mu         sync.Mutex
+	slots      map[store.MediaID]*streamSlot
+	activeLive map[store.LibraryID]int
 }
 
 var closeTeeFile = func(f *os.File) error { return f.Close() }
@@ -165,6 +183,7 @@ func New(st *store.Store, authService *auth.Service, tokens *streamtoken.Service
 		archiveRoot:         archiveRoot,
 		archiveInfo:         archiveInfo,
 		slots:               map[store.MediaID]*streamSlot{},
+		activeLive:          map[store.LibraryID]int{},
 		registerProvisional: st.RegisterProvisionalMedia,
 	}, nil
 }
@@ -231,11 +250,138 @@ type Registration struct {
 	ArchivePath string
 }
 
+// LiveRegistration describes an ephemeral live-origin registration for an
+// existing Live Source Media. Unlike Registration it creates no Media, tee or
+// archive path. OriginURL and every OriginHeaders value are held in memory
+// only and never returned to a client or included in an error.
+type LiveRegistration struct {
+	LibraryID     store.LibraryID
+	MediaID       store.MediaID
+	OriginURL     string
+	OriginHeaders http.Header
+	// MaxStreams is the provider's concurrent-tune bound across LibraryID.
+	// Zero means no provider-declared limit.
+	MaxStreams int
+}
+
+const (
+	maxLiveOriginHeaders     = 16
+	maxLiveOriginHeaderBytes = 16 << 10
+)
+
 func scopedOriginAuth(feedURL, originURL, authHeader string) string {
 	if strings.TrimSpace(authHeader) == "" || !scrape.SameSite(feedURL, originURL) {
 		return ""
 	}
 	return authHeader
+}
+
+func cloneLiveOriginHeaders(headers http.Header) (http.Header, error) {
+	cloned := make(http.Header, len(headers))
+	total := 0
+	count := 0
+	for name, values := range headers {
+		// Range is chosen by the authenticated client request. Letting an
+		// origin registration supply it would make the proxied response differ
+		// from the Stream-Token'd request the server authorized.
+		lower := strings.ToLower(name)
+		if !httpguts.ValidHeaderFieldName(name) || strings.EqualFold(name, "Range") ||
+			strings.HasPrefix(lower, "proxy-") || slices.Contains([]string{
+			"host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive",
+		}, lower) {
+			return nil, errors.New("reserved live origin header")
+		}
+		total += len(name)
+		copied := make([]string, len(values))
+		for i, value := range values {
+			count++
+			if count > maxLiveOriginHeaders || !httpguts.ValidHeaderFieldValue(value) {
+				return nil, errors.New("invalid live origin headers")
+			}
+			total += len(value)
+			if total > maxLiveOriginHeaderBytes {
+				return nil, errors.New("live origin headers exceed limit")
+			}
+			copied[i] = value
+		}
+		cloned[name] = copied
+	}
+	return cloned, nil
+}
+
+func equalOriginHeaders(a, b http.Header) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, av := range a {
+		bv, ok := b[name]
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if av[i] != bv[i] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// RegisterLive records a validated live origin against an existing Live
+// Source Media. Re-registering an identical origin is a no-op, preserving the
+// active tune count. A changed origin atomically replaces future opens; an
+// already-open response retains only its own request context and body.
+func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store.MediaID, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if reg.LibraryID == "" || reg.MediaID == "" || strings.TrimSpace(reg.OriginURL) == "" || reg.MaxStreams < 0 {
+		return "", errors.New("invalid live registration")
+	}
+	live, err := s.store.MediaIsLive(ctx, reg.MediaID)
+	if err != nil || !live {
+		return "", errors.New("invalid live registration")
+	}
+	media, err := s.store.Media(ctx, reg.MediaID, store.LibraryFilter{AllLibraries: true, Revealed: true, PlaybackGate: true})
+	if err != nil || media.LibraryID != reg.LibraryID {
+		return "", errors.New("invalid live registration")
+	}
+	headers, err := cloneLiveOriginHeaders(reg.OriginHeaders)
+	if err != nil {
+		return "", err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[reg.MediaID]
+	if slot != nil && slot.current != nil && slot.current.live &&
+		slot.current.libraryID == reg.LibraryID && slot.current.originURL == reg.OriginURL && slot.current.maxStreams == reg.MaxStreams &&
+		equalOriginHeaders(slot.current.originHeaders, headers) {
+		return reg.MediaID, nil
+	}
+	if slot == nil {
+		slot = &streamSlot{changed: make(chan struct{})}
+		s.slots[reg.MediaID] = slot
+	}
+	generation := uint64(1)
+	if slot.current != nil {
+		generation = slot.current.generation + 1
+	}
+	slot.current = &stream{
+		originURL:     reg.OriginURL,
+		originHeaders: headers,
+		generation:    generation,
+		live:          true,
+		libraryID:     reg.LibraryID,
+		maxStreams:    reg.MaxStreams,
+	}
+	if slot.changed == nil {
+		slot.changed = make(chan struct{})
+	} else {
+		close(slot.changed)
+		slot.changed = make(chan struct{})
+	}
+	return reg.MediaID, nil
 }
 
 func subscriptionStreamID(guid string) store.SubscriptionID {
@@ -498,6 +644,41 @@ func (s *Service) lookup(mediaID store.MediaID) (*stream, bool) {
 	return slot.current, true
 }
 
+// acquireLiveStream reserves one provider tune before the origin is opened.
+// live is false for an archival registration; admitted is false only when a
+// live registration has reached its non-zero bound.
+func (s *Service) acquireLiveStream(mediaID store.MediaID) (st *stream, live, admitted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[mediaID]
+	if slot == nil || slot.current == nil || !slot.current.live {
+		return nil, false, false
+	}
+	st = slot.current
+	if st.maxStreams > 0 && s.activeLive[st.libraryID] >= st.maxStreams {
+		return st, true, false
+	}
+	st.activeStreams++
+	s.activeLive[st.libraryID]++
+	return st, true, true
+}
+
+func (s *Service) releaseLiveStream(st *stream) {
+	if st == nil {
+		return
+	}
+	s.mu.Lock()
+	if st.activeStreams > 0 {
+		st.activeStreams--
+		if s.activeLive[st.libraryID] <= 1 {
+			delete(s.activeLive, st.libraryID)
+		} else {
+			s.activeLive[st.libraryID]--
+		}
+	}
+	s.mu.Unlock()
+}
+
 func (s *Service) acquirePromotion(mediaID store.MediaID) (*stream, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -533,10 +714,10 @@ func (s *Service) releasePromotion(mediaID store.MediaID, generation uint64, pro
 // It verifies the token against the live session scope (the token fronts the
 // PROXY — the origin URL is resolved server-side from the registry, never from
 // the token or the client), opens the origin enclosure with the client's Range
-// forwarded, streams the bytes to the client, and tees them to disk. On a full,
-// length-verified body it fingerprints the teed file and promotes the Media in
-// place (MediaID preserved, provisional cleared). Failed and oversized copies
-// are discarded.
+// forwarded and streams the bytes to the client. Provisional registrations are
+// also teed to disk and promoted on a full length-verified body; live
+// registrations are explicitly non-archival and only hold a bounded provider
+// tune for the request lifetime.
 func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
@@ -578,9 +759,24 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	liveRequest := st.live
+	if liveRequest {
+		admittedStream, live, admitted := s.acquireLiveStream(grant.MediaID)
+		if !live {
+			http.Error(w, "stream unavailable", http.StatusNotFound)
+			return
+		}
+		if !admitted {
+			http.Error(w, "stream limit reached", http.StatusTooManyRequests)
+			return
+		}
+		st = admittedStream
+		defer s.releaseLiveStream(st)
+	}
+
 	rangeReq := strings.TrimSpace(r.Header.Get("Range")) != ""
 	owner := false
-	if !rangeReq {
+	if !liveRequest && !rangeReq {
 		if owned, acquired := s.acquirePromotion(grant.MediaID); acquired {
 			st, owner = owned, true
 		}
@@ -599,12 +795,16 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer origin.Body.Close()
+	if liveRequest && !liveProxyContentTypeAllowed(origin.ContentType) {
+		http.Error(w, "origin unavailable", http.StatusBadGateway)
+		return
+	}
 
 	contentType, archiveAllowed := proxyContentType(origin.ContentType)
 	// Exactly one full-resource request owns the archive writer. Range requests
 	// and concurrent peers remain client-only, so they cannot corrupt .partial.
 	var teeFile *os.File
-	if owner && archiveAllowed {
+	if !liveRequest && owner && archiveAllowed {
 		teeFile, _ = s.openTee(st.teeRelative)
 	}
 	keepTee := false
@@ -705,6 +905,19 @@ func proxyContentType(raw string) (header string, archiveAllowed bool) {
 	return "application/octet-stream", raw == ""
 }
 
+// liveProxyContentTypeAllowed rejects document and playlist responses. Passing
+// an HLS playlist through would put provider segment addresses in client-visible
+// bytes and make the client, rather than Core, fetch the origin. A live proxy
+// therefore accepts only an actual media byte stream.
+func liveProxyContentTypeAllowed(raw string) bool {
+	mediaType, _, err := mime.ParseMediaType(raw)
+	if err != nil {
+		return false
+	}
+	return mediaType == "application/octet-stream" || mediaType == "application/ogg" ||
+		mediaType == "application/mp4" || strings.HasPrefix(mediaType, "audio/") || strings.HasPrefix(mediaType, "video/")
+}
+
 // promote checks the completed tee for an existing content identity before moving it.
 // A duplicate leaves the provisional stream replayable. Otherwise the archive
 // keeps the stream's Media ID and records its sampled fingerprint.
@@ -791,6 +1004,13 @@ func (s *Service) promote(ctx context.Context, mediaID store.MediaID, st *stream
 }
 
 func (s *Service) openOrigin(ctx context.Context, st *stream, rangeHeader string) (scrape.OriginResponse, error) {
+	if len(st.originHeaders) != 0 {
+		opener, ok := s.origin.(OriginHeadersOpener)
+		if !ok {
+			return scrape.OriginResponse{}, errors.New("live origin headers unavailable")
+		}
+		return opener.OpenOriginRangeHeaders(ctx, st.originURL, rangeHeader, st.originHeaders.Clone())
+	}
 	if st.authHeader != "" {
 		opener, ok := s.origin.(OriginAuthOpener)
 		if !ok {

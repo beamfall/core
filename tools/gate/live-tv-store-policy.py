@@ -48,30 +48,50 @@ def live_runtime_evidence(core: Path) -> None:
     the normal Core suite; this static check makes its removal or dilution fail
     before `/health.features` can continue advertising the contract.
     """
-    production_calls: list[tuple[Path, str]] = []
+    production_sources: list[str] = []
     for path in (core / "internal").rglob("*.go"):
         if path.name.endswith("_test.go"):
             continue
         source = read(path)
-        if re.search(r"\.LiveSourceLocator\s*\(", source):
-            production_calls.append((path, source))
+        production_sources.append(source)
+    production = "\n".join(production_sources)
     require(
-        production_calls,
+        re.search(r"\.LiveSourceLocator\s*\(", production) is not None,
         "Core advertises live-read-v1 without a production LiveSourceLocator tune path",
     )
-    tune_sources = "\n".join(source for _, source in production_calls)
     require(
-        "TargetMediaProxy" in tune_sources and "/api/media/proxy/" in tune_sources,
+        "TargetMediaProxy" in production and "/api/media/proxy/" in production,
         "Core advertises live-read-v1 without binding its Live Source tune to the media proxy",
+    )
+    require(
+        re.search(r"\.RegisterLive\s*\(", production) is not None,
+        "Core advertises live-read-v1 without an ephemeral live proxy registration",
+    )
+    require(
+        re.search(r"\.SetLiveStreams\s*\(", production) is not None,
+        "Core advertises live-read-v1 without production composition wiring",
     )
 
     proofs: list[str] = []
     for path in (core / "internal").rglob("*_test.go"):
-        source = read(path)
-        if "func TestLiveReadV1EndToEndProxiesOrigin(" in source:
-            proofs.append(source)
-    require(proofs, "Core advertises live-read-v1 without TestLiveReadV1EndToEndProxiesOrigin")
+        proofs.append(read(path))
     proof = "\n".join(proofs)
+    required_tests = (
+        "TestLiveReadV1EndToEndProxiesOrigin",
+        "TestLiveReadV1AttachedRoleCannotIssueProxyToken",
+        "TestLiveReadV1HiddenLibraryAndLockedChildNeverResolve",
+        "TestLiveReadV1UnknownSourceIsProviderNeutral",
+        "TestLiveReadV1SessionRevocationStopsOriginOpen",
+        "TestLiveReadV1CancellationReachesProvider",
+        "TestLiveReadV1CancellationReachesOrigin",
+        "TestLiveReadV1TuneRateLimit",
+        "TestLiveReadV1SSRFRefusesPrivateOrigin",
+    )
+    for test in required_tests:
+        require(
+            f"func {test}(" in proof,
+            f"Core advertises live-read-v1 without {test}",
+        )
     for witness in (
         "live-read-v1",
         "/api/media/proxy/",
