@@ -97,7 +97,7 @@ func applyFFmpegConfinement(roPaths, rwPaths []string, binary string, gpu gpuGra
 		return nil
 	}
 
-	attr := unix.LandlockRulesetAttr{Access_fs: handledAccess(abi)}
+	attr := landlockFilesystemRulesetAttr(handledAccess(abi))
 	rulesetFD, err := landlockCreateRuleset(&attr)
 	if err != nil {
 		if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
@@ -359,7 +359,7 @@ func applyLocalInferenceConfinement(roPaths, rwPaths []string, binary string) er
 	writeAccess := writeAccessFor(abi)
 	execAccess := handled & unix.LANDLOCK_ACCESS_FS_EXECUTE
 
-	attr := unix.LandlockRulesetAttr{Access_fs: handled}
+	attr := landlockFilesystemRulesetAttr(handled)
 	rulesetFD, err := landlockCreateRuleset(&attr)
 	if err != nil {
 		return fmt.Errorf("%w: landlock_create_ruleset: %w",
@@ -558,6 +558,13 @@ func writeAccessFor(abi int) uint64 {
 
 // landlockCreateRuleset wraps the SYS_LANDLOCK_CREATE_RULESET syscall, returning
 // the ruleset file descriptor.
+func landlockFilesystemRulesetAttr(handled uint64) unix.LandlockRulesetAttr {
+	// Keep network, scope and quiet masks at zero. Core grants only filesystem
+	// operations through explicit PATH_BENEATH rules; populating any later-added
+	// generated field by accident would change that security boundary.
+	return unix.LandlockRulesetAttr{Handled_access_fs: handled}
+}
+
 func landlockCreateRuleset(attr *unix.LandlockRulesetAttr) (int, error) {
 	fd, _, errno := unix.Syscall(
 		unix.SYS_LANDLOCK_CREATE_RULESET,

@@ -5,8 +5,9 @@
 The server SHALL construct FFmpeg and local-inference Landlock rulesets with an
 ABI-compatible ruleset structure whose handled filesystem mask is exactly the
 existing ABI-derived mask. Updating the generated `x/sys` binding SHALL NOT
-drop an access bit, add a grant, change required-kernel behavior, or change the
-ruleset structure size passed to `landlock_create_ruleset`.
+drop an access bit, add a grant, or change required-kernel behavior. Core SHALL
+pass the exact current generated structure size with every non-filesystem field
+zero, preserving the kernel's extensible-structure contract.
 
 #### Scenario: Current kernel ABI is enforceable
 

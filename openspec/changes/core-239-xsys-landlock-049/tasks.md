@@ -4,11 +4,12 @@
 
 ## 2. Implementation
 
-- [ ] Upgrade the coherent `golang.org/x/*` graph selected by MVS.
-- [ ] Adapt every Linux Landlock ruleset construction and test helper.
-- [ ] Add exact structure-size and handled-mask regression coverage.
+- [x] Upgrade the coherent `golang.org/x/*` graph selected by MVS.
+- [x] Adapt every Linux Landlock ruleset construction and test helper.
+- [x] Add exact structure-size and handled-mask regression coverage.
 
 ## 3. Verification
 
-- [ ] Run focused direct/App Store tests and Linux confinement race tests.
-- [ ] Run static, vulnerability and strict OpenSpec gates.
+- [x] Run focused direct/App Store tests and Linux confinement race tests.
+- [x] Run static and vulnerability gates; manually validate the narrow OpenSpec
+  change because the OpenSpec CLI is unavailable in this checkout.
