@@ -10,10 +10,12 @@ with the old envelope. The restore decision therefore needs two independently ob
 2. a trusted high-water receipt held by an account authority or owner-controlled local store that
    is outside both the bucket and the restored data directory.
 
-The high-water store provides serialized compare-and-advance semantics. It is bounded by the
-authority's admitted backup IDs, not attacker-supplied bucket listings. Deleting it is an explicit
-security reset, not cleanup. Recovery exports carry the latest verified receipt and trust roots;
-imports authenticate those roots before accepting the receipt.
+The high-water store provides serialized compare-and-advance semantics. A missing expected receipt
+is valid only for authenticated first creation of an admitted backup ID; it is never inferred from
+a bucket listing and never authorizes restore. Storage is bounded by the authority's admitted IDs,
+not attacker-supplied bucket listings. Deleting it is an explicit security reset, not cleanup.
+Recovery exports carry the latest verified receipt and trust roots; imports authenticate those
+roots before accepting the receipt.
 
 ## Receipt and proof
 

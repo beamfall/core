@@ -248,14 +248,16 @@ func VerifyFreshnessReceipt(ctx context.Context, receipt FreshnessReceipt, verif
 // owner-controlled store outside both the restored data directory and the
 // attacker-replaceable backup bucket. CompareAndAdvance must be serialized and
 // accept equality only for the identical receipt, so concurrent publishers
-// cannot reuse a generation or lower any floor.
+// cannot reuse a generation or lower any floor. expected may be nil only for
+// authenticated first creation of an admitted backup ID; nil is never inferred
+// from a bucket listing or used to authorize restore.
 //
 // Implementations must authenticate admission, cap entries and update rate,
 // and must not allocate rows from bucket listings. A missing record is not an
 // instruction to trust a receipt obtained from that same bucket.
 type TrustedFreshnessStore interface {
 	Load(ctx context.Context, authorityID, backupID string) (FreshnessReceipt, error)
-	CompareAndAdvance(ctx context.Context, expected, next VerifiedFreshnessReceipt) error
+	CompareAndAdvance(ctx context.Context, expected *VerifiedFreshnessReceipt, next VerifiedFreshnessReceipt) error
 }
 
 // RestoreFreshnessMode distinguishes normal current-only restore from the
