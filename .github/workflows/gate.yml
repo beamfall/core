@@ -87,7 +87,11 @@ jobs:
 
   race:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A promoted internal/store race scope has taken 43-57 minutes on hosted
+    # runners before its later focused-dependent phase completes. Keep a hard
+    # ceiling without killing healthy full-store promotions near their normal
+    # upper bound.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
