@@ -670,10 +670,14 @@ func copyFile0600(src, dst string) error {
 	}
 	tmpName := tmp.Name()
 	// Every failure after creation, including the final rename, must remove the
-	// private staging file. os.Rename consumes the name on success, so this is a
-	// harmless no-op on the published path and closes the disk-leak path on
-	// filesystems that refuse the destination replacement.
-	defer func() { _ = os.Remove(tmpName) }()
+	// private staging file. Stop owning the temporary name once rename publishes
+	// it, so cleanup can never race a later CreateTemp that happens to reuse it.
+	published := false
+	defer func() {
+		if !published {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return err
@@ -689,7 +693,11 @@ func copyFile0600(src, dst string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmpName, dst)
+	if err := os.Rename(tmpName, dst); err != nil {
+		return err
+	}
+	published = true
+	return nil
 }
 
 func safeLibraryPathComponent(libraryID LibraryID) string {
