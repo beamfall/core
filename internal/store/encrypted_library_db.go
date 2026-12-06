@@ -664,24 +664,19 @@ func copyFile0600(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".encrypted-library-backup-*.tmp")
+	tmp, tmpName, err := createPrivateStagingFile(filepath.Dir(dst))
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
 	// Every failure after creation, including the final rename, must remove the
 	// private staging file. Stop owning the temporary name once rename publishes
-	// it, so cleanup can never race a later CreateTemp that happens to reuse it.
+	// it, so cleanup can never race a later creation that happens to reuse it.
 	published := false
 	defer func() {
 		if !published {
 			removePrivateStagingFile(tmpName)
 		}
 	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
 	if _, err := io.Copy(tmp, in); err != nil {
 		_ = tmp.Close()
 		return err
@@ -701,8 +696,9 @@ func copyFile0600(src, dst string) error {
 }
 
 // removePrivateStagingFile removes only the named entry through its parent
-// directory descriptor. CreateTemp supplied the name, and Root keeps cleanup
-// confined to that directory even if the path is replaced concurrently.
+// directory descriptor. The private staging-file creator supplied the name,
+// and Root keeps cleanup confined to that directory even if the path is
+// replaced concurrently.
 func removePrivateStagingFile(path string) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {

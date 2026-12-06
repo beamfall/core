@@ -8,6 +8,17 @@ import (
 	"testing"
 )
 
+func assertPrivateFileProtection(t testing.TB, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("private file mode = %v, want regular 0600", info.Mode())
+	}
+}
+
 func TestPublishPrivateFileRefusesCrossDirectoryMove(t *testing.T) {
 	sourceDir := t.TempDir()
 	destinationDir := t.TempDir()

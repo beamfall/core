@@ -65,13 +65,7 @@ func TestBackupEncryptedLibraryCiphertextPublishesPrivateCopy(t *testing.T) {
 	if string(got) != string(want) {
 		t.Fatalf("backup = %q, want %q", got, want)
 	}
-	info, err := os.Stat(backups[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("backup mode = %#o, want 0600", info.Mode().Perm())
-	}
+	assertPrivateFileProtection(t, backups[0])
 
 	// No staging file is part of a successful, durably published copy.
 	partials, err := filepath.Glob(filepath.Join(backupDir, ".encrypted-library-backup-*.tmp"))
