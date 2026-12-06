@@ -796,6 +796,31 @@
       "note": "Switch Home or Strict sign-in security with the admin password"
     },
     {
+      "method": "GET",
+      "pattern": "/api/web/oidc/status",
+      "note": "Report whether OpenID Connect Single Sign-On is enabled and its provider label"
+    },
+    {
+      "method": "POST",
+      "pattern": "/api/web/oidc/start",
+      "note": "Start an OIDC PKCE authorization transaction and return the provider redirect URL"
+    },
+    {
+      "method": "GET",
+      "pattern": "/api/web/oidc/callback",
+      "note": "Complete the OIDC authorization-code callback, verify the ID token, and enroll a linked web session"
+    },
+    {
+      "method": "POST",
+      "pattern": "/api/web/oidc/links",
+      "note": "Link an OIDC issuer subject to a local Profile (admin)"
+    },
+    {
+      "method": "DELETE",
+      "pattern": "/api/web/oidc/links",
+      "note": "Remove an OIDC subject link from its Profile (admin)"
+    },
+    {
       "method": "POST",
       "pattern": "/api/beam/offers",
       "note": "Create a Beam offer for device pairing"

@@ -45,6 +45,11 @@ func (s *Server) mountWebPrivateHandlers() {
 	// reports the sign-in security mode (CORE-1110), which reveals only which
 	// sign-in path exists, so the enroll page can hide a path that is off.
 	s.handle(http.MethodGet, "/api/setup", "", s.setupRequired)
+	s.handle(http.MethodGet, "/api/web/oidc/status", reveal.ContentJSON, s.oidcStatus)
+	s.handle(http.MethodPost, "/api/web/oidc/start", reveal.ContentJSON, s.oidcStart)
+	s.handle(http.MethodGet, "/api/web/oidc/callback", reveal.ContentJSON, s.oidcCallback)
+	s.handle(http.MethodPost, "/api/web/oidc/links", reveal.ContentJSON, s.oidcLinkSubject)
+	s.handle(http.MethodDelete, "/api/web/oidc/links", reveal.ContentJSON, s.oidcUnlinkSubject)
 }
 
 // webDeviceCookieTTL is the device ID and device secret cookie lifetime: the

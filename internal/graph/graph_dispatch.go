@@ -514,6 +514,9 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	162: dispatchFieldBlock162,
 	163: dispatchFieldBlock163,
 	164: dispatchFieldBlock164,
+	165: dispatchFieldBlock165,
+	166: dispatchFieldBlock166,
+	167: dispatchFieldBlock167,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -649,6 +652,9 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"joingroup":                          newFieldHandler("joinGroup", "joinGroup", fieldMutation, roleSession, 132),
 	"leavegroup":                         newFieldHandler("leaveGroup", "leaveGroup", fieldMutation, roleSession, 133),
 	"leavewatchparty":                    newFieldHandler("leaveWatchParty", "leaveWatchParty", fieldMutation, roleSession, 142),
+	"issuewatchpartyjoincode":            newFieldHandler("issueWatchPartyJoinCode", "issueWatchPartyJoinCode", fieldMutation, roleSession, 165),
+	"joinwatchpartybycode":               newFieldHandler("joinWatchPartyByCode", "joinWatchPartyByCode", fieldMutation, roleSession, 166),
+	"revokewatchpartyjoincode":           newFieldHandler("revokeWatchPartyJoinCode", "revokeWatchPartyJoinCode", fieldMutation, roleSession, 167),
 	"libraries":                          newFieldHandler("libraries", "libraries", fieldRead, roleSession|roleAdmin, 45),
 	"libraryduplicategroups":             newFieldHandler("libraryDuplicateGroups", "libraryDuplicateGroups", fieldRead, roleSession|roleAdmin, 74),
 	"libraryhealth":                      newFieldHandler("libraryHealth", "libraryHealth", fieldRead, roleSession|roleAdmin, 74),
@@ -5212,6 +5218,51 @@ func dispatchFieldBlock162(dispatch *fieldDispatchContext) response {
 	if fields["setfollownotifications"] {
 		info, err := h.setFollowNotifications(ctx, scope, req)
 		return resolveField(dispatch, "setfollownotifications", info, err)
+	}
+	return response{}
+}
+
+func dispatchFieldBlock165(dispatch *fieldDispatchContext) response {
+	h := dispatch.handler
+	ctx := dispatch.ctx
+	scope := dispatch.scope
+	req := dispatch.req
+	fields := dispatch.fields
+	if fields["issuewatchpartyjoincode"] {
+		result, err := h.issueWatchPartyJoinCode(ctx, scope, req)
+		if resp := resolveField(dispatch, "issuewatchpartyjoincode", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+func dispatchFieldBlock166(dispatch *fieldDispatchContext) response {
+	h := dispatch.handler
+	ctx := dispatch.ctx
+	scope := dispatch.scope
+	req := dispatch.req
+	fields := dispatch.fields
+	if fields["joinwatchpartybycode"] {
+		result, err := h.joinWatchPartyByCode(ctx, scope, req)
+		if resp := resolveField(dispatch, "joinwatchpartybycode", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+func dispatchFieldBlock167(dispatch *fieldDispatchContext) response {
+	h := dispatch.handler
+	ctx := dispatch.ctx
+	scope := dispatch.scope
+	req := dispatch.req
+	fields := dispatch.fields
+	if fields["revokewatchpartyjoincode"] {
+		result, err := h.revokeWatchPartyJoinCode(ctx, scope, req)
+		if resp := resolveField(dispatch, "revokewatchpartyjoincode", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
 	}
 	return response{}
 }

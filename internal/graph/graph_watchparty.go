@@ -1046,7 +1046,137 @@ func partyClientError(err error) error {
 		return clientError("this party has no lead")
 	case errors.Is(err, conductor.ErrNotMember):
 		return clientError("not a member of this party")
+	case errors.Is(err, conductor.ErrInvalidJoinCode):
+		return clientError("invalid watch party join code")
+	case errors.Is(err, conductor.ErrJoinCodeExpired):
+		return clientError("watch party join code expired")
+	case errors.Is(err, conductor.ErrRevealDenied):
+		return clientError("cannot join: this party's content is not visible to your profile")
 	default:
 		return err
 	}
+}
+
+// WatchPartyJoinCodeResult is returned by issueWatchPartyJoinCode.
+type WatchPartyJoinCodeResult struct {
+	PartyID     string `json:"partyID"`
+	Code        string `json:"code"`
+	ExpiresAtMS int64  `json:"expiresAtMS"`
+}
+
+// RevokeWatchPartyJoinCodeResult is returned by revokeWatchPartyJoinCode.
+type RevokeWatchPartyJoinCodeResult struct {
+	PartyID string `json:"partyID"`
+	Revoked bool   `json:"revoked"`
+}
+
+func (h *Handler) issueWatchPartyJoinCode(_ context.Context, scope auth.Scope, req request) (WatchPartyJoinCodeResult, error) {
+	if h.conductor == nil {
+		return WatchPartyJoinCodeResult{}, clientError("group conductor unavailable")
+	}
+	if scope.SessionID == "" {
+		return WatchPartyJoinCodeResult{}, clientError("a session is required to issue a watch party join code")
+	}
+	partyID := trimmedVariable(req, "partyID")
+	if partyID == "" {
+		return WatchPartyJoinCodeResult{}, clientError("partyID is required")
+	}
+	ttlSeconds := intVar(req, "ttlSeconds")
+	if ttlSeconds < 0 {
+		return WatchPartyJoinCodeResult{}, clientError("ttlSeconds must be non-negative")
+	}
+	jc, err := h.conductor.IssueJoinCode(partyID, scope.SessionID, time.Duration(ttlSeconds)*time.Second)
+	if err != nil {
+		return WatchPartyJoinCodeResult{}, partyClientError(err)
+	}
+	return WatchPartyJoinCodeResult{
+		PartyID:     partyID,
+		Code:        jc.Code,
+		ExpiresAtMS: jc.ExpiresAt.UnixMilli(),
+	}, nil
+}
+
+func (h *Handler) revokeWatchPartyJoinCode(_ context.Context, scope auth.Scope, req request) (RevokeWatchPartyJoinCodeResult, error) {
+	if h.conductor == nil {
+		return RevokeWatchPartyJoinCodeResult{}, clientError("group conductor unavailable")
+	}
+	if scope.SessionID == "" {
+		return RevokeWatchPartyJoinCodeResult{}, clientError("a session is required to revoke a watch party join code")
+	}
+	partyID := trimmedVariable(req, "partyID")
+	if partyID == "" {
+		return RevokeWatchPartyJoinCodeResult{}, clientError("partyID is required")
+	}
+	if err := h.conductor.RevokeJoinCode(partyID, scope.SessionID); err != nil {
+		return RevokeWatchPartyJoinCodeResult{}, partyClientError(err)
+	}
+	return RevokeWatchPartyJoinCodeResult{
+		PartyID: partyID,
+		Revoked: true,
+	}, nil
+}
+
+func (h *Handler) joinWatchPartyByCode(ctx context.Context, scope auth.Scope, req request) (AcceptWatchPartyResult, error) {
+	if h.conductor == nil {
+		return AcceptWatchPartyResult{}, clientError("group conductor unavailable")
+	}
+	if scope.SessionID == "" {
+		return AcceptWatchPartyResult{}, clientError("a session is required to join a watch party")
+	}
+	code := trimmedVariable(req, "code")
+	if code == "" {
+		return AcceptWatchPartyResult{}, clientError("code is required")
+	}
+	member := conductor.Member{
+		SessionID:     scope.SessionID,
+		DeviceID:      scope.DeviceID,
+		ClockOffset:   time.Duration(int64Var(req, "clockOffsetMS")) * time.Millisecond,
+		RenderLatency: time.Duration(int64Var(req, "renderLatencyMS")) * time.Millisecond,
+	}
+
+	h.partyMu.Lock()
+	defer h.partyMu.Unlock()
+
+	partyID, content, err := h.conductor.LookupJoinCode(code)
+	if err != nil {
+		return AcceptWatchPartyResult{}, partyClientError(err)
+	}
+	anchor, err := h.conductor.PartyAnchor(partyID)
+	if err != nil {
+		return AcceptWatchPartyResult{}, partyClientError(err)
+	}
+	if h.store != nil {
+		for _, item := range []store.MediaID{content, anchor.Item} {
+			if item == "" {
+				continue
+			}
+			if _, err := h.store.Media(ctx, item, scope.LibraryFilter()); err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return AcceptWatchPartyResult{}, err
+				}
+				return AcceptWatchPartyResult{}, clientError("cannot join: this party's content is not visible to your profile")
+			}
+		}
+	}
+	joinedID, err := h.conductor.JoinByCode(code, scope.ProfileID, member, func(item store.MediaID) bool {
+		return item == "" || item == content || item == anchor.Item
+	})
+	if err != nil {
+		return AcceptWatchPartyResult{}, partyClientError(err)
+	}
+	anchor, err = h.conductor.PartyAnchor(joinedID)
+	if err != nil {
+		return AcceptWatchPartyResult{}, partyClientError(err)
+	}
+	if err := h.broadcastPartyRosterLocked(ctx, joinedID); err != nil {
+		return AcceptWatchPartyResult{}, err
+	}
+	degraded := h.transcodeAdmission != nil && !h.transcodeAdmission.CanAdmitSession(scope.SessionID, content)
+	return AcceptWatchPartyResult{
+		PartyID:     joinedID,
+		Item:        string(anchor.Item),
+		PositionMS:  anchor.Position.Milliseconds(),
+		PresentAtMS: anchor.PresentAt.UnixMilli(),
+		Degraded:    degraded,
+	}, nil
 }

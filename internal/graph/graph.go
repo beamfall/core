@@ -7892,26 +7892,29 @@ var mutationFields = map[string]bool{
 	// leaveWatchParty: cross-Profile leave (ADR-0111 §4 revocation propagation).
 	// Does not assert same-Profile ownership — a party guest can leave without
 	// knowing the host's Profile (unlike leaveGroup which is same-Profile only).
-	"leavewatchparty":        true,
-	"createsavedfilter":      true,
-	"deletesavedfilter":      true,
-	"createcollection":       true,
-	"updatecollection":       true,
-	"deletecollection":       true,
-	"restorecollection":      true,
-	"addcollectionmedia":     true,
-	"removecollectionmedia":  true,
-	"reordercollectionmedia": true,
-	"createofflinepack":      true, // MUSIC-6 (ADR-0098 area 6): build an Offline Pack from an opaque (kind, ref) target
-	"revokeofflinepack":      true, // MUSIC-6 (ADR-0098 area 6): revoke an owned Offline Pack (serving layer then denies bytes)
-	"retryofflinepack":       true, // CORE-1743: retry an owned failed background pack build by its pack ID
-	"deletemypacktokens":     true, // MUSIC-6 (ADR-0036 + ADR-0098 area 6): clear own outstanding pack-token ledger rows
-	"createsmartcollection":  true,
-	"updatesmartcollection":  true,
-	"deletesmartcollection":  true,
-	"createchannel":          true, // ADR-0158 CHAN-1: Library Channels edited via the collection-editor surface
-	"updatechannel":          true,
-	"deletechannel":          true,
+	"leavewatchparty":          true,
+	"issuewatchpartyjoincode":  true,
+	"joinwatchpartybycode":     true,
+	"revokewatchpartyjoincode": true,
+	"createsavedfilter":        true,
+	"deletesavedfilter":        true,
+	"createcollection":         true,
+	"updatecollection":         true,
+	"deletecollection":         true,
+	"restorecollection":        true,
+	"addcollectionmedia":       true,
+	"removecollectionmedia":    true,
+	"reordercollectionmedia":   true,
+	"createofflinepack":        true, // MUSIC-6 (ADR-0098 area 6): build an Offline Pack from an opaque (kind, ref) target
+	"revokeofflinepack":        true, // MUSIC-6 (ADR-0098 area 6): revoke an owned Offline Pack (serving layer then denies bytes)
+	"retryofflinepack":         true, // CORE-1743: retry an owned failed background pack build by its pack ID
+	"deletemypacktokens":       true, // MUSIC-6 (ADR-0036 + ADR-0098 area 6): clear own outstanding pack-token ledger rows
+	"createsmartcollection":    true,
+	"updatesmartcollection":    true,
+	"deletesmartcollection":    true,
+	"createchannel":            true, // ADR-0158 CHAN-1: Library Channels edited via the collection-editor surface
+	"updatechannel":            true,
+	"deletechannel":            true,
 
 	"issueofflinepackdownloadgrant": true,
 

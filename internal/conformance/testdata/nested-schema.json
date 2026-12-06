@@ -12725,6 +12725,35 @@
     ]
   },
   {
+    "field": "issuewatchpartyjoincode",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "partyID",
+        "kind": "string"
+      },
+      {
+        "name": "ttlSeconds",
+        "kind": "int",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "code",
+        "kind": "scalar"
+      },
+      {
+        "name": "expiresAtMS",
+        "kind": "scalar"
+      },
+      {
+        "name": "partyID",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
     "field": "itemstate",
     "kind": "object",
     "arguments": [
@@ -13425,6 +13454,49 @@
             "kind": "scalar"
           }
         ]
+      }
+    ]
+  },
+  {
+    "field": "joinwatchpartybycode",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "clockOffsetMS",
+        "kind": "number",
+        "optional": true
+      },
+      {
+        "name": "code",
+        "kind": "string"
+      },
+      {
+        "name": "renderLatencyMS",
+        "kind": "number",
+        "optional": true
+      }
+    ],
+    "children": [
+      {
+        "name": "degraded",
+        "kind": "scalar",
+        "optional": true
+      },
+      {
+        "name": "item",
+        "kind": "scalar"
+      },
+      {
+        "name": "partyID",
+        "kind": "scalar"
+      },
+      {
+        "name": "positionMS",
+        "kind": "scalar"
+      },
+      {
+        "name": "presentAtMS",
+        "kind": "scalar"
       }
     ]
   },
@@ -52653,6 +52725,26 @@
       },
       {
         "name": "updatedAt",
+        "kind": "scalar"
+      }
+    ]
+  },
+  {
+    "field": "revokewatchpartyjoincode",
+    "kind": "object",
+    "arguments": [
+      {
+        "name": "partyID",
+        "kind": "string"
+      }
+    ],
+    "children": [
+      {
+        "name": "partyID",
+        "kind": "scalar"
+      },
+      {
+        "name": "revoked",
         "kind": "scalar"
       }
     ]

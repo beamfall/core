@@ -225,6 +225,9 @@ var resultTypes = map[string]any{
 	"requestwatchpartytransport": RequestTransportResult{},
 	"watchpartyautoskip":         WatchPartyAutoSkipResult{},
 	"leavewatchparty":            LeaveWatchPartyResult{},
+	"issuewatchpartyjoincode":    WatchPartyJoinCodeResult{},
+	"joinwatchpartybycode":       AcceptWatchPartyResult{},
+	"revokewatchpartyjoincode":   RevokeWatchPartyJoinCodeResult{},
 	"marknotificationread":       NotificationReadResult{},
 	"endplayback":                endPlaybackResult{},
 	"registerdevicepushtoken":    PushRegistrationResult{},
@@ -510,6 +513,18 @@ var fieldArguments = map[string][]NestedArgument{
 		{Name: "id", Kind: "string"},
 		{Name: "mediaID", Kind: "string"},
 		{Name: "partOrdinal", Kind: "int"},
+	},
+	"issuewatchpartyjoincode": {
+		{Name: "partyID", Kind: "string"},
+		{Name: "ttlSeconds", Kind: "int", Optional: true},
+	},
+	"joinwatchpartybycode": {
+		{Name: "clockOffsetMS", Kind: "number", Optional: true},
+		{Name: "code", Kind: "string"},
+		{Name: "renderLatencyMS", Kind: "number", Optional: true},
+	},
+	"revokewatchpartyjoincode": {
+		{Name: "partyID", Kind: "string"},
 	},
 	"homelayout":         {{Name: "timeZone", Kind: "string", Optional: true}},
 	"manifest":           {{Name: "timeZone", Kind: "string", Optional: true}},

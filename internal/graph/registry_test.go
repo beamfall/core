@@ -91,6 +91,9 @@ var originalScopedFields = []string{
 	"requestwatchpartytransport", // AV-10 (ADR-0038 §2.4): non-host seek request (relaxed auto-approve)
 	"watchpartyautoskip",         // PANEL-14 (ADR-0038 §2.8): member auto-skip degraded to host authority
 	"leavewatchparty",            // AV-16 (ADR-0111 §4): cross-Profile leave / revocation propagation
+	"issuewatchpartyjoincode",    // Silo parity: host issues single-active shareable Watch Party join code
+	"joinwatchpartybycode",       // Silo parity: session joins Watch Party via code with Reveal intersection check
+	"revokewatchpartyjoincode",   // Silo parity: host revokes active Watch Party join code
 	"createapikey",
 	"createapitoken",
 	"createtag",
