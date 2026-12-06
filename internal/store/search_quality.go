@@ -49,6 +49,7 @@ type mediaSearchCandidate struct {
 	id              MediaID
 	libraryID       LibraryID
 	title           string
+	summary         string
 	durationSeconds int
 }
 
@@ -62,12 +63,14 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 		return nil, err
 	}
 	var visible []LibraryID
-	hasPublic := false
+	var public []LibraryID
 	libraryPlugins := map[LibraryID]string{}
 	for _, library := range libraries {
 		if libraryVisible(library, filter) {
 			visible = append(visible, library.ID)
-			hasPublic = hasPublic || !library.Encrypted
+			if !library.Encrypted {
+				public = append(public, library.ID)
+			}
 			if library.PluginID != nil {
 				libraryPlugins[library.ID] = *library.PluginID
 			}
@@ -93,7 +96,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 		}
 	}
 	partitions := len(activeEncrypted)
-	if hasPublic {
+	if len(public) > 0 {
 		partitions++
 	}
 	if partitions == 0 {
@@ -102,30 +105,64 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 	if err := validateSearchPartitionCount(partitions); err != nil {
 		return nil, err
 	}
-	catalogWindow, encryptedOffset := 0, 0
-	if hasPublic {
-		catalogWindow, encryptedOffset = searchPartitionWindow(fuzzySearchScanLimit, partitions, 0), 1
+	queries := make([]searchPlaneQuery[mediaSearchCandidate], 0, partitions)
+	if len(public) > 0 {
+		reader, ids := s.catalogR, append([]LibraryID(nil), public...)
+		queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[mediaSearchCandidate], error) {
+			statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, m.duration_seconds", ids, certClause, certArgs, window, offset)
+			// #nosec G202 -- fuzzyMediaWindow generates fixed SQL with bound arguments.
+			rows, err := reader.QueryContext(queryCtx, statement, args...)
+			if err != nil {
+				return searchPlanePage[mediaSearchCandidate]{}, err
+			}
+			defer rows.Close()
+			page := searchPlanePage[mediaSearchCandidate]{}
+			for rows.Next() {
+				var candidate mediaSearchCandidate
+				if err := rows.Scan(&candidate.id, &candidate.title, &candidate.libraryID, &candidate.durationSeconds); err != nil {
+					return searchPlanePage[mediaSearchCandidate]{}, err
+				}
+				page.Rows = append(page.Rows, candidate)
+				page.Scanned++
+			}
+			return page, rows.Err()
+		})
 	}
-	statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, m.duration_seconds", visible, certClause, certArgs, catalogWindow)
-	// #nosec G202 -- fuzzyMediaWindow generates fixed SQL with bound arguments.
-	rows, err := s.catalogR.QueryContext(ctx, statement, args...)
+	for _, libraryID := range activeEncrypted {
+		db := s.encryptedDBs[libraryID]
+		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		id, reader, cert, boundCert := libraryID, db.reader, planeCertClause, append([]any(nil), planeCertArgs...)
+		queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[mediaSearchCandidate], error) {
+			args := []any{id}
+			args = append(args, boundCert...)
+			args = append(args, window, offset)
+			// #nosec G202 -- cert is a generated fixed predicate with bound values.
+			rows, err := reader.QueryContext(queryCtx, `SELECT m.id, m.title, m.duration_seconds FROM media m WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+cert+` ORDER BY m.title COLLATE NOCASE, m.id LIMIT ? OFFSET ?`, args...)
+			if err != nil {
+				return searchPlanePage[mediaSearchCandidate]{}, err
+			}
+			defer rows.Close()
+			page := searchPlanePage[mediaSearchCandidate]{}
+			for rows.Next() {
+				var candidate mediaSearchCandidate
+				candidate.libraryID = id
+				if err := rows.Scan(&candidate.id, &candidate.title, &candidate.durationSeconds); err != nil {
+					return searchPlanePage[mediaSearchCandidate]{}, err
+				}
+				page.Rows = append(page.Rows, candidate)
+				page.Scanned++
+			}
+			return page, rows.Err()
+		})
+	}
+	byPlane, err := adaptiveSearchFanout(ctx, fuzzySearchScanLimit, queries, nil)
 	if err != nil {
 		return nil, err
 	}
 	var candidates []mediaSearchCandidate
-	for rows.Next() {
-		var candidate mediaSearchCandidate
-		if err := rows.Scan(&candidate.id, &candidate.title, &candidate.libraryID, &candidate.durationSeconds); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		candidates = append(candidates, candidate)
+	for _, plane := range byPlane {
+		candidates = append(candidates, plane...)
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	_ = rows.Close()
 	for _, candidate := range candidates {
 		score := matcher.rank(candidate.title)
 		if score < 0 {
@@ -138,49 +175,6 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 			LibraryID: candidate.libraryID,
 			Summary:   mediaDurationSummary(candidate.durationSeconds),
 		}})
-	}
-	for partition, libraryID := range activeEncrypted {
-		db := s.encryptedDBs[libraryID]
-		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-		args := []any{libraryID}
-		args = append(args, planeCertArgs...)
-		args = append(args, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition+encryptedOffset))
-		rows, err := db.reader.QueryContext(ctx, `
-			SELECT m.id, m.title, m.duration_seconds
-			FROM media m
-			WHERE m.library_id = ?
-			  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+planeCertClause+`
-			ORDER BY m.title COLLATE NOCASE, m.id
-			LIMIT ?
-		`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id MediaID
-			var title string
-			var durationSeconds int
-			if err := rows.Scan(&id, &title, &durationSeconds); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			score := matcher.rank(title)
-			if score < 0 {
-				continue
-			}
-			ranked = append(ranked, rankedSourceItem{score: score, item: SourceItem{
-				ID:        id,
-				Kind:      "media",
-				Title:     title,
-				LibraryID: libraryID,
-				Summary:   mediaDurationSummary(durationSeconds),
-			}})
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 	}
 	ranked = dedupeRankedSourceItems(ranked)
 	sortRankedSourceItems(ranked)
@@ -216,13 +210,14 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 	if err != nil {
 		return nil, err
 	}
-	var visible []LibraryID
-	hasPublic := false
+	var visible, public []LibraryID
 	libraryPlugins := map[LibraryID]string{}
 	for _, library := range libraries {
 		if libraryVisible(library, filter) {
 			visible = append(visible, library.ID)
-			hasPublic = hasPublic || !library.Encrypted
+			if !library.Encrypted {
+				public = append(public, library.ID)
+			}
 			if library.PluginID != nil {
 				libraryPlugins[library.ID] = *library.PluginID
 			}
@@ -249,7 +244,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 		}
 	}
 	partitions := len(activeEncrypted)
-	if hasPublic {
+	if len(public) > 0 {
 		partitions++
 	}
 	if partitions == 0 {
@@ -258,85 +253,70 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 	if err := validateSearchPartitionCount(partitions); err != nil {
 		return nil, err
 	}
-	catalogWindow, encryptedOffset := 0, 0
-	if hasPublic {
-		catalogWindow, encryptedOffset = searchPartitionWindow(fuzzySearchScanLimit, partitions, 0), 1
+	queries := make([]searchPlaneQuery[mediaSearchCandidate], 0, partitions)
+	if len(public) > 0 {
+		reader, ids := s.catalogR, append([]LibraryID(nil), public...)
+		predicates, predicateArgs := certClause+sectionClause, slices.Concat(certArgs, sectionArgs)
+		queries = append(queries, func(queryCtx context.Context, scanOffset, window int) (searchPlanePage[mediaSearchCandidate], error) {
+			statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, COALESCE(m.summary, ''), m.duration_seconds", ids, predicates, predicateArgs, window, scanOffset)
+			// #nosec G202 -- fuzzyMediaWindow generates fixed SQL with bound arguments.
+			rows, err := reader.QueryContext(queryCtx, statement, args...)
+			if err != nil {
+				return searchPlanePage[mediaSearchCandidate]{}, err
+			}
+			defer rows.Close()
+			page := searchPlanePage[mediaSearchCandidate]{}
+			for rows.Next() {
+				var candidate mediaSearchCandidate
+				if err := rows.Scan(&candidate.id, &candidate.title, &candidate.libraryID, &candidate.summary, &candidate.durationSeconds); err != nil {
+					return searchPlanePage[mediaSearchCandidate]{}, err
+				}
+				page.Rows = append(page.Rows, candidate)
+				page.Scanned++
+			}
+			return page, rows.Err()
+		})
 	}
-	statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, COALESCE(m.summary, ''), m.duration_seconds", visible, certClause+sectionClause, slices.Concat(certArgs, sectionArgs), catalogWindow)
-	// #nosec G202 -- fuzzyMediaWindow generates fixed SQL with bound arguments.
-	rows, err := s.catalogR.QueryContext(ctx, statement, args...)
+	for _, libraryID := range activeEncrypted {
+		db := s.encryptedDBs[libraryID]
+		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
+		planeSection, planeSectionArgs := scope.catalogPredicate([]LibraryID{libraryID})
+		id, reader, predicates := libraryID, db.reader, planeCertClause+planeSection
+		boundArgs := slices.Concat(planeCertArgs, planeSectionArgs)
+		queries = append(queries, func(queryCtx context.Context, scanOffset, window int) (searchPlanePage[mediaSearchCandidate], error) {
+			args := []any{id}
+			args = append(args, boundArgs...)
+			args = append(args, window, scanOffset)
+			// #nosec G202 -- predicates are generated fixed SQL with bound values.
+			rows, err := reader.QueryContext(queryCtx, `SELECT m.id, m.title, COALESCE(m.summary, ''), m.duration_seconds FROM media m WHERE m.library_id = ? AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+predicates+` ORDER BY m.title COLLATE NOCASE, m.id LIMIT ? OFFSET ?`, args...)
+			if err != nil {
+				return searchPlanePage[mediaSearchCandidate]{}, err
+			}
+			defer rows.Close()
+			page := searchPlanePage[mediaSearchCandidate]{}
+			for rows.Next() {
+				var candidate mediaSearchCandidate
+				candidate.libraryID = id
+				if err := rows.Scan(&candidate.id, &candidate.title, &candidate.summary, &candidate.durationSeconds); err != nil {
+					return searchPlanePage[mediaSearchCandidate]{}, err
+				}
+				page.Rows = append(page.Rows, candidate)
+				page.Scanned++
+			}
+			return page, rows.Err()
+		})
+	}
+	byPlane, err := adaptiveSearchFanout(ctx, fuzzySearchScanLimit, queries, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id MediaID
-		var title, summary string
-		var libraryID LibraryID
-		var durationSeconds int
-		if err := rows.Scan(&id, &title, &libraryID, &summary, &durationSeconds); err != nil {
-			return nil, err
-		}
-		score := matcher.rank(title, summary)
-		if score < 0 {
-			continue
-		}
-		ranked = append(ranked, rankedSourceItem{score: score, item: SourceItem{
-			ID:        id,
-			Kind:      "media",
-			Title:     title,
-			LibraryID: libraryID,
-			Summary:   mediaDurationSummary(durationSeconds),
-		}})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for partition, libraryID := range activeEncrypted {
-		db := s.encryptedDBs[libraryID]
-		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
-		args := []any{libraryID}
-		args = append(args, planeCertArgs...)
-		sectionClause, sectionArgs := scope.catalogPredicate([]LibraryID{libraryID})
-		args = append(args, sectionArgs...)
-		args = append(args, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition+encryptedOffset))
-		// #nosec G202 -- the generated predicates use fixed SQL and bound values.
-		rows, err := db.reader.QueryContext(ctx, `
-			SELECT m.id, m.title, COALESCE(m.summary, ''), m.duration_seconds
-			FROM media m
-			WHERE m.library_id = ?
-			  AND m.trashed_at_ms IS NULL`+mediaExcludeExtrasClause+planeCertClause+sectionClause+`
-			ORDER BY m.title COLLATE NOCASE, m.id
-			LIMIT ?
-		`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id MediaID
-			var title, summary string
-			var durationSeconds int
-			if err := rows.Scan(&id, &title, &summary, &durationSeconds); err != nil {
-				rows.Close()
-				return nil, err
+	for _, candidates := range byPlane {
+		for _, candidate := range candidates {
+			score := matcher.rank(candidate.title, candidate.summary)
+			if score >= 0 {
+				ranked = append(ranked, rankedSourceItem{score: score, item: SourceItem{ID: candidate.id, Kind: "media", Title: candidate.title, LibraryID: candidate.libraryID, Summary: mediaDurationSummary(candidate.durationSeconds)}})
 			}
-			score := matcher.rank(title, summary)
-			if score < 0 {
-				continue
-			}
-			ranked = append(ranked, rankedSourceItem{score: score, item: SourceItem{
-				ID:        id,
-				Kind:      "media",
-				Title:     title,
-				LibraryID: libraryID,
-				Summary:   mediaDurationSummary(durationSeconds),
-			}})
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
 	}
 	ranked = dedupeRankedSourceItems(ranked)
 	sortRankedSourceItems(ranked)
@@ -401,20 +381,38 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 		return nil, err
 	}
 	requestedWindow := indexedSearchWindow(limit, 0)
-	partition := 0
+	type entityPlane struct {
+		reader *sql.DB
+		ids    []LibraryID
+	}
+	planes := make([]entityPlane, 0, partitions)
 	for _, item := range encrypted {
-		window := min(requestedWindow, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition))
-		partition++
-		ranked, err = appendRankedEntities(ctx, item.database.reader, []LibraryID{item.id}, kind, filterJoins, filterArgs, restricted, matcher, match, window, window, ranked)
+		planes = append(planes, entityPlane{reader: item.database.reader, ids: []LibraryID{item.id}})
+	}
+	if len(public) > 0 {
+		planes = append(planes, entityPlane{reader: s.catalogR, ids: append([]LibraryID(nil), public...)})
+	}
+	for _, indexed := range []bool{true, false} {
+		queries := make([]searchPlaneQuery[rankedSourceItem], 0, len(planes))
+		for _, plane := range planes {
+			reader, ids := plane.reader, plane.ids
+			queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[rankedSourceItem], error) {
+				if indexed {
+					window = min(window, max(0, requestedWindow-offset))
+				}
+				return queryRankedEntities(queryCtx, reader, ids, kind, filterJoins, filterArgs, restricted, matcher, match, indexed, offset, window)
+			})
+		}
+		budget := fuzzySearchScanLimit
+		if indexed {
+			budget = min(fuzzySearchScanLimit, max(requestedWindow, len(queries)))
+		}
+		byPlane, err := adaptiveSearchFanout(ctx, budget, queries, nil)
 		if err != nil {
 			return nil, err
 		}
-	}
-	if len(public) > 0 {
-		window := min(requestedWindow, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition))
-		ranked, err = appendRankedEntities(ctx, s.catalogR, public, kind, filterJoins, filterArgs, restricted, matcher, match, window, window, ranked)
-		if err != nil {
-			return nil, err
+		for _, items := range byPlane {
+			ranked = append(ranked, items...)
 		}
 	}
 	ranked = dedupeRankedSourceItems(ranked)
@@ -429,27 +427,20 @@ func (s *Store) fuzzySearchEntitiesLocked(ctx context.Context, visible []Library
 	return items, nil
 }
 
-func appendRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryID, kind, filterJoins string, filterArgs []any, restricted map[LibraryID]bool, matcher searchMatcher, match string, indexedWindow, fuzzyWindow int, ranked []rankedSourceItem) ([]rankedSourceItem, error) {
+func queryRankedEntities(ctx context.Context, reader *sql.DB, visible []LibraryID, kind, filterJoins string, filterArgs []any, restricted map[LibraryID]bool, matcher searchMatcher, match string, indexed bool, offset, window int) (searchPlanePage[rankedSourceItem], error) {
 	placeholders, libraryArgs := libraryIDPlaceholders(visible)
 	predicate := `e.library_id IN (` + placeholders + `) AND e.trashed_at_ms IS NULL`
 	if kind != "" {
 		predicate += " AND e.kind = ?"
 		libraryArgs = append(libraryArgs, kind)
 	}
-	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
-	indexed, err := reader.QueryContext(ctx, `
-		SELECT e.id, e.title, e.library_id, entity_fts.fields
-		FROM entity_fts
-		CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+`
-		WHERE entity_fts MATCH ? AND `+predicate+`
-		ORDER BY entity_fts.rowid LIMIT ?
-	`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{indexedWindow})...)
-	if err != nil {
-		return nil, err
-	}
-	ranked, err = appendRankedEntityRows(indexed, matcher, restricted, ranked)
-	if err != nil {
-		return nil, err
+	if indexed {
+		// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
+		rows, err := reader.QueryContext(ctx, `SELECT e.id, e.title, e.library_id, entity_fts.fields FROM entity_fts CROSS JOIN entity e ON e.id = entity_fts.entity_id`+filterJoins+` WHERE entity_fts MATCH ? AND `+predicate+` ORDER BY entity_fts.rowid LIMIT ? OFFSET ?`, slices.Concat(filterArgs, []any{match}, libraryArgs, []any{window, offset})...)
+		if err != nil {
+			return searchPlanePage[rankedSourceItem]{}, err
+		}
+		return scanRankedEntityPage(rows, matcher, restricted)
 	}
 	// #nosec G202 -- filter joins and predicates use fixed SQL and bound values.
 	rows, err := reader.QueryContext(ctx, `
@@ -457,31 +448,33 @@ func appendRankedEntities(ctx context.Context, reader *sql.DB, visible []Library
 		FROM entity e
 		JOIN entity_fts f ON f.entity_id = e.id`+filterJoins+`
 		WHERE `+predicate+`
-		ORDER BY e.title COLLATE NOCASE, e.id LIMIT ?
-	`, slices.Concat(filterArgs, libraryArgs, []any{fuzzyWindow})...)
+		ORDER BY e.title COLLATE NOCASE, e.id LIMIT ? OFFSET ?
+	`, slices.Concat(filterArgs, libraryArgs, []any{window, offset})...)
 	if err != nil {
-		return nil, err
+		return searchPlanePage[rankedSourceItem]{}, err
 	}
-	return appendRankedEntityRows(rows, matcher, restricted, ranked)
+	return scanRankedEntityPage(rows, matcher, restricted)
 }
 
-func appendRankedEntityRows(rows *sql.Rows, matcher searchMatcher, restricted map[LibraryID]bool, ranked []rankedSourceItem) ([]rankedSourceItem, error) {
+func scanRankedEntityPage(rows *sql.Rows, matcher searchMatcher, restricted map[LibraryID]bool) (searchPlanePage[rankedSourceItem], error) {
 	defer rows.Close()
+	page := searchPlanePage[rankedSourceItem]{}
 	for rows.Next() {
+		page.Scanned++
 		var id EntityID
 		var title, fields string
 		var libraryID LibraryID
 		if err := rows.Scan(&id, &title, &libraryID, &fields); err != nil {
-			return nil, err
+			return searchPlanePage[rankedSourceItem]{}, err
 		}
 		score := matcher.rank(title, fields)
 		if score >= 0 {
-			ranked = append(ranked, rankedSourceItem{score: score, item: SourceItem{
+			page.Rows = append(page.Rows, rankedSourceItem{score: score, item: SourceItem{
 				ID: MediaID(id), Kind: "entity", Title: title, Restricted: restricted[libraryID], LibraryID: libraryID,
 			}})
 		}
 	}
-	return ranked, rows.Err()
+	return page, rows.Err()
 }
 
 func sortRankedSourceItems(items []rankedSourceItem) {
