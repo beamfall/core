@@ -188,4 +188,6 @@ package store
 // collection Source, off the entity-query hot path.
 // Catalog 0159 adds the partial index for the entity-card year existence check.
 // Catalog 0160 adds the live Library, Entity kind and title prefix index.
-const schemaFreezeCatalogMigrations = 156
+// Catalog 0162 adds keyset-order indexes for bounded Live Source lineup and
+// guide pages; no stored row shape changes.
+const schemaFreezeCatalogMigrations = 157

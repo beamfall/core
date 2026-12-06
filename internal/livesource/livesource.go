@@ -35,6 +35,8 @@ const (
 	maxTextBytes = 4096
 	// maxTags caps the tags kept on one slot.
 	maxTags = 16
+	// maxTagBytes keeps one provider tag from dominating a guide page.
+	maxTagBytes = 256
 )
 
 // Source is one Live Source in a lineup. Locator is the plugin's opaque
@@ -151,7 +153,7 @@ func NormalizeLineup(sources []Source) ([]Source, error) {
 		seen[src.Key] = struct{}{}
 		src.Number = cleanText(src.Number)
 		src.Title = cleanText(src.Title)
-		src.ArtworkRef = strings.TrimSpace(src.ArtworkRef)
+		src.ArtworkRef = cleanText(src.ArtworkRef)
 		src.MaxTunes = max(src.MaxTunes, 0)
 		out = append(out, src)
 	}
@@ -259,10 +261,10 @@ func cleanSlot(slot Slot) Slot {
 	slot.Subtitle = cleanText(slot.Subtitle)
 	slot.Summary = cleanText(slot.Summary)
 	slot.Rating = cleanText(slot.Rating)
-	slot.ArtworkRef = strings.TrimSpace(slot.ArtworkRef)
+	slot.ArtworkRef = cleanText(slot.ArtworkRef)
 	tags := make([]string, 0, min(len(slot.Tags), maxTags))
 	for _, tag := range slot.Tags {
-		if tag = cleanText(tag); tag != "" && !slices.Contains(tags, tag) && len(tags) < maxTags {
+		if tag = cleanTextLimit(tag, maxTagBytes); tag != "" && !slices.Contains(tags, tag) && len(tags) < maxTags {
 			tags = append(tags, tag)
 		}
 	}
@@ -273,11 +275,29 @@ func cleanSlot(slot Slot) Slot {
 // cleanText trims s, replaces invalid UTF-8 and cuts it to maxTextBytes on a
 // rune boundary.
 func cleanText(s string) string {
+	return cleanTextLimit(s, maxTextBytes)
+}
+
+func cleanTextLimit(s string, limit int) string {
+	s = strings.TrimSpace(s)
+	// Bound provider-controlled input before UTF-8 repair/control mapping so a
+	// single oversized value cannot force an equally oversized normalization
+	// allocation. A cut multibyte rune is repaired below, then capped again on
+	// a rune boundary.
+	if len(s) > limit {
+		s = s[:limit]
+	}
 	s = strings.TrimSpace(strings.ToValidUTF8(s, "�"))
-	if len(s) <= maxTextBytes {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return '�'
+		}
+		return r
+	}, s)
+	if len(s) <= limit {
 		return s
 	}
-	cut := maxTextBytes
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

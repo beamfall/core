@@ -50,7 +50,8 @@ SHALL be evaluated on every page.
 Each Live Source and guide page SHALL return an opaque version bound to its representation,
 lineup generation and current authorization scope. When the client supplies that version as
 `ifVersion` and the authorized representation is unchanged, Core SHALL return `notModified`, no
-items, and no continuation. A version minted for another Profile, Library, query or policy SHALL
+items, and no continuation. A lineup page SHALL echo the exact now/next instant used so a client
+can repeat the identical conditional request. A version minted for another Profile, Library, query or policy SHALL
 not suppress a response.
 
 #### Scenario: Unchanged page

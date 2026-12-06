@@ -23,10 +23,11 @@ response.
 - Add `liveSchedulePage`, a keyset-paged guide read ordered by slot start and Live Source Media id.
   It requires the existing bounded time window and accepts a bounded set of visible
   `liveSourceIDs`, so a virtualized guide fetches only rows on screen without per-source reads.
-- Bind authenticated, expiring cursors to the read kind, Library, Profile authorization scope,
+- Bind authenticated-encrypted, expiring cursors to the read kind, Library, Profile authorization scope,
   query/window/source set, sort, snapshot generation and accumulated item budget. Forged,
   cross-scope, expired or stale cursors are refused with a restart-safe client error.
-- Push item limits and keysets into SQLite, fetch one look-ahead row for honest truncation, and
+- Push item limits and keysets into SQLite with a lineup order index and a disk-conscious replacement
+  of the existing guide-order index, fetch one look-ahead row for honest truncation, and
   cap request scalars, source ids, returned items, estimated response bytes and total accumulation.
   Database reads and mapping honor request cancellation.
 - Keep `liveSources` and `liveSchedule` during a documented compatibility window. They remain
@@ -63,4 +64,5 @@ response.
 ## Rollback
 
 Remove the two additive page fields and their store page methods. The legacy reads and stored
-lineup data remain intact; no migration or client-owned state is added.
+lineup data remain intact. The two additive indexes may remain harmlessly or be dropped in a later
+append-only migration; no client-owned state is added.

@@ -159,8 +159,11 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"LibraryVisibleMediaItems":                {}, // read-only per-Media visibility check for the feed catalogue
 	"LibraryVisible":                          {},
 	"LinkMediaRelation":                       {},
+	"LiveLineupGeneration":                    {}, // read-only live snapshot validator (CORE-248)
 	"LiveNowNext":                             {}, // read-only live guide now/next (ADR-0244 D2)
+	"LiveNowNextForSources":                   {}, // bounded read-only page now/next (CORE-248)
 	"LiveSources":                             {}, // read-only live lineup (ADR-0244 D2)
+	"LiveSourcesPage":                         {}, // read-only keyset lineup page (CORE-248)
 	"ListDevices":                             {},
 	"ListJobEvents":                           {},
 	"ListJobEventsPage":                       {},
@@ -283,6 +286,7 @@ var knownNonSeamGraphStoreMethods = map[string]struct{}{
 	"SavedStationByID":                        {},
 	"SavedStations":                           {},
 	"ScheduleSlots":                           {}, // read-only live guide window (ADR-0244 D2)
+	"ScheduleSlotsPage":                       {}, // read-only keyset guide page (CORE-248)
 	"ScopedAPIKeys":                           {},
 	"ScrobbleLibraryEligible":                 {},
 	"ScrobbleLinksFor":                        {},
