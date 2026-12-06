@@ -22,9 +22,13 @@ type testFreshnessVerifier struct {
 type testFreshnessStore struct {
 	receipt FreshnessReceipt
 	err     error
+	calls   *int
 }
 
 func (store testFreshnessStore) Load(context.Context, string, string) (FreshnessReceipt, error) {
+	if store.calls != nil {
+		(*store.calls)++
+	}
 	return store.receipt, store.err
 }
 
@@ -235,6 +239,45 @@ func TestTrustedAnchorRequiresStoreProvenanceAndExactIdentity(t *testing.T) {
 	}
 	if _, err := LoadTrustedFreshnessAnchor(context.Background(), testFreshnessStore{err: ErrFreshnessRecordNotFound}, claim.AuthorityID, claim.BackupID, verifier); !errors.Is(err, ErrFreshnessRecordNotFound) {
 		t.Fatalf("missing-record sentinel was lost: %v", err)
+	}
+}
+
+func TestTrustedAnchorRejectsHostileIdentityBeforeStore(t *testing.T) {
+	calls := 0
+	store := testFreshnessStore{calls: &calls}
+	_, _, verifier := testFreshnessFixture(t, 1, 1, bbk1VersionV4, "current")
+	if _, err := LoadTrustedFreshnessAnchor(context.Background(), store, string(bytes.Repeat([]byte{'a'}, MaxFreshnessAuthorityBytes+1)), "backup", verifier); !errors.Is(err, ErrFreshnessStateRequired) {
+		t.Fatalf("oversized authority error: %v", err)
+	}
+	if _, err := LoadTrustedFreshnessAnchor(context.Background(), store, "authority", "backup", nil); !errors.Is(err, ErrFreshnessStateRequired) {
+		t.Fatalf("nil verifier error: %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("invalid input reached external store %d times", calls)
+	}
+}
+
+type cancelingFreshnessReader struct {
+	cancel context.CancelFunc
+	raw    []byte
+	read   bool
+}
+
+func (reader *cancelingFreshnessReader) Read(buffer []byte) (int, error) {
+	if reader.read {
+		return 0, nil
+	}
+	reader.read = true
+	count := copy(buffer, reader.raw)
+	reader.cancel()
+	return count, nil
+}
+
+func TestFreshnessEnvelopeHashingIsContextCancellable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reader := &cancelingFreshnessReader{cancel: cancel, raw: append(testRawEnvelopeV1(), bytes.Repeat([]byte{0x42}, 1024)...)}
+	if _, _, err := inspectFreshnessEnvelope(ctx, reader); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled envelope stream error = %v", err)
 	}
 }
 

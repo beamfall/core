@@ -40,6 +40,16 @@ non-canonical input before proof verification, reject non-ASCII identifiers, and
 - **WHEN** caller-supplied version or digest metadata disagrees with the exact parsed BBK1 bytes
 - **THEN** restore derives both values from the exact bytes and rejects the mismatched receipt
 
+#### Scenario: Bucket object changes after freshness authorization
+
+- **WHEN** storage can return different bytes for the same key between reads
+- **THEN** restore consumes the same immutable staged stream that was hashed and never refetches by key
+
+#### Scenario: Envelope stream is canceled
+
+- **WHEN** request cancellation occurs while hashing a large or unbounded envelope stream
+- **THEN** hashing stops with the context error and no restore is authorized
+
 ### Requirement: Monotonic policy rejects replay, equivocation and downgrade
 
 Normal restore SHALL reject a candidate below the trusted generation, key epoch or minimum BBK1

@@ -42,6 +42,12 @@ Normal restore requires both receipts to verify under the configured trust polic
 - rejects different claims at the same generation; and
 - enforces the maximum minimum-version floor from the candidate and high-water receipts.
 
+The integration stages an envelope once, hashes and parses that exact staged stream here, then
+passes the same immutable staged object to keyed BBK1 restore. It never authorizes one fetch and
+then refetches by bucket key: doing so would create a storage substitution TOCTOU window. Stream
+hashing observes request cancellation between reads; concrete bucket readers must make a blocked
+read cancellable as part of their transport contract.
+
 A higher generation is admissible only after proof verification. The consumer records it with
 compare-and-advance after the restore is durably usable; equality of the canonical authenticated
 claim permits a safe retry even when an authority refreshes a nondeterministic opaque proof.

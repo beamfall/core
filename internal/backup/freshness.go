@@ -273,7 +273,7 @@ type TrustedFreshnessAnchor struct {
 // Stores must return ErrFreshnessRecordNotFound for absence; absence never
 // authorizes bootstrap from an attacker-replaceable bucket.
 func LoadTrustedFreshnessAnchor(ctx context.Context, store TrustedFreshnessStore, authorityID, backupID string, verifier FreshnessProofVerifier) (TrustedFreshnessAnchor, error) {
-	if store == nil {
+	if store == nil || verifier == nil || !validFreshnessText(authorityID, MaxFreshnessAuthorityBytes) || !validFreshnessText(backupID, MaxFreshnessBackupIDBytes) {
 		return TrustedFreshnessAnchor{}, ErrFreshnessStateRequired
 	}
 	receipt, err := store.Load(ctx, authorityID, backupID)
@@ -341,6 +341,9 @@ func AcknowledgeUnprotectedHistoricalRestore(mode RestoreFreshnessMode) (Unprote
 // policy, compares it with a provenance-bearing independently loaded anchor,
 // and derives the digest and version from the exact BBK1 bytes. It has no
 // historical-mode parameter, preventing normal callers from weakening policy.
+// The integration must stage this stream once and pass that same immutable
+// staged object to keyed restore; refetching by bucket key after authorization
+// would introduce a check/use substitution window and is forbidden.
 func VerifyAndAuthorizeFreshRestore(
 	ctx context.Context,
 	candidateReceipt FreshnessReceipt,
@@ -358,7 +361,7 @@ func VerifyAndAuthorizeFreshRestore(
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
-	version, digest, err := inspectFreshnessEnvelope(envelope)
+	version, digest, err := inspectFreshnessEnvelope(ctx, envelope)
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
@@ -383,7 +386,7 @@ func VerifyAndAuthorizeHistoricalRestore(ctx context.Context, candidateReceipt F
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
-	version, digest, err := inspectFreshnessEnvelope(envelope)
+	version, digest, err := inspectFreshnessEnvelope(ctx, envelope)
 	if err != nil {
 		return VerifiedFreshnessReceipt{}, err
 	}
@@ -435,14 +438,17 @@ func authorizeFreshRestore(candidate, highWater VerifiedFreshnessReceipt, envelo
 	return nil
 }
 
-func inspectFreshnessEnvelope(src io.Reader) (uint8, [sha256.Size]byte, error) {
+func inspectFreshnessEnvelope(ctx context.Context, src io.Reader) (uint8, [sha256.Size]byte, error) {
 	if src == nil {
 		return 0, [sha256.Size]byte{}, ErrCorrupt
 	}
 	hasher := sha256.New()
-	tee := io.TeeReader(src, hasher)
+	tee := io.TeeReader(contextFreshnessReader{ctx: ctx, reader: src}, hasher)
 	info, err := VerifyEnvelopeStructure(tee)
 	if err != nil {
+		if contextErr := ctx.Err(); contextErr != nil {
+			return 0, [sha256.Size]byte{}, contextErr
+		}
 		return 0, [sha256.Size]byte{}, err
 	}
 	if _, err := io.Copy(io.Discard, tee); err != nil {
@@ -451,6 +457,22 @@ func inspectFreshnessEnvelope(src io.Reader) (uint8, [sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	copy(digest[:], hasher.Sum(nil))
 	return uint8(info.Version), digest, nil
+}
+
+type contextFreshnessReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (reader contextFreshnessReader) Read(buffer []byte) (int, error) {
+	if err := reader.ctx.Err(); err != nil {
+		return 0, err
+	}
+	count, err := reader.reader.Read(buffer)
+	if contextErr := reader.ctx.Err(); contextErr != nil {
+		return count, contextErr
+	}
+	return count, err
 }
 
 func equalFreshnessClaim(left, right FreshnessClaim) bool {
