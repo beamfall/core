@@ -115,6 +115,16 @@ func TestEncryptedMetadataFTSAggregatesTermsAcrossTitleAndFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertMetadataQueries(t, st, media.ID)
+	if err := st.SealEncryptedLibraryDB(ctx, libraryID, copyEncryptedLibraryDBCipher{}); err != nil {
+		t.Fatal(err)
+	}
+	hits, err := st.SearchMedia(ctx, LibraryFilter{AllowedIDs: []LibraryID{libraryID}}, "paris summer", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sourceItemsContain(hits, media.ID) {
+		t.Fatal("sealed Encrypted Library metadata was searched")
+	}
 }
 
 func registerPhotoSearchPolicies(t *testing.T, st *Store) {

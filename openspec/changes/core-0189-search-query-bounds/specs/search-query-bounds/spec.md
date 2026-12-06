@@ -40,11 +40,13 @@ including performer, studio and category-style Entity kinds.
 ### Requirement: Candidate work is globally bounded across catalog planes
 
 Each interactive catalog search phase SHALL admit at most 5000 candidates in aggregate across the
-public catalog and every visible, unsealed Encrypted Library. The budget SHALL be divided
-deterministically so every admitted visible plane receives work; a request spanning more planes
-than the budget SHALL fail rather than silently omitting later planes.
+public catalog and every visible, unsealed Encrypted Library. Core SHALL assign every admitted
+visible plane initial work, then MAY deterministically reassign quota unused by sparse planes to
+saturated planes. A request spanning more planes than the budget SHALL fail rather than silently
+omitting later planes.
 
 #### Scenario: Search spans many Encrypted Libraries
 
 - **WHEN** an interactive search spans multiple visible, unsealed Encrypted Libraries
-- **THEN** their per-plane candidate windows sum to at most 5000 and differ by at most one candidate
+- **THEN** the initial windows represent every plane and all initial plus reclaimed windows sum to
+  at most 5000 candidates

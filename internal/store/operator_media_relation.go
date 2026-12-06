@@ -354,14 +354,8 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 		return nil, err
 	}
 	pattern := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(prefix) + "%"
-	entities := []Entity{}
-	// Divide one global candidate budget fairly across visible Libraries, then
-	// merge the per-plane prefixes below. Up to 100 Libraries still receive the
-	// full API maximum of 50; beyond that the deterministic degradation keeps
-	// every Library represented without multiplying work by Library count.
-	// Keeping library_id as the index's leading column also prevents a request
-	// from walking title prefixes in hidden Libraries before Reveal is applied.
-	for partition, libraryID := range libraries {
+	queries := make([]searchPlaneQuery[Entity], 0, len(libraries))
+	for _, libraryID := range libraries {
 		plane, err := s.catalogPlaneForLibraryLocked(ctx, libraryID)
 		if errors.Is(err, ErrEncryptedLibraryDBDisabled) {
 			continue
@@ -369,26 +363,50 @@ func (s *Store) SearchEntitiesByName(ctx context.Context, filter LibraryFilter, 
 		if err != nil {
 			return nil, err
 		}
-		planeLimit := min(limit, searchPartitionWindow(fuzzySearchScanLimit, len(libraries), partition))
-		rows, err := plane.reader.QueryContext(ctx, `
-			SELECT id, library_id, kind, title FROM entity
-			WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\'
-			  AND trashed_at_ms IS NULL
-			ORDER BY title COLLATE NOCASE, id LIMIT ?`, libraryID, kind, pattern, planeLimit)
-		if err != nil {
-			return nil, err
-		}
-		matches, err := scanEntities(rows)
-		if err != nil {
-			return nil, err
-		}
-		entities = append(entities, matches...)
-		// Retain only the global prefix after each partition. Every later
-		// Library can displace these rows but cannot make a discarded row enter
-		// the final top limit, so memory remains O(limit) rather than O(Libraries).
-		slices.SortFunc(entities, compareEntitySearchOrder)
-		entities = entities[:min(limit, len(entities))]
+		db := plane.reader
+		id := libraryID
+		queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[Entity], error) {
+			rows, err := db.QueryContext(queryCtx, `
+				SELECT id, library_id, kind, title FROM entity
+				WHERE library_id = ? AND kind = ? AND title LIKE ? ESCAPE '\'
+				  AND trashed_at_ms IS NULL
+				ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?`, id, kind, pattern, window, offset)
+			if err != nil {
+				return searchPlanePage[Entity]{}, err
+			}
+			matches, err := scanEntities(rows)
+			return searchPlanePage[Entity]{Rows: matches, Scanned: len(matches)}, err
+		})
 	}
+	keep := func(byPlane [][]Entity, saturated []int) []int {
+		var merged []Entity
+		for _, planeRows := range byPlane {
+			merged = append(merged, planeRows...)
+		}
+		if len(merged) < limit {
+			return saturated
+		}
+		slices.SortFunc(merged, compareEntitySearchOrder)
+		cutoff := merged[limit-1]
+		needed := saturated[:0]
+		for _, plane := range saturated {
+			planeRows := byPlane[plane]
+			if len(planeRows) > 0 && compareEntitySearchOrder(planeRows[len(planeRows)-1], cutoff) < 0 {
+				needed = append(needed, plane)
+			}
+		}
+		return needed
+	}
+	byPlane, err := adaptiveSearchFanout(ctx, fuzzySearchScanLimit, queries, keep)
+	if err != nil {
+		return nil, err
+	}
+	entities := []Entity{}
+	for _, matches := range byPlane {
+		entities = append(entities, matches...)
+	}
+	slices.SortFunc(entities, compareEntitySearchOrder)
+	entities = entities[:min(limit, len(entities))]
 	return entities, nil
 }
 

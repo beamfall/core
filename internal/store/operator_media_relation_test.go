@@ -450,6 +450,37 @@ func TestOperatorEntityPrefixDuplicateOrderIsDeterministic(t *testing.T) {
 	}
 }
 
+func TestOperatorEntityPrefixReclaimsSparsePlaneQuota(t *testing.T) {
+	st := openSeeded(t)
+	ctx := t.Context()
+	const kind = "operator-prefix-skew"
+	allowed := make([]LibraryID, 0, 101)
+	for i := range 101 {
+		libraryID := LibraryID(fmt.Sprintf("library-skew-%03d", i))
+		allowed = append(allowed, libraryID)
+		if _, err := st.catalogW.ExecContext(ctx,
+			"INSERT INTO library(id, title, is_restricted) VALUES (?, ?, 0)",
+			libraryID, fmt.Sprintf("Skew %03d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dense := allowed[len(allowed)-1]
+	if _, err := st.catalogW.ExecContext(ctx, `
+		WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+		INSERT INTO entity(id, library_id, kind, title)
+		SELECT printf('skew-%03d', i), ?, ?, printf('Needle %03d', i) FROM n`, dense, kind); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.SearchEntitiesByName(ctx, LibraryFilter{AllowedIDs: allowed}, kind, "needle", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 50 || got[0].ID != "skew-001" || got[49].ID != "skew-050" {
+		t.Fatalf("adaptive skew page = %d [%v..%v], want 50 [skew-001..skew-050]", len(got), got[0].ID, got[len(got)-1].ID)
+	}
+}
+
 // BenchmarkOperatorEntityPrefixHiddenVolume guards the privacy/performance
 // property behind the Library-first index: matching titles in a Library the
 // caller cannot see are outside the seek range, so they do not grow request
