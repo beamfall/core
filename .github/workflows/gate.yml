@@ -6,8 +6,21 @@
 name: gate
 
 on:
+  # Pull requests already validate feature branches. Restrict push runs to the
+  # protected branch so each PR update does not consume a second identical
+  # pair of hosted runners.
   push:
+    branches:
+      - main
   pull_request:
+  workflow_dispatch:
+
+# A newer commit makes an older run unactionable. Cancelling the superseded
+# run also prevents long race jobs from consuming capacity needed by the head
+# that can actually merge.
+concurrency:
+  group: gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -19,6 +32,7 @@ env:
 jobs:
   gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       GOLANGCI_LINT_VERSION: v2.15.0
     steps:
@@ -73,6 +87,7 @@ jobs:
 
   race:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
