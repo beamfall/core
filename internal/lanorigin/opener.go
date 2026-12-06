@@ -110,30 +110,17 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, reques
 		closeDone()
 		return fail(conn, requestError("verifier-unavailable"))
 	}
-	type verifyResult struct {
-		conn net.Conn
-		err  error
-	}
 	verifyCtx, cancelVerify := context.WithTimeout(leaseCtx, binding.Policy.VerifyTimeout)
-	verifiedResult := make(chan verifyResult, 1)
-	go func() {
-		verified, verifyErr := verifier.Verify(verifyCtx, rawConn, binding)
-		verifiedResult <- verifyResult{conn: verified, err: verifyErr}
-	}()
-	var result verifyResult
-	select {
-	case result = <-verifiedResult:
-	case <-verifyCtx.Done():
-		cancelVerify()
-		closeDone()
-		return fail(rawConn, requestError("identity-timeout"))
-	}
+	stopVerifyClose := context.AfterFunc(verifyCtx, func() { _ = rawConn.Close() })
+	verified, verifyErr := verifier.Verify(verifyCtx, rawConn, binding)
+	stopVerifyClose()
+	verifyContextErr := verifyCtx.Err()
 	cancelVerify()
-	if result.err != nil || result.conn == nil || leaseCtx.Err() != nil {
+	if verifyErr != nil || verified == nil || leaseCtx.Err() != nil || verifyContextErr != nil {
 		closeDone()
 		return fail(conn, requestError("identity"))
 	}
-	conn = result.conn
+	conn = verified
 	if err := matchConnectedPeer(conn.RemoteAddr(), binding); err != nil {
 		closeDone()
 		return fail(conn, err)
@@ -187,7 +174,6 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, reques
 		body: response.Body, conn: conn, remaining: binding.Policy.MaxResponseBytes,
 		idle: binding.Policy.IdleTimeout, release: sync.OnceFunc(func() { closeDone(); releaseAll() }),
 	}
-	body.timer = time.AfterFunc(body.idle, func() { _ = body.Close() })
 	response.Body = body
 	return response, nil
 }
@@ -231,7 +217,6 @@ type boundedBody struct {
 	remaining int64
 	idle      time.Duration
 	release   func()
-	timer     *time.Timer
 	mu        sync.Mutex
 	closed    bool
 }
@@ -266,9 +251,6 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 		return 0, requestError("deadline")
 	}
 	n, err := b.body.Read(p)
-	if b.timer != nil {
-		b.timer.Reset(b.idle)
-	}
 	b.remaining -= int64(n)
 	if err != nil {
 		_ = b.closeLocked()
@@ -290,9 +272,6 @@ func (b *boundedBody) closeLocked() error {
 		return nil
 	}
 	b.closed = true
-	if b.timer != nil {
-		b.timer.Stop()
-	}
 	err := b.conn.Close()
 	if closeErr := b.body.Close(); err == nil {
 		err = closeErr

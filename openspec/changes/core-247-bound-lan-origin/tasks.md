@@ -21,5 +21,6 @@
 
 - [ ] Persist bindings in an encrypted, non-backup enrollment store with immutable CAS snapshots.
 - [ ] Compose server/plugin/Library/device removal hooks and an operator enrollment surface.
-- [ ] Supply and independently review a production identity verifier before enabling any connector.
+- [ ] Supply a production identity verifier, prove cancellation conformance, and independently
+  review it before enabling any connector.
 

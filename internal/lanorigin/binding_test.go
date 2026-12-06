@@ -180,6 +180,67 @@ func TestScopeRemovalCancelsEveryLibraryBinding(t *testing.T) {
 	}
 }
 
+func TestWriteGateDoesNotBlockUnrelatedBindingsAndRechecksExpiry(t *testing.T) {
+	now := time.Now()
+	random := append(bytes.Repeat([]byte{0x61}, bindingRandomBytes), bytes.Repeat([]byte{0x62}, bindingRandomBytes)...)
+	random = append(random, bytes.Repeat([]byte{0x63}, bindingRandomBytes)...)
+	r := newRegistry(bytes.NewReader(random), func() time.Time { return now })
+	first, err := r.Issue(testIssue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondReq := testIssue()
+	secondReq.Scope.LibraryID = "library-other"
+	second, err := r.Issue(secondReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- r.writeIfCurrent(first, func() error {
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
+	lookupDone := make(chan error, 1)
+	go func() {
+		_, lookupErr := r.Lookup(second.Scope, second.ID)
+		lookupDone <- lookupErr
+	}()
+	select {
+	case err := <-lookupDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("one binding write blocked an unrelated lookup")
+	}
+	if err := r.Revoke(second.Scope, second.ID, second.Version); err != nil {
+		t.Fatalf("unrelated revoke blocked: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	expiringReq := testIssue()
+	expiringReq.Scope.DeviceID = "expiring-device"
+	expiringReq.ExpiresAt = now.Add(time.Minute)
+	expiring, err := r.Issue(expiringReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	called := false
+	if err := r.writeIfCurrent(expiring, func() error { called = true; return nil }); !errors.Is(err, ErrBindingRefused) || called {
+		t.Fatalf("expired write error=%v called=%v", err, called)
+	}
+}
+
 func TestIssueRejectsPlaintextWithoutStreamIdentity(t *testing.T) {
 	for name, verifier := range map[string]VerifierPolicy{
 		"none":       {},

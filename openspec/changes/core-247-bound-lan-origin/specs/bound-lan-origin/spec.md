@@ -56,9 +56,20 @@ the binding's identity verifier. DNS and discovery SHALL NOT run on the open pat
   differs from the binding
 - **THEN** Core closes it without writing request bytes or credentials
 
+### Requirement: Identity verifiers are trusted and cancellable
+
+Identity verifiers SHALL be trusted Core components, SHALL use only the supplied socket, SHALL
+honor context cancellation promptly and SHALL pass cancellation conformance before production
+registration.
+
+#### Scenario: Identity verifier exceeds its deadline
+
+- **WHEN** a registered verifier is cancelled during its handshake
+- **THEN** it returns promptly, Core closes the pinned socket and no request headers are written
+
 ### Requirement: Opens are bounded and revocable
 
-Core SHALL bound request-target and header bytes, connect and header time, total idle time, response
+Core SHALL bound request-target and header bytes, connect and header time, per-read idle time, response
 header bytes, identity-verifier time, streamed body bytes, per-binding and global concurrency, and
 queued admission. Caller
 cancellation, binding revocation, device removal, Library removal or plugin removal SHALL promptly

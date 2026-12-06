@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/netip"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -106,13 +107,15 @@ type IssueRequest struct {
 // Registry issues immutable snapshots and atomically attaches active opens to
 // their revocation lifecycle. It is intentionally not wired into backups.
 type Registry struct {
-	mu       sync.Mutex
-	random   io.Reader
-	now      func() time.Time
-	bindings map[string]Binding
-	epochs   map[Scope]uint64
-	active   map[string]map[uint64]context.CancelCauseFunc
-	nextOpen uint64
+	lifecycle sync.Mutex
+	mu        sync.Mutex
+	random    io.Reader
+	now       func() time.Time
+	bindings  map[string]Binding
+	epochs    map[Scope]uint64
+	active    map[string]map[uint64]context.CancelCauseFunc
+	gates     map[string]*sync.Mutex
+	nextOpen  uint64
 }
 
 func NewRegistry() *Registry {
@@ -120,13 +123,15 @@ func NewRegistry() *Registry {
 }
 
 func newRegistry(random io.Reader, now func() time.Time) *Registry {
-	return &Registry{random: random, now: now, bindings: make(map[string]Binding), epochs: make(map[Scope]uint64), active: make(map[string]map[uint64]context.CancelCauseFunc)}
+	return &Registry{random: random, now: now, bindings: make(map[string]Binding), epochs: make(map[Scope]uint64), active: make(map[string]map[uint64]context.CancelCauseFunc), gates: make(map[string]*sync.Mutex)}
 }
 
 func (r *Registry) Issue(req IssueRequest) (Binding, error) {
 	if err := validateIssue(req); err != nil {
 		return Binding{}, err
 	}
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !req.ExpiresAt.IsZero() && !r.now().Before(req.ExpiresAt) {
@@ -152,6 +157,7 @@ func (r *Registry) Issue(req IssueRequest) (Binding, error) {
 			Policy: clonePolicy(req.Policy), OperatorApproved: true, ExpiresAt: req.ExpiresAt.UTC(),
 		}
 		r.bindings[id] = binding
+		r.gates[id] = &sync.Mutex{}
 		return cloneBinding(binding), nil
 	}
 	return Binding{}, errors.Join(ErrInvalidBinding, errors.New("identifier collision"))
@@ -216,6 +222,14 @@ func (r *Registry) Acquire(parent context.Context, scope Scope, id string) (Bind
 // Revoke is an exact-version compare-and-swap. It marks the snapshot revoked
 // before cancelling active opens, so no new open can enter between the two.
 func (r *Registry) Revoke(scope Scope, id string, expectedVersion uint64) error {
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
+	gate := r.gate(id)
+	if gate == nil {
+		return ErrBindingRefused
+	}
+	gate.Lock()
+	defer gate.Unlock()
 	r.mu.Lock()
 	binding, ok := r.bindings[id]
 	if !ok || binding.Scope != scope || binding.Version != expectedVersion || !binding.RevokedAt.IsZero() {
@@ -244,6 +258,10 @@ func (r *Registry) AdvanceEpoch(scope Scope, expected, next uint64) error {
 	if !validScope(scope) || expected == 0 || next <= expected {
 		return ErrBindingRefused
 	}
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
+	gates := r.lockMatching(func(candidate Scope) bool { return candidate == scope })
+	defer unlockGates(gates)
 	r.mu.Lock()
 	if r.epochs[scope] != expected {
 		r.mu.Unlock()
@@ -271,6 +289,10 @@ func (r *Registry) RevokeScope(selector ScopeSelector) (int, error) {
 	if !validSelector(selector) {
 		return 0, ErrBindingRefused
 	}
+	r.lifecycle.Lock()
+	defer r.lifecycle.Unlock()
+	gates := r.lockMatching(selector.matches)
+	defer unlockGates(gates)
 	r.mu.Lock()
 	matched := 0
 	for _, binding := range r.bindings {
@@ -292,14 +314,55 @@ func (r *Registry) RevokeScope(selector ScopeSelector) (int, error) {
 // rotation and revocation. A revoke either wins before the write or waits for
 // the bounded write to finish; it can never return and then permit a write.
 func (r *Registry) writeIfCurrent(binding Binding, write func() error) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	current, ok := r.bindings[binding.ID]
-	if !ok || current.Version != binding.Version || current.Epoch != binding.Epoch ||
-		current.Scope != binding.Scope || !current.RevokedAt.IsZero() || r.epochs[binding.Scope] != binding.Epoch {
+	gate := r.gate(binding.ID)
+	if gate == nil {
 		return ErrBindingRefused
 	}
+	gate.Lock()
+	defer gate.Unlock()
+	r.mu.Lock()
+	current, ok := r.bindings[binding.ID]
+	if !ok || current.Version != binding.Version || current.Epoch != binding.Epoch ||
+		current.Scope != binding.Scope || !current.RevokedAt.IsZero() || r.epochs[binding.Scope] != binding.Epoch ||
+		(!current.ExpiresAt.IsZero() && !r.now().Before(current.ExpiresAt)) {
+		r.mu.Unlock()
+		return ErrBindingRefused
+	}
+	r.mu.Unlock()
 	return write()
+}
+
+type namedGate struct {
+	id   string
+	gate *sync.Mutex
+}
+
+func (r *Registry) gate(id string) *sync.Mutex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.gates[id]
+}
+
+func (r *Registry) lockMatching(match func(Scope) bool) []namedGate {
+	r.mu.Lock()
+	gates := make([]namedGate, 0)
+	for id, binding := range r.bindings {
+		if binding.RevokedAt.IsZero() && match(binding.Scope) {
+			gates = append(gates, namedGate{id: id, gate: r.gates[id]})
+		}
+	}
+	r.mu.Unlock()
+	sort.Slice(gates, func(i, j int) bool { return gates[i].id < gates[j].id })
+	for _, item := range gates {
+		item.gate.Lock()
+	}
+	return gates
+}
+
+func unlockGates(gates []namedGate) {
+	for i := len(gates) - 1; i >= 0; i-- {
+		gates[i].gate.Unlock()
+	}
 }
 
 func (r *Registry) revokeMatchingLocked(match func(Scope) bool) []context.CancelCauseFunc {
