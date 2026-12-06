@@ -38,6 +38,16 @@ func TestLiveSourceIdentityDefeatsPublicEnumerationAndIsolatesScopes(t *testing.
 	const sameKey = "low-entropy-provider-key"
 	ingestLive(t, first, liveTestLibrary, oneLiveSource(sameKey), nil)
 	firstID := storedLiveSourceID(t, first, liveTestLibrary, sameKey)
+	material, err := first.liveSourceIdentityMaterial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := liveSourceMediaID(liveSourceIdentity(
+		material.active, material.scope, liveTestLibrary, liveTestPlugin, sameKey,
+	))
+	if firstID != expected {
+		t.Fatalf("stored id = %q, direct keyed derivation = %q", firstID, expected)
+	}
 
 	// The old construction supplied an exact public equality oracle. Exhaust a
 	// complete 16-bit device-id slice across representative guide numbers and
@@ -48,7 +58,7 @@ func TestLiveSourceIdentityDefeatsPublicEnumerationAndIsolatesScopes(t *testing.
 			provider := sha256.Sum256([]byte("hdhomerun\x00" + deviceID + "\x00" + guide))
 			providerKey := hex.EncodeToString(provider[:])[:20]
 			legacy := sha256.Sum256([]byte(string(liveTestLibrary) + "\x00" + providerKey))
-			candidate := MediaID("media-live-" + hex.EncodeToString(legacy[:])[:20])
+			candidate := MediaID("media-live-" + hex.EncodeToString(legacy[:liveSourceIdentityPublicIDBytes]))
 			if candidate == firstID {
 				t.Fatalf("public candidate %s/%s reproduced keyed id", deviceID, guide)
 			}
@@ -115,6 +125,101 @@ func TestLiveSourceIdentityConcurrentFirstUseCommitsOneKey(t *testing.T) {
 	}
 }
 
+func TestAttachedRefusesLiveSourceIdentityLifecycle(t *testing.T) {
+	st := openAttached(t)
+	ctx := t.Context()
+	_, err := st.BeginLiveSourceIdentityRotation(ctx)
+	requireAuthorityRefusal(t, err)
+	_, err = st.MigrateLiveSourceIdentities(ctx, 1)
+	requireAuthorityRefusal(t, err)
+	_, err = st.RollbackLiveSourceIdentityRotation(ctx)
+	requireAuthorityRefusal(t, err)
+	_, err = st.RetirePreviousLiveSourceIdentity(ctx)
+	requireAuthorityRefusal(t, err)
+}
+
+func TestLiveSourceIdentityCollisionsFailClosed(t *testing.T) {
+	t.Run("projected media id occupied", func(t *testing.T) {
+		st := openLive(t)
+		material, err := st.liveSourceIdentityMaterial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity := liveSourceIdentity(material.active, material.scope, liveTestLibrary, liveTestPlugin, "occupied")
+		occupied := liveSourceMediaID(identity)
+		if _, err := st.catalogW.ExecContext(t.Context(), `
+			INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, live)
+			VALUES (?, ?, 'Occupied', 0, '', '', 'video', 'scan', 1)
+		`, occupied, liveTestLibrary); err != nil {
+			t.Fatal(err)
+		}
+		_, err = st.ReplaceLiveLineup(t.Context(), liveTestLibrary, oneLiveSource("occupied"), nil, livesource.RollingWindow(liveTestNow))
+		if !errors.Is(err, ErrLiveSourceIdentityUnavailable) {
+			t.Fatalf("occupied projection error = %v", err)
+		}
+	})
+
+	t.Run("alias belongs to different provider input", func(t *testing.T) {
+		st := openLive(t)
+		ingestLive(t, st, liveTestLibrary, oneLiveSource("first"), nil)
+		material, err := st.liveSourceIdentityMaterial(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		const ownerID = MediaID("media-live-collision-owner")
+		if _, err := st.catalogW.ExecContext(t.Context(), `
+			INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, live)
+			VALUES (?, ?, 'Owner', 0, '', '', 'video', 'scan', 1)
+		`, ownerID, liveTestLibrary); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.catalogW.ExecContext(t.Context(), `
+			INSERT INTO live_source(media_id, library_id, source_key, locator)
+			VALUES (?, ?, 'different-input', 'owner')
+		`, ownerID, liveTestLibrary); err != nil {
+			t.Fatal(err)
+		}
+		collision := liveSourceIdentity(material.active, material.scope, liveTestLibrary, liveTestPlugin, "second")
+		if _, err := st.catalogW.ExecContext(t.Context(), `
+			INSERT INTO live_source_identity_alias(media_id, key_version, identity) VALUES (?, ?, ?)
+		`, ownerID, material.active.version, collision[:]); err != nil {
+			t.Fatal(err)
+		}
+		_, err = st.ReplaceLiveLineup(t.Context(), liveTestLibrary, oneLiveSource("second"), nil, livesource.RollingWindow(liveTestNow))
+		if !errors.Is(err, ErrLiveSourceIdentityUnavailable) {
+			t.Fatalf("cross-input alias error = %v", err)
+		}
+	})
+}
+
+func TestLiveSourceIdentityRefusesLegacyUnkeyedRows(t *testing.T) {
+	st := openLive(t)
+	const legacyID = MediaID("media-live-public-hash")
+	if _, err := st.catalogW.ExecContext(t.Context(), `
+		INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, live)
+		VALUES (?, ?, 'Legacy', 0, '', '', 'video', 'scan', 1)
+	`, legacyID, liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(t.Context(), `
+		INSERT INTO live_source(media_id, library_id, source_key, locator)
+		VALUES (?, ?, 'legacy-key', 'legacy/locator')
+	`, legacyID, liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	_, err := st.ReplaceLiveLineup(t.Context(), liveTestLibrary, oneLiveSource("legacy-key"), nil, livesource.RollingWindow(liveTestNow))
+	if !errors.Is(err, ErrLiveSourceIdentityUnavailable) {
+		t.Fatalf("legacy ingest error = %v", err)
+	}
+	if _, err := os.Stat(identityFilePath(st)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy refusal provisioned replacement key: %v", err)
+	}
+	var aliases int
+	if err := st.catalogR.QueryRowContext(t.Context(), "SELECT count(*) FROM live_source_identity_alias").Scan(&aliases); err != nil || aliases != 0 {
+		t.Fatalf("legacy refusal aliases = %d err=%v", aliases, err)
+	}
+}
+
 func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.T) {
 	st := openLive(t)
 	const sourceKey = "enumerable-device-and-guide"
@@ -144,6 +249,10 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 		t.Fatal(err)
 	}
 	secret := valid.Active.Key
+	symlinkTarget := filepath.Join(t.TempDir(), "outside-key")
+	if err := os.WriteFile(symlinkTarget, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	tests := map[string]func() error{
 		"missing":   func() error { return os.Remove(path) },
 		"malformed": func() error { return os.WriteFile(path, []byte("{not-json"), 0o600) },
@@ -165,6 +274,16 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 			bad.Format++
 			return writeIdentityFixture(path, bad, 0o600)
 		},
+		"wrong key": func() error {
+			bad := valid
+			bad.Active.Key = base64.RawStdEncoding.EncodeToString([]byte(strings.Repeat("x", liveSourceIdentityKeyBytes)))
+			return writeIdentityFixture(path, bad, 0o600)
+		},
+		"wrong key version": func() error {
+			bad := valid
+			bad.Active.Version += 2
+			return writeIdentityFixture(path, bad, 0o600)
+		},
 		"duplicate version": func() error {
 			bad := valid
 			previous := bad.Active
@@ -172,9 +291,18 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 			return writeIdentityFixture(path, bad, 0o600)
 		},
 		"insecure mode": func() error { return os.Chmod(path, 0o644) },
+		"symlink": func() error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Symlink(symlinkTarget, path)
+		},
 	}
 	for name, mutate := range tests {
 		t.Run(name, func(t *testing.T) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(path, original, 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -194,6 +322,9 @@ func TestLiveSourceIdentityMaterialIsProtectedAndFailuresAreRedacted(t *testing.
 				}
 			}
 		})
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, original, 0o600); err != nil {
 		t.Fatal(err)
@@ -223,6 +354,20 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 	progress := PlaybackProgress{ProfileID: "profile-default", MediaID: two, PositionSeconds: 12, DurationSeconds: 120}
 	if err := st.UpsertPlaybackProgress(t.Context(), progress, false, ResumePolicy{Class: MediaClassVideo}); err != nil {
 		t.Fatal(err)
+	}
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{"INSERT INTO access_grant(id, profile_id, media_id, created_at_ms, updated_at_ms) VALUES (?, ?, ?, 1, 1)", []any{"grant-live", "profile-managed", two}},
+		{"INSERT INTO media_field_text(media_id, field, field_type, value) VALUES (?, 'cache-probe', 'text', 'kept')", []any{two}},
+		{"INSERT INTO collection(id, library_id, name, created_at_ms, updated_at_ms) VALUES ('collection-live', ?, 'Live', 1, 1)", []any{liveTestLibrary}},
+		{"INSERT INTO collection_media(collection_id, media_id, added_at_ms) VALUES ('collection-live', ?, 1)", []any{two}},
+		{"INSERT INTO playback_rendition(id, media_id, content_fingerprint, kind, status, rung_id, codec, path, created_at_ms, last_used_at_ms) VALUES ('rendition-live', ?, 'live-fingerprint', 'hls', 'ready', 'copy', 'h264', '/cache/live', 1, 1)", []any{two}},
+	} {
+		if _, err := st.catalogW.ExecContext(t.Context(), statement.query, statement.args...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	rotation, err := st.BeginLiveSourceIdentityRotation(t.Context())
 	if err != nil || rotation.ActiveVersion != 2 || rotation.PreviousVersion != 1 {
@@ -254,6 +399,31 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 	if got := storedLiveSourceID(t, st, liveTestLibrary, "k10"); got != ten {
 		t.Fatalf("k10 id changed: %q -> %q", ten, got)
 	}
+	var hookErr error
+	st.liveIdentityRetireHook = func() {
+		hookErr = os.Chmod(identityFilePath(st), 0o400)
+	}
+	if _, err := st.RetirePreviousLiveSourceIdentity(t.Context()); !errors.Is(err, ErrLiveSourceIdentityUnavailable) {
+		t.Fatalf("retire with failed secret replacement error = %v", err)
+	}
+	st.liveIdentityRetireHook = nil
+	if hookErr != nil {
+		t.Fatal(hookErr)
+	}
+	if err := os.Chmod(identityFilePath(st), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var rollbackAliases int
+	if err := st.catalogR.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM live_source_identity_alias WHERE key_version = 1").Scan(&rollbackAliases); err != nil || rollbackAliases != 2 {
+		t.Fatalf("aliases after failed retirement = %d err=%v", rollbackAliases, err)
+	}
+	if rolled, err := st.RollbackLiveSourceIdentityRotation(t.Context()); err != nil || rolled.ActiveVersion != 1 {
+		t.Fatalf("rollback after failed retirement = %+v err=%v", rolled, err)
+	}
+	if rolled, err := st.RollbackLiveSourceIdentityRotation(t.Context()); err != nil || rolled.ActiveVersion != 2 {
+		t.Fatalf("roll forward after failed retirement = %+v err=%v", rolled, err)
+	}
 	retired, err := st.RetirePreviousLiveSourceIdentity(t.Context())
 	if err != nil || retired.ActiveVersion != 2 || retired.PreviousVersion != 0 {
 		t.Fatalf("retire = %+v err=%v", retired, err)
@@ -265,10 +435,64 @@ func TestLiveSourceIdentityRotationRollbackAndRetirementPreserveState(t *testing
 	if err != nil || !ok || stored.PositionSeconds != progress.PositionSeconds {
 		t.Fatalf("progress after lifecycle = %+v ok=%v err=%v", stored, ok, err)
 	}
+	for table, query := range map[string]string{
+		"grant":      "SELECT count(*) FROM access_grant WHERE media_id = ?",
+		"field":      "SELECT count(*) FROM media_field_text WHERE media_id = ? AND value = 'kept'",
+		"collection": "SELECT count(*) FROM collection_media WHERE media_id = ?",
+		"rendition":  "SELECT count(*) FROM playback_rendition WHERE media_id = ? AND status = 'ready'",
+	} {
+		var count int
+		if err := st.catalogR.QueryRowContext(t.Context(), query, two).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("%s state after lifecycle = %d err=%v", table, count, err)
+		}
+	}
 	var oldAliases int
 	if err := st.catalogR.QueryRowContext(t.Context(),
 		"SELECT count(*) FROM live_source_identity_alias WHERE key_version = 1").Scan(&oldAliases); err != nil || oldAliases != 0 {
 		t.Fatalf("old aliases = %d err=%v", oldAliases, err)
+	}
+}
+
+func TestLiveSourceIdentityRotationIngestDualReadsPrevious(t *testing.T) {
+	st := openLive(t)
+	ingestLive(t, st, liveTestLibrary, oneLiveSource("dual-read"), nil)
+	want := storedLiveSourceID(t, st, liveTestLibrary, "dual-read")
+	if _, err := st.BeginLiveSourceIdentityRotation(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ingestLive(t, st, liveTestLibrary, oneLiveSource("dual-read"), nil)
+	if got := storedLiveSourceID(t, st, liveTestLibrary, "dual-read"); got != want {
+		t.Fatalf("dual-read changed Media id: %q -> %q", want, got)
+	}
+	var aliases int
+	if err := st.catalogR.QueryRowContext(t.Context(),
+		"SELECT count(*) FROM live_source_identity_alias WHERE media_id = ?", want).Scan(&aliases); err != nil || aliases != 2 {
+		t.Fatalf("dual-read aliases = %d err=%v, want 2", aliases, err)
+	}
+}
+
+func TestLiveSourceIdentityMigrationContinuesWhileRolledBack(t *testing.T) {
+	st := openLive(t)
+	sources := []livesource.Source{
+		{Key: "rollback-a", Number: "1", Locator: "a"},
+		{Key: "rollback-b", Number: "2", Locator: "b"},
+		{Key: "rollback-c", Number: "3", Locator: "c"},
+	}
+	ingestLive(t, st, liveTestLibrary, sources, nil)
+	if _, err := st.BeginLiveSourceIdentityRotation(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if step, err := st.MigrateLiveSourceIdentities(t.Context(), 1); err != nil || step.Migrated != 1 || !step.More {
+		t.Fatalf("first migration = %+v err=%v", step, err)
+	}
+	if rolled, err := st.RollbackLiveSourceIdentityRotation(t.Context()); err != nil || rolled.ActiveVersion != 1 {
+		t.Fatalf("rollback = %+v err=%v", rolled, err)
+	}
+	if step, err := st.MigrateLiveSourceIdentities(t.Context(), 10); err != nil || step.Migrated != 2 || step.More {
+		t.Fatalf("migration while rolled back = %+v err=%v", step, err)
+	}
+	if rolled, err := st.RollbackLiveSourceIdentityRotation(t.Context()); err != nil || rolled.ActiveVersion != 2 {
+		t.Fatalf("roll forward = %+v err=%v", rolled, err)
 	}
 }
 
@@ -302,5 +526,86 @@ func TestLiveSourceIdentityBackupRestorePreservesProjectedID(t *testing.T) {
 	ingestLive(t, restored, liveTestLibrary, oneLiveSource("restore-key"), nil)
 	if got := storedLiveSourceID(t, restored, liveTestLibrary, "restore-key"); got != want {
 		t.Fatalf("restored id = %q, want %q", got, want)
+	}
+}
+
+// BenchmarkLiveSourceIdentityBoundedMigration pins the rotation hot path to a
+// cursor seek plus one bounded page. The 100k case deliberately starts near
+// the tail so a regression to scanning already-migrated rows is visible.
+func BenchmarkLiveSourceIdentityBoundedMigration(b *testing.B) {
+	for _, catalogSources := range []int{1_000, 100_000} {
+		b.Run(fmt.Sprintf("sources-%d", catalogSources), func(b *testing.B) {
+			ctx := context.Background()
+			st, err := OpenOwner(ctx, b.TempDir(), Options{SeedDevelopmentData: true})
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() { _ = st.Close() })
+			if _, err := st.catalogW.ExecContext(ctx,
+				"INSERT INTO library(id, title, plugin_id) VALUES (?, 'Live benchmark', ?)",
+				liveTestLibrary, liveTestPlugin); err != nil {
+				b.Fatal(err)
+			}
+			if _, err := st.ReplaceLiveLineup(ctx, liveTestLibrary, oneLiveSource("seed"), nil, livesource.RollingWindow(liveTestNow)); err != nil {
+				b.Fatal(err)
+			}
+			tx, err := st.catalogW.BeginTx(ctx, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			mediaInsert, err := tx.PrepareContext(ctx, `
+				INSERT INTO media(id, library_id, title, duration_seconds, container, codec, media_class, mutated_by, live)
+				VALUES (?, ?, 'Benchmark', 0, '', '', 'video', 'scan', 1)
+			`)
+			if err != nil {
+				b.Fatal(err)
+			}
+			liveInsert, err := tx.PrepareContext(ctx, `
+				INSERT INTO live_source(media_id, library_id, source_key, locator)
+				VALUES (?, ?, ?, 'benchmark')
+			`)
+			if err != nil {
+				b.Fatal(err)
+			}
+			for i := range catalogSources {
+				id := MediaID(fmt.Sprintf("media-live-bench-%08d", i))
+				if _, err := mediaInsert.ExecContext(ctx, id, liveTestLibrary); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := liveInsert.ExecContext(ctx, id, liveTestLibrary, fmt.Sprintf("source-%08d", i)); err != nil {
+					b.Fatal(err)
+				}
+			}
+			_ = mediaInsert.Close()
+			_ = liveInsert.Close()
+			if err := tx.Commit(); err != nil {
+				b.Fatal(err)
+			}
+			rotation, err := st.BeginLiveSourceIdentityRotation(ctx)
+			if err != nil {
+				b.Fatal(err)
+			}
+			cursor := fmt.Sprintf("media-live-bench-%08d", catalogSources-65)
+			b.ReportMetric(float64(catalogSources), "catalog_sources")
+			b.ResetTimer()
+			for range b.N {
+				b.StopTimer()
+				if _, err := st.catalogW.ExecContext(ctx,
+					"DELETE FROM live_source_identity_alias WHERE key_version = ?", rotation.ActiveVersion); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := st.catalogW.ExecContext(ctx, `
+					UPDATE live_source_identity_migration
+					SET cursor_media_id = ?, complete = 0 WHERE key_version = ?
+				`, cursor, rotation.ActiveVersion); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+				step, err := st.MigrateLiveSourceIdentities(ctx, 32)
+				if err != nil || step.Migrated != 32 || !step.More {
+					b.Fatalf("migration = %+v err=%v", step, err)
+				}
+			}
+		})
 	}
 }

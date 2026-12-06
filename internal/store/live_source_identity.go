@@ -18,17 +18,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/beamfall/core/internal/serverrole"
 )
 
 const (
-	liveSourceIdentityFile          = "live-source-identity.json"
-	liveSourceIdentityFormat        = 1
-	liveSourceIdentitySchema        = "provider-source-key/v1"
-	liveSourceIdentityDomain        = "beamfall-live-source-identity/v1\x00"
-	liveSourceIdentityKeyBytes      = 32
-	liveSourceIdentityPublicIDBytes = 16
-	liveSourceIdentityFileMax       = 8 << 10
-	liveSourceIdentityMigrateMax    = 5000
+	liveSourceIdentityFile           = "live-source-identity.json"
+	liveSourceIdentityFormat         = 1
+	liveSourceIdentitySchema         = "provider-source-key/v1"
+	liveSourceIdentityDomain         = "beamfall-live-source-identity/v1\x00"
+	liveSourceIdentityKeyCheckDomain = "beamfall-live-source-identity/key-check/v1\x00"
+	liveSourceIdentityKeyBytes       = 32
+	liveSourceIdentityPublicIDBytes  = 16
+	liveSourceIdentityFileMax        = 8 << 10
+	liveSourceIdentityMigrateMax     = 5000
 )
 
 var (
@@ -100,70 +103,63 @@ func (s *Store) liveSourceIdentityMaterial(ctx context.Context) (liveSourceIdent
 	if err != nil {
 		return liveSourceIdentityMaterial{}, ErrLiveSourceIdentityUnavailable
 	}
-	versions := []any{material.active.version}
-	query := `
-		SELECT EXISTS (
-			SELECT 1 FROM live_source ls
-			WHERE NOT EXISTS (
-				SELECT 1 FROM live_source_identity_alias a
-				WHERE a.media_id = ls.media_id AND a.key_version IN (`
-	if material.previous != nil {
-		query += "?, ?)"
-		versions = append(versions, material.previous.version)
-	} else {
-		query += "?)"
-	}
-	query += "))"
-	var unbound bool
-	if err := s.catalogR.QueryRowContext(ctx, query, versions...).Scan(&unbound); err != nil || unbound {
-		return liveSourceIdentityMaterial{}, ErrLiveSourceIdentityUnavailable
-	}
-	if err := s.validateLiveSourceIdentityAliases(ctx, material); err != nil {
+	if err := s.validateLiveSourceIdentityKeys(ctx, material); err != nil {
 		return liveSourceIdentityMaterial{}, ErrLiveSourceIdentityUnavailable
 	}
 	return material, nil
 }
 
-func (s *Store) validateLiveSourceIdentityAliases(ctx context.Context, material liveSourceIdentityMaterial) error {
-	versions := []any{material.active.version}
-	query := `
-		SELECT ls.library_id, l.plugin_id, ls.source_key, a.key_version, a.identity
-		FROM live_source_identity_alias a
-		JOIN live_source ls ON ls.media_id = a.media_id
-		JOIN library l ON l.id = ls.library_id
-		WHERE a.key_version IN (`
+// validateLiveSourceIdentityKeys anchors each protected generation to a
+// constant-size catalog verifier. A missing verifier is recoverable only
+// before that generation has emitted an alias (the crash window between an
+// atomic key-file replacement and its catalog write).
+func (s *Store) validateLiveSourceIdentityKeys(ctx context.Context, material liveSourceIdentityMaterial) error {
+	keys := []liveSourceIdentityDecodedKey{material.active}
 	if material.previous != nil {
-		query += "?, ?)"
-		versions = append(versions, material.previous.version)
-	} else {
-		query += "?)"
+		keys = append(keys, *material.previous)
 	}
-	rows, err := s.catalogR.QueryContext(ctx, query, versions...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var libraryID LibraryID
-		var pluginID, sourceKey string
-		var version int
+	for _, key := range keys {
+		expected := liveSourceIdentityKeyCheck(key, material.scope)
 		var stored []byte
-		if err := rows.Scan(&libraryID, &pluginID, &sourceKey, &version, &stored); err != nil {
-			return err
-		}
-		key := material.active
-		if version != key.version {
-			if material.previous == nil || version != material.previous.version {
+		err := s.catalogR.QueryRowContext(ctx,
+			"SELECT key_check FROM live_source_identity_key WHERE key_version = ?", key.version).Scan(&stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			var aliases int
+			if countErr := s.catalogR.QueryRowContext(ctx,
+				"SELECT count(*) FROM live_source_identity_alias WHERE key_version = ?", key.version).Scan(&aliases); countErr != nil || aliases != 0 {
 				return ErrLiveSourceIdentityUnavailable
 			}
-			key = *material.previous
+			var recoverable bool
+			if key.version == 1 {
+				var sources int
+				if countErr := s.catalogR.QueryRowContext(ctx, "SELECT count(*) FROM live_source").Scan(&sources); countErr != nil {
+					return ErrLiveSourceIdentityUnavailable
+				}
+				recoverable = sources == 0
+			} else if checkErr := s.catalogR.QueryRowContext(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM live_source_identity_migration WHERE key_version = ?
+				)
+			`, key.version).Scan(&recoverable); checkErr != nil {
+				return ErrLiveSourceIdentityUnavailable
+			}
+			if !recoverable {
+				return ErrLiveSourceIdentityUnavailable
+			}
+			if _, err := s.catalogW.ExecContext(ctx, `
+				INSERT INTO live_source_identity_key(key_version, key_check) VALUES (?, ?)
+				ON CONFLICT(key_version) DO NOTHING
+			`, key.version, expected[:]); err != nil {
+				return ErrLiveSourceIdentityUnavailable
+			}
+			err = s.catalogR.QueryRowContext(ctx,
+				"SELECT key_check FROM live_source_identity_key WHERE key_version = ?", key.version).Scan(&stored)
 		}
-		expected := liveSourceIdentity(key, material.scope, libraryID, pluginID, sourceKey)
-		if !hmac.Equal(stored, expected[:]) {
+		if err != nil || !hmac.Equal(stored, expected[:]) {
 			return ErrLiveSourceIdentityUnavailable
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 func validLiveSourceIdentityScope(scope string) bool {
@@ -171,29 +167,40 @@ func validLiveSourceIdentityScope(scope string) bool {
 		return false
 	}
 	decoded, err := hex.DecodeString(scope)
-	return err == nil && len(decoded) == 32
+	return err == nil && len(decoded) == 32 && subtle.ConstantTimeCompare(decoded, make([]byte, 32)) != 1
 }
 
 func readLiveSourceIdentityFile(path string) (liveSourceIdentityKeyFile, error) {
-	dirInfo, err := os.Lstat(filepath.Dir(path))
+	dir := filepath.Dir(path)
+	dirInfo, err := os.Lstat(dir)
 	if err != nil {
 		return liveSourceIdentityKeyFile{}, err
 	}
 	if !dirInfo.IsDir() || dirInfo.Mode().Perm()&0o077 != 0 {
 		return liveSourceIdentityKeyFile{}, ErrLiveSourceIdentityUnavailable
 	}
-	info, err := os.Lstat(path)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return liveSourceIdentityKeyFile{}, err
+	}
+	defer root.Close()
+	name := filepath.Base(path)
+	info, err := root.Lstat(name)
 	if err != nil {
 		return liveSourceIdentityKeyFile{}, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() <= 0 || info.Size() > liveSourceIdentityFileMax {
 		return liveSourceIdentityKeyFile{}, ErrLiveSourceIdentityUnavailable
 	}
-	f, err := os.Open(path) // #nosec G304 -- fixed file beneath the Store's validated data directory.
+	f, err := root.OpenFile(name, os.O_RDONLY, 0)
 	if err != nil {
 		return liveSourceIdentityKeyFile{}, err
 	}
 	defer f.Close()
+	openedInfo, err := f.Stat()
+	if err != nil || !os.SameFile(info, openedInfo) {
+		return liveSourceIdentityKeyFile{}, ErrLiveSourceIdentityUnavailable
+	}
 	decoder := json.NewDecoder(io.LimitReader(f, liveSourceIdentityFileMax+1))
 	decoder.DisallowUnknownFields()
 	var file liveSourceIdentityKeyFile
@@ -224,20 +231,25 @@ func createLiveSourceIdentityFile(path, scope string) (liveSourceIdentityKeyFile
 	if err != nil || !dirInfo.IsDir() || dirInfo.Mode().Perm()&0o077 != 0 {
 		return liveSourceIdentityKeyFile{}, ErrLiveSourceIdentityUnavailable
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return liveSourceIdentityKeyFile{}, err
+	}
+	defer root.Close()
 	data, err := json.Marshal(file)
 	if err != nil {
 		return liveSourceIdentityKeyFile{}, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- fixed file beneath data-dir/secrets.
+	f, err := root.OpenFile(filepath.Base(path), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return liveSourceIdentityKeyFile{}, err
 	}
 	writeErr := writeSyncClose(f, append(data, '\n'))
 	if writeErr != nil {
-		_ = os.Remove(path)
+		_ = root.Remove(filepath.Base(path))
 		return liveSourceIdentityKeyFile{}, writeErr
 	}
-	if err := syncDir(dir); err != nil {
+	if err := syncIdentityRoot(root); err != nil {
 		return liveSourceIdentityKeyFile{}, err
 	}
 	return file, nil
@@ -309,6 +321,18 @@ func liveSourceIdentity(key liveSourceIdentityDecodedKey, scope string, libraryI
 	var identity [sha256.Size]byte
 	copy(identity[:], mac.Sum(nil))
 	return identity
+}
+
+func liveSourceIdentityKeyCheck(key liveSourceIdentityDecodedKey, scope string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, key.key[:])
+	_, _ = mac.Write([]byte(liveSourceIdentityKeyCheckDomain))
+	_, _ = mac.Write([]byte(scope))
+	var version [8]byte
+	binary.BigEndian.PutUint64(version[:], uint64(key.version))
+	_, _ = mac.Write(version[:])
+	var check [sha256.Size]byte
+	copy(check[:], mac.Sum(nil))
+	return check
 }
 
 func liveSourceMediaID(identity [sha256.Size]byte) MediaID {
@@ -393,33 +417,61 @@ func persistLiveSourceIdentityFile(path string, file liveSourceIdentityKeyFile) 
 		return ErrLiveSourceIdentityUnavailable
 	}
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".live-source-identity-*.tmp")
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return ErrLiveSourceIdentityUnavailable
 	}
-	tmpName := tmp.Name()
+	defer root.Close()
+	info, err := root.Lstat(filepath.Base(path))
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		return ErrLiveSourceIdentityUnavailable
+	}
+	var suffix [12]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return ErrLiveSourceIdentityUnavailable
+	}
+	tmpName := ".live-source-identity-" + hex.EncodeToString(suffix[:]) + ".tmp"
+	tmp, err := root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return ErrLiveSourceIdentityUnavailable
+	}
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return ErrLiveSourceIdentityUnavailable
 	}
 	if err := writeSyncClose(tmp, append(data, '\n')); err != nil {
-		_ = os.Remove(tmpName)
+		_ = root.Remove(tmpName)
 		return ErrLiveSourceIdentityUnavailable
 	}
-	if err := os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
+	if err := root.Rename(tmpName, filepath.Base(path)); err != nil {
+		_ = root.Remove(tmpName)
 		return ErrLiveSourceIdentityUnavailable
 	}
-	if err := syncDir(dir); err != nil {
+	if err := syncIdentityRoot(root); err != nil {
 		return ErrLiveSourceIdentityUnavailable
 	}
 	return nil
 }
 
+func syncIdentityRoot(root *os.Root) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	if err := dir.Sync(); err != nil {
+		_ = dir.Close()
+		return err
+	}
+	return dir.Close()
+}
+
 // BeginLiveSourceIdentityRotation creates one new active generation and keeps
 // the old active generation as the single bounded dual-read predecessor.
 func (s *Store) BeginLiveSourceIdentityRotation(ctx context.Context) (LiveSourceIdentityRotation, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
 	s.liveIdentityMu.Lock()
 	defer s.liveIdentityMu.Unlock()
 	s.mu.RLock()
@@ -434,6 +486,18 @@ func (s *Store) BeginLiveSourceIdentityRotation(ctx context.Context) (LiveSource
 	if material.previous != nil || material.active.version == int(^uint(0)>>1) {
 		return LiveSourceIdentityRotation{}, ErrLiveSourceIdentityRotationState
 	}
+	nextVersion := material.active.version + 1
+	// A crash before the new key file is published may leave only these
+	// non-authoritative rows. No file generation names nextVersion yet, so they
+	// are safe to clear before retrying the begin step.
+	if _, err := s.catalogW.ExecContext(ctx,
+		"DELETE FROM live_source_identity_key WHERE key_version = ?", nextVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if _, err := s.catalogW.ExecContext(ctx,
+		"DELETE FROM live_source_identity_migration WHERE key_version = ?", nextVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
 	var raw [liveSourceIdentityKeyBytes]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return LiveSourceIdentityRotation{}, ErrLiveSourceIdentityUnavailable
@@ -441,17 +505,35 @@ func (s *Store) BeginLiveSourceIdentityRotation(ctx context.Context) (LiveSource
 	previous := material.persisted.Active
 	material.persisted.Previous = &previous
 	material.persisted.Active = liveSourceIdentityKey{
-		Version: previous.Version + 1,
+		Version: nextVersion,
 		Key:     base64.RawStdEncoding.EncodeToString(raw[:]),
+	}
+	// Create the cursor before publishing the key file. If file persistence
+	// fails, this unused row is harmless and the next begin reuses it.
+	if _, err := s.catalogW.ExecContext(ctx, `
+		INSERT INTO live_source_identity_migration(key_version, cursor_media_id, complete)
+		VALUES (?, '', 0)
+		ON CONFLICT(key_version) DO NOTHING
+	`, nextVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
 	}
 	if err := persistLiveSourceIdentityFile(filepath.Join(s.dataDir, "secrets", liveSourceIdentityFile), material.persisted); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
-	return LiveSourceIdentityRotation{ActiveVersion: previous.Version + 1, PreviousVersion: previous.Version}, nil
+	newKey := liveSourceIdentityDecodedKey{version: nextVersion, key: raw}
+	check := liveSourceIdentityKeyCheck(newKey, material.scope)
+	if _, err := s.catalogW.ExecContext(ctx,
+		"INSERT INTO live_source_identity_key(key_version, key_check) VALUES (?, ?)", nextVersion, check[:]); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	return LiveSourceIdentityRotation{ActiveVersion: nextVersion, PreviousVersion: previous.Version}, nil
 }
 
 // MigrateLiveSourceIdentities adds at most limit active-generation aliases.
 func (s *Store) MigrateLiveSourceIdentities(ctx context.Context, limit int) (LiveSourceIdentityRotation, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
 	if limit < 1 || limit > liveSourceIdentityMigrateMax {
 		return LiveSourceIdentityRotation{}, ValidationError("live source identity migration limit must be between 1 and 5000")
 	}
@@ -469,20 +551,45 @@ func (s *Store) MigrateLiveSourceIdentities(ctx context.Context, limit int) (Liv
 	if material.previous == nil {
 		return LiveSourceIdentityRotation{}, ErrLiveSourceIdentityRotationState
 	}
+	// The higher version is the rotation's new generation even after an
+	// operator rolls back to the predecessor. Continuing that same cursor while
+	// rolled back makes recovery/roll-forward possible without changing Media
+	// IDs or re-reading the whole catalog.
+	target := material.active
+	if material.previous.version > target.version {
+		target = *material.previous
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
 	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO live_source_identity_migration(key_version, cursor_media_id, complete)
+		VALUES (?, '', 0)
+		ON CONFLICT(key_version) DO NOTHING
+	`, target.version); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	var cursor string
+	var complete bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT cursor_media_id, complete
+		FROM live_source_identity_migration WHERE key_version = ?
+	`, target.version).Scan(&cursor, &complete); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if complete {
+		return LiveSourceIdentityRotation{
+			ActiveVersion: material.active.version, PreviousVersion: material.previous.version,
+		}, nil
+	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT ls.media_id, ls.library_id, l.plugin_id, ls.source_key
 		FROM live_source ls JOIN library l ON l.id = ls.library_id
-		WHERE NOT EXISTS (
-			SELECT 1 FROM live_source_identity_alias a
-			WHERE a.media_id = ls.media_id AND a.key_version = ?
-		)
+		WHERE ls.media_id > ?
 		ORDER BY ls.media_id LIMIT ?
-	`, material.active.version, limit)
+	`, cursor, limit+1)
 	if err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
@@ -504,21 +611,24 @@ func (s *Store) MigrateLiveSourceIdentities(ctx context.Context, limit int) (Liv
 	if err := rows.Close(); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
+	more := len(batch) > limit
+	if more {
+		batch = batch[:limit]
+	}
 	for _, item := range batch {
-		identity := liveSourceIdentity(material.active, material.scope, item.libraryID, item.pluginID, item.sourceKey)
-		if err := insertLiveSourceIdentityAliasTx(ctx, tx, item.id, material.active.version, identity); err != nil {
+		identity := liveSourceIdentity(target, material.scope, item.libraryID, item.pluginID, item.sourceKey)
+		if err := insertLiveSourceIdentityAliasTx(ctx, tx, item.id, target.version, identity); err != nil {
 			return LiveSourceIdentityRotation{}, err
 		}
 	}
-	var more bool
-	if err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM live_source ls WHERE NOT EXISTS (
-				SELECT 1 FROM live_source_identity_alias a
-				WHERE a.media_id = ls.media_id AND a.key_version = ?
-			)
-		)
-	`, material.active.version).Scan(&more); err != nil {
+	if len(batch) > 0 {
+		cursor = string(batch[len(batch)-1].id)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE live_source_identity_migration
+		SET cursor_media_id = ?, complete = ?
+		WHERE key_version = ?
+	`, cursor, !more, target.version); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -532,6 +642,9 @@ func (s *Store) MigrateLiveSourceIdentities(ctx context.Context, limit int) (Liv
 
 // RollbackLiveSourceIdentityRotation swaps the active and previous generations.
 func (s *Store) RollbackLiveSourceIdentityRotation(ctx context.Context) (LiveSourceIdentityRotation, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
 	s.liveIdentityMu.Lock()
 	defer s.liveIdentityMu.Unlock()
 	s.mu.RLock()
@@ -572,6 +685,9 @@ func (s *Store) RollbackLiveSourceIdentityRotation(ctx context.Context) (LiveSou
 // RetirePreviousLiveSourceIdentity removes the prior key only after all Live
 // Sources have an alias for the active generation.
 func (s *Store) RetirePreviousLiveSourceIdentity(ctx context.Context) (LiveSourceIdentityRotation, error) {
+	if err := s.guardAuthority(serverrole.FaceCatalogRow); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
 	s.liveIdentityMu.Lock()
 	defer s.liveIdentityMu.Unlock()
 	s.mu.RLock()
@@ -601,15 +717,50 @@ func (s *Store) RetirePreviousLiveSourceIdentity(ctx context.Context) (LiveSourc
 		return LiveSourceIdentityRotation{}, ErrLiveSourceIdentityRotationState
 	}
 	previousVersion := material.previous.version
+	tx, err := s.catalogW.BeginTx(ctx, nil)
+	if err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	defer tx.Rollback()
+	// Delete aliases inside a still-rollbackable transaction before destroying
+	// the previous secret. A DELETE or file-write failure therefore retains a
+	// complete rollback generation. If cancellation races the final commit,
+	// the idempotent cleanup below uses a non-cancelled context; at worst stale
+	// aliases remain, never orphaned Media IDs or dependent rows.
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM live_source_identity_alias WHERE key_version = ?", previousVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM live_source_identity_key WHERE key_version = ?", previousVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM live_source_identity_migration WHERE key_version = ?", previousVersion); err != nil {
+		return LiveSourceIdentityRotation{}, err
+	}
+	if s.liveIdentityRetireHook != nil {
+		s.liveIdentityRetireHook()
+	}
 	material.persisted.Previous = nil
 	if err := persistLiveSourceIdentityFile(filepath.Join(s.dataDir, "secrets", liveSourceIdentityFile), material.persisted); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
-	// The secret is already retired. Stale aliases reveal no provider input and
-	// are harmless if cleanup fails; a later maintenance pass can delete them.
-	if _, err := s.catalogW.ExecContext(ctx,
-		"DELETE FROM live_source_identity_alias WHERE key_version = ?", previousVersion); err != nil {
-		return LiveSourceIdentityRotation{}, fmt.Errorf("retired live source identity alias cleanup: %w", err)
+	if err := tx.Commit(); err != nil {
+		_ = tx.Rollback()
+		cleanupCtx := context.WithoutCancel(ctx)
+		if _, cleanupErr := s.catalogW.ExecContext(cleanupCtx,
+			"DELETE FROM live_source_identity_alias WHERE key_version = ?", previousVersion); cleanupErr != nil {
+			return LiveSourceIdentityRotation{}, fmt.Errorf("retired live source identity alias cleanup: %w", cleanupErr)
+		}
+		if _, cleanupErr := s.catalogW.ExecContext(cleanupCtx,
+			"DELETE FROM live_source_identity_key WHERE key_version = ?", previousVersion); cleanupErr != nil {
+			return LiveSourceIdentityRotation{}, fmt.Errorf("retired live source identity key cleanup: %w", cleanupErr)
+		}
+		if _, cleanupErr := s.catalogW.ExecContext(cleanupCtx,
+			"DELETE FROM live_source_identity_migration WHERE key_version = ?", previousVersion); cleanupErr != nil {
+			return LiveSourceIdentityRotation{}, fmt.Errorf("retired live source identity cursor cleanup: %w", cleanupErr)
+		}
 	}
 	return LiveSourceIdentityRotation{ActiveVersion: material.active.version}, nil
 }

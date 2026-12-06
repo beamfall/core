@@ -122,7 +122,8 @@ Core projects a provider's opaque source key through a domain-separated HMAC bou
 random server scope, the Library, the Library's plugin/provider binding, and the source-key schema
 version. The 256-bit HMAC key is generated from the operating-system cryptographic random source on
 first ingest. Only the projected Media ID leaves the Store; neither the provider key nor identity
-key belongs in logs, support bundles, API responses, or diagnostics.
+key belongs in logs, support bundles, API responses, or diagnostics. A catalog-side keyed verifier
+detects substitution or corruption in constant time without scanning source keys.
 
 The catalog scope and the key file are one recovery unit. Encrypted Backup Sets include the key
 file as protected operational identity state and the database snapshot carries the scope and
@@ -132,13 +133,16 @@ fails Live Source ingest closed. Do not create a replacement key: it cannot reco
 bindings.
 
 Rotation keeps exactly one prior generation. Start rotation, run bounded alias migration until it
-reports no remaining rows, then retire the prior generation. The alias migration maps the new HMAC
-to each existing canonical Media ID; it never rewrites that ID, so progress, grants, references,
-and caches remain attached. Ingest during the window resolves both generations and writes both
-aliases. Before retirement, rollback swaps active and previous generations without changing Media
-IDs. Retirement is refused until every Live Source has an active alias; after it removes the old
-secret, rollback to that generation is impossible and recovery requires the verified pre-retirement
-Backup Set.
+reports no remaining rows, then retire the prior generation. The migration advances a durable
+Media-ID cursor and reads no more than the requested page plus one lookahead, regardless of catalog
+size. It continues the newer generation's cursor if the operator rolls back, preserving a safe
+roll-forward path. The migration maps the new HMAC to each existing canonical Media ID; it never
+rewrites that ID, so progress, grants, references, and caches remain attached. Ingest during the
+window resolves both generations and writes both aliases. Before retirement, rollback swaps active
+and previous generations without changing Media IDs. Retirement first stages deletion of the old
+aliases and verifier transactionally, then durably removes the secret; a persistence failure rolls
+the deletion back. After successful retirement, rollback to that generation is impossible and
+recovery requires the verified pre-retirement Backup Set.
 
 LAN connector activation remains a separate release decision. The existence of this key lifecycle
 does not itself activate a connector.

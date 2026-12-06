@@ -175,16 +175,22 @@ func (s *Store) ReplaceLiveLineup(ctx context.Context, libraryID LibraryID, sour
 
 func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, lineup []livesource.Source, schedule []livesource.Slot, window livesource.Window, now time.Time) (LiveLineupResult, liveLineupChanges, error) {
 	var changes liveLineupChanges
+	// Validate the target before provisioning first-use identity material. The
+	// write transaction repeats this check below, while this preflight keeps the
+	// key-verifier crash recovery off the single writer connection.
+	if _, err := liveLibraryTarget(ctx, s.catalogR, libraryID); err != nil {
+		return LiveLineupResult{}, changes, err
+	}
+	material, err := s.liveSourceIdentityMaterial(ctx)
+	if err != nil {
+		return LiveLineupResult{}, changes, err
+	}
 	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return LiveLineupResult{}, changes, err
 	}
 	defer tx.Rollback()
-	pluginID, err := liveLibraryTargetTx(ctx, tx, libraryID)
-	if err != nil {
-		return LiveLineupResult{}, changes, err
-	}
-	material, err := s.liveSourceIdentityMaterial(ctx)
+	pluginID, err := liveLibraryTarget(ctx, tx, libraryID)
 	if err != nil {
 		return LiveLineupResult{}, changes, err
 	}
@@ -296,14 +302,18 @@ func (s *Store) replaceLiveLineupTx(ctx context.Context, libraryID LibraryID, li
 	return result, changes, nil
 }
 
-// liveLibraryTargetTx refuses an ingest into a Library that is missing or
+// liveLibraryTarget refuses an ingest into a Library that is missing or
 // trashed, Encrypted (ADR-0244 D7), or holding file-backed Media. Core has no
 // Library kind for live, so a Library with any Media that is not live is the
 // one case the store can tell is not a live Library.
-func liveLibraryTargetTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) (string, error) {
+type liveLibraryQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func liveLibraryTarget(ctx context.Context, queryer liveLibraryQuerier, libraryID LibraryID) (string, error) {
 	var encrypted int
 	var pluginID sql.NullString
-	err := tx.QueryRowContext(ctx,
+	err := queryer.QueryRowContext(ctx,
 		"SELECT encrypted, plugin_id FROM library WHERE id = ? AND trashed_at_ms IS NULL", libraryID).Scan(&encrypted, &pluginID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ValidationError("library not found")
@@ -315,7 +325,7 @@ func liveLibraryTargetTx(ctx context.Context, tx *sql.Tx, libraryID LibraryID) (
 		return "", ErrEncryptedLiveLibrary
 	}
 	var fileBacked bool
-	if err := tx.QueryRowContext(ctx,
+	if err := queryer.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM media WHERE library_id = ? AND live = 0)", libraryID).Scan(&fileBacked); err != nil {
 		return "", err
 	}

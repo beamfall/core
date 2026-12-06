@@ -17,7 +17,8 @@ into server-scoped opaque identities whose public values do not provide that equ
 - Core creates a random server identity scope in the catalog and a separate 256-bit Live Source
   identity key in the owner-only `secrets/` store on first Live Source ingest. The secret material
   is versioned, atomically written, included in encrypted Backup Sets, and never logged or exposed
-  through an API.
+  through an API. A constant-size keyed catalog verifier detects a substituted protected key
+  without scanning aliases or provider inputs.
 - A domain-separated HMAC binds the server scope, Library ID, plugin/provider ID, source-key schema
   version, and opaque provider key. The keyed value becomes the projected Media ID for a new Live
   Source and an internal versioned alias binds later key generations to the same Media.
@@ -25,10 +26,11 @@ into server-scoped opaque identities whose public values do not provide that equ
   weak, insecurely stored, wrong-scope, duplicate-version, or unsupported material otherwise fails
   ingest closed with a fixed redacted diagnostic; there is no public-hash fallback.
 - Rotation admits exactly one previous generation. Ingest dual-reads the active and previous
-  aliases, and a bounded migration adds active-generation aliases without changing canonical Media
-  IDs, so progress, grants, references, and caches stay attached. Rotation can roll back before
-  retirement. Retirement is refused until every Live Source has the active alias, then removes the
-  previous key and its aliases.
+  aliases, and a durable cursor makes migration cost proportional to the requested batch rather
+  than catalog size. The cursor continues for the newer generation after rollback, so roll-forward
+  remains possible. Migration never changes canonical Media IDs, so progress, grants, references,
+  and caches stay attached. Retirement is refused until every Live Source has the active alias,
+  then transactionally stages old-alias removal before destroying the previous key.
 - Backup/restore preserves both the catalog server scope and the protected key file. Restoring only
   one side fails the scope or missing-material check rather than minting a new identity.
 - Connector activation remains unchanged and dormant; this change hardens only the generic Core
