@@ -17,4 +17,3 @@
   cancellation, tune limit and SSRF refusal
 - [ ] 3.3 Advertise `live-read-v1` only after the complete focused suite passes
 - [ ] 3.4 Run focused, race, vet, App Store, source, OpenSpec and full Core gates
-

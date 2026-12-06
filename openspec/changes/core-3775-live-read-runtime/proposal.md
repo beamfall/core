@@ -31,4 +31,3 @@ capability signal and invite a direct-origin fallback.
 This is local authenticated playback only. It adds no Premium entitlement, Beamfall account,
 cloud, relay, provider discovery/setup, DVR, archive or client work. Existing App Store dependency
 closure and acquisition-adjacent plugin filters remain unchanged.
-

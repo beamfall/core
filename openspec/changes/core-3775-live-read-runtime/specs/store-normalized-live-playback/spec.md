@@ -87,4 +87,3 @@ server-only in its existing catalog row.
 - **WHEN** all runtime prerequisites and the named end-to-end proof are present and passing
 - **THEN** `/health.features` includes `live-read-v1` without admitting a provider bundle or
   weakening any store-client acquisition filter
-
