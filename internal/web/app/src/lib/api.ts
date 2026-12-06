@@ -315,7 +315,7 @@ function validateRequestBound(
 }
 
 async function requestJSON<T>(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   init: RequestInit,
   argument?: JSONRequestArgument,
@@ -509,6 +509,22 @@ export async function getJSON<T = unknown>(
   return requestJSON<T>("GET", path, { credentials: "same-origin" }, options);
 }
 
+export async function deleteJSON<T = unknown>(
+  path: string,
+  options?: JSONRequestArgument,
+): Promise<T> {
+  return requestJSON<T>(
+    "DELETE",
+    path,
+    {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: { [CSRF_HEADER]: "1" },
+    },
+    options,
+  );
+}
+
 export interface GraphQLResult<T> {
   data?: T;
   errors?: GraphQLErrorEntry[];
@@ -622,6 +638,79 @@ export async function fetchSetupStatus(): Promise<{
   } catch {
     return { required: false, tokenRequired: true, securityMode: null };
   }
+}
+
+export interface OIDCStatus {
+  enabled: boolean;
+  providerName?: string;
+  issuer?: string;
+}
+
+export interface OIDCStartResponse {
+  authorizationURL: string;
+  state: string;
+  expiresAt: string;
+}
+
+export interface OIDCLinkResult {
+  profileID: string;
+  subjectKey: string;
+}
+
+export interface OIDCUnlinkResult {
+  subjectKey: string;
+  removed: boolean;
+}
+
+/** Probe whether first-party OIDC sign-in is configured. Errors resolve to disabled. */
+export async function fetchOIDCStatus(): Promise<OIDCStatus> {
+  try {
+    const data = await getJSON<{
+      enabled?: boolean;
+      providerName?: string;
+      issuer?: string;
+    }>("/api/web/oidc/status");
+    if (data.enabled !== true) return { enabled: false };
+    return {
+      enabled: true,
+      ...(typeof data.providerName === "string" && data.providerName
+        ? { providerName: data.providerName }
+        : {}),
+      ...(typeof data.issuer === "string" && data.issuer ? { issuer: data.issuer } : {}),
+    };
+  } catch {
+    return { enabled: false };
+  }
+}
+
+/** Begin an OIDC authorization code + PKCE sign-in flow. */
+export async function startOIDCSignIn(deviceName?: string): Promise<OIDCStartResponse> {
+  return postJSON<OIDCStartResponse>("/api/web/oidc/start", {
+    ...(deviceName ? { deviceName } : {}),
+  });
+}
+
+/** Link an external OIDC subject to a Beamfall Profile (Admin Manager required). */
+export async function linkOIDCSubject(
+  profileID: string,
+  subject: string,
+  issuer?: string,
+): Promise<OIDCLinkResult> {
+  return postJSON<OIDCLinkResult>("/api/web/oidc/links", {
+    profileID,
+    subject,
+    ...(issuer ? { issuer } : {}),
+  });
+}
+
+/** Unlink an external OIDC subject from its Beamfall Profile (Admin Manager required). */
+export async function unlinkOIDCSubject(
+  subject: string,
+  issuer?: string,
+): Promise<OIDCUnlinkResult> {
+  const params = new URLSearchParams({ subject });
+  if (issuer) params.set("issuer", issuer);
+  return deleteJSON<OIDCUnlinkResult>(`/api/web/oidc/links?${params.toString()}`);
 }
 
 // Keeps only plain http(s) URLs, so a server-offered address is safe as a link.

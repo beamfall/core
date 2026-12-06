@@ -12,8 +12,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError, fetchSetupStatus, type SignInSecurityMode } from "@/lib/api";
-import { setSignInSecurityMode } from "@/lib/graphql";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  ApiError,
+  fetchOIDCStatus,
+  fetchSetupStatus,
+  linkOIDCSubject,
+  type OIDCStatus,
+  type SignInSecurityMode,
+  unlinkOIDCSubject,
+} from "@/lib/api";
+import { fetchProfilesAdmin, setSignInSecurityMode } from "@/lib/graphql";
+import type { ProfileAdminInfo } from "@/lib/graphql/types";
 import { useT } from "@/lib/i18n";
 import type { StringKey } from "@/strings";
 import { Section } from "../Section";
@@ -44,11 +60,28 @@ function refusalMessage(err: unknown): StringKey {
   }
 }
 
+function oidcLinkErrorKey(err: unknown): StringKey {
+  if (!(err instanceof ApiError)) return "couldNotReachServer";
+  switch (err.status) {
+    case 403:
+      return "oidcAdminRequired";
+    case 404:
+      return "oidcProfileNotFound";
+    case 409:
+      return "oidcSubjectConflict";
+    default:
+      return "oidcLinkFailed";
+  }
+}
+
 export function SignInSecurity() {
   const t = useT();
   const passwordID = useId();
   const errorID = useId();
   const hintID = useId();
+  const oidcProfileID = useId();
+  const oidcSubjectID = useId();
+  const oidcIssuerID = useId();
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [current, setCurrent] = useState<SignInSecurityMode | null>(null);
   const [selected, setSelected] = useState<SignInSecurityMode>("home");
@@ -65,6 +98,15 @@ export function SignInSecurity() {
   // back is a pairing code minted on the server (CORE-1608). Confirm first.
   const [confirmStrict, setConfirmStrict] = useState(false);
 
+  const [oidcStatus, setOidcStatus] = useState<OIDCStatus | null>(null);
+  const [oidcProfiles, setOidcProfiles] = useState<ProfileAdminInfo[]>([]);
+  const [oidcProfile, setOidcProfile] = useState("");
+  const [oidcSubject, setOidcSubject] = useState("");
+  const [oidcIssuer, setOidcIssuer] = useState("");
+  const [oidcBusy, setOidcBusy] = useState(false);
+  const [oidcNotice, setOidcNotice] = useState<StringKey | null>(null);
+  const [oidcError, setOidcError] = useState<StringKey | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     setLoadFailed(false);
@@ -77,10 +119,26 @@ export function SignInSecurity() {
       setCurrent(status.securityMode);
       setSelected(status.securityMode);
     });
+    void fetchOIDCStatus().then((status) => {
+      if (!cancelled) setOidcStatus(status);
+    });
     return () => {
       cancelled = true;
     };
   }, [loadAttempt]);
+
+  useEffect(() => {
+    if (!oidcStatus?.enabled) return;
+    const controller = new AbortController();
+    void fetchProfilesAdmin(controller.signal)
+      .then((list) => {
+        if (controller.signal.aborted) return;
+        setOidcProfiles(list);
+        setOidcProfile((prev) => prev || list[0]?.id || "");
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [oidcStatus?.enabled]);
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -107,6 +165,43 @@ export function SignInSecurity() {
     } finally {
       setPassword("");
       setBusy(false);
+    }
+  }
+
+  async function onLinkOIDC(e: FormEvent) {
+    e.preventDefault();
+    const subject = oidcSubject.trim();
+    const issuer = oidcIssuer.trim() || undefined;
+    if (oidcBusy || !oidcProfile || !subject) return;
+    setOidcBusy(true);
+    setOidcNotice(null);
+    setOidcError(null);
+    try {
+      await linkOIDCSubject(oidcProfile, subject, issuer);
+      setOidcSubject("");
+      setOidcNotice("oidcLinkSaved");
+    } catch (err) {
+      setOidcError(oidcLinkErrorKey(err));
+    } finally {
+      setOidcBusy(false);
+    }
+  }
+
+  async function onUnlinkOIDC() {
+    const subject = oidcSubject.trim();
+    const issuer = oidcIssuer.trim() || undefined;
+    if (oidcBusy || !subject) return;
+    setOidcBusy(true);
+    setOidcNotice(null);
+    setOidcError(null);
+    try {
+      const res = await unlinkOIDCSubject(subject, issuer);
+      if (res.removed) setOidcSubject("");
+      setOidcNotice(res.removed ? "oidcUnlinkRemoved" : "oidcUnlinkNone");
+    } catch (err) {
+      setOidcError(oidcLinkErrorKey(err));
+    } finally {
+      setOidcBusy(false);
     }
   }
 
@@ -223,6 +318,81 @@ export function SignInSecurity() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <div className="mt-6 border-t border-border pt-6" data-setting="console.access.oidc">
+        <h3 className="m-0 text-sm font-medium text-foreground">{t("oidcConsoleHeading")}</h3>
+        {oidcStatus === null ? null : !oidcStatus.enabled ? (
+          <p className="mt-1 text-xs text-muted-foreground">{t("oidcStatusNotConfigured")}</p>
+        ) : (
+          <div className="mt-2 grid max-w-xl gap-4">
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("oidcStatusConfigured", {
+                provider: oidcStatus.providerName || "SSO",
+                issuer: oidcStatus.issuer || "",
+              })}
+            </p>
+            <form onSubmit={onLinkOIDC} className="grid gap-3" noValidate>
+              <div className="space-y-1.5">
+                <Label htmlFor={oidcProfileID}>{t("oidcProfileLabel")}</Label>
+                <Select value={oidcProfile} onValueChange={setOidcProfile}>
+                  <SelectTrigger id={oidcProfileID}>
+                    <SelectValue placeholder={t("oidcProfilePlaceholder")} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {oidcProfiles.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor={oidcSubjectID}>{t("oidcSubjectLabel")}</Label>
+                <Input
+                  id={oidcSubjectID}
+                  value={oidcSubject}
+                  placeholder={t("oidcSubjectPlaceholder")}
+                  autoComplete="off"
+                  onChange={(e) => setOidcSubject(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor={oidcIssuerID}>{t("oidcIssuerOverrideLabel")}</Label>
+                <Input
+                  id={oidcIssuerID}
+                  value={oidcIssuer}
+                  placeholder={oidcStatus.issuer || ""}
+                  autoComplete="off"
+                  onChange={(e) => setOidcIssuer(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={oidcBusy || !oidcProfile || !oidcSubject.trim()}>
+                  {t("oidcLinkAction")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={oidcBusy || !oidcSubject.trim()}
+                  onClick={() => void onUnlinkOIDC()}
+                >
+                  {t("oidcUnlinkAction")}
+                </Button>
+              </div>
+              {oidcNotice && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t(oidcNotice)}
+                </p>
+              )}
+              {oidcError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t(oidcError)}
+                </p>
+              )}
+            </form>
+          </div>
+        )}
+      </div>
     </Section>
   );
 }

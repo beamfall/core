@@ -42,6 +42,17 @@ export interface WatchPartyCalibration {
   roundTripMS: number;
 }
 
+export interface WatchPartyJoinCodeResult {
+  partyID: string;
+  code: string;
+  expiresAtMS: number;
+}
+
+export interface RevokeWatchPartyJoinCodeResult {
+  partyID: string;
+  revoked: boolean;
+}
+
 const CREATE_WATCH_PARTY_MUTATION =
   "mutation CreateWatchParty($content: String!, $relaxed: Boolean!, $clockOffsetMS: Int!, $renderLatencyMS: Int!, $lead: Boolean) { createWatchParty(content: $content, relaxed: $relaxed, clockOffsetMS: $clockOffsetMS, renderLatencyMS: $renderLatencyMS, lead: $lead) { partyID content relaxed members { displayName present } } }";
 
@@ -50,6 +61,15 @@ const INVITE_TO_WATCH_PARTY_MUTATION =
 
 const ACCEPT_WATCH_PARTY_MUTATION =
   "mutation AcceptWatchParty($partyID: String!, $clockOffsetMS: Int!, $renderLatencyMS: Int!) { acceptWatchParty(partyID: $partyID, clockOffsetMS: $clockOffsetMS, renderLatencyMS: $renderLatencyMS) { partyID item positionMS presentAtMS degraded } }";
+
+const ISSUE_WATCH_PARTY_JOIN_CODE_MUTATION =
+  "mutation IssueWatchPartyJoinCode($partyID: String!, $ttlSeconds: Int) { issueWatchPartyJoinCode(partyID: $partyID, ttlSeconds: $ttlSeconds) { partyID code expiresAtMS } }";
+
+const REVOKE_WATCH_PARTY_JOIN_CODE_MUTATION =
+  "mutation RevokeWatchPartyJoinCode($partyID: String!) { revokeWatchPartyJoinCode(partyID: $partyID) { partyID revoked } }";
+
+const JOIN_WATCH_PARTY_BY_CODE_MUTATION =
+  "mutation JoinWatchPartyByCode($code: String!, $clockOffsetMS: Int!, $renderLatencyMS: Int!) { joinWatchPartyByCode(code: $code, clockOffsetMS: $clockOffsetMS, renderLatencyMS: $renderLatencyMS) { partyID item positionMS presentAtMS degraded } }";
 
 const WATCH_PARTY_TRANSPORT_MUTATION =
   "mutation WatchPartyTransport($partyID: String!, $item: String!, $positionMS: Int!, $paused: Boolean) { watchPartyTransport(partyID: $partyID, item: $item, positionMS: $positionMS, paused: $paused) { item positionMS presentAtMS } }";
@@ -111,6 +131,45 @@ export async function acceptWatchParty(vars: {
     vars,
   );
   return data.acceptWatchParty;
+}
+
+/** IssueWatchPartyJoinCode — host mints or rotates an ephemeral 6-char room code. */
+export async function issueWatchPartyJoinCode(
+  partyID: string,
+  ttlSeconds?: number,
+): Promise<WatchPartyJoinCodeResult> {
+  const data = await graphql<{ issueWatchPartyJoinCode: WatchPartyJoinCodeResult }>(
+    ISSUE_WATCH_PARTY_JOIN_CODE_MUTATION,
+    {
+      partyID,
+      ...(ttlSeconds !== undefined ? { ttlSeconds } : {}),
+    },
+  );
+  return data.issueWatchPartyJoinCode;
+}
+
+/** RevokeWatchPartyJoinCode — host clears the active room code immediately. */
+export async function revokeWatchPartyJoinCode(
+  partyID: string,
+): Promise<RevokeWatchPartyJoinCodeResult> {
+  const data = await graphql<{ revokeWatchPartyJoinCode: RevokeWatchPartyJoinCodeResult }>(
+    REVOKE_WATCH_PARTY_JOIN_CODE_MUTATION,
+    { partyID },
+  );
+  return data.revokeWatchPartyJoinCode;
+}
+
+/** JoinWatchPartyByCode — redeem a room code and receive the live anchor to land on. */
+export async function joinWatchPartyByCode(vars: {
+  code: string;
+  clockOffsetMS: number;
+  renderLatencyMS: number;
+}): Promise<AcceptWatchPartyResult> {
+  const data = await graphql<{ joinWatchPartyByCode: AcceptWatchPartyResult }>(
+    JOIN_WATCH_PARTY_BY_CODE_MUTATION,
+    vars,
+  );
+  return data.joinWatchPartyByCode;
 }
 
 /** WatchPartyTransport — the host's play, pause or seek, authoritative for all. */

@@ -10,14 +10,31 @@ import {
   SurfaceHeading,
   SurfaceSection,
 } from "@/components/beamfall/surface";
-import { ApiError, fetchSetupStatus, type SignInSecurityMode } from "@/lib/api";
+import {
+  ApiError,
+  fetchOIDCStatus,
+  fetchSetupStatus,
+  type OIDCStatus,
+  type SignInSecurityMode,
+  startOIDCSignIn,
+} from "@/lib/api";
 import { adminSignIn, enroll } from "@/lib/graphql";
 import { useT } from "@/lib/i18n";
+import type { StringKey } from "@/strings";
 import { AskToJoinPanel, useAskToJoin } from "./AskToJoin";
 import { FormFeedback, normalizePairingCode, PAIRING_CODE_INPUT } from "./AuthShell";
 import { defaultDeviceName } from "./deviceName";
 import { PairingCodeHelp } from "./PairingCodeHelp";
 import { afterEnrollURL } from "./returnTo";
+
+const OIDC_ERROR_KEYS = {
+  not_linked: "oidcErrorNotLinked",
+  disabled: "oidcErrorDisabled",
+  expired: "oidcErrorExpired",
+  refused: "oidcErrorRefused",
+  unconfigured: "oidcErrorUnconfigured",
+  failed: "oidcErrorFailed",
+} as const satisfies Record<string, StringKey>;
 
 // First contact (ADR-0007 §2): a browser enrolls as a VIEWER device with a
 // pairing code minted on a manager device. Faithful to the vanilla enroll-view
@@ -60,6 +77,8 @@ export function EnrollPage() {
   const [rejected, setRejected] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [oidcStatus, setOidcStatus] = useState<OIDCStatus | null>(null);
+  const [oidcBusy, setOidcBusy] = useState(false);
   // The owner's sign-in security choice (CORE-1110). Strict turns off
   // admin-password sign-in, so the form stays hidden; it also stays hidden
   // until the probe settles so it never flashes on a Strict server.
@@ -79,6 +98,24 @@ export function EnrollPage() {
     }
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errCode = params.get("oidc_error");
+    if (!errCode) return;
+    if (Object.hasOwn(OIDC_ERROR_KEYS, errCode)) {
+      setError(t(OIDC_ERROR_KEYS[errCode as keyof typeof OIDC_ERROR_KEYS]));
+    } else {
+      setError(t("oidcErrorFailed"));
+    }
+    params.delete("oidc_error");
+    const nextSearch = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash,
+    );
+  }, [t]);
+
   const fallbackName = defaultDeviceName(t);
 
   useEffect(() => {
@@ -86,14 +123,32 @@ export function EnrollPage() {
     void fetchSetupStatus().then((status) => {
       if (!cancelled) setSecurityMode(status.securityMode);
     });
+    void fetchOIDCStatus().then((status) => {
+      if (!cancelled) setOidcStatus(status);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  async function onStartOIDC() {
+    if (busy || oidcBusy) return;
+    ask.cancel();
+    setOidcBusy(true);
+    setError(null);
+    setRejected(false);
+    try {
+      const res = await startOIDCSignIn(deviceName.trim() || fallbackName);
+      window.location.assign(res.authorizationURL);
+    } catch (err) {
+      setOidcBusy(false);
+      setError(oidcStartErrorMessage(err, t));
+    }
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || oidcBusy) return;
     if (!code) {
       showError(t("pairingCodeRequired"));
       return;
@@ -176,20 +231,27 @@ export function EnrollPage() {
             </FieldHint>
           </div>
           <FormFeedback status={status} error={error} errorID={errorID} errorRef={errorRef} />
-          <PrimaryAction type="submit" disabled={busy} className="w-full">
+          <PrimaryAction type="submit" disabled={busy || oidcBusy} className="w-full">
             {t("connect")}
             <ArrowRight aria-hidden className="size-4" />
           </PrimaryAction>
         </form>
         <AskToJoinPanel
           ask={ask}
-          disabled={busy}
+          disabled={busy || oidcBusy}
           onStart={() => {
             setError(null);
             setRejected(false);
             ask.start(deviceName.trim() || fallbackName);
           }}
         />
+        {oidcStatus?.enabled && (
+          <OIDCSignInPanel
+            providerName={oidcStatus.providerName || "SSO"}
+            disabled={busy || oidcBusy}
+            onStart={() => void onStartOIDC()}
+          />
+        )}
         {securityMode === "home" && (
           <AdminSignInForm deviceName={deviceName.trim() || fallbackName} />
         )}
@@ -362,4 +424,39 @@ function adminSignInErrorMessage(err: unknown, t: ReturnType<typeof useT>): stri
   if (err.status === 429) return t("tooManyAttempts");
   if (err.status === 403) return t("adminSignInNeedsSecure");
   return t("adminSignInFailed");
+}
+
+function oidcStartErrorMessage(err: unknown, t: ReturnType<typeof useT>): string {
+  if (!(err instanceof ApiError)) return t("couldNotReachServer");
+  if (err.status === 403) return t("adminSignInNeedsSecure");
+  if (err.status === 503) return t("oidcErrorUnconfigured");
+  return t("oidcErrorFailed");
+}
+
+function OIDCSignInPanel({
+  providerName,
+  disabled,
+  onStart,
+}: {
+  providerName: string;
+  disabled: boolean;
+  onStart: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="mt-5">
+      <p className="m-0 mb-5 flex items-center gap-3 text-xs uppercase tracking-wide text-muted-foreground before:h-px before:flex-1 before:bg-foreground/10 after:h-px after:flex-1 after:bg-foreground/10">
+        {t("adminSignInOr")}
+      </p>
+      <PrimaryAction
+        type="button"
+        variant="outline"
+        disabled={disabled}
+        onClick={onStart}
+        className={OUTLINE_ACTION}
+      >
+        {t("oidcSignInWith", { provider: providerName })}
+      </PrimaryAction>
+    </div>
+  );
 }

@@ -2,22 +2,36 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchSetupStatus } from "@/lib/api";
-import { setSignInSecurityMode } from "@/lib/graphql";
+import {
+  ApiError,
+  fetchOIDCStatus,
+  fetchSetupStatus,
+  linkOIDCSubject,
+  unlinkOIDCSubject,
+} from "@/lib/api";
+import { fetchProfilesAdmin, setSignInSecurityMode } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
 import { SignInSecurity } from "./SignInSecurity";
 
 vi.mock("@/lib/graphql", () => ({
+  fetchProfilesAdmin: vi.fn(),
   setSignInSecurityMode: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  fetchOIDCStatus: vi.fn(),
   fetchSetupStatus: vi.fn(),
+  linkOIDCSubject: vi.fn(),
+  unlinkOIDCSubject: vi.fn(),
 }));
 
 beforeEach(() => {
   vi.mocked(setSignInSecurityMode).mockReset();
+  vi.mocked(fetchProfilesAdmin).mockReset().mockResolvedValue([]);
+  vi.mocked(fetchOIDCStatus).mockReset().mockResolvedValue({ enabled: false });
+  vi.mocked(linkOIDCSubject).mockReset();
+  vi.mocked(unlinkOIDCSubject).mockReset();
   vi.mocked(fetchSetupStatus)
     .mockReset()
     .mockResolvedValue({ required: false, tokenRequired: true, securityMode: "home" });
@@ -194,5 +208,44 @@ describe("SignInSecurity", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(fetchSetupStatus).toHaveBeenCalledTimes(2);
     expect(setSignInSecurityMode).not.toHaveBeenCalled();
+  });
+
+  it("shows OIDC SSO controls when enabled and links or unlinks subjects", async () => {
+    vi.mocked(fetchOIDCStatus).mockResolvedValue({
+      enabled: true,
+      providerName: "Pocket ID",
+      issuer: "https://idp.example.test",
+    });
+    vi.mocked(fetchProfilesAdmin).mockResolvedValue([
+      { id: "p-owner", name: "Owner", kind: "adult", isOwner: true, disabled: false },
+    ] as never);
+    vi.mocked(linkOIDCSubject).mockResolvedValue({
+      profileID: "p-owner",
+      subjectKey: "sub:key",
+    });
+    vi.mocked(unlinkOIDCSubject).mockResolvedValue({
+      subjectKey: "sub:key",
+      removed: true,
+    });
+
+    render(
+      <I18nProvider>
+        <SignInSecurity />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Provider: Pocket ID (https://idp.example.test)")).toBeVisible();
+    await vi.waitFor(() => expect(fetchProfilesAdmin).toHaveBeenCalled());
+
+    const subjectInput = screen.getByLabelText("External subject");
+    await userEvent.type(subjectInput, "alice-sub");
+    await userEvent.click(screen.getByRole("button", { name: "Link subject" }));
+    expect(linkOIDCSubject).toHaveBeenCalledWith("p-owner", "alice-sub", undefined);
+    expect(await screen.findByRole("status")).toHaveTextContent("OIDC subject linked to profile.");
+
+    await userEvent.type(subjectInput, "alice-sub");
+    await userEvent.click(screen.getByRole("button", { name: "Unlink subject" }));
+    expect(unlinkOIDCSubject).toHaveBeenCalledWith("alice-sub", undefined);
+    expect(await screen.findByRole("status")).toHaveTextContent("OIDC subject unlinked.");
   });
 });

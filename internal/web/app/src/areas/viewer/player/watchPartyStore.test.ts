@@ -7,11 +7,14 @@ import {
   decideWatchPartyRequest,
   fetchMySessions,
   inviteToWatchParty,
+  issueWatchPartyJoinCode,
+  joinWatchPartyByCode,
   leaveWatchParty,
   leaveWatchPartyKeepalive,
   reportWatchPartyDrift,
   reportWatchPartyLeadPosition,
   requestWatchPartyTransport,
+  revokeWatchPartyJoinCode,
   watchPartyAutoSkip,
   watchPartyTransport,
 } from "@/lib/graphql";
@@ -23,16 +26,20 @@ import {
   followLeadParty,
   getWatchParty,
   inviteToParty,
+  issuePartyJoinCode,
   joinWatchParty,
+  joinWatchPartyWithCode,
   leaveParty,
   leavePartyOnPageHide,
   MAX_PARTY_REQUESTS,
+  normalizeWatchPartyCode,
   partyNowMS,
   pendingPartyTransport,
   reportLeadPosition,
   reportPartyDrift,
   resetWatchPartyForTest,
   resumeFollowedParty,
+  revokePartyJoinCode,
   sendPartyAutoSkip,
   sendPartyTransport,
   startWatchParty,
@@ -53,11 +60,14 @@ vi.mock("@/lib/graphql", () => ({
   decideWatchPartyRequest: vi.fn(),
   fetchMySessions: vi.fn(),
   inviteToWatchParty: vi.fn(),
+  issueWatchPartyJoinCode: vi.fn(),
+  joinWatchPartyByCode: vi.fn(),
   leaveWatchParty: vi.fn(),
   leaveWatchPartyKeepalive: vi.fn(),
   reportWatchPartyDrift: vi.fn(),
   reportWatchPartyLeadPosition: vi.fn(),
   requestWatchPartyTransport: vi.fn(),
+  revokeWatchPartyJoinCode: vi.fn(),
   watchPartyAutoSkip: vi.fn(),
   watchPartyTransport: vi.fn(),
 }));
@@ -1608,6 +1618,68 @@ describe("lead party (CORE-2245)", () => {
       await leaveParty();
       await vi.advanceTimersByTimeAsync(CLOCK_REFRESH_INTERVAL_MS * 3);
       expect(calibrateWatchPartyClock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("join codes", () => {
+    it("normalizes room codes to uppercase 6-char alphanumeric tokens", () => {
+      expect(normalizeWatchPartyCode(" ab-cd23_xy ")).toBe("ABCD23");
+      expect(normalizeWatchPartyCode("k7m9")).toBe("K7M9");
+    });
+
+    it("lets an active host issue, rotate, and revoke a join code", async () => {
+      vi.mocked(createWatchParty).mockResolvedValue({
+        partyID: "p1",
+        content: "m1",
+        relaxed: true,
+        members: [{ displayName: "Host", present: true }],
+      });
+      await startWatchParty("m1", 0);
+
+      vi.mocked(issueWatchPartyJoinCode).mockResolvedValue({
+        partyID: "p1",
+        code: "K7M9QP",
+        expiresAtMS: 120_000,
+      });
+      const issued = await issuePartyJoinCode();
+      expect(issued?.code).toBe("K7M9QP");
+      expect(getWatchParty().joinCode).toBe("K7M9QP");
+      expect(getWatchParty().joinCodeExpiresAtMS).toBe(120_000);
+
+      vi.mocked(revokeWatchPartyJoinCode).mockResolvedValue({ partyID: "p1", revoked: true });
+      expect(await revokePartyJoinCode()).toBe(true);
+      expect(revokeWatchPartyJoinCode).toHaveBeenCalledWith("p1");
+      expect(getWatchParty().joinCode).toBe("");
+      expect(getWatchParty().joinCodeExpiresAtMS).toBe(0);
+    });
+
+    it("joins an active party by code and replays early roster frames", async () => {
+      vi.mocked(joinWatchPartyByCode).mockImplementation(async ({ code }) => {
+        expect(code).toBe("K7M9QP");
+        deliver({
+          groupID: "p-code",
+          signal: "roster",
+          item: "m-party",
+          positionMS: 45_000,
+          presentAtMS: 50_000,
+          paused: false,
+          members: ["Host", "Guest"],
+        });
+        return {
+          partyID: "p-code",
+          item: "m-party",
+          positionMS: 45_000,
+          presentAtMS: 50_000,
+        };
+      });
+
+      const joinedItem = await joinWatchPartyWithCode("k7-m9qp");
+      expect(joinedItem).toBe("m-party");
+      expect(getWatchParty()).toMatchObject({
+        status: "active",
+        partyID: "p-code",
+        members: ["Host", "Guest"],
+      });
     });
   });
 });

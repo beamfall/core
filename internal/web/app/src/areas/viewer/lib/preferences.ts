@@ -58,6 +58,8 @@ export const PREF_KEYS = {
   // summaries; absent keeps them hidden. Per-container reveals add
   // ".container.<id>" (spoilerGuard.ts).
   showUnplayedDetails: "profile.show-unplayed-details",
+  // Automatically reclaim watched Offline Packs for this profile.
+  offlinePackReclaimWatched: "profile.offline-pack-reclaim-watched",
   // Theme preset and reserved accent (CORE-1179, ADR-0231 D10); the scheme stays on the device.
   themePreset: THEME_PREF_KEYS.preset,
   themeAccent: THEME_PREF_KEYS.accent,
@@ -168,6 +170,8 @@ export interface ViewerPreferences {
   hideWatched: boolean;
   /** Show unplayed children's stills and summaries: the spoiler guard is off (CORE-3057). */
   showUnplayedDetails: boolean;
+  /** Automatically reclaim watched Offline Packs for this profile. */
+  offlinePackReclaimWatched: boolean;
   playbackSpeed: PlaybackSpeed;
   trimSilence: boolean;
   skipBack: SkipChoice;
@@ -245,6 +249,7 @@ export function resolvePreferences(prefs: ClientPref[]): ViewerPreferences {
     reduceMotion: bool(map, PREF_KEYS.reduceMotion),
     hideWatched: bool(map, PREF_KEYS.hideWatched),
     showUnplayedDetails: bool(map, PREF_KEYS.showUnplayedDetails),
+    offlinePackReclaimWatched: bool(map, PREF_KEYS.offlinePackReclaimWatched),
     playbackSpeed: speed(map),
     trimSilence: bool(map, PREF_KEYS.trimSilence),
     skipBack: skipChoice(map.get(PREF_KEYS.skipBack), legacySkip),

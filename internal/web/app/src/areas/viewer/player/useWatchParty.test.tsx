@@ -68,6 +68,8 @@ function activeParty(timeline: WatchPartyState["timeline"]): WatchPartyState {
     isHost: false,
     lead: false,
     leadOffer: null,
+    joinCode: "",
+    joinCodeExpiresAtMS: 0,
     timeline,
     members: ["A", "B"],
     invited: [],

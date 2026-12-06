@@ -32,6 +32,9 @@ export const itemActionStrings = {
     spoilerRevealItem: "Show details for {title}",
     spoilerReveal: "Reveal details",
     spoilerShowContainer: "Show spoilers",
+    offlinePackReclaimWatched: "Auto-reclaim watched Offline Packs",
+    offlinePackReclaimWatchedLead:
+      "Automatically reclaim downloaded Offline Packs after you finish watching them.",
   },
   fr: {
     itemMarkWatched: "Marquer comme vu",
@@ -66,6 +69,9 @@ export const itemActionStrings = {
     spoilerRevealItem: "Afficher les détails de {title}",
     spoilerReveal: "Afficher les détails",
     spoilerShowContainer: "Afficher tous les détails",
+    offlinePackReclaimWatched: "Libérer automatiquement les packs vus",
+    offlinePackReclaimWatchedLead:
+      "Libère automatiquement les packs hors ligne téléchargés une fois le visionnage terminé.",
   },
   de: {
     itemMarkWatched: "Als gesehen markieren",
@@ -100,6 +106,9 @@ export const itemActionStrings = {
     spoilerRevealItem: "Details zu {title} anzeigen",
     spoilerReveal: "Details anzeigen",
     spoilerShowContainer: "Spoiler anzeigen",
+    offlinePackReclaimWatched: "Gesehene Offline-Pakete automatisch freigeben",
+    offlinePackReclaimWatchedLead:
+      "Gibt heruntergeladene Offline-Pakete automatisch frei, nachdem du sie angesehen hast.",
   },
   es: {
     itemMarkWatched: "Marcar como visto",
@@ -134,6 +143,9 @@ export const itemActionStrings = {
     spoilerRevealItem: "Mostrar detalles de {title}",
     spoilerReveal: "Mostrar detalles",
     spoilerShowContainer: "Mostrar spoilers",
+    offlinePackReclaimWatched: "Liberar paquetes sin conexión vistos",
+    offlinePackReclaimWatchedLead:
+      "Libera automáticamente los paquetes sin conexión descargados cuando termines de verlos.",
   },
   pt: {
     itemMarkWatched: "Marcar como visto",
@@ -168,5 +180,8 @@ export const itemActionStrings = {
     spoilerRevealItem: "Mostrar detalhes de {title}",
     spoilerReveal: "Mostrar detalhes",
     spoilerShowContainer: "Mostrar spoilers",
+    offlinePackReclaimWatched: "Liberar pacotes offline assistidos",
+    offlinePackReclaimWatchedLead:
+      "Libera automaticamente os pacotes offline baixados após você terminar de assistir.",
   },
 } as const;

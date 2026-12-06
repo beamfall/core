@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchSetupStatus } from "@/lib/api";
+import { ApiError, fetchOIDCStatus, fetchSetupStatus, startOIDCSignIn } from "@/lib/api";
 import { adminSignIn, enroll } from "@/lib/graphql";
 import { I18nProvider } from "@/lib/i18n";
 import { EnrollPage } from "./EnrollPage";
@@ -18,6 +18,8 @@ vi.mock("@/lib/graphql", () => ({
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   fetchSetupStatus: vi.fn(),
+  fetchOIDCStatus: vi.fn(),
+  startOIDCSignIn: vi.fn(),
 }));
 
 const assign = vi.fn();
@@ -28,10 +30,12 @@ beforeEach(() => {
   vi.mocked(fetchSetupStatus)
     .mockReset()
     .mockResolvedValue({ required: false, tokenRequired: true, securityMode: "home" });
+  vi.mocked(fetchOIDCStatus).mockReset().mockResolvedValue({ enabled: false });
+  vi.mocked(startOIDCSignIn).mockReset();
   assign.mockReset();
   Object.defineProperty(window, "location", {
     configurable: true,
-    value: { ...window.location, assign },
+    value: { ...window.location, assign, search: "" },
   });
 });
 
@@ -317,5 +321,55 @@ describe("EnrollPage", () => {
     expect(
       screen.queryByRole("button", { name: "Sign in with the admin password" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers OIDC single sign-on when configured and redirects to provider", async () => {
+    vi.mocked(fetchOIDCStatus).mockResolvedValue({
+      enabled: true,
+      providerName: "Authentik",
+      issuer: "https://sso.example.test",
+    });
+    vi.mocked(startOIDCSignIn).mockResolvedValue({
+      authorizationURL: "https://sso.example.test/authorize?state=abc",
+      state: "abc",
+      expiresAt: "2026-12-06T23:59:00Z",
+    });
+
+    render(
+      <I18nProvider>
+        <EnrollPage />
+      </I18nProvider>,
+    );
+
+    const button = await screen.findByRole("button", { name: "Sign in with Authentik" });
+    await userEvent.click(button);
+    expect(startOIDCSignIn).toHaveBeenCalledWith("Web Browser");
+    expect(assign).toHaveBeenCalledWith("https://sso.example.test/authorize?state=abc");
+  });
+
+  it("shows a localized error and scrubs oidc_error from the URL", async () => {
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...window.location,
+        assign,
+        hash: "",
+        pathname: "/web/enroll",
+        search: "?oidc_error=not_linked",
+      },
+    });
+
+    render(
+      <I18nProvider>
+        <EnrollPage />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This SSO identity is not linked to a Beamfall profile yet.",
+    );
+    expect(replaceState.mock.calls.at(-1)?.[2]).toBe("/web/enroll");
+    replaceState.mockRestore();
   });
 });

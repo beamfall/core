@@ -34,6 +34,7 @@ describe("resolvePreferences", () => {
       prePlayExtras: PRE_PLAY_EXTRAS_DEFAULT,
       hideWatched: false,
       showUnplayedDetails: false,
+      offlinePackReclaimWatched: false,
     });
   });
 

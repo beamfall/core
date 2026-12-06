@@ -19,6 +19,10 @@ vi.mock("@/lib/api", async (importOriginal) => ({
 
 vi.mock("./watchPartyStore", () => ({
   inviteToParty: vi.fn(async () => true),
+  issuePartyJoinCode: vi.fn(async () => null),
+  joinWatchPartyWithCode: vi.fn(async () => null),
+  normalizeWatchPartyCode: (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6),
+  revokePartyJoinCode: vi.fn(async () => true),
   endParty: vi.fn(async () => {}),
   decidePartyRequest: vi.fn(async () => true),
   clearWatchPartyNotice: vi.fn(),
@@ -32,6 +36,8 @@ const idle: WatchPartyState = {
   isHost: false,
   lead: false,
   leadOffer: null,
+  joinCode: "",
+  joinCodeExpiresAtMS: 0,
   timeline: null,
   members: [],
   invited: [],

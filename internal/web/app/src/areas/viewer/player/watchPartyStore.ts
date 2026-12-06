@@ -7,13 +7,17 @@ import {
   decideWatchPartyRequest,
   fetchMySessions,
   inviteToWatchParty,
+  issueWatchPartyJoinCode,
+  joinWatchPartyByCode,
   leaveWatchParty,
   leaveWatchPartyKeepalive,
   reportWatchPartyDrift,
   reportWatchPartyLeadPosition,
   requestWatchPartyTransport,
+  revokeWatchPartyJoinCode,
   type WatchPartyInfo,
   watchPartyAutoSkip,
+  type WatchPartyJoinCodeResult,
   watchPartyTransport,
 } from "@/lib/graphql";
 import {
@@ -76,6 +80,9 @@ export interface WatchPartyState {
   lead: boolean;
   /** A lead party seen while idle that this session may follow. */
   leadOffer: LeadPartyOffer | null;
+  /** Ephemeral host-issued 6-character join code and its expiry timestamp in ms. */
+  joinCode: string;
+  joinCodeExpiresAtMS: number;
   /** The shared timeline, once known. */
   timeline: PartyTimeline | null;
   /** Display names of the Profiles in the party, sorted. */
@@ -101,6 +108,8 @@ const IDLE: WatchPartyState = {
   isHost: false,
   lead: false,
   leadOffer: null,
+  joinCode: "",
+  joinCodeExpiresAtMS: 0,
   timeline: null,
   members: [],
   invited: [],
@@ -120,6 +129,7 @@ const listeners = new Set<() => void>();
 let closeStream: (() => void) | null = null;
 let stopPartyLifetime: (() => void) | null = null;
 let rosterWaiters: Array<() => void> = [];
+let pendingJoinFrames: GroupSyncFrame[] = [];
 // Bumped by every reset, so a start or join that a leave overtook knows it is stale.
 let generation = 0;
 // A membership or title change invalidates controls even if the viewer later returns.
@@ -542,6 +552,9 @@ function noteOtherParty(frame: GroupSyncFrame): void {
 
 function applyFrame(frame: GroupSyncFrame): void {
   if (!state.partyID || frame.groupID !== state.partyID) {
+    if (state.status === "joining" && !state.partyID && frame.groupID) {
+      pendingJoinFrames.push(frame);
+    }
     noteOtherParty(frame);
     return;
   }
@@ -727,6 +740,7 @@ function reset(patch: Partial<WatchPartyState> = {}): void {
   lastDriftReport = Number.NEGATIVE_INFINITY;
   const waiters = rosterWaiters;
   rosterWaiters = [];
+  pendingJoinFrames = [];
   for (const wake of waiters) wake();
   state = { ...IDLE, ...patch };
   for (const listener of listeners) listener();
@@ -986,6 +1000,112 @@ export async function inviteToParty(displayName: string): Promise<boolean> {
   } catch (err) {
     set(failure(err));
     return false;
+  }
+}
+
+/** Normalize user-entered Watch Party join codes (uppercase alphanumeric, max 6 chars). */
+export function normalizeWatchPartyCode(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 6);
+}
+
+/** Host mints or rotates an ephemeral 6-character join code for the active party. */
+export async function issuePartyJoinCode(
+  ttlSeconds?: number,
+): Promise<WatchPartyJoinCodeResult | null> {
+  if (state.status !== "active" || !state.isHost || !state.partyID) return null;
+  const gen = generation;
+  try {
+    const issued = await issueWatchPartyJoinCode(state.partyID, ttlSeconds);
+    if (gen !== generation) return null;
+    set({
+      joinCode: issued.code,
+      joinCodeExpiresAtMS: issued.expiresAtMS,
+      error: "",
+      errorDetail: "",
+    });
+    return issued;
+  } catch (err) {
+    if (gen === generation) set(failure(err));
+    return null;
+  }
+}
+
+/** Host revokes the active Watch Party join code immediately. */
+export async function revokePartyJoinCode(): Promise<boolean> {
+  if (state.status !== "active" || !state.isHost || !state.partyID) return false;
+  const gen = generation;
+  try {
+    await revokeWatchPartyJoinCode(state.partyID);
+    if (gen !== generation) return false;
+    set({ joinCode: "", joinCodeExpiresAtMS: 0, error: "", errorDetail: "" });
+    return true;
+  } catch (err) {
+    if (gen === generation) set(failure(err));
+    return false;
+  }
+}
+
+/** Join an active Watch Party using a 6-character share code; returns the Media ID or null. */
+export async function joinWatchPartyWithCode(rawCode: string): Promise<string | null> {
+  const code = normalizeWatchPartyCode(rawCode);
+  if (!code || state.status !== "idle") return null;
+  pendingJoinFrames = [];
+  set({
+    status: "joining",
+    partyID: "",
+    isHost: false,
+    lead: false,
+    leadOffer: null,
+    joinCode: "",
+    joinCodeExpiresAtMS: 0,
+    error: "",
+    errorDetail: "",
+    notice: "",
+    noticeName: "",
+  });
+  bindPartyLifetime();
+  const gen = generation;
+  openStream();
+  try {
+    const measured = await measureClock();
+    if (gen !== generation) return null;
+    const anchor = await joinWatchPartyByCode({
+      code,
+      clockOffsetMS: Math.round(measured.offsetMS),
+      renderLatencyMS: 0,
+    });
+    if (gen !== generation) {
+      await leaveWatchParty(anchor.partyID).catch(() => {});
+      return null;
+    }
+    const buffered = pendingJoinFrames.filter((frame) => frame.groupID === anchor.partyID);
+    pendingJoinFrames = [];
+    set({ partyID: anchor.partyID });
+    for (const frame of buffered) applyFrame(frame);
+    if (!state.timeline && gen === generation) await waitForRoster(ROSTER_WAIT_MS);
+    if (gen !== generation) {
+      await leaveWatchParty(anchor.partyID).catch(() => {});
+      return null;
+    }
+    set({
+      status: "active",
+      partyID: anchor.partyID,
+      offsetMS: measured.offsetMS,
+      timeline: state.timeline ?? {
+        item: anchor.item,
+        positionMS: anchor.positionMS,
+        presentAtMS: anchor.presentAtMS,
+        paused: true,
+      },
+    });
+    keepClock(measured);
+    return state.timeline?.item ?? anchor.item;
+  } catch (err) {
+    if (gen === generation) reset(failure(err));
+    return null;
   }
 }
 

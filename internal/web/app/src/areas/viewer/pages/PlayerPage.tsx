@@ -2084,6 +2084,11 @@ function FeaturePlayer({
               onOpenChange={setPartyOpen}
               onStart={watchParty.start}
               onLeave={watchParty.leave}
+              onJoinedMedia={(item) => {
+                if (item && item !== mediaId) {
+                  navigate(mediaPath("watch", item), { state: { skipPrePlay: true } });
+                }
+              }}
             />
           )}
         </div>
