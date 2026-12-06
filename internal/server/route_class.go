@@ -165,6 +165,11 @@ var exactRouteClasses = map[string]AccessClass{
 	"POST /api/web/admin-signin":        AccessPrivateUI,
 	"POST /api/web/signin-security":     AccessPrivateUI,
 	"POST /api/setup":                   AccessPrivateUI,
+	"GET /api/web/oidc/status":          AccessPrivateUI,
+	"POST /api/web/oidc/start":          AccessPrivateUI,
+	"GET /api/web/oidc/callback":        AccessPrivateUI,
+	"POST /api/web/oidc/links":          AccessPrivateUI,
+	"DELETE /api/web/oidc/links":        AccessPrivateUI,
 
 	// Device-initiated pairing (CORE-0316).
 	"POST /api/pairing-requests":            AccessPrivateUI,

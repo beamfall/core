@@ -119,6 +119,7 @@ type Server struct {
 	subscriptionExport  subscriptionExportStore
 	subscriptionSealed  func(store.LibraryID) bool
 	profilePictures     profilePictureStore
+	oidc                *OIDCController
 	compat              *compatState
 	devBuilds           *devBuildsFile
 	compatRefusalDir    string

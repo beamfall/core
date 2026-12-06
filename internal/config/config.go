@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -176,12 +178,27 @@ type Config struct {
 	// is bound to transport RemoteAddr; proxy headers are honored only for an
 	// explicitly trusted proxy CIDR.
 	JellyfinCompat JellyfinCompatConfig
+
+	// OIDC configures first-party OpenID Connect Single Sign-On for web sign-in.
+	// Disabled by default until Enabled is true.
+	OIDC OIDCConfig
 }
 
 type JellyfinCompatConfig struct {
 	Enabled           bool
 	AllowedCIDRs      []string
 	TrustedProxyCIDRs []string
+}
+
+type OIDCConfig struct {
+	Enabled               bool
+	ProviderName          string
+	Issuer                string
+	ClientID              string
+	ClientSecret          string `json:"-"`
+	RedirectURL           string
+	Scopes                []string
+	AllowInsecureLoopback bool
 }
 
 // HardwareAccelReport is the verified-working hardware-acceleration result the
@@ -382,6 +399,10 @@ func Default() Config {
 		TrashEnabled:             true,
 		JellyfinCompat: JellyfinCompatConfig{
 			AllowedCIDRs: []string{"127.0.0.0/8", "::1/128"},
+		},
+		OIDC: OIDCConfig{
+			ProviderName: "SSO",
+			Scopes:       []string{"openid", "profile", "email"},
 		},
 	}
 }
@@ -588,6 +609,38 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	if value, ok := lookupEnv("BEAMFALL_JELLYFIN_COMPAT_TRUSTED_PROXIES"); ok {
 		cfg.JellyfinCompat.TrustedProxyCIDRs = parseList(value)
 	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_ENABLED"); ok {
+		enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_OIDC_ENABLED: %w", err)
+		}
+		cfg.OIDC.Enabled = enabled
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_PROVIDER_NAME"); ok {
+		cfg.OIDC.ProviderName = strings.TrimSpace(value)
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_ISSUER"); ok {
+		cfg.OIDC.Issuer = strings.TrimSpace(value)
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_CLIENT_ID"); ok {
+		cfg.OIDC.ClientID = strings.TrimSpace(value)
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_CLIENT_SECRET"); ok {
+		cfg.OIDC.ClientSecret = strings.TrimSpace(value)
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_REDIRECT_URL"); ok {
+		cfg.OIDC.RedirectURL = strings.TrimSpace(value)
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_SCOPES"); ok {
+		cfg.OIDC.Scopes = parseList(value)
+	}
+	if value, ok := lookupEnv("BEAMFALL_OIDC_ALLOW_INSECURE_LOOPBACK"); ok {
+		allowLoopback, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_OIDC_ALLOW_INSECURE_LOOPBACK: %w", err)
+		}
+		cfg.OIDC.AllowInsecureLoopback = allowLoopback
+	}
 	if value, ok := lookupEnv("BEAMFALL_SUBTITLE_SEARCH_PROVIDERS"); ok {
 		cfg.SubtitleSearchProviders = parseList(value)
 	}
@@ -676,6 +729,15 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	var jellyfinCompatTrustedProxiesFlag string
 	fs.StringVar(&jellyfinCompatCIDRsFlag, "jellyfin-compat-cidrs", "", "comma-separated client CIDRs allowed to reach compatibility routes")
 	fs.StringVar(&jellyfinCompatTrustedProxiesFlag, "jellyfin-compat-trusted-proxies", "", "comma-separated reverse-proxy CIDRs whose single X-Forwarded-For hop is trusted")
+	fs.BoolVar(&cfg.OIDC.Enabled, "oidc-enabled", cfg.OIDC.Enabled, "enable OpenID Connect Single Sign-On for web sign-in")
+	fs.StringVar(&cfg.OIDC.ProviderName, "oidc-provider-name", cfg.OIDC.ProviderName, "display label for the configured OIDC provider")
+	fs.StringVar(&cfg.OIDC.Issuer, "oidc-issuer", cfg.OIDC.Issuer, "OIDC provider issuer base URL (must use https unless -oidc-allow-insecure-loopback is set)")
+	fs.StringVar(&cfg.OIDC.ClientID, "oidc-client-id", cfg.OIDC.ClientID, "OIDC client identifier")
+	fs.StringVar(&cfg.OIDC.ClientSecret, "oidc-client-secret", cfg.OIDC.ClientSecret, "optional OIDC client secret for confidential clients")
+	fs.StringVar(&cfg.OIDC.RedirectURL, "oidc-redirect-url", cfg.OIDC.RedirectURL, "OIDC callback URL registered with the provider")
+	var oidcScopesFlag string
+	fs.StringVar(&oidcScopesFlag, "oidc-scopes", "", "comma-separated OIDC scopes (default openid,profile,email)")
+	fs.BoolVar(&cfg.OIDC.AllowInsecureLoopback, "oidc-allow-insecure-loopback", cfg.OIDC.AllowInsecureLoopback, "allow plain http OIDC issuer and redirect URLs on loopback hosts for local testing")
 	var subtitleSearchProvidersFlag string
 	fs.StringVar(&subtitleSearchProvidersFlag, "subtitle-search-providers", "", "comma-separated online subtitle providers to enable (opensubtitles); empty disables online subtitle search")
 	fs.StringVar(&cfg.QBittorrentURL, "qbittorrent-url", cfg.QBittorrentURL, "qBittorrent Web API base URL (empty disables ingest)")
@@ -723,6 +785,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	}
 	if jellyfinCompatTrustedProxiesFlag != "" {
 		cfg.JellyfinCompat.TrustedProxyCIDRs = parseList(jellyfinCompatTrustedProxiesFlag)
+	}
+	if oidcScopesFlag != "" {
+		cfg.OIDC.Scopes = parseList(oidcScopesFlag)
 	}
 	if fs.NArg() != 0 {
 		return Config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
@@ -858,6 +923,42 @@ func validate(cfg Config) (Config, error) {
 	}
 	if cfg.JellyfinCompat.Enabled && len(cfg.JellyfinCompat.AllowedCIDRs) == 0 {
 		return Config{}, errors.New("jellyfin compatibility mode requires at least one allowed CIDR")
+	}
+	cfg.OIDC.ProviderName = strings.TrimSpace(cfg.OIDC.ProviderName)
+	if cfg.OIDC.ProviderName == "" {
+		cfg.OIDC.ProviderName = "SSO"
+	}
+	cfg.OIDC.Issuer = strings.TrimSpace(cfg.OIDC.Issuer)
+	cfg.OIDC.ClientID = strings.TrimSpace(cfg.OIDC.ClientID)
+	cfg.OIDC.ClientSecret = strings.TrimSpace(cfg.OIDC.ClientSecret)
+	cfg.OIDC.RedirectURL = strings.TrimSpace(cfg.OIDC.RedirectURL)
+	var cleanScopes []string
+	for _, s := range cfg.OIDC.Scopes {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			cleanScopes = append(cleanScopes, s)
+		}
+	}
+	if len(cleanScopes) == 0 {
+		cleanScopes = []string{"openid", "profile", "email"}
+	}
+	cfg.OIDC.Scopes = cleanScopes
+	if cfg.OIDC.Enabled {
+		if cfg.OIDC.Issuer == "" {
+			return Config{}, errors.New("oidc-issuer is required when OIDC is enabled")
+		}
+		if cfg.OIDC.ClientID == "" {
+			return Config{}, errors.New("oidc-client-id is required when OIDC is enabled")
+		}
+		if cfg.OIDC.RedirectURL == "" {
+			return Config{}, errors.New("oidc-redirect-url is required when OIDC is enabled")
+		}
+		if err := validateOIDCEndpointURL("oidc-issuer", cfg.OIDC.Issuer, cfg.OIDC.AllowInsecureLoopback); err != nil {
+			return Config{}, err
+		}
+		if err := validateOIDCEndpointURL("oidc-redirect-url", cfg.OIDC.RedirectURL, cfg.OIDC.AllowInsecureLoopback); err != nil {
+			return Config{}, err
+		}
 	}
 	cfg.RemoteAccess.DirectHTTPS.PublicDomain = strings.TrimSpace(cfg.RemoteAccess.DirectHTTPS.PublicDomain)
 	cfg.RemoteAccess.DirectHTTPS.ACMECacheDir = strings.TrimSpace(cfg.RemoteAccess.DirectHTTPS.ACMECacheDir)
@@ -1021,4 +1122,33 @@ func decodeKey(value string) ([]byte, error) {
 		return nil, errors.New("stream token key must be at least 32 bytes")
 	}
 	return key, nil
+}
+
+func validateOIDCEndpointURL(name, rawURL string, allowInsecureLoopback bool) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("%s must be a valid URL", name)
+	}
+	if u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("%s must not include userinfo or a fragment", name)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if allowInsecureLoopback && isLoopbackHost(u.Hostname()) {
+			return nil
+		}
+		return fmt.Errorf("%s must use https unless oidc-allow-insecure-loopback is set for a loopback host", name)
+	default:
+		return fmt.Errorf("%s must use https unless oidc-allow-insecure-loopback is set for a loopback host", name)
+	}
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }

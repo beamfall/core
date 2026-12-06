@@ -1726,6 +1726,16 @@
       ]
     },
     {
+      "field": "issuewatchpartyjoincode",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "code",
+        "expiresAtMS",
+        "partyID"
+      ]
+    },
+    {
       "field": "itemstate",
       "effect": "read",
       "tier": "session",
@@ -1859,6 +1869,18 @@
       "children": [
         "groupID",
         "members"
+      ]
+    },
+    {
+      "field": "joinwatchpartybycode",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "degraded",
+        "item",
+        "partyID",
+        "positionMS",
+        "presentAtMS"
       ]
     },
     {
@@ -4325,6 +4347,15 @@
         "targetRef",
         "transcodeSpeed",
         "updatedAt"
+      ]
+    },
+    {
+      "field": "revokewatchpartyjoincode",
+      "effect": "write",
+      "tier": "session",
+      "children": [
+        "partyID",
+        "revoked"
       ]
     },
     {

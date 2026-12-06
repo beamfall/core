@@ -640,6 +640,11 @@
     "tier": "session"
   },
   {
+    "field": "issuewatchpartyjoincode",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
     "field": "itemstate",
     "effect": "read",
     "tier": "session"
@@ -681,6 +686,11 @@
   },
   {
     "field": "joingroup",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "joinwatchpartybycode",
     "effect": "write",
     "tier": "session"
   },
@@ -1486,6 +1496,11 @@
   },
   {
     "field": "revokeofflinepack",
+    "effect": "write",
+    "tier": "session"
+  },
+  {
+    "field": "revokewatchpartyjoincode",
     "effect": "write",
     "tier": "session"
   },

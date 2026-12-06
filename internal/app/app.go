@@ -51,6 +51,7 @@ import (
 	"github.com/beamfall/core/internal/nodehostd"
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/offlinepack"
+	"github.com/beamfall/core/internal/oidc"
 	"github.com/beamfall/core/internal/pairing"
 	"github.com/beamfall/core/internal/photoexport"
 	"github.com/beamfall/core/internal/playback"
@@ -1716,6 +1717,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, err
 	}
 	graphHandler.SetJellyfinCompatController(compatSettings)
+	if cfg.OIDC.Enabled {
+		oidcCtrl, err := server.NewOIDCController(oidc.ProviderConfig{
+			Issuer:                cfg.OIDC.Issuer,
+			ClientID:              cfg.OIDC.ClientID,
+			ClientSecret:          cfg.OIDC.ClientSecret,
+			RedirectURL:           cfg.OIDC.RedirectURL,
+			Scopes:                cfg.OIDC.Scopes,
+			AllowInsecureLoopback: cfg.OIDC.AllowInsecureLoopback,
+		}, cfg.OIDC.ProviderName, st, nil, nil)
+		if err != nil {
+			return nil, fmt.Errorf("configure OIDC: %w", err)
+		}
+		srv.SetOIDC(oidcCtrl)
+	}
 	srv.SetProxyTee(proxyTee.ServeProxy)
 	srv.SetRemoteArtwork(remoteArtwork)
 	playbackInfo.SetLiveStreams(liveStreamRegistrar{

@@ -845,3 +845,102 @@ func assertSameDir(t *testing.T, got, want string) {
 		t.Fatalf("directory %q is not %q", got, want)
 	}
 }
+
+func TestOIDCConfigDefaultsValidationEnvAndFlags(t *testing.T) {
+	noEnv := func(string) (string, bool) { return "", false }
+	dataDir := t.TempDir()
+
+	// Disabled by default with SSO provider label and standard scopes.
+	cfg, err := Load([]string{"--data-dir", dataDir}, noEnv)
+	if err != nil {
+		t.Fatalf("Load default: %v", err)
+	}
+	if cfg.OIDC.Enabled {
+		t.Fatal("OIDC defaulted to enabled")
+	}
+	if cfg.OIDC.ProviderName != "SSO" {
+		t.Fatalf("default OIDC.ProviderName = %q, want SSO", cfg.OIDC.ProviderName)
+	}
+	if !reflect.DeepEqual(cfg.OIDC.Scopes, []string{"openid", "profile", "email"}) {
+		t.Fatalf("default OIDC.Scopes = %v, want [openid profile email]", cfg.OIDC.Scopes)
+	}
+
+	// Enabled via env rejects missing issuer/client/redirect and non-HTTPS endpoints.
+	_, err = Load([]string{"--data-dir", dataDir}, func(k string) (string, bool) {
+		if k == "BEAMFALL_OIDC_ENABLED" {
+			return "true", true
+		}
+		return "", false
+	})
+	if err == nil {
+		t.Fatal("expected error when OIDC enabled without issuer/client/redirect")
+	}
+
+	_, err = Load([]string{
+		"--data-dir", dataDir,
+		"--oidc-enabled",
+		"--oidc-issuer", "http://sso.example.com",
+		"--oidc-client-id", "beamfall-web",
+		"--oidc-redirect-url", "https://beamfall.example.com/api/web/oidc/callback",
+	}, noEnv)
+	if err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("expected non-loopback http issuer error, got: %v", err)
+	}
+
+	// Plain http loopback refused unless --oidc-allow-insecure-loopback is set.
+	_, err = Load([]string{
+		"--data-dir", dataDir,
+		"--oidc-enabled",
+		"--oidc-issuer", "http://127.0.0.1:8080/realms/main",
+		"--oidc-client-id", "beamfall-web",
+		"--oidc-redirect-url", "http://localhost:8090/api/web/oidc/callback",
+	}, noEnv)
+	if err == nil {
+		t.Fatal("expected plain http loopback refusal without allow-insecure-loopback")
+	}
+
+	// Valid loopback configuration + env/flag overrides.
+	cfg, err = Load([]string{
+		"--data-dir", dataDir,
+		"--oidc-enabled",
+		"--oidc-provider-name", "Authentik",
+		"--oidc-issuer", "http://127.0.0.1:8080/realms/main",
+		"--oidc-client-id", "beamfall-web",
+		"--oidc-client-secret", "oidc-fixture-secret", // #nosec G101 -- test fixture
+		"--oidc-redirect-url", "http://localhost:8090/api/web/oidc/callback",
+		"--oidc-scopes", "openid,profile,email,groups",
+		"--oidc-allow-insecure-loopback",
+	}, noEnv)
+	if err != nil {
+		t.Fatalf("Load loopback OIDC: %v", err)
+	}
+	if !cfg.OIDC.Enabled || !cfg.OIDC.AllowInsecureLoopback {
+		t.Fatalf("OIDC flags not applied: %+v", cfg.OIDC)
+	}
+	if cfg.OIDC.ProviderName != "Authentik" || cfg.OIDC.ClientSecret != "oidc-fixture-secret" {
+		t.Fatalf("unexpected provider/secret: %q", cfg.OIDC.ProviderName)
+	}
+	if !reflect.DeepEqual(cfg.OIDC.Scopes, []string{"openid", "profile", "email", "groups"}) {
+		t.Fatalf("OIDC.Scopes = %v, want groups added", cfg.OIDC.Scopes)
+	}
+
+	// Valid HTTPS configuration via environment variables.
+	envMap := map[string]string{
+		"BEAMFALL_OIDC_ENABLED":       "true",
+		"BEAMFALL_OIDC_PROVIDER_NAME": "Pocket ID",
+		"BEAMFALL_OIDC_ISSUER":        "https://id.example.com",
+		"BEAMFALL_OIDC_CLIENT_ID":     "beamfall",
+		"BEAMFALL_OIDC_REDIRECT_URL":  "https://media.example.com/api/web/oidc/callback",
+		"BEAMFALL_OIDC_SCOPES":        "openid,email",
+	}
+	cfg, err = Load([]string{"--data-dir", dataDir}, func(k string) (string, bool) {
+		v, ok := envMap[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatalf("Load HTTPS OIDC env: %v", err)
+	}
+	if !cfg.OIDC.Enabled || cfg.OIDC.ProviderName != "Pocket ID" || cfg.OIDC.Issuer != "https://id.example.com" {
+		t.Fatalf("unexpected env OIDC config: %+v", cfg.OIDC)
+	}
+}

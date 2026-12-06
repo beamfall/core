@@ -481,7 +481,8 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"jobretry": {
 		{Name: "id", Kind: "string"},
 	},
-	"jobs": {},
+	"issuewatchpartyjoincode": fieldArguments["issuewatchpartyjoincode"],
+	"jobs":                    {},
 	"joingroup": {
 		{Name: "clockOffsetMS", Kind: "number", Optional: true},
 		{Name: "groupID", Kind: "string"},
@@ -914,6 +915,8 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "deviceID", Kind: "string"},
 	},
 	"issueofflinepackdownloadgrant": fieldArguments["issueofflinepackdownloadgrant"],
+	"joinwatchpartybycode":          fieldArguments["joinwatchpartybycode"],
+	"revokewatchpartyjoincode":      fieldArguments["revokewatchpartyjoincode"],
 	"revokeofflinepack": {
 		{Name: "id", Kind: "string"},
 	},
