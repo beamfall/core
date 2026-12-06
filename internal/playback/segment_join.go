@@ -56,13 +56,14 @@ func (s *Sessions) joinArtifact(ctx context.Context, h *hlsSession, dst string, 
 			return ErrArtifactChanged
 		}
 		if wait := h.joins[dst]; wait != nil {
+			cutoff := h.scratch.cutoff
 			s.mu.Unlock()
 			select {
 			case <-wait:
 				continue
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-h.scratch.cutoff:
+			case <-cutoff:
 				return ErrSessionEvicted
 			}
 		}
@@ -91,7 +92,8 @@ func (s *Sessions) joinArtifact(ctx context.Context, h *hlsSession, dst string, 
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(h.dir, ".join-*")
+	dir := h.mediaDir()
+	tmp, err := os.CreateTemp(dir, ".join-*")
 	if err != nil {
 		return err
 	}
@@ -113,7 +115,7 @@ func (s *Sessions) joinArtifact(ctx context.Context, h *hlsSession, dst string, 
 	if !live {
 		return ErrSessionEvicted
 	}
-	err = os.Rename(tmp.Name(), filepath.Join(h.dir, rel))
+	err = os.Rename(tmp.Name(), filepath.Join(dir, rel))
 	s.mu.Lock()
 	live = h.state == sessionRunning
 	s.mu.Unlock()
