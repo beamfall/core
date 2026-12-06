@@ -10,5 +10,7 @@
 
 ## 3. Verification
 
-- [ ] Run strict OpenSpec, focused/race tests and affected/full gates.
-- [ ] Keep the PR draft until plugin-livetv publishes the reviewed provider release.
+- [x] Run strict OpenSpec and focused direct/App Store/race tests.
+- [ ] Run affected and full repository gates.
+- [x] Consume the reviewed public `plugin-livetv` v0.0.4 release.
+- [ ] Keep the PR draft until the remaining policy and end-to-end integration blockers are resolved.
