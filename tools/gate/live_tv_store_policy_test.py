@@ -209,6 +209,8 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             "TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely",
             "TestLiveRegistrationCloseClearsSecrets",
             "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
+            "TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary",
+            "TestLiveReadV1SniffPreservesShortBinaryBody",
         )
         with (self.core / "internal/playback/live_source_integration_test.go").open("a") as proof:
             for test in required_tests:

@@ -46,7 +46,8 @@ aggregate origin-header ceiling and the stored locator limit (1024 bytes). Live 
 refuse document and playlist content types, including the `audio/mpegurl` and `audio/x-mpegurl` HLS
 aliases, so an origin playlist cannot move provider segment addresses back into the client. Request
 cancellation SHALL reach provider resolution and origin fetch. Core SHALL also sniff a bounded
-origin prefix and refuse M3U/PLS signatures or a leading origin URL even under an audio/video MIME.
+origin prefix incrementally, accepting as soon as a decisive binary byte arrives, and refuse
+M3U/PLS, XML ASX/SMIL or a leading origin URL even under an audio/video MIME.
 
 #### Scenario: Tune limit reached
 

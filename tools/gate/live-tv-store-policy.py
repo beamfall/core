@@ -94,6 +94,8 @@ def live_runtime_evidence(core: Path) -> None:
         "TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely",
         "TestLiveRegistrationCloseClearsSecrets",
         "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
+        "TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary",
+        "TestLiveReadV1SniffPreservesShortBinaryBody",
     )
     for test in required_tests:
         require(

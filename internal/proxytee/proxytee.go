@@ -1081,7 +1081,9 @@ func liveProxyContentType(raw string) (string, bool) {
 	case "application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
 		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
 		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl",
-		"audio/m3u", "audio/x-m3u", "audio/scpls", "audio/x-scpls":
+		"audio/m3u", "audio/x-m3u", "audio/scpls", "audio/x-scpls",
+		"application/smil", "application/smil+xml", "video/smil",
+		"application/vnd.ms-asf", "video/x-ms-asf":
 		return "", false
 	}
 	allowed := mediaType == "application/octet-stream" || mediaType == "application/ogg" ||
@@ -1101,18 +1103,83 @@ type bufferedOriginBody struct {
 // buffered for an accepted stream, so sniffing consumes no client-visible byte.
 func liveProxyMediaBody(body io.ReadCloser) (io.ReadCloser, bool) {
 	reader := bufio.NewReaderSize(body, livePlaylistSniffBytes)
-	prefix, err := reader.Peek(livePlaylistSniffBytes)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
-		return body, false
+	for size := 1; size <= livePlaylistSniffBytes; size++ {
+		prefix, err := reader.Peek(size)
+		final := errors.Is(err, io.EOF)
+		if err != nil && !final && !errors.Is(err, bufio.ErrBufferFull) {
+			return body, false
+		}
+		switch classifyLivePrefix(prefix, final) {
+		case livePrefixMedia:
+			return &bufferedOriginBody{Reader: reader, Closer: body}, true
+		case livePrefixPlaylist:
+			return body, false
+		}
+		if final {
+			return body, false
+		}
 	}
-	normalized := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(string(prefix), "\ufeff")))
-	firstLine, _, _ := strings.Cut(normalized, "\n")
-	firstLine = strings.TrimSpace(strings.TrimSuffix(firstLine, "\r"))
-	if strings.HasPrefix(normalized, "#extm3u") || strings.HasPrefix(normalized, "[playlist]") ||
-		strings.HasPrefix(firstLine, "http://") || strings.HasPrefix(firstLine, "https://") {
-		return body, false
+	return body, false
+}
+
+type livePrefixDecision uint8
+
+const (
+	livePrefixUndecided livePrefixDecision = iota
+	livePrefixMedia
+	livePrefixPlaylist
+)
+
+func classifyLivePrefix(prefix []byte, final bool) livePrefixDecision {
+	raw := string(prefix)
+	const bom = "\ufeff"
+	if len(raw) < len(bom) && strings.HasPrefix(bom, raw) {
+		if final {
+			return livePrefixPlaylist
+		}
+		return livePrefixUndecided
 	}
-	return &bufferedOriginBody{Reader: reader, Closer: body}, true
+	raw = strings.TrimPrefix(raw, bom)
+	trimmed := strings.TrimLeft(raw, " \t\r\n")
+	if trimmed == "" {
+		if final {
+			return livePrefixPlaylist
+		}
+		return livePrefixUndecided
+	}
+	for _, value := range []byte(trimmed) {
+		if value == '\t' || value == '\n' || value == '\r' || value >= 0x20 && value <= 0x7e {
+			continue
+		}
+		return livePrefixMedia
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "<") {
+		// XML is a document, not live media. This includes XML declarations,
+		// ASX and SMIL even when the origin lies with an audio/video MIME.
+		return livePrefixPlaylist
+	}
+	for _, signature := range []string{"#extm3u", "[playlist]", "http://", "https://"} {
+		if strings.HasPrefix(lower, signature) {
+			return livePrefixPlaylist
+		}
+		if strings.HasPrefix(signature, lower) {
+			if final {
+				return livePrefixPlaylist
+			}
+			return livePrefixUndecided
+		}
+	}
+	if strings.Contains(lower, "\n") || len(prefix) >= livePlaylistSniffBytes {
+		// A bounded all-text line set is a relative M3U/PLS-style document.
+		return livePrefixPlaylist
+	}
+	if final {
+		// Preserve short finite test/canary payloads that have no document
+		// marker. Real media normally becomes binary before this branch.
+		return livePrefixMedia
+	}
+	return livePrefixUndecided
 }
 
 // canonicalLiveContentRange accepts only the byte-range response shape Core

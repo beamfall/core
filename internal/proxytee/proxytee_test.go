@@ -1611,6 +1611,8 @@ func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
 		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl",
 		"audio/m3u", "audio/x-m3u", "audio/scpls", "audio/x-scpls",
+		"application/smil", "application/smil+xml", "video/smil",
+		"application/vnd.ms-asf", "video/x-ms-asf",
 	} {
 		t.Run(contentType, func(t *testing.T) {
 			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
@@ -1632,6 +1634,9 @@ func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
 		"extended m3u": "\ufeff  #EXTM3U\n" + secretOrigin,
 		"pls":          " [playlist]\nFile1=" + secretOrigin,
 		"bare URL":     "  " + secretOrigin + "\n",
+		"relative m3u": "segment-one.ts\nsegment-two.ts\n",
+		"xml asx":      `<?xml version="1.0"?><ASX><Entry><Ref href="` + secretOrigin + `"/></Entry></ASX>`,
+		"xml smil":     `<SMIL><body><video src="` + secretOrigin + `"/></body></SMIL>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
@@ -1644,6 +1649,42 @@ func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
 				t.Fatalf("disguised playlist proxy = %d %q", rec.Code, rec.Body.String())
 			}
 		})
+	}
+}
+
+type decisiveBinaryBody struct{ reads int }
+
+func (b *decisiveBinaryBody) Read(p []byte) (int, error) {
+	b.reads++
+	if b.reads == 1 {
+		p[0] = 0xff
+		return 1, nil
+	}
+	return 0, errors.New("sniff read past decisive binary byte")
+}
+
+func (*decisiveBinaryBody) Close() error { return nil }
+
+func TestLiveReadV1SniffDoesNotReadAheadAfterDecisiveBinary(t *testing.T) {
+	body := &decisiveBinaryBody{}
+	buffered, ok := liveProxyMediaBody(body)
+	if !ok || body.reads != 1 {
+		t.Fatalf("binary sniff accepted=%v reads=%d, want true/1", ok, body.reads)
+	}
+	if err := buffered.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLiveReadV1SniffPreservesShortBinaryBody(t *testing.T) {
+	want := []byte{'G', 0x00}
+	buffered, ok := liveProxyMediaBody(io.NopCloser(strings.NewReader(string(want))))
+	if !ok {
+		t.Fatal("short binary body was refused")
+	}
+	got, err := io.ReadAll(buffered)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("short binary body = %v, %v", got, err)
 	}
 }
 
