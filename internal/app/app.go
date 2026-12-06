@@ -1605,6 +1605,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		_, err := offlinePacks.HandleExpireJob(ctx)
 		return jobs.Result{}, err
 	})
+	jobRegistry.Register(offlinepack.ReclaimWatchedJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		_, err := offlinePacks.HandleReclaimWatchedJob(ctx)
+		return jobs.Result{}, err
+	})
 	// Bulk photo export (ADR-0045 §2.9 mode 2): a job-substrate job that emits
 	// every byte-exact original for a Custodial Library plus a Takeout-style
 	// sidecar manifest, so a Profile's own photo data exports elsewhere. The
@@ -4426,6 +4430,7 @@ func registerBuiltInSchedules(ctx context.Context, st *store.Store, service *sch
 	// backup. DedupeKey-deduped like every seeded Schedule.
 	service.Register(singleJobSchedule(eventsCompactionJobKind, schedulepkg.Daily(3, 30)))
 	service.Register(singleJobSchedule(offlinepack.ExpireJobKind, schedulepkg.Daily(3, 45)))
+	service.Register(singleJobSchedule(offlinepack.ReclaimWatchedJobKind, schedulepkg.Daily(4, 15)))
 	// Subtitle offset-nudge sweep: WEEKLY, not daily. The retention
 	// window is store.SubtitleOffsetRetention (a year of disuse) and the rows are a
 	// few dozen bytes each, so a daily pass would be churn against a table that

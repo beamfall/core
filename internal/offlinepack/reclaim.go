@@ -9,7 +9,7 @@ import (
 
 // ReclaimWatchedJobKind identifies the background job that revokes and sweeps
 // watched Offline Packs for opted-in profiles.
-const ReclaimWatchedJobKind = "offline_pack.reclaim_watched"
+const ReclaimWatchedJobKind store.JobKind = "offline-pack-reclaim-watched"
 
 // ReclaimWatched revokes any ready Offline Pack owned by profileID whose every
 // frozen item is marked watched by profileID, then sweeps terminal pack files

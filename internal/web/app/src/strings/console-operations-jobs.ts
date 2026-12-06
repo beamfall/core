@@ -31,6 +31,7 @@ export const consoleOperationsJobsStrings = {
       "Queues missing composed renditions for libraries whose plugin composes pictures.",
     jobKindDescOfflinePackBuild: "Packages media into an Offline Pack for download.",
     jobKindDescOfflinePackExpire: "Removes expired Offline Packs.",
+    jobKindDescOfflinePackReclaimWatched: "Revokes watched Offline Packs for opted-in profiles.",
     jobKindDescPhotoExport: "Exports photos in bulk.",
     jobKindDescConvertManagedFile: "Converts a media file into a managed file.",
     jobKindDescSubtitleOffsetPrune:
@@ -92,6 +93,7 @@ export const consoleOperationsJobsStrings = {
       "Met en file les versions composées manquantes pour les bibliothèques dont le plugin compose des images.",
     jobKindDescOfflinePackBuild: "Regroupe des médias dans un pack hors ligne à télécharger.",
     jobKindDescOfflinePackExpire: "Supprime les packs hors ligne expirés.",
+    jobKindDescOfflinePackReclaimWatched: "Révoque les packs hors ligne vus des profils inscrits.",
     jobKindDescPhotoExport: "Exporte des photos par lot.",
     jobKindDescConvertManagedFile: "Convertit un fichier multimédia en fichier géré.",
     jobKindDescSubtitleOffsetPrune:
@@ -151,6 +153,7 @@ export const consoleOperationsJobsStrings = {
       "Reiht fehlende zusammengesetzte Versionen für Bibliotheken ein, deren Plugin Bilder zusammensetzt.",
     jobKindDescOfflinePackBuild: "Packt Medien in ein Offline-Paket zum Herunterladen.",
     jobKindDescOfflinePackExpire: "Entfernt abgelaufene Offline-Pakete.",
+    jobKindDescOfflinePackReclaimWatched: "Widerruft gesehene Offline-Pakete aktivierter Profile.",
     jobKindDescPhotoExport: "Exportiert Fotos gesammelt.",
     jobKindDescConvertManagedFile: "Konvertiert eine Mediendatei in eine verwaltete Datei.",
     jobKindDescSubtitleOffsetPrune:
@@ -212,6 +215,7 @@ export const consoleOperationsJobsStrings = {
     jobKindDescOfflinePackBuild:
       "Empaqueta contenido multimedia en un paquete sin conexión para descargar.",
     jobKindDescOfflinePackExpire: "Elimina los paquetes sin conexión caducados.",
+    jobKindDescOfflinePackReclaimWatched: "Revoca paquetes vistos de perfiles suscritos.",
     jobKindDescPhotoExport: "Exporta fotos en bloque.",
     jobKindDescConvertManagedFile: "Convierte un archivo multimedia en un archivo gestionado.",
     jobKindDescSubtitleOffsetPrune:
@@ -270,6 +274,7 @@ export const consoleOperationsJobsStrings = {
       "Coloca na fila as versões compostas que faltam nas bibliotecas cujo plugin compõe imagens.",
     jobKindDescOfflinePackBuild: "Empacota mídias em um pacote offline para download.",
     jobKindDescOfflinePackExpire: "Remove pacotes offline expirados.",
+    jobKindDescOfflinePackReclaimWatched: "Revoga pacotes assistidos de perfis ativados.",
     jobKindDescPhotoExport: "Exporta fotos em lote.",
     jobKindDescConvertManagedFile: "Converte um arquivo de mídia em um arquivo gerenciado.",
     jobKindDescSubtitleOffsetPrune:
