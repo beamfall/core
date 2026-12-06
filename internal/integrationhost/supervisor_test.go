@@ -1,7 +1,9 @@
 package integrationhost
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net"
@@ -17,6 +19,136 @@ import (
 	"github.com/beamfall/core/internal/causation"
 	"github.com/beamfall/core/internal/store"
 )
+
+func TestFixtureWorkerDoesNotImportCoreServerPackages(t *testing.T) {
+	const fixturePackage = "github.com/beamfall/core/internal/integrationhost/testdata/fixtureworker"
+	cmd := exec.Command("go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", "./testdata/fixtureworker")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("list isolation fixture dependencies: %v\n%s", err, out)
+	}
+	for _, dependency := range strings.Fields(string(out)) {
+		if dependency != fixturePackage {
+			t.Fatalf("isolation fixture has non-standard transitive dependency %q", dependency)
+		}
+	}
+	if !strings.Contains(string(out), fixturePackage) {
+		t.Fatalf("isolation fixture dependency list omitted its main package:\n%s", out)
+	}
+}
+
+func TestFixtureWorkerRejectsMalformedNegotiationResponses(t *testing.T) {
+	cases := map[string]func(net.Conn) error{
+		"zero-length frame": func(conn net.Conn) error {
+			var length [4]byte
+			_, err := conn.Write(length[:])
+			return err
+		},
+		"oversized frame": func(conn net.Conn) error {
+			var length [4]byte
+			binary.BigEndian.PutUint32(length[:], maxFrameBytes+1)
+			_, err := conn.Write(length[:])
+			return err
+		},
+		"duplicate selected version": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"selectedVersion":2,"selectedVersion":1,"capabilities":[]}`))
+		},
+		"missing selected version": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"capabilities":[]}`))
+		},
+		"missing capabilities": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"selectedVersion":2}`))
+		},
+		"null capabilities": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"selectedVersion":2,"capabilities":null}`))
+		},
+		"unoffered capabilities": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"selectedVersion":2,"capabilities":["unexpected"]}`))
+		},
+		"ambiguous error and ack": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"error":"no overlap","selectedVersion":2,"capabilities":[]}`))
+		},
+		"trailing JSON": func(conn net.Conn) error {
+			return writeFrame(conn, []byte(`{"selectedVersion":2,"capabilities":[]} {}`))
+		},
+	}
+	for name, respond := range cases {
+		t.Run(name, func(t *testing.T) {
+			output, err := runFixtureNegotiationProbe(t, respond)
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
+				t.Fatalf("malformed response worker error = %v, output %q; want exit 2", err, output)
+			}
+			if !strings.Contains(output, "ERR: handshake rejected:") {
+				t.Fatalf("malformed response output = %q", output)
+			}
+		})
+	}
+}
+
+func runFixtureNegotiationProbe(t *testing.T, respond func(net.Conn) error) (string, error) {
+	t.Helper()
+	socketDir, err := os.MkdirTemp("", "bf-fixture-probe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+	socketPath := filepath.Join(socketDir, "host.sock")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	if unixListener, ok := listener.(*net.UnixListener); ok {
+		_ = unixListener.SetDeadline(time.Now().Add(5 * time.Second))
+	}
+	tokenR, tokenW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tokenR.Close() }()
+	defer func() { _ = tokenW.Close() }()
+	// #nosec G204 -- fixtureWorkerPath is the TestMain-built binary and socketPath is test-owned.
+	cmd := exec.Command(fixtureWorkerPath, "--host-api-socket", socketPath)
+	cmd.Env = []string{}
+	cmd.ExtraFiles = []*os.File{tokenR}
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	_ = tokenR.Close()
+	if _, err := tokenW.WriteString("fixture-token"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tokenW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := listener.Accept()
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("accept fixture negotiation: %v (output %q)", err, output.String())
+	}
+	if _, err := readFrame(conn); err != nil {
+		_ = conn.Close()
+		t.Fatalf("read fixture offer: %v", err)
+	}
+	if err := respond(conn); err != nil {
+		_ = conn.Close()
+		t.Fatalf("write hostile negotiation response: %v", err)
+	}
+	_ = conn.Close()
+	err = cmd.Wait()
+	return output.String(), err
+}
 
 // mustJSONBytes marshals a value for a test frame.
 func mustJSONBytes(v any) []byte {
