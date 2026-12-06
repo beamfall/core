@@ -392,10 +392,10 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 
 func TestClientIPRejectsMultipleXForwardedForHeaders(t *testing.T) {
 	handler, err := New(Config{
-		Enabled:        true,
-		AllowedCIDRs:   []string{"10.0.0.0/8"},
-		TrustedProxies: []string{"127.0.0.1/32"},
-		SetupRequired:  func() bool { return false },
+		Enabled:           true,
+		AllowedCIDRs:      []string{"10.0.0.0/8"},
+		TrustedProxyCIDRs: []string{"127.0.0.1/32"},
+		SetupRequired:     func() bool { return false },
 	}, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
