@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -215,6 +216,38 @@ func TestClientSuccessfulOriginEchoFailsClosed(t *testing.T) {
 	body, err := client.FetchProviderDocument(t.Context(), string(accountPurpose), nil)
 	if body != nil || !errors.Is(err, ErrRequestFailed) || strings.Contains(fmt.Sprint(err), origin) {
 		t.Fatalf("unsafe origin-reflecting result %q, %v", body, err)
+	}
+}
+
+func TestClientSuccessfulTransformedSecretEchoFailsClosed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		secret string
+		body   string
+	}{
+		"URL path escaped direct source": {
+			secret: "secret with spaces",
+			body:   `{"user_info":{"auth":1},"direct_source":"https://cdn.example/live/secret%20with%20spaces/channel"}`,
+		},
+		"XML entity in structured field": {
+			secret: "a&b",
+			body:   `{"user_info":{"auth":1},"note":"a&#x26;b"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+
+			_, _, client := integrationClient(t, scrape.New(scrape.WithInsecureLoopback()), integrationSecrets{
+				epoch: 1, values: map[string]string{"username-ref": "alice", "password-ref": tc.secret},
+			}, integrationIssueSpec(server.URL, 1, 1024))
+			body, err := client.FetchProviderDocument(t.Context(), string(accountPurpose), nil)
+			if body != nil || !errors.Is(err, ErrRequestFailed) || strings.Contains(fmt.Sprint(err), tc.secret) {
+				t.Fatalf("unsafe transformed-secret result %q, %v", body, err)
+			}
+		})
 	}
 }
 

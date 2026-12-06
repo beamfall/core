@@ -346,6 +346,22 @@ func TestCapabilityRejectsSuccessfulSecretReflection(t *testing.T) {
 			password: "alice",
 			body:     []byte(`{"user_info":{"username":"a\u006cice","auth":1}}`),
 		},
+		"URL path escape": {
+			password: "secret with spaces",
+			body:     []byte(`{"direct_source":"https://cdn.example/live/secret%20with%20spaces/channel"}`),
+		},
+		"URL query escape": {
+			password: "secret with spaces",
+			body:     []byte(`{"direct_source":"https://cdn.example/live?token=secret+with+spaces"}`),
+		},
+		"XML named entity": {
+			password: "a&b",
+			body:     []byte(`<account password="a&amp;b"/>`),
+		},
+		"XML numeric entity": {
+			password: "a&b",
+			body:     []byte(`<account password="a&#x26;b"/>`),
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			transport := &fakeTransport{response: tc.body}
@@ -364,6 +380,31 @@ func TestCapabilityRejectsSuccessfulSecretReflection(t *testing.T) {
 			}
 			assertBudgetsReleased(t, service)
 		})
+	}
+}
+
+func TestResponseReflectsAuthorityLargeEscapedNonMatch(t *testing.T) {
+	const responseBytes = 4 << 20
+	body := []byte(`{"value":"` + strings.Repeat(`\u0061`, responseBytes/6) + `"}`)
+	if len(body) > maxResponseBytes {
+		t.Fatalf("fixture exceeded response cap: %d", len(body))
+	}
+	resolved := map[string]string{"password": strings.Repeat("n", maxValueBytes)}
+	if responseReflectsAuthority(body, resolved, "https://provider.example") {
+		t.Fatal("large non-matching escaped response was rejected")
+	}
+}
+
+func BenchmarkResponseReflectsAuthorityLargeEscapedNonMatch(b *testing.B) {
+	const responseBytes = maxResponseBytes - 64
+	body := []byte(`{"value":"` + strings.Repeat(`\u0061`, responseBytes/6) + `"}`)
+	resolved := map[string]string{"password": strings.Repeat("n", maxValueBytes)}
+	b.SetBytes(int64(len(body)))
+	b.ReportAllocs()
+	for b.Loop() {
+		if responseReflectsAuthority(body, resolved, "https://provider.example") {
+			b.Fatal("large non-matching escaped response was rejected")
+		}
 	}
 }
 

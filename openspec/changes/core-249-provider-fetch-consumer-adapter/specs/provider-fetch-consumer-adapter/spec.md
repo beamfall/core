@@ -15,10 +15,17 @@ schema, secret reference, resolved secret, transport request or receipt.
 
 #### Scenario: Successful response reflects provider authority
 
-- **WHEN** a 2xx response echoes a resolved secret or the exact provider origin, including a
-  JSON-escaped representation such as an Xtream-compatible `server_info.url`
+- **WHEN** a 2xx response echoes a resolved secret or the exact provider origin, including JSON,
+  bounded URL path/query or XML/HTML entity transformations such as an Xtream-compatible
+  `server_info.url` or credential-bearing `direct_source`
 - **THEN** Core rejects the whole response before bytes reach the plugin and returns only the fixed
   request failure
+
+#### Scenario: Large escaped response does not amplify scan work
+
+- **WHEN** a bounded response contains a large non-matching escaped string
+- **THEN** Core folds each body or decoded token once and uses bounded linear substring searches,
+  without response-by-candidate-length rescanning
 
 ### Requirement: Core validates receipts at the composition boundary
 

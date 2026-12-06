@@ -16,10 +16,12 @@ transport policy.
 - Validate the internal receipt's purpose, decision, byte count, duration and keyed origin
   commitment before returning bytes; map every failure to one fixed secret-blind error.
 - Reject successful bodies that reflect any resolved secret or the bound provider origin, including
-  JSON-escaped Xtream-compatible `server_info.url` values, before projecting bytes to a plugin.
+  JSON escapes, bounded URL path/query encoding, XML/HTML entities and Xtream-compatible
+  `server_info.url` values, before projecting bytes to a plugin.
 - Add real synthetic-endpoint integration coverage for account, category, catalogue and XMLTV
   purposes plus empty/stale/revoked capability, redirect, private-peer, successful secret/origin
-  reflection, leak, cancellation and resource-limit failures.
+  reflection and transformation, leak, cancellation and resource-limit failures; keep the escaped
+  response scan linear under the response cap.
 - Keep the adapter uncomposed in production until owner configuration, keyed identity, pagination,
   tagged SDK adoption and independent activation review land.
 

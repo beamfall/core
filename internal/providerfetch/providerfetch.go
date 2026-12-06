@@ -10,8 +10,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"mime"
 	"net"
@@ -38,6 +40,9 @@ const (
 	maxOwnerActive    = 8
 	maxOriginActive   = 8
 	commitmentKeySize = 32
+	// Structured fallback decoding is only a reflection guard, not a provider
+	// parser. A closed depth bound prevents attacker-selected decoder stacks.
+	maxAuthorityTransformDepth = 128
 )
 
 var (
@@ -339,9 +344,13 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 		AllowedContentTypes: append([]string(nil), state.schema.AllowedContentTypes...), MaxResponseBytes: state.schema.MaxResponseBytes,
 	})
 	duration := s.now().Sub(started)
-	reflectedAuthority := responseReflectsAuthority(data, resolved, capability.binding.Origin)
+	requestFailed := fetchErr != nil || requestCtx.Err() != nil || int64(len(data)) > state.schema.MaxResponseBytes
+	reflectedAuthority := false
+	if !requestFailed {
+		reflectedAuthority = responseReflectsAuthority(data, resolved, capability.binding.Origin)
+	}
 	clearMap(query)
-	if fetchErr != nil || requestCtx.Err() != nil || int64(len(data)) > state.schema.MaxResponseBytes || reflectedAuthority {
+	if requestFailed || reflectedAuthority {
 		return nil, Receipt{}, ErrRequestFailed
 	}
 	return data, Receipt{OriginCommitment: s.originCommitment(capability.binding.Origin), Purpose: purpose, Decision: "allowed", ByteCount: int64(len(data)), DurationMillis: boundedDuration(duration, state.schema.Timeout)}, nil
@@ -561,20 +570,33 @@ func validSecretValue(value string) bool {
 
 // responseReflectsAuthority prevents a successful upstream body from becoming
 // an authority-exfiltration path. Raw and encoder-standard comparisons cover
-// normal JSON, XML and text echoes cheaply. If the body contains escapes, one
-// streaming JSON token pass also covers equivalent slash and Unicode escape
-// spellings without retaining a decoded response tree.
+// normal JSON, XML and text echoes cheaply. When transformation markers are
+// present, bounded streaming JSON/XML token passes cover equivalent slash,
+// Unicode, URL path/query and entity spellings without retaining a decoded
+// response tree. Bodies above the purpose response cap never reach this scan.
 //
 // Any match fails the whole request: returning a partially redacted provider
 // document would make its schema and signature semantics ambiguous.
 func responseReflectsAuthority(data []byte, resolved map[string]string, origin string) bool {
 	for _, secret := range resolved {
-		if bytes.Contains(data, []byte(secret)) {
-			return true
-		}
 		encoded, err := json.Marshal(secret)
-		if err == nil && len(encoded) > 2 && bytes.Contains(data, encoded[1:len(encoded)-1]) {
-			return true
+		variants := make([]string, 0, 5)
+		for _, variant := range []string{secret, url.PathEscape(secret), url.QueryEscape(secret), html.EscapeString(secret)} {
+			variants = appendUniqueString(variants, variant)
+		}
+		if err == nil && len(encoded) > 2 {
+			variants = appendUniqueString(variants, string(encoded[1:len(encoded)-1]))
+		}
+		for _, variant := range variants {
+			if bytes.Contains(data, []byte(variant)) {
+				return true
+			}
+			if strings.Contains(variant, "%") {
+				folded := lowerPercentEscapes(variant)
+				if folded != variant && bytes.Contains(data, []byte(folded)) {
+					return true
+				}
+			}
 		}
 	}
 
@@ -582,43 +604,142 @@ func responseReflectsAuthority(data []byte, resolved map[string]string, origin s
 	if err != nil {
 		return true
 	}
-	candidates := []string{origin, parsed.Host, parsed.Hostname()}
+	candidates := make([]string, 0, 3)
+	for _, candidate := range []string{origin, parsed.Host, parsed.Hostname()} {
+		candidates = appendUniqueString(candidates, strings.ToLower(candidate))
+	}
 	foldedData := lowerASCII(data)
 	for _, candidate := range candidates {
-		candidate = strings.ToLower(candidate)
 		if candidate != "" && (bytes.Contains(foldedData, []byte(candidate)) ||
 			bytes.Contains(foldedData, []byte(strings.ReplaceAll(candidate, "/", `\/`)))) {
 			return true
 		}
 	}
-	if !bytes.ContainsRune(data, '\\') {
-		return false
+
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') &&
+		(bytes.ContainsRune(data, '\\') || bytes.ContainsAny(data, "%+&")) {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		depth := 0
+		for {
+			token, err := decoder.Token()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return true
+			}
+			if delimiter, ok := token.(json.Delim); ok {
+				switch delimiter {
+				case '{', '[':
+					depth++
+					if depth > maxAuthorityTransformDepth {
+						return true
+					}
+				case '}', ']':
+					depth--
+				}
+			}
+			if value, ok := token.(string); ok && transformedStringReflectsAuthority(value, resolved, candidates) {
+				return true
+			}
+		}
 	}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	for {
-		token, err := decoder.Token()
-		if errors.Is(err, io.EOF) {
-			return false
-		}
-		if err != nil {
-			return false
-		}
-		value, ok := token.(string)
-		if !ok {
-			continue
-		}
-		for _, secret := range resolved {
-			if strings.Contains(value, secret) {
+	if len(trimmed) > 0 && trimmed[0] == '<' && bytes.ContainsAny(data, "%+&") {
+		decoder := xml.NewDecoder(bytes.NewReader(data))
+		depth := 0
+		for {
+			token, err := decoder.Token()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
 				return true
 			}
-		}
-		for _, candidate := range candidates {
-			if candidate != "" && containsASCIIFold([]byte(value), []byte(candidate)) {
-				return true
+			switch value := token.(type) {
+			case xml.CharData:
+				if transformedStringReflectsAuthority(string(value), resolved, candidates) {
+					return true
+				}
+			case xml.StartElement:
+				depth++
+				if depth > maxAuthorityTransformDepth {
+					return true
+				}
+				for _, attribute := range value.Attr {
+					if transformedStringReflectsAuthority(attribute.Value, resolved, candidates) {
+						return true
+					}
+				}
+			case xml.EndElement:
+				depth--
 			}
 		}
 	}
+	return false
+}
+
+func transformedStringReflectsAuthority(value string, resolved map[string]string, origins []string) bool {
+	if stringReflectsAuthority(value, resolved, origins) {
+		return true
+	}
+	if strings.Contains(value, "%") {
+		if decoded, err := url.PathUnescape(value); err == nil && decoded != value && stringReflectsAuthority(decoded, resolved, origins) {
+			return true
+		}
+	}
+	if strings.ContainsAny(value, "%+") {
+		if decoded, err := url.QueryUnescape(value); err == nil && decoded != value && stringReflectsAuthority(decoded, resolved, origins) {
+			return true
+		}
+	}
+	if strings.Contains(value, "&") {
+		if decoded := html.UnescapeString(value); decoded != value && stringReflectsAuthority(decoded, resolved, origins) {
+			return true
+		}
+	}
+	return false
+}
+
+func stringReflectsAuthority(value string, resolved map[string]string, origins []string) bool {
+	for _, secret := range resolved {
+		if strings.Contains(value, secret) {
+			return true
+		}
+	}
+	folded := lowerASCII([]byte(value))
+	for _, origin := range origins {
+		if origin != "" && bytes.Contains(folded, []byte(origin)) {
+			return true
+		}
+	}
+	return false
+}
+
+func lowerPercentEscapes(value string) string {
+	folded := []byte(value)
+	for index := 0; index+2 < len(folded); index++ {
+		if folded[index] != '%' {
+			continue
+		}
+		for offset := 1; offset <= 2; offset++ {
+			if folded[index+offset] >= 'A' && folded[index+offset] <= 'F' {
+				folded[index+offset] += 'a' - 'A'
+			}
+		}
+		index += 2
+	}
+	return string(folded)
+}
+
+func appendUniqueString(values []string, value string) []string {
+	for _, existing := range values {
+		if existing == value {
+			return values
+		}
+	}
+	return append(values, value)
 }
 
 // lowerASCII returns data without allocating when it is already folded. Origin
@@ -638,32 +759,6 @@ func lowerASCII(data []byte) []byte {
 		return folded
 	}
 	return data
-}
-
-func containsASCIIFold(data, wanted []byte) bool {
-	if len(wanted) == 0 || len(wanted) > len(data) {
-		return false
-	}
-	for start := 0; start <= len(data)-len(wanted); start++ {
-		matched := true
-		for offset := range wanted {
-			left, right := data[start+offset], wanted[offset]
-			if left >= 'A' && left <= 'Z' {
-				left += 'a' - 'A'
-			}
-			if right >= 'A' && right <= 'Z' {
-				right += 'a' - 'A'
-			}
-			if left != right {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) originCommitment(origin string) string {
