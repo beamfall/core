@@ -237,7 +237,7 @@ func (s *EncryptedStore) openLockFile() (*os.File, error) {
 		_ = file.Close()
 		return nil, ErrStoreUnavailable
 	}
-	if err := file.Chmod(0o600); err != nil {
+	if err := secureRootFile(s.root, persistLockName, file); err != nil {
 		_ = file.Close()
 		return nil, ErrStoreUnavailable
 	}
@@ -261,7 +261,7 @@ func (s *EncryptedStore) loadLocked(ctx context.Context) (DurableState, int, err
 		return DurableState{}, 0, ErrStoreCorrupt
 	}
 	info, err := file.Stat()
-	if err != nil || !os.SameFile(pathInfo, info) || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() <= int64(persistHeaderBytes+persistNonceBytes) || info.Size() > maxPersistedBytes {
+	if err != nil || !os.SameFile(pathInfo, info) || !info.Mode().IsRegular() || validatePrivateFile(file) != nil || info.Size() <= int64(persistHeaderBytes+persistNonceBytes) || info.Size() > maxPersistedBytes {
 		return DurableState{}, 0, ErrStoreCorrupt
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, maxPersistedBytes+1))
@@ -318,7 +318,7 @@ func (s *EncryptedStore) writeLocked(ctx context.Context, state DurableState) er
 			_ = s.root.Remove(tmp)
 		}
 	}()
-	if err := file.Chmod(0o600); err != nil {
+	if err := secureRootFile(s.root, tmp, file); err != nil {
 		return ErrStoreUnavailable
 	}
 	if _, err := file.Write(raw); err != nil {
@@ -327,19 +327,19 @@ func (s *EncryptedStore) writeLocked(ctx context.Context, state DurableState) er
 	if err := file.Sync(); err != nil {
 		return ErrStoreUnavailable
 	}
-	if err := file.Close(); err != nil {
-		return ErrStoreUnavailable
-	}
 	if s.beforeRename != nil {
 		s.beforeRename()
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.Join(ErrStoreUnavailable, err)
 	}
-	if err := s.root.Rename(tmp, persistFileName); err != nil {
+	if err := publishRootFile(s.root, tmp, persistFileName); err != nil {
 		return ErrStoreUnavailable
 	}
 	remove = false
+	if err := file.Close(); err != nil {
+		return ErrCommitUncertain
+	}
 	if err := s.syncRoot(s.root); err != nil {
 		return ErrCommitUncertain
 	}
@@ -585,15 +585,6 @@ func encodeTempName(value []byte) string {
 	return string(result)
 }
 
-func syncRoot(root *os.Root) error {
-	dir, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	err = dir.Sync()
-	return errors.Join(err, dir.Close())
-}
-
 func mkdirRootDirectory(root *os.Root, name string) error {
 	err := root.Mkdir(name, 0o700)
 	if err != nil && !errors.Is(err, os.ErrExist) {
@@ -603,5 +594,5 @@ func mkdirRootDirectory(root *os.Root, name string) error {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return ErrStoreUnavailable
 	}
-	return root.Chmod(name, 0o700)
+	return secureRootDirectory(root, name)
 }

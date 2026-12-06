@@ -76,15 +76,9 @@ func TestEncryptedStoreCASRoundTripIsCiphertextAndNonBackup(t *testing.T) {
 		t.Fatal("encrypted store exposed binding plaintext")
 	}
 	for _, path := range []string{filepath.Join(dataDir, persistRootName), filepath.Dir(path)} {
-		info, statErr := os.Stat(path)
-		if statErr != nil || info.Mode().Perm() != 0o700 {
-			t.Fatalf("directory %q mode = %v, %v", filepath.Base(path), info.Mode().Perm(), statErr)
-		}
+		assertPrivatePath(t, path, true)
 	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("state mode = %v, %v", info.Mode().Perm(), err)
-	}
+	assertPrivatePath(t, path, false)
 	loaded, err := store.Load(context.Background())
 	if err != nil || loaded.Generation != 1 || len(loaded.Bindings) != 1 || loaded.Bindings[0].ID != want.Bindings[0].ID {
 		t.Fatalf("Load(saved) = %+v, %v", loaded, err)
@@ -224,6 +218,7 @@ func TestEncryptedStoreMigratesAuthenticatedV1Atomically(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
+	secureTestPath(t, store, persistFileName)
 	loaded, err := store.Load(context.Background())
 	if err != nil || loaded.Generation != 7 || len(loaded.Epochs) != 1 || loaded.Epochs[0].Epoch != 1 {
 		t.Fatalf("migrated state = %+v, %v", loaded, err)

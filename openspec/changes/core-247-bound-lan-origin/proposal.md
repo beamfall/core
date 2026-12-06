@@ -41,4 +41,3 @@ The binding identifier is a random reference, not a bearer grant. Authorization 
 exact server/plugin/Library/device scope and current immutable binding snapshot. A mismatched peer,
 port, zone, verifier, epoch or policy fails before request bytes are sent. Revocation cancels active
 opens, and all errors expose stable reason codes rather than addresses, targets or credentials.
-

@@ -26,4 +26,3 @@
 - [ ] Compose server/plugin/Library/device removal hooks and an operator enrollment surface.
 - [ ] Supply a production identity verifier, prove cancellation conformance, and independently
   review it before enabling any connector.
-

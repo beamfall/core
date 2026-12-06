@@ -153,4 +153,3 @@ requirement.
 
 - **WHEN** enrollment has a discovery-time DeviceID but no stream-time identity verifier
 - **THEN** Core refuses to activate or open the plaintext port-5004 binding
-
