@@ -283,6 +283,12 @@ type Group struct {
 	// held marks a lead party the Conductor paused because its lead fell
 	// silent (CORE-2266). The lead's next report or transport resumes it.
 	held bool
+	// joinCodeHash, hasJoinCode, and joinCodeExpiresAt hold the SHA-256 digest
+	// and expiry of the party's optional ephemeral join code, guarded by
+	// Registry.mu -> Group.mu.
+	joinCodeHash      [32]byte
+	hasJoinCode       bool
+	joinCodeExpiresAt time.Time
 }
 
 // Members returns a snapshot copy of the group's members (ADR-0035 §8: the

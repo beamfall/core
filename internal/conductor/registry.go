@@ -21,9 +21,10 @@ import (
 type Registry struct {
 	now func() time.Time
 
-	mu       sync.RWMutex
-	groups   map[string]*Group
-	formedAt map[string]time.Time
+	mu        sync.RWMutex
+	groups    map[string]*Group
+	formedAt  map[string]time.Time
+	joinCodes map[[32]byte]string
 
 	// presence tracks open event streams per session for Watch Party expiry
 	// (CORE-1763). It has its own lock and nests under neither lock above.
@@ -52,10 +53,11 @@ func NewRegistry() *Registry {
 // NewRegistryWithClock returns an empty Registry driven by the supplied clock.
 func NewRegistryWithClock(now func() time.Time) *Registry {
 	return &Registry{
-		now:      now,
-		groups:   map[string]*Group{},
-		formedAt: map[string]time.Time{},
-		syncHub:  NewGroupSyncHub(),
+		now:       now,
+		groups:    map[string]*Group{},
+		formedAt:  map[string]time.Time{},
+		joinCodes: map[[32]byte]string{},
+		syncHub:   NewGroupSyncHub(),
 	}
 }
 
@@ -144,6 +146,7 @@ func (r *Registry) reapAbandoned(now time.Time) {
 		}
 		c.group.mu.Lock()
 		if len(c.group.members) == 0 {
+			r.clearGroupJoinCodeLocked(c.group)
 			delete(r.groups, c.id)
 			delete(r.formedAt, c.id)
 		}
@@ -240,8 +243,15 @@ func (r *Registry) Leave(id string, profile store.ProfileID, session store.Sessi
 	g.mu.Unlock()
 	if empty {
 		r.mu.Lock()
-		delete(r.groups, id)
-		delete(r.formedAt, id)
+		if r.groups[id] == g {
+			g.mu.Lock()
+			if len(g.members) == 0 {
+				r.clearGroupJoinCodeLocked(g)
+				delete(r.groups, id)
+				delete(r.formedAt, id)
+			}
+			g.mu.Unlock()
+		}
 		r.mu.Unlock()
 	}
 	return nil
