@@ -23,9 +23,7 @@ whether an envelope is current.
 A receipt SHALL bind its version, authority, authority key epoch, key ID, backup ID, positive
 generation, complete envelope SHA-256 and expected minimum BBK1 envelope version under one
 domain-separated proof. Its parser SHALL bound every variable field, reject malformed or
-non-canonical input before proof verification, reject non-ASCII identifiers, and reject trailing
-data. Restore SHALL derive the envelope version and digest from the exact parsed envelope bytes,
-not from caller-supplied metadata.
+non-canonical input before proof verification, reject non-ASCII identifiers, and reject trailing data.
 
 #### Scenario: Envelope or backup identity is substituted
 
@@ -37,14 +35,18 @@ not from caller-supplied metadata.
 - **WHEN** a receipt declares an oversized field, proof, truncated value, unknown format or trailing bytes
 - **THEN** parsing fails with bounded memory and no proof verification
 
+#### Scenario: Caller metadata disagrees with stored envelope bytes
+
+- **WHEN** caller-supplied version or digest metadata disagrees with the exact parsed BBK1 bytes
+- **THEN** restore derives both values from the exact bytes and rejects the mismatched receipt
+
 ### Requirement: Monotonic policy rejects replay, equivocation and downgrade
 
 Normal restore SHALL reject a candidate below the trusted generation, key epoch or minimum BBK1
 version. The same generation SHALL be retryable only for the byte-identical claim; a different
 digest or policy at that generation SHALL be rejected as equivocation. Generation SHALL remain
 monotonic across key rotation, and the verifier SHALL bind each accepted key to the exact authority
-and key epoch. Opaque proof bytes SHALL NOT define retry identity because supported proof schemes
-may be nondeterministic; canonical authenticated claim bytes SHALL define it.
+and key epoch.
 
 #### Scenario: Hybrid backup is replaced by a valid legacy envelope
 
@@ -60,6 +62,11 @@ may be nondeterministic; canonical authenticated claim bytes SHALL define it.
 
 - **WHEN** a receipt uses a key or key epoch below the trusted high-water floor
 - **THEN** normal restore rejects it even if the old proof remains cryptographically valid
+
+#### Scenario: Authority refreshes a nondeterministic proof
+
+- **WHEN** two verified receipts contain the same canonical claim with different opaque proof bytes
+- **THEN** compare-and-advance treats them as one idempotent state rather than equivocation
 
 ### Requirement: Historical recovery is explicit and cannot lower the anchor
 
