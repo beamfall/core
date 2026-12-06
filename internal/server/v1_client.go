@@ -52,7 +52,13 @@ func (s *Server) v1Caller(w http.ResponseWriter, r *http.Request, required store
 		writeScopeError(w, r, err, "invalid credential")
 		return auth.Scope{}, false
 	}
-	if scope.IsEnrolledDeviceSession() || scope.HasAPIScope(required) {
+	if scope.IsEnrolledDeviceSession() {
+		if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
+			return auth.Scope{}, false
+		}
+		return scope, true
+	}
+	if scope.HasAPIScope(required) {
 		return scope, true
 	}
 	writeError(w, r, http.StatusForbidden, "API key missing required scope: "+string(required))
@@ -69,6 +75,9 @@ func (s *Server) v1DeviceSession(w http.ResponseWriter, r *http.Request) (auth.S
 	}
 	if !scope.IsEnrolledDeviceSession() {
 		writeError(w, r, http.StatusForbidden, "route requires an enrolled device session")
+		return auth.Scope{}, false
+	}
+	if s.rejectMissingPlayerDisplayCapability(w, r, scope) {
 		return auth.Scope{}, false
 	}
 	return scope, true
@@ -222,6 +231,10 @@ func (s *Server) v1PlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "mediaID is required")
 		return
 	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled && !s.playerCommandedAllowed(r.Context(), scope, mediaID) {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+		return
+	}
 	var req v1PlaybackInfoRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeDecodeError(w, r, err)
@@ -302,6 +315,10 @@ func (s *Server) v1ReportProgress(w http.ResponseWriter, r *http.Request) {
 	mediaID := store.MediaID(r.PathValue("mediaID"))
 	if mediaID == "" {
 		writeError(w, r, http.StatusBadRequest, "mediaID is required")
+		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled && !s.playerCommandedAllowed(r.Context(), scope, mediaID) {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
 		return
 	}
 	body, err := io.ReadAll(r.Body)

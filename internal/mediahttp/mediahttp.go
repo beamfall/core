@@ -1493,6 +1493,16 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if scope.IsPlayerBound() {
+		if !scope.HasClientCapability(playerDisplayCapability) {
+			http.Error(w, "update required", http.StatusForbidden)
+			return
+		}
+		if !scope.WalkUpEnabled && !h.playerCommandedMediaAllowed(r.Context(), scope, store.MediaID(mediaID)) {
+			http.Error(w, "walk-up browsing is disabled", http.StatusForbidden)
+			return
+		}
+	}
 	artMedia, err := h.store.Media(r.Context(), store.MediaID(mediaID), scope.PlaybackFilter())
 	if err != nil {
 		http.Error(w, "unknown artwork", http.StatusNotFound)
@@ -1563,6 +1573,26 @@ func (h *Handler) Artwork(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// playerDisplayCapability matches capabilities.CapabilityPlayerDisplay without
+// introducing a forbidden mediahttp -> capabilities import edge.
+const playerDisplayCapability = "player-display"
+
+func (h *Handler) playerCommandedMediaAllowed(ctx context.Context, scope auth.Scope, mediaID store.MediaID) bool {
+	if !scope.IsPlayerBound() || scope.WalkUpEnabled {
+		return true
+	}
+	if h.store == nil || scope.SessionID == "" || mediaID == "" {
+		return false
+	}
+	if ok, err := h.store.IsPlayerCommandedMedia(ctx, scope.SessionID, mediaID, time.Now().UTC()); err == nil && ok {
+		return true
+	}
+	if ok, err := h.store.IsPlayerPartyCurrentMedia(ctx, scope.SessionID, mediaID); err == nil && ok {
+		return true
+	}
+	return false
+}
+
 // EntityArtwork serves an artwork derivative for a visible Entity, mirroring
 // Artwork exactly: credential-header auth, the Entity visibility check
 // reveal-filters restricted artwork (a hidden Entity 404s indistinguishably
@@ -1579,6 +1609,16 @@ func (h *Handler) EntityArtwork(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
+	}
+	if scope.IsPlayerBound() {
+		if !scope.HasClientCapability(playerDisplayCapability) {
+			http.Error(w, "update required", http.StatusForbidden)
+			return
+		}
+		if !scope.WalkUpEnabled {
+			http.Error(w, "walk-up browsing is disabled", http.StatusForbidden)
+			return
+		}
 	}
 	entity, err := h.store.Entity(r.Context(), store.EntityID(entityID), scope.PlaybackFilter())
 	if err != nil {

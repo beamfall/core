@@ -389,3 +389,38 @@ func TestAuthenticateByNameFailureResponsesAreUniform(t *testing.T) {
 	requireLogin(validNameLogin, "192.0.2.23")
 	requireLogin(validIPLogin, repeatedIP)
 }
+
+func TestClientIPRejectsMultipleXForwardedForHeaders(t *testing.T) {
+	handler, err := New(Config{
+		Enabled:           true,
+		AllowedCIDRs:      []string{"10.0.0.0/8"},
+		TrustedProxyCIDRs: []string{"127.0.0.1/32"},
+		SetupRequired:     func() bool { return false },
+	}, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Single allowlisted X-Forwarded-For from trusted proxy succeeds.
+	okReq := httptest.NewRequest(http.MethodGet, Prefix+"System/Info/Public", nil)
+	okReq.RemoteAddr = "127.0.0.1:4321"
+	okReq.Header.Add("X-Forwarded-For", "10.1.2.3")
+	okRec := httptest.NewRecorder()
+	handler.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("single X-Forwarded-For status = %d, want 200", okRec.Code)
+	}
+
+	// Multiple X-Forwarded-For headers (spoofed allowlisted first, real external second) must be rejected.
+	dupReq := httptest.NewRequest(http.MethodGet, Prefix+"System/Info/Public", nil)
+	dupReq.RemoteAddr = "127.0.0.1:4321"
+	dupReq.Header.Add("X-Forwarded-For", "10.1.2.3")
+	dupReq.Header.Add("X-Forwarded-For", "203.0.113.9")
+	dupRec := httptest.NewRecorder()
+	handler.ServeHTTP(dupRec, dupReq)
+	if dupRec.Code != http.StatusForbidden {
+		t.Fatalf("multiple X-Forwarded-For status = %d, want 403", dupRec.Code)
+	}
+}

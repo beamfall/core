@@ -182,7 +182,11 @@ func (s *runtimeSettings) clientIP(r *http.Request) net.IP {
 	if !containsIP(s.trustedProxies, peer) {
 		return peer
 	}
-	forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	values := r.Header.Values("X-Forwarded-For")
+	if len(values) != 1 {
+		return nil
+	}
+	forwarded := strings.TrimSpace(values[0])
 	if strings.Contains(forwarded, ",") {
 		return nil
 	}
