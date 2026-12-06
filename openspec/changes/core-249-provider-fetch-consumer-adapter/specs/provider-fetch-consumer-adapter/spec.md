@@ -9,8 +9,16 @@ schema, secret reference, resolved secret, transport request or receipt.
 
 #### Scenario: Allowed provider document completes
 
-- **WHEN** the capability service returns a complete document and a valid matching receipt
+- **WHEN** the capability service returns a complete document that reflects neither a resolved
+  secret nor the bound provider origin, plus a valid matching receipt
 - **THEN** the adapter returns the document bytes and no authority or receipt metadata
+
+#### Scenario: Successful response reflects provider authority
+
+- **WHEN** a 2xx response echoes a resolved secret or the exact provider origin, including a
+  JSON-escaped representation such as an Xtream-compatible `server_info.url`
+- **THEN** Core rejects the whole response before bytes reach the plugin and returns only the fixed
+  request failure
 
 ### Requirement: Core validates receipts at the composition boundary
 
@@ -28,8 +36,9 @@ duration. A transport or receipt failure SHALL return no bytes and one fixed sec
 
 The adapter SHALL delegate to the scoped capability client without reconstructing requests or
 adding another transport. Secret resolution, exact-origin public egress, peer checks, no redirects
-or proxy, content/byte/time/admission limits, expiry, revocation and cancellation SHALL remain
-owned by the capability service and hardened transport. Private and LAN peers SHALL remain denied.
+or proxy, response authority-reflection checks, content/byte/time/admission limits, expiry,
+revocation and cancellation SHALL remain owned by the capability service and hardened transport.
+Private and LAN peers SHALL remain denied.
 
 #### Scenario: Capability or transport fails closed
 

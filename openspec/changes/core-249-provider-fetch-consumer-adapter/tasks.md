@@ -7,7 +7,8 @@
 ## 2. Evidence
 
 - [x] 2.1 Exercise account, category, catalogue and XMLTV purposes over the real Core transport
-- [x] 2.2 Exercise empty/stale/revoked authority, redirects, private peers and leak resistance
+- [x] 2.2 Exercise empty/stale/revoked authority, redirects, private peers, successful
+  secret/origin reflection and leak resistance
 - [x] 2.3 Exercise cancellation, response limits and receipt mismatches with no partial bytes
 
 ## 3. Verification and release

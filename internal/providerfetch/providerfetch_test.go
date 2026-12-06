@@ -19,6 +19,7 @@ type fakeTransport struct {
 	checkErr   error
 	checkCalls int
 	fetchErr   error
+	response   []byte
 	requests   []TransportRequest
 	started    chan struct{}
 	release    chan struct{}
@@ -58,6 +59,9 @@ func (f *fakeTransport) FetchStructuredProviderDocument(ctx context.Context, req
 	}
 	if f.fetchErr != nil {
 		return nil, f.fetchErr
+	}
+	if f.response != nil {
+		return append([]byte(nil), f.response...), nil
 	}
 	return []byte(`{"ok":true}`), nil
 }
@@ -321,6 +325,73 @@ func TestCapabilityFetchResolvesSecretsInsideTransport(t *testing.T) {
 	encoded, _ := json.Marshal(client)
 	if strings.Contains(string(encoded), client.id) {
 		t.Fatalf("client JSON leaked ID: %s", encoded)
+	}
+}
+
+func TestCapabilityRejectsSuccessfulSecretReflection(t *testing.T) {
+	now := time.Unix(15_000, 0)
+	for name, tc := range map[string]struct {
+		password string
+		body     []byte
+	}{
+		"plain JSON echo": {
+			password: "secret",
+			body:     []byte(`{"user_info":{"username":"alice","password":"secret","auth":1}}`),
+		},
+		"escaped JSON echo": {
+			password: `a"b<c`,
+			body:     []byte(`{"user_info":{"password":"a\"b\u003cc","auth":1}}`),
+		},
+		"alternate Unicode escape": {
+			password: "alice",
+			body:     []byte(`{"user_info":{"username":"a\u006cice","auth":1}}`),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transport := &fakeTransport{response: tc.body}
+			secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": tc.password}}
+			service := newServiceAt(t, now, transport, secrets)
+			client, err := service.Issue(validSpec(now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, receipt, fetchErr := client.Fetch(context.Background(), "catalog.read", nil)
+			if body != nil || receipt != (Receipt{}) || !errors.Is(fetchErr, ErrRequestFailed) {
+				t.Fatalf("Fetch = %q, %+v, %v", body, receipt, fetchErr)
+			}
+			if strings.Contains(fmt.Sprint(fetchErr), tc.password) {
+				t.Fatalf("error reflected secret: %v", fetchErr)
+			}
+			assertBudgetsReleased(t, service)
+		})
+	}
+}
+
+func TestCapabilityRejectsSuccessfulOriginReflection(t *testing.T) {
+	now := time.Unix(16_000, 0)
+	for name, body := range map[string][]byte{
+		"plain origin":        []byte(`{"server_info":{"url":"https://provider.example","port":"443"}}`),
+		"mixed-case origin":   []byte(`{"server_info":{"url":"HTTPS://PROVIDER.EXAMPLE","port":"443"}}`),
+		"slash escaped":       []byte(`{"server_info":{"url":"https:\/\/provider.example","port":"443"}}`),
+		"JSON unicode escape": []byte(`{"server_info":{"url":"https:\/\/provider\u002eexample","port":"443"}}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			transport := &fakeTransport{response: body}
+			secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
+			service := newServiceAt(t, now, transport, secrets)
+			client, err := service.Issue(validSpec(now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, receipt, fetchErr := client.Fetch(context.Background(), "catalog.read", nil)
+			if data != nil || receipt != (Receipt{}) || !errors.Is(fetchErr, ErrRequestFailed) {
+				t.Fatalf("Fetch = %q, %+v, %v", data, receipt, fetchErr)
+			}
+			if strings.Contains(fmt.Sprint(fetchErr), "provider.example") {
+				t.Fatalf("error reflected origin: %v", fetchErr)
+			}
+			assertBudgetsReleased(t, service)
+		})
 	}
 }
 

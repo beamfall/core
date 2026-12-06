@@ -3,6 +3,7 @@
 package providerfetch
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -338,8 +339,9 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 		AllowedContentTypes: append([]string(nil), state.schema.AllowedContentTypes...), MaxResponseBytes: state.schema.MaxResponseBytes,
 	})
 	duration := s.now().Sub(started)
+	reflectedAuthority := responseReflectsAuthority(data, resolved, capability.binding.Origin)
 	clearMap(query)
-	if fetchErr != nil || requestCtx.Err() != nil || int64(len(data)) > state.schema.MaxResponseBytes {
+	if fetchErr != nil || requestCtx.Err() != nil || int64(len(data)) > state.schema.MaxResponseBytes || reflectedAuthority {
 		return nil, Receipt{}, ErrRequestFailed
 	}
 	return data, Receipt{OriginCommitment: s.originCommitment(capability.binding.Origin), Purpose: purpose, Decision: "allowed", ByteCount: int64(len(data)), DurationMillis: boundedDuration(duration, state.schema.Timeout)}, nil
@@ -555,6 +557,113 @@ func validSecretValue(value string) bool {
 	// Whitespace can be part of an upstream password, but an empty resolved
 	// value is never a credential and must fail before the transport sees it.
 	return len(value) > 0 && validValue(value, maxValueBytes)
+}
+
+// responseReflectsAuthority prevents a successful upstream body from becoming
+// an authority-exfiltration path. Raw and encoder-standard comparisons cover
+// normal JSON, XML and text echoes cheaply. If the body contains escapes, one
+// streaming JSON token pass also covers equivalent slash and Unicode escape
+// spellings without retaining a decoded response tree.
+//
+// Any match fails the whole request: returning a partially redacted provider
+// document would make its schema and signature semantics ambiguous.
+func responseReflectsAuthority(data []byte, resolved map[string]string, origin string) bool {
+	for _, secret := range resolved {
+		if bytes.Contains(data, []byte(secret)) {
+			return true
+		}
+		encoded, err := json.Marshal(secret)
+		if err == nil && len(encoded) > 2 && bytes.Contains(data, encoded[1:len(encoded)-1]) {
+			return true
+		}
+	}
+
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return true
+	}
+	candidates := []string{origin, parsed.Host, parsed.Hostname()}
+	foldedData := lowerASCII(data)
+	for _, candidate := range candidates {
+		candidate = strings.ToLower(candidate)
+		if candidate != "" && (bytes.Contains(foldedData, []byte(candidate)) ||
+			bytes.Contains(foldedData, []byte(strings.ReplaceAll(candidate, "/", `\/`)))) {
+			return true
+		}
+	}
+	if !bytes.ContainsRune(data, '\\') {
+		return false
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return false
+		}
+		if err != nil {
+			return false
+		}
+		value, ok := token.(string)
+		if !ok {
+			continue
+		}
+		for _, secret := range resolved {
+			if strings.Contains(value, secret) {
+				return true
+			}
+		}
+		for _, candidate := range candidates {
+			if candidate != "" && containsASCIIFold([]byte(value), []byte(candidate)) {
+				return true
+			}
+		}
+	}
+}
+
+// lowerASCII returns data without allocating when it is already folded. Origin
+// syntax is ASCII, so a single optional copy lets the standard byte search do
+// the large-body work instead of a quadratic case-insensitive scan.
+func lowerASCII(data []byte) []byte {
+	for index, value := range data {
+		if value < 'A' || value > 'Z' {
+			continue
+		}
+		folded := bytes.Clone(data)
+		for offset := index; offset < len(folded); offset++ {
+			if folded[offset] >= 'A' && folded[offset] <= 'Z' {
+				folded[offset] += 'a' - 'A'
+			}
+		}
+		return folded
+	}
+	return data
+}
+
+func containsASCIIFold(data, wanted []byte) bool {
+	if len(wanted) == 0 || len(wanted) > len(data) {
+		return false
+	}
+	for start := 0; start <= len(data)-len(wanted); start++ {
+		matched := true
+		for offset := range wanted {
+			left, right := data[start+offset], wanted[offset]
+			if left >= 'A' && left <= 'Z' {
+				left += 'a' - 'A'
+			}
+			if right >= 'A' && right <= 'Z' {
+				right += 'a' - 'A'
+			}
+			if left != right {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) originCommitment(origin string) string {

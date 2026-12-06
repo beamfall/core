@@ -173,6 +173,10 @@ func TestClientRedirectLeakAndLimitFailuresAreClosed(t *testing.T) {
 		"leak": {func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "password="+secret, http.StatusUnauthorized)
 		}, 1024},
+		"successful JSON echo": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"user_info":{"username":"alice","password":"must-not-leak","auth":1}}`))
+		}, 1024},
 		"limit": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(strings.Repeat("x", 33)))
@@ -192,6 +196,25 @@ func TestClientRedirectLeakAndLimitFailuresAreClosed(t *testing.T) {
 	}
 	if redirected.Load() != 0 {
 		t.Fatalf("redirect target received %d requests", redirected.Load())
+	}
+}
+
+func TestClientSuccessfulOriginEchoFailsClosed(t *testing.T) {
+	var origin string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		escapedOrigin := strings.ReplaceAll(origin, "/", `\/`)
+		_, _ = fmt.Fprintf(w, `{"user_info":{"auth":1},"server_info":{"url":"%s","port":"443"}}`, escapedOrigin)
+	}))
+	defer server.Close()
+	origin = server.URL
+
+	_, _, client := integrationClient(t, scrape.New(scrape.WithInsecureLoopback()), integrationSecrets{
+		epoch: 1, values: map[string]string{"username-ref": "alice", "password-ref": "secret"},
+	}, integrationIssueSpec(origin, 1, 1024))
+	body, err := client.FetchProviderDocument(t.Context(), string(accountPurpose), nil)
+	if body != nil || !errors.Is(err, ErrRequestFailed) || strings.Contains(fmt.Sprint(err), origin) {
+		t.Fatalf("unsafe origin-reflecting result %q, %v", body, err)
 	}
 }
 
