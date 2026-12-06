@@ -26,6 +26,7 @@ const (
 	// liveInitName and livePlaylistName are the muxer's fixed upload names.
 	liveInitName     = "init.mp4"
 	livePlaylistName = "live.m3u8"
+	liveIndexName    = "index.m3u8"
 	// Upload ceilings. An init segment is a few kilobytes and a media segment
 	// a few seconds of video; the playlist grows with the segment count.
 	liveInitLimit     = 4 << 20
@@ -56,6 +57,7 @@ type LiveSession struct {
 	dir        string
 	libraryID  string
 	revocation <-chan struct{}
+	plaintext  bool
 
 	// mu guards key and closed. Writers and readers hold it shared only while
 	// they use the key; Close takes it exclusively to zero it.
@@ -79,6 +81,17 @@ type LiveSession struct {
 
 	notifyMu sync.Mutex
 	notifyCh chan struct{}
+}
+
+// NewPlainLiveSession creates the same confined, atomic upload store without
+// encryption. It is used only as a pre-publication accounting boundary for
+// ordinary live HLS output; callers continue to open the published files
+// through their existing confined filesystem path.
+func NewPlainLiveSession(dir string) (*LiveSession, error) {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return nil, errors.New("encderiv: live session directory must be absolute")
+	}
+	return &LiveSession{dir: filepath.Clean(dir), plaintext: true}, nil
 }
 
 // NewLiveSession draws a fresh session key for the files under dir, which must
@@ -198,6 +211,10 @@ func (s *LiveSession) Rel(path string) (string, bool) {
 
 // encrypt writes src encrypted to dst under the session key.
 func (s *LiveSession) encrypt(dst io.Writer, src io.Reader, rel string) error {
+	if s.plaintext {
+		_, err := io.Copy(dst, src)
+		return err
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.isCutoff() {
@@ -239,7 +256,7 @@ func (s *LiveSession) WriteFile(rel string, data []byte) error {
 // put stores one upload at rel: encrypted into rel.part, then renamed into
 // place. A name already published, or one another upload is writing, is
 // refused with errUploadExists before body is read (first writer wins).
-func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, publish func(func() error) error) error {
+func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, admit func(int64) error, publish func(func() error) error) error {
 	if _, err := s.resolve(rel); err != nil {
 		return err
 	}
@@ -266,7 +283,7 @@ func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, publish f
 	if err != nil {
 		return err
 	}
-	err = s.encrypt(&liveUploadWriter{dst: f, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead}, body, rel)
+	err = s.encrypt(&liveUploadWriter{dst: f, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead, admit: admit}, body, rel)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
@@ -286,6 +303,52 @@ func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, publish f
 	return err
 }
 
+// replace stores a mutable plaintext upload (the unknown-duration event
+// playlist) through the same bounded writer, then atomically renames it over
+// the previous version. Segment and init files remain first-writer-wins.
+func (s *LiveSession) replace(rel string, body io.Reader, runBytes *int64, admit func(int64) error, publish func(func() error) error) error {
+	if !s.plaintext {
+		return errors.New("encderiv: mutable live upload requires a plaintext session")
+	}
+	if _, err := s.resolve(rel); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	path := filepath.FromSlash(rel)
+	part := path + livePartSuffix
+	s.publish.Lock()
+	f, err := root.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		s.publish.Unlock()
+		return err
+	}
+	err = func() error {
+		_, copyErr := io.Copy(&liveUploadWriter{dst: f, session: s, runBytes: runBytes, overhead: liveUploadFileOverhead, admit: admit}, body)
+		if closeErr := f.Close(); copyErr == nil {
+			copyErr = closeErr
+		}
+		if copyErr != nil {
+			return copyErr
+		}
+		if s.isCutoff() {
+			return ErrLiveSessionClosed
+		}
+		return publish(func() error { return root.Rename(part, path) })
+	}()
+	s.publish.Unlock()
+	if err != nil {
+		_ = f.Close()
+		_ = root.Remove(part)
+		return err
+	}
+	s.notify()
+	return nil
+}
+
 // Open returns a decrypting view of the file at rel. A file that fails
 // authentication does not open.
 func (s *LiveSession) Open(rel string) (*LiveFile, error) {
@@ -303,6 +366,10 @@ func (s *LiveSession) Open(rel string) (*LiveFile, error) {
 // OpenFile takes ownership of an already confined ciphertext descriptor and
 // binds its decryption to rel. It closes the descriptor on failure.
 func (s *LiveSession) OpenFile(rel string, f *os.File) (*LiveFile, error) {
+	if s.plaintext {
+		_ = f.Close()
+		return nil, errors.New("encderiv: plaintext live files use the confined filesystem reader")
+	}
 	if _, err := s.resolve(rel); err != nil {
 		_ = f.Close()
 		return nil, err
@@ -447,6 +514,9 @@ func (f *LiveFile) endLocked() error {
 type liveSink struct {
 	session *LiveSession
 	rung    string
+	// admit is called before ciphertext reaches scratch. A refusal aborts the
+	// upload and therefore the encoder run before it can exceed its disk charge.
+	admit func(int64) error
 
 	uploadedBytes int64
 }
@@ -456,6 +526,8 @@ func (k *liveSink) uploadLimit(name string) (int64, bool) {
 	case name == liveInitName:
 		return liveInitLimit, true
 	case name == livePlaylistName:
+		return livePlaylistLimit, true
+	case name == liveIndexName:
 		return livePlaylistLimit, true
 	case liveSegmentName.MatchString(name):
 		return liveSegmentLimit, true
@@ -469,7 +541,10 @@ func (k *liveSink) upload(name string, body io.Reader, publish func(func() error
 		_, err := io.Copy(io.Discard, body)
 		return err
 	}
-	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, publish)
+	if name == liveIndexName {
+		return k.session.replace(k.rung+"/"+name, body, &k.uploadedBytes, k.admit, publish)
+	}
+	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, k.admit, publish)
 }
 
 // liveUploadWriter charges ciphertext before it reaches the scratch file.
@@ -479,10 +554,16 @@ type liveUploadWriter struct {
 	session  *LiveSession
 	runBytes *int64
 	overhead int64
+	admit    func(int64) error
 }
 
 func (w *liveUploadWriter) Write(p []byte) (int, error) {
 	n := int64(len(p)) + w.overhead
+	if w.admit != nil {
+		if err := w.admit(n); err != nil {
+			return 0, err
+		}
+	}
 	s := w.session
 	s.uploadMu.Lock()
 	if n > liveRunUploadBytes-*w.runBytes || n > liveSessionUploadBytes-s.uploadedBytes {
@@ -510,6 +591,9 @@ type LiveRunConfig struct {
 	// counts encoder activity only (ADR-0236 D3).
 	TTL         time.Duration
 	IdleTimeout time.Duration
+	// AdmitUpload runs before each bounded output chunk is written to scratch.
+	// It may reserve exact retained growth or refuse the run.
+	AdmitUpload func(int64) error
 
 	now  func() time.Time
 	peer peerChecker
@@ -552,7 +636,7 @@ func StartLiveRun(cfg LiveRunConfig) (*LiveRun, error) {
 		idle:     cfg.IdleTimeout,
 		now:      cfg.now,
 		peer:     cfg.peer,
-		sink:     &liveSink{session: cfg.Session, rung: cfg.Rung},
+		sink:     &liveSink{session: cfg.Session, rung: cfg.Rung, admit: cfg.AdmitUpload},
 		rung:     cfg.Rung,
 	})
 	if err != nil {

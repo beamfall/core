@@ -415,6 +415,7 @@ func promoteReservation(reservation, prepared *hlsSession) *hlsSession {
 	reservation.adjust = prepared.adjust
 	reservation.secure = prepared.secure
 	reservation.live = prepared.live
+	reservation.upload = prepared.upload
 	reservation.encodePolicy = prepared.encodePolicy
 	return reservation
 }

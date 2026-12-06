@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/beamfall/core/internal/ffmpeg"
@@ -189,6 +190,9 @@ func (s *Sessions) finishEncoderStart(start *encoderStart, err error) {
 			h.transcodeFailed = h.failedRuns >= encoderMaxFailedRuns
 		}
 		s.releaseEncoderLocked(h)
+		if !h.started {
+			s.releaseScratchReservationLocked(h.scratch)
+		}
 	}
 	h.start = nil
 	start.err = err
@@ -290,6 +294,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 		return nil, ErrSourceEnded
 	}
 	newCharge := !h.charged
+	needsScratch := newCharge && h.scratch.reservedBytes == 0
 	profile, loader := h.profile, h.loadProfile
 	s.mu.Unlock()
 	if newCharge && profile != "" && loader != nil {
@@ -301,6 +306,14 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 			return nil, err
 		}
 		start.limit = policy.MaxConcurrentStreams
+	}
+	var space scratchSpace
+	if needsScratch {
+		var err error
+		space, err = s.probeScratchSpace()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrTranscodeCapacity, err)
+		}
 	}
 
 	now := s.now()
@@ -316,7 +329,19 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 	var victim *sessionTeardown
 	var err error
 	if !h.charged {
+		if !s.profileAllowsLocked(start) {
+			s.mu.Unlock()
+			return nil, ErrTranscodeCapacity
+		}
+		reserved, reserveErr := s.reserveScratchLocked(h.scratch, h.rungs, space)
+		if reserveErr != nil {
+			s.mu.Unlock()
+			return nil, reserveErr
+		}
 		victim, err = s.admitEncoderLocked(start, now)
+		if err != nil && reserved {
+			s.releaseScratchReservationLocked(h.scratch)
+		}
 	}
 	s.mu.Unlock()
 	if err != nil {

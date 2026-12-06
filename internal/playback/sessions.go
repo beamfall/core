@@ -248,6 +248,23 @@ func (r *encoderRun) resumeIfPaused() {
 	r.paused.Store(false)
 }
 
+func (s *Sessions) resumeEncoder(run *encoderRun) error {
+	if run == nil || !run.paused.Load() {
+		return nil
+	}
+	s.mu.Lock()
+	var path *scratchPath
+	if run.session != nil {
+		path = run.session.scratch
+	}
+	s.mu.Unlock()
+	if err := s.admitScratchResume(path); err != nil {
+		return err
+	}
+	run.resumeIfPaused()
+	return nil
+}
+
 func (r *encoderRun) lastProgressAt() time.Time {
 	progressed := r.proc.ProgressedAt()
 	if resumed := r.resumedAt.Load(); resumed > 0 {
@@ -450,6 +467,7 @@ type hlsSession struct {
 	// the session's revocation watcher; detachment closes it.
 	secure     *EncryptedSource
 	live       *encderiv.LiveSession
+	upload     *encderiv.LiveSession
 	revokeDone chan struct{}
 }
 
@@ -562,25 +580,30 @@ func (h *hlsSession) rendition(rung Rung) ffmpeg.Rendition {
 // rendition switches, capped server-wide with idle preemption, reaped after
 // idleness, all stopped on shutdown.
 type Sessions struct {
-	transcoder    Transcoder
-	dir           string
-	now           func() time.Time
-	rootLock      *os.File
-	rootInfo      fs.FileInfo
-	preparing     int
-	probing       int
-	allocations   map[*scratchAllocation]struct{}
-	paths         map[string]*scratchPath
-	removing      int
-	sweeping      bool
-	closeOnce     sync.Once
-	closeErr      error
-	closeSweepErr error
-	readScratch   func(fs.FS, string) ([]fs.DirEntry, error)
-	mkdirDir      func(string, fs.FileMode) error
-	statSource    func(string) (os.FileInfo, error)
-	lstatScratch  func(string) (fs.FileInfo, error)
-	join          func(*os.File, func(string) (*os.File, error), []string) error
+	transcoder           Transcoder
+	dir                  string
+	now                  func() time.Time
+	rootLock             *os.File
+	rootInfo             fs.FileInfo
+	preparing            int
+	probing              int
+	allocations          map[*scratchAllocation]struct{}
+	paths                map[string]*scratchPath
+	removing             int
+	sweeping             bool
+	closeOnce            sync.Once
+	closeErr             error
+	closeSweepErr        error
+	readScratch          func(fs.FS, string) ([]fs.DirEntry, error)
+	mkdirDir             func(string, fs.FileMode) error
+	statSource           func(string) (os.FileInfo, error)
+	lstatScratch         func(string) (fs.FileInfo, error)
+	join                 func(*os.File, func(string) (*os.File, error), []string) error
+	scratchSpaceProbe    scratchSpaceProbe
+	scratchMaxBytes      uint64
+	scratchHeadroomBytes uint64
+	scratchReservedBytes uint64
+	scratchObservedBytes uint64
 
 	// Admission and operations share the session transition lock.
 	admissionClock DrainFence
@@ -1418,7 +1441,10 @@ func (s *Sessions) waitForEncoder(ctx context.Context, key SessionKey, session *
 	for {
 		if run != nil {
 			run.waiting.Add(1)
-			run.resumeIfPaused()
+			if err := s.resumeEncoder(run); err != nil {
+				run.waiting.Add(-1)
+				return artifactObservation{}, err
+			}
 		}
 		var artifact artifactObservation
 		readyFn := func(path string) bool {
@@ -1814,6 +1840,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 	}
 	if secure != nil {
 		session.live, err = encderiv.NewLiveSession(dir, secure.LibraryID, secure.Revocation)
+		session.upload = session.live
+	} else {
+		session.upload, err = encderiv.NewPlainLiveSession(dir)
 	}
 	if err == nil {
 		write := session.writePlaylist
@@ -2014,7 +2043,9 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 			}
 			s.mu.Unlock()
 			if resumeRun != nil {
-				resumeRun.resumeIfPaused()
+				if err := s.resumeEncoder(resumeRun); err != nil {
+					return nil, err
+				}
 			}
 			return nil, nil
 		}
@@ -2058,7 +2089,9 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
 				s.mu.Unlock()
 				if shouldResume {
-					old.resumeIfPaused()
+					if err := s.resumeEncoder(old); err != nil {
+						return nil, err
+					}
 				}
 				return old, nil
 			}
@@ -2085,7 +2118,9 @@ func (s *Sessions) ensureRung(ctx context.Context, key SessionKey, session *hlsS
 					(requested == initRequest || requested+encodeAheadLowWater >= session.frontier)
 				s.mu.Unlock()
 				if shouldResume {
-					old.resumeIfPaused()
+					if err := s.resumeEncoder(old); err != nil {
+						return nil, err
+					}
 				}
 				return old, nil
 			}
@@ -2127,6 +2162,9 @@ func (s *Sessions) launchEncoder(ctx context.Context, start *encoderStart, rung 
 	rungDir := filepath.Join(session.dir, rung.ID)
 	if session.secure != nil {
 		return s.startEncryptedRung(ctx, start, rung, segment)
+	}
+	if _, ok := s.transcoder.(uploadedTranscoder); ok {
+		return s.startUploadedRung(ctx, start, rung, segment)
 	}
 	if timeline := session.keyframeTimeline(rung); timeline != nil && session.durationSeconds > 0 {
 		return s.transcoder.(keyframeTranscoder).StartHLSKeyframeSegments(ctx, session.src, rungDir, segment, timeline.segmentStart(segment), session.rendition(rung))
@@ -2207,7 +2245,10 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 			return
 		case <-ticker.C:
 			if run.waiting.Load() > 0 {
-				run.resumeIfPaused()
+				if err := s.resumeEncoder(run); err != nil {
+					run.proc.Kill()
+					return
+				}
 				if time.Since(run.lastProgressAt()) >= stall {
 					s.mu.Lock()
 					active := run.session.proc == run.proc && run.session.run == run
@@ -2231,21 +2272,22 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 // segments past the viewer's highest requested segment while no request is
 // waiting on it (CORE-0022).
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
-	if run == nil || run.proc == nil || run.paused.Load() || run.live != nil {
+	if run == nil || run.proc == nil || run.paused.Load() {
 		return
 	}
 	s.mu.Lock()
-	active := run.session != nil && run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
+	session := run.session
+	active := session != nil && session.secure == nil && session.proc == run.proc && session.run == run && session.state == sessionRunning
 	if !active {
 		s.mu.Unlock()
 		return
 	}
-	rungID := run.session.currentRung
-	base := run.session.baseSegment
-	req := run.session.requestedFrontier
+	rungID := session.currentRung
+	base := session.baseSegment
+	req := session.requestedFrontier
 	s.mu.Unlock()
 
-	frontier, scanned := run.session.scanFrontier(rungID, base)
+	frontier, scanned := session.scanFrontier(rungID, base)
 	if !scanned || frontier-req < encodeAheadHighWater {
 		return
 	}
