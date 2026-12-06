@@ -15,7 +15,9 @@ capability signal and invite a direct-origin fallback.
   Library provider to resolve that opaque locator, validates the returned live origin, and
   registers it with Core's authenticated media proxy.
 - Reuse `TargetMediaProxy` and the existing `/api/media/proxy/<token>` boundary, but mark live
-  registrations non-archival: no live bytes, origin URL, locator or credential are persisted.
+  registrations non-archival: no live bytes, resolved origin URL or origin credential are
+  persisted. The already-normalized opaque locator remains in its existing server-only catalog
+  row as required by ADR-0244.
 - Bound provider output, tune registration and concurrent origin streams. Unknown, hidden,
   locked, inactive, invalid, over-limit and otherwise unavailable sources fail closed with one
   provider-neutral playback reason.

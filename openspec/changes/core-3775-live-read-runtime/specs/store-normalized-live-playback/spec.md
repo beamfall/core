@@ -60,7 +60,9 @@ and bounded schedule reads, playback-filtered locator resolution, active-provide
 non-archival authenticated proxy delivery, tune limits and origin revocation/cancellation behavior.
 The named `TestLiveReadV1EndToEndProxiesOrigin` SHALL exercise the production route and prove that
 provider identity, plugin identity, locator, origin URL and origin credentials are absent from the
-health/read/playback/proxy wire payloads, logs and persisted server data.
+health/read/playback/proxy wire payloads and logs, and that the resolved origin URL, origin headers
+and live bytes are absent from persisted server data. The normalized opaque locator remains
+server-only in its existing catalog row.
 
 #### Scenario: Runtime is incomplete
 
