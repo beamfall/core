@@ -1713,9 +1713,9 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		caps.HEVC = false
 		caps.HEVCMaxHeight = 0
 	}
-	requestedRungs := rungsForSession(videoWidth, videoHeight, audioCopy, degraded, caps)
+	requestedRungs := rungsForSession(videoWidth, videoHeight, audioCopy, degraded, caps, audioProfile, adjust)
 	if picture != nil {
-		rung, err := composedLiveRung(caps)
+		rung, err := composedLiveRungForAudio(caps, audioProfile, !adjust.IsZero())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1724,7 +1724,10 @@ func (s *Sessions) session(ctx context.Context, binding *LiveBinding, source sou
 		requestedRungs = []Rung{audioOnlyRung(audioOnlyPeak)}
 	} else if !adjust.IsZero() {
 		// Video-class karaoke adjustment re-encodes video so tempo/pitch stay in sync.
-		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, caps)
+		requestedRungs = rungsForSession(videoWidth, videoHeight, false, degraded, caps, audioProfile, adjust)
+	}
+	if len(requestedRungs) == 0 {
+		return nil, nil, errNoLegalVideoRung
 	}
 	sourceDuration := durationSeconds
 	durationSeconds = adjust.OutputSeconds(sourceDuration)
@@ -1925,15 +1928,18 @@ func audioProfilesEqual(a, b ffmpeg.AudioProfile) bool {
 	}
 }
 
-func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps) []Rung {
-	rungs := rungsForLadder(videoWidth, videoHeight, caps)
+func rungsForSession(videoWidth, videoHeight int, audioCopy, degraded bool, caps ladderCaps, audio ffmpeg.AudioProfile, adjust ffmpeg.AudioAdjust) []Rung {
+	rungs := rungsForLadderAudio(videoWidth, videoHeight, caps, audio, !adjust.IsZero())
 	if audioCopy {
-		rungs = []Rung{audioCopyRung()}
+		rungs = []Rung{audioCopyRungFor(audio, !adjust.IsZero())}
 	}
 	// Capacity-degrade: cap to the single lowest rung so
 	// the session advertises one rendition (also honors §8: one rendition per
 	// live session). For audio-copy this is already one rung, so the cap is a no-op.
 	if degraded {
+		if len(rungs) == 0 {
+			return nil
+		}
 		rungs = []Rung{lowestRung(rungs)}
 	}
 	return rungs

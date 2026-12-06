@@ -43,6 +43,13 @@ set.
    `beamfall_library_media_total` with the expected snapshot. Keep the pre-restore snapshot until
    verification succeeds.
 
+For a server that has ingested Live Sources, the catalog's Live Source identity scope and
+`secrets/live-source-identity.json` are inseparable. Current encrypted Backup Sets carry both.
+Restoring a legacy database-only snapshot, copying only the database, or keeping the destination's
+different identity file makes later Live Source ingest fail closed; never generate a replacement
+key to work around that refusal. Restore the matching encrypted set (or the retained complete
+pre-restore tree) instead. See [Key lifecycle](key-lifecycle.md#live-source-identity-lifecycle).
+
 ### Pre-0060 backup scrub (dead `auth_header` column)
 
 Snapshots taken **before** catalog migration 0060 may contain plaintext private-feed credentials in

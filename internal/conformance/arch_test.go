@@ -26,6 +26,9 @@ var archWhitelist = map[string][]string{
 	"capabilities":      {},                                   // leaf; compile/runtime capability self-report for clients and CI manifest checks (POWERTOOLS-5)
 	"config":            {"serverrole"},                       // bootstrap config carries the ADR-0123 §2 attached/main Role
 	"partyqueue":        {},                                   // leaf; pure ordering and wait-estimate math for a shared request rotation (CORE-1662), stdlib only
+	"providerfetch":     {},                                   // leaf; opaque host-issued structured provider request capabilities; transport and secret store are consumer seams
+	"providerclient":    {"providerfetch"},                    // dormant composition adapter: validates internal receipts before projecting the provider-neutral document client seam
+	"searchquery":       {},                                   // leaf; shared raw interactive-search text budget, stdlib only
 	"serverrole":        {},                                   // leaf; the ADR-0123 §2 two-face authority Role (Main/Attached) + GuardAuthority sentinel, stdlib only, no internal deps
 	"nodehost":          {},                                   // leaf; ADR-0123 §5 Origin-Node enrollment lifecycle + ADR-0063 origin-node Compatibility Handshake gate + per-node revoke/rotate (NODE-3), stdlib only over real x509 material, no internal deps
 	"nodehostd":         {"nodehost"},                         // node-facing mTLS SESSION transport (ADR-0129 §5: the node dials the main): main-side listener + node-side dialer that pin SPKI in both directions. Composes nodehost's pin logic; nodehost stays the leaf. The app composition root prepares the cloned self-signed mTLS config + policy and passes them in, so no remoteaccess/config edge here.
@@ -58,6 +61,7 @@ var archWhitelist = map[string][]string{
 	"latencyfixture":    {},                                                     // leaf; offline CORE-205 deterministic frame/input correlation fixture. No server registration, transport, auth, files, processes, devices, or internal dependencies.
 	"push":              {},                                                     // leaf; ADR-0039 push primitive — persisting registrar + APNs/FCM/Web-Push dispatcher (owns its store/HTTP/credential seams, no internal deps)
 	"signatureagility":  {},                                                     // leaf; CORE-3810 canonical algorithm-agile signature extension and domain-separated verification primitives
+	"producer":          {},                                                     // leaf; CORE-199 capability-safe producer staging/job/publication policy; pure stdlib with no internal deps
 	"release":           {"signatureagility"},                                   // supply-chain integrity core (PANEL-11 / ADR-0013 §A) — current ed25519 policy plus the optional CORE-3810 extension format
 	"reveal":            {},
 	"skins":             {},                              // leaf; user-authored color Skins (ADR-0125) — server-side WCAG-2.2 contrast math for hard-role validation, stdlib only, no internal deps
@@ -86,7 +90,7 @@ var archWhitelist = map[string][]string{
 	"qbittorrent":     {"store", "jobs", "jsonstate"},
 	"integrationhost": {"causation", "store", "plugin", "signatureagility"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
 	"webhook":         {"store", "jsonstate"},                               // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
-	"scrape":          {"plugin"},
+	"scrape":          {"plugin", "providerfetch"},
 	"remoteart":       {}, // leaf; CORE-2966 registry-gated remote artwork proxy: fetches only server-registered image addresses through a consumer-side egress-guarded fetcher (scrape.Engine, adapted by app)
 
 	"watcher":      {"store"},
@@ -95,7 +99,7 @@ var archWhitelist = map[string][]string{
 	"web":          {},                     // leaf; the go:embed shim only
 	"remoteaccess": {"config"},             // direct-HTTPS/ACME + relay carrier; reads config, owns autocert (ADR-0012/0018/0025)
 	"moderation":   {"store", "jsonstate"}, // App Store Guideline 1.2 UGC substrate (NATIVEMGR-4): file-backed report/block/contact store; imports store only for its ProfileID/DeviceID id types (no schema/graph)
-	"server":       {"auth", "beam", "capabilities", "l10n", "manifest", "moderation", "pairing", "mediahttp", "playback", "reveal", "store", "streamtoken", "web"},
+	"server":       {"auth", "beam", "capabilities", "l10n", "manifest", "moderation", "pairing", "mediahttp", "playback", "reveal", "searchquery", "store", "streamtoken", "web"},
 }
 
 // archAnythingExcept lists packages whose §4 row is "anything except …".

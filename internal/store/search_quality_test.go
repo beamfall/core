@@ -6,6 +6,50 @@ import (
 	"testing"
 )
 
+func TestSearchPartitionWindowsBoundAndServeEveryVisiblePlane(t *testing.T) {
+	t.Parallel()
+	for _, partitions := range []int{1, 2, 3, 64, fuzzySearchScanLimit - 1, fuzzySearchScanLimit} {
+		partitions := partitions
+		t.Run(fmt.Sprint(partitions), func(t *testing.T) {
+			t.Parallel()
+			if err := validateSearchPartitionCount(partitions); err != nil {
+				t.Fatal(err)
+			}
+			total, smallest, largest := 0, fuzzySearchScanLimit, 0
+			for partition := range partitions {
+				window := searchPartitionWindow(fuzzySearchScanLimit, partitions, partition)
+				if window <= 0 {
+					t.Fatalf("partition %d window = %d, want positive", partition, window)
+				}
+				total += window
+				smallest = min(smallest, window)
+				largest = max(largest, window)
+			}
+			if total != fuzzySearchScanLimit {
+				t.Fatalf("aggregate window = %d, want %d", total, fuzzySearchScanLimit)
+			}
+			if largest-smallest > 1 {
+				t.Fatalf("partition windows differ by %d, want at most 1", largest-smallest)
+			}
+		})
+	}
+	if err := validateSearchPartitionCount(fuzzySearchScanLimit + 1); err == nil {
+		t.Fatal("search admitted more visible catalog planes than the global work budget")
+	}
+}
+
+func BenchmarkSearchPartitionWindowsMaximumCatalog(b *testing.B) {
+	for b.Loop() {
+		total := 0
+		for partition := range fuzzySearchScanLimit {
+			total += searchPartitionWindow(fuzzySearchScanLimit, fuzzySearchScanLimit, partition)
+		}
+		if total != fuzzySearchScanLimit {
+			b.Fatal(total)
+		}
+	}
+}
+
 // visibleAndRestricted mirrors SearchEntities' own library-visibility setup
 // so a test can call the unexported fuzzySearchEntitiesLocked directly (its
 // exported signature stays frozen — HANDSHAKE-0063-FILTERS-1 only threads a

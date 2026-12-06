@@ -54,13 +54,13 @@ const (
 	TargetMediaSidecar Target = "media-sidecar"
 	// TargetArtworkCandidate authorizes server-fetched candidate preview bytes.
 	TargetArtworkCandidate Target = "artwork-candidate"
-	// TargetMediaProxy authorizes the proxy-tee stream of a provisional Media
-	//: the server ranges the origin enclosure to the client and
-	// tees the bytes to disk. The token fronts the PROXY endpoint — the origin
-	// URL is resolved server-side and never reaches the client. The grant scopes
-	// the same (device, Profile, reveal, media, expiry) tuple as the other media
-	// targets, so a restricted provisional's stream requires the verifying
-	// session to currently hold reveal.
+	// TargetMediaProxy authorizes a server-held origin stream: either proxy-tee
+	// for a provisional Media or the explicitly non-archival proxy for a Live
+	// Source. The token fronts the PROXY endpoint — the origin URL is resolved
+	// server-side and never reaches the client. The grant scopes the same
+	// (device, Profile, reveal, media, expiry) tuple as the other media targets,
+	// so a restricted stream requires the verifying session to currently hold
+	// reveal.
 	TargetMediaProxy Target = "media-proxy"
 )
 
@@ -186,13 +186,16 @@ type Grant struct {
 	// had a measurement and selected a server transcode for another reason.
 	// Meaningful only for TargetMediaHLS.
 	HLSAudioGainDB *float64 `json:"hlsAudioGainDB,omitempty"`
-	// HLSClientMaxHeight/HLSHEVC/HLSHEVCMaxHeight carry the playbackInfo ladder
-	// shape to the byte layer, which has no CapabilityProfile. HEVC is additive
-	// and only minted when the client declared HEVC and the server has a verified
-	// hardware encoder; omitted fields preserve the legacy H.264 ladder.
+	// HLSClientMaxHeight/HLSH264MaxBitrate and the HEVC equivalents carry the
+	// playbackInfo ladder shape to the byte layer, which has no CapabilityProfile.
+	// Bitrate values are whole-variant peaks in bits/s. HEVC is additive and only
+	// minted when the client declared HEVC and the server has a verified hardware
+	// encoder; omitted fields preserve the legacy H.264 ladder.
 	HLSClientMaxHeight int  `json:"hlsClientMaxHeight,omitempty"`
+	HLSH264MaxBitrate  int  `json:"hlsH264MaxBitrate,omitempty"`
 	HLSHEVC            bool `json:"hlsHEVC,omitempty"`
 	HLSHEVCMaxHeight   int  `json:"hlsHEVCMaxHeight,omitempty"`
+	HLSHEVCMaxBitrate  int  `json:"hlsHEVCMaxBitrate,omitempty"`
 	// PlaybackRenditionID binds an HLS grant to a precomputed playback
 	// rendition cache object. The byte route still verifies the
 	// normal HLS Stream Token and reveal scope first; this field only selects
@@ -293,6 +296,13 @@ func (s *Service) SetRole(role serverrole.Role) {
 	s.role = role
 }
 
+// GuardIssueAuthority checks the process authority face without preparing or
+// signing a token. Callers use it before server-side origin resolution so an
+// Attached node cannot trigger work that only a Main node may authorize.
+func (s *Service) GuardIssueAuthority() error {
+	return s.role.GuardAuthority(serverrole.FaceStreamToken)
+}
+
 // SetRecorder wires the transparency ledger sink. Nil disables it.
 func (s *Service) SetRecorder(recorder Recorder) {
 	s.recorder = recorder
@@ -324,7 +334,7 @@ func (s *Service) Issue(ctx context.Context, grant Grant) (string, error) {
 func (s *Service) PrepareIssue(ctx context.Context, grant Grant) (token string, record func(context.Context), err error) {
 	// Authority face: an Attached Origin Node never issues Stream
 	// Tokens — the main server stays the sole issuer. Fail closed before signing.
-	if err := s.role.GuardAuthority(serverrole.FaceStreamToken); err != nil {
+	if err := s.GuardIssueAuthority(); err != nil {
 		return "", nil, err
 	}
 	if len(s.key) == 0 {

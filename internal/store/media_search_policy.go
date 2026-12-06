@@ -61,7 +61,12 @@ func (s *Store) metadataSearchMediaLocked(ctx context.Context, filter LibraryFil
 		return nil, nil
 	}
 	catalogPolicies := map[LibraryID][]string{}
-	var ranked []rankedSourceItem
+	type encryptedPolicy struct {
+		library  Library
+		fields   []string
+		database *encryptedLibraryDB
+	}
+	var encrypted []encryptedPolicy
 	for _, library := range libraries {
 		if !libraryVisible(library, filter) || library.PluginID == nil {
 			continue
@@ -70,21 +75,46 @@ func (s *Store) metadataSearchMediaLocked(ctx context.Context, filter LibraryFil
 		if len(fields) == 0 {
 			continue
 		}
-		if db := s.encryptedDBs[library.ID]; db != nil && db.state == "unsealed-registered" && db.reader != nil {
-			items, err := metadataSearchDatabase(ctx, db.reader, filter, match, query, map[LibraryID][]string{library.ID: fields}, *library.PluginID, scope)
-			if err != nil {
-				return nil, err
+		if library.Encrypted {
+			db := s.encryptedDBs[library.ID]
+			if db != nil && db.state == "unsealed-registered" && db.reader != nil {
+				encrypted = append(encrypted, encryptedPolicy{library: library, fields: fields, database: db})
 			}
-			ranked = append(ranked, items...)
 			continue
 		}
 		catalogPolicies[library.ID] = fields
 	}
+	partitions := len(encrypted)
 	if len(catalogPolicies) > 0 {
-		items, err := metadataSearchDatabase(ctx, s.catalogR, filter, match, query, catalogPolicies, "", scope)
-		if err != nil {
-			return nil, err
-		}
+		partitions++
+	}
+	if partitions == 0 {
+		return nil, nil
+	}
+	if err := validateSearchPartitionCount(partitions); err != nil {
+		return nil, err
+	}
+	queries := make([]searchPlaneQuery[rankedSourceItem], 0, partitions)
+	for _, policy := range encrypted {
+		reader := policy.database.reader
+		policies := map[LibraryID][]string{policy.library.ID: append([]string(nil), policy.fields...)}
+		pluginID := *policy.library.PluginID
+		queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[rankedSourceItem], error) {
+			return metadataSearchDatabase(queryCtx, reader, filter, match, query, policies, pluginID, scope, offset, window)
+		})
+	}
+	if len(catalogPolicies) > 0 {
+		reader, policies := s.catalogR, catalogPolicies
+		queries = append(queries, func(queryCtx context.Context, offset, window int) (searchPlanePage[rankedSourceItem], error) {
+			return metadataSearchDatabase(queryCtx, reader, filter, match, query, policies, "", scope, offset, window)
+		})
+	}
+	byPlane, err := adaptiveSearchFanout(ctx, fuzzySearchScanLimit, queries, nil)
+	if err != nil {
+		return nil, err
+	}
+	var ranked []rankedSourceItem
+	for _, items := range byPlane {
 		ranked = append(ranked, items...)
 	}
 	return ranked, nil
@@ -101,7 +131,7 @@ func (s *Store) searchableMediaFields(pluginID string) []string {
 	return fields
 }
 
-func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilter, match, query string, policies map[LibraryID][]string, pluginID string, scope archiveSearchScope) ([]rankedSourceItem, error) {
+func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilter, match, query string, policies map[LibraryID][]string, pluginID string, scope archiveSearchScope, offset, window int) (searchPlanePage[rankedSourceItem], error) {
 	var policyClauses []string
 	args := []any{match}
 	ids := make([]LibraryID, 0, len(policies))
@@ -122,7 +152,7 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 		}
 	}
 	if len(policyClauses) == 0 {
-		return nil, nil
+		return searchPlanePage[rankedSourceItem]{}, nil
 	}
 	var certClause string
 	var certArgs []any
@@ -134,7 +164,7 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 	args = append(args, certArgs...)
 	sectionClause, sectionArgs := scope.catalogPredicate(ids)
 	args = append(args, sectionArgs...)
-	args = append(args, fuzzySearchScanLimit)
+	args = append(args, window, offset)
 	// #nosec G202 -- the generated predicates and joins use fixed SQL and bound values.
 	rows, err := db.QueryContext(ctx, `
 		SELECT m.id, m.title, m.library_id, m.duration_seconds, group_concat(ft.value, ' ')
@@ -146,31 +176,32 @@ func metadataSearchDatabase(ctx context.Context, db *sql.DB, filter LibraryFilte
 		  AND (`+strings.Join(policyClauses, " OR ")+`)`+certClause+sectionClause+`
 		GROUP BY m.id
 		ORDER BY MIN(media_field_fts.rank), m.id
-		LIMIT ?
+		LIMIT ? OFFSET ?
 	`, args...)
 	if err != nil {
-		return nil, err
+		return searchPlanePage[rankedSourceItem]{}, err
 	}
 	defer rows.Close()
 	matcher := newSearchMatcher(query)
-	var ranked []rankedSourceItem
+	page := searchPlanePage[rankedSourceItem]{}
 	for rows.Next() {
+		page.Scanned++
 		var id MediaID
 		var title, value string
 		var libraryID LibraryID
 		var duration int
 		if err := rows.Scan(&id, &title, &libraryID, &duration, &value); err != nil {
-			return nil, err
+			return searchPlanePage[rankedSourceItem]{}, err
 		}
 		score := matcher.rank(title, value)
 		if score < 0 {
 			continue
 		}
-		ranked = append(ranked, rankedSourceItem{score: score, item: SourceItem{
+		page.Rows = append(page.Rows, rankedSourceItem{score: score, item: SourceItem{
 			ID: id, Kind: "media", Title: title, LibraryID: libraryID, Summary: mediaDurationSummary(duration),
 		}})
 	}
-	return ranked, rows.Err()
+	return page, rows.Err()
 }
 
 func mediaFieldFTSQuery(query string) string {

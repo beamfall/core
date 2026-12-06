@@ -35,7 +35,6 @@ const (
 	// admitted at: that maxrate plus the ladder's audio and mux allowance
 	// (bandwidthFor), the same total as the live 540p composed rung.
 	composedVideoKbps = 1500
-	composedBandwidth = composedVideoKbps*1000 + audioMuxReserve
 	// composedTimedTextFile is written into the rung directory for the encode
 	// and removed afterwards; the HLS serving path never serves it either way.
 	composedTimedTextFile = "picture.ass"
@@ -48,6 +47,8 @@ const (
 	// composed rendition (EnsureComposedRendition).
 	ComposedSweepJobKind store.JobKind = "playback-composed-sweep"
 )
+
+var composedBandwidth = bandwidthFor(composedVideoKbps)
 
 // ComposedPicture is a plugin's description of a picture for a Media that has
 // none. Exactly one field is set: GraphicsPath, a graphics track beside the
@@ -334,7 +335,8 @@ func (s *Service) composedChoice(ctx context.Context, scope auth.Scope, grant st
 	if err != nil {
 		return StreamChoice{}, false, false, err
 	}
-	liveRung, shapeFits := liveComposedRung(profile, ov)
+	adjusted := !grantAudioAdjust(grant).IsZero()
+	liveRung, shapeFits := liveComposedRungForAudio(profile, ov, wantedAudio, adjusted)
 	canLive := transcodeRefusal == "" && s.sessions != nil && shapeFits
 	// Only resolve the picture (which reads sidecars) when it could be used:
 	// a composed rendition might match, or a live stream could be offered.
@@ -357,7 +359,6 @@ func (s *Service) composedChoice(ctx context.Context, scope auth.Scope, grant st
 	// A precomputed rendition is unadjusted and carries the default audio
 	// track, so a pitch shift, a tempo change or another selected track
 	// (CORE-1873) is always composed live.
-	adjusted := !grantAudioAdjust(grant).IsZero()
 	for _, rendition := range renditions {
 		rendition = withComposedPeak(rendition)
 		if adjusted || audioOverride || rendition.ID != want || !composedRenditionCompatible(rendition, profile, wantedAudio, ov) {
@@ -440,6 +441,10 @@ func composedLiveRendition(rung Rung, audio ffmpeg.AudioProfile, adjust ffmpeg.A
 // against the rung's whole stream rate (video plus the audio and mux
 // allowance). ok is false when no composed shape fits.
 func liveComposedRung(profile CapabilityProfile, ov quirkOverlay) (Rung, bool) {
+	return liveComposedRungForAudio(profile, ov, ffmpeg.AudioProfile{}, false)
+}
+
+func liveComposedRungForAudio(profile CapabilityProfile, ov quirkOverlay, audio ffmpeg.AudioProfile, adjusted bool) (Rung, bool) {
 	if ov.deniesVideoCodec(composedCodec) {
 		return Rung{}, false
 	}
@@ -454,7 +459,7 @@ func liveComposedRung(profile CapabilityProfile, ov quirkOverlay) (Rung, bool) {
 	} else {
 		maxHeight = clientLadderCeiling(profile)
 	}
-	return composedLiveRungWithin(minNonZero(maxHeight, ov.MaxHeight), maxBitrate)
+	return composedLiveRungWithinAudio(minNonZero(maxHeight, ov.MaxHeight), maxBitrate, audio, adjusted)
 }
 
 // composedDemandPriority is the job priority of a composed render queued by a

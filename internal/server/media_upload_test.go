@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/searchquery"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -113,6 +115,16 @@ func TestMediaUploadRoutesStageProposeAndCommit(t *testing.T) {
 	req = mediaUploadRequest(t, http.MethodPost, "/api/media/uploads/targets", body, 0)
 	authorizeManager(req)
 	serveMediaUpload(t, srv, req, http.StatusOK, nil)
+
+	body, _ = json.Marshal(map[string]any{"libraryID": "library-local", "query": strings.Repeat("x", searchquery.MaxRunes+1)})
+	req = mediaUploadRequest(t, http.MethodPost, "/api/media/uploads/targets", body, 0)
+	authorizeManager(req)
+	serveMediaUpload(t, srv, req, http.StatusBadRequest, nil)
+
+	body, _ = json.Marshal(map[string]any{"libraryID": "library-local", "query": strings.Repeat(" ", searchquery.MaxRunes+1)})
+	req = mediaUploadRequest(t, http.MethodPost, "/api/media/uploads/targets", body, 0)
+	authorizeManager(req)
+	serveMediaUpload(t, srv, req, http.StatusBadRequest, nil)
 
 	var commit struct{ Results []mediaUploadCommitResult }
 	body, _ = json.Marshal(map[string]any{"items": []map[string]string{

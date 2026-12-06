@@ -256,6 +256,45 @@ func TestParseRegistryReadsSurfaceDecisions(t *testing.T) {
 	}
 }
 
+func TestParseRegistryReadsDistributionChannels(t *testing.T) {
+	withScanJobs(t, decisionScanJobs)
+	registry := strings.Replace(decisionRegistry, "    tickets:\n", "    distributions:\n      web: [web]\n      tvos: [app-store]\n    tickets:\n", 1)
+	_, features, err := parseRegistry(writeRegistry(t, registry))
+	if err != nil {
+		t.Fatalf("parseRegistry() error = %v", err)
+	}
+	got := features[0].distributions
+	if len(got) != 2 || got["web"] != "[web]" || got["tvos"] != "[app-store]" {
+		t.Fatalf("distributions = %#v, want web and tvos channels", got)
+	}
+}
+
+func TestParseRegistryRejectsInvalidDistributionChannels(t *testing.T) {
+	tests := []struct {
+		name  string
+		block string
+		want  string
+	}{
+		{name: "surface outside applies", block: "    distributions:\n      web: [web]\n      tvos: [app-store]\n      ipad: [app-store]\n", want: `distributions for "ipad", which is not in applies`},
+		{name: "missing applicable surface", block: "    distributions:\n      web: [web]\n", want: `distributions omits applicable surface "tvos"`},
+		{name: "not a flow list", block: "    distributions:\n      web: web\n      tvos: [app-store]\n", want: "must be a one-line flow list"},
+		{name: "empty list", block: "    distributions:\n      web: []\n      tvos: [app-store]\n", want: "has no channels"},
+		{name: "unknown channel", block: "    distributions:\n      web: [web]\n      tvos: [side-load]\n", want: `names unknown channel "side-load"`},
+		{name: "duplicate channel", block: "    distributions:\n      web: [web]\n      tvos: [app-store, app-store]\n", want: `duplicate channel "app-store"`},
+		{name: "server is not a distribution surface", block: "    distributions:\n      server: [direct]\n      web: [web]\n      tvos: [app-store]\n", want: `names "server", which is not a surface`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withScanJobs(t, decisionScanJobs)
+			registry := strings.Replace(decisionRegistry, "    tickets:\n", tt.block+"    tickets:\n", 1)
+			_, _, err := parseRegistry(writeRegistry(t, registry))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("parseRegistry() error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestParseRegistryStripsDecisionComments(t *testing.T) {
 	withScanJobs(t, decisionScanJobs)
 	registry := strings.NewReplacer(

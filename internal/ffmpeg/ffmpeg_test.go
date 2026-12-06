@@ -548,7 +548,17 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 		{
 			name: "eac3 5.1",
 			r:    Rendition{AudioCodec: "eac3", AudioChannels: 6},
-			want: []string{"-c:a", "eac3", "-ac", "6", "-b:a", "448k"},
+			want: []string{"-c:a", "eac3", "-ac", "6", "-b:a", "448k", "-maxrate:a", "448k", "-bufsize:a", "1792k"},
+		},
+		{
+			name: "eac3 7.1 deliberately downmixes to 5.1",
+			r:    Rendition{AudioCodec: "eac3", AudioChannels: 8},
+			want: []string{"-c:a", "eac3", "-ac", "6", "-b:a", "448k", "-maxrate:a", "448k", "-bufsize:a", "1792k"},
+		},
+		{
+			name: "opus 7.1 is constant-rate",
+			r:    Rendition{AudioCodec: "opus", AudioChannels: 8},
+			want: []string{"-c:a", "libopus", "-ac", "8", "-b:a", "384k", "-maxrate:a", "384k", "-bufsize:a", "1536k", "-vbr", "off"},
 		},
 		{
 			name: "passthrough copy",
@@ -558,18 +568,64 @@ func TestRenditionAudioTargetArgs(t *testing.T) {
 		{
 			name: "aac stereo downmix with loudness gain",
 			r:    Rendition{AudioCodec: "aac", AudioChannels: 2, AudioGainDB: &gain},
-			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-af", "volume=-5.5dB"},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-maxrate:a", "192k", "-bufsize:a", "768k", "-af", "volume=-5.5dB"},
 		},
 		{
 			name: "legacy default is aac stereo downmix",
 			r:    Rendition{},
-			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k"},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-maxrate:a", "192k", "-bufsize:a", "768k"},
+		},
+		{
+			name: "malformed channels never reach argv",
+			r:    Rendition{AudioCodec: "aac", AudioChannels: math.MaxInt},
+			want: []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k", "-maxrate:a", "192k", "-bufsize:a", "768k"},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := tc.r.audioArgs(); !equalArgs(got, tc.want) {
 				t.Fatalf("audioArgs = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEncodedAudioCodecChannelDomains(t *testing.T) {
+	tests := []struct {
+		codec      string
+		channels   int
+		normalized int
+		kbps       int
+		ok         bool
+	}{
+		{"aac", -1, 0, 0, false}, {"aac", 0, 2, 192, true},
+		{"aac", 1, 1, 128, true}, {"aac", 2, 2, 192, true},
+		{"aac", 4, 4, 192, true}, {"aac", 5, 5, 384, true},
+		{"aac", 6, 6, 384, true}, {"aac", 7, 7, 512, true},
+		{"aac", 8, 8, 512, true}, {"aac", 9, 0, 0, false},
+		{"aac", math.MaxInt, 0, 0, false},
+		{"eac3", -1, 0, 0, false}, {"eac3", 0, 2, 256, true},
+		{"eac3", 1, 1, 256, true}, {"eac3", 2, 2, 256, true},
+		{"eac3", 4, 4, 256, true}, {"eac3", 5, 5, 448, true},
+		{"eac3", 6, 6, 448, true}, {"eac3", 7, 6, 448, true},
+		{"eac3", 8, 6, 448, true}, {"eac3", 9, 0, 0, false},
+		{"eac3", math.MaxInt, 0, 0, false},
+		{"opus", -1, 0, 0, false}, {"opus", 0, 2, 128, true},
+		{"opus", 1, 1, 128, true}, {"opus", 2, 2, 128, true},
+		{"opus", 4, 4, 128, true}, {"opus", 5, 5, 256, true},
+		{"opus", 6, 6, 256, true}, {"opus", 7, 7, 384, true},
+		{"opus", 8, 8, 384, true}, {"opus", 9, 0, 0, false},
+		{"opus", math.MaxInt, 0, 0, false},
+	}
+	for _, tc := range tests {
+		name := fmt.Sprintf("%s/%d", tc.codec, tc.channels)
+		t.Run(name, func(t *testing.T) {
+			normalized, ok := EncodedAudioChannels(tc.codec, tc.channels)
+			if normalized != tc.normalized || ok != tc.ok {
+				t.Fatalf("EncodedAudioChannels = (%d, %t), want (%d, %t)", normalized, ok, tc.normalized, tc.ok)
+			}
+			if got := AudioBitrateKbps(tc.codec, tc.channels); got != tc.kbps {
+				t.Fatalf("AudioBitrateKbps = %d, want %d", got, tc.kbps)
 			}
 		})
 	}

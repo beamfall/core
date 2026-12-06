@@ -1148,8 +1148,15 @@ type CertificationConstraint struct {
 
 // Store is the single SQL-backed catalog and events state owner.
 type Store struct {
-	mu             sync.RWMutex
-	backupIngestMu sync.Mutex
+	mu sync.RWMutex
+	// liveIdentityMu serializes first-use key provisioning, lineup identity
+	// resolution and key lifecycle operations. It is always acquired before mu.
+	liveIdentityMu sync.Mutex
+	// liveIdentityRetireHook fires after previous-generation aliases are staged
+	// for deletion and before the secret file is replaced. Test-only: it makes
+	// the cross-durability-boundary failure deterministic.
+	liveIdentityRetireHook func()
+	backupIngestMu         sync.Mutex
 	// backupStagingMu serializes backups with sweeps of plaintext backup
 	// staging, so a sweep never removes a live backup's staging directory.
 	backupStagingMu sync.Mutex

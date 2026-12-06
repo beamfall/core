@@ -1858,7 +1858,15 @@ func TestT3JoinHoldsOutputThroughPublication(t *testing.T) {
 			}
 			joined := make(chan error, 1)
 			go func() {
-				_, err := fetch(audioCopyRungID + "/seg00000.m4s")
+				artifact, err := s.LiveArtifactShaped(t.Context(), key, src, 24, 1280, 720, true, false, ladderCaps{}, VideoSignal{}, -1, ffmpeg.AudioProfile{}, nil, StreamShape{}, PriorityNormal, audioCopyRungID+"/seg00000.m4s")
+				if err == nil {
+					defer artifact.Release()
+					var file *os.File
+					file, _, err = artifact.OpenPlain()
+					if file != nil {
+						err = errors.Join(err, file.Close())
+					}
+				}
 				joined <- err
 			}()
 			waitScratchSignal(t, entered)
