@@ -18,7 +18,17 @@ open, and bindings SHALL NOT be exported in backups.
 #### Scenario: Revoked snapshot races an open
 
 - **WHEN** revocation advances the epoch while an open holds an older snapshot
-- **THEN** the open is cancelled and cannot send request bytes
+- **THEN** revocation linearizes against the first request write: if revocation wins no request
+  bytes are sent, otherwise revocation waits for that bounded write and then cancels the stream
+
+Core SHALL own the current epoch for every complete scope. A plugin-supplied origin SHALL NOT
+choose or assert the epoch used by lookup or open.
+
+#### Scenario: Policy epoch advances
+
+- **WHEN** the host advances one scope from epoch N to N+1
+- **THEN** every epoch-N binding and active open is revoked and an old plugin reference cannot
+  select epoch N again
 
 ### Requirement: Core owns request authority
 
@@ -49,7 +59,8 @@ the binding's identity verifier. DNS and discovery SHALL NOT run on the open pat
 ### Requirement: Opens are bounded and revocable
 
 Core SHALL bound request-target and header bytes, connect and header time, total idle time, response
-header bytes, streamed body bytes, per-binding and global concurrency, and queued admission. Caller
+header bytes, identity-verifier time, streamed body bytes, per-binding and global concurrency, and
+queued admission. Caller
 cancellation, binding revocation, device removal, Library removal or plugin removal SHALL promptly
 close queued and active opens. Errors and audit events SHALL use redacted stable reason codes.
 

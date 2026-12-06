@@ -20,6 +20,7 @@ type testDialer struct {
 	servers chan net.Conn
 	dials   atomic.Int32
 	address string
+	wrap    func(net.Conn) net.Conn
 }
 
 func (d *testDialer) DialContext(_ context.Context, _, address string) (net.Conn, error) {
@@ -27,7 +28,11 @@ func (d *testDialer) DialContext(_ context.Context, _, address string) (net.Conn
 	d.address = address
 	client, server := net.Pipe()
 	d.servers <- server
-	return &remoteConn{Conn: client, remote: d.remote}, nil
+	var result net.Conn = &remoteConn{Conn: client, remote: d.remote}
+	if d.wrap != nil {
+		result = d.wrap(result)
+	}
+	return result, nil
 }
 
 type remoteConn struct {
@@ -50,6 +55,29 @@ func (v blockingVerifier) Verify(ctx context.Context, _ net.Conn, _ Binding) (ne
 	close(v.started)
 	<-ctx.Done()
 	return nil, context.Cause(ctx)
+}
+
+type gatedVerifier struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (v gatedVerifier) Verify(_ context.Context, conn net.Conn, _ Binding) (net.Conn, error) {
+	close(v.started)
+	<-v.release
+	return conn, nil
+}
+
+type bodyDeadlineConn struct {
+	net.Conn
+	calls atomic.Int32
+}
+
+func (c *bodyDeadlineConn) SetReadDeadline(deadline time.Time) error {
+	if c.calls.Add(1) > 1 {
+		return errors.New("test body deadline unsupported")
+	}
+	return c.Conn.SetReadDeadline(deadline)
 }
 
 func testRuntime(t *testing.T, verifier Verifier) (*Registry, Binding, *testDialer, *Opener) {
@@ -87,7 +115,7 @@ func TestOpenPinsDialAndVerifiesBeforeCredentials(t *testing.T) {
 		_, err = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 		result <- err
 	}()
-	response, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{
+	response, err := opener.Open(context.Background(), testScope(), binding.ID, Request{
 		Method: "GET", Target: "/auto/v7?profile=mobile", Header: http.Header{"Authorization": {"Bearer secret"}},
 	})
 	if err != nil {
@@ -107,12 +135,12 @@ func TestOpenPinsDialAndVerifiesBeforeCredentials(t *testing.T) {
 
 func TestOpenRefusesRouteAndScopeBeforeDial(t *testing.T) {
 	_, binding, dialer, opener := testRuntime(t, &passVerifier{})
-	if _, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{Method: "GET", Target: "/management/users"}); !errors.Is(err, ErrBindingRefused) {
+	if _, err := opener.Open(context.Background(), testScope(), binding.ID, Request{Method: "GET", Target: "/management/users"}); !errors.Is(err, ErrBindingRefused) {
 		t.Fatalf("management open = %v", err)
 	}
 	wrong := testScope()
 	wrong.PluginID = "other-plugin"
-	if _, err := opener.Open(context.Background(), wrong, binding.ID, binding.Epoch, Request{Method: "GET", Target: "/auto/v1"}); !errors.Is(err, ErrBindingRefused) {
+	if _, err := opener.Open(context.Background(), wrong, binding.ID, Request{Method: "GET", Target: "/auto/v1"}); !errors.Is(err, ErrBindingRefused) {
 		t.Fatalf("cross-plugin open = %v", err)
 	}
 	if dialer.dials.Load() != 0 {
@@ -124,7 +152,7 @@ func TestOpenClosesSubstitutedPeerBeforeHeaders(t *testing.T) {
 	verifier := &passVerifier{}
 	_, binding, dialer, opener := testRuntime(t, verifier)
 	dialer.remote = &net.TCPAddr{IP: net.ParseIP("169.254.169.254").To4(), Port: 80}
-	_, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{
+	_, err := opener.Open(context.Background(), testScope(), binding.ID, Request{
 		Method: "GET", Target: "/auto/v1", Header: http.Header{"Authorization": {"Bearer secret"}},
 	})
 	if !errors.Is(err, ErrBindingRefused) || verifier.calls.Load() != 0 {
@@ -144,7 +172,7 @@ func TestRevocationCancelsVerificationBeforeRequest(t *testing.T) {
 	r, binding, dialer, opener := testRuntime(t, blockingVerifier{started: started})
 	result := make(chan error, 1)
 	go func() {
-		_, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{
+		_, err := opener.Open(context.Background(), testScope(), binding.ID, Request{
 			Method: "GET", Target: "/auto/v1", Header: http.Header{"Authorization": {"Bearer secret"}},
 		})
 		result <- err
@@ -169,6 +197,53 @@ func TestRevocationCancelsVerificationBeforeRequest(t *testing.T) {
 	}
 }
 
+func TestEpochRotationAtVerifierBoundaryCannotWriteCredentials(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	r, binding, dialer, opener := testRuntime(t, gatedVerifier{started: started, release: release})
+	result := make(chan error, 1)
+	go func() {
+		_, err := opener.Open(context.Background(), testScope(), binding.ID, Request{
+			Method: "GET", Target: "/auto/v1", Header: http.Header{"Authorization": {"Bearer secret"}},
+		})
+		result <- err
+	}()
+	<-started
+	if err := r.AdvanceEpoch(testScope(), binding.Epoch, binding.Epoch+1); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-result; !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("rotated open = %v", err)
+	}
+	server := <-dialer.servers
+	_ = server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	buffer := make([]byte, 1)
+	if n, _ := server.Read(buffer); n != 0 {
+		t.Fatal("credentials crossed a completed epoch rotation")
+	}
+}
+
+func TestVerifierTimeoutClosesWithoutWriting(t *testing.T) {
+	req := testIssue()
+	req.Policy.VerifyTimeout = 25 * time.Millisecond
+	r := NewRegistry()
+	binding, err := r.Issue(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	dialer := &testDialer{remote: &net.TCPAddr{IP: net.ParseIP("192.168.1.20").To4(), Port: 8443}, servers: make(chan net.Conn, 1)}
+	opener, err := NewOpener(r, dialer, map[string]Verifier{"spki-v1": blockingVerifier{started: started}}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = opener.Open(context.Background(), testScope(), binding.ID, Request{Method: "GET", Target: "/auto/v1"})
+	if !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("verifier timeout = %v", err)
+	}
+}
+
 func TestResponseBodyByteBoundReleasesAdmission(t *testing.T) {
 	_, binding, dialer, opener := testRuntime(t, &passVerifier{})
 	go func() {
@@ -176,7 +251,7 @@ func TestResponseBodyByteBoundReleasesAdmission(t *testing.T) {
 		_, _ = http.ReadRequest(bufio.NewReader(server))
 		_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Length: 1025\r\n\r\n"+string(bytes.Repeat([]byte{'x'}, 1025)))
 	}()
-	response, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{Method: "GET", Target: "/auto/v1"})
+	response, err := opener.Open(context.Background(), testScope(), binding.ID, Request{Method: "GET", Target: "/auto/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,9 +268,26 @@ func TestOpenRefusesRedirectWithoutFollowingLocation(t *testing.T) {
 		_, _ = http.ReadRequest(bufio.NewReader(server))
 		_, _ = io.WriteString(server, "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest\r\nContent-Length: 0\r\n\r\n")
 	}()
-	response, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{Method: "GET", Target: "/auto/v1"})
+	response, err := opener.Open(context.Background(), testScope(), binding.ID, Request{Method: "GET", Target: "/auto/v1"})
 	if response != nil || !errors.Is(err, ErrBindingRefused) || dialer.dials.Load() != 1 {
 		t.Fatalf("redirect response=%v error=%v dials=%d", response, err, dialer.dials.Load())
+	}
+}
+
+func TestBodyDeadlineFailureClosesAndReleases(t *testing.T) {
+	_, binding, dialer, opener := testRuntime(t, &passVerifier{})
+	dialer.wrap = func(conn net.Conn) net.Conn { return &bodyDeadlineConn{Conn: conn} }
+	go func() {
+		server := <-dialer.servers
+		_, _ = http.ReadRequest(bufio.NewReader(server))
+		_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+	}()
+	response, err := opener.Open(context.Background(), testScope(), binding.ID, Request{Method: "GET", Target: "/auto/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(response.Body); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("body without enforceable deadline = %v", err)
 	}
 }
 
@@ -219,10 +311,10 @@ func TestOpenConcurrentAdmissionIsBounded(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, _ = opener.Open(ctx, testScope(), binding.ID, binding.Epoch, Request{Method: "GET", Target: "/auto/v1"})
+		_, _ = opener.Open(ctx, testScope(), binding.ID, Request{Method: "GET", Target: "/auto/v1"})
 	}()
 	<-started
-	if _, err := opener.Open(context.Background(), testScope(), binding.ID, binding.Epoch, Request{Method: "GET", Target: "/auto/v1"}); !errors.Is(err, ErrBindingBusy) {
+	if _, err := opener.Open(context.Background(), testScope(), binding.ID, Request{Method: "GET", Target: "/auto/v1"}); !errors.Is(err, ErrBindingBusy) {
 		t.Fatalf("second open = %v", err)
 	}
 	cancel()

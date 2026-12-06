@@ -19,8 +19,9 @@ type Dialer interface {
 
 type Verifier interface {
 	// Verify authenticates the device owning conn and may return a wrapped
-	// connection (for example, a handshaken TLS connection). It runs before
-	// Core writes any HTTP request bytes.
+	// connection over the same underlying socket (for example, a handshaken
+	// TLS connection). It runs before Core writes any HTTP request bytes, must
+	// honor ctx promptly and must not dial or substitute another connection.
 	Verify(ctx context.Context, conn net.Conn, binding Binding) (net.Conn, error)
 }
 
@@ -45,12 +46,12 @@ func NewOpener(registry *Registry, dialer Dialer, verifiers map[string]Verifier,
 	return &Opener{registry: registry, dialer: dialer, verifiers: copyVerifiers, global: make(chan struct{}, maximumConcurrent)}, nil
 }
 
-func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, expectedEpoch uint64, request Request) (*http.Response, error) {
+func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, request Request) (*http.Response, error) {
 	if ctx == nil {
 		return nil, ErrBindingRefused
 	}
 	request.Header = request.Header.Clone()
-	binding, leaseCtx, release, err := o.registry.Acquire(ctx, scope, bindingID, expectedEpoch)
+	binding, leaseCtx, release, err := o.registry.Acquire(ctx, scope, bindingID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +63,7 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, expect
 	case o.global <- struct{}{}:
 	case <-leaseCtx.Done():
 		release()
-		return nil, context.Cause(leaseCtx)
+		return nil, requestError("cancelled")
 	default:
 		release()
 		return nil, ErrBindingBusy
@@ -92,11 +93,12 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, expect
 	if err := matchConnectedPeer(conn.RemoteAddr(), binding); err != nil {
 		return fail(conn, err)
 	}
+	rawConn := conn
 	done := make(chan struct{})
 	go func() {
 		select {
 		case <-leaseCtx.Done():
-			_ = conn.Close()
+			_ = rawConn.Close()
 			releaseAll()
 		case <-done:
 		}
@@ -108,12 +110,30 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, expect
 		closeDone()
 		return fail(conn, requestError("verifier-unavailable"))
 	}
-	verified, err := verifier.Verify(leaseCtx, conn, binding)
-	if err != nil || verified == nil {
+	type verifyResult struct {
+		conn net.Conn
+		err  error
+	}
+	verifyCtx, cancelVerify := context.WithTimeout(leaseCtx, binding.Policy.VerifyTimeout)
+	verifiedResult := make(chan verifyResult, 1)
+	go func() {
+		verified, verifyErr := verifier.Verify(verifyCtx, rawConn, binding)
+		verifiedResult <- verifyResult{conn: verified, err: verifyErr}
+	}()
+	var result verifyResult
+	select {
+	case result = <-verifiedResult:
+	case <-verifyCtx.Done():
+		cancelVerify()
+		closeDone()
+		return fail(rawConn, requestError("identity-timeout"))
+	}
+	cancelVerify()
+	if result.err != nil || result.conn == nil || leaseCtx.Err() != nil {
 		closeDone()
 		return fail(conn, requestError("identity"))
 	}
-	conn = verified
+	conn = result.conn
 	if err := matchConnectedPeer(conn.RemoteAddr(), binding); err != nil {
 		closeDone()
 		return fail(conn, err)
@@ -130,7 +150,12 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, expect
 		closeDone()
 		return fail(conn, requestError("deadline"))
 	}
-	if err := httpRequest.Write(conn); err != nil {
+	if err := o.registry.writeIfCurrent(binding, func() error {
+		if leaseCtx.Err() != nil {
+			return ErrBindingRefused
+		}
+		return httpRequest.Write(conn)
+	}); err != nil {
 		closeDone()
 		return fail(conn, requestError("write"))
 	}
@@ -151,15 +176,19 @@ func (o *Opener) Open(ctx context.Context, scope Scope, bindingID string, expect
 		return fail(conn, requestError("response"))
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		_ = response.Body.Close()
 		closeDone()
 		return fail(conn, requestError("redirect"))
 	}
-	_ = conn.SetDeadline(time.Time{})
-	response.Body = &boundedBody{
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		closeDone()
+		return fail(conn, requestError("deadline"))
+	}
+	body := &boundedBody{
 		body: response.Body, conn: conn, remaining: binding.Policy.MaxResponseBytes,
 		idle: binding.Policy.IdleTimeout, release: sync.OnceFunc(func() { closeDone(); releaseAll() }),
 	}
+	body.timer = time.AfterFunc(body.idle, func() { _ = body.Close() })
+	response.Body = body
 	return response, nil
 }
 
@@ -202,6 +231,7 @@ type boundedBody struct {
 	remaining int64
 	idle      time.Duration
 	release   func()
+	timer     *time.Timer
 	mu        sync.Mutex
 	closed    bool
 }
@@ -213,23 +243,38 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 	if b.remaining == 0 {
-		_ = b.conn.SetReadDeadline(time.Now().Add(b.idle))
+		if err := b.conn.SetReadDeadline(time.Now().Add(b.idle)); err != nil {
+			_ = b.closeLocked()
+			return 0, requestError("deadline")
+		}
 		var probe [1]byte
 		n, err := b.body.Read(probe[:])
 		_ = b.closeLocked()
 		if n != 0 {
 			return 0, requestError("response-bytes")
 		}
-		return 0, err
+		if errors.Is(err, io.EOF) {
+			return 0, io.EOF
+		}
+		return 0, requestError("response-body")
 	}
 	if int64(len(p)) > b.remaining {
 		p = p[:b.remaining]
 	}
-	_ = b.conn.SetReadDeadline(time.Now().Add(b.idle))
+	if err := b.conn.SetReadDeadline(time.Now().Add(b.idle)); err != nil {
+		_ = b.closeLocked()
+		return 0, requestError("deadline")
+	}
 	n, err := b.body.Read(p)
+	if b.timer != nil {
+		b.timer.Reset(b.idle)
+	}
 	b.remaining -= int64(n)
 	if err != nil {
 		_ = b.closeLocked()
+		if !errors.Is(err, io.EOF) {
+			err = requestError("response-body")
+		}
 	}
 	return n, err
 }
@@ -245,12 +290,18 @@ func (b *boundedBody) closeLocked() error {
 		return nil
 	}
 	b.closed = true
-	err := b.body.Close()
-	if closeErr := b.conn.Close(); err == nil {
+	if b.timer != nil {
+		b.timer.Stop()
+	}
+	err := b.conn.Close()
+	if closeErr := b.body.Close(); err == nil {
 		err = closeErr
 	}
 	b.release()
-	return err
+	if err != nil {
+		return requestError("close")
+	}
+	return nil
 }
 
 func (b Binding) dialAddress() string {

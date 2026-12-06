@@ -27,6 +27,13 @@ otherwise turn a tuner connector into an SSRF or confused-deputy path.
 - Treating IP equality, interface locality or a discovery-time identifier as device identity.
 - Exporting enrolled bindings in backups or refreshing them implicitly during playback.
 
+## Delivery state
+
+This change is an in-process, dormant security foundation. It deliberately has no connector,
+enrollment API or app composition. A restart forgets every binding and therefore fails closed.
+Durable encrypted enrollment storage, lifecycle composition and operator UI remain explicit
+activation blockers; this foundation MUST NOT be described as end-to-end tuner support.
+
 ## Security boundary
 
 The binding identifier is a random reference, not a bearer grant. Authorization comes from an

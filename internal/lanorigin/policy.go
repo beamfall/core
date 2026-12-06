@@ -34,6 +34,7 @@ func validatePolicy(policy Policy) error {
 	if len(policy.Routes) == 0 || len(policy.Routes) > 32 || policy.MaxConcurrent <= 0 || policy.MaxConcurrent > 64 ||
 		policy.MaxResponseBytes <= 0 || policy.MaxResponseBytes > 1<<40 ||
 		policy.ConnectTimeout <= 0 || policy.ConnectTimeout > 30*time.Second ||
+		policy.VerifyTimeout <= 0 || policy.VerifyTimeout > 30*time.Second ||
 		policy.HeaderTimeout <= 0 || policy.HeaderTimeout > 30*time.Second ||
 		policy.IdleTimeout <= 0 || policy.IdleTimeout > 5*time.Minute ||
 		policy.MaxHeaderBytes < 1024 || policy.MaxHeaderBytes > 256*1024 || len(policy.AllowedHeaders) > maxHeaders {
@@ -49,7 +50,9 @@ func validatePolicy(policy Policy) error {
 		if route.Method != http.MethodGet && route.Method != http.MethodHead {
 			return ErrInvalidBinding
 		}
-		if route.PathPrefix == "" || !strings.HasPrefix(route.PathPrefix, "/") || !strings.HasSuffix(route.PathPrefix, "/") || strings.HasPrefix(route.PathPrefix, "//") || strings.ContainsAny(route.PathPrefix, "?#\\") || strings.Contains(strings.ToLower(route.PathPrefix), "%") || hasDotSegment(route.PathPrefix) {
+		if route.PathPrefix == "" || !utf8.ValidString(route.PathPrefix) || hasControl(route.PathPrefix) || strings.ContainsFunc(route.PathPrefix, unicode.IsSpace) ||
+			!strings.HasPrefix(route.PathPrefix, "/") || !strings.HasSuffix(route.PathPrefix, "/") || strings.HasPrefix(route.PathPrefix, "//") ||
+			strings.ContainsAny(route.PathPrefix, "?#\\") || strings.Contains(strings.ToLower(route.PathPrefix), "%") || hasDotSegment(route.PathPrefix) {
 			return ErrInvalidBinding
 		}
 		if len(route.AllowedQueryKeys) > 32 {

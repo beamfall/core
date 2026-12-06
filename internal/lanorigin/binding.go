@@ -70,6 +70,7 @@ type Policy struct {
 	MaxConcurrent    int
 	MaxResponseBytes int64
 	ConnectTimeout   time.Duration
+	VerifyTimeout    time.Duration
 	HeaderTimeout    time.Duration
 	IdleTimeout      time.Duration
 	MaxHeaderBytes   int
@@ -109,6 +110,7 @@ type Registry struct {
 	random   io.Reader
 	now      func() time.Time
 	bindings map[string]Binding
+	epochs   map[Scope]uint64
 	active   map[string]map[uint64]context.CancelCauseFunc
 	nextOpen uint64
 }
@@ -118,7 +120,7 @@ func NewRegistry() *Registry {
 }
 
 func newRegistry(random io.Reader, now func() time.Time) *Registry {
-	return &Registry{random: random, now: now, bindings: make(map[string]Binding), active: make(map[string]map[uint64]context.CancelCauseFunc)}
+	return &Registry{random: random, now: now, bindings: make(map[string]Binding), epochs: make(map[Scope]uint64), active: make(map[string]map[uint64]context.CancelCauseFunc)}
 }
 
 func (r *Registry) Issue(req IssueRequest) (Binding, error) {
@@ -127,6 +129,14 @@ func (r *Registry) Issue(req IssueRequest) (Binding, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !req.ExpiresAt.IsZero() && !r.now().Before(req.ExpiresAt) {
+		return Binding{}, ErrInvalidBinding
+	}
+	if current, exists := r.epochs[req.Scope]; exists && current != req.Epoch {
+		return Binding{}, ErrBindingRefused
+	} else if !exists {
+		r.epochs[req.Scope] = req.Epoch
+	}
 	for attempts := 0; attempts < 4; attempts++ {
 		raw := make([]byte, bindingRandomBytes)
 		if _, err := io.ReadFull(r.random, raw); err != nil {
@@ -147,22 +157,22 @@ func (r *Registry) Issue(req IssueRequest) (Binding, error) {
 	return Binding{}, errors.Join(ErrInvalidBinding, errors.New("identifier collision"))
 }
 
-func (r *Registry) Lookup(scope Scope, id string, expectedEpoch uint64) (Binding, error) {
+func (r *Registry) Lookup(scope Scope, id string) (Binding, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	binding, err := r.lookupLocked(scope, id, expectedEpoch)
+	binding, err := r.lookupLocked(scope, id)
 	return cloneBinding(binding), err
 }
 
 // Acquire returns an immutable binding snapshot and a context cancelled by
 // either the caller or a same-scope revocation. The active-open admission and
 // snapshot happen under one lock, closing the lookup/use race.
-func (r *Registry) Acquire(parent context.Context, scope Scope, id string, expectedEpoch uint64) (Binding, context.Context, func(), error) {
+func (r *Registry) Acquire(parent context.Context, scope Scope, id string) (Binding, context.Context, func(), error) {
 	if parent == nil {
 		return Binding{}, nil, nil, ErrBindingRefused
 	}
 	r.mu.Lock()
-	binding, err := r.lookupLocked(scope, id, expectedEpoch)
+	binding, err := r.lookupLocked(scope, id)
 	if err != nil {
 		r.mu.Unlock()
 		return Binding{}, nil, nil, err
@@ -227,9 +237,96 @@ func (r *Registry) Revoke(scope Scope, id string, expectedVersion uint64) error 
 	return nil
 }
 
-func (r *Registry) lookupLocked(scope Scope, id string, expectedEpoch uint64) (Binding, error) {
+// AdvanceEpoch is the host-owned policy rotation for one complete scope. Old
+// bindings are marked revoked and active opens are cancelled atomically with
+// publishing the new epoch; plugins never supply an epoch on lookup/open.
+func (r *Registry) AdvanceEpoch(scope Scope, expected, next uint64) error {
+	if !validScope(scope) || expected == 0 || next <= expected {
+		return ErrBindingRefused
+	}
+	r.mu.Lock()
+	if r.epochs[scope] != expected {
+		r.mu.Unlock()
+		return ErrBindingRefused
+	}
+	cancels := r.revokeMatchingLocked(func(candidate Scope) bool { return candidate == scope })
+	r.epochs[scope] = next
+	r.mu.Unlock()
+	cancelAll(cancels)
+	return nil
+}
+
+// ScopeSelector names a host removal boundary. Empty trailing fields widen
+// only down the declared hierarchy: server -> plugin -> Library -> device.
+type ScopeSelector struct {
+	ServerID  string
+	PluginID  string
+	LibraryID string
+	DeviceID  string
+}
+
+// RevokeScope cancels and revokes every binding owned by a removed server,
+// plugin, Library or device. The host, not a plugin, constructs selectors.
+func (r *Registry) RevokeScope(selector ScopeSelector) (int, error) {
+	if !validSelector(selector) {
+		return 0, ErrBindingRefused
+	}
+	r.mu.Lock()
+	matched := 0
+	for _, binding := range r.bindings {
+		if binding.RevokedAt.IsZero() && selector.matches(binding.Scope) {
+			matched++
+		}
+	}
+	if matched == 0 {
+		r.mu.Unlock()
+		return 0, ErrBindingRefused
+	}
+	cancels := r.revokeMatchingLocked(selector.matches)
+	r.mu.Unlock()
+	cancelAll(cancels)
+	return matched, nil
+}
+
+// writeIfCurrent linearizes the first credential-bearing write against epoch
+// rotation and revocation. A revoke either wins before the write or waits for
+// the bounded write to finish; it can never return and then permit a write.
+func (r *Registry) writeIfCurrent(binding Binding, write func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, ok := r.bindings[binding.ID]
+	if !ok || current.Version != binding.Version || current.Epoch != binding.Epoch ||
+		current.Scope != binding.Scope || !current.RevokedAt.IsZero() || r.epochs[binding.Scope] != binding.Epoch {
+		return ErrBindingRefused
+	}
+	return write()
+}
+
+func (r *Registry) revokeMatchingLocked(match func(Scope) bool) []context.CancelCauseFunc {
+	cancels := make([]context.CancelCauseFunc, 0)
+	for id, binding := range r.bindings {
+		if !binding.RevokedAt.IsZero() || !match(binding.Scope) {
+			continue
+		}
+		binding.Version++
+		binding.RevokedAt = r.now().UTC()
+		r.bindings[id] = binding
+		for _, cancel := range r.active[id] {
+			cancels = append(cancels, cancel)
+		}
+	}
+	return cancels
+}
+
+func cancelAll(cancels []context.CancelCauseFunc) {
+	for _, cancel := range cancels {
+		cancel(ErrBindingRevoked)
+	}
+}
+
+func (r *Registry) lookupLocked(scope Scope, id string) (Binding, error) {
 	binding, ok := r.bindings[id]
-	if !ok || binding.Scope != scope || binding.Epoch != expectedEpoch || expectedEpoch == 0 || !validOpaqueID(id) || !binding.OperatorApproved || !binding.RevokedAt.IsZero() {
+	if !ok || binding.Scope != scope || r.epochs[scope] != binding.Epoch || !validOpaqueID(id) || !binding.OperatorApproved || !binding.RevokedAt.IsZero() {
 		return Binding{}, ErrBindingRefused
 	}
 	if !binding.ExpiresAt.IsZero() && !r.now().Before(binding.ExpiresAt) {
@@ -242,10 +339,11 @@ func validateIssue(req IssueRequest) error {
 	if !validScope(req.Scope) || !req.Peer.IsValid() || req.Peer.Port() == 0 || forbiddenPeer(req.Peer.Addr()) || req.Peer.Addr().Is4In6() || req.Peer.Addr().Zone() != "" || !req.OperatorApproved || req.Epoch == 0 {
 		return ErrInvalidBinding
 	}
-	if (req.Peer.Addr().IsLinkLocalUnicast() && req.Zone == "") || (!req.Peer.Addr().IsLinkLocalUnicast() && req.Zone != "") {
+	needsZone := req.Peer.Addr().Is6() && req.Peer.Addr().IsLinkLocalUnicast()
+	if (needsZone && req.Zone == "") || (!needsZone && req.Zone != "") {
 		return ErrInvalidBinding
 	}
-	if !validToken(req.Zone, 64, true) || !validToken(req.Verifier.ID, 128, false) {
+	if !validZone(req.Zone) || !validToken(req.Verifier.ID, 128, false) {
 		return ErrInvalidBinding
 	}
 	switch req.Transport {
@@ -264,6 +362,37 @@ func validateIssue(req IssueRequest) error {
 		return err
 	}
 	return nil
+}
+
+func validZone(zone string) bool {
+	if zone == "" {
+		return true
+	}
+	if len(zone) > 64 || !utf8.ValidString(zone) {
+		return false
+	}
+	for _, r := range zone {
+		if r > unicode.MaxASCII || (!unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-' && r != '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func validSelector(selector ScopeSelector) bool {
+	if !validToken(selector.ServerID, 128, false) || !validToken(selector.PluginID, 128, true) ||
+		!validToken(selector.LibraryID, 128, true) || !validToken(selector.DeviceID, 128, true) {
+		return false
+	}
+	return !((selector.LibraryID != "" && selector.PluginID == "") ||
+		(selector.DeviceID != "" && (selector.PluginID == "" || selector.LibraryID == "")))
+}
+
+func (selector ScopeSelector) matches(scope Scope) bool {
+	return scope.ServerID == selector.ServerID &&
+		(selector.PluginID == "" || scope.PluginID == selector.PluginID) &&
+		(selector.LibraryID == "" || scope.LibraryID == selector.LibraryID) &&
+		(selector.DeviceID == "" || scope.DeviceID == selector.DeviceID)
 }
 
 func forbiddenPeer(addr netip.Addr) bool {

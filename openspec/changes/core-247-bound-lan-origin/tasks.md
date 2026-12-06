@@ -6,14 +6,20 @@
 
 ## 2. Foundation
 
-- [ ] Implement unguessable scoped binding issuance, lookup and revocation.
-- [ ] Implement a pinned opener with peer verification before request bytes.
-- [ ] Enforce route/header, cancellation, timeout, byte and concurrency bounds.
-- [ ] Add hostile race, rebinding, scope, replay, route and slow-stream tests.
+- [x] Implement unguessable scoped binding issuance, lookup and revocation.
+- [x] Implement a pinned opener with peer verification before request bytes.
+- [x] Enforce route/header, cancellation, timeout, byte and concurrency bounds.
+- [x] Add hostile race, rebinding, scope, replay, route and slow-stream tests.
 
 ## 3. Validation
 
-- [ ] Run focused and race tests for the binding/opener package.
+- [x] Run focused and race tests for the binding/opener package.
 - [ ] Run Corvint affected tests and Core preflight gates.
 - [ ] Keep tuner activation dormant and request independent security review.
+
+## 4. Activation blockers
+
+- [ ] Persist bindings in an encrypted, non-backup enrollment store with immutable CAS snapshots.
+- [ ] Compose server/plugin/Library/device removal hooks and an operator enrollment surface.
+- [ ] Supply and independently review a production identity verifier before enabling any connector.
 

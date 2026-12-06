@@ -18,7 +18,7 @@ func testPolicy() Policy {
 		Routes:         []RouteRule{{Method: "GET", PathPrefix: "/auto/", AllowedQueryKeys: []string{"profile"}}},
 		AllowedHeaders: []string{"Authorization", "X-Device-Ticket"}, MaxConcurrent: 2,
 		MaxResponseBytes: 1024, ConnectTimeout: time.Second, HeaderTimeout: time.Second,
-		IdleTimeout: time.Second, MaxHeaderBytes: 4096,
+		VerifyTimeout: time.Second, IdleTimeout: time.Second, MaxHeaderBytes: 4096,
 	}
 }
 
@@ -42,7 +42,7 @@ func TestRegistryIssuesOpaqueScopedImmutableBindings(t *testing.T) {
 	}
 	binding.Policy.Routes[0].PathPrefix = "/management/"
 	binding.Policy.AllowedHeaders[0] = "Host"
-	stored, err := r.Lookup(testScope(), binding.ID, binding.Epoch)
+	stored, err := r.Lookup(testScope(), binding.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +51,8 @@ func TestRegistryIssuesOpaqueScopedImmutableBindings(t *testing.T) {
 	}
 	wrong := testScope()
 	wrong.LibraryID = "other-library"
-	if _, err := r.Lookup(wrong, binding.ID, binding.Epoch); !errors.Is(err, ErrBindingRefused) {
+	if _, err := r.Lookup(wrong, binding.ID); !errors.Is(err, ErrBindingRefused) {
 		t.Fatalf("cross-library lookup error = %v", err)
-	}
-	if _, err := r.Lookup(testScope(), binding.ID, binding.Epoch+1); !errors.Is(err, ErrBindingRefused) {
-		t.Fatalf("stale-policy lookup error = %v", err)
 	}
 }
 
@@ -65,7 +62,7 @@ func TestRegistryRevokeIsCASAndCancelsActiveOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, lease, release, err := r.Acquire(context.Background(), testScope(), binding.ID, binding.Epoch)
+	_, lease, release, err := r.Acquire(context.Background(), testScope(), binding.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +81,102 @@ func TestRegistryRevokeIsCASAndCancelsActiveOpen(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("revocation did not cancel active open")
 	}
-	if _, err := r.Lookup(testScope(), binding.ID, binding.Epoch); !errors.Is(err, ErrBindingRefused) {
+	if _, err := r.Lookup(testScope(), binding.ID); !errors.Is(err, ErrBindingRefused) {
 		t.Fatalf("revoked lookup = %v", err)
+	}
+}
+
+func TestBindingExpiryCancelsActiveOpen(t *testing.T) {
+	req := testIssue()
+	req.ExpiresAt = time.Now().Add(25 * time.Millisecond)
+	r := NewRegistry()
+	binding, err := r.Issue(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lease, release, err := r.Acquire(context.Background(), testScope(), binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	select {
+	case <-lease.Done():
+		if !errors.Is(context.Cause(lease), ErrBindingRefused) {
+			t.Fatalf("expiry cause = %v", context.Cause(lease))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expiry did not cancel active open")
+	}
+	if _, err := r.Lookup(testScope(), binding.ID); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("expired lookup = %v", err)
+	}
+}
+
+func TestHostEpochRotationRevokesOldBindings(t *testing.T) {
+	r := NewRegistry()
+	binding, err := r.Issue(testIssue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lease, release, err := r.Acquire(context.Background(), testScope(), binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if err := r.AdvanceEpoch(testScope(), 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-lease.Done():
+	case <-time.After(time.Second):
+		t.Fatal("epoch rotation did not cancel active binding")
+	}
+	if _, err := r.Lookup(testScope(), binding.ID); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("old binding after epoch rotation = %v", err)
+	}
+	old := testIssue()
+	if _, err := r.Issue(old); !errors.Is(err, ErrBindingRefused) {
+		t.Fatalf("old epoch was reissued: %v", err)
+	}
+	current := testIssue()
+	current.Epoch = 2
+	if _, err := r.Issue(current); err != nil {
+		t.Fatalf("current epoch issue = %v", err)
+	}
+}
+
+func TestScopeRemovalCancelsEveryLibraryBinding(t *testing.T) {
+	r := NewRegistry()
+	first, err := r.Issue(testIssue())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondReq := testIssue()
+	secondReq.Scope.DeviceID = "device-2"
+	second, err := r.Issue(secondReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, firstLease, firstRelease, err := r.Acquire(context.Background(), first.Scope, first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer firstRelease()
+	_, secondLease, secondRelease, err := r.Acquire(context.Background(), second.Scope, second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondRelease()
+	count, err := r.RevokeScope(ScopeSelector{ServerID: first.Scope.ServerID, PluginID: first.Scope.PluginID, LibraryID: first.Scope.LibraryID})
+	if err != nil || count != 2 {
+		t.Fatalf("RevokeScope() = %d, %v", count, err)
+	}
+	for name, lease := range map[string]context.Context{"first": firstLease, "second": secondLease} {
+		select {
+		case <-lease.Done():
+		case <-time.After(time.Second):
+			t.Fatalf("%s lease remained active", name)
+		}
 	}
 }
 
@@ -129,5 +220,20 @@ func TestIssueRejectsAmbiguousPeersAndInvalidPolicy(t *testing.T) {
 	req.Policy.Routes[0].PathPrefix = "/auto/../management"
 	if _, err := NewRegistry().Issue(req); !errors.Is(err, ErrInvalidBinding) {
 		t.Fatalf("management traversal policy accepted: %v", err)
+	}
+	linkLocal := testIssue()
+	linkLocal.Peer = netip.MustParseAddrPort("169.254.1.20:8443")
+	if _, err := NewRegistry().Issue(linkLocal); err != nil {
+		t.Fatalf("ordinary IPv4 link-local peer required an IPv6 zone: %v", err)
+	}
+	ipv6LinkLocal := testIssue()
+	ipv6LinkLocal.Peer = netip.MustParseAddrPort("[fe80::1]:8443")
+	ipv6LinkLocal.Zone = "eth0"
+	if _, err := NewRegistry().Issue(ipv6LinkLocal); err != nil {
+		t.Fatalf("scoped IPv6 link-local peer refused: %v", err)
+	}
+	ipv6LinkLocal.Zone = "eth0]:80"
+	if _, err := NewRegistry().Issue(ipv6LinkLocal); !errors.Is(err, ErrInvalidBinding) {
+		t.Fatalf("zone syntax injection accepted: %v", err)
 	}
 }
