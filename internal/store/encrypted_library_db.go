@@ -675,7 +675,7 @@ func copyFile0600(src, dst string) error {
 	published := false
 	defer func() {
 		if !published {
-			_ = os.Remove(tmpName)
+			removePrivateStagingFile(tmpName)
 		}
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
@@ -698,6 +698,18 @@ func copyFile0600(src, dst string) error {
 	}
 	published = true
 	return nil
+}
+
+// removePrivateStagingFile removes only the named entry through its parent
+// directory descriptor. CreateTemp supplied the name, and Root keeps cleanup
+// confined to that directory even if the path is replaced concurrently.
+func removePrivateStagingFile(path string) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	_ = root.Remove(filepath.Base(path))
 }
 
 func safeLibraryPathComponent(libraryID LibraryID) string {
