@@ -320,14 +320,14 @@ func (h *Handler) describeSearchCards(ctx context.Context, filter store.LibraryF
 
 // searchResultRows resolves the search mode and its rows, before display detail.
 func (h *Handler) searchResultRows(ctx context.Context, scope auth.Scope, req request) (SearchResultResponse, error) {
+	text, err := boundedSearchQuery(stringVar(req, "query"))
+	if err != nil {
+		return SearchResultResponse{}, err
+	}
 	if h.store == nil {
 		return SearchResultResponse{Mode: SearchModeKeyword, Items: []SearchResultItem{}}, nil
 	}
 	mode, err := parseSearchMode(req)
-	if err != nil {
-		return SearchResultResponse{}, err
-	}
-	text, err := boundedSearchQuery(stringVar(req, "query"))
 	if err != nil {
 		return SearchResultResponse{}, err
 	}

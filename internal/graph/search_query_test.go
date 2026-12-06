@@ -79,3 +79,15 @@ func TestSourceItemsRejectsOversizedQueryBeforeInvisibleLibraryShortCircuit(t *t
 		t.Fatalf("errors = %+v, want oversized-query refusal", resp.Errors)
 	}
 }
+
+func TestInteractiveSearchRejectsOversizedQueryWithoutStore(t *testing.T) {
+	t.Parallel()
+	handler := &Handler{}
+	req := request{Variables: map[string]any{"query": strings.Repeat("x", searchquery.MaxRunes+1)}}
+	if _, err := handler.sourceItems(t.Context(), auth.Scope{}, req); err == nil || err.Error() != searchquery.ErrTooLong.Error() {
+		t.Fatalf("sourceItems error = %v, want oversized-query refusal", err)
+	}
+	if _, err := handler.searchResultRows(t.Context(), auth.Scope{}, req); err == nil || err.Error() != searchquery.ErrTooLong.Error() {
+		t.Fatalf("searchResultRows error = %v, want oversized-query refusal", err)
+	}
+}

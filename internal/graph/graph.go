@@ -2088,15 +2088,16 @@ func playedBound(name string, value any) (int64, error) {
 }
 
 func (h *Handler) sourceItems(ctx context.Context, scope auth.Scope, req request) ([]SourceItem, error) {
-	if h.store == nil {
-		return []SourceItem{}, nil
-	}
 	// Validate client text before any Library/Section lookup. Apart from
 	// avoiding needless catalog work, this makes the bound independent of
-	// whether a requested Library is visible to the caller.
+	// whether a requested Library is visible to the caller or the store is
+	// available during bootstrap.
 	queryText, err := boundedSearchQuery(stringVar(req, "query"))
 	if err != nil {
 		return nil, err
+	}
+	if h.store == nil {
+		return []SourceItem{}, nil
 	}
 	reqLibraryIDs, hasLibraryIDs, err := requestedLibraryIDs(req)
 	if err != nil {
