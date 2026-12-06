@@ -3931,14 +3931,15 @@ func TestAppSchedulesMaintenanceWithoutBootHerd(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]bool{
-		"scan:library-local":   true,
-		"scan:library-archive": true,
-		"retention-sweep":      true,
-		"database-backup":      true,
-		"asset-sweep":          true,
-		"offline-pack-expire":  true,
-		"subscription-poll":    true,
-		"decode-verify":        true,
+		"scan:library-local":           true,
+		"scan:library-archive":         true,
+		"retention-sweep":              true,
+		"database-backup":              true,
+		"asset-sweep":                  true,
+		"offline-pack-expire":          true,
+		"offline-pack-reclaim-watched": true,
+		"subscription-poll":            true,
+		"decode-verify":                true,
 	}
 	// The decode-verify Schedule seeds weekly on Sunday at 05:00 and is
 	// disableable like every other seeded row.
@@ -4206,6 +4207,68 @@ func TestOfflinePackExpiryRunsAsScheduledJob(t *testing.T) {
 	}
 	if got.State != store.OfflinePackExpired {
 		t.Fatalf("state = %q, want expired", got.State)
+	}
+}
+
+func TestAppRunsOfflinePackReclaimWatchedJob(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.SeedDevelopmentData = true
+	ctx := context.Background()
+	beamfall, err := New(ctx, cfg, nil, nil)
+	if err != nil {
+		t.Fatalf("New returned error: %v", err)
+	}
+	defer beamfall.Close()
+
+	now := time.Now().UTC()
+	pack, err := beamfall.store.CreateOfflinePack(ctx, store.OfflinePack{
+		ProfileID:  "profile-default",
+		TargetKind: offlinepack.TargetKindMedia,
+		TargetRef:  "media-alpha",
+		State:      store.OfflinePackReady,
+	}, []store.OfflinePackItem{{MediaID: "media-alpha", SortOrder: 1}}, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("CreateOfflinePack: %v", err)
+	}
+	if err := beamfall.store.UpsertPlaybackProgress(ctx, store.PlaybackProgress{
+		ProfileID:       "profile-default",
+		MediaID:         "media-alpha",
+		PositionSeconds: 120,
+		DurationSeconds: 120,
+	}, true, store.ResumePolicy{Class: store.MediaClassVideo}); err != nil {
+		t.Fatalf("UpsertPlaybackProgress: %v", err)
+	}
+	if err := beamfall.store.SetClientPref(ctx, "profile-default", store.ProfileOfflinePackReclaimWatchedPrefKey, "on", now); err != nil {
+		t.Fatalf("SetClientPref: %v", err)
+	}
+	if _, err := beamfall.store.EnqueueJob(ctx, store.Job{
+		Kind:      offlinepack.ReclaimWatchedJobKind,
+		DedupeKey: string(offlinepack.ReclaimWatchedJobKind),
+		CreatedAt: now,
+		RunAfter:  now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ranReclaim := false
+	for i := 0; i < 10; i++ {
+		job, err := beamfall.jobs.RunOne(ctx, nil, now)
+		if err != nil {
+			t.Fatalf("RunOne returned error: %v", err)
+		}
+		if job.Kind == offlinepack.ReclaimWatchedJobKind {
+			ranReclaim = true
+			break
+		}
+	}
+	if !ranReclaim {
+		t.Fatalf("did not run %q", offlinepack.ReclaimWatchedJobKind)
+	}
+	got, err := beamfall.store.OfflinePackByID(ctx, pack.ID, "profile-default")
+	if err != nil {
+		t.Fatalf("OfflinePackByID: %v", err)
+	}
+	if got.State != store.OfflinePackRevoked {
+		t.Fatalf("state = %q, want revoked", got.State)
 	}
 }
 
