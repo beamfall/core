@@ -15,7 +15,7 @@
 
 - [x] Run focused and race tests for the binding/opener package.
 - [ ] Run Corvint affected tests and Core preflight gates.
-- [ ] Keep tuner activation dormant and request independent security review.
+- [x] Keep tuner activation dormant and request independent security review.
 
 ## 4. Activation blockers
 
