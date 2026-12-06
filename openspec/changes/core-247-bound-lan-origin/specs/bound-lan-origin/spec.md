@@ -30,6 +30,67 @@ choose or assert the epoch used by lookup or open.
 - **THEN** every epoch-N binding and active open is revoked and an old plugin reference cannot
   select epoch N again
 
+### Requirement: Durable bindings are encrypted and excluded from backups
+
+Before activation, Core SHALL persist bindings and host-owned scope epochs in an authenticated
+encrypted store beneath the fixed `non-backup/lan-origin` data-directory subtree. The encryption
+key SHALL come from a server-local secret source, SHALL NOT be stored with the ciphertext, and
+SHALL NOT be exported in Beamfall backups. Store files and directories SHALL be owner-only.
+
+#### Scenario: Backup is created
+
+- **WHEN** Core snapshots operational identity, configuration and integration state
+- **THEN** neither the LAN binding ciphertext nor its encryption key is included
+
+### Requirement: Durable binding input is bounded and authenticated
+
+Core SHALL strictly bound ciphertext bytes, decrypted bytes, binding count and scope-epoch count.
+It SHALL reject symlinks, unknown envelope or schema versions, duplicate IDs or scopes, invalid
+bindings, tampering and wrong keys using redacted stable errors. Filesystem rollback resistance
+beyond compare-and-swap SHALL remain an activation prerequisite unless the server-local key source
+also provides a monotonic generation anchor.
+
+#### Scenario: Ciphertext is malformed or tampered
+
+- **WHEN** the store envelope, authenticated generation or decrypted snapshot is malformed
+- **THEN** startup fails closed without returning any binding, key, plaintext, path or provider
+  error detail
+
+### Requirement: Durable updates use exact atomic compare-and-swap
+
+Every durable mutation SHALL take the cross-process store lock, authenticate the current immutable
+snapshot, compare its exact generation, and publish a fully synced encrypted replacement by atomic
+rename. Concurrent writers using a stale generation SHALL fail without writing. Filesystems that do
+not provide the required lock, atomic rename or directory-sync semantics SHALL fail closed.
+
+#### Scenario: Two writers race
+
+- **WHEN** two processes compare generation N and attempt different generation-N+1 updates
+- **THEN** exactly one publishes and the other receives a conflict without overwriting it
+
+### Requirement: Interrupted durable publication fails recoverably
+
+Cancellation before rename SHALL leave the old generation installed and remove encrypted staging
+files. A failure after rename SHALL return an explicit commit-uncertain result so the caller reloads
+rather than blindly retrying.
+
+#### Scenario: Crash or cancellation interrupts publication
+
+- **WHEN** publication stops before the atomic rename
+- **THEN** generation N remains authoritative and the next locked load removes encrypted temporary
+  files before returning state
+
+### Requirement: Authenticated store migration preserves generation
+
+Authenticated legacy schemas SHALL migrate under the cross-process lock by atomic encrypted
+replacement without changing the logical generation. Corrupt, unsupported or ambiguous legacy
+state SHALL fail closed without falling back to an older snapshot.
+
+#### Scenario: Legacy scope epochs are ambiguous
+
+- **WHEN** an authenticated legacy snapshot contains two epochs for one complete scope
+- **THEN** migration refuses it without publishing a replacement
+
 ### Requirement: Core owns request authority
 
 The caller SHALL supply only a binding identifier, method, bounded origin-form request target and

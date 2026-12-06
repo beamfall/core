@@ -723,15 +723,16 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 	dataDir := t.TempDir()
 	backupDir := t.TempDir()
 	files := map[string]string{
-		"secrets/server.key":         "secret-key",
-		"tls/server.pem":             "tls-identity",
-		"tls/acme/account.json":      "regenerable-acme",
-		"config/server.json":         `{"listen":"local"}`,
-		"integrations/plugin.json":   `{"enabled":true}`,
-		"integrations/runtime.bin":   "regenerable-runtime",
-		"stream-token.key":           "stream-token",
-		"integration-state.json":     `{"cursor":"1"}`,
-		"cache/regenerable/index.db": "regenerable-cache",
+		"secrets/server.key":                 "secret-key",
+		"tls/server.pem":                     "tls-identity",
+		"tls/acme/account.json":              "regenerable-acme",
+		"config/server.json":                 `{"listen":"local"}`,
+		"integrations/plugin.json":           `{"enabled":true}`,
+		"integrations/runtime.bin":           "regenerable-runtime",
+		"stream-token.key":                   "stream-token",
+		"integration-state.json":             `{"cursor":"1"}`,
+		"cache/regenerable/index.db":         "regenerable-cache",
+		"non-backup/lan-origin/bindings.enc": "lan-origin-ciphertext",
 	}
 	for rel, contents := range files {
 		writeBackupTestFile(t, dataDir, rel, contents)
@@ -785,7 +786,7 @@ func TestBackupV2RestoresOperationalPayloadAndExcludesRegenerableState(t *testin
 			t.Fatalf("operational file %q mode = %v, want 0600", rel, info.Mode().Perm())
 		}
 	}
-	for _, rel := range []string{"tls/acme/account.json", "integrations/runtime.bin", "cache/regenerable/index.db"} {
+	for _, rel := range []string{"tls/acme/account.json", "integrations/runtime.bin", "cache/regenerable/index.db", "non-backup/lan-origin/bindings.enc"} {
 		if _, ok := manifest.OperationalFiles[rel]; ok {
 			t.Fatalf("manifest included excluded operational file %q", rel)
 		}

@@ -19,7 +19,10 @@
 
 ## 4. Activation blockers
 
-- [ ] Persist bindings in an encrypted, non-backup enrollment store with immutable CAS snapshots.
+- [x] Implement an encrypted, non-backup store with immutable cross-process CAS snapshots.
+- [ ] Compose registry mutations with durable store CAS and startup recovery as one lifecycle.
+- [ ] Bind store generations to a server-local monotonic anchor or document the accepted physical
+  rollback threat before activation.
 - [ ] Compose server/plugin/Library/device removal hooks and an operator enrollment surface.
 - [ ] Supply a production identity verifier, prove cancellation conformance, and independently
   review it before enabling any connector.

@@ -29,10 +29,11 @@ otherwise turn a tuner connector into an SSRF or confused-deputy path.
 
 ## Delivery state
 
-This change is an in-process, dormant security foundation. It deliberately has no connector,
-enrollment API or app composition. A restart forgets every binding and therefore fails closed.
-Durable encrypted enrollment storage, lifecycle composition and operator UI remain explicit
-activation blockers; this foundation MUST NOT be described as end-to-end tuner support.
+This change is a dormant security foundation. It deliberately has no connector, enrollment API or
+app composition. The draft includes a standalone encrypted, backup-excluded CAS store, but registry
+mutation composition, server-local key provisioning and operator UI remain explicit activation
+blockers. No production code constructs the store, and this foundation MUST NOT be described as
+end-to-end tuner support.
 
 ## Security boundary
 
