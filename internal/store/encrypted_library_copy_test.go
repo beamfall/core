@@ -76,3 +76,49 @@ func TestBackupEncryptedLibraryCiphertextPublishesPrivateCopy(t *testing.T) {
 		t.Fatalf("successful backup left staging files: %v", partials)
 	}
 }
+
+func TestCheckpointEncryptedLibraryWALFailsWhenBusy(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "library.db")
+	writer, err := openEncryptedLibrarySQLiteWriter(path)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	defer writer.Close()
+	if _, err := writer.ExecContext(ctx, `CREATE TABLE items (id INTEGER PRIMARY KEY, v TEXT)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if _, err := writer.ExecContext(ctx, `INSERT INTO items (id, v) VALUES (1, 'a')`); err != nil {
+		t.Fatalf("insert 1: %v", err)
+	}
+
+	reader, err := openEncryptedLibrarySQLiteReader(path)
+	if err != nil {
+		t.Fatalf("open reader: %v", err)
+	}
+	defer reader.Close()
+	// Hold a read transaction open on an older snapshot while a new write lands in the WAL.
+	tx, err := reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin read tx: %v", err)
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM items`).Scan(&count); err != nil {
+		t.Fatalf("read count: %v", err)
+	}
+	if _, err := writer.ExecContext(ctx, `INSERT INTO items (id, v) VALUES (2, 'b')`); err != nil {
+		t.Fatalf("insert 2: %v", err)
+	}
+
+	if err := checkpointEncryptedLibraryWAL(ctx, writer); err == nil {
+		t.Fatal("checkpointEncryptedLibraryWAL succeeded while reader held WAL snapshot")
+	}
+
+	if err := tx.Rollback(); err != nil {
+		t.Fatalf("rollback read tx: %v", err)
+	}
+	if err := checkpointEncryptedLibraryWAL(ctx, writer); err != nil {
+		t.Fatalf("checkpointEncryptedLibraryWAL after releasing reader: %v", err)
+	}
+}

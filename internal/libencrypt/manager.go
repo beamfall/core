@@ -239,8 +239,8 @@ func NewManagerWithParams(secrets SecretStore, params Argon2Params) *Manager {
 // absent or Committed==false, and is rejected exactly once Committed is durable.
 type rewrapJournal struct {
 	Version   int                 `json:"version"`
-	OldKEK    string              `json:"oldKek"`
-	OldBundle keyBundle           `json:"oldBundle"`
+	OldKEK    string              `json:"oldKek,omitempty"`
+	OldBundle keyBundle           `json:"oldBundle,omitzero"`
 	Files     []rewrapJournalFile `json:"files"`
 	Committed bool                `json:"committed"`
 }
@@ -380,16 +380,22 @@ func (m *Manager) rewrapLocked(libraryID string, mode UnsealMode, passphrase str
 	// (backups intact); a crash after rolls forward to the new key. If the commit
 	// record cannot be written it is not durable, so the re-wrap is still
 	// uncommitted — roll back to the old key material and fail.
-	if err := m.commitRewrapJournal(libraryID, oldKEK, oldBundle, staged); err != nil {
+	if err := m.commitRewrapJournal(libraryID, staged); err != nil {
 		cause := fmt.Errorf("libencrypt: commit rewrap journal: %w", err)
 		return RecoveryKey{}, errors.Join(cause, m.rollBackRewrapJournal(libraryID, rewrapJournal{
 			Version: rewrapJournalVersion, OldKEK: oldKEK, OldBundle: oldBundle,
 			Files: journalFiles(staged),
 		}))
 	}
-	// Committed. Leave journal/backups to the idempotent recovery path: after the
-	// commit record no fallible filesystem/secure-store tail may delay or turn
-	// the one-shot Recovery-Key response into a false failure.
+	// Committed. Run best-effort cleanup immediately so .old backups and the
+	// journal do not linger on disk; any cleanup error is left to the idempotent
+	// recovery path so the one-shot Recovery-Key response cannot turn into a
+	// false failure.
+	_ = m.rollForwardRewrapJournal(libraryID, rewrapJournal{
+		Version:   rewrapJournalVersion,
+		Files:     journalFiles(staged),
+		Committed: true,
+	})
 	if sealAfterCommit {
 		zero(newDEK)
 		m.sealLocked(libraryID)
@@ -673,10 +679,12 @@ func (m *Manager) storeRewrapJournal(libraryID, oldKEK string, oldBundle keyBund
 }
 
 // commitRewrapJournal durably flips the journal to committed — the single atomic
-// commit record. It must land (durably) before the rollback backups are removed,
-// so a crash after it rolls forward to the new key material rather than back.
-func (m *Manager) commitRewrapJournal(libraryID, oldKEK string, oldBundle keyBundle, staged []stagedRewrapFile) error {
-	return m.writeRewrapJournal(libraryID, oldKEK, oldBundle, staged, true)
+// commit record. It omits OldKEK and OldBundle so superseded key material is
+// scrubbed as soon as the commit record lands. It must land (durably) before
+// the rollback backups are removed, so a crash after it rolls forward to the
+// new key material rather than back.
+func (m *Manager) commitRewrapJournal(libraryID string, staged []stagedRewrapFile) error {
+	return m.writeRewrapJournal(libraryID, "", keyBundle{}, staged, true)
 }
 
 func (m *Manager) clearRewrapJournal(libraryID string) error {

@@ -57,7 +57,7 @@ func (r *rewrapReplay) commitKeys() {
 }
 
 func (r *rewrapReplay) commitRecord() {
-	if err := r.m.commitRewrapJournal(testLib, r.oldKEK, r.oldBundle, r.staged); err != nil {
+	if err := r.m.commitRewrapJournal(testLib, r.staged); err != nil {
 		r.t.Fatalf("commitRewrapJournal: %v", err)
 	}
 }
@@ -401,4 +401,45 @@ func TestRewrapStagingSpaceCheckAbortsCleanly(t *testing.T) {
 		t.Fatalf("old Recovery Key must remain valid after space abort: %v", err)
 	}
 	assertEncryptedPayloads(t, m, paths)
+}
+
+func TestRewrapScrubsCommittedJournalAndBackups(t *testing.T) {
+	m, store := newTestManager()
+	_, paths := provisionEncryptedFiles(t, m, 2)
+
+	if err := m.commitRewrapJournal(testLib, []stagedRewrapFile{{dst: paths[0], tmp: paths[0] + ".tmp"}}); err != nil {
+		t.Fatalf("commitRewrapJournal: %v", err)
+	}
+	raw, err := store.Get(rewrapJournalRef(testLib))
+	if err != nil {
+		t.Fatalf("Get committed journal: %v", err)
+	}
+	if bytes.Contains([]byte(raw), []byte(`"oldKek"`)) || bytes.Contains([]byte(raw), []byte(`"oldBundle"`)) {
+		t.Fatalf("committed journal retained old key material: %s", raw)
+	}
+	if err := m.clearRewrapJournal(testLib); err != nil {
+		t.Fatalf("clearRewrapJournal: %v", err)
+	}
+
+	if _, err := m.Rewrap(testLib, UnsealModeAuto, "", func(c RewrapCipher) error {
+		for _, p := range paths {
+			if err := c.RewrapFile(p, testObj); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("Rewrap: %v", err)
+	}
+
+	backups, err := filepath.Glob(filepath.Join(filepath.Dir(paths[0]), "*.old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != 0 {
+		t.Fatalf("Rewrap left .old backups on disk: %v", backups)
+	}
+	if exists, err := m.ownerSecretExists(testLib, secretKindRewrapJournal); err != nil || exists {
+		t.Fatalf("rewrap journal after Rewrap: exists=%v err=%v, want false/nil", exists, err)
+	}
 }

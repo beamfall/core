@@ -288,7 +288,7 @@ func (s *Store) SealEncryptedLibraryDB(ctx context.Context, libraryID LibraryID,
 		db.reader = nil
 	}
 	if db.writer != nil {
-		_, checkpointErr := db.writer.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		checkpointErr := checkpointEncryptedLibraryWAL(ctx, db.writer)
 		err = errors.Join(err, checkpointErr)
 		err = errors.Join(err, db.writer.Close())
 		db.writer = nil
@@ -468,7 +468,7 @@ func (s *Store) repairEncryptedLibraryPlaintextQuarantineLocked(ctx context.Cont
 		if err != nil {
 			return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
 		}
-		_, checkpointErr := writer.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+		checkpointErr := checkpointEncryptedLibraryWAL(ctx, writer)
 		closeErr := writer.Close()
 		if err := errors.Join(checkpointErr, closeErr); err != nil {
 			return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
@@ -483,6 +483,17 @@ func (s *Store) repairEncryptedLibraryPlaintextQuarantineLocked(ctx context.Cont
 		return fmt.Errorf("%w: %s: %v", ErrEncryptedLibraryDBQuarantined, encryptedLibraryLeftoverQuarantine, err)
 	}
 	delete(s.encryptedDBs, libraryID)
+	return nil
+}
+
+func checkpointEncryptedLibraryWAL(ctx context.Context, db *sql.DB) error {
+	var busy, logFrames, checkpointed int
+	if err := db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return fmt.Errorf("wal_checkpoint(TRUNCATE): %w", err)
+	}
+	if busy != 0 || checkpointed != logFrames {
+		return fmt.Errorf("incomplete wal_checkpoint(TRUNCATE): busy=%d log=%d checkpointed=%d", busy, logFrames, checkpointed)
+	}
 	return nil
 }
 
