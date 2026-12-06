@@ -49,6 +49,8 @@ var (
 	ErrServiceUnavailable = errors.New("provider fetch: service unavailable")
 )
 
+var credentialKeySeparators = strings.NewReplacer("-", "", "_", "", ".", "")
+
 type Purpose string
 
 type ParameterRule struct {
@@ -382,13 +384,13 @@ func validateSchema(schema Schema) error {
 	}
 	seen := map[string]bool{}
 	for key, value := range schema.StaticQuery {
-		if !validQueryKey(key) || credentialShapedKey(key) || !validValue(value, maxValueBytes) || seen[key] {
+		if !validQueryKey(key) || IsCredentialQueryKey(key) || !validValue(value, maxValueBytes) || seen[key] {
 			return ErrInvalidCapability
 		}
 		seen[key] = true
 	}
 	for key, rule := range schema.Parameters {
-		if !validQueryKey(key) || credentialShapedKey(key) || seen[key] || rule.MaxBytes < 1 || rule.MaxBytes > maxValueBytes || len(rule.Values) > 32 {
+		if !validQueryKey(key) || IsCredentialQueryKey(key) || seen[key] || rule.MaxBytes < 1 || rule.MaxBytes > maxValueBytes || len(rule.Values) > 32 {
 			return ErrInvalidCapability
 		}
 		seen[key] = true
@@ -569,13 +571,31 @@ func decrementCounter(counters map[string]int, key string) {
 	counters[key]--
 }
 
-func credentialShapedKey(key string) bool {
-	normalized := strings.NewReplacer("-", "", "_", "", ".", "").Replace(strings.ToLower(key))
+// IsCredentialQueryKey reports whether a normalized query key is commonly
+// used to carry authentication material. Public URLs and non-secret provider
+// schema fields share this policy so credentials can only enter provider
+// requests through SecretQuery.
+func IsCredentialQueryKey(key string) bool {
+	normalized := credentialKeySeparators.Replace(strings.ToLower(key))
 	switch normalized {
-	case "auth", "authorization", "credential", "credentials", "key", "apikey", "accesskey", "clientkey", "userkey", "password", "passwd", "pwd", "secret", "token", "username", "user":
+	case "token", "privatetoken", "feedtoken", "accesstoken", "refreshtoken", "authtoken", "bearertoken",
+		"idtoken", "apitoken", "oauthtoken", "securitytoken", "sessiontoken", "clienttoken",
+		"usertoken", "xauthtoken", "personaltoken",
+		"jwt", "auth", "authorization", "credential", "credentials",
+		"apikey", "xapikey", "key", "accesskey", "accesskeyid", "subscriptionkey",
+		"authkey", "clientkey", "userkey",
+		"secret", "secretkey", "apisecret", "accesssecret", "clientsecret", "oauthtokensecret",
+		"password", "passwd", "pass", "pwd", "sessionid", "sig", "signature",
+		"xamzcredential", "xamzsecuritytoken", "xamzsignature",
+		"xgoogcredential", "xgoogsignature", "username", "user":
 		return true
 	}
-	return strings.HasSuffix(normalized, "password") || strings.HasSuffix(normalized, "passwd") || strings.HasSuffix(normalized, "secret") || strings.HasSuffix(normalized, "credential") || strings.HasSuffix(normalized, "token")
+	return strings.HasSuffix(normalized, "secret") ||
+		strings.HasSuffix(normalized, "password") ||
+		strings.HasSuffix(normalized, "passwd") ||
+		strings.HasSuffix(normalized, "credential") ||
+		strings.HasSuffix(normalized, "credentials") ||
+		strings.HasSuffix(normalized, "token")
 }
 
 func boundedDuration(value, limit time.Duration) int64 {

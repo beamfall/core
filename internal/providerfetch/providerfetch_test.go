@@ -15,17 +15,23 @@ import (
 )
 
 type fakeTransport struct {
-	mu        sync.Mutex
-	checkErr  error
-	fetchErr  error
-	requests  []TransportRequest
-	started   chan struct{}
-	release   chan struct{}
-	active    int
-	maxActive int
+	mu         sync.Mutex
+	checkErr   error
+	checkCalls int
+	fetchErr   error
+	requests   []TransportRequest
+	started    chan struct{}
+	release    chan struct{}
+	active     int
+	maxActive  int
 }
 
-func (f *fakeTransport) CheckStructuredProviderOrigin(string) error { return f.checkErr }
+func (f *fakeTransport) CheckStructuredProviderOrigin(string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checkCalls++
+	return f.checkErr
+}
 
 func (f *fakeTransport) FetchStructuredProviderDocument(ctx context.Context, request TransportRequest) ([]byte, error) {
 	f.mu.Lock()
@@ -836,5 +842,71 @@ func TestIssueRejectsUnsafeSchemasAndOwnsInput(t *testing.T) {
 	}
 	if got := transport.requests[0]; got.Path != "/api/catalog" || got.Query["password"] != "secret" {
 		t.Fatalf("issued schema was mutable: %+v", got)
+	}
+}
+
+func TestIssueRejectsCredentialAliasesBeforeCreatingCapability(t *testing.T) {
+	now := time.Unix(65_000, 0)
+	credentialKeys := []string{
+		"pass",
+		"apiSecret",
+		"accessKeyId",
+		"sessionId",
+		"sig",
+		"signature",
+		"jwt",
+		"X-Amz-Credential",
+		"x_amz.security_token",
+		"x-goog-signature",
+		"private.token",
+		"OAuth_Token_Secret",
+		"custom-password",
+		"provider.credentials",
+	}
+	for _, key := range credentialKeys {
+		for _, location := range []string{"static", "parameter"} {
+			t.Run(location+"/"+key, func(t *testing.T) {
+				transport := &fakeTransport{}
+				secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
+				service := newServiceAt(t, now, transport, secrets)
+				spec := validSpec(now)
+				schema := spec.Purposes["catalog.read"]
+				if location == "static" {
+					schema.StaticQuery[key] = "attacker-controlled"
+				} else {
+					schema.Parameters[key] = ParameterRule{MaxBytes: 32}
+				}
+				spec.Purposes["catalog.read"] = schema
+
+				if _, err := service.Issue(spec); !errors.Is(err, ErrInvalidCapability) {
+					t.Fatalf("Issue error = %v", err)
+				}
+				service.mu.Lock()
+				capabilities := len(service.capabilities)
+				service.mu.Unlock()
+				transport.mu.Lock()
+				checkCalls, requests := transport.checkCalls, len(transport.requests)
+				transport.mu.Unlock()
+				secrets.mu.Lock()
+				secretCalls := secrets.calls
+				secrets.mu.Unlock()
+				if capabilities != 0 || checkCalls != 0 || requests != 0 || secretCalls != 0 {
+					t.Fatalf("invalid schema crossed issuance boundary: capabilities=%d checks=%d requests=%d secret calls=%d", capabilities, checkCalls, requests, secretCalls)
+				}
+			})
+		}
+	}
+
+	transport := &fakeTransport{}
+	service := newServiceAt(t, now, transport, &fakeSecrets{})
+	spec := validSpec(now)
+	schema := spec.Purposes["catalog.read"]
+	schema.SecretQuery = make(map[string]string, len(credentialKeys))
+	for index, key := range credentialKeys {
+		schema.SecretQuery[key] = fmt.Sprintf("credential-ref-%d", index)
+	}
+	spec.Purposes["catalog.read"] = schema
+	if _, err := service.Issue(spec); err != nil {
+		t.Fatalf("credential aliases in SecretQuery rejected: %v", err)
 	}
 }

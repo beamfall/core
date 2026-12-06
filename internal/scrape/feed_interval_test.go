@@ -242,6 +242,9 @@ func TestCheckDocumentURLRejectsInvalidPortsAndExtendedCredentialParams(t *testi
 		"https://example.com/feed.xml?feed_token=x",
 		"https://example.com/feed.xml?X-API-Key=x",
 		"https://example.com/feed.xml?my_custom_secret=x",
+		"https://example.com/feed.xml?access.key_id=x",
+		"https://example.com/feed.xml?X-Amz-Credential=x",
+		"https://example.com/feed.xml?custom-token=x",
 	} {
 		parsed, err := url.Parse(raw)
 		if err != nil {

@@ -46,8 +46,6 @@ func (e *Engine) FetchDocument(ctx context.Context, rawURL string, headers map[s
 // ErrDocumentThrottled reports a document request refused by the upstream.
 var ErrDocumentThrottled = errors.New("scrape: upstream throttled document request")
 
-var documentQueryKeySeparators = strings.NewReplacer("-", "", "_", "", ".", "")
-
 // CheckDocumentURL applies the polling pre-dial rules and rejects credentials
 // in public directory and discovery URLs. The dialer checks addresses on fetch.
 func (e *Engine) CheckDocumentURL(u *url.URL) error {
@@ -190,25 +188,7 @@ func checkDocumentQueryCredentials(rawQuery string) error {
 				return errors.New("scrape: refused invalid URL query")
 			}
 		}
-		norm := documentQueryKeySeparators.Replace(strings.ToLower(key))
-		switch norm {
-		case "token", "privatetoken", "feedtoken", "accesstoken", "refreshtoken", "authtoken", "bearertoken",
-			"idtoken", "apitoken", "oauthtoken", "securitytoken", "sessiontoken", "clienttoken",
-			"usertoken", "xauthtoken", "personaltoken",
-			"jwt", "auth", "authorization", "credential", "credentials",
-			"apikey", "xapikey", "key", "accesskey", "accesskeyid", "subscriptionkey",
-			"authkey", "clientkey", "userkey",
-			"secret", "secretkey", "apisecret", "accesssecret", "clientsecret", "oauthtokensecret",
-			"password", "passwd", "pass", "pwd", "sessionid", "sig", "signature",
-			"xamzcredential", "xamzsecuritytoken", "xamzsignature",
-			"xgoogcredential", "xgoogsignature":
-			return errors.New("scrape: refused URL with query credentials")
-		}
-		if strings.HasSuffix(norm, "secret") ||
-			strings.HasSuffix(norm, "password") ||
-			strings.HasSuffix(norm, "passwd") ||
-			strings.HasSuffix(norm, "credential") ||
-			strings.HasSuffix(norm, "credentials") {
+		if providerfetch.IsCredentialQueryKey(key) {
 			return errors.New("scrape: refused URL with query credentials")
 		}
 	}
