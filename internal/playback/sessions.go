@@ -252,7 +252,13 @@ func (s *Sessions) resumeEncoder(run *encoderRun) error {
 	if run == nil || !run.paused.Load() {
 		return nil
 	}
-	if err := s.admitScratchResume(run.session.scratch); err != nil {
+	s.mu.Lock()
+	var path *scratchPath
+	if run.session != nil {
+		path = run.session.scratch
+	}
+	s.mu.Unlock()
+	if err := s.admitScratchResume(path); err != nil {
 		return err
 	}
 	run.resumeIfPaused()
@@ -2266,21 +2272,22 @@ func (s *Sessions) watchForStall(run *encoderRun, stall time.Duration) {
 // segments past the viewer's highest requested segment while no request is
 // waiting on it (CORE-0022).
 func (s *Sessions) maybePauseAhead(run *encoderRun) {
-	if run == nil || run.proc == nil || run.paused.Load() || run.session.secure != nil {
+	if run == nil || run.proc == nil || run.paused.Load() {
 		return
 	}
 	s.mu.Lock()
-	active := run.session != nil && run.session.proc == run.proc && run.session.run == run && run.session.state == sessionRunning
+	session := run.session
+	active := session != nil && session.secure == nil && session.proc == run.proc && session.run == run && session.state == sessionRunning
 	if !active {
 		s.mu.Unlock()
 		return
 	}
-	rungID := run.session.currentRung
-	base := run.session.baseSegment
-	req := run.session.requestedFrontier
+	rungID := session.currentRung
+	base := session.baseSegment
+	req := session.requestedFrontier
 	s.mu.Unlock()
 
-	frontier, scanned := run.session.scanFrontier(rungID, base)
+	frontier, scanned := session.scanFrontier(rungID, base)
 	if !scanned || frontier-req < encodeAheadHighWater {
 		return
 	}
