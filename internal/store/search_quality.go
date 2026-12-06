@@ -62,10 +62,12 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 		return nil, err
 	}
 	var visible []LibraryID
+	hasPublic := false
 	libraryPlugins := map[LibraryID]string{}
 	for _, library := range libraries {
 		if libraryVisible(library, filter) {
 			visible = append(visible, library.ID)
+			hasPublic = hasPublic || !library.Encrypted
 			if library.PluginID != nil {
 				libraryPlugins[library.ID] = *library.PluginID
 			}
@@ -90,11 +92,21 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 			activeEncrypted = append(activeEncrypted, libraryID)
 		}
 	}
-	partitions := 1 + len(activeEncrypted) // public catalog plus each private plane
+	partitions := len(activeEncrypted)
+	if hasPublic {
+		partitions++
+	}
+	if partitions == 0 {
+		return []SourceItem{}, nil
+	}
 	if err := validateSearchPartitionCount(partitions); err != nil {
 		return nil, err
 	}
-	statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, m.duration_seconds", visible, certClause, certArgs, searchPartitionWindow(fuzzySearchScanLimit, partitions, 0))
+	catalogWindow, encryptedOffset := 0, 0
+	if hasPublic {
+		catalogWindow, encryptedOffset = searchPartitionWindow(fuzzySearchScanLimit, partitions, 0), 1
+	}
+	statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, m.duration_seconds", visible, certClause, certArgs, catalogWindow)
 	// #nosec G202 -- fuzzyMediaWindow generates fixed SQL with bound arguments.
 	rows, err := s.catalogR.QueryContext(ctx, statement, args...)
 	if err != nil {
@@ -132,7 +144,7 @@ func (s *Store) fuzzySearchMediaLocked(ctx context.Context, filter LibraryFilter
 		planeCertClause, planeCertArgs := planeCertificationFilterSQL(libraryPlugins[libraryID], filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs)
 		args := []any{libraryID}
 		args = append(args, planeCertArgs...)
-		args = append(args, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition+1))
+		args = append(args, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition+encryptedOffset))
 		rows, err := db.reader.QueryContext(ctx, `
 			SELECT m.id, m.title, m.duration_seconds
 			FROM media m
@@ -205,10 +217,12 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 		return nil, err
 	}
 	var visible []LibraryID
+	hasPublic := false
 	libraryPlugins := map[LibraryID]string{}
 	for _, library := range libraries {
 		if libraryVisible(library, filter) {
 			visible = append(visible, library.ID)
+			hasPublic = hasPublic || !library.Encrypted
 			if library.PluginID != nil {
 				libraryPlugins[library.ID] = *library.PluginID
 			}
@@ -234,11 +248,21 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 			activeEncrypted = append(activeEncrypted, libraryID)
 		}
 	}
-	partitions := 1 + len(activeEncrypted)
+	partitions := len(activeEncrypted)
+	if hasPublic {
+		partitions++
+	}
+	if partitions == 0 {
+		return []SourceItem{}, nil
+	}
 	if err := validateSearchPartitionCount(partitions); err != nil {
 		return nil, err
 	}
-	statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, COALESCE(m.summary, ''), m.duration_seconds", visible, certClause+sectionClause, slices.Concat(certArgs, sectionArgs), searchPartitionWindow(fuzzySearchScanLimit, partitions, 0))
+	catalogWindow, encryptedOffset := 0, 0
+	if hasPublic {
+		catalogWindow, encryptedOffset = searchPartitionWindow(fuzzySearchScanLimit, partitions, 0), 1
+	}
+	statement, args := fuzzyMediaWindow("m.id, m.title, m.library_id, COALESCE(m.summary, ''), m.duration_seconds", visible, certClause+sectionClause, slices.Concat(certArgs, sectionArgs), catalogWindow)
 	// #nosec G202 -- fuzzyMediaWindow generates fixed SQL with bound arguments.
 	rows, err := s.catalogR.QueryContext(ctx, statement, args...)
 	if err != nil {
@@ -275,7 +299,7 @@ func (s *Store) archiveSearchMediaLocked(ctx context.Context, filter LibraryFilt
 		args = append(args, planeCertArgs...)
 		sectionClause, sectionArgs := scope.catalogPredicate([]LibraryID{libraryID})
 		args = append(args, sectionArgs...)
-		args = append(args, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition+1))
+		args = append(args, searchPartitionWindow(fuzzySearchScanLimit, partitions, partition+encryptedOffset))
 		// #nosec G202 -- the generated predicates use fixed SQL and bound values.
 		rows, err := db.reader.QueryContext(ctx, `
 			SELECT m.id, m.title, COALESCE(m.summary, ''), m.duration_seconds
