@@ -26,7 +26,6 @@ var archWhitelist = map[string][]string{
 	"capabilities":      {},                                   // leaf; compile/runtime capability self-report for clients and CI manifest checks (POWERTOOLS-5)
 	"config":            {"serverrole"},                       // bootstrap config carries the ADR-0123 §2 attached/main Role
 	"partyqueue":        {},                                   // leaf; pure ordering and wait-estimate math for a shared request rotation (CORE-1662), stdlib only
-	"producer":          {},                                   // leaf; capability-safe, store-neutral producer staging/publication policy (CORE-199), stdlib only
 	"searchquery":       {},                                   // leaf; shared raw interactive-search text budget, stdlib only
 	"serverrole":        {},                                   // leaf; the ADR-0123 §2 two-face authority Role (Main/Attached) + GuardAuthority sentinel, stdlib only, no internal deps
 	"nodehost":          {},                                   // leaf; ADR-0123 §5 Origin-Node enrollment lifecycle + ADR-0063 origin-node Compatibility Handshake gate + per-node revoke/rotate (NODE-3), stdlib only over real x509 material, no internal deps
