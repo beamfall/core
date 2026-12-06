@@ -4,6 +4,7 @@ package providerfetch
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -32,15 +33,20 @@ const (
 	maxConcurrent     = 8
 	maxValueBytes     = 4096
 	maxCapabilities   = 4096
+	maxServiceActive  = 32
+	maxOwnerActive    = 8
+	maxOriginActive   = 8
+	commitmentKeySize = 32
 )
 
 var (
-	ErrInvalidCapability = errors.New("provider fetch: invalid capability")
-	ErrCapabilityDenied  = errors.New("provider fetch: capability denied")
-	ErrRequestDenied     = errors.New("provider fetch: request denied")
-	ErrSecretUnavailable = errors.New("provider fetch: credential unavailable")
-	ErrStaleSecretEpoch  = errors.New("provider fetch: stale secret epoch")
-	ErrRequestFailed     = errors.New("provider fetch: request failed")
+	ErrInvalidCapability  = errors.New("provider fetch: invalid capability")
+	ErrCapabilityDenied   = errors.New("provider fetch: capability denied")
+	ErrRequestDenied      = errors.New("provider fetch: request denied")
+	ErrSecretUnavailable  = errors.New("provider fetch: credential unavailable")
+	ErrStaleSecretEpoch   = errors.New("provider fetch: stale secret epoch")
+	ErrRequestFailed      = errors.New("provider fetch: request failed")
+	ErrServiceUnavailable = errors.New("provider fetch: service unavailable")
 )
 
 type Purpose string
@@ -97,10 +103,11 @@ type Transport interface {
 type SecretSource interface {
 	// ResolveSecrets atomically verifies expectedEpoch and returns the named
 	// values from one owner-store snapshot. A stale epoch returns no values.
+	// Implementations must stop promptly when ctx is cancelled.
 	// The returned map is borrowed and read-only: Service never retains or
 	// mutates it. Go strings cannot be reliably zeroed, so adapters should keep
 	// their own retention bounded and must not rely on the caller clearing them.
-	ResolveSecrets(binding Binding, refs []string, expectedEpoch uint64) (map[string]string, error)
+	ResolveSecrets(ctx context.Context, binding Binding, refs []string, expectedEpoch uint64) (map[string]string, error)
 }
 
 type Receipt struct {
@@ -126,13 +133,17 @@ type capability struct {
 }
 
 type Service struct {
-	transport Transport
-	secrets   SecretSource
-	now       func() time.Time
-	random    io.Reader
+	transport     Transport
+	secrets       SecretSource
+	now           func() time.Time
+	random        io.Reader
+	commitmentKey [commitmentKeySize]byte
 
-	mu           sync.Mutex
-	capabilities map[string]*capability
+	mu            sync.Mutex
+	capabilities  map[string]*capability
+	activeTotal   int
+	activeOwners  map[string]int
+	activeOrigins map[string]int
 }
 
 // Client is the only value provider code receives. All authority fields stay
@@ -151,8 +162,27 @@ func (*Service) String() string               { return "providerfetch.Service{[r
 func (s *Service) GoString() string           { return s.String() }
 func (s *Service) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, s.String()) }
 
-func New(transport Transport, secrets SecretSource) *Service {
-	return &Service{transport: transport, secrets: secrets, now: time.Now, random: rand.Reader, capabilities: map[string]*capability{}}
+func New(transport Transport, secrets SecretSource) (*Service, error) {
+	return newService(transport, secrets, rand.Reader)
+}
+
+func newService(transport Transport, secrets SecretSource, random io.Reader) (*Service, error) {
+	if transport == nil || secrets == nil || random == nil {
+		return nil, ErrServiceUnavailable
+	}
+	service := &Service{
+		transport:     transport,
+		secrets:       secrets,
+		now:           time.Now,
+		random:        random,
+		capabilities:  map[string]*capability{},
+		activeOwners:  map[string]int{},
+		activeOrigins: map[string]int{},
+	}
+	if _, err := io.ReadFull(random, service.commitmentKey[:]); err != nil {
+		return nil, ErrServiceUnavailable
+	}
+	return service, nil
 }
 
 func (s *Service) Issue(spec IssueSpec) (Client, error) {
@@ -233,14 +263,34 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 		s.mu.Unlock()
 		return nil, Receipt{}, ErrRequestDenied
 	}
+	if s.activeTotal >= maxServiceActive || s.activeOwners[capability.binding.OwnerID] >= maxOwnerActive ||
+		s.activeOrigins[capability.binding.Origin] >= maxOriginActive {
+		s.mu.Unlock()
+		clearMap(query)
+		return nil, Receipt{}, ErrRequestDenied
+	}
 	state.active++
 	state.lastStart = now
+	s.activeTotal++
+	s.activeOwners[capability.binding.OwnerID]++
+	s.activeOrigins[capability.binding.Origin]++
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		state.active--
+		s.activeTotal--
+		decrementCounter(s.activeOwners, capability.binding.OwnerID)
+		decrementCounter(s.activeOrigins, capability.binding.Origin)
 		s.mu.Unlock()
 	}()
+	remaining := capability.expiresAt.Sub(now)
+	requestCtx, cancel := linkedContext(ctx, capability.ctx, min(state.schema.Timeout, remaining))
+	defer cancel()
+	started := s.now()
+	if requestCtx.Err() != nil {
+		clearMap(query)
+		return nil, Receipt{}, ErrRequestFailed
+	}
 
 	// This re-check intentionally precedes secret resolution.
 	if s.transport.CheckStructuredProviderOrigin(capability.binding.Origin) != nil {
@@ -250,7 +300,11 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 	for _, ref := range state.schema.SecretQuery {
 		refs = append(refs, ref)
 	}
-	resolved, err := s.secrets.ResolveSecrets(capability.binding, refs, capability.binding.SecretEpoch)
+	resolved, err := s.secrets.ResolveSecrets(requestCtx, capability.binding, refs, capability.binding.SecretEpoch)
+	if requestCtx.Err() != nil {
+		clearMap(query)
+		return nil, Receipt{}, ErrRequestFailed
+	}
 	if errors.Is(err, ErrStaleSecretEpoch) {
 		clearMap(query)
 		return nil, Receipt{}, ErrCapabilityDenied
@@ -277,9 +331,6 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 	}
 	s.mu.Unlock()
 
-	requestCtx, cancel := linkedContext(ctx, capability.ctx, state.schema.Timeout)
-	defer cancel()
-	started := s.now()
 	data, fetchErr := s.transport.FetchStructuredProviderDocument(requestCtx, TransportRequest{
 		Origin: capability.binding.Origin, Path: state.schema.Path, Query: query,
 		AllowedContentTypes: append([]string(nil), state.schema.AllowedContentTypes...), MaxResponseBytes: state.schema.MaxResponseBytes,
@@ -289,7 +340,7 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 	if fetchErr != nil || requestCtx.Err() != nil || int64(len(data)) > state.schema.MaxResponseBytes {
 		return nil, Receipt{}, ErrRequestFailed
 	}
-	return data, Receipt{OriginCommitment: originCommitment(capability.binding.Origin), Purpose: purpose, Decision: "allowed", ByteCount: int64(len(data)), DurationMillis: boundedDuration(duration, state.schema.Timeout)}, nil
+	return data, Receipt{OriginCommitment: s.originCommitment(capability.binding.Origin), Purpose: purpose, Decision: "allowed", ByteCount: int64(len(data)), DurationMillis: boundedDuration(duration, state.schema.Timeout)}, nil
 }
 
 func (s *Service) authorized(capability *capability, client Client, now time.Time) bool {
@@ -297,8 +348,11 @@ func (s *Service) authorized(capability *capability, client Client, now time.Tim
 }
 
 func linkedContext(parent, lifetime context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	stop := context.AfterFunc(lifetime, cancel)
+	ctx, cancel := context.WithTimeout(lifetime, timeout)
+	stop := context.AfterFunc(parent, cancel)
+	if parent.Err() != nil {
+		cancel()
+	}
 	return ctx, func() { stop(); cancel() }
 }
 
@@ -501,9 +555,18 @@ func validSecretValue(value string) bool {
 	return len(value) > 0 && validValue(value, maxValueBytes)
 }
 
-func originCommitment(origin string) string {
-	digest := sha256.Sum256([]byte(origin))
-	return hex.EncodeToString(digest[:16])
+func (s *Service) originCommitment(origin string) string {
+	mac := hmac.New(sha256.New, s.commitmentKey[:])
+	_, _ = mac.Write([]byte(origin))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+func decrementCounter(counters map[string]int, key string) {
+	if counters[key] <= 1 {
+		delete(counters, key)
+		return
+	}
+	counters[key]--
 }
 
 func credentialShapedKey(key string) bool {

@@ -16,8 +16,9 @@ from a plugin would expose secrets to plugin diagnostics and weaken Core's SSRF 
   opaque secret references and assembles the exact path and query inside the hardened transport.
 - Pin requests to one vetted public origin, disable redirects and proxies, re-check resolved peers,
   and enforce cancellation, concurrency, rate, response-size, content-type and encoding limits.
-- Return fixed, redacted failures and a receipt containing only an origin commitment, purpose,
-  policy decision, byte count and bounded duration.
+- Return fixed, redacted failures and a receipt containing only a secret-keyed origin commitment,
+  purpose, policy decision, byte count and bounded duration, with hard service/owner/origin
+  admission ceilings across capabilities.
 
 ## Not in this change
 

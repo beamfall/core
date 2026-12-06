@@ -41,11 +41,37 @@ document fetcher SHALL continue to reject credential-shaped URLs.
 - **WHEN** status, content type, encoding, size or timing exceeds the declared purpose limits
 - **THEN** Core SHALL return a fixed redacted error and no partial response
 
+### Requirement: Provider fetch admission is globally bounded
+
+Core SHALL enforce fixed service-wide, per-owner and per-origin concurrency ceilings across every
+capability and purpose. Saturation SHALL fail before secret resolution. Every terminal path SHALL
+release each acquired admission counter.
+
+#### Scenario: Capabilities attempt to multiply outbound concurrency
+
+- **WHEN** requests across capabilities saturate any service, owner or exact-origin ceiling
+- **THEN** Core SHALL reject additional requests before secret resolution and admit them after the
+  active requests release their counters
+
+### Requirement: Secret resolution shares the request lifetime
+
+Secret resolution and transport SHALL share one context bounded by caller cancellation,
+capability revocation and expiry, and the declared schema timeout.
+
+#### Scenario: Secret resolution outlives request authority
+
+- **WHEN** the caller cancels, Core revokes or expires the capability, or the schema timeout elapses
+  while secret resolution is blocked
+- **THEN** Core SHALL cancel resolution, return a fixed redacted failure, perform no transport
+  request and release every admission counter
+
 ### Requirement: Provider-fetch diagnostics are secret blind
 
 Errors, logs, traces, receipts and JSON SHALL NOT expose the origin, path, assembled query,
 credentials, headers or upstream body. A receipt MAY include only a stable origin commitment,
-purpose, policy decision, byte count and bounded duration.
+purpose, policy decision, byte count and bounded duration. An origin commitment SHALL be keyed by
+fresh secret service entropy so enumerable provider hostnames do not create an offline equality
+oracle and separate service constructions remain unlinkable.
 
 #### Scenario: Upstream error contains submitted credentials
 

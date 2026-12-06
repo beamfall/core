@@ -1,7 +1,10 @@
 package providerfetch
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,14 +69,55 @@ type sharedSecrets struct {
 	values map[string]string
 }
 
-func (s *sharedSecrets) ResolveSecrets(_ Binding, _ []string, expectedEpoch uint64) (map[string]string, error) {
+type blockingSecrets struct {
+	mu      sync.Mutex
+	data    map[string]string
+	started chan struct{}
+	block   bool
+	calls   int
+}
+
+func (s *blockingSecrets) ResolveSecrets(ctx context.Context, _ Binding, refs []string, expectedEpoch uint64) (map[string]string, error) {
+	s.mu.Lock()
+	s.calls++
+	block := s.block
+	s.mu.Unlock()
+	if expectedEpoch != 7 {
+		return nil, ErrStaleSecretEpoch
+	}
+	if block {
+		select {
+		case s.started <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	values := make(map[string]string, len(refs))
+	for _, ref := range refs {
+		value, ok := s.data[ref]
+		if !ok {
+			return nil, errors.New("missing secret")
+		}
+		values[ref] = value
+	}
+	return values, nil
+}
+
+func (s *blockingSecrets) unblock() {
+	s.mu.Lock()
+	s.block = false
+	s.mu.Unlock()
+}
+
+func (s *sharedSecrets) ResolveSecrets(_ context.Context, _ Binding, _ []string, expectedEpoch uint64) (map[string]string, error) {
 	if expectedEpoch != 7 {
 		return nil, ErrStaleSecretEpoch
 	}
 	return s.values, nil
 }
 
-func (s *fakeSecrets) ResolveSecrets(_ Binding, refs []string, expectedEpoch uint64) (map[string]string, error) {
+func (s *fakeSecrets) ResolveSecrets(_ context.Context, _ Binding, refs []string, expectedEpoch uint64) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
@@ -117,17 +161,135 @@ func validSpec(now time.Time) IssueSpec {
 	}
 }
 
-func newServiceAt(now time.Time, transport *fakeTransport, secrets *fakeSecrets) *Service {
-	service := New(transport, secrets)
+func newServiceAt(t *testing.T, now time.Time, transport *fakeTransport, secrets SecretSource) *Service {
+	t.Helper()
+	service, err := New(transport, secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
 	service.now = func() time.Time { return now }
 	return service
+}
+
+func assertBudgetsReleased(t *testing.T, service *Service) {
+	t.Helper()
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	if service.activeTotal != 0 || len(service.activeOwners) != 0 || len(service.activeOrigins) != 0 {
+		t.Fatalf("active budgets leaked: total=%d owners=%v origins=%v", service.activeTotal, service.activeOwners, service.activeOrigins)
+	}
+}
+
+func setMaxSchemaConcurrency(spec IssueSpec) IssueSpec {
+	schema := spec.Purposes["catalog.read"]
+	schema.MaxConcurrent = maxConcurrent
+	spec.Purposes["catalog.read"] = schema
+	return spec
+}
+
+func startBlockedFetches(t *testing.T, transport *fakeTransport, client Client, count int) <-chan error {
+	t.Helper()
+	results := make(chan error, count)
+	for range count {
+		go func() {
+			_, _, err := client.Fetch(context.Background(), "catalog.read", nil)
+			results <- err
+		}()
+	}
+	for range count {
+		select {
+		case <-transport.started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked fetch did not reach transport")
+		}
+	}
+	return results
+}
+
+func awaitFetches(t *testing.T, results <-chan error, count int) {
+	t.Helper()
+	for range count {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("blocked fetch = %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("blocked fetch did not finish")
+		}
+	}
+}
+
+func TestNewFailsClosedWithoutCommitmentEntropy(t *testing.T) {
+	transport := &fakeTransport{}
+	secrets := &fakeSecrets{}
+	if _, err := New(nil, secrets); !errors.Is(err, ErrServiceUnavailable) {
+		t.Fatalf("nil transport error = %v", err)
+	}
+	if _, err := New(transport, nil); !errors.Is(err, ErrServiceUnavailable) {
+		t.Fatalf("nil secrets error = %v", err)
+	}
+	if _, err := newService(transport, secrets, bytes.NewReader(make([]byte, commitmentKeySize-1))); !errors.Is(err, ErrServiceUnavailable) {
+		t.Fatalf("short randomness error = %v", err)
+	}
+}
+
+func TestOriginCommitmentsAreKeyedStableAndServiceUnlinkable(t *testing.T) {
+	now := time.Unix(9_000, 0)
+	origin := validSpec(now).Binding.Origin
+	transport := &fakeTransport{}
+	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
+	first := newServiceAt(t, now, transport, secrets)
+	firstClient, err := first.Issue(validSpec(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondClient, err := first.Issue(validSpec(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, firstReceipt, err := firstClient.Fetch(context.Background(), "catalog.read", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, repeatedReceipt, err := secondClient.Fetch(context.Background(), "catalog.read", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstReceipt.OriginCommitment == "" || firstReceipt.OriginCommitment != repeatedReceipt.OriginCommitment {
+		t.Fatalf("same-service commitments = %q / %q", firstReceipt.OriginCommitment, repeatedReceipt.OriginCommitment)
+	}
+
+	second := newServiceAt(t, now, &fakeTransport{}, secrets)
+	thirdClient, err := second.Issue(validSpec(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherReceipt, err := thirdClient.Fetch(context.Background(), "catalog.read", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherReceipt.OriginCommitment == firstReceipt.OriginCommitment {
+		t.Fatalf("different services linked origin as %q", firstReceipt.OriginCommitment)
+	}
+	for _, candidate := range []string{
+		origin,
+		"https://api.plex.tv",
+		"https://api.jellyfin.org",
+		"https://api.example.com",
+	} {
+		digest := sha256.Sum256([]byte(candidate))
+		if firstReceipt.OriginCommitment == hex.EncodeToString(digest[:16]) {
+			t.Fatalf("commitment matched enumerable unkeyed origin digest for %q", candidate)
+		}
+	}
 }
 
 func TestCapabilityFetchResolvesSecretsInsideTransport(t *testing.T) {
 	now := time.Unix(10_000, 0)
 	transport := &fakeTransport{}
 	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "correct horse"}}
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +322,7 @@ func TestCapabilityRejectsBeforeSecretResolution(t *testing.T) {
 	now := time.Unix(20_000, 0)
 	transport := &fakeTransport{}
 	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +356,7 @@ func TestCapabilityRejectsBeforeSecretResolution(t *testing.T) {
 	if secrets.calls != 0 {
 		t.Fatalf("origin refusal resolved secrets: %d", secrets.calls)
 	}
+	assertBudgetsReleased(t, service)
 
 	service.Revoke(client)
 	if _, _, err := client.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrCapabilityDenied) {
@@ -208,7 +371,7 @@ func TestCapabilityRateLimitIsPreSecret(t *testing.T) {
 	clock := time.Unix(35_000, 0)
 	transport := &fakeTransport{}
 	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
-	service := New(transport, secrets)
+	service := newServiceAt(t, clock, transport, secrets)
 	service.now = func() time.Time { return clock }
 	spec := validSpec(clock)
 	schema := spec.Purposes["catalog.read"]
@@ -240,7 +403,7 @@ func TestCapabilityExpiryAndSecretEpochAreBound(t *testing.T) {
 	now := time.Unix(30_000, 0)
 	transport := &fakeTransport{}
 	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -266,13 +429,14 @@ func TestCapabilityExpiryAndSecretEpochAreBound(t *testing.T) {
 	if secrets.calls != 1 {
 		t.Fatalf("stale epoch resolved secrets: %d", secrets.calls)
 	}
+	assertBudgetsReleased(t, service)
 }
 
 func TestCapabilityConcurrencyAndRevocationCancel(t *testing.T) {
 	now := time.Unix(40_000, 0)
 	transport := &fakeTransport{started: make(chan struct{}, 1), release: make(chan struct{})}
 	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -299,6 +463,234 @@ func TestCapabilityConcurrencyAndRevocationCancel(t *testing.T) {
 	if transport.maxActive != 1 {
 		t.Fatalf("max active = %d", transport.maxActive)
 	}
+	assertBudgetsReleased(t, service)
+}
+
+func TestOwnerAndOriginBudgetsDenyBeforeSecretsAndRelease(t *testing.T) {
+	for name, secondBinding := range map[string]func(*Binding){
+		"owner":  func(binding *Binding) { binding.Origin = "https://other-provider.example" },
+		"origin": func(binding *Binding) { binding.OwnerID = "owner-2" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Unix(45_000, 0)
+			transport := &fakeTransport{started: make(chan struct{}, maxOwnerActive), release: make(chan struct{})}
+			secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
+			service := newServiceAt(t, now, transport, secrets)
+			firstSpec := setMaxSchemaConcurrency(validSpec(now))
+			first, err := service.Issue(firstSpec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondSpec := setMaxSchemaConcurrency(validSpec(now))
+			secondBinding(&secondSpec.Binding)
+			second, err := service.Issue(secondSpec)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			results := startBlockedFetches(t, transport, first, maxOwnerActive)
+			if _, _, err := second.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrRequestDenied) {
+				t.Fatalf("saturated %s error = %v", name, err)
+			}
+			secrets.mu.Lock()
+			calls := secrets.calls
+			secrets.mu.Unlock()
+			if calls != maxOwnerActive {
+				t.Fatalf("saturated %s request resolved secrets: %d", name, calls)
+			}
+			close(transport.release)
+			awaitFetches(t, results, maxOwnerActive)
+			if _, _, err := second.Fetch(context.Background(), "catalog.read", nil); err != nil {
+				t.Fatalf("released %s budget = %v", name, err)
+			}
+			assertBudgetsReleased(t, service)
+		})
+	}
+}
+
+func TestServiceBudgetBoundsCapabilitiesAndReleases(t *testing.T) {
+	now := time.Unix(47_000, 0)
+	transport := &fakeTransport{started: make(chan struct{}, maxServiceActive), release: make(chan struct{})}
+	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
+	service := newServiceAt(t, now, transport, secrets)
+	var results []<-chan error
+	for group := range maxServiceActive / maxOwnerActive {
+		spec := setMaxSchemaConcurrency(validSpec(now))
+		spec.Binding.OwnerID = fmt.Sprintf("owner-%d", group)
+		spec.Binding.Origin = fmt.Sprintf("https://provider-%d.example", group)
+		client, err := service.Issue(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		results = append(results, startBlockedFetches(t, transport, client, maxOwnerActive))
+	}
+	extraSpec := validSpec(now)
+	extraSpec.Binding.OwnerID = "extra-owner"
+	extraSpec.Binding.Origin = "https://extra-provider.example"
+	extra, err := service.Issue(extraSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := extra.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrRequestDenied) {
+		t.Fatalf("saturated service error = %v", err)
+	}
+	secrets.mu.Lock()
+	calls := secrets.calls
+	secrets.mu.Unlock()
+	if calls != maxServiceActive {
+		t.Fatalf("service refusal resolved secrets: %d", calls)
+	}
+	close(transport.release)
+	for _, groupResults := range results {
+		awaitFetches(t, groupResults, maxOwnerActive)
+	}
+	if _, _, err := extra.Fetch(context.Background(), "catalog.read", nil); err != nil {
+		t.Fatalf("released service budget = %v", err)
+	}
+	assertBudgetsReleased(t, service)
+}
+
+func TestBudgetsReleaseOnSecretTransportAndCallerFailures(t *testing.T) {
+	now := time.Unix(48_000, 0)
+	transport := &fakeTransport{}
+	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": "secret"}}
+	service := newServiceAt(t, now, transport, secrets)
+	client, err := service.Issue(validSpec(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secrets.err = errors.New("secret failure")
+	if _, _, err := client.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrSecretUnavailable) {
+		t.Fatalf("secret error = %v", err)
+	}
+	assertBudgetsReleased(t, service)
+	secrets.err = nil
+
+	transport.fetchErr = errors.New("transport failure")
+	if _, _, err := client.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrRequestFailed) {
+		t.Fatalf("transport error = %v", err)
+	}
+	assertBudgetsReleased(t, service)
+	transport.fetchErr = nil
+
+	transport.started = make(chan struct{}, 1)
+	transport.release = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, _, fetchErr := client.Fetch(ctx, "catalog.read", nil)
+		result <- fetchErr
+	}()
+	select {
+	case <-transport.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel test did not reach transport")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrRequestFailed) {
+			t.Fatalf("caller cancellation error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("caller cancellation did not finish")
+	}
+	assertBudgetsReleased(t, service)
+}
+
+func TestBlockedSecretResolutionHonorsCancellationAndReusesBudgets(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		mutateSpec func(*IssueSpec)
+		stop       func(*Service, Client, context.CancelFunc)
+	}{
+		{
+			name: "caller cancellation",
+			stop: func(_ *Service, _ Client, cancel context.CancelFunc) {
+				cancel()
+			},
+		},
+		{
+			name: "capability revocation",
+			stop: func(service *Service, client Client, _ context.CancelFunc) {
+				service.Revoke(client)
+			},
+		},
+		{
+			name: "schema timeout",
+			mutateSpec: func(spec *IssueSpec) {
+				schema := spec.Purposes["catalog.read"]
+				schema.Timeout = 50 * time.Millisecond
+				spec.Purposes["catalog.read"] = schema
+			},
+		},
+		{
+			name: "capability expiry",
+			mutateSpec: func(spec *IssueSpec) {
+				spec.ExpiresAt = spec.ExpiresAt.Add(-time.Hour + 50*time.Millisecond)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Unix(49_000, 0)
+			transport := &fakeTransport{}
+			secrets := &blockingSecrets{
+				data:    map[string]string{"provider-user": "alice", "provider-password": "secret"},
+				started: make(chan struct{}, 1),
+				block:   true,
+			}
+			service := newServiceAt(t, now, transport, secrets)
+			spec := validSpec(now)
+			if test.mutateSpec != nil {
+				test.mutateSpec(&spec)
+			}
+			client, err := service.Issue(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				_, _, fetchErr := client.Fetch(ctx, "catalog.read", nil)
+				result <- fetchErr
+			}()
+			select {
+			case <-secrets.started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("request did not reach secret resolver")
+			}
+			if test.stop != nil {
+				test.stop(service, client, cancel)
+			}
+			select {
+			case err := <-result:
+				if !errors.Is(err, ErrRequestFailed) {
+					t.Fatalf("blocked resolution error = %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("blocked resolution did not stop")
+			}
+			if len(transport.requests) != 0 {
+				t.Fatalf("cancelled resolution reached transport: %d requests", len(transport.requests))
+			}
+			assertBudgetsReleased(t, service)
+
+			secrets.unblock()
+			fresh, err := service.Issue(validSpec(now))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := fresh.Fetch(context.Background(), "catalog.read", nil); err != nil {
+				t.Fatalf("released budget was not immediately reusable: %v", err)
+			}
+			if len(transport.requests) != 1 {
+				t.Fatalf("successful retry requests = %d", len(transport.requests))
+			}
+			assertBudgetsReleased(t, service)
+		})
+	}
 }
 
 func TestCapabilityErrorsNeverWrapSecretOrTransportDetail(t *testing.T) {
@@ -306,7 +698,7 @@ func TestCapabilityErrorsNeverWrapSecretOrTransportDetail(t *testing.T) {
 	secret := "must-not-leak"
 	transport := &fakeTransport{fetchErr: fmt.Errorf("upstream https://provider.example/?password=%s", secret)}
 	secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": secret}}
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +723,7 @@ func TestCapabilityEmptySecretFailsBeforeTransport(t *testing.T) {
 		"provider-user":     "alice",
 		"provider-password": "",
 	}}
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -347,6 +739,7 @@ func TestCapabilityEmptySecretFailsBeforeTransport(t *testing.T) {
 	if strings.Contains(err.Error(), "provider-password") {
 		t.Fatalf("error leaked secret reference: %v", err)
 	}
+	assertBudgetsReleased(t, service)
 }
 
 func TestCapabilityTreatsResolvedSecretMapAsBorrowedReadOnly(t *testing.T) {
@@ -356,8 +749,7 @@ func TestCapabilityTreatsResolvedSecretMapAsBorrowedReadOnly(t *testing.T) {
 		"provider-user":     "alice",
 		"provider-password": "shared-secret",
 	}
-	service := New(transport, &sharedSecrets{values: values})
-	service.now = func() time.Time { return now }
+	service := newServiceAt(t, now, transport, &sharedSecrets{values: values})
 	client, err := service.Issue(validSpec(now))
 	if err != nil {
 		t.Fatal(err)
@@ -385,6 +777,7 @@ func TestCapabilityTreatsResolvedSecretMapAsBorrowedReadOnly(t *testing.T) {
 	if values["provider-user"] != "alice" || values["provider-password"] != "shared-secret" || len(values) != 2 {
 		t.Fatalf("revoked fetch mutated resolver map: %#v", values)
 	}
+	assertBudgetsReleased(t, service)
 }
 
 func TestIssueRejectsUnsafeSchemasAndOwnsInput(t *testing.T) {
@@ -422,14 +815,14 @@ func TestIssueRejectsUnsafeSchemasAndOwnsInput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			spec := validSpec(now)
 			mutate(&spec)
-			if _, err := newServiceAt(now, transport, secrets).Issue(spec); !errors.Is(err, ErrInvalidCapability) {
+			if _, err := newServiceAt(t, now, transport, secrets).Issue(spec); !errors.Is(err, ErrInvalidCapability) {
 				t.Fatalf("Issue error = %v", err)
 			}
 		})
 	}
 
 	spec := validSpec(now)
-	service := newServiceAt(now, transport, secrets)
+	service := newServiceAt(t, now, transport, secrets)
 	client, err := service.Issue(spec)
 	if err != nil {
 		t.Fatal(err)

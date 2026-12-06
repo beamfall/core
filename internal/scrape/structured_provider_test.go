@@ -17,7 +17,7 @@ import (
 
 type providerSecrets map[string]string
 
-func (s providerSecrets) ResolveSecrets(_ providerfetch.Binding, refs []string, expectedEpoch uint64) (map[string]string, error) {
+func (s providerSecrets) ResolveSecrets(_ context.Context, _ providerfetch.Binding, refs []string, expectedEpoch uint64) (map[string]string, error) {
 	if expectedEpoch != 1 {
 		return nil, providerfetch.ErrStaleSecretEpoch
 	}
@@ -49,6 +49,15 @@ func providerSpec(origin string, maxBytes int64) providerfetch.IssueSpec {
 	}
 }
 
+func newProviderService(t *testing.T, transport providerfetch.Transport, secrets providerfetch.SecretSource) *providerfetch.Service {
+	t.Helper()
+	service, err := providerfetch.New(transport, secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
 func TestStructuredProviderRealTransport(t *testing.T) {
 	const password = "secret with spaces"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +73,7 @@ func TestStructuredProviderRealTransport(t *testing.T) {
 	defer server.Close()
 
 	engine := New(WithInsecureLoopback())
-	service := providerfetch.New(engine, providerSecrets{"user-ref": "alice", "password-ref": password})
+	service := newProviderService(t, engine, providerSecrets{"user-ref": "alice", "password-ref": password})
 	client, err := service.Issue(providerSpec(server.URL, 1024))
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +98,7 @@ func TestStructuredProviderRefusesRedirectBeforeSecondCredentialSend(t *testing.
 	}))
 	defer origin.Close()
 	engine := New(WithInsecureLoopback())
-	service := providerfetch.New(engine, providerSecrets{"user-ref": "alice", "password-ref": "must-not-leak"})
+	service := newProviderService(t, engine, providerSecrets{"user-ref": "alice", "password-ref": "must-not-leak"})
 	client, err := service.Issue(providerSpec(origin.URL, 1024))
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +133,7 @@ func TestStructuredProviderResponsePolicies(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(handler)
 			defer server.Close()
-			service := providerfetch.New(New(WithInsecureLoopback()), providerSecrets{"user-ref": "alice", "password-ref": "must-not-leak"})
+			service := newProviderService(t, New(WithInsecureLoopback()), providerSecrets{"user-ref": "alice", "password-ref": "must-not-leak"})
 			client, err := service.Issue(providerSpec(server.URL, 32))
 			if err != nil {
 				t.Fatal(err)
@@ -159,7 +168,7 @@ func TestStructuredProviderCancellation(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	service := providerfetch.New(New(WithInsecureLoopback()), providerSecrets{"user-ref": "alice", "password-ref": "secret"})
+	service := newProviderService(t, New(WithInsecureLoopback()), providerSecrets{"user-ref": "alice", "password-ref": "secret"})
 	client, err := service.Issue(providerSpec(server.URL, 1024))
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +210,7 @@ func TestStructuredProviderDialGateStopsPrivateResolvedPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin := "https://localhost:" + parsed.Port()
-	service := providerfetch.New(New(), providerSecrets{"user-ref": "alice", "password-ref": "must-not-leak"})
+	service := newProviderService(t, New(), providerSecrets{"user-ref": "alice", "password-ref": "must-not-leak"})
 	client, err := service.Issue(providerSpec(origin, 1024))
 	if err != nil {
 		t.Fatal(err)

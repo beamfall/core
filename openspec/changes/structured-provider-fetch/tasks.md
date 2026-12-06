@@ -2,7 +2,8 @@
 
 - [x] 1.1 Add opaque capability issuance, lookup, expiry, revocation and binding validation
 - [x] 1.2 Add closed purpose schemas, strict parameter validation and secret-epoch checks
-- [x] 1.3 Add concurrency/rate admission and redacted receipts
+- [x] 1.3 Add per-purpose plus service/owner/origin admission and secret-keyed redacted receipts
+- [x] 1.4 Bound secret resolution and transport with one caller/capability/deadline context
 
 ## 2. Hardened transport
 
