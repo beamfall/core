@@ -91,6 +91,9 @@ def live_runtime_evidence(core: Path) -> None:
         "TestLiveRegistrationExpiryCleansUpAfterActiveTune",
         "TestLiveRegistrationCapacityEvictsIdleOldest",
         "TestLiveReadV1FailedTokenPublicationRetiresRegistration",
+        "TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely",
+        "TestLiveRegistrationCloseClearsSecrets",
+        "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
     )
     for test in required_tests:
         require(

@@ -39,12 +39,14 @@ Core SHALL keep a live origin and its header values only in memory for the activ
 SHALL NOT tee or archive live bytes, and SHALL enforce the Live Source's non-zero concurrent-tune
 limit before opening another origin stream. Secret-bearing registrations SHALL expire with their
 one-hour Stream Token, use a hard in-memory entry cap with idle eviction, and be generation-safely
-removed after an expired active tune completes. Registration data SHALL be bounded by the SDK live
+removed by a scheduled expiry without follow-up activity or after an expired active tune completes.
+Registration data SHALL be bounded by the SDK live
 origin limits (absolute HTTP(S) URL without user info, at most 16 validated headers), a 16 KiB
 aggregate origin-header ceiling and the stored locator limit (1024 bytes). Live proxy delivery SHALL
 refuse document and playlist content types, including the `audio/mpegurl` and `audio/x-mpegurl` HLS
 aliases, so an origin playlist cannot move provider segment addresses back into the client. Request
-cancellation SHALL reach provider resolution and origin fetch.
+cancellation SHALL reach provider resolution and origin fetch. Core SHALL also sniff a bounded
+origin prefix and refuse M3U/PLS signatures or a leading origin URL even under an audio/video MIME.
 
 #### Scenario: Tune limit reached
 

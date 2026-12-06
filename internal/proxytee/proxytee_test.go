@@ -1509,6 +1509,49 @@ func TestLiveRegistrationExpiryCleansUpAfterActiveTune(t *testing.T) {
 	}
 }
 
+func TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	now := time.Unix(15_000, 0).UTC()
+	h.svc.now = func() time.Time { return now }
+	var callbacks []func()
+	h.svc.afterFunc = func(_ time.Duration, callback func()) *time.Timer {
+		callbacks = append(callbacks, callback)
+		return time.AfterFunc(time.Hour, func() {})
+	}
+	for _, origin := range []string{"first", "replacement"} {
+		if _, _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+			LibraryID: h.libraryID, MediaID: h.mediaID,
+			OriginURL: "https://origin.example.test/" + origin, ExpiresAt: now.Add(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(callbacks) != 2 {
+		t.Fatalf("expiry callbacks = %d, want 2", len(callbacks))
+	}
+	callbacks[0]()
+	if !h.svc.Registered(h.mediaID) {
+		t.Fatal("stale expiry callback deleted replacement generation")
+	}
+	callbacks[1]()
+	h.svc.mu.Lock()
+	_, retained := h.svc.slots[h.mediaID]
+	h.svc.mu.Unlock()
+	if retained {
+		t.Fatal("unused registration retained secrets after scheduled expiry")
+	}
+}
+
+func TestLiveRegistrationCloseClearsSecrets(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if h.svc.Registered(h.mediaID) {
+		t.Fatal("closed service retained live registration")
+	}
+}
+
 func TestLiveRegistrationCapacityEvictsIdleOldest(t *testing.T) {
 	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
 	now := time.Unix(20_000, 0).UTC()
@@ -1567,6 +1610,7 @@ func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 		"application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
 		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
 		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl",
+		"audio/m3u", "audio/x-m3u", "audio/scpls", "audio/x-scpls",
 	} {
 		t.Run(contentType, func(t *testing.T) {
 			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
@@ -1577,6 +1621,27 @@ func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
 			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) {
 				t.Fatalf("playlist proxy = %d %q", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
+	const secretOrigin = "https://secret-origin.example/segment.ts?credential=canary"
+	for name, body := range map[string]string{
+		"extended m3u": "\ufeff  #EXTM3U\n" + secretOrigin,
+		"pls":          " [playlist]\nFile1=" + secretOrigin,
+		"bare URL":     "  " + secretOrigin + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
+				Body: io.NopCloser(strings.NewReader(body)), StatusCode: http.StatusOK,
+				ContentType: "audio/mpeg",
+			}}, 0)
+			rec := httptest.NewRecorder()
+			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) {
+				t.Fatalf("disguised playlist proxy = %d %q", rec.Code, rec.Body.String())
 			}
 		})
 	}

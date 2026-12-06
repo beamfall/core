@@ -206,6 +206,9 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             "TestLiveRegistrationExpiryCleansUpAfterActiveTune",
             "TestLiveRegistrationCapacityEvictsIdleOldest",
             "TestLiveReadV1FailedTokenPublicationRetiresRegistration",
+            "TestLiveRegistrationTimerEvictsUnusedSecretsGenerationSafely",
+            "TestLiveRegistrationCloseClearsSecrets",
+            "TestLiveReadV1RejectsPlaylistBodyWithMediaMIME",
         )
         with (self.core / "internal/playback/live_source_integration_test.go").open("a") as proof:
             for test in required_tests:

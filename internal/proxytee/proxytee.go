@@ -91,6 +91,7 @@ type stream struct {
 	maxStreams    int
 	activeStreams int
 	expiresAt     time.Time
+	expiryTimer   *time.Timer
 }
 
 type streamSlot struct {
@@ -122,6 +123,7 @@ type Service struct {
 	slots      map[store.MediaID]*streamSlot
 	activeLive map[store.LibraryID]int
 	now        func() time.Time
+	afterFunc  func(time.Duration, func()) *time.Timer
 }
 
 var closeTeeFile = func(f *os.File) error { return f.Close() }
@@ -189,6 +191,7 @@ func New(st *store.Store, authService *auth.Service, tokens *streamtoken.Service
 		slots:               map[store.MediaID]*streamSlot{},
 		activeLive:          map[store.LibraryID]int{},
 		now:                 time.Now,
+		afterFunc:           time.AfterFunc,
 		registerProvisional: st.RegisterProvisionalMedia,
 	}, nil
 }
@@ -211,7 +214,16 @@ func (s *Service) ArchiveDir() string { return s.archiveDir }
 
 // Close releases the archive root descriptor. It is safe to call repeatedly.
 func (s *Service) Close() error {
-	s.closeOnce.Do(func() { s.closeErr = s.archiveRoot.Close() })
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		for mediaID, slot := range s.slots {
+			if slot != nil && slot.current != nil && slot.current.live {
+				s.deleteLiveSlotLocked(mediaID, slot)
+			}
+		}
+		s.mu.Unlock()
+		s.closeErr = s.archiveRoot.Close()
+	})
 	return s.closeErr
 }
 
@@ -379,8 +391,11 @@ func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store
 	generation := uint64(1)
 	if slot.current != nil {
 		generation = slot.current.generation + 1
+		if slot.current.live && slot.current.expiryTimer != nil {
+			slot.current.expiryTimer.Stop()
+		}
 	}
-	slot.current = &stream{
+	registered := &stream{
 		mediaID:       reg.MediaID,
 		originURL:     reg.OriginURL,
 		originHeaders: headers,
@@ -390,6 +405,10 @@ func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store
 		maxStreams:    reg.MaxStreams,
 		expiresAt:     expiresAt,
 	}
+	registered.expiryTimer = s.afterFunc(expiresAt.Sub(now), func() {
+		s.expireLiveRegistration(reg.MediaID, generation)
+	})
+	slot.current = registered
 	if slot.changed == nil {
 		slot.changed = make(chan struct{})
 	} else {
@@ -404,7 +423,26 @@ func (s *Service) evictExpiredLiveLocked(now time.Time) {
 		if slot == nil || slot.current == nil || !slot.current.live || slot.current.activeStreams != 0 || slot.current.expiresAt.After(now) {
 			continue
 		}
-		delete(s.slots, mediaID)
+		s.deleteLiveSlotLocked(mediaID, slot)
+	}
+}
+
+func (s *Service) expireLiveRegistration(mediaID store.MediaID, generation uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[mediaID]
+	if slot == nil || slot.current == nil || !slot.current.live || slot.current.generation != generation || slot.current.activeStreams != 0 {
+		return
+	}
+	s.deleteLiveSlotLocked(mediaID, slot)
+}
+
+func (s *Service) deleteLiveSlotLocked(mediaID store.MediaID, slot *streamSlot) {
+	if slot != nil && slot.current != nil && slot.current.live && slot.current.expiryTimer != nil {
+		slot.current.expiryTimer.Stop()
+	}
+	delete(s.slots, mediaID)
+	if slot != nil {
 		close(slot.changed)
 	}
 }
@@ -431,8 +469,7 @@ func (s *Service) makeLiveCapacityLocked() bool {
 	if candidate == nil {
 		return false
 	}
-	delete(s.slots, candidateID)
-	close(candidate.changed)
+	s.deleteLiveSlotLocked(candidateID, candidate)
 	return true
 }
 
@@ -463,8 +500,7 @@ func (s *Service) RetireLive(lease LiveRegistrationLease) bool {
 		slot.current.libraryID != lease.libraryID || slot.current.generation != lease.generation {
 		return false
 	}
-	delete(s.slots, lease.mediaID)
-	close(slot.changed)
+	s.deleteLiveSlotLocked(lease.mediaID, slot)
 	return true
 }
 
@@ -669,6 +705,9 @@ func (s *Service) Retire(mediaID store.MediaID) {
 	delete(s.slots, mediaID)
 	close(slot.changed)
 	current := slot.current
+	if current != nil && current.live && current.expiryTimer != nil {
+		current.expiryTimer.Stop()
+	}
 	s.mu.Unlock()
 	if current == nil || s.checkArchiveRoot() != nil {
 		return
@@ -726,8 +765,7 @@ func (s *Service) lookup(mediaID store.MediaID) (*stream, bool) {
 		return nil, false
 	}
 	if slot.current.live && !slot.current.expiresAt.After(s.now()) && slot.current.activeStreams == 0 {
-		delete(s.slots, mediaID)
-		close(slot.changed)
+		s.deleteLiveSlotLocked(mediaID, slot)
 		return nil, false
 	}
 	return slot.current, true
@@ -746,8 +784,7 @@ func (s *Service) acquireLiveStream(mediaID store.MediaID) (st *stream, live, ad
 	st = slot.current
 	if !st.expiresAt.After(s.now()) {
 		if st.activeStreams == 0 {
-			delete(s.slots, mediaID)
-			close(slot.changed)
+			s.deleteLiveSlotLocked(mediaID, slot)
 		}
 		return nil, false, false
 	}
@@ -775,8 +812,7 @@ func (s *Service) releaseLiveStream(st *stream) {
 	if st.activeStreams == 0 && !st.expiresAt.After(s.now()) {
 		slot := s.slots[st.mediaID]
 		if slot != nil && slot.current == st {
-			delete(s.slots, st.mediaID)
-			close(slot.changed)
+			s.deleteLiveSlotLocked(st.mediaID, slot)
 		}
 	}
 	s.mu.Unlock()
@@ -904,6 +940,11 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 	if liveRequest {
 		var allowed bool
 		contentType, allowed = liveProxyContentType(origin.ContentType)
+		if !allowed {
+			http.Error(w, "origin unavailable", http.StatusBadGateway)
+			return
+		}
+		origin.Body, allowed = liveProxyMediaBody(origin.Body)
 		if !allowed {
 			http.Error(w, "origin unavailable", http.StatusBadGateway)
 			return
@@ -1039,12 +1080,39 @@ func liveProxyContentType(raw string) (string, bool) {
 	switch mediaType {
 	case "application/mpegurl", "application/vnd.apple.mpegurl", "application/x-mpegurl",
 		"audio/mpegurl", "audio/vnd.apple.mpegurl", "audio/x-mpegurl",
-		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl":
+		"video/mpegurl", "video/vnd.apple.mpegurl", "video/x-mpegurl",
+		"audio/m3u", "audio/x-m3u", "audio/scpls", "audio/x-scpls":
 		return "", false
 	}
 	allowed := mediaType == "application/octet-stream" || mediaType == "application/ogg" ||
 		mediaType == "application/mp4" || strings.HasPrefix(mediaType, "audio/") || strings.HasPrefix(mediaType, "video/")
 	return mediaType, allowed
+}
+
+const livePlaylistSniffBytes = 512
+
+type bufferedOriginBody struct {
+	*bufio.Reader
+	io.Closer
+}
+
+// liveProxyMediaBody rejects common playlist signatures even when an origin
+// lies with an allowlisted audio/video Content-Type. The bounded prefix remains
+// buffered for an accepted stream, so sniffing consumes no client-visible byte.
+func liveProxyMediaBody(body io.ReadCloser) (io.ReadCloser, bool) {
+	reader := bufio.NewReaderSize(body, livePlaylistSniffBytes)
+	prefix, err := reader.Peek(livePlaylistSniffBytes)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+		return body, false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(string(prefix), "\ufeff")))
+	firstLine, _, _ := strings.Cut(normalized, "\n")
+	firstLine = strings.TrimSpace(strings.TrimSuffix(firstLine, "\r"))
+	if strings.HasPrefix(normalized, "#extm3u") || strings.HasPrefix(normalized, "[playlist]") ||
+		strings.HasPrefix(firstLine, "http://") || strings.HasPrefix(firstLine, "https://") {
+		return body, false
+	}
+	return &bufferedOriginBody{Reader: reader, Closer: body}, true
 }
 
 // canonicalLiveContentRange accepts only the byte-range response shape Core
