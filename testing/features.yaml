@@ -50,6 +50,12 @@
 #       web: "1.0"            the owner's per-release feature gate.
 #                             `featurecheck -release 1.0` fails unless every cell
 #                             targeted at 1.0 or earlier is proven.
+#     distributions:          surface -> closed distribution-channel list.
+#       iphone: [app-store]   Platform applicability does not imply App Store,
+#                             Google Play, direct or web distribution. When this
+#                             block is present it must name every applicable
+#                             non-server surface. Valid channels are app-store,
+#                             google-play, direct and web.
 #   Release progress and the cut (no `server`; it has no release blocks):
 #     make release-progress RELEASE=1.0       per-surface totals and the missing
 #                                             cells by surface and area, with
@@ -1864,10 +1870,23 @@ features:
       androidmobile: "1.0"
   - id: live-tv
     area: playback
-    summary: Live TV guide and tune over plugin-supplied Live Sources (lineup, schedule window, now/next, server-proxied live HLS); no DVR in 1.0.
+    summary: Host-owned Live TV guide and authenticated server-proxied tune over already-configured Core-normalized Live Sources; store distributions expose no provider setup, locators, credentials, acquisition copy, provider code or plugin-owned layouts; no DVR in 1.0.
     adr: ["0244", "0158"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: planned
+
+    # Platform applicability is not a distribution claim. App Store and Google
+    # Play entries mean only the generic live-read-v1 surface defined by
+    # the CORE-243 owner decision; provider bundles remain excluded.
+    distributions:
+      web: [web]
+      tvos: [app-store]
+      androidtv: [google-play, direct]
+      iphone: [app-store]
+      ipad: [app-store]
+      androidmobile: [google-play, direct]
+      macos: [app-store, direct]
+      windows: [direct]
     tickets:
       web: CORE-3778
       tvos: CORE-3781

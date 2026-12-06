@@ -1141,8 +1141,11 @@ func (s *Server) SetObservability(observability ObservabilityController) {
 // serverFeatures names optional server endpoints a client may probe for
 // before enabling a control. They are protocol features, not power-tool
 // capabilities, so they stay out of the capability registry and compat policy.
-// "scan-preview" is the Graph scanPreview/commitScanPreview pair (CORE-1054).
-var serverFeatures = []string{"scan-preview"}
+// "live-read-v1" is the provider-neutral, authenticated Live Source lineup,
+// schedule and server-proxied playback contract (CORE-243). It deliberately
+// does not name or admit a plugin. "scan-preview" is the Graph
+// scanPreview/commitScanPreview pair (CORE-1054).
+var serverFeatures = []string{"live-read-v1", "scan-preview"}
 
 // health answers liveness and readiness in one document. Liveness
 // is implicit: the handler responding at all proves the process is up, so live
