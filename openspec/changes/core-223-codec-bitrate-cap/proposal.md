@@ -15,10 +15,13 @@ A client can therefore receive a transcoded or cached stream above the decoder c
 - Filter live rungs by their advertised peak bandwidth, including the encoder audio/mux allowance.
 - Require a ready precomputed rendition's recorded whole peak bandwidth to fit the declared ceiling
   for its codec; an incompatible cache entry falls back to live HLS.
-- Preserve the existing lowest-rung behavior when a positive ceiling is below every fixed rung.
+- Synthesize a lower-bitrate single-rung floor when the ceiling cannot fit any fixed rung, and fail
+  closed when selected audio plus mux overhead leaves no legal positive video budget.
 
 ## Impact
 
-The change is additive to the internal signed stream-token payload and touches only playback
-selection, ladder reconstruction, and their tests. It does not change entitlement or account
+The change requires additive fields in the signed stream-token payload and touches playback
+selection, ladder reconstruction, and their tests. Those fields are reserved for the coordinated
+client-core wire 3.19 publication after the already allocated 3.16-3.18 batches land consumer-first;
+this change must not publish them into an earlier batch. It does not change entitlement or account
 boundaries and does not infer peak bandwidth from source averages.

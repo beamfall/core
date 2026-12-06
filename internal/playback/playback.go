@@ -2097,12 +2097,15 @@ func (s *Service) hlsChoice(ctx context.Context, grant streamtoken.Grant, suffix
 	grant = withHLSAudioGrant(grant, audio)
 	adjusted := !grantAudioAdjust(grant).IsZero()
 	caps := s.ladderCaps(profile, ov, audio, adjusted)
+	rungs := advertisedRungs(media, caps, audioOnlyPeak, audio, adjusted)
+	if len(rungs) == 0 {
+		return StreamChoice{}, errNoLegalVideoRung
+	}
 	grant = withHLSLadderGrant(grant, caps)
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rungs := advertisedRungs(media, caps, audioOnlyPeak, audio, adjusted)
 	renditions := make([]RenditionInfo, 0, len(rungs))
 	for _, rung := range rungs {
 		renditions = append(renditions, RenditionInfo{ID: rung.ID, Height: advertisedRungHeight(media, rung), Bandwidth: rung.Bandwidth})
@@ -2404,12 +2407,16 @@ func (s *Service) degradedHLSChoice(ctx context.Context, grant streamtoken.Grant
 	grant = withHLSAudioGrant(grant, audio)
 	adjusted := !grantAudioAdjust(grant).IsZero()
 	caps := s.ladderCaps(profile, ov, audio, adjusted)
+	rungs := advertisedRungs(media, caps, audioOnlyPeak, audio, adjusted)
+	if len(rungs) == 0 {
+		return StreamChoice{}, errNoLegalVideoRung
+	}
 	grant = withHLSLadderGrant(grant, caps)
 	token, err := s.issueDecisionGrant(ctx, grant)
 	if err != nil {
 		return StreamChoice{}, err
 	}
-	rung := lowestRung(advertisedRungs(media, caps, audioOnlyPeak, audio, adjusted))
+	rung := lowestRung(rungs)
 	return StreamChoice{
 		ID:         "hls-" + suffix,
 		Kind:       "hls",

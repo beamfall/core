@@ -135,11 +135,42 @@ func TestRungsForLadderCodecCapBoundariesIncludeSelectedAudio(t *testing.T) {
 	}
 }
 
-func TestRungsForLadderKeepsLowestRungBelowCeilingFloor(t *testing.T) {
-	cap := bandwidthFor(h264LadderRungs[len(h264LadderRungs)-1].VideoKbps) - 1
-	rungs := rungsForLadder(1920, 1080, ladderCaps{H264MaxBitrate: cap})
-	if len(rungs) != 1 || rungs[0].ID != "480p" || rungs[0].Bandwidth <= cap {
-		t.Fatalf("rungs = %+v, want the single existing lowest-rung exception above cap %d", rungs, cap)
+func TestRungsForLadderSynthesizesCapFittingFloor(t *testing.T) {
+	audio := ffmpeg.AudioProfile{Codec: "aac", Channels: 2}
+	cap := bandwidthForAudio(h264LadderRungs[len(h264LadderRungs)-1].VideoKbps, audio, false) - 1
+	rungs := rungsForLadderAudio(1920, 1080, ladderCaps{H264MaxBitrate: cap}, audio, false)
+	if len(rungs) != 1 || rungs[0].ID != "480p" || rungs[0].Bandwidth > cap || rungs[0].VideoKbps >= 1_500 {
+		t.Fatalf("rungs = %+v, want one synthesized H.264 floor at or below cap %d", rungs, cap)
+	}
+}
+
+func TestRungsForLadderFailsClosedWhenAudioAndMuxConsumeCap(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		audio ffmpeg.AudioProfile
+		caps  func(int) ladderCaps
+	}{
+		{name: "H264 stereo AAC", audio: ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, caps: func(limit int) ladderCaps {
+			return ladderCaps{H264MaxBitrate: limit}
+		}},
+		{name: "HEVC surround EAC3", audio: ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, caps: func(limit int) ladderCaps {
+			return ladderCaps{HEVC: true, HEVCMaxHeight: 2160, H264MaxBitrate: limit, HEVCMaxBitrate: limit}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cap := bandwidthForAudio(0, tc.audio, false)
+			caps := tc.caps(cap)
+			if got := rungsForLadderAudio(1920, 1080, caps, tc.audio, false); len(got) != 0 {
+				t.Fatalf("rungs = %+v, want fail-closed empty ladder at audio/mux-only cap %d", got, cap)
+			}
+			if got := rungsForLadderAudio(0, 0, tc.caps(cap-1), tc.audio, false); len(got) != 0 {
+				t.Fatalf("unknown-dimension rungs = %+v, want fail-closed empty ladder below audio/mux cap %d", got, cap)
+			}
+			grant := withHLSAudioGrant(withHLSLadderGrant(streamtoken.Grant{}, caps), tc.audio)
+			if got := rungsForLadderAudio(1920, 1080, LadderCapsFromGrant(grant), HLSAudioProfileFromGrant(grant), false); len(got) != 0 {
+				t.Fatalf("signed-grant rungs = %+v, want byte path to fail closed at cap %d", got, cap)
+			}
+		})
 	}
 }
 
@@ -167,7 +198,10 @@ func TestUnknownDimensionRungAppliesPerCodecWholePeakCeilings(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rung := unknownDimensionRungAudio(tc.caps, audio, false)
+			rung, ok := unknownDimensionRungAudio(tc.caps, audio, false)
+			if !ok {
+				t.Fatal("unknown-dimension rung unexpectedly failed closed")
+			}
 			if rung.ID != tc.want {
 				t.Fatalf("unknown-dimension rung = %+v, want %q", rung, tc.want)
 			}

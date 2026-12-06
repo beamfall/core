@@ -2,7 +2,8 @@
 
 - [x] 1.1 Carry H.264 and HEVC bitrate ceilings in `ladderCaps` and signed HLS grants
 - [x] 1.2 Filter known- and unknown-dimension live rungs by whole advertised peak
-- [x] 1.3 Preserve the single lowest-rung fallback under a sub-floor ceiling
+- [x] 1.3 Synthesize a cap-fitting single-rung floor under a sub-floor ceiling
+- [x] 1.4 Fail closed before grant issuance when audio plus mux overhead leaves no positive video budget
 
 ## 2. Cached renditions
 
@@ -13,4 +14,6 @@
 
 - [x] 3.1 Cover H.264/HEVC just-under, at, and over cases plus independent codec ceilings
 - [x] 3.2 Prove signed-grant reconstruction matches playback-info ladder filtering
-- [ ] 3.3 Run focused playback tests, strict OpenSpec validation, and repository gates
+- [x] 3.3 Cover H.264/AAC and HEVC/E-AC-3 cap-fitting floors and audio/mux-only refusal for known and unknown dimensions
+- [ ] 3.4 Run focused playback tests, strict OpenSpec validation, and repository gates
+- [ ] 3.5 Publish the additive grant fields only in the coordinated consumer-first client-core wire 3.19 batch

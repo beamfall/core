@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/beamfall/core/internal/ffmpeg"
 )
+
+var errNoLegalVideoRung = errors.New("playback: codec bitrate cap leaves no legal video rung")
 
 // Rung is one advertised HLS rendition (ADR-0010 §8: honest ABR). The ladder
 // is a small fixed vocabulary; what varies per Media is which rungs the
@@ -200,7 +203,11 @@ func rungsForLadder(sourceWidth, sourceHeight int, caps ladderCaps) []Rung {
 
 func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) []Rung {
 	if sourceHeight <= 0 {
-		return []Rung{unknownDimensionRungAudio(caps, audio, adjusted)}
+		rung, ok := unknownDimensionRungAudio(caps, audio, adjusted)
+		if !ok {
+			return nil
+		}
+		return []Rung{rung}
 	}
 	var rungs []Rung
 	for _, rung := range ladderVocabulary(caps.HEVC) {
@@ -229,21 +236,20 @@ func rungsForLadderAudio(sourceWidth, sourceHeight int, caps ladderCaps, audio f
 		rungs = append(rungs, rung)
 	}
 	if len(rungs) == 0 {
-		lowest := h264LadderRungs[len(h264LadderRungs)-1]
-		ceiling := sourceHeight
-		if caps.ClientMaxHeight > 0 && caps.ClientMaxHeight < ceiling {
-			ceiling = caps.ClientMaxHeight
+		floor, ceiling, ok := capFittingFloor(caps, audio, adjusted)
+		if !ok {
+			return nil
 		}
-		if lowest.Height < ceiling {
-			ceiling = lowest.Height
+		if sourceHeight < ceiling {
+			ceiling = sourceHeight
 		}
-		rungs = []Rung{{
-			ID:        fmt.Sprintf("%dp", ceiling),
-			Height:    ceiling,
-			Width:     rungWidth(sourceWidth, sourceHeight, ceiling),
-			VideoKbps: lowest.VideoKbps,
-			Bandwidth: bandwidthForAudio(lowest.VideoKbps, audio, adjusted),
-		}}
+		floor.Height = ceiling
+		floor.Width = rungWidth(sourceWidth, sourceHeight, ceiling)
+		if floor.Codec == "" {
+			floor.ID = fmt.Sprintf("%dp", ceiling)
+		}
+		floor.Bandwidth = bandwidthForAudio(floor.VideoKbps, audio, adjusted)
+		rungs = []Rung{floor}
 	}
 	return rungs
 }
@@ -293,32 +299,36 @@ func fittedRungHeight(sourceWidth, sourceHeight int, rung Rung, ceiling int) int
 // Its Height is an upper bound for the encoder, never an advertised measured
 // size — see advertisedRungHeight.
 func unknownDimensionRung(caps ladderCaps) Rung {
-	return unknownDimensionRungAudio(caps, ffmpeg.AudioProfile{}, false)
+	rung, _ := unknownDimensionRungAudio(caps, ffmpeg.AudioProfile{}, false)
+	return rung
 }
 
-func unknownDimensionRungAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) Rung {
+func unknownDimensionRungAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) (Rung, bool) {
 	if caps.ClientMaxHeight <= 0 && caps.H264MaxBitrate <= 0 && caps.HEVCMaxHeight <= 0 && caps.HEVCMaxBitrate <= 0 {
 		top := h264LadderRungs[0]
-		return Rung{ID: sourceRungID, VideoKbps: top.VideoKbps, Bandwidth: bandwidthForAudio(top.VideoKbps, audio, adjusted)}
+		return Rung{ID: sourceRungID, VideoKbps: top.VideoKbps, Bandwidth: bandwidthForAudio(top.VideoKbps, audio, adjusted)}, true
 	}
-	rung, ceiling := bestRungWithinCapsAudio(caps, audio, adjusted)
+	rung, ceiling, ok := bestRungWithinCapsAudio(caps, audio, adjusted)
+	if !ok {
+		return Rung{}, false
+	}
 	rung.ID = fmt.Sprintf("%dp", ceiling)
 	rung.Height = ceiling
 	rung.Width = 0
 	rung.Bandwidth = bandwidthForAudio(rung.VideoKbps, audio, adjusted)
-	return rung
+	return rung, true
 }
 
 // bestRungWithinCaps returns the best ladder rung at or below the applicable
-// ceiling, plus that ceiling. A ceiling below every fixed rung has no candidate
-// — the lowest rung's bitrate stands in, mirroring the known-height synthesis
-// in rungsForLadder exactly, so a sub-480 cap is bounded on a probe-less source
-// just as it is on a measured one.
+// ceiling, plus that ceiling. When no fixed rung fits, it returns a synthesized
+// cap-fitting floor; if audio and muxing leave no positive video budget, its
+// zero result makes the caller fail closed.
 func bestRungWithinCaps(caps ladderCaps) (Rung, int) {
-	return bestRungWithinCapsAudio(caps, ffmpeg.AudioProfile{}, false)
+	rung, ceiling, _ := bestRungWithinCapsAudio(caps, ffmpeg.AudioProfile{}, false)
+	return rung, ceiling
 }
 
-func bestRungWithinCapsAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) (Rung, int) {
+func bestRungWithinCapsAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) (Rung, int, bool) {
 	for _, rung := range ladderVocabulary(caps.HEVC) {
 		ceiling := rung.Height
 		switch rung.Codec {
@@ -332,15 +342,57 @@ func bestRungWithinCapsAudio(caps ladderCaps, audio ffmpeg.AudioProfile, adjuste
 			}
 		}
 		if rung.Height <= ceiling && (rungMaxBitrate(caps, rung.Codec) <= 0 || bandwidthForAudio(rung.VideoKbps, audio, adjusted) <= rungMaxBitrate(caps, rung.Codec)) {
-			return rung, ceiling
+			return rung, ceiling, true
 		}
 	}
-	lowest := h264LadderRungs[len(h264LadderRungs)-1]
-	ceiling := lowest.Height
-	if caps.ClientMaxHeight > 0 && caps.ClientMaxHeight < ceiling {
-		ceiling = caps.ClientMaxHeight
+	return capFittingFloor(caps, audio, adjusted)
+}
+
+// capFittingFloor synthesizes the cheapest legal live rung after every fixed
+// rung has been excluded. The decoder cap is a whole-variant ceiling, so its
+// remaining video budget is calculated only after the selected audio and mux
+// peak. A cap that cannot fund even 1 kbit/s of video has no legal video rung
+// and fails closed instead of preserving an over-cap compatibility fallback.
+func capFittingFloor(caps ladderCaps, audio ffmpeg.AudioProfile, adjusted bool) (Rung, int, bool) {
+	type candidate struct {
+		rung    Rung
+		ceiling int
+		cap     int
 	}
-	return lowest, ceiling
+	lowestH264 := h264LadderRungs[len(h264LadderRungs)-1]
+	candidates := []candidate{{rung: lowestH264, ceiling: minPositive(lowestH264.Height, caps.ClientMaxHeight), cap: caps.H264MaxBitrate}}
+	if caps.HEVC {
+		lowestHEVC := hevcLadderRungs[len(hevcLadderRungs)-1]
+		candidates = append(candidates, candidate{rung: lowestHEVC, ceiling: minPositive(lowestHEVC.Height, caps.HEVCMaxHeight), cap: caps.HEVCMaxBitrate})
+	}
+	for _, candidate := range candidates {
+		videoKbps := candidate.rung.VideoKbps
+		if candidate.cap > 0 {
+			audioAndMux := bandwidthForAudio(0, audio, adjusted)
+			if audioAndMux == math.MaxInt || candidate.cap <= audioAndMux {
+				continue
+			}
+			videoKbps = (candidate.cap - audioAndMux) / 1000
+			if videoKbps <= 0 {
+				continue
+			}
+			if videoKbps > candidate.rung.VideoKbps {
+				videoKbps = candidate.rung.VideoKbps
+			}
+		}
+		candidate.rung.VideoKbps = videoKbps
+		if candidate.cap <= 0 || bandwidthForAudio(videoKbps, audio, adjusted) <= candidate.cap {
+			return candidate.rung, candidate.ceiling, true
+		}
+	}
+	return Rung{}, 0, false
+}
+
+func minPositive(value, ceiling int) int {
+	if ceiling > 0 && ceiling < value {
+		return ceiling
+	}
+	return value
 }
 
 func rungMaxBitrate(caps ladderCaps, codec string) int {

@@ -25,4 +25,9 @@ An incompatible precomputed rendition SHALL be skipped in favor of a compatible 
 #### Scenario: Ceiling is below every live rung
 
 - **WHEN** a positive codec ceiling is below every fixed live rung
-- **THEN** the server preserves the existing single lowest-rung fallback behavior
+- **THEN** the server offers a synthesized single-rung floor whose video, selected audio, and mux peak does not exceed that codec ceiling
+
+#### Scenario: Ceiling cannot fund a video variant
+
+- **WHEN** selected audio and mux overhead consume all of a positive codec ceiling
+- **THEN** the server fails closed without advertising, signing, or serving a video variant for that codec

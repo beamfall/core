@@ -75787,13 +75787,6 @@
           }
         },
         {
-          "name": "hlsH264MaxBitrate",
-          "shape": {
-            "type": "integer",
-            "optional": true
-          }
-        },
-        {
           "name": "hlsHEVC",
           "shape": {
             "type": "boolean",
@@ -75802,13 +75795,6 @@
         },
         {
           "name": "hlsHEVCMaxHeight",
-          "shape": {
-            "type": "integer",
-            "optional": true
-          }
-        },
-        {
-          "name": "hlsHEVCMaxBitrate",
           "shape": {
             "type": "integer",
             "optional": true
