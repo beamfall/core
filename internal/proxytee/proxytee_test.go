@@ -152,8 +152,10 @@ func (o *concurrentOrigin) OpenOriginRange(context.Context, string, string) (scr
 	call := o.calls
 	o.mu.Unlock()
 	body := enclosureBody
+	contentType := "video/mp4"
 	if o.live {
-		body = append([]byte{0x00, 0x00, 0x00, 0x18}, body...)
+		body = liveProxyTSPacket("LIVE-TUNE-RATE-CANARY")
+		contentType = "video/mp2t"
 	}
 	if call == 1 {
 		close(o.entered)
@@ -166,8 +168,15 @@ func (o *concurrentOrigin) OpenOriginRange(context.Context, string, string) (scr
 	}
 	return scrape.OriginResponse{
 		Body: io.NopCloser(strings.NewReader(string(body))), StatusCode: http.StatusOK, TotalSize: int64(len(body)),
-		ContentType: "video/mp4",
+		ContentType: contentType,
 	}, nil
+}
+
+func liveProxyTSPacket(canary string) []byte {
+	packet := bytes.Repeat([]byte{0xff}, 188)
+	copy(packet[:4], []byte{0x47, 0x01, 0x00, 0x10})
+	copy(packet[4:], []byte(canary))
+	return packet
 }
 
 // enclosureBody is the fixture origin enclosure the tests tee through.
@@ -1414,7 +1423,10 @@ func (o *countingOrigin) OpenOriginRange(context.Context, string, string) (scrap
 	o.mu.Lock()
 	o.calls++
 	o.mu.Unlock()
-	return scrape.OriginResponse{Body: io.NopCloser(strings.NewReader("\x00\x00\x00\x18ftyp-live")), StatusCode: http.StatusOK, ContentType: "video/mp4"}, nil
+	return scrape.OriginResponse{
+		Body:       io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})),
+		StatusCode: http.StatusOK, ContentType: "application/octet-stream",
+	}, nil
 }
 
 func TestLiveReadV1SessionRevocationStopsOriginOpen(t *testing.T) {
@@ -1580,15 +1592,15 @@ func TestLiveRegistrationCapacityEvictsIdleOldest(t *testing.T) {
 func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
 	const secret = "https://provider-secret.example/path?credential=canary"
 	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
-		Body: io.NopCloser(strings.NewReader("\x00\x00\x00\x18ftyp-live")), StatusCode: http.StatusPartialContent,
-		ContentType:  `video/mp4; origin="` + secret + `"`,
+		Body: io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})), StatusCode: http.StatusPartialContent,
+		ContentType:  `application/octet-stream; origin="` + secret + `"`,
 		ContentRange: "bytes 000-003/004",
 		AcceptRanges: "BYTES",
 	}}, 0)
 	rec := httptest.NewRecorder()
 	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-	if rec.Code != http.StatusPartialContent || rec.Body.String() != "\x00\x00\x00\x18ftyp-live" ||
-		rec.Header().Get("Content-Type") != "video/mp4" ||
+	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), []byte{0x00, 0x01, 0x02, 0x03}) ||
+		rec.Header().Get("Content-Type") != "application/octet-stream" ||
 		rec.Header().Get("Content-Range") != "bytes 0-3/4" ||
 		rec.Header().Get("Accept-Ranges") != "bytes" {
 		t.Fatalf("canonical live response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
@@ -1598,8 +1610,8 @@ func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
 	}
 
 	h.svc.origin = fixedOrigin{scrape.OriginResponse{
-		Body: io.NopCloser(strings.NewReader("\x00\x00\x00\x18ftyp-live")), StatusCode: http.StatusPartialContent,
-		ContentType: "video/mp4", ContentRange: "bytes 0-3/4; origin=" + secret,
+		Body: io.NopCloser(bytes.NewReader([]byte{0x00, 0x01, 0x02, 0x03})), StatusCode: http.StatusPartialContent,
+		ContentType: "application/octet-stream", ContentRange: "bytes 0-3/4; origin=" + secret,
 	}}
 	rec = httptest.NewRecorder()
 	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))

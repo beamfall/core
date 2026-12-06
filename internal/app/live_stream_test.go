@@ -58,6 +58,14 @@ func liveRuntimeAuthorizeManager(req *http.Request) {
 	req.Header.Set("X-Beamfall-Device-Secret", "dev-manager-secret")
 }
 
+func liveRuntimeTSPacket(canary string) string {
+	packet := bytes.Repeat([]byte{0xff}, 188)
+	// One payload-only MPEG-TS packet on PID 0x0100, continuity counter zero.
+	copy(packet[:4], []byte{0x47, 0x01, 0x00, 0x10})
+	copy(packet[4:], []byte(canary))
+	return string(packet)
+}
+
 func livePlaybackRequest(t *testing.T, app *App, mediaID store.MediaID, authorize func(*http.Request)) (*httptest.ResponseRecorder, playback.InfoResponse) {
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
@@ -97,8 +105,8 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 		locator     = "opaque-live-locator-canary"
 		headerValue = "Bearer live-origin-header-canary"
 		originPath  = "/live-origin-path-canary"
-		body        = "\x00\x00\x00\x18ftypLIVE-ORIGIN-BYTES-NOT-ARCHIVED"
 	)
+	body := liveRuntimeTSPacket("LIVE-ORIGIN-BYTES-NOT-ARCHIVED")
 	_ = feature // The health assertion is enabled with feature advertisement.
 
 	var logs lockedBuffer
@@ -125,7 +133,7 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("Content-Type", "video/mp2t")
 		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(origin.Close)
