@@ -73,7 +73,7 @@ func TestBackupEncryptedLibraryCiphertextPublishesPrivateCopy(t *testing.T) {
 		t.Fatalf("backup mode = %#o, want 0600", info.Mode().Perm())
 	}
 
-	// No staging file is part of a successful, directory-synced publication.
+	// No staging file is part of a successful, durably published copy.
 	partials, err := filepath.Glob(filepath.Join(backupDir, ".encrypted-library-backup-*.tmp"))
 	if err != nil {
 		t.Fatal(err)

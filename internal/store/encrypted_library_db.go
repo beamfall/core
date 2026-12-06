@@ -409,7 +409,7 @@ func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, 
 	// Persist the containing directory entry as well before migration can
 	// proceed: without this barrier a crash may lose the rollback copy after we
 	// have logged it as written and started changing the working database.
-	if err := syncDir(backupDir); err != nil {
+	if err := syncPublishedDirectory(backupDir); err != nil {
 		return err
 	}
 	logger.InfoContext(ctx, "encrypted-library pre-migration ciphertext backup written", "database", name, "path", backupPath)
@@ -693,7 +693,7 @@ func copyFile0600(src, dst string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, dst); err != nil {
+	if err := publishPrivateFile(tmpName, dst); err != nil {
 		return err
 	}
 	published = true
