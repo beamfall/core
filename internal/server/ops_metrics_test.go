@@ -403,9 +403,9 @@ func TestHealthReportsFFmpegPresenceWithoutGatingReadiness(t *testing.T) {
 	}
 }
 
-// TestHealthAdvertisesProtocolFeatures asserts /health lists the generic
-// protocol features clients probe before enabling their host-owned surfaces.
-func TestHealthAdvertisesProtocolFeatures(t *testing.T) {
+// TestHealthAdvertisesScanPreview asserts /health lists the scan-preview
+// feature clients probe before enabling a previewed rescan (CORE-1054).
+func TestHealthAdvertisesScanPreview(t *testing.T) {
 	srv, _, _ := newTestServerWithMetrics(t)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
@@ -414,17 +414,10 @@ func TestHealthAdvertisesProtocolFeatures(t *testing.T) {
 	if !ok {
 		t.Fatalf("health features = %#v, want a list: %v", body["features"], body)
 	}
-	got := make(map[string]bool, len(features))
 	for _, feature := range features {
-		name, ok := feature.(string)
-		if !ok {
-			t.Fatalf("health feature = %#v, want string", feature)
-		}
-		got[name] = true
-	}
-	for _, want := range []string{"live-read-v1", "scan-preview"} {
-		if !got[want] {
-			t.Errorf("health features = %v, want %s", features, want)
+		if feature == "scan-preview" {
+			return
 		}
 	}
+	t.Fatalf("health features = %v, want scan-preview", features)
 }

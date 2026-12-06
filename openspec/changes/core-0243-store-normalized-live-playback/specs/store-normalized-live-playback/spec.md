@@ -1,17 +1,30 @@
 ## ADDED Requirements
 
-### Requirement: Store Live TV is a generic Core read capability
+### Requirement: Store Live TV is a generic Core read-and-proxied-tune capability
 
-Core SHALL advertise the versioned `live-read-v1` server feature when the binary supports reading
-an already-configured Core-normalized lineup and bounded schedule and requesting server-proxied live
-playback. The feature is host-owned and SHALL NOT be keyed to, derived from, or expose a provider or
-plugin identifier. A store client SHALL render the surface only when this feature and a visible live
-Library are both present, and SHALL fail closed when either is absent, malformed or unsupported.
+Core SHALL reserve the versioned `live-read-v1` server feature and SHALL advertise it only when the
+production binary supports reading an already-configured Core-normalized lineup and bounded
+schedule, resolving a Live Source tune, and delivering that tune through a server proxy. An
+end-to-end test SHALL prove the advertised path and that neither provider locators nor origin URLs
+reach the client.
+
+#### Scenario: Read seam exists before tune support
+
+- **WHEN** Core can read a normalized lineup and schedule but has no production Live Source tune
+  and proxy path with end-to-end proof
+- **THEN** `/health.features` does not advertise `live-read-v1`
 
 #### Scenario: Server has no normalized live capability
 
 - **WHEN** a store client connects to a server that does not advertise `live-read-v1`
 - **THEN** the client does not render or route to the generic Live TV surface
+
+### Requirement: Store client activation is provider-neutral and fail-closed
+
+The feature SHALL be host-owned and SHALL NOT be keyed to, derived from, or expose a provider or
+plugin identifier. A store client SHALL render the surface only when `live-read-v1` and a
+provider-neutral visible live Library are both present. It SHALL fail closed when either is absent,
+malformed or unsupported.
 
 #### Scenario: A provider bundle is denied
 
@@ -42,7 +55,7 @@ authorization and server resource limits still apply.
 
 #### Scenario: An authenticated free user is offline from Beamfall cloud
 
-- **WHEN** the local server advertises `core.live.read.v1` and the client is authorized locally
+- **WHEN** the local server advertises `live-read-v1` and the client is authorized locally
 - **THEN** lineup, schedule and proxied playback remain available without a cloud request
 
 ### Requirement: Store binaries retain the acquisition firewall
@@ -73,10 +86,21 @@ mean only the store-safe capability described here, not direct-build provider ad
 
 Core SHALL provide a deterministic conformance check that jointly verifies the Live TV ledger's
 distribution claims, the generic capability contract, acquisition-adjacent provider sensitivity,
-Core store-build exclusion and client provider filters. Missing required repositories or
-unrecognizable policy evidence SHALL fail in blocking mode.
+Core store-build exclusion and client provider filters. The check SHALL reject feature advertisement
+unless production Live Source tune/proxy code and end-to-end non-disclosure proof are present.
 
 #### Scenario: A client admits the Live TV provider by ID
 
 - **WHEN** a store-client filter is changed to special-case a denied Live TV plugin
 - **THEN** the cross-repository conformance check fails before release
+
+### Requirement: Store release conformance is repository-complete
+
+Missing required repositories or unrecognizable policy evidence SHALL fail in blocking mode. The
+store release gate SHALL invoke that blocking mode, while local Core-only validation MAY explicitly
+allow and report missing sibling repositories.
+
+#### Scenario: A required sibling is absent at store release
+
+- **WHEN** blocking store-release conformance cannot read the provider or a client policy repository
+- **THEN** the store release fails rather than treating the missing policy input as safe

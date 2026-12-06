@@ -1870,8 +1870,8 @@ features:
       androidmobile: "1.0"
   - id: live-tv
     area: playback
-    summary: Host-owned Live TV guide and authenticated server-proxied tune over already-configured Core-normalized Live Sources; store distributions expose no provider setup, locators, credentials, acquisition copy, provider code or plugin-owned layouts; no DVR in 1.0.
-    adr: ["0244", "0158"]
+    summary: Planned host-owned Live TV guide and authenticated server-proxied tune over already-configured Core-normalized Live Sources; store distributions expose no provider setup, locators, credentials, acquisition copy, provider code or plugin-owned layouts; no DVR in 1.0.
+    adr: ["0244", "0158", "0050"]
     applies: [server, web, tvos, androidtv, iphone, ipad, androidmobile, macos, windows]
     status: planned
 

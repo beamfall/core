@@ -1,7 +1,7 @@
 ## 1. Policy contract
 
 - [x] 1.1 Record the owner decision as an ADR-0050/ADR-0244 implementation amendment
-- [x] 1.2 Define the generic, fail-closed `live-read-v1` server feature
+- [x] 1.2 Reserve the generic, fail-closed `live-read-v1` server feature without advertising it
 - [x] 1.3 Separate host-owned normalized playback from provider/plugin admission
 
 ## 2. Ledger and conformance
@@ -16,10 +16,13 @@
 - [x] 3.1 Run focused feature-ledger and policy-conformance tests
 - [x] 3.2 Validate this OpenSpec change strictly
 - [x] 3.3 Run the Core documentation and focused conformance gates
-- [ ] 3.4 Self-review the diff and open a draft PR linked to CORE-243
+- [x] 3.4 Self-review the diff and open a draft PR linked to CORE-243
 
 ## 4. Follow-up client work
 
 - [ ] 4.1 Apple: implement the generic host-owned surface without weakening plugin filters
 - [ ] 4.2 Android: implement the generic host-owned surface without weakening plugin filters
-- [ ] 4.3 Consume `live-read-v1` in clients before exposing the host-owned surface
+- [ ] 4.3 Core: implement and end-to-end test normalized Live Source tune/proxy delivery, then
+      advertise `live-read-v1`
+- [ ] 4.4 Define provider-neutral visible-live-Library discovery without weakening plugin filters
+- [ ] 4.5 Consume `live-read-v1` in clients before exposing the host-owned surface

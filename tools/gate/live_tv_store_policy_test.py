@@ -38,6 +38,7 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(self.core, "testing/features.yaml", """features:
   - id: live-tv
     summary: Core-normalized Live Sources with server-proxied playback, no provider setup and no plugin-owned layouts.
+    adr: ["0244", "0050"]
     distributions:
       web: [web]
       tvos: [app-store]
@@ -49,7 +50,8 @@ class LiveTVStorePolicyTest(unittest.TestCase):
       windows: [direct]
 """)
         self.write(self.core, "internal/server/server.go",
-                   'var serverFeatures = []string{"live-read-v1", "scan-preview"}\n')
+                   '// `live-read-v1` is reserved and MUST NOT be advertised before proof.\n'
+                   'var serverFeatures = []string{"scan-preview"}\n')
         self.write(self.core, "internal/graph/graph_live.go",
                    'type LiveSourceInfo struct{}\ntype ScheduleSlotInfo struct{}\ntype LiveScheduleInfo struct{}\n')
         self.write(
@@ -65,7 +67,8 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         self.write(self.core, "docs/architecture/store-normalized-live-playback.md",
                    "Amends: ADR-0050 §2.2/§2.3 and ADR-0244 D6\n"
                    "It requires no Premium entitlement. provider/source discovery and setup. "
-                   "Clients must not add a `livetv` exception and fail closed.\n")
+                   "Clients must not add a `livetv` exception and fail closed. Core MUST advertise it in "
+                   "/health.features only after the production binary supports the complete contract.\n")
         self.write(self.plugin, "bundle.go", 'StoreSensitivity: "acquisition-adjacent"\n')
         self.write(self.plugin, "README.md",
                    "App Store or Google Play clients never show a Library bound to this plugin.\n")
@@ -89,6 +92,12 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(POLICY.PolicyError, "tvos must be"):
             self.audit()
 
+    def test_ledger_adr_authority_drift_fails(self) -> None:
+        path = self.core / "testing/features.yaml"
+        path.write_text(path.read_text().replace(', "0050"', ""))
+        with self.assertRaisesRegex(POLICY.PolicyError, "lost the amended ADR"):
+            self.audit()
+
     def test_bundle_sensitivity_drift_fails(self) -> None:
         (self.plugin / "bundle.go").write_text('StoreSensitivity: "safe"\n')
         with self.assertRaisesRegex(POLICY.PolicyError, "not acquisition-adjacent"):
@@ -105,11 +114,84 @@ class LiveTVStorePolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(POLICY.PolicyError, "livesources is not an authenticated"):
             self.audit()
 
+    def test_unproved_live_read_advertisement_fails(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text().replace(
+            '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
+        ))
+        with self.assertRaisesRegex(POLICY.PolicyError, "without a production LiveSourceLocator"):
+            self.audit()
+
+    def test_dynamic_unproved_live_read_advertisement_fails(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text() + 'serverFeatures = append(serverFeatures, "live-read-v1")\n')
+        with self.assertRaisesRegex(POLICY.PolicyError, "without a production LiveSourceLocator"):
+            self.audit()
+
+    def test_live_read_advertisement_without_proxy_binding_fails(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text().replace(
+            '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
+        ))
+        self.write(
+            self.core,
+            "internal/playback/live_source.go",
+            "func tune() { store.LiveSourceLocator(ctx, filter, id) }\n",
+        )
+        with self.assertRaisesRegex(POLICY.PolicyError, "without binding its Live Source tune"):
+            self.audit()
+
+    def test_live_read_advertisement_without_end_to_end_proof_fails(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text().replace(
+            '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
+        ))
+        self.write(
+            self.core,
+            "internal/playback/live_source.go",
+            'func tune() { store.LiveSourceLocator(ctx, filter, id); '
+            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/" }\n',
+        )
+        with self.assertRaisesRegex(POLICY.PolicyError, "without TestLiveReadV1EndToEnd"):
+            self.audit()
+
+    def test_proved_live_read_advertisement_passes(self) -> None:
+        path = self.core / "internal/server/server.go"
+        path.write_text(path.read_text().replace(
+            '{"scan-preview"}', '{"live-read-v1", "scan-preview"}',
+        ))
+        self.write(
+            self.core,
+            "internal/playback/live_source.go",
+            'func tune() { store.LiveSourceLocator(ctx, filter, id); '
+            'target := streamtoken.TargetMediaProxy; path := "/api/media/proxy/" }\n',
+        )
+        self.write(
+            self.core,
+            "internal/playback/live_source_integration_test.go",
+            'func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {\n'
+            '  feature := "live-read-v1"\n'
+            '  proxy := "/api/media/proxy/"\n'
+            '  t.Fatal("origin URL reached client")\n'
+            '  t.Fatal("locator reached client")\n'
+            '}\n',
+        )
+        self.audit()
+
     def test_live_wire_acquisition_field_drift_fails(self) -> None:
         path = self.core / "internal/graph/graph_live.go"
         path.write_text(path.read_text().replace(
             "type LiveSourceInfo struct{}",
             'type LiveSourceInfo struct { ProviderID string `json:"providerID"` }',
+        ))
+        with self.assertRaisesRegex(POLICY.PolicyError, "wire exposes acquisition fields"):
+            self.audit()
+
+    def test_live_wire_origin_field_drift_fails(self) -> None:
+        path = self.core / "internal/graph/graph_live.go"
+        path.write_text(path.read_text().replace(
+            "type LiveSourceInfo struct{}",
+            'type LiveSourceInfo struct { OriginURL string `json:"originURL"` }',
         ))
         with self.assertRaisesRegex(POLICY.PolicyError, "wire exposes acquisition fields"):
             self.audit()
@@ -129,6 +211,12 @@ class LiveTVStorePolicyTest(unittest.TestCase):
     def test_missing_repository_fails_in_blocking_mode(self) -> None:
         with self.assertRaisesRegex(POLICY.PolicyError, "required Android UI repository missing"):
             POLICY.audit(self.core, self.plugin, self.apple, self.android / "missing", True)
+
+    def test_free_local_policy_drift_fails(self) -> None:
+        path = self.core / "docs/architecture/store-normalized-live-playback.md"
+        path.write_text(path.read_text().replace("requires no Premium entitlement", "requires Premium"))
+        with self.assertRaisesRegex(POLICY.PolicyError, "requires no Premium entitlement"):
+            self.audit()
 
 
 if __name__ == "__main__":

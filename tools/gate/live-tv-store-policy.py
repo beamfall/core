@@ -40,6 +40,50 @@ def quoted_values(text: str) -> set[str]:
     return set(re.findall(r'"([a-z0-9-]+)"', text))
 
 
+def live_runtime_evidence(core: Path) -> None:
+    """Require production tune/proxy code plus an executable end-to-end proof.
+
+    Merely having the normalized read seam is insufficient: that was the exact
+    false-positive state that motivated this guard. The named Go test is run by
+    the normal Core suite; this static check makes its removal or dilution fail
+    before `/health.features` can continue advertising the contract.
+    """
+    production_calls: list[tuple[Path, str]] = []
+    for path in (core / "internal").rglob("*.go"):
+        if path.name.endswith("_test.go"):
+            continue
+        source = read(path)
+        if re.search(r"\.LiveSourceLocator\s*\(", source):
+            production_calls.append((path, source))
+    require(
+        production_calls,
+        "Core advertises live-read-v1 without a production LiveSourceLocator tune path",
+    )
+    tune_sources = "\n".join(source for _, source in production_calls)
+    require(
+        "TargetMediaProxy" in tune_sources and "/api/media/proxy/" in tune_sources,
+        "Core advertises live-read-v1 without binding its Live Source tune to the media proxy",
+    )
+
+    proofs: list[str] = []
+    for path in (core / "internal").rglob("*_test.go"):
+        source = read(path)
+        if "func TestLiveReadV1EndToEndProxiesOrigin(" in source:
+            proofs.append(source)
+    require(proofs, "Core advertises live-read-v1 without TestLiveReadV1EndToEndProxiesOrigin")
+    proof = "\n".join(proofs)
+    for witness in (
+        "live-read-v1",
+        "/api/media/proxy/",
+        "origin URL reached client",
+        "locator reached client",
+    ):
+        require(
+            witness in proof,
+            f"live-read-v1 end-to-end proof lost witness {witness!r}",
+        )
+
+
 def check_core(core: Path) -> None:
     block = feature_block(read(core / "testing/features.yaml"), "live-tv")
     required_ledger = {
@@ -53,6 +97,10 @@ def check_core(core: Path) -> None:
         "windows": "[direct]",
     }
     require("    distributions:\n" in block, "live-tv ledger has no distributions block")
+    require(
+        '"0050"' in block and '"0244"' in block,
+        "live-tv ledger lost the amended ADR-0050/ADR-0244 authority",
+    )
     for surface, channels in required_ledger.items():
         require(
             f"      {surface}: {channels}\n" in block,
@@ -70,8 +118,15 @@ def check_core(core: Path) -> None:
     feature_match = re.search(r"var serverFeatures = \[\]string\{([^}]*)\}", server)
     require(feature_match is not None, "Core server feature registry is unrecognizable")
     features = quoted_values(feature_match.group(1))
-    require("live-read-v1" in features, "Core does not advertise generic live-read-v1")
-    require("livetv" not in features, "Core live feature must not be keyed to plugin ID livetv")
+    require('"livetv"' not in server, "Core live feature must not be keyed to plugin ID livetv")
+    advertises_live = "live-read-v1" in features or '"live-read-v1"' in server
+    if advertises_live:
+        live_runtime_evidence(core)
+    else:
+        require(
+            "`live-read-v1` is reserved" in server and "MUST NOT be advertised" in server,
+            "Core neither advertises live-read-v1 nor records its fail-closed reservation",
+        )
 
     graph_live = read(core / "internal/graph/graph_live.go")
     graph_dispatch = read(core / "internal/graph/graph_dispatch.go")
@@ -84,7 +139,7 @@ def check_core(core: Path) -> None:
             f"Graph {field} is not an authenticated session read",
         )
     forbidden_wire = re.findall(
-        r'json:"(?:provider(?:ID)?|plugin(?:ID)?|locator|sourceURL|originURL|credentials?|playlist)',
+        r'json:"(?:provider(?:ID|URL)?|plugin(?:ID)?|locator|sourceURL|originURL|credentials?|authRef|playlist)',
         graph_live,
         flags=re.IGNORECASE,
     )
@@ -110,6 +165,8 @@ def check_core(core: Path) -> None:
         "provider/source discovery and setup",
         "must not add a `livetv` exception",
         "fail closed",
+        "MUST advertise it in",
+        "only after the production binary supports",
     ):
         require(phrase in policy, f"CORE-243 policy lost required text {phrase!r}")
 

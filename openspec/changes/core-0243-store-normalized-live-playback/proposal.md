@@ -17,8 +17,9 @@ invites either an accidental store-policy regression or an unnecessary loss of l
   lineup and schedule plus authenticated, server-proxied playback.
 - Keep provider discovery, setup, credentials, playlists, source locators/URLs, acquisition copy,
   provider code and plugin-owned layouts structurally absent from App Store and Google Play clients.
-- Define the generic `live-read-v1` server feature. It is a Core contract, never a plugin ID, and
-  clients fail closed when it is absent or malformed.
+- Reserve the generic `live-read-v1` server feature. It is a complete Core read-and-proxied-tune
+  contract, never a plugin ID, and Core must not advertise it before production tune support and
+  end-to-end non-disclosure proof exist. Clients fail closed when it is absent or malformed.
 - Require the lawful Free TV path to work without a Premium entitlement or cloud request.
 - Record distribution channels separately from platforms in the feature ledger and add drift gates
   spanning the ledger, provider-bundle sensitivity, Core build constraints and client filtering.
@@ -27,6 +28,6 @@ invites either an accidental store-policy regression or an unnecessary loss of l
 
 - No client filter is weakened and no provider bundle is admitted to a store binary.
 - No provider/source setup UI, plugin layout, locator, source URL or credential reaches a store app.
-- No client implementation is included; Apple and Android host-surface work remains separately
-  reviewable after this contract lands.
+- No Live Source tune implementation or client implementation is included; Core runtime work and
+  Apple/Android host-surface work remain separately reviewable after this contract lands.
 - No DVR, provider discovery or cloud relay behavior is added.

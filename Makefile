@@ -437,7 +437,7 @@ secret-scan-release:
 # The waiver guard is the only prerequisite so it cannot run alongside the
 # multi-hour work under `make -j`; the rest is invoked once the guard has passed.
 store-release-test-gates: store-release-waiver-check
-	@$(MAKE) release-test-gates ui-catalog-native-evidence-check app-store-binary-firewall-check secret-scan-release
+	@$(MAKE) release-test-gates ui-catalog-native-evidence-check app-store-binary-firewall-check secret-scan-release live-tv-store-policy-blocking
 
 flagship-visuals-photosensitivity-gate:
 	@go test ./internal/conformance -run TestPhotosensitivity -count=1
