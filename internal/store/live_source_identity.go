@@ -622,6 +622,10 @@ func (s *Store) MigrateLiveSourceIdentities(ctx context.Context, limit int) (Liv
 		}
 		batch = append(batch, item)
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return LiveSourceIdentityRotation{}, err
+	}
 	if err := rows.Close(); err != nil {
 		return LiveSourceIdentityRotation{}, err
 	}
