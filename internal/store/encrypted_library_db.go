@@ -405,6 +405,13 @@ func backupEncryptedLibraryCiphertext(ctx context.Context, logger *slog.Logger, 
 	if err := copyFile0600(ciphertextPath, backupPath); err != nil {
 		return err
 	}
+	// copyFile0600 makes the backup bytes durable before publishing the name.
+	// Persist the containing directory entry as well before migration can
+	// proceed: without this barrier a crash may lose the rollback copy after we
+	// have logged it as written and started changing the working database.
+	if err := syncDir(backupDir); err != nil {
+		return err
+	}
 	logger.InfoContext(ctx, "encrypted-library pre-migration ciphertext backup written", "database", name, "path", backupPath)
 	return nil
 }
@@ -662,23 +669,24 @@ func copyFile0600(src, dst string) error {
 		return err
 	}
 	tmpName := tmp.Name()
+	// Every failure after creation, including the final rename, must remove the
+	// private staging file. os.Rename consumes the name on success, so this is a
+	// harmless no-op on the published path and closes the disk-leak path on
+	// filesystems that refuse the destination replacement.
+	defer func() { _ = os.Remove(tmpName) }()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if _, err := io.Copy(tmp, in); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(tmpName)
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
 		return err
 	}
 	return os.Rename(tmpName, dst)
