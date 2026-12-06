@@ -451,12 +451,35 @@ func inspectFreshnessEnvelope(ctx context.Context, src io.Reader) (uint8, [sha25
 		}
 		return 0, [sha256.Size]byte{}, err
 	}
+	version, err := validatedFreshnessEnvelopeVersion(info.Version)
+	if err != nil {
+		return 0, [sha256.Size]byte{}, err
+	}
 	if _, err := io.Copy(io.Discard, tee); err != nil {
 		return 0, [sha256.Size]byte{}, err
 	}
 	var digest [sha256.Size]byte
 	copy(digest[:], hasher.Sum(nil))
-	return uint8(info.Version), digest, nil
+	return version, digest, nil
+}
+
+// validatedFreshnessEnvelopeVersion preserves VerifyEnvelopeStructure's
+// closed-version invariant without narrowing an unchecked integer. Keep this
+// explicit when new BBK1 versions are added so freshness policy cannot silently
+// wrap or admit an unsupported envelope version.
+func validatedFreshnessEnvelopeVersion(version int) (uint8, error) {
+	switch version {
+	case int(bbk1VersionV1):
+		return bbk1VersionV1, nil
+	case int(bbk1VersionV2):
+		return bbk1VersionV2, nil
+	case int(bbk1VersionV3):
+		return bbk1VersionV3, nil
+	case int(bbk1VersionV4):
+		return bbk1VersionV4, nil
+	default:
+		return 0, ErrCorrupt
+	}
 }
 
 type contextFreshnessReader struct {

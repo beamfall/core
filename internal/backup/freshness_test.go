@@ -281,6 +281,28 @@ func TestFreshnessEnvelopeHashingIsContextCancellable(t *testing.T) {
 	}
 }
 
+func TestValidatedFreshnessEnvelopeVersionRejectsHostileBoundaries(t *testing.T) {
+	for name, version := range map[string]int{
+		"negative":       -1,
+		"below minimum":  int(bbk1VersionV1) - 1,
+		"above maximum":  int(bbk1VersionV4) + 1,
+		"uint8 overflow": 1 << 8,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := validatedFreshnessEnvelopeVersion(version); !errors.Is(err, ErrCorrupt) {
+				t.Fatalf("validatedFreshnessEnvelopeVersion(%d) error = %v, want ErrCorrupt", version, err)
+			}
+		})
+	}
+
+	for _, version := range []uint8{bbk1VersionV1, bbk1VersionV2, bbk1VersionV3, bbk1VersionV4} {
+		got, err := validatedFreshnessEnvelopeVersion(int(version))
+		if err != nil || got != version {
+			t.Fatalf("validatedFreshnessEnvelopeVersion(%d) = (%d, %v)", version, got, err)
+		}
+	}
+}
+
 func TestVerifyAndAuthorizeFreshRestoreUsesOneTrustPolicy(t *testing.T) {
 	claim, privateKey, verifier := testFreshnessFixture(t, 2, 3, bbk1VersionV1, "current")
 	envelope := testRawEnvelopeV1()
