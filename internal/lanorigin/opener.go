@@ -184,7 +184,8 @@ func matchConnectedPeer(remote net.Addr, binding Binding) error {
 		return requestError("peer")
 	}
 	addr, ok := netip.AddrFromSlice(tcp.IP)
-	if !ok || addr.Is4In6() || uint16(tcp.Port) != binding.Peer.Port() || addr != binding.Peer.Addr() || tcp.Zone != binding.Zone {
+	if !ok || addr.Is4In6() || tcp.Port < 1 || tcp.Port > 65535 ||
+		uint16(tcp.Port) != binding.Peer.Port() || addr != binding.Peer.Addr() || tcp.Zone != binding.Zone {
 		return requestError("peer")
 	}
 	return nil

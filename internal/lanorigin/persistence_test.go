@@ -68,7 +68,7 @@ func TestEncryptedStoreCASRoundTripIsCiphertextAndNonBackup(t *testing.T) {
 		t.Fatalf("CompareAndSwap = %+v, %v", got, err)
 	}
 	path := filepath.Join(dataDir, persistRootName, persistDirName, persistFileName)
-	raw, err := os.ReadFile(path)
+	raw, err := store.root.ReadFile(persistFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,8 +174,7 @@ func TestEncryptedStoreTamperWrongKeyAndBoundsFailClosed(t *testing.T) {
 	if _, err := store.CompareAndSwap(context.Background(), 0, state); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dataDir, persistRootName, persistDirName, persistFileName)
-	raw, err := os.ReadFile(path)
+	raw, err := store.root.ReadFile(persistFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,13 +183,13 @@ func TestEncryptedStoreTamperWrongKeyAndBoundsFailClosed(t *testing.T) {
 		t.Fatalf("wrong key = %v", err)
 	}
 	raw[len(raw)-1] ^= 0x80
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	if err := store.root.WriteFile(persistFileName, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Load(context.Background()); !errors.Is(err, ErrStoreCorrupt) {
 		t.Fatalf("tamper = %v", err)
 	}
-	if err := os.WriteFile(path, make([]byte, maxPersistedBytes+1), 0o600); err != nil {
+	if err := store.root.WriteFile(persistFileName, make([]byte, maxPersistedBytes+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Load(context.Background()); !errors.Is(err, ErrStoreCorrupt) {
@@ -223,7 +222,7 @@ func TestEncryptedStoreMigratesAuthenticatedV1Atomically(t *testing.T) {
 	if err != nil || loaded.Generation != 7 || len(loaded.Epochs) != 1 || loaded.Epochs[0].Epoch != 1 {
 		t.Fatalf("migrated state = %+v, %v", loaded, err)
 	}
-	migratedRaw, err := os.ReadFile(filepath.Join(dataDir, persistRootName, persistDirName, persistFileName))
+	migratedRaw, err := store.root.ReadFile(persistFileName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,8 +286,7 @@ func TestEncryptedStoreRejectsSymlinkedDirectoriesStateAndLock(t *testing.T) {
 		dataDir := t.TempDir()
 		store := openTestEncryptedStore(t, dataDir, key)
 		dir := filepath.Join(dataDir, persistRootName, persistDirName)
-		canary := filepath.Join(dir, "canary")
-		if err := os.WriteFile(canary, []byte("do-not-touch"), 0o600); err != nil {
+		if err := store.root.WriteFile("canary", []byte("do-not-touch"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink("canary", filepath.Join(dir, persistFileName)); err != nil {
@@ -309,7 +307,7 @@ func TestEncryptedStoreRejectsSymlinkedDirectoriesStateAndLock(t *testing.T) {
 		if _, err := store.Load(context.Background()); !errors.Is(err, ErrStoreUnavailable) {
 			t.Fatalf("symlinked lock = %v", err)
 		}
-		got, err := os.ReadFile(canary)
+		got, err := store.root.ReadFile("canary")
 		if err != nil || string(got) != "do-not-touch" {
 			t.Fatalf("canary changed: %q, %v", got, err)
 		}

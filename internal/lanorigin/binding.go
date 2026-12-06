@@ -415,7 +415,8 @@ func validateIssue(req IssueRequest) error {
 			return ErrInvalidBinding
 		}
 	case TransportHTTP:
-		if req.Verifier.Assurance != AssuranceCryptographic && !(req.Verifier.Assurance == AssuranceTrustedLAN && req.Verifier.TrustedLANOptIn) {
+		if req.Verifier.Assurance != AssuranceCryptographic &&
+			(req.Verifier.Assurance != AssuranceTrustedLAN || !req.Verifier.TrustedLANOptIn) {
 			return ErrInvalidBinding
 		}
 	default:
@@ -447,8 +448,13 @@ func validSelector(selector ScopeSelector) bool {
 		!validToken(selector.LibraryID, 128, true) || !validToken(selector.DeviceID, 128, true) {
 		return false
 	}
-	return !((selector.LibraryID != "" && selector.PluginID == "") ||
-		(selector.DeviceID != "" && (selector.PluginID == "" || selector.LibraryID == "")))
+	if selector.LibraryID != "" && selector.PluginID == "" {
+		return false
+	}
+	if selector.DeviceID != "" && (selector.PluginID == "" || selector.LibraryID == "") {
+		return false
+	}
+	return true
 }
 
 func (selector ScopeSelector) matches(scope Scope) bool {
