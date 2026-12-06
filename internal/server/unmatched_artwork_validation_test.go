@@ -83,6 +83,7 @@ func TestCreateMediaArtworkUploadRejectsMalformedRequests(t *testing.T) {
 			build: func(t *testing.T) *http.Request {
 				req := httptest.NewRequest(http.MethodPost, "/api/media/artwork-upload/record-1", strings.NewReader("{}"))
 				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set(auth.CSRFHeader, "1")
 				authorizeManager(req)
 				return req
 			},
@@ -93,6 +94,7 @@ func TestCreateMediaArtworkUploadRejectsMalformedRequests(t *testing.T) {
 			build: func(t *testing.T) *http.Request {
 				req := httptest.NewRequest(http.MethodPost, "/api/media/artwork-upload/record-1", strings.NewReader("not a multipart body"))
 				req.Header.Set("Content-Type", "multipart/form-data; boundary=xyz")
+				req.Header.Set(auth.CSRFHeader, "1")
 				authorizeManager(req)
 				return req
 			},
@@ -132,6 +134,7 @@ func TestCreateMediaArtworkUploadRejectsMalformedRequests(t *testing.T) {
 					strings.NewReader("--xyz\r\nContent-Disposition: form-data; name=\"libraryID\"\r\n\r\nlibrary-local\r\n"+
 						"--xyz\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHome Movie\r\n--xyz--\r\n"))
 				req.Header.Set("Content-Type", "multipart/form-data; boundary=xyz")
+				req.Header.Set(auth.CSRFHeader, "1")
 				authorizeManager(req)
 				return req
 			},

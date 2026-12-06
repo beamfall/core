@@ -91,6 +91,27 @@ func TestServerPlayerDisplayCapabilityAndWalkUpEndToEnd(t *testing.T) {
 		t.Fatalf("manifest without player-display = %d, want 403", manifestRec.Code)
 	}
 
+	// Without player-display capability, /v1/ routes are also refused.
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/v1/libraries", ""},
+		{http.MethodGet, "/v1/media/media-alpha", ""},
+		{http.MethodPost, "/v1/media/media-alpha/playback-info", `{"capabilityProfile":{"client":"tvos","containers":["mp4"],"directCodecs":["h264"]}}`},
+		{http.MethodPut, "/v1/media/media-alpha/progress", `{"positionSeconds":10}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		authTV(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s %s without player-display = %d, want 403", tc.method, tc.path, rec.Code)
+		}
+	}
+
 	// 2. Handshake WITH player-display -> updateRequired=false; walk-up off allows only commanded media.
 	withCapContract := compatTestContract("tvos-viewer")
 	withCapContract.RequestedCapabilities = []string{string(capabilities.CapabilityPlayerDisplay)}
@@ -110,11 +131,30 @@ func TestServerPlayerDisplayCapabilityAndWalkUpEndToEnd(t *testing.T) {
 		t.Fatal("playerBinding with player-display reported updateRequired=true")
 	}
 
-	// Walk-up off refuses /api/manifest and uncommanded /api/playback-info.
+	// Walk-up off refuses /api/manifest, /v1/ browse/uncommanded routes, and uncommanded /api/playback-info.
 	manifestRec = httptest.NewRecorder()
 	srv.ServeHTTP(manifestRec, manifestReq)
 	if manifestRec.Code != http.StatusForbidden {
 		t.Fatalf("walk-up off manifest = %d, want 403", manifestRec.Code)
+	}
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/v1/libraries", ""},
+		{http.MethodGet, "/v1/media/media-alpha", ""},
+		{http.MethodPost, "/v1/media/media-alpha/playback-info", `{"capabilityProfile":{"client":"tvos","containers":["mp4"],"directCodecs":["h264"]}}`},
+		{http.MethodPut, "/v1/media/media-alpha/progress", `{"positionSeconds":10}`},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		if tc.body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		authTV(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("walk-up off %s %s = %d, want 403", tc.method, tc.path, rec.Code)
+		}
 	}
 	playBody := `{"mediaID":"media-alpha","capabilityProfile":{"client":"tvos","containers":["mp4"],"directCodecs":["h264"]}}`
 	playReq := newJSONRequest(http.MethodPost, "/api/playback-info", strings.NewReader(playBody))

@@ -136,6 +136,7 @@ func artworkMultipartRequestWithFields(
 		&body,
 	)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set(auth.CSRFHeader, "1")
 	return req
 }
 
@@ -362,16 +363,72 @@ func TestCreateMediaArtworkUploadRejectsInvalidPayloads(t *testing.T) {
 }
 
 func TestCreateMediaArtworkUploadRequiresManager(t *testing.T) {
-	srv, _, _, _ := newArtworkUploadServer(t)
-	req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
-	authorizeViewer(req)
-	rec := httptest.NewRecorder()
+	srv, st, _, _ := newArtworkUploadServer(t)
+	ctx := context.Background()
 
-	srv.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer status = %d, want 403; body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "manager role required") {
-		t.Fatalf("viewer response = %q", rec.Body.String())
-	}
+	t.Run("viewer session rejected", func(t *testing.T) {
+		req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
+		authorizeViewer(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "manager session required") {
+			t.Fatalf("viewer status = %d body=%q, want 403 manager session required", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("missing CSRF header rejected", func(t *testing.T) {
+		req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
+		req.Header.Del(auth.CSRFHeader)
+		authorizeManager(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "missing CSRF header") {
+			t.Fatalf("missing CSRF status = %d body=%q, want 403 missing CSRF header", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("scoped API key rejected", func(t *testing.T) {
+		_, apiKey, err := st.CreateScopedAPIKey(ctx, "read-key", []store.APIScope{store.ScopeReadCatalog}, "", time.Now().UTC())
+		if err != nil {
+			t.Fatalf("CreateScopedAPIKey: %v", err)
+		}
+		req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "manager session required") {
+			t.Fatalf("scoped key status = %d body=%q, want 403 manager session required", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("admin API token rejected", func(t *testing.T) {
+		_, adminToken, err := st.CreateAPIToken(ctx, "ops", time.Now().UTC())
+		if err != nil {
+			t.Fatalf("CreateAPIToken: %v", err)
+		}
+		req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "manager session required") {
+			t.Fatalf("admin token status = %d body=%q, want 403 manager session required", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("managed child profile on manager device rejected", func(t *testing.T) {
+		child, err := st.CreateProfile(ctx, "Kid", store.ProfileManaged, store.LibraryFilter{AllLibraries: true})
+		if err != nil {
+			t.Fatalf("CreateProfile: %v", err)
+		}
+		if err := st.SetSessionProfile(ctx, "session-manager", child.ID); err != nil {
+			t.Fatalf("SetSessionProfile: %v", err)
+		}
+		req := artworkMultipartRequest(t, "record-1", jpegArtwork(t), "poster.jpg")
+		authorizeManager(req)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "adult profile required") {
+			t.Fatalf("managed profile status = %d body=%q, want 403 adult profile required", rec.Code, rec.Body.String())
+		}
+	})
 }

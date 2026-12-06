@@ -64,13 +64,24 @@ func (s *Server) createMediaWithArtwork(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, http.StatusServiceUnavailable, "artwork upload unavailable")
 		return
 	}
+	if r.Header.Get(auth.CSRFHeader) == "" {
+		writeError(w, r, http.StatusForbidden, "missing CSRF header")
+		return
+	}
 	scope, err := s.auth.ScopeFromRequest(r.Context(), r)
 	if err != nil {
 		writeScopeError(w, r, err, "invalid session")
 		return
 	}
-	if scope.DeviceRole != store.DeviceRoleManager {
-		writeError(w, r, http.StatusForbidden, "manager role required")
+	// Manager-gated, session-bound only — mirror uploadArtwork so scoped API
+	// keys, read-only admin tokens, and managed child Profiles cannot create
+	// Media or upload artwork.
+	if scope.APITokenID != "" || scope.APIKeyID != "" || scope.DeviceRole != store.DeviceRoleManager {
+		writeError(w, r, http.StatusForbidden, "manager session required")
+		return
+	}
+	if scope.Profile == store.ProfileManaged {
+		writeError(w, r, http.StatusForbidden, "adult profile required")
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

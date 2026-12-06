@@ -155,6 +155,10 @@ func (s *Server) v1Libraries(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+		return
+	}
 	if s.v1 == nil {
 		writeError(w, r, http.StatusServiceUnavailable, "catalog unavailable")
 		return
@@ -201,6 +205,10 @@ type v1LibraryMediaResponse struct {
 func (s *Server) v1LibraryMedia(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.v1Caller(w, r, store.ScopeReadCatalog)
 	if !ok {
+		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
 		return
 	}
 	if s.v1 == nil {
@@ -280,6 +288,10 @@ func (s *Server) v1Media(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "mediaID is required")
 		return
 	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled && !s.playerCommandedAllowed(r.Context(), scope, mediaID) {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
+		return
+	}
 	media, err := s.v1.Media(r.Context(), mediaID, scope.LibraryFilter())
 	if err != nil {
 		// Media resolves a hidden or unknown id to the same not-found, so the
@@ -355,6 +367,10 @@ type v1MediaLookupResponse struct {
 func (s *Server) v1MediaByExternalID(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.v1Caller(w, r, store.ScopeReadCatalog)
 	if !ok {
+		return
+	}
+	if scope.IsPlayerBound() && !scope.WalkUpEnabled {
+		writeError(w, r, http.StatusForbidden, "walk-up browsing is disabled")
 		return
 	}
 	if s.v1 == nil {
