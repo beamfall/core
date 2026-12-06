@@ -217,6 +217,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 |---|---|
 | `config` | serverrole (bootstrap config carries the ADR-0123 §2 attached/main `Role`) |
 | `partyqueue` | — (leaf; pure ordering and wait-estimate math for a shared request rotation, CORE-1662; stdlib only, no internal deps) |
+| `providerfetch` | — (leaf; opaque host-issued structured provider request capabilities over consumer-owned transport and atomic secret-store seams, CORE-249) |
 | `serverrole` | — (leaf; the ADR-0123 §2 two-face authority `Role` — `Main`/`Attached` — plus the `GuardAuthority` sentinel the catalog-row / Stream-Token / engagement seams consult; stdlib only, no internal deps) |
 | `nodehost` | — (leaf; the ADR-0123 §5 Origin-Node enrollment lifecycle + the ADR-0063 origin-node Compatibility Handshake gate + per-node revoke/rotate — NODE-3; operates on real x509 mTLS leaves, stdlib only, no internal deps) |
 | `nodehostd` | `nodehost` (node-facing mTLS SESSION transport, ADR-0129 §5: the node dials the main; main-side listener + node-side dialer pin SPKI in both directions. The `app` composition root prepares the cloned self-signed mTLS config + compatibility policy and passes them in, so no `remoteaccess`/`config` edge.) |
@@ -266,7 +267,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `skipdetect` | store, jobs, ffmpeg (skip-segment detector, ENR-7 / ADR-0048: byte-level intro/recap/credits detection over the generic relation graph — markers + ordered-sibling walk in store, the sweep handler in jobs, chapter/fingerprint via the hardened ffmpeg seam) |
 | `scan` | store, jobs, ffmpeg |
 | `migrate` | store, jobs |
-| `scrape` | plugin |
+| `scrape` | plugin, providerfetch |
 | `remoteart` | — (leaf; CORE-2966: serves only image addresses the graph registered, through a consumer-side egress-guarded `Fetcher` seam that `app` fills with the `scrape` engine; size cap, image-type sniffing, fetch budget and bounded cache) |
 | `identify` | store, artwork, scrape, plugin, jobs (CORE-1136: the Library-wide metadata refresh job handler) |
 | `ingest` | store, jobs, scan, scrape |
