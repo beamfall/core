@@ -1,0 +1,73 @@
+# bound-lan-origin Specification
+
+## ADDED Requirements
+
+### Requirement: Bindings are unguessable scoped references
+
+Core SHALL issue a binding identifier from at least 192 bits of cryptographic randomness. A binding
+SHALL be scoped to exactly one server, plugin, Library and enrolled device, and SHALL contain an
+immutable numeric peer address, port, IPv6 zone where applicable, transport, verifier policy,
+operator approval, expiry and policy/revocation epoch. The identifier alone SHALL NOT authorize an
+open, and bindings SHALL NOT be exported in backups.
+
+#### Scenario: Cross-Library replay
+
+- **WHEN** a caller presents a current binding under a different Library scope
+- **THEN** lookup refuses it before dialing
+
+#### Scenario: Revoked snapshot races an open
+
+- **WHEN** revocation advances the epoch while an open holds an older snapshot
+- **THEN** the open is cancelled and cannot send request bytes
+
+### Requirement: Core owns request authority
+
+The caller SHALL supply only a binding identifier, method, bounded origin-form request target and
+allowed end-to-end headers. Core SHALL enforce an enrollment-time method/path/query-key allowlist
+and SHALL reject absolute or network-path targets, fragments, userinfo, nested escapes, encoded
+separators, traversal, protocol upgrades, CONNECT, redirects and hop-by-hop, framing, routing or
+credential headers outside the binding's explicit header policy.
+
+#### Scenario: Stream binding targets management
+
+- **WHEN** a stream binding is presented with an account, management or unrelated plugin route
+- **THEN** Core refuses it before dialing even though the target is syntactically valid
+
+### Requirement: The connected socket proves peer identity
+
+Core SHALL dial only the binding's pinned numeric address and exact port with proxy and fallback
+disabled. Before any HTTP request bytes or caller headers are written, Core SHALL compare the
+socket's actual remote address, port, address family and IPv6 zone/interface to the binding and run
+the binding's identity verifier. DNS and discovery SHALL NOT run on the open path.
+
+#### Scenario: Dialer substitutes a peer
+
+- **WHEN** a dialer returns a socket whose remote address, port, family, zone or verified identity
+  differs from the binding
+- **THEN** Core closes it without writing request bytes or credentials
+
+### Requirement: Opens are bounded and revocable
+
+Core SHALL bound request-target and header bytes, connect and header time, total idle time, response
+header bytes, streamed body bytes, per-binding and global concurrency, and queued admission. Caller
+cancellation, binding revocation, device removal, Library removal or plugin removal SHALL promptly
+close queued and active opens. Errors and audit events SHALL use redacted stable reason codes.
+
+#### Scenario: Slow or oversized peer
+
+- **WHEN** a verified peer stalls headers or streams beyond the byte/idle budget
+- **THEN** Core closes the connection and releases its admission slot
+
+### Requirement: Plaintext tuner activation fails closed
+
+A plaintext tuner transport SHALL remain disabled unless its binding names an explicit verifier
+policy that proves the identity of the device owning the actual connected socket, or a separately
+reviewed, operator-visible trusted-LAN policy is explicitly enabled. IP equality, interface
+locality, a discovery-time device identifier and HDHomeRun port 5004 alone SHALL NOT satisfy this
+requirement.
+
+#### Scenario: HDHomeRun identity is only discovered
+
+- **WHEN** enrollment has a discovery-time DeviceID but no stream-time identity verifier
+- **THEN** Core refuses to activate or open the plaintext port-5004 binding
+
