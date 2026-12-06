@@ -149,15 +149,44 @@ func validatePrivateDACL(handle windows.Handle, inheritance uint32) error {
 }
 
 func privateSIDs() (*windows.SID, *windows.SID, error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil || user == nil || user.User.Sid == nil {
+	owner, err := currentProcessOwnerSID()
+	if err != nil {
 		return nil, nil, ErrStoreUnavailable
 	}
 	system, err := windows.StringToSid("S-1-5-18")
 	if err != nil {
 		return nil, nil, ErrStoreUnavailable
 	}
-	return user.User.Sid, system, nil
+	return owner, system, nil
+}
+
+type tokenOwner struct {
+	SID *windows.SID
+}
+
+// currentProcessOwnerSID returns the token's default owner rather than merely
+// its user SID. Elevated Windows tokens may legitimately use an owner-capable
+// group as the default owner for new filesystem objects.
+func currentProcessOwnerSID() (*windows.SID, error) {
+	token := windows.GetCurrentProcessToken()
+	var size uint32
+	err := windows.GetTokenInformation(token, windows.TokenOwner, nil, 0, &size)
+	if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) || size < uint32(unsafe.Sizeof(tokenOwner{})) {
+		return nil, ErrStoreUnavailable
+	}
+	buffer := make([]byte, size)
+	if err := windows.GetTokenInformation(token, windows.TokenOwner, &buffer[0], size, &size); err != nil {
+		return nil, ErrStoreUnavailable
+	}
+	owner := (*tokenOwner)(unsafe.Pointer(&buffer[0])).SID
+	if owner == nil || !owner.IsValid() {
+		return nil, ErrStoreUnavailable
+	}
+	copy, err := owner.Copy()
+	if err != nil {
+		return nil, ErrStoreUnavailable
+	}
+	return copy, nil
 }
 
 // openSecurityHandle obtains READ_CONTROL/WRITE_DAC without giving up the
