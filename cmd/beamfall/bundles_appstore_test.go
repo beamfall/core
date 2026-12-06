@@ -47,6 +47,9 @@ func TestAppStoreHooksHaveBundledOwners(t *testing.T) {
 	for _, hook := range hooks.ScrobbleAdapters {
 		owners[hook.PluginID] = true
 	}
+	for owner := range hooks.LiveSourceProviderBuilders {
+		owners[owner] = true
+	}
 	if hooks.FeedSearcher != nil {
 		owners[hooks.FeedSearcher.PluginID] = true
 	}

@@ -13,10 +13,11 @@ import (
 
 // firstPartyBundles lists the first-party plugin bundles compiled into the
 // server binary. cmd is the sole composer of external plugin modules
-// (ARCHITECTURE §2); every build, including App Store builds, ships the same
-// set.
+// (ARCHITECTURE §2). Distribution-specific optional modules are appended by
+// build-tagged composition files so excluded modules leave no binary or module
+// dependency footprint.
 func firstPartyBundles() []plugin.Bundle {
-	return []plugin.Bundle{
+	bundles := []plugin.Bundle{
 		filmtv.Bundle(),
 		music.Bundle(),
 		podcasts.Bundle(),
@@ -25,4 +26,5 @@ func firstPartyBundles() []plugin.Bundle {
 		familyarchive.Bundle(),
 		karaoke.Bundle(),
 	}
+	return append(bundles, optionalFirstPartyBundles()...)
 }

@@ -1029,8 +1029,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	registerBuiltInSchedules(ctx, st, scheduleService, precomputeCacheRoot, cfg.PlaybackCacheBudgetBytes, composers != nil)
 	// Live guide refresh (ADR-0244 D3): seeded only when a plugin hook provides
 	// live sources; each run enqueues one refresh per Library it serves.
-	liveProviders := liveGuideProviders{st: st, registry: executablePlugins, factories: hooks.LiveSourceProviders}
-	if len(hooks.LiveSourceProviders) > 0 {
+	secretLiveProviders := secretLiveSourceProviderFactories(hooks.LiveSourceProviderBuilders, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, scrapeEngine)
+	liveProviderFactories, err := mergeLiveSourceProviderFactories(hooks.LiveSourceProviders, secretLiveProviders)
+	if err != nil {
+		return nil, err
+	}
+	liveProviders := liveGuideProviders{st: st, registry: executablePlugins, factories: liveProviderFactories}
+	if len(liveProviderFactories) > 0 {
 		scheduleService.Register(liveProviders.scheduleSpec())
 	}
 	if assetService.SonicAnalysisActive() {

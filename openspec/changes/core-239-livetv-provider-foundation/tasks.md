@@ -4,9 +4,9 @@
 
 ## 2. Implementation
 
-- [ ] Add the direct-only bundle/builder composition and exact plugin dependency.
-- [ ] Materialize per-Library provider factories from secret bytes and the safe document fetcher.
-- [ ] Add synthetic end-to-end and App Store dependency-closure tests.
+- [x] Add the direct-only bundle/builder composition and exact plugin dependency.
+- [x] Materialize per-Library provider factories from secret bytes and the safe document fetcher.
+- [x] Add synthetic end-to-end and App Store dependency-closure tests.
 
 ## 3. Verification
 
