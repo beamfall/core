@@ -114,6 +114,40 @@ func (r *Runner) startComposedHLSSegments(ctx context.Context, audioSrc, dir str
 	return process, nil
 }
 
+// StartUploadedComposedHLSSegments is the composed-picture live encoder with
+// a read-only scratch grant and the authenticated pre-publication output sink.
+func (r *Runner) StartUploadedComposedHLSSegments(ctx context.Context, audioSrc, dir string, ep UploadedLiveEndpoint, picture ComposedPicture, startSegment, segmentSeconds int, rendition Rendition) (*HLSProcess, error) {
+	if err := checkComposedInputs(audioSrc, dir, picture); err != nil {
+		return nil, err
+	}
+	if startSegment < 0 || segmentSeconds <= 0 {
+		return nil, fmt.Errorf("ffmpeg: invalid composed segment start %d of %ds", startSegment, segmentSeconds)
+	}
+	port, err := loopbackPort(ep.Output + "/")
+	if err != nil || strings.HasSuffix(ep.Output, "/") {
+		return nil, errPipeInput
+	}
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return nil, fmt.Errorf("ffmpeg is not available: %w", err)
+	}
+	rendition = r.withQuality(rendition)
+	if !rendition.adjust.IsZero() && rendition.adjust.PitchSemitones != 0 && rubberbandSupported(ctx) {
+		rendition = rendition.withRubberband(true)
+	}
+	conf := readConfinement(audioSrc)
+	conf.ReadOnly = dedupeDirs(append(conf.ReadOnly, dir)...)
+	conf.LoopbackPort = port
+	args := composedSegmentArgsFor(audioSrc, picture, startSegment, segmentSeconds, rendition, uploadedSegmentOutputArgs(ep))
+	cmd := r.confinedCommand(ctx, ffmpegPath, conf, args)
+	cmd.Env = pipeEnv(os.Environ())
+	process, err := startComposedProcessWithheld(ctx, cmd, audioSrc, picture, rendition, startSegment*segmentSeconds)
+	if err != nil {
+		return nil, fmt.Errorf("starting ffmpeg composed transcode: %s", redactSecret(err.Error(), ep.Secret))
+	}
+	return process, nil
+}
+
 // startComposedProcess starts a composed encode. For a graphics picture it
 // also runs the Oscillux CD+G presenter in-process, drawing the canvas into
 // the encode's stdin from the source position startSeconds plays, at the
@@ -126,8 +160,16 @@ func (r *Runner) startComposedHLSSegments(ctx context.Context, audioSrc, dir str
 // presenter, reporting a failure that would otherwise end the picture early
 // behind a clean FFmpeg exit.
 func startComposedProcess(ctx context.Context, cmd *exec.Cmd, audioSrc string, picture ComposedPicture, rendition Rendition, startSeconds int) (*HLSProcess, error) {
+	return startComposedProcessMode(ctx, cmd, audioSrc, picture, rendition, startSeconds, false)
+}
+
+func startComposedProcessWithheld(ctx context.Context, cmd *exec.Cmd, audioSrc string, picture ComposedPicture, rendition Rendition, startSeconds int) (*HLSProcess, error) {
+	return startComposedProcessMode(ctx, cmd, audioSrc, picture, rendition, startSeconds, true)
+}
+
+func startComposedProcessMode(ctx context.Context, cmd *exec.Cmd, audioSrc string, picture ComposedPicture, rendition Rendition, startSeconds int, withholdStderr bool) (*HLSProcess, error) {
 	if picture.GraphicsPath == "" {
-		return startHLSProcessContext(ctx, cmd, false)
+		return startHLSProcessContext(ctx, cmd, withholdStderr)
 	}
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -150,7 +192,7 @@ func startComposedProcess(ctx context.Context, cmd *exec.Cmd, audioSrc string, p
 		return <-done
 	}
 	cmd.Stdin = pr
-	process, err := startHLSProcessWith(ctx, cmd, false, stop)
+	process, err := startHLSProcessWith(ctx, cmd, withholdStderr, stop)
 	_ = pr.Close()
 	if err != nil {
 		_ = stop()
@@ -311,9 +353,14 @@ func composedHLSArgs(audioSrc, dir string, picture ComposedPicture, rendition Re
 // composedSegmentArgs builds the live composed encode from startSegment, with
 // the progress stream and numbered-segment muxer every live transcode uses.
 func composedSegmentArgs(audioSrc, dir string, picture ComposedPicture, startSegment, segmentSeconds int, rendition Rendition) []string {
+	return composedSegmentArgsFor(audioSrc, picture, startSegment, segmentSeconds, rendition, fileSegmentIO("", dir).outputArgs)
+}
+
+func composedSegmentArgsFor(audioSrc string, picture ComposedPicture, startSegment, segmentSeconds int, rendition Rendition, outputArgs []string) []string {
 	args := append([]string{"-v", "error"}, hlsProgressArgs()...)
 	args = append(args, composedEncodeArgs(audioSrc, picture, rendition, startSegment*segmentSeconds, segmentSeconds)...)
-	return append(args, segmentMuxArgs(dir, startSegment, strconv.Itoa(startSegment*segmentSeconds), strconv.Itoa(segmentSeconds))...)
+	args = append(args, segmentMuxBase(startSegment, strconv.Itoa(startSegment*segmentSeconds), strconv.Itoa(segmentSeconds))...)
+	return append(args, outputArgs...)
 }
 
 // composedEncodeArgs is the composition recipe the precomputed and live

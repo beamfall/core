@@ -43,6 +43,16 @@ type scratchPath struct {
 	backoff    time.Duration
 	// An unclassified mkdir collision must be inspected before removal.
 	inspectCollision bool
+	// reservedBytes is the session's maximum encode-ahead growth allowance.
+	// Cleanup debt retains it until the directory is actually removed.
+	reservedBytes uint64
+	// observedBytes is output admitted by the pre-publication sink. Available
+	// filesystem bytes already reflect it after the write, so only the
+	// unobserved remainder is charged against headroom on later admissions.
+	observedBytes uint64
+	// reservationUnit is the peak encode-ahead tranche added when an upload
+	// would exceed the currently admitted retained-byte ceiling.
+	reservationUnit uint64
 }
 
 // scratchAllocation is the unpublished setup owner through commit or discard.
@@ -297,6 +307,7 @@ func (s *Sessions) removeScratch(p *scratchPath) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
+		s.releaseScratchReservationLocked(p)
 		delete(s.paths, p.name)
 	} else {
 		p.state, p.allocating = scratchDebt, false

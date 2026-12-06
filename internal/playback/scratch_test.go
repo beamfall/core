@@ -21,6 +21,11 @@ import (
 func newTestSessions(t testing.TB, transcoder Transcoder, dir string, now func() time.Time) *Sessions {
 	t.Helper()
 	s, err := NewSessions(transcoder, dir, now)
+	if s != nil {
+		// Unit tests share a deliberately small workspace filesystem. Exercise
+		// admission independently of the production 5 GiB default headroom.
+		s.SetScratchBudget(0, 1)
+	}
 	return ownTestSessions(t, s, err)
 }
 
@@ -35,6 +40,9 @@ func newTestSessionsInDir(t testing.TB, transcoder Transcoder, dir string, now f
 	for errors.Is(err, unix.EWOULDBLOCK) && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 		s, err = NewSessionsInDir(transcoder, dir, now)
+	}
+	if s != nil {
+		s.SetScratchBudget(0, 1)
 	}
 	return ownTestSessions(t, s, err)
 }

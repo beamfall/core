@@ -232,6 +232,31 @@ func TestLoadTranscodeScratchDirAndOperatorLogLevel(t *testing.T) {
 	}
 }
 
+func TestLoadTranscodeScratchBudget(t *testing.T) {
+	t.Parallel()
+	cfg, err := Load([]string{
+		"--transcode-scratch-max-bytes", "104857600",
+		"--transcode-scratch-headroom-bytes", "20971520",
+	}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TranscodeScratchMaxBytes != 104857600 || cfg.TranscodeScratchHeadroomBytes != 20971520 {
+		t.Fatalf("scratch budget = %d/%d", cfg.TranscodeScratchMaxBytes, cfg.TranscodeScratchHeadroomBytes)
+	}
+	if _, err := Load([]string{"--transcode-scratch-max-bytes", "-1"}, func(string) (string, bool) { return "", false }); err == nil {
+		t.Fatal("negative scratch maximum was accepted")
+	}
+	if _, err := Load(nil, func(key string) (string, bool) {
+		if key == "BEAMFALL_TRANSCODE_SCRATCH_HEADROOM_BYTES" {
+			return "not-a-number", true
+		}
+		return "", false
+	}); err == nil {
+		t.Fatal("invalid scratch headroom environment value was accepted")
+	}
+}
+
 func TestLoadDefaultsTranscodeScratchDirUnderDataDir(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg, err := Load([]string{"--data-dir", dataDir}, func(string) (string, bool) { return "", false })

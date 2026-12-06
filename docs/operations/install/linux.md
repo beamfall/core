@@ -118,6 +118,10 @@ that user. Library roots are paths as seen by the server, not paths on another m
 Scratch defaults to `<data-dir>/transcode`. `BEAMFALL_TRANSCODE_TMP` can select an existing,
 writable scratch directory. The base Compose files mount `/transcode` but do not set that
 variable: set it to `/transcode` in the service environment if using that separate scratch volume.
+Live HLS preserves `max(5 GiB, 10%)` of that filesystem by default. Set
+`BEAMFALL_TRANSCODE_SCRATCH_HEADROOM_BYTES` to choose a fixed reserve and optionally set
+`BEAMFALL_TRANSCODE_SCRATCH_MAX_BYTES` to cap concurrent encode-ahead reservations. Both values
+are byte counts; `0` keeps the derived/default behavior.
 
 ## First sign-in and pairing
 

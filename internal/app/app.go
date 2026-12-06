@@ -879,6 +879,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	cfg.TranscodeScratchDir = hlsSessions.ScratchDir()
 	hlsSessions.SetGovernor(resourceGovernor)
 	hlsSessions.SetTranscodeCap(cfg.TranscodeCap)
+	hlsSessions.SetScratchBudget(cfg.TranscodeScratchMaxBytes, cfg.TranscodeScratchHeadroomBytes)
 	playbackInfo.SetSessions(hlsSessions)
 	playbackInfo.SetPictureComposer(composers.playbackComposer())
 	// Live composed picture: the byte layer resolves the picture a grant's

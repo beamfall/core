@@ -3283,19 +3283,23 @@ func hlsProgressArgs() []string {
 }
 
 func hlsArgs(src, dir string, rendition Rendition) []string {
+	return hlsArgsForIO(segmentIO{input: src, inputOptions: inputProtocolArgs(), outputArgs: hlsMuxArgs(dir)}, rendition)
+}
+
+func hlsArgsForIO(io segmentIO, rendition Rendition) []string {
 	args := []string{
 		"-v", "error",
 	}
 	args = append(args, hlsProgressArgs()...)
 	args = append(args, rendition.inputArgs()...)
-	args = append(args, inputProtocolArgs()...)
+	args = append(args, io.inputOptions...)
 	args = append(args,
-		"-i", src,
+		"-i", io.input,
 	)
 	if rendition.AudioOnly {
 		args = append(args, "-map", audioOnlyMap(rendition))
 		args = append(args, rendition.audioArgs()...)
-		return append(args, hlsMuxArgs(dir)...)
+		return append(args, io.outputArgs...)
 	}
 	args = append(args, rendition.videoArgs()...)
 	args = append(args, rendition.selectedStreamMapArgs()...)
@@ -3304,7 +3308,7 @@ func hlsArgs(src, dir string, rendition Rendition) []string {
 	}
 	args = append(args, rendition.args()...)
 	args = append(args, rendition.audioArgs()...)
-	return append(args, hlsMuxArgs(dir)...)
+	return append(args, io.outputArgs...)
 }
 
 // selectedStreamMapArgs maps the first video stream and the selected audio
@@ -3485,6 +3489,10 @@ func segmentArgsFor(io segmentIO, startSegment, segmentSeconds int, rendition Re
 // unchanged because the offset matches the seek. An audio-only rendition takes
 // no -copypriorss and keeps the seek as given.
 func keyframeSegmentArgs(src, dir string, startSegment int, start time.Duration, rendition Rendition) []string {
+	return keyframeSegmentArgsFor(fileSegmentIO(src, dir), startSegment, start, rendition)
+}
+
+func keyframeSegmentArgsFor(io segmentIO, startSegment int, start time.Duration, rendition Rendition) []string {
 	copyStart := start
 	if copyStart > 0 && !rendition.AudioOnly {
 		copyStart -= time.Microsecond
@@ -3499,7 +3507,7 @@ func keyframeSegmentArgs(src, dir string, startSegment int, start time.Duration,
 	if start == 0 && rendition.KeepPriming {
 		seek = ""
 	}
-	return segmentArgs(fileSegmentIO(src, dir), startSegment, seek, offset, keyframeSegmentHLSTime, streamMaps, []string{"-copypriorss", "0"}, rendition)
+	return segmentArgs(io, startSegment, seek, offset, keyframeSegmentHLSTime, streamMaps, []string{"-copypriorss", "0"}, rendition)
 }
 
 // segmentArgs assembles a segmenting command line: seek is the input position

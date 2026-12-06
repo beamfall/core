@@ -3,6 +3,7 @@ package playback
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -53,6 +54,13 @@ type encryptedTranscoder interface {
 	StartEncryptedHLSSegments(ctx context.Context, ep ffmpeg.EncryptedLiveEndpoint, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
 }
 
+type uploadedTranscoder interface {
+	StartUploadedHLS(ctx context.Context, src string, ep ffmpeg.UploadedLiveEndpoint, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
+	StartUploadedHLSSegments(ctx context.Context, src string, ep ffmpeg.UploadedLiveEndpoint, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
+	StartUploadedHLSKeyframeSegments(ctx context.Context, src string, ep ffmpeg.UploadedLiveEndpoint, startSegment int, start time.Duration, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
+	StartUploadedComposedHLSSegments(ctx context.Context, src, dir string, ep ffmpeg.UploadedLiveEndpoint, picture ffmpeg.ComposedPicture, startSegment, segmentSeconds int, rendition ffmpeg.Rendition) (*ffmpeg.HLSProcess, error)
+}
+
 // liveRevocationPoll is how often a live encrypted session checks its
 // Revoked predicate.
 const liveRevocationPoll = time.Second
@@ -84,6 +92,12 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 		Open:     session.secure.Open,
 		Size:     session.secure.Size,
 		Disabled: true,
+		AdmitUpload: func(bytes int64) error {
+			if bytes < 0 {
+				return ErrTranscodeCapacity
+			}
+			return s.admitScratchWrite(session.scratch, uint64(bytes))
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -107,6 +121,63 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 	}
 	ep := ffmpeg.EncryptedLiveEndpoint{Source: live.SourceURL(), Output: live.OutputURL(), Secret: live.Secret()}
 	return starter.StartEncryptedHLSSegments(ctx, ep, segment, rungSegmentSeconds(rung), session.rendition(rung))
+}
+
+// startUploadedRung puts ordinary HLS output through the authenticated,
+// atomic loopback sink. Files remain plaintext, but the sink reserves exact
+// bytes before publication and FFmpeg owns no writable scratch path.
+func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, error) {
+	session, run := start.session, start.run
+	starter, ok := s.transcoder.(uploadedTranscoder)
+	if !ok || session.upload == nil {
+		return nil, errors.New("playback: uploaded HLS output is unavailable")
+	}
+	live, err := encderiv.StartLiveRun(encderiv.LiveRunConfig{
+		Session: session.upload,
+		Rung:    rung.ID,
+		Open: func() (io.ReadSeekCloser, error) {
+			return os.Open(session.src) // #nosec G304 -- output-only endpoint; source route is unused
+		},
+		Size:     0,
+		Disabled: true,
+		AdmitUpload: func(bytes int64) error {
+			if bytes < 0 {
+				return ErrTranscodeCapacity
+			}
+			return s.admitScratchWrite(session.scratch, uint64(bytes))
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	valid := s.liveStartLocked(start)
+	if valid {
+		run.live = live
+	}
+	s.mu.Unlock()
+	if !valid {
+		live.Revoke()
+		return nil, ErrSessionEvicted
+	}
+	go s.watchLiveRun(run)
+	live.Enable()
+	if _, owned := s.transcoder.(*ffmpeg.Runner); !owned {
+		if err := s.permitEncoder(start.ctx, start); err != nil {
+			return nil, err
+		}
+	}
+	ep := ffmpeg.UploadedLiveEndpoint{Output: live.OutputURL(), Secret: live.Secret()}
+	if picture, ok := session.rendition(rung).Picture(); ok {
+		return starter.StartUploadedComposedHLSSegments(ctx, session.src, filepath.Join(session.dir, rung.ID), ep, picture, segment, rungSegmentSeconds(rung), session.rendition(rung))
+	}
+	if session.durationSeconds <= 0 {
+		return starter.StartUploadedHLS(ctx, session.src, ep, session.rendition(rung))
+	}
+	if timeline := session.keyframeTimeline(rung); timeline != nil && session.durationSeconds > 0 {
+		return starter.StartUploadedHLSKeyframeSegments(ctx, session.src, ep, segment, timeline.segmentStart(segment), session.rendition(rung))
+	}
+	return starter.StartUploadedHLSSegments(ctx, session.src, ep, segment, rungSegmentSeconds(rung), session.rendition(rung))
 }
 
 func (s *Sessions) watchLiveRun(run *encoderRun) {

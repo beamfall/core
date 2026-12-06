@@ -64,6 +64,12 @@ type Config struct {
 	// or --transcode-tmp set TranscodeScratchDir, so it overrides the
 	// Console-stored temp directory.
 	TranscodeScratchDirExplicit bool
+	// TranscodeScratchMaxBytes caps concurrent live-HLS scratch reservations.
+	// Zero leaves capacity governed by free-space headroom only.
+	TranscodeScratchMaxBytes uint64
+	// TranscodeScratchHeadroomBytes is the free space live HLS must preserve.
+	// Zero derives max(5 GiB, 10% of the scratch filesystem).
+	TranscodeScratchHeadroomBytes uint64
 	// LogLevel controls the server's operator-facing slog threshold.
 	LogLevel slog.Level
 	// GenerationWorkers is the background generation worker-pool size and
@@ -499,6 +505,20 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 		cfg.TranscodeScratchDir = strings.TrimSpace(value)
 		cfg.TranscodeScratchDirExplicit = cfg.TranscodeScratchDir != ""
 	}
+	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_SCRATCH_MAX_BYTES"); ok && value != "" {
+		limit, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_TRANSCODE_SCRATCH_MAX_BYTES %q: must be a non-negative integer", value)
+		}
+		cfg.TranscodeScratchMaxBytes = limit
+	}
+	if value, ok := lookupEnv("BEAMFALL_TRANSCODE_SCRATCH_HEADROOM_BYTES"); ok && value != "" {
+		headroom, err := strconv.ParseUint(value, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid BEAMFALL_TRANSCODE_SCRATCH_HEADROOM_BYTES %q: must be a non-negative integer", value)
+		}
+		cfg.TranscodeScratchHeadroomBytes = headroom
+	}
 	if value, ok := lookupEnv("BEAMFALL_LOG_LEVEL"); ok && value != "" {
 		level, err := ParseLogLevel(value)
 		if err != nil {
@@ -641,6 +661,8 @@ func Parse(args []string, lookupEnv func(string) (string, bool), output io.Write
 	fs.BoolVar(&cfg.AllowNetworkDataDir, "allow-network-data-dir", cfg.AllowNetworkDataDir, "allow SQLite data directory on a network filesystem")
 	fs.IntVar(&cfg.TranscodeCap, "transcode-cap", cfg.TranscodeCap, "maximum concurrent transcode sessions")
 	fs.StringVar(&cfg.TranscodeScratchDir, "transcode-tmp", cfg.TranscodeScratchDir, "existing scratch directory for live HLS transcodes (empty = <data-dir>/transcode)")
+	fs.Uint64Var(&cfg.TranscodeScratchMaxBytes, "transcode-scratch-max-bytes", cfg.TranscodeScratchMaxBytes, "maximum concurrent live-HLS scratch reservations in bytes (0 = free-space headroom only)")
+	fs.Uint64Var(&cfg.TranscodeScratchHeadroomBytes, "transcode-scratch-headroom-bytes", cfg.TranscodeScratchHeadroomBytes, "free scratch bytes live HLS must preserve (0 = max(5 GiB, 10%))")
 	fs.TextVar(&cfg.LogLevel, "log-level", &cfg.LogLevel, "operator log level: debug, info, warn, or error")
 	fs.IntVar(&cfg.GenerationWorkers, "generation-workers", cfg.GenerationWorkers, "background generation worker-pool size (low-power default 1)")
 	fs.IntVar(&cfg.BackgroundCPUBudget, "background-cpu-budget", cfg.BackgroundCPUBudget, "concurrent background generation slot budget (low-power default 1)")
