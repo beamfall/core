@@ -133,6 +133,8 @@ func runFixtureNegotiationProbe(t *testing.T, respond func(net.Conn) error) (str
 	}
 	conn, err := listener.Accept()
 	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		t.Fatalf("accept fixture negotiation: %v (output %q)", err, output.String())
 	}
 	if _, err := readFrame(conn); err != nil {
