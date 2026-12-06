@@ -24,7 +24,7 @@ func TestDefaultFirstPartyBundleIdentities(t *testing.T) {
 	for _, bundle := range firstPartyBundles() {
 		got = append(got, string(bundle.ID))
 	}
-	const want = "filmtv,music,podcasts,photos,audiobook,familyarchive,karaoke"
+	const want = "filmtv,music,podcasts,photos,audiobook,familyarchive,karaoke,livetv"
 	if joined := strings.Join(got, ","); joined != want {
 		t.Fatalf("first-party bundle IDs = %q, want %q", joined, want)
 	}
@@ -88,6 +88,7 @@ func TestDefaultPluginDependencyClosureHasExactCompiledModules(t *testing.T) {
 		"plugin-familyarchive",
 		"plugin-filmtv",
 		"plugin-karaoke",
+		"plugin-livetv",
 		"plugin-music",
 		"plugin-photos",
 		"plugin-podcasts",
