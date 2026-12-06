@@ -1175,9 +1175,9 @@ func classifyLivePrefix(prefix []byte, final bool) livePrefixDecision {
 		return livePrefixPlaylist
 	}
 	if final {
-		// Preserve short finite test/canary payloads that have no document
-		// marker. Real media normally becomes binary before this branch.
-		return livePrefixMedia
+		// A finite body that never produced a decisive binary byte is a text
+		// document, including a one-line relative M3U without a trailing newline.
+		return livePrefixPlaylist
 	}
 	return livePrefixUndecided
 }

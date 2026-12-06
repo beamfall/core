@@ -30,6 +30,7 @@ type concurrentOrigin struct {
 	entered  chan struct{}
 	release  chan struct{}
 	peerBody []byte
+	live     bool
 }
 
 type fixedOrigin struct{ response scrape.OriginResponse }
@@ -151,6 +152,9 @@ func (o *concurrentOrigin) OpenOriginRange(context.Context, string, string) (scr
 	call := o.calls
 	o.mu.Unlock()
 	body := enclosureBody
+	if o.live {
+		body = append([]byte{0x00, 0x00, 0x00, 0x18}, body...)
+	}
 	if call == 1 {
 		close(o.entered)
 		<-o.release
@@ -1312,7 +1316,7 @@ func newLiveProxyHarness(t *testing.T, opener OriginOpener, maxStreams int) *liv
 }
 
 func TestLiveReadV1TuneRateLimit(t *testing.T) {
-	origin := &concurrentOrigin{entered: make(chan struct{}), release: make(chan struct{})}
+	origin := &concurrentOrigin{entered: make(chan struct{}), release: make(chan struct{}), live: true}
 	h := newLiveProxyHarness(t, origin, 1)
 	if _, err := h.store.ReplaceLiveLineup(t.Context(), h.libraryID, []livesource.Source{
 		{Key: "one", Title: "One", Locator: "fixture/one", MaxTunes: 1},
@@ -1410,7 +1414,7 @@ func (o *countingOrigin) OpenOriginRange(context.Context, string, string) (scrap
 	o.mu.Lock()
 	o.calls++
 	o.mu.Unlock()
-	return scrape.OriginResponse{Body: io.NopCloser(strings.NewReader("live")), StatusCode: http.StatusOK, ContentType: "video/mp4"}, nil
+	return scrape.OriginResponse{Body: io.NopCloser(strings.NewReader("\x00\x00\x00\x18ftyp-live")), StatusCode: http.StatusOK, ContentType: "video/mp4"}, nil
 }
 
 func TestLiveReadV1SessionRevocationStopsOriginOpen(t *testing.T) {
@@ -1576,14 +1580,14 @@ func TestLiveRegistrationCapacityEvictsIdleOldest(t *testing.T) {
 func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
 	const secret = "https://provider-secret.example/path?credential=canary"
 	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
-		Body: io.NopCloser(strings.NewReader("live")), StatusCode: http.StatusPartialContent,
+		Body: io.NopCloser(strings.NewReader("\x00\x00\x00\x18ftyp-live")), StatusCode: http.StatusPartialContent,
 		ContentType:  `video/mp4; origin="` + secret + `"`,
 		ContentRange: "bytes 000-003/004",
 		AcceptRanges: "BYTES",
 	}}, 0)
 	rec := httptest.NewRecorder()
 	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-	if rec.Code != http.StatusPartialContent || rec.Body.String() != "live" ||
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "\x00\x00\x00\x18ftyp-live" ||
 		rec.Header().Get("Content-Type") != "video/mp4" ||
 		rec.Header().Get("Content-Range") != "bytes 0-3/4" ||
 		rec.Header().Get("Accept-Ranges") != "bytes" {
@@ -1594,7 +1598,7 @@ func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
 	}
 
 	h.svc.origin = fixedOrigin{scrape.OriginResponse{
-		Body: io.NopCloser(strings.NewReader("live")), StatusCode: http.StatusPartialContent,
+		Body: io.NopCloser(strings.NewReader("\x00\x00\x00\x18ftyp-live")), StatusCode: http.StatusPartialContent,
 		ContentType: "video/mp4", ContentRange: "bytes 0-3/4; origin=" + secret,
 	}}
 	rec = httptest.NewRecorder()
@@ -1631,12 +1635,13 @@ func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
 	const secretOrigin = "https://secret-origin.example/segment.ts?credential=canary"
 	for name, body := range map[string]string{
-		"extended m3u": "\ufeff  #EXTM3U\n" + secretOrigin,
-		"pls":          " [playlist]\nFile1=" + secretOrigin,
-		"bare URL":     "  " + secretOrigin + "\n",
-		"relative m3u": "segment-one.ts\nsegment-two.ts\n",
-		"xml asx":      `<?xml version="1.0"?><ASX><Entry><Ref href="` + secretOrigin + `"/></Entry></ASX>`,
-		"xml smil":     `<SMIL><body><video src="` + secretOrigin + `"/></body></SMIL>`,
+		"extended m3u":          "\ufeff  #EXTM3U\n" + secretOrigin,
+		"pls":                   " [playlist]\nFile1=" + secretOrigin,
+		"bare URL":              "  " + secretOrigin + "\n",
+		"relative m3u":          "segment-one.ts\nsegment-two.ts\n",
+		"one-line relative m3u": "segment.ts?credential=canary",
+		"xml asx":               `<?xml version="1.0"?><ASX><Entry><Ref href="` + secretOrigin + `"/></Entry></ASX>`,
+		"xml smil":              `<SMIL><body><video src="` + secretOrigin + `"/></body></SMIL>`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
@@ -1645,7 +1650,7 @@ func TestLiveReadV1RejectsPlaylistBodyWithMediaMIME(t *testing.T) {
 			}}, 0)
 			rec := httptest.NewRecorder()
 			h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
-			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) {
+			if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), secretOrigin) || strings.Contains(rec.Body.String(), "credential=canary") {
 				t.Fatalf("disguised playlist proxy = %d %q", rec.Code, rec.Body.String())
 			}
 		})

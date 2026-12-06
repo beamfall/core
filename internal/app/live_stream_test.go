@@ -97,7 +97,7 @@ func TestLiveReadV1EndToEndProxiesOrigin(t *testing.T) {
 		locator     = "opaque-live-locator-canary"
 		headerValue = "Bearer live-origin-header-canary"
 		originPath  = "/live-origin-path-canary"
-		body        = "LIVE-ORIGIN-BYTES-NOT-ARCHIVED"
+		body        = "\x00\x00\x00\x18ftypLIVE-ORIGIN-BYTES-NOT-ARCHIVED"
 	)
 	_ = feature // The health assertion is enabled with feature advertisement.
 
