@@ -126,6 +126,28 @@ type livePageCursor struct {
 
 func (h *Handler) liveScopeHash(scope auth.Scope) string {
 	filter := scope.LibraryFilter()
+	allowedIDs := slices.Clone(filter.AllowedIDs)
+	slices.Sort(allowedIDs)
+	sealedIDs := slices.Clone(filter.SealedIDs)
+	slices.Sort(sealedIDs)
+	grantedMediaIDs := slices.Clone(filter.GrantedMediaIDs)
+	slices.Sort(grantedMediaIDs)
+	certification := make([]string, 0, len(filter.Certification))
+	for _, constraint := range filter.Certification {
+		allowed := slices.Clone(constraint.Allowed)
+		slices.Sort(allowed)
+		encoded, err := json.Marshal(struct {
+			PluginID     string
+			Allowed      []string
+			AllowUnrated bool
+			Locked       bool
+		}{constraint.PluginID, allowed, constraint.AllowUnrated, constraint.Locked})
+		if err != nil {
+			panic("graph: encode live certification scope: " + err.Error())
+		}
+		certification = append(certification, string(encoded))
+	}
+	slices.Sort(certification)
 	b, err := json.Marshal(struct {
 		ProfileID       store.ProfileID
 		OwnerID         store.ProfileOwnerID
@@ -133,11 +155,11 @@ func (h *Handler) liveScopeHash(scope auth.Scope) string {
 		AllLibraries    bool
 		Revealed        bool
 		SealedIDs       []store.LibraryID
-		Certification   []store.CertificationConstraint
+		Certification   []string
 		PlaybackGate    bool
 		GrantedMediaIDs []store.MediaID
 		ViewerProfileID store.ProfileID
-	}{scope.ProfileID, scope.OwnerID, filter.AllowedIDs, filter.AllLibraries, filter.Revealed, filter.SealedIDs, filter.Certification, filter.PlaybackGate, filter.GrantedMediaIDs, filter.ViewerProfileID})
+	}{scope.ProfileID, scope.OwnerID, allowedIDs, filter.AllLibraries, filter.Revealed, sealedIDs, certification, filter.PlaybackGate, grantedMediaIDs, filter.ViewerProfileID})
 	if err != nil {
 		panic("graph: encode live authorization scope: " + err.Error())
 	}
@@ -459,10 +481,6 @@ func (h *Handler) liveSchedule(ctx context.Context, scope auth.Scope, req reques
 // The store receives the keyset and limit, so neither the remaining lineup nor
 // its guide is materialized on the first render.
 func (h *Handler) liveSourcePage(ctx context.Context, scope auth.Scope, req request) (LiveSourcePageInfo, error) {
-	libraryID, err := h.liveLibraryArgument(ctx, scope, req)
-	if err != nil {
-		return LiveSourcePageInfo{}, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, livePageWorkTimeout)
 	defer cancel()
 	release, err := h.acquireLivePage(ctx)
@@ -470,6 +488,10 @@ func (h *Handler) liveSourcePage(ctx context.Context, scope auth.Scope, req requ
 		return LiveSourcePageInfo{}, err
 	}
 	defer release()
+	libraryID, err := h.liveLibraryArgument(ctx, scope, req)
+	if err != nil {
+		return LiveSourcePageInfo{}, err
+	}
 	at, err := liveTimeArgument(req, "at")
 	if err != nil {
 		return LiveSourcePageInfo{}, err
@@ -584,10 +606,6 @@ func (h *Handler) liveSourcePage(ctx context.Context, scope auth.Scope, req requ
 
 // liveSchedulePage returns a keyset page for one bounded time/source window.
 func (h *Handler) liveSchedulePage(ctx context.Context, scope auth.Scope, req request) (LiveSchedulePageInfo, error) {
-	libraryID, err := h.liveLibraryArgument(ctx, scope, req)
-	if err != nil {
-		return LiveSchedulePageInfo{}, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, livePageWorkTimeout)
 	defer cancel()
 	release, err := h.acquireLivePage(ctx)
@@ -595,6 +613,10 @@ func (h *Handler) liveSchedulePage(ctx context.Context, scope auth.Scope, req re
 		return LiveSchedulePageInfo{}, err
 	}
 	defer release()
+	libraryID, err := h.liveLibraryArgument(ctx, scope, req)
+	if err != nil {
+		return LiveSchedulePageInfo{}, err
+	}
 	from, err := liveTimeArgument(req, "from")
 	if err != nil {
 		return LiveSchedulePageInfo{}, err

@@ -537,12 +537,79 @@ func TestPruneScheduleSlotsDropsSlotsBehindTheWindow(t *testing.T) {
 	st := openLive(t)
 	ctx := context.Background()
 	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	before, visible, err := st.LiveLineupGeneration(ctx, allLibraries, liveTestLibrary)
+	if err != nil || !visible {
+		t.Fatalf("generation before prune = %d, visible %v, err %v", before, visible, err)
+	}
 	pruned, err := st.PruneScheduleSlots(ctx, liveTestNow.Add(livesource.KeepBehind+2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pruned != 2 {
 		t.Fatalf("pruned = %d, want 2 (Morning, Noon)", pruned)
+	}
+	after, visible, err := st.LiveLineupGeneration(ctx, allLibraries, liveTestLibrary)
+	if err != nil || !visible || after != before+1 {
+		t.Fatalf("generation after prune = %d, visible %v, err %v; want %d", after, visible, err, before+1)
+	}
+}
+
+func TestLivePageKeysetsDoNotSkipTiedRows(t *testing.T) {
+	st := openLive(t)
+	ctx := context.Background()
+	ingestLive(t, st, liveTestLibrary, liveTestLineup(), liveTestSlots())
+	if _, err := st.catalogW.ExecContext(ctx, "UPDATE live_source SET position = 7 WHERE library_id = ?", liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	var sourceIDs []MediaID
+	afterPosition := 0
+	var afterID MediaID
+	for {
+		page, err := st.LiveSourcesPage(ctx, allLibraries, liveTestLibrary, afterPosition, afterID, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Sources) == 0 {
+			break
+		}
+		sourceIDs = append(sourceIDs, page.Sources[0].MediaID)
+		afterPosition = page.Sources[0].Position
+		afterID = page.Sources[0].MediaID
+		if !page.HasMore {
+			break
+		}
+	}
+	if len(sourceIDs) != 2 || sourceIDs[0] == sourceIDs[1] {
+		t.Fatalf("tied lineup pages = %v", sourceIDs)
+	}
+
+	start := liveTestNow.Add(-time.Hour)
+	if _, err := st.catalogW.ExecContext(ctx, "DELETE FROM schedule_slot WHERE library_id = ? AND title IN ('Noon', 'Later')", liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.catalogW.ExecContext(ctx, "UPDATE schedule_slot SET start_ms = ? WHERE library_id = ?", start.UnixMilli(), liveTestLibrary); err != nil {
+		t.Fatal(err)
+	}
+	var slotIDs []MediaID
+	var afterStart time.Time
+	afterID = ""
+	for {
+		page, err := st.ScheduleSlotsPage(ctx, allLibraries, liveTestLibrary, start.Add(-time.Minute), liveTestNow.Add(5*time.Hour), nil, afterStart, afterID, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Slots) == 0 {
+			break
+		}
+		slotIDs = append(slotIDs, page.Slots[0].MediaID)
+		afterStart = page.Slots[0].Start
+		afterID = page.Slots[0].MediaID
+		if !page.HasMore {
+			break
+		}
+	}
+	if len(slotIDs) != 2 || slotIDs[0] == slotIDs[1] {
+		t.Fatalf("tied schedule pages = %v", slotIDs)
 	}
 }
 

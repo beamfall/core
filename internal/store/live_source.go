@@ -429,11 +429,33 @@ func (s *Store) PruneScheduleSlots(ctx context.Context, now time.Time) (int64, e
 		return 0, err
 	}
 	cutoff := livesource.RollingWindow(now).From.UnixMilli()
-	result, err := s.catalogW.ExecContext(ctx, "DELETE FROM schedule_slot WHERE end_ms <= ?", cutoff)
+	tx, err := s.catalogW.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	defer tx.Rollback()
+	// Guide pages share the lineup generation. Advance every affected
+	// Library before deleting its old slots so a conditional read cannot
+	// mistake a pruned representation for its prior snapshot.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE live_lineup SET updated_at_ms = updated_at_ms + 1
+		WHERE library_id IN (
+			SELECT DISTINCT library_id FROM schedule_slot WHERE end_ms <= ?
+		)`, cutoff); err != nil {
+		return 0, err
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM schedule_slot WHERE end_ms <= ?", cutoff)
+	if err != nil {
+		return 0, err
+	}
+	removed, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return removed, nil
 }
 
 // LiveSources returns a live Library's untrashed lineup in display order,
