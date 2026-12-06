@@ -26,8 +26,10 @@ func TestAudioOnlyBandwidthFollowsTheAudioProfile(t *testing.T) {
 		want     int
 	}{
 		{"stereo aac keeps the ladder allowance", ffmpeg.AudioProfile{Codec: "aac", Channels: 2}, store.MediaFileStream{}, false, bandwidthFor(0)},
-		{"unset channels encode stereo", ffmpeg.AudioProfile{Codec: "aac"}, store.MediaFileStream{}, false, 256_000},
-		{"eac3 5.1", ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, store.MediaFileStream{}, false, 6*96_000 + 128_000},
+		{"unset channels encode stereo", ffmpeg.AudioProfile{Codec: "aac"}, store.MediaFileStream{}, false, 320_000},
+		{"negative encoded channels fail closed", ffmpeg.AudioProfile{Codec: "aac", Channels: -1}, store.MediaFileStream{}, false, maxAudioBandwidth()},
+		{"impossible encoded channels fail closed", ffmpeg.AudioProfile{Codec: "aac", Channels: maxAudioBandwidth()}, store.MediaFileStream{}, false, maxAudioBandwidth()},
+		{"eac3 5.1", ffmpeg.AudioProfile{Codec: "eac3", Channels: 6}, store.MediaFileStream{}, false, 448_000 + 128_000},
 		{"copied stereo aac uses the aac bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "aac", 2), false, 2*aacCopyBitsPerChannel + audioOnlyMuxAllowance},
 		{"copied ac3 uses the ac3 bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "ac3", 6), false, ac3PeakBits + audioOnlyMuxAllowance},
 		{"copied eac3 uses the eac3 bound", ffmpeg.AudioProfile{Codec: "copy"}, audioStream(0, "eac3", 6), false, eac3PeakBits + audioOnlyMuxAllowance},
@@ -42,7 +44,7 @@ func TestAudioOnlyBandwidthFollowsTheAudioProfile(t *testing.T) {
 		{"unknown copied codec is unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "mystery", Channels: 2}, false, maxAudioBandwidth()},
 		{"negative copied facts are unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "aac", Channels: -1}, false, maxAudioBandwidth()},
 		{"impossible positive channel count is unbounded", ffmpeg.AudioProfile{Codec: "copy"}, store.MediaFileStream{Type: "audio", Codec: "truehd", Channels: maxAudioBandwidth(), SampleRate: maxAudioBandwidth(), BitDepth: maxAudioBandwidth()}, false, maxAudioBandwidth()},
-		{"adjusted passthrough is re-encoded as stereo aac", ffmpeg.AudioProfile{Codec: "copy"}, truehd, true, 256_000},
+		{"adjusted passthrough is re-encoded as stereo aac", ffmpeg.AudioProfile{Codec: "copy"}, truehd, true, 320_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := audioOnlyBandwidth(tc.audio, tc.source, tc.adjusted); got != tc.want {
@@ -86,11 +88,11 @@ func TestAudioOnlyRenditionAdvertisesItsAudioPeak(t *testing.T) {
 		stream store.MediaFileStream
 		want   int
 	}{
-		{"stereo aac", coverArtTranscodeClient, audioStream(0, "flac", 2), 256_000},
+		{"stereo aac", coverArtTranscodeClient, audioStream(0, "flac", 2), 320_000},
 		{"eac3 5.1", CapabilityProfile{
 			Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"},
 			AudioCodecs: []AudioCodecCap{{Codec: "eac3", MaxChannels: 6}},
-		}, audioStream(0, "flac", 6), 704_000},
+		}, audioStream(0, "flac", 6), 576_000},
 		{"truehd passthrough", CapabilityProfile{
 			Client: "beamfall-test", Containers: []string{"mp4"}, DirectCodecs: []string{"aac"}, DownstreamAudio: "passthrough",
 			AudioCodecs: []AudioCodecCap{{Codec: "truehd", MaxChannels: 8}},

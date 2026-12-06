@@ -28,19 +28,19 @@
         "kind": "hls",
         "renditions": [
           {
-            "bandwidth": 8256000,
+            "bandwidth": 8320000,
             "height": 1080,
             "id": "1080p",
             "resolution": "1080p"
           },
           {
-            "bandwidth": 4256000,
+            "bandwidth": 4320000,
             "height": 720,
             "id": "720p",
             "resolution": "720p"
           },
           {
-            "bandwidth": 1756000,
+            "bandwidth": 1820000,
             "height": 480,
             "id": "480p",
             "resolution": "SD"
@@ -69,13 +69,13 @@
       "kind": "hls",
       "renditions": [
         {
-          "bandwidth": 4256000,
+          "bandwidth": 4320000,
           "height": 720,
           "id": "720p",
           "resolution": "720p"
         },
         {
-          "bandwidth": 1756000,
+          "bandwidth": 1820000,
           "height": 480,
           "id": "480p",
           "resolution": "SD"
