@@ -136,11 +136,12 @@ func (s *Sessions) permitEncoder(ctx context.Context, start *encoderStart) error
 }
 
 func (s *Sessions) handoffEncoder(key SessionKey, start *encoderStart, proc *ffmpeg.HLSProcess, rung Rung, segment int) {
-	h, run := start.session, start.run
+	run := start.run
 	if !proc.Running() {
 		return
 	}
 	s.mu.Lock()
+	h := start.session
 	run.proc = proc
 	live := s.liveStartLocked(start)
 	if live {
@@ -245,13 +246,18 @@ func waitEncoderOwner(ctx context.Context, h *hlsSession, done <-chan struct{}) 
 }
 
 func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *encoderStart, old *encoderRun, stopOld bool, rung Rung, segment int, isSegment bool) (*encoderRun, error) {
-	h, run := start.session, start.run
+	run := start.run
+	s.mu.Lock()
+	h := start.session
+	predecessorWait := h.predecessorWait
+	s.mu.Unlock()
 	stopPreparationCancel := context.AfterFunc(ctx, func() {
 		s.mu.Lock()
+		owner := start.session
 		unpermitted := s.liveStartLocked(start) && !start.permitted
-		if unpermitted && h.proc == nil {
+		if unpermitted && owner.proc == nil {
 			// A carried child still owns the charge until its reaper sees cancellation.
-			s.releaseEncoderLocked(h)
+			s.releaseEncoderLocked(owner)
 		}
 		s.mu.Unlock()
 		if unpermitted {
@@ -274,13 +280,14 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 			return nil, err
 		}
 	}
-	for _, done := range h.predecessorWait {
+	for _, done := range predecessorWait {
 		if err := waitEncoderOwner(ctx, h, done); err != nil {
 			return nil, err
 		}
 	}
 
 	s.mu.Lock()
+	h = start.session
 	if err := s.startErrorLocked(ctx, start); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -305,6 +312,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 
 	now := s.now()
 	s.mu.Lock()
+	h = start.session
 	if err := s.startErrorLocked(ctx, start); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -330,6 +338,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 	}
 	now = s.now()
 	s.mu.Lock()
+	h = start.session
 	if err := s.startErrorLocked(ctx, start); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -346,6 +355,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 
 	for {
 		s.mu.Lock()
+		h = start.session
 		if err := s.startErrorLocked(ctx, start); err != nil {
 			s.mu.Unlock()
 			return nil, err
@@ -382,6 +392,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 		s.settleUnspawned(run)
 	}
 	s.mu.Lock()
+	h = start.session
 	live := s.liveStartLocked(start)
 	canceled := !start.permitted && ctx.Err() != nil
 	s.mu.Unlock()
@@ -396,6 +407,7 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 	}
 	if run.proc == nil {
 		s.mu.Lock()
+		h = start.session
 		if s.liveStartLocked(start) {
 			h.started = true
 			h.resumeSeconds = 0
@@ -409,8 +421,8 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 // settleUnspawned releases capacity immediately. An endpoint can still own
 // a handler and the same-directory writer barrier after a childless launch.
 func (s *Sessions) settleUnspawned(run *encoderRun) {
-	h := run.session
 	s.mu.Lock()
+	h := run.session
 	s.acceptEndpointFailureLocked(run)
 	s.releaseEncoderLocked(h)
 	live := run.live

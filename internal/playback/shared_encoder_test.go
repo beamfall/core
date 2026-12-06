@@ -66,3 +66,83 @@ func TestSharedEncoderGroupSharesLeaderAndPromotesOnRevoke(t *testing.T) {
 		t.Fatalf("charge did not transfer: follower.charged=%v leader.charged=%v", follower.charged, leader.charged)
 	}
 }
+
+func TestSharedEncoderDetachSessionPromotesAndCleansUp(t *testing.T) {
+	s := newTestSessions(t, &fakeTranscoder{}, t.TempDir(), nil)
+
+	rung := Rung{ID: "720p", Height: 720, VideoKbps: 4000}
+	leaderDir := t.TempDir()
+	followerDir := t.TempDir()
+	leaderScratch := &scratchPath{name: "leader", state: scratchLive, cutoff: make(chan struct{})}
+	followerScratch := &scratchPath{name: "follower", state: scratchLive, cutoff: make(chan struct{})}
+	leader := &hlsSession{
+		key:              SessionKey{SessionID: "sess-a", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              leaderDir,
+		scratch:          leaderScratch,
+		state:            sessionRunning,
+		currentRung:      rung.ID,
+		baseSegment:      0,
+		frontier:         2,
+		sourceGeneration: "fp1",
+		start:            &encoderStart{},
+		run:              &encoderRun{exited: make(chan struct{}), reaped: make(chan struct{})},
+		admitted:         true,
+		rungs:            []Rung{rung},
+	}
+	follower := &hlsSession{
+		key:              SessionKey{SessionID: "sess-b", MediaID: "m1", ProfileCapability: "web"},
+		profile:          "prof-1",
+		library:          "lib-1",
+		dir:              followerDir,
+		scratch:          followerScratch,
+		state:            sessionRunning,
+		sourceGeneration: "fp1",
+		admitted:         true,
+		rungs:            []Rung{rung},
+	}
+
+	s.mu.Lock()
+	s.sessions[leader.key] = leader
+	s.sessions[follower.key] = follower
+	s.reserveEncoderLocked(leader)
+	s.registerSharedLeaderLocked(leader, rung)
+	s.attachSharedGroupLocked(follower, rung, 1)
+	s.mu.Unlock()
+
+	// Exercise concurrent mediaDir() reads while detaching leader through detachSession
+	// (the path used by reap, preemption, replacement, Drain, and Close).
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			_ = follower.mediaDir()
+			_ = leader.mediaDir()
+		}
+	}()
+
+	s.mu.Lock()
+	res := s.transitionLocked(leader, detachSession{cleanupOnRelease: true})
+	s.mu.Unlock()
+	<-done
+
+	if !res.accepted || res.teardown == nil {
+		t.Fatalf("detachSession(leader) not accepted: %+v", res)
+	}
+	// Leader's original scratch dir must now belong to the promoted follower and stay live.
+	if follower.dir != leaderDir || follower.scratch != leaderScratch {
+		t.Fatalf("follower did not inherit leader dir/scratch: dir=%q scratch=%v", follower.dir, follower.scratch)
+	}
+	if leaderScratch.state != scratchLive {
+		t.Fatalf("promoted leader scratch state = %v, want scratchLive", leaderScratch.state)
+	}
+	// Detaching the last remaining member must remove the shared group from s.sharedGroups.
+	s.mu.Lock()
+	s.transitionLocked(follower, detachSession{cleanupOnRelease: true})
+	remaining := len(s.sharedGroups)
+	s.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("sharedGroups leaked %d entries after all members detached", remaining)
+	}
+}

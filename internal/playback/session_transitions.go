@@ -78,6 +78,7 @@ func (s *Sessions) transitionLocked(session *hlsSession, change any) transitionR
 			return transitionResult{}
 		}
 		delete(s.continuations, session)
+		s.detachFromSharedGroupLocked(session)
 		t := &sessionTeardown{libraryDrain: change.libraryDrain, session: session, live: session.live, cleanupOnRelease: change.cleanupOnRelease, cutoffDone: make(chan struct{})}
 		for probe := range session.probes {
 			if probe.handedOff {

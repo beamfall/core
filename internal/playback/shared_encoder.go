@@ -41,7 +41,12 @@ type sharedGroup struct {
 }
 
 func (h *hlsSession) mediaDir() string {
-	if h != nil && h.sharedDir != "" {
+	if h == nil {
+		return ""
+	}
+	h.dirMu.RLock()
+	defer h.dirMu.RUnlock()
+	if h.sharedDir != "" {
 		return h.sharedDir
 	}
 	return h.dir
@@ -165,7 +170,10 @@ func (s *Sessions) attachSharedGroupLocked(h *hlsSession, rung Rung, requested i
 	}
 	g.leases[h] = struct{}{}
 	h.sharedGroup = g
-	h.sharedDir = g.leader.dir
+	leaderDir := g.leader.dir
+	h.dirMu.Lock()
+	h.sharedDir = leaderDir
+	h.dirMu.Unlock()
 	return g.leader
 }
 
@@ -199,7 +207,9 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 	}
 	delete(g.leases, h)
 	h.sharedGroup = nil
+	h.dirMu.Lock()
 	h.sharedDir = ""
+	h.dirMu.Unlock()
 	if g.leader == h {
 		// Try to promote an active follower so remaining viewers keep streaming.
 		var nextLeader *hlsSession
@@ -225,9 +235,12 @@ func (s *Sessions) detachFromSharedGroupLocked(h *hlsSession) {
 // revoking or closing oldL does not interrupt surviving viewers. Callers hold s.mu.
 func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSession) {
 	oldDir, oldScratch := newL.dir, newL.scratch
-	newL.dir = oldL.dir
-	newL.scratch = oldL.scratch
+	leaderDir := oldL.dir
+	newL.dirMu.Lock()
+	newL.dir = leaderDir
 	newL.sharedDir = ""
+	newL.dirMu.Unlock()
+	newL.scratch = oldL.scratch
 	newL.proc = oldL.proc
 	newL.run = oldL.run
 	newL.start = oldL.start
@@ -253,7 +266,9 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 	}
 	// Hand oldL's own scratch/dir to the promoted leader, and give oldL the
 	// follower's unused scratch/dir so oldL's teardown cleans up only the unused dir.
+	oldL.dirMu.Lock()
 	oldL.dir = oldDir
+	oldL.dirMu.Unlock()
 	oldL.scratch = oldScratch
 	oldL.proc = nil
 	oldL.run = nil
@@ -264,7 +279,9 @@ func (s *Sessions) promoteSharedLeaderLocked(g *sharedGroup, oldL, newL *hlsSess
 	// Point remaining followers' sharedDir at newL.dir (same path string).
 	for f := range g.leases {
 		if f != newL {
-			f.sharedDir = newL.dir
+			f.dirMu.Lock()
+			f.sharedDir = leaderDir
+			f.dirMu.Unlock()
 		}
 	}
 }
