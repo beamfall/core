@@ -201,6 +201,8 @@ class LiveTVStorePolicyTest(unittest.TestCase):
             "TestLiveReadV1CancellationReachesOrigin",
             "TestLiveReadV1TuneRateLimit",
             "TestLiveReadV1SSRFRefusesPrivateOrigin",
+            "TestLiveRegistrationLeaseCannotRetireNewGeneration",
+            "TestLiveReadV1CanonicalizesOriginResponseHeaders",
         )
         with (self.core / "internal/playback/live_source_integration_test.go").open("a") as proof:
             for test in required_tests:

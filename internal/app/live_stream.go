@@ -21,17 +21,18 @@ type liveStreamRegistrar struct {
 }
 
 func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playback.LiveStreamRequest) (store.MediaID, error) {
-	retire := func(err error) (store.MediaID, error) {
-		r.tee.Retire(req.MediaID)
-		return "", err
-	}
-
 	// This is the authorization point for the internal locator. It applies the
 	// playback gate even when browse intentionally left a managed item visible
-	// but locked.
+	// but locked. Do not inspect or retire an existing registration before this
+	// succeeds: a hidden caller must not invalidate another profile's stream.
 	locator, err := r.providers.st.LiveSourceLocator(ctx, req.Filter, req.MediaID)
 	if err != nil {
-		return retire(err)
+		return "", err
+	}
+	lease := r.tee.LiveRegistrationLease(req.MediaID, req.LibraryID)
+	retire := func(err error) (store.MediaID, error) {
+		r.tee.RetireLive(lease)
+		return "", err
 	}
 	sources, err := r.providers.st.LiveSources(ctx, req.Filter, req.LibraryID)
 	if err != nil {
@@ -63,7 +64,7 @@ func (r liveStreamRegistrar) RegisterLiveStream(ctx context.Context, req playbac
 	origin, err := provider.Resolve(ctx, locator)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return retire(ctxErr)
+			return "", ctxErr
 		}
 		return retire(errLiveStreamUnavailable)
 	}

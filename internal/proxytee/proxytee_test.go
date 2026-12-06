@@ -1467,6 +1467,55 @@ func TestLiveRegistrationBoundsHeaders(t *testing.T) {
 	}
 }
 
+func TestLiveRegistrationLeaseCannotRetireNewGeneration(t *testing.T) {
+	h := newLiveProxyHarness(t, &countingOrigin{}, 0)
+	stale := h.svc.LiveRegistrationLease(h.mediaID, h.libraryID)
+	if _, err := h.svc.RegisterLive(t.Context(), LiveRegistration{
+		LibraryID: h.libraryID, MediaID: h.mediaID,
+		OriginURL: "https://origin.example.test/replacement",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if h.svc.RetireLive(stale) || !h.svc.Registered(h.mediaID) {
+		t.Fatal("stale lease retired a replacement registration")
+	}
+	current := h.svc.LiveRegistrationLease(h.mediaID, h.libraryID)
+	if !h.svc.RetireLive(current) || h.svc.Registered(h.mediaID) {
+		t.Fatal("current lease did not retire its own registration")
+	}
+}
+
+func TestLiveReadV1CanonicalizesOriginResponseHeaders(t *testing.T) {
+	const secret = "https://provider-secret.example/path?credential=canary"
+	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{
+		Body: io.NopCloser(strings.NewReader("live")), StatusCode: http.StatusPartialContent,
+		ContentType:  `video/mp4; origin="` + secret + `"`,
+		ContentRange: "bytes 000-003/004",
+		AcceptRanges: "BYTES",
+	}}, 0)
+	rec := httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "live" ||
+		rec.Header().Get("Content-Type") != "video/mp4" ||
+		rec.Header().Get("Content-Range") != "bytes 0-3/4" ||
+		rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("canonical live response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+	if strings.Contains(fmt.Sprint(rec.Header()), secret) {
+		t.Fatalf("origin metadata reached client: %v", rec.Header())
+	}
+
+	h.svc.origin = fixedOrigin{scrape.OriginResponse{
+		Body: io.NopCloser(strings.NewReader("live")), StatusCode: http.StatusPartialContent,
+		ContentType: "video/mp4", ContentRange: "bytes 0-3/4; origin=" + secret,
+	}}
+	rec = httptest.NewRecorder()
+	h.svc.ServeProxy(rec, httptest.NewRequest(http.MethodGet, "/api/media/proxy/"+h.token, nil))
+	if rec.Code != http.StatusBadGateway || strings.Contains(fmt.Sprint(rec.Header()), secret) || strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("reflected range response = %d %q %v", rec.Code, rec.Body.String(), rec.Header())
+	}
+}
+
 func TestLiveReadV1RejectsClientVisibleOriginPlaylist(t *testing.T) {
 	const secretOrigin = "https://secret-origin.example/segment.ts?credential=canary"
 	h := newLiveProxyHarness(t, fixedOrigin{scrape.OriginResponse{

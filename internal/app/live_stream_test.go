@@ -346,6 +346,14 @@ func TestLiveReadV1HiddenLibraryAndLockedChildNeverResolve(t *testing.T) {
 				calls++
 				return plugin.LiveOrigin{URL: "https://origin.example.test/live"}, nil
 			})
+			// Establish an authorized registration first. The hostile hidden or
+			// locked request below must neither resolve again nor retire it.
+			if _, err := f.registrar.RegisterLiveStream(t.Context(), playback.LiveStreamRequest{
+				MediaID: f.mediaID, LibraryID: f.libraryID,
+				Filter: store.LibraryFilter{AllLibraries: true, Revealed: true, PlaybackGate: true},
+			}); err != nil || !f.tee.Registered(f.mediaID) {
+				t.Fatalf("authorized registration = %v, registered=%v", err, f.tee.Registered(f.mediaID))
+			}
 			if tc.prepare != nil {
 				tc.prepare(t, f)
 			}
@@ -355,7 +363,7 @@ func TestLiveReadV1HiddenLibraryAndLockedChildNeverResolve(t *testing.T) {
 			if !errors.Is(err, store.ErrLiveSourceNotFound) {
 				t.Fatalf("registration error = %v, want hidden not found", err)
 			}
-			if calls != 0 || f.tee.Registered(f.mediaID) {
+			if calls != 1 || !f.tee.Registered(f.mediaID) {
 				t.Fatalf("hidden source resolved %d times, registered=%v", calls, f.tee.Registered(f.mediaID))
 			}
 		})

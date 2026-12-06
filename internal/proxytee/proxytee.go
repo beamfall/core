@@ -34,6 +34,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -264,6 +265,16 @@ type LiveRegistration struct {
 	MaxStreams int
 }
 
+// LiveRegistrationLease identifies one observed generation of a live
+// registration. Its fields are intentionally private: callers may use it only
+// to retire the exact authorized generation they observed, never an entry
+// installed concurrently by another playback request.
+type LiveRegistrationLease struct {
+	mediaID    store.MediaID
+	libraryID  store.LibraryID
+	generation uint64
+}
+
 const (
 	maxLiveOriginHeaders     = 16
 	maxLiveOriginHeaderBytes = 16 << 10
@@ -382,6 +393,38 @@ func (s *Service) RegisterLive(ctx context.Context, reg LiveRegistration) (store
 		slot.changed = make(chan struct{})
 	}
 	return reg.MediaID, nil
+}
+
+// LiveRegistrationLease returns an opaque lease for the current live
+// registration when it belongs to libraryID. Callers must obtain this only
+// after authorizing the corresponding Live Source locator.
+func (s *Service) LiveRegistrationLease(mediaID store.MediaID, libraryID store.LibraryID) LiveRegistrationLease {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[mediaID]
+	if slot == nil || slot.current == nil || !slot.current.live || slot.current.libraryID != libraryID {
+		return LiveRegistrationLease{}
+	}
+	return LiveRegistrationLease{mediaID: mediaID, libraryID: libraryID, generation: slot.current.generation}
+}
+
+// RetireLive removes only the exact live registration generation represented
+// by lease. A zero, stale or cross-Library lease is a no-op, so a failed refresh
+// cannot erase a newer origin installed by a concurrent request.
+func (s *Service) RetireLive(lease LiveRegistrationLease) bool {
+	if lease.mediaID == "" || lease.libraryID == "" || lease.generation == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.slots[lease.mediaID]
+	if slot == nil || slot.current == nil || !slot.current.live ||
+		slot.current.libraryID != lease.libraryID || slot.current.generation != lease.generation {
+		return false
+	}
+	delete(s.slots, lease.mediaID)
+	close(slot.changed)
+	return true
 }
 
 func subscriptionStreamID(guid string) store.SubscriptionID {
@@ -795,12 +838,31 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer origin.Body.Close()
-	if liveRequest && !liveProxyContentTypeAllowed(origin.ContentType) {
-		http.Error(w, "origin unavailable", http.StatusBadGateway)
-		return
-	}
-
 	contentType, archiveAllowed := proxyContentType(origin.ContentType)
+	contentRange := origin.ContentRange
+	acceptRanges := origin.AcceptRanges
+	if liveRequest {
+		var allowed bool
+		contentType, allowed = liveProxyContentType(origin.ContentType)
+		if !allowed {
+			http.Error(w, "origin unavailable", http.StatusBadGateway)
+			return
+		}
+		archiveAllowed = false
+		acceptRanges = ""
+		if strings.EqualFold(strings.TrimSpace(origin.AcceptRanges), "bytes") {
+			acceptRanges = "bytes"
+		}
+		contentRange = ""
+		if origin.StatusCode == http.StatusPartialContent {
+			var valid bool
+			contentRange, valid = canonicalLiveContentRange(origin.ContentRange)
+			if !valid {
+				http.Error(w, "origin unavailable", http.StatusBadGateway)
+				return
+			}
+		}
+	}
 	// Exactly one full-resource request owns the archive writer. Range requests
 	// and concurrent peers remain client-only, so they cannot corrupt .partial.
 	var teeFile *os.File
@@ -822,11 +884,11 @@ func (s *Service) ServeProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", contentType)
-	if origin.AcceptRanges != "" {
-		w.Header().Set("Accept-Ranges", origin.AcceptRanges)
+	if acceptRanges != "" {
+		w.Header().Set("Accept-Ranges", acceptRanges)
 	}
-	if origin.ContentRange != "" {
-		w.Header().Set("Content-Range", origin.ContentRange)
+	if contentRange != "" {
+		w.Header().Set("Content-Range", contentRange)
 	}
 	w.WriteHeader(origin.StatusCode)
 
@@ -909,13 +971,49 @@ func proxyContentType(raw string) (header string, archiveAllowed bool) {
 // an HLS playlist through would put provider segment addresses in client-visible
 // bytes and make the client, rather than Core, fetch the origin. A live proxy
 // therefore accepts only an actual media byte stream.
-func liveProxyContentTypeAllowed(raw string) bool {
+func liveProxyContentType(raw string) (string, bool) {
 	mediaType, _, err := mime.ParseMediaType(raw)
 	if err != nil {
-		return false
+		return "", false
 	}
-	return mediaType == "application/octet-stream" || mediaType == "application/ogg" ||
+	allowed := mediaType == "application/octet-stream" || mediaType == "application/ogg" ||
 		mediaType == "application/mp4" || strings.HasPrefix(mediaType, "audio/") || strings.HasPrefix(mediaType, "video/")
+	return mediaType, allowed
+}
+
+// canonicalLiveContentRange accepts only the byte-range response shape Core
+// understands and re-emits it from parsed integers. Origin-controlled spacing,
+// parameters and reflected metadata never reach the client.
+func canonicalLiveContentRange(raw string) (string, bool) {
+	unit, value, ok := strings.Cut(strings.TrimSpace(raw), " ")
+	if !ok || !strings.EqualFold(unit, "bytes") || strings.Contains(value, " ") {
+		return "", false
+	}
+	bounds, totalText, ok := strings.Cut(value, "/")
+	if !ok || totalText == "" || strings.Contains(totalText, "/") {
+		return "", false
+	}
+	startText, endText, ok := strings.Cut(bounds, "-")
+	if !ok || startText == "" || endText == "" || strings.Contains(endText, "-") {
+		return "", false
+	}
+	start, err := strconv.ParseUint(startText, 10, 64)
+	if err != nil {
+		return "", false
+	}
+	end, err := strconv.ParseUint(endText, 10, 64)
+	if err != nil || end < start {
+		return "", false
+	}
+	canonicalTotal := "*"
+	if totalText != "*" {
+		total, err := strconv.ParseUint(totalText, 10, 64)
+		if err != nil || total == 0 || end >= total {
+			return "", false
+		}
+		canonicalTotal = strconv.FormatUint(total, 10)
+	}
+	return "bytes " + strconv.FormatUint(start, 10) + "-" + strconv.FormatUint(end, 10) + "/" + canonicalTotal, true
 }
 
 // promote checks the completed tee for an existing content identity before moving it.
