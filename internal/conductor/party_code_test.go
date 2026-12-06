@@ -182,7 +182,7 @@ func TestWatchPartyJoinCodeCleanupAndConcurrency(t *testing.T) {
 	mu.Lock()
 	now = now.Add(groupFormTTL + time.Minute)
 	mu.Unlock()
-	r.reapAbandoned()
+	r.reapAbandoned(clock())
 	if _, _, err := r.LookupJoinCode(code3.Code); !errors.Is(err, ErrInvalidJoinCode) {
 		t.Fatalf("post-reapAbandoned lookup = %v, want ErrInvalidJoinCode", err)
 	}
