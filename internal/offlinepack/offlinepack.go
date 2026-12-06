@@ -185,6 +185,8 @@ type Store interface {
 	DeleteOfflinePackBuild(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) error
 	OfflinePackBuildByID(ctx context.Context, id store.OfflinePackID, profileID store.ProfileID) (store.OfflinePackBuild, error)
 	OfflinePackBuildsForProfile(ctx context.Context, profileID store.ProfileID) ([]store.OfflinePackBuild, error)
+	WatchedMediaForProfile(ctx context.Context, profileID store.ProfileID) (map[store.MediaID]bool, error)
+	ProfilesWithReclaimWatched(ctx context.Context) ([]store.ProfileID, error)
 }
 
 type DeviceKeyAttestationVerifier interface {
