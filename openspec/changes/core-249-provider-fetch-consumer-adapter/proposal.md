@@ -17,7 +17,8 @@ transport policy.
   commitment before returning bytes; map every failure to one fixed secret-blind error.
 - Reject successful bodies that reflect any resolved secret or the bound provider origin, including
   JSON escapes, bounded URL path/query encoding, XML/HTML entities and Xtream-compatible
-  `server_info.url` values, before projecting bytes to a plugin.
+  `server_info.url` values, before projecting bytes to a plugin. Select fallback decoding from the
+  host-declared response media type, including top-level JSON strings and UTF-8-BOM XML.
 - Add real synthetic-endpoint integration coverage for account, category, catalogue and XMLTV
   purposes plus empty/stale/revoked capability, redirect, private-peer, successful secret/origin
   reflection and transformation, leak, cancellation and resource-limit failures; keep the escaped

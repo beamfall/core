@@ -21,6 +21,13 @@ schema, secret reference, resolved secret, transport request or receipt.
 - **THEN** Core rejects the whole response before bytes reach the plugin and returns only the fixed
   request failure
 
+#### Scenario: Structured response uses a legal alternate envelope
+
+- **WHEN** a JSON purpose returns a top-level escaped string, or an XML purpose returns an entity
+  after a UTF-8 BOM
+- **THEN** Core selects decoding from the host-declared media type, normalizes the BOM and applies
+  the same authority-reflection rejection before returning bytes
+
 #### Scenario: Large escaped response does not amplify scan work
 
 - **WHEN** a bounded response contains a large non-matching escaped string

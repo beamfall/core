@@ -331,8 +331,9 @@ func TestCapabilityFetchResolvesSecretsInsideTransport(t *testing.T) {
 func TestCapabilityRejectsSuccessfulSecretReflection(t *testing.T) {
 	now := time.Unix(15_000, 0)
 	for name, tc := range map[string]struct {
-		password string
-		body     []byte
+		password    string
+		body        []byte
+		contentType string
 	}{
 		"plain JSON echo": {
 			password: "secret",
@@ -346,6 +347,10 @@ func TestCapabilityRejectsSuccessfulSecretReflection(t *testing.T) {
 			password: "alice",
 			body:     []byte(`{"user_info":{"username":"a\u006cice","auth":1}}`),
 		},
+		"top-level JSON string": {
+			password: "secret",
+			body:     []byte(`"secr\u0065t"`),
+		},
 		"URL path escape": {
 			password: "secret with spaces",
 			body:     []byte(`{"direct_source":"https://cdn.example/live/secret%20with%20spaces/channel"}`),
@@ -355,19 +360,29 @@ func TestCapabilityRejectsSuccessfulSecretReflection(t *testing.T) {
 			body:     []byte(`{"direct_source":"https://cdn.example/live?token=secret+with+spaces"}`),
 		},
 		"XML named entity": {
-			password: "a&b",
-			body:     []byte(`<account password="a&amp;b"/>`),
+			password: "a&b", contentType: "application/xml",
+			body: []byte(`<account password="a&amp;b"/>`),
 		},
 		"XML numeric entity": {
-			password: "a&b",
-			body:     []byte(`<account password="a&#x26;b"/>`),
+			password: "a&b", contentType: "application/xml",
+			body: []byte(`<account password="a&#x26;b"/>`),
+		},
+		"BOM XML numeric entity": {
+			password: "a&b", contentType: "application/xml",
+			body: append([]byte{0xef, 0xbb, 0xbf}, []byte(`<account password="a&#x26;b"/>`)...),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			transport := &fakeTransport{response: tc.body}
 			secrets := &fakeSecrets{data: map[string]string{"provider-user": "alice", "provider-password": tc.password}}
+			spec := validSpec(now)
+			if tc.contentType != "" {
+				schema := spec.Purposes["catalog.read"]
+				schema.AllowedContentTypes = []string{tc.contentType}
+				spec.Purposes["catalog.read"] = schema
+			}
 			service := newServiceAt(t, now, transport, secrets)
-			client, err := service.Issue(validSpec(now))
+			client, err := service.Issue(spec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -390,7 +405,7 @@ func TestResponseReflectsAuthorityLargeEscapedNonMatch(t *testing.T) {
 		t.Fatalf("fixture exceeded response cap: %d", len(body))
 	}
 	resolved := map[string]string{"password": strings.Repeat("n", maxValueBytes)}
-	if responseReflectsAuthority(body, resolved, "https://provider.example") {
+	if responseReflectsAuthority(body, resolved, "https://provider.example", []string{"application/json"}) {
 		t.Fatal("large non-matching escaped response was rejected")
 	}
 }
@@ -402,7 +417,7 @@ func BenchmarkResponseReflectsAuthorityLargeEscapedNonMatch(b *testing.B) {
 	b.SetBytes(int64(len(body)))
 	b.ReportAllocs()
 	for b.Loop() {
-		if responseReflectsAuthority(body, resolved, "https://provider.example") {
+		if responseReflectsAuthority(body, resolved, "https://provider.example", []string{"application/json"}) {
 			b.Fatal("large non-matching escaped response was rejected")
 		}
 	}

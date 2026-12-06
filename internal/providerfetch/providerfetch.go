@@ -347,7 +347,7 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 	requestFailed := fetchErr != nil || requestCtx.Err() != nil || int64(len(data)) > state.schema.MaxResponseBytes
 	reflectedAuthority := false
 	if !requestFailed {
-		reflectedAuthority = responseReflectsAuthority(data, resolved, capability.binding.Origin)
+		reflectedAuthority = responseReflectsAuthority(data, resolved, capability.binding.Origin, state.schema.AllowedContentTypes)
 	}
 	clearMap(query)
 	if requestFailed || reflectedAuthority {
@@ -571,13 +571,14 @@ func validSecretValue(value string) bool {
 // responseReflectsAuthority prevents a successful upstream body from becoming
 // an authority-exfiltration path. Raw and encoder-standard comparisons cover
 // normal JSON, XML and text echoes cheaply. When transformation markers are
-// present, bounded streaming JSON/XML token passes cover equivalent slash,
+// present, the host-declared response media type selects bounded streaming
+// JSON/XML token passes that cover top-level JSON strings, a UTF-8 BOM, slash,
 // Unicode, URL path/query and entity spellings without retaining a decoded
 // response tree. Bodies above the purpose response cap never reach this scan.
 //
 // Any match fails the whole request: returning a partially redacted provider
 // document would make its schema and signature semantics ambiguous.
-func responseReflectsAuthority(data []byte, resolved map[string]string, origin string) bool {
+func responseReflectsAuthority(data []byte, resolved map[string]string, origin string, allowedContentTypes []string) bool {
 	for _, secret := range resolved {
 		encoded, err := json.Marshal(secret)
 		variants := make([]string, 0, 5)
@@ -616,10 +617,11 @@ func responseReflectsAuthority(data []byte, resolved map[string]string, origin s
 		}
 	}
 
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') &&
+	structured := trimStructuredPrefix(data)
+	if contentTypeAllowsJSON(allowedContentTypes) && len(structured) > 0 &&
+		(structured[0] == '{' || structured[0] == '[' || structured[0] == '"') &&
 		(bytes.ContainsRune(data, '\\') || bytes.ContainsAny(data, "%+&")) {
-		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder := json.NewDecoder(bytes.NewReader(structured))
 		depth := 0
 		for {
 			token, err := decoder.Token()
@@ -646,8 +648,8 @@ func responseReflectsAuthority(data []byte, resolved map[string]string, origin s
 		}
 	}
 
-	if len(trimmed) > 0 && trimmed[0] == '<' && bytes.ContainsAny(data, "%+&") {
-		decoder := xml.NewDecoder(bytes.NewReader(data))
+	if contentTypeAllowsXML(allowedContentTypes) && len(structured) > 0 && structured[0] == '<' && bytes.ContainsAny(data, "%+&") {
+		decoder := xml.NewDecoder(bytes.NewReader(structured))
 		depth := 0
 		for {
 			token, err := decoder.Token()
@@ -675,6 +677,32 @@ func responseReflectsAuthority(data []byte, resolved map[string]string, origin s
 			case xml.EndElement:
 				depth--
 			}
+		}
+	}
+	return false
+}
+
+func trimStructuredPrefix(data []byte) []byte {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.HasPrefix(trimmed, []byte{0xef, 0xbb, 0xbf}) {
+		trimmed = bytes.TrimSpace(trimmed[3:])
+	}
+	return trimmed
+}
+
+func contentTypeAllowsJSON(contentTypes []string) bool {
+	for _, contentType := range contentTypes {
+		if strings.HasSuffix(contentType, "/json") || strings.HasSuffix(contentType, "+json") {
+			return true
+		}
+	}
+	return false
+}
+
+func contentTypeAllowsXML(contentTypes []string) bool {
+	for _, contentType := range contentTypes {
+		if strings.HasSuffix(contentType, "/xml") || strings.HasSuffix(contentType, "+xml") {
+			return true
 		}
 	}
 	return false

@@ -11,6 +11,8 @@
   raw/URL/entity-transformed secret/origin reflection and leak resistance
 - [x] 2.3 Exercise cancellation, response limits and receipt mismatches with no partial bytes
 - [x] 2.4 Exercise a large escaped non-match so reflection scanning remains linear and bounded
+- [x] 2.5 Exercise hostile top-level JSON string and UTF-8-BOM XML entity responses over real 200
+  endpoints
 
 ## 3. Verification and release
 
