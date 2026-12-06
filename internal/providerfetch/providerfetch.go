@@ -97,6 +97,9 @@ type Transport interface {
 type SecretSource interface {
 	// ResolveSecrets atomically verifies expectedEpoch and returns the named
 	// values from one owner-store snapshot. A stale epoch returns no values.
+	// The returned map is borrowed and read-only: Service never retains or
+	// mutates it. Go strings cannot be reliably zeroed, so adapters should keep
+	// their own retention bounded and must not rely on the caller clearing them.
 	ResolveSecrets(binding Binding, refs []string, expectedEpoch uint64) (map[string]string, error)
 }
 
@@ -250,24 +253,20 @@ func (s *Service) fetch(ctx context.Context, client Client, purpose Purpose, par
 	resolved, err := s.secrets.ResolveSecrets(capability.binding, refs, capability.binding.SecretEpoch)
 	if errors.Is(err, ErrStaleSecretEpoch) {
 		clearMap(query)
-		clearMap(resolved)
 		return nil, Receipt{}, ErrCapabilityDenied
 	}
 	if err != nil || len(resolved) != len(refs) {
 		clearMap(query)
-		clearMap(resolved)
 		return nil, Receipt{}, ErrSecretUnavailable
 	}
 	for key, ref := range state.schema.SecretQuery {
 		secret, ok := resolved[ref]
-		if !ok || !validValue(secret, maxValueBytes) {
+		if !ok || !validSecretValue(secret) {
 			clearMap(query)
-			clearMap(resolved)
 			return nil, Receipt{}, ErrSecretUnavailable
 		}
 		query[key] = secret
 	}
-	clearMap(resolved)
 
 	now = s.now().UTC()
 	s.mu.Lock()
@@ -494,6 +493,12 @@ func validSecretRef(value string) bool {
 }
 func validValue(value string, maxBytes int) bool {
 	return len(value) <= maxBytes && utf8.ValidString(value) && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
+func validSecretValue(value string) bool {
+	// Whitespace can be part of an upstream password, but an empty resolved
+	// value is never a credential and must fail before the transport sees it.
+	return len(value) > 0 && validValue(value, maxValueBytes)
 }
 
 func originCommitment(origin string) string {

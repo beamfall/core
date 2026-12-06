@@ -62,6 +62,17 @@ type fakeSecrets struct {
 	epochErr error
 }
 
+type sharedSecrets struct {
+	values map[string]string
+}
+
+func (s *sharedSecrets) ResolveSecrets(_ Binding, _ []string, expectedEpoch uint64) (map[string]string, error) {
+	if expectedEpoch != 7 {
+		return nil, ErrStaleSecretEpoch
+	}
+	return s.values, nil
+}
+
 func (s *fakeSecrets) ResolveSecrets(_ Binding, refs []string, expectedEpoch uint64) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -310,6 +321,69 @@ func TestCapabilityErrorsNeverWrapSecretOrTransportDetail(t *testing.T) {
 	_, _, err = client.Fetch(context.Background(), "catalog.read", nil)
 	if !errors.Is(err, ErrSecretUnavailable) || strings.Contains(err.Error(), secret) {
 		t.Fatalf("unsafe secret error: %v", err)
+	}
+}
+
+func TestCapabilityEmptySecretFailsBeforeTransport(t *testing.T) {
+	now := time.Unix(55_000, 0)
+	transport := &fakeTransport{}
+	secrets := &fakeSecrets{data: map[string]string{
+		"provider-user":     "alice",
+		"provider-password": "",
+	}}
+	service := newServiceAt(now, transport, secrets)
+	client, err := service.Issue(validSpec(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body, receipt, err := client.Fetch(context.Background(), "catalog.read", nil)
+	if body != nil || receipt != (Receipt{}) || !errors.Is(err, ErrSecretUnavailable) {
+		t.Fatalf("Fetch = %q, %+v, %v", body, receipt, err)
+	}
+	if len(transport.requests) != 0 {
+		t.Fatalf("empty credential reached transport: %d requests", len(transport.requests))
+	}
+	if strings.Contains(err.Error(), "provider-password") {
+		t.Fatalf("error leaked secret reference: %v", err)
+	}
+}
+
+func TestCapabilityTreatsResolvedSecretMapAsBorrowedReadOnly(t *testing.T) {
+	now := time.Unix(57_000, 0)
+	transport := &fakeTransport{}
+	values := map[string]string{
+		"provider-user":     "alice",
+		"provider-password": "shared-secret",
+	}
+	service := New(transport, &sharedSecrets{values: values})
+	service.now = func() time.Time { return now }
+	client, err := service.Issue(validSpec(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := client.Fetch(context.Background(), "catalog.read", nil); err != nil {
+		t.Fatal(err)
+	}
+	if values["provider-user"] != "alice" || values["provider-password"] != "shared-secret" || len(values) != 2 {
+		t.Fatalf("successful fetch mutated resolver map: %#v", values)
+	}
+
+	transport.fetchErr = errors.New("synthetic transport failure")
+	if _, _, err := client.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrRequestFailed) {
+		t.Fatalf("transport error = %v", err)
+	}
+	if values["provider-user"] != "alice" || values["provider-password"] != "shared-secret" || len(values) != 2 {
+		t.Fatalf("failed fetch mutated resolver map: %#v", values)
+	}
+
+	service.Revoke(client)
+	if _, _, err := client.Fetch(context.Background(), "catalog.read", nil); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("revoked error = %v", err)
+	}
+	if values["provider-user"] != "alice" || values["provider-password"] != "shared-secret" || len(values) != 2 {
+		t.Fatalf("revoked fetch mutated resolver map: %#v", values)
 	}
 }
 

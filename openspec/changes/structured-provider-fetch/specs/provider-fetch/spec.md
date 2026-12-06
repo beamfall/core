@@ -51,4 +51,3 @@ purpose, policy decision, byte count and bounded duration.
 
 - **WHEN** a transport or upstream error embeds a request URL or credential
 - **THEN** the plugin and operator-facing result contains only a typed, fixed failure class
-

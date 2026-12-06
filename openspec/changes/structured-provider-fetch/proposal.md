@@ -36,4 +36,3 @@ from a plugin would expose secrets to plugin diagnostics and weaken Core's SSRF 
   redirects, peer-policy failures, unsupported response shapes and resource-limit breaches fail
   closed without returning upstream detail.
 - Rollback: remove the new capability and transport seam; existing fetch paths are unaffected.
-
