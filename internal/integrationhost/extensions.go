@@ -441,6 +441,10 @@ func (b *LocalExtensionBroker) InvokeExtension(ctx context.Context, req Extensio
 		b.mu.Unlock()
 		return ExtensionInvokeResponse{}, fmt.Errorf("%w: no active binding (%s, %s, %s)", ErrExtensionUnavailable, req.ParentPluginID, req.ExtensionPointID, req.ChildPluginID)
 	}
+	if len(req.Payload) > binding.MaxPayloadBytes {
+		b.mu.Unlock()
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extension request payload %d exceeds ceiling %d", ErrExtensionPolicy, len(req.Payload), binding.MaxPayloadBytes)
+	}
 	invoker := b.invokers[req.ChildPluginID]
 	if invoker == nil {
 		b.mu.Unlock()
@@ -448,10 +452,6 @@ func (b *LocalExtensionBroker) InvokeExtension(ctx context.Context, req Extensio
 	}
 	slotKey := req.ParentPluginID + "\x00" + req.ExtensionPointID
 	sem := b.semaphores[slotKey]
-	if len(req.Payload) > binding.MaxPayloadBytes {
-		b.mu.Unlock()
-		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extension request payload %d exceeds ceiling %d", ErrExtensionPolicy, len(req.Payload), binding.MaxPayloadBytes)
-	}
 	b.activeChildren[req.ChildPluginID]++
 	b.mu.Unlock()
 

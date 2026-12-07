@@ -187,7 +187,7 @@ func (s *Supervisor) selectVersion(handshake handshakeFrame) (negotiationAck, st
 	}
 	return negotiationAck{
 		SelectedVersion: maxVersion,
-		Capabilities:    capabilityIntersection(handshake.Capabilities, s.capabilities),
+		Capabilities:    capabilityIntersection(handshake.Capabilities, s.configuredCapabilities()),
 	}, ""
 }
 

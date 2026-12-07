@@ -145,6 +145,12 @@ func (s *Supervisor) SetCapabilities(caps ...string) {
 	s.capabilities = append([]string(nil), caps...)
 }
 
+func (s *Supervisor) configuredCapabilities() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.capabilities...)
+}
+
 // SetActionTimeout configures the host-side worker-action deadline. Non-positive
 // values restore DefaultActionTimeout. Set it before serving worker requests.
 func (s *Supervisor) SetActionTimeout(timeout time.Duration) {
