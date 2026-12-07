@@ -1,0 +1,216 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+)
+
+const (
+	// RevocationsURL is the default signed author-key revocation list endpoint.
+	RevocationsURL            = "https://registry.beamfall.com/revocations.json"
+	revocationResponseMaxSize = 1 << 20
+)
+
+var (
+	ErrRevocationUnavailable = errors.New("plugin revocation list unavailable")
+	ErrRevocationCorrupt     = errors.New("plugin revocation list integrity failure")
+	ErrRevocationRollback    = errors.New("plugin revocation list version rollback")
+)
+
+// RevocationList is the monotonic author-key revocation payload signed by a
+// trusted registry key.
+type RevocationList struct {
+	Version       int       `json:"version"`
+	IssuedAt      time.Time `json:"issued_at"`
+	RevokedKeyIDs []string  `json:"revoked_key_ids"`
+}
+
+// SignedRevocationList is the wire envelope served at /revocations.json.
+type SignedRevocationList struct {
+	List          RevocationList `json:"list"`
+	RegistryKeyID string         `json:"registry_key_id"`
+	Signature     string         `json:"signature"`
+}
+
+type revocationSigningPayload struct {
+	List          RevocationList `json:"list"`
+	RegistryKeyID string         `json:"registry_key_id"`
+}
+
+// RevocationStatus is the verified revocation list returned by RevocationConsumer.
+type RevocationStatus struct {
+	List  RevocationList
+	Stale bool
+}
+
+// ParseAndVerifyRevocationList strictly parses raw JSON (rejecting duplicate
+// keys, unknown fields, and trailing data) and verifies its Ed25519 signature
+// against roots.Registries.
+func ParseAndVerifyRevocationList(raw []byte, roots PluginTrustRoots) (RevocationList, error) {
+	if err := rejectDuplicateJSONKeys(raw); err != nil {
+		return RevocationList{}, fmt.Errorf("%w: %w", ErrRevocationCorrupt, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var doc SignedRevocationList
+	if err := dec.Decode(&doc); err != nil {
+		return RevocationList{}, fmt.Errorf("%w: %w", ErrRevocationCorrupt, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return RevocationList{}, fmt.Errorf("%w: trailing JSON data", ErrRevocationCorrupt)
+	}
+	if doc.List.Version <= 0 {
+		return RevocationList{}, fmt.Errorf("%w: version must be positive", ErrRevocationCorrupt)
+	}
+	if doc.List.IssuedAt.IsZero() {
+		return RevocationList{}, fmt.Errorf("%w: issued_at is required", ErrRevocationCorrupt)
+	}
+	root, ok := roots.Registries[doc.RegistryKeyID]
+	if !ok || len(root.PublicKey) != ed25519.PublicKeySize {
+		return RevocationList{}, fmt.Errorf("%w: untrusted registry key %q", ErrRevocationCorrupt, doc.RegistryKeyID)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(doc.Signature)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return RevocationList{}, fmt.Errorf("%w: invalid signature encoding", ErrRevocationCorrupt)
+	}
+	canonical, err := canonicalRevocationPayload(doc.List, doc.RegistryKeyID)
+	if err != nil {
+		return RevocationList{}, fmt.Errorf("%w: %w", ErrRevocationCorrupt, err)
+	}
+	if !ed25519.Verify(root.PublicKey, canonical, sig) {
+		return RevocationList{}, fmt.Errorf("%w: signature verification failed", ErrRevocationCorrupt)
+	}
+	return doc.List, nil
+}
+
+func canonicalRevocationPayload(list RevocationList, registryKeyID string) ([]byte, error) {
+	raw, err := json.Marshal(revocationSigningPayload{
+		List:          list,
+		RegistryKeyID: registryKeyID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		return nil, err
+	}
+	return json.Marshal(generic)
+}
+
+// RevocationConsumer fetches, verifies, and atomically caches signed monotonic
+// author-key revocation lists from a registry endpoint.
+type RevocationConsumer struct {
+	url       string
+	cachePath string
+	roots     PluginTrustRoots
+	client    *http.Client
+}
+
+// NewRevocationConsumer builds a RevocationConsumer targeting revocationsURL
+// (defaulting to RevocationsURL when empty).
+func NewRevocationConsumer(revocationsURL, cachePath string, roots PluginTrustRoots) (*RevocationConsumer, error) {
+	target := revocationsURL
+	if target == "" {
+		target = RevocationsURL
+	}
+	cleaned, err := validateRegistryEndpointURL(target)
+	if err != nil {
+		return nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &RevocationConsumer{
+		url:       cleaned,
+		cachePath: cachePath,
+		roots:     roots,
+		client: &http.Client{
+			Transport: transport,
+			Timeout:   10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}, nil
+}
+
+// URL returns the configured revocation list endpoint URL.
+func (c *RevocationConsumer) URL() string {
+	return c.url
+}
+
+// Check fetches the latest revocation list, verifies its signature and version
+// monotonicity against the cached copy, updates the atomic cache on version
+// advance, and falls back to the verified cache (marked Stale) on offline,
+// corrupt, or rollback responses.
+func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error) {
+	cachedRaw, cached, cacheErr := c.loadCache()
+	candidateRaw, err := c.fetch(ctx)
+	if err != nil {
+		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, err)
+	}
+	candidate, err := ParseAndVerifyRevocationList(candidateRaw, c.roots)
+	if err != nil {
+		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, err)
+	}
+	if cachedRaw != nil && candidate.Version < cached.Version {
+		return RevocationStatus{List: cached, Stale: true}, ErrRevocationRollback
+	}
+	if cachedRaw != nil && candidate.Version == cached.Version {
+		return RevocationStatus{List: cached, Stale: false}, cacheErr
+	}
+	if err := writeStateFile(c.cachePath, candidateRaw); err != nil {
+		return RevocationStatus{List: cached, Stale: cachedRaw != nil}, errors.Join(cacheErr, fmt.Errorf("cache plugin revocations: %w", err))
+	}
+	return RevocationStatus{List: candidate, Stale: false}, cacheErr
+}
+
+func (c *RevocationConsumer) loadCache() ([]byte, RevocationList, error) {
+	raw, err := os.ReadFile(c.cachePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, RevocationList{}, nil
+	}
+	if err != nil {
+		return nil, RevocationList{}, fmt.Errorf("read plugin revocation cache: %w", err)
+	}
+	list, err := ParseAndVerifyRevocationList(raw, c.roots)
+	if err != nil {
+		return nil, RevocationList{}, fmt.Errorf("cached revocation list: %w", err)
+	}
+	return raw, list, nil
+}
+
+func (c *RevocationConsumer) fetch(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRevocationUnavailable, err)
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRevocationUnavailable, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: HTTP status %d", ErrRevocationUnavailable, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, revocationResponseMaxSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read response: %v", ErrRevocationUnavailable, err)
+	}
+	if len(raw) > revocationResponseMaxSize {
+		return nil, fmt.Errorf("%w: response exceeds %d bytes", ErrRevocationCorrupt, revocationResponseMaxSize)
+	}
+	return raw, nil
+}

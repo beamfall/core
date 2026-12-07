@@ -936,4 +936,145 @@ describe("Plugins in the Normal view (CORE-1117)", () => {
     act(() => setAdvancedSettings(true));
     expect(screen.getByRole("button", { name: "Details for Bare Plugin" })).toBeVisible();
   });
+
+  it("manages integration worker grants, update source, apply-update, and confirmed disable", async () => {
+    const user = userEvent.setup();
+    act(() => setAdvancedSettings(true));
+
+    const workerBase = {
+      pluginID: "studio-meta",
+      version: "1.2.0",
+      artifactSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      state: "running",
+      lastError: "last sync timed out",
+      installed: true,
+      grants: [
+        {
+          kind: "read-catalog",
+          highRisk: true,
+          approved: false,
+          boundProfileID: "",
+          allLibraries: false,
+        },
+      ],
+      updateSource: {
+        kind: "url",
+        location: "https://plugins.example.invalid/studio-meta.tar.gz",
+        pinKind: "hash",
+        pin: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      },
+      lifecycleActions: ["apply-update", "disable"],
+    };
+
+    vi.mocked(graphql).mockImplementation(async (query: string, vars?: Record<string, unknown>) => {
+      if (query.includes("ConsolePluginStanding")) {
+        return {
+          consoleConfig: {
+            plugins: [{ id: "studio-meta", provenance: "Third-Party", trustState: "Trusted" }],
+          },
+        };
+      }
+      if (query.includes("pluginWorker(")) {
+        return { pluginWorker: workerBase };
+      }
+      if (query.includes("approvePluginPermission(")) {
+        return {
+          approvePluginPermission: {
+            ...workerBase,
+            grants: [
+              {
+                kind: "read-catalog",
+                highRisk: true,
+                approved: Boolean(vars?.approved),
+                boundProfileID: String(vars?.boundProfileID ?? ""),
+                allLibraries: Boolean(vars?.allLibraries),
+              },
+            ],
+          },
+        };
+      }
+      if (query.includes("setPluginUpdateSource(")) {
+        return {
+          setPluginUpdateSource: {
+            ...workerBase,
+            updateSource: {
+              kind: String(vars?.kind ?? ""),
+              location: String(vars?.location ?? ""),
+              pinKind: String(vars?.pinKind ?? ""),
+              pin: String(vars?.pin ?? ""),
+            },
+          },
+        };
+      }
+      if (query.includes("runPluginLifecycleAction(")) {
+        return {
+          runPluginLifecycleAction: {
+            ...workerBase,
+            state: vars?.action === "disable" ? "disabled" : "running",
+          },
+        };
+      }
+      return {};
+    });
+
+    renderPanel();
+    await openDetails();
+    await user.click(screen.getByRole("button", { name: "Manage worker" }));
+
+    expect(await screen.findByText("running")).toBeVisible();
+    expect(screen.getByText("last sync timed out")).toBeVisible();
+
+    await user.click(screen.getByRole("switch", { name: "read-catalog" }));
+    await user.click(screen.getByRole("checkbox", { name: "All libraries" }));
+    await user.click(screen.getByRole("button", { name: "Save grant" }));
+
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("approvePluginPermission"),
+        expect.objectContaining({
+          pluginID: "studio-meta",
+          kind: "read-catalog",
+          approved: true,
+          allLibraries: true,
+          boundProfileID: "",
+        }),
+      ),
+    );
+
+    const locInput = screen.getByLabelText("Location");
+    await user.clear(locInput);
+    await user.type(locInput, "/srv/plugins/studio-meta");
+    await user.selectOptions(screen.getByLabelText("Source type"), "folder");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("setPluginUpdateSource"),
+        expect.objectContaining({
+          pluginID: "studio-meta",
+          kind: "folder",
+          location: "/srv/plugins/studio-meta",
+          pinKind: "hash",
+        }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Apply update" }));
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("runPluginLifecycleAction"),
+        expect.objectContaining({ pluginID: "studio-meta", action: "apply-update" }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Disable worker" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Disable worker" }));
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("runPluginLifecycleAction"),
+        expect.objectContaining({ pluginID: "studio-meta", action: "disable" }),
+      ),
+    );
+  });
 });

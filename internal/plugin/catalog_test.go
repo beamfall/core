@@ -239,3 +239,48 @@ func catalogEntry(pluginID string) catalogindex.Entry {
 		DeliveryRef:    "delivery-" + pluginID,
 	}
 }
+
+func TestCatalogConsumerForURLAndCheckAll(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"test": {PublicKey: public}}}
+	raw := signedCatalog(t, private, 3, "music")
+
+	const customURL = "https://plugins.example.invalid/catalog-index.v2.json"
+	consumer, err := NewCatalogConsumerForURL(customURL, filepath.Join(t.TempDir(), "catalog.json"), roots)
+	if err != nil {
+		t.Fatalf("NewCatalogConsumerForURL: %v", err)
+	}
+	if consumer.URL() != customURL {
+		t.Fatalf("URL() = %q, want %q", consumer.URL(), customURL)
+	}
+	consumer.client = &http.Client{Transport: catalogRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != customURL {
+			t.Fatalf("fetched %q, want %q", req.URL.String(), customURL)
+		}
+		return catalogResponse(raw), nil
+	})}
+
+	got, err := consumer.CheckAll(context.Background())
+	if err != nil {
+		t.Fatalf("CheckAll: %v", err)
+	}
+	if got.Stale || len(got.Entries) != 1 || got.Entries[0].PluginID != "music" {
+		t.Fatalf("CheckAll = %#v, want 1 fresh music entry", got)
+	}
+
+	for _, bad := range []string{
+		"",
+		"ftp://plugins.example.invalid/catalog-index.v2.json",
+		"https:///catalog-index.v2.json",
+		"https://user:pass@plugins.example.invalid/catalog-index.v2.json",
+		"https://plugins.example.invalid/catalog-index.v2.json?x=1",
+		"https://plugins.example.invalid/catalog-index.v2.json#frag",
+	} {
+		if _, err := NewCatalogConsumerForURL(bad, filepath.Join(t.TempDir(), "c.json"), roots); err == nil {
+			t.Fatalf("NewCatalogConsumerForURL(%q) succeeded, want error", bad)
+		}
+	}
+}

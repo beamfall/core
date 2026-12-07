@@ -397,6 +397,7 @@ function PluginCard({
           onRunAction={onRunAction}
         />
         <Advanced>
+          <PluginWorkerPanel pluginID={plugin.id} />
           <PluginLifecycle
             plugin={plugin}
             displayLocale={displayLocale}
@@ -926,4 +927,382 @@ function fieldValues(fields: PluginConfigFieldInfo[]): Record<string, string> {
     out[field.name] = field.value ?? field.default ?? "";
   }
   return out;
+}
+
+type PluginWorkerGrant = {
+  kind: string;
+  highRisk: boolean;
+  approved: boolean;
+  boundProfileID?: string | null;
+  allLibraries: boolean;
+};
+
+type PluginWorkerUpdateSource = {
+  kind: string;
+  location: string;
+  pinKind: string;
+  pin: string;
+};
+
+type PluginWorkerInfo = {
+  pluginID: string;
+  version?: string | null;
+  artifactSHA256?: string | null;
+  state: string;
+  lastError?: string | null;
+  installed: boolean;
+  grants: PluginWorkerGrant[];
+  updateSource?: PluginWorkerUpdateSource | null;
+  lifecycleActions: string[];
+};
+
+const WORKER_FIELDS =
+  "pluginID version artifactSHA256 state lastError installed grants { kind highRisk approved boundProfileID allLibraries } updateSource { kind location pinKind pin } lifecycleActions";
+
+const PLUGIN_WORKER_QUERY = `query PluginWorker($pluginID: String!) { pluginWorker(pluginID: $pluginID) { ${WORKER_FIELDS} } }`;
+
+const APPROVE_PLUGIN_PERMISSION_MUTATION = `mutation ApprovePluginPermission($pluginID: String!, $kind: String!, $approved: Boolean!, $allLibraries: Boolean, $boundProfileID: String) { approvePluginPermission(pluginID: $pluginID, kind: $kind, approved: $approved, allLibraries: $allLibraries, boundProfileID: $boundProfileID) { ${WORKER_FIELDS} } }`;
+
+const SET_PLUGIN_UPDATE_SOURCE_MUTATION = `mutation SetPluginUpdateSource($pluginID: String!, $kind: String!, $location: String!, $pinKind: String!, $pin: String!) { setPluginUpdateSource(pluginID: $pluginID, kind: $kind, location: $location, pinKind: $pinKind, pin: $pin) { ${WORKER_FIELDS} } }`;
+
+const RUN_PLUGIN_LIFECYCLE_MUTATION = `mutation RunPluginLifecycle($pluginID: String!, $action: String!) { runPluginLifecycleAction(pluginID: $pluginID, action: $action) { ${WORKER_FIELDS} } }`;
+
+function workerStateTone(state: string): StatusTone {
+  if (state === "running" || state === "ready") return "green";
+  if (state === "failed" || state === "crashed") return "red";
+  if (state === "disabled" || state === "stopped") return "amber";
+  return "neutral";
+}
+
+function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [worker, setWorker] = useState<PluginWorkerInfo | null>(null);
+  const [sourceKind, setSourceKind] = useState("url");
+  const [sourceLocation, setSourceLocation] = useState("");
+  const [pinKind, setPinKind] = useState("hash");
+  const [pinValue, setPinValue] = useState("");
+
+  function applyWorker(next: PluginWorkerInfo) {
+    setWorker(next);
+    setSourceKind(next.updateSource?.kind || "url");
+    setSourceLocation(next.updateSource?.location || "");
+    setPinKind(next.updateSource?.pinKind || "hash");
+    setPinValue(next.updateSource?.pin || "");
+  }
+
+  async function loadWorker() {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      const res = await graphql<{ pluginWorker: PluginWorkerInfo }>(PLUGIN_WORKER_QUERY, {
+        pluginID,
+      });
+      applyWorker(res.pluginWorker);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function toggleOpen() {
+    const next = !open;
+    setOpen(next);
+    if (next && !worker && !loading) {
+      void loadWorker();
+    }
+  }
+
+  async function saveGrant(
+    kind: string,
+    approved: boolean,
+    allLibraries: boolean,
+    boundProfileID: string,
+  ) {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const res = await graphql<{ approvePluginPermission: PluginWorkerInfo }>(
+        APPROVE_PLUGIN_PERMISSION_MUTATION,
+        {
+          pluginID,
+          kind,
+          approved,
+          allLibraries,
+          boundProfileID: allLibraries ? "" : boundProfileID.trim(),
+        },
+      );
+      applyWorker(res.approvePluginPermission);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveUpdateSource() {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const res = await graphql<{ setPluginUpdateSource: PluginWorkerInfo }>(
+        SET_PLUGIN_UPDATE_SOURCE_MUTATION,
+        {
+          pluginID,
+          kind: sourceKind,
+          location: sourceLocation.trim(),
+          pinKind,
+          pin: pinValue.trim(),
+        },
+      );
+      applyWorker(res.setPluginUpdateSource);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runLifecycle(action: "apply-update" | "disable") {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const res = await graphql<{ runPluginLifecycleAction: PluginWorkerInfo }>(
+        RUN_PLUGIN_LIFECYCLE_MUTATION,
+        { pluginID, action },
+      );
+      applyWorker(res.runPluginLifecycleAction);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Fieldset title="pluginWorkerHeading">
+      <div className="space-y-3">
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            aria-expanded={open}
+            onClick={toggleOpen}
+          >
+            {t("pluginWorkerToggle")}
+          </Button>
+        </div>
+
+        {open && (
+          <div className="space-y-4">
+            {loading && <p className="console-control-help">{t("pluginWorkerLoading")}</p>}
+            {loadFailed && (
+              <p role="alert" className="text-xs text-[var(--state-danger)]">
+                {t("pluginWorkerError")}
+              </p>
+            )}
+            {!loading && !loadFailed && worker && !worker.installed && (
+              <p className="console-control-help">{t("pluginWorkerUnavailable")}</p>
+            )}
+            {!loading && !loadFailed && worker && worker.installed && (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span>{t("pluginWorkerState")}:</span>
+                  <StatusChip tone={workerStateTone(worker.state)}>{worker.state}</StatusChip>
+                  {worker.version && (
+                    <span className="text-muted-foreground">
+                      {t("pluginWorkerVersion")}: {worker.version}
+                    </span>
+                  )}
+                </div>
+                {worker.lastError && (
+                  <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
+                    {worker.lastError}
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  <div className="console-control-label">{t("pluginWorkerGrantsHeading")}</div>
+                  {worker.grants.length === 0 ? (
+                    <p className="console-control-help">{t("pluginWorkerGrantsEmpty")}</p>
+                  ) : (
+                    worker.grants.map((grant) => (
+                      <WorkerGrantRow
+                        key={grant.kind}
+                        grant={grant}
+                        busy={busy}
+                        onSave={saveGrant}
+                      />
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                  <div className="console-control-label">{t("pluginWorkerUpdateHeading")}</div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="space-y-1 text-xs">
+                      <span className="block text-muted-foreground">
+                        {t("pluginWorkerUpdateKind")}
+                      </span>
+                      <select
+                        aria-label={t("pluginWorkerUpdateKind")}
+                        value={sourceKind}
+                        onChange={(e) => setSourceKind(e.target.value)}
+                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                      >
+                        <option value="url">url</option>
+                        <option value="folder">folder</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="block text-muted-foreground">
+                        {t("pluginWorkerUpdateLocation")}
+                      </span>
+                      <Input
+                        aria-label={t("pluginWorkerUpdateLocation")}
+                        value={sourceLocation}
+                        onChange={(e) => setSourceLocation(e.target.value)}
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="block text-muted-foreground">
+                        {t("pluginWorkerUpdatePinKind")}
+                      </span>
+                      <select
+                        aria-label={t("pluginWorkerUpdatePinKind")}
+                        value={pinKind}
+                        onChange={(e) => setPinKind(e.target.value)}
+                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                      >
+                        <option value="hash">hash</option>
+                        <option value="signing-key">signing-key</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="block text-muted-foreground">
+                        {t("pluginWorkerUpdatePin")}
+                      </span>
+                      <Input
+                        aria-label={t("pluginWorkerUpdatePin")}
+                        value={pinValue}
+                        onChange={(e) => setPinValue(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || !sourceLocation.trim() || !pinValue.trim()}
+                      onClick={() => void saveUpdateSource()}
+                    >
+                      {t("pluginWorkerUpdateSave")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void runLifecycle("apply-update")}
+                    >
+                      {t("pluginWorkerApplyUpdate")}
+                    </Button>
+                    <ConfirmButton
+                      size="sm"
+                      variant="destructive"
+                      label={t("pluginWorkerDisable")}
+                      confirm="pluginWorkerDisableConfirm"
+                      disabled={busy}
+                      onConfirm={() => runLifecycle("disable")}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+            {actionFailed && (
+              <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
+                {t("pluginWorkerActionFailed")}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </Fieldset>
+  );
+}
+
+function WorkerGrantRow({
+  grant,
+  busy,
+  onSave,
+}: {
+  grant: PluginWorkerGrant;
+  busy: boolean;
+  onSave: (
+    kind: string,
+    approved: boolean,
+    allLibraries: boolean,
+    boundProfileID: string,
+  ) => Promise<void>;
+}) {
+  const t = useT();
+  const [approved, setApproved] = useState(grant.approved);
+  const [allLibraries, setAllLibraries] = useState(grant.allLibraries);
+  const [boundProfileID, setBoundProfileID] = useState(grant.boundProfileID ?? "");
+
+  return (
+    <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium">{grant.kind}</span>
+          <StatusChip tone={grant.approved ? "green" : "amber"}>
+            {grant.approved ? t("pluginWorkerGrantApproved") : t("pluginWorkerGrantPending")}
+          </StatusChip>
+        </div>
+        <div className="flex items-center gap-2">
+          <Switch aria-label={grant.kind} checked={approved} onCheckedChange={setApproved} />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void onSave(grant.kind, approved, allLibraries, boundProfileID)}
+          >
+            {t("pluginWorkerGrantSave")}
+          </Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <label className="flex items-center gap-1.5">
+          <input
+            type="checkbox"
+            checked={allLibraries}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setAllLibraries(next);
+              if (next) setBoundProfileID("");
+            }}
+          />
+          <span>{t("pluginWorkerGrantAllLibraries")}</span>
+        </label>
+        <Input
+          aria-label={`${grant.kind} ${t("pluginWorkerGrantProfileID")}`}
+          placeholder={t("pluginWorkerGrantProfileID")}
+          value={boundProfileID}
+          onChange={(e) => {
+            const next = e.target.value;
+            setBoundProfileID(next);
+            if (next.trim() !== "") setAllLibraries(false);
+          }}
+          className="h-7 max-w-48 text-xs"
+        />
+      </div>
+    </div>
+  );
 }
