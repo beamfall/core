@@ -196,6 +196,23 @@ func clearOIDCStateCookie(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func oidcWantsHTMLRedirect(r *http.Request) bool {
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "text/html") && !strings.Contains(accept, "application/json")
+}
+
+func writeOIDCCallbackError(w http.ResponseWriter, r *http.Request, status int, msg, code string, cause error) {
+	if oidcWantsHTMLRedirect(r) {
+		http.Redirect(w, r, "/web/enroll?oidc_error="+code, http.StatusSeeOther)
+		return
+	}
+	if cause != nil {
+		writeErrorCause(w, r, status, msg, cause)
+		return
+	}
+	writeError(w, r, status, msg)
+}
+
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	clearOIDCStateCookie(w, r)
@@ -204,70 +221,70 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.oidc == nil {
-		writeError(w, r, http.StatusServiceUnavailable, "OIDC sign-in is not configured")
+		writeOIDCCallbackError(w, r, http.StatusServiceUnavailable, "OIDC sign-in is not configured", "unconfigured", nil)
 		return
 	}
 
 	q := r.URL.Query()
 	if strings.TrimSpace(q.Get("error")) != "" {
-		writeError(w, r, http.StatusUnauthorized, "OIDC provider refused sign-in")
+		writeOIDCCallbackError(w, r, http.StatusUnauthorized, "OIDC provider refused sign-in", "refused", nil)
 		return
 	}
 	code := strings.TrimSpace(q.Get("code"))
 	state := strings.TrimSpace(q.Get("state"))
 	if code == "" || state == "" {
-		writeError(w, r, http.StatusBadRequest, "missing OIDC authorization code or state")
+		writeOIDCCallbackError(w, r, http.StatusBadRequest, "missing OIDC authorization code or state", "failed", nil)
 		return
 	}
 	cookie, err := r.Cookie(oidcStateCookieName)
 	if err != nil || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(state)) != 1 {
-		writeError(w, r, http.StatusUnauthorized, "OIDC state mismatch")
+		writeOIDCCallbackError(w, r, http.StatusUnauthorized, "OIDC state mismatch", "failed", nil)
 		return
 	}
 	tx, err := s.oidc.txs.Consume(state)
 	if err != nil {
 		if errors.Is(err, oidc.ErrExpiredTransaction) {
-			writeError(w, r, http.StatusUnauthorized, "OIDC login transaction expired")
+			writeOIDCCallbackError(w, r, http.StatusUnauthorized, "OIDC login transaction expired", "expired", nil)
 			return
 		}
-		writeError(w, r, http.StatusUnauthorized, "invalid OIDC login transaction")
+		writeOIDCCallbackError(w, r, http.StatusUnauthorized, "invalid OIDC login transaction", "failed", nil)
 		return
 	}
 
 	meta, verifier, err := s.oidc.discoveryAndVerifier(r.Context())
 	if err != nil {
-		writeErrorCause(w, r, http.StatusBadGateway, "OIDC discovery failed", err)
+		writeOIDCCallbackError(w, r, http.StatusBadGateway, "OIDC discovery failed", "failed", err)
 		return
 	}
 	tok, err := oidc.ExchangeCode(r.Context(), s.oidc.httpClient, s.oidc.cfg, meta, code, tx)
 	if err != nil {
-		writeErrorCause(w, r, http.StatusUnauthorized, "OIDC authorization code exchange failed", err)
+		writeOIDCCallbackError(w, r, http.StatusUnauthorized, "OIDC authorization code exchange failed", "failed", err)
 		return
 	}
 	claims, err := verifier.VerifyIDToken(r.Context(), tok.IDToken, tx.Nonce)
 	if err != nil {
-		writeErrorCause(w, r, http.StatusUnauthorized, "OIDC ID token verification failed", err)
+		writeOIDCCallbackError(w, r, http.StatusUnauthorized, "OIDC ID token verification failed", "failed", err)
 		return
 	}
 	subjectKey, err := oidc.SubjectKey(claims.Issuer, claims.Subject)
 	if err != nil {
-		writeErrorCause(w, r, http.StatusUnauthorized, "invalid OIDC subject claims", err)
+		writeOIDCCallbackError(w, r, http.StatusUnauthorized, "invalid OIDC subject claims", "failed", err)
 		return
 	}
 
 	deviceID, err := randomHexToken("dev-oidc", 16)
 	if err != nil {
-		writeErrorCause(w, r, http.StatusInternalServerError, "could not generate OIDC device ID", err)
+		writeOIDCCallbackError(w, r, http.StatusInternalServerError, "could not generate OIDC device ID", "failed", err)
 		return
 	}
 	sessionID, err := randomHexToken("sess-oidc", 24)
 	if err != nil {
-		writeErrorCause(w, r, http.StatusInternalServerError, "could not generate OIDC session ID", err)
+		writeOIDCCallbackError(w, r, http.StatusInternalServerError, "could not generate OIDC session ID", "failed", err)
 		return
 	}
 	deviceSecret, err := randomSecretToken(32)
 	if err != nil {
-		writeErrorCause(w, r, http.StatusInternalServerError, "could not generate OIDC device secret", err)
+		writeOIDCCallbackError(w, r, http.StatusInternalServerError, "could not generate OIDC device secret", "failed", err)
 		return
 	}
 
@@ -280,11 +297,11 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrOIDCSubjectNotFound):
-			writeError(w, r, http.StatusForbidden, "OIDC identity is not linked to any Beamfall profile")
+			writeOIDCCallbackError(w, r, http.StatusForbidden, "OIDC identity is not linked to any Beamfall profile", "not_linked", nil)
 		case errors.Is(err, store.ErrProfileDisabled):
-			writeError(w, r, http.StatusForbidden, "linked profile is disabled")
+			writeOIDCCallbackError(w, r, http.StatusForbidden, "linked profile is disabled", "disabled", nil)
 		default:
-			writeErrorCause(w, r, http.StatusInternalServerError, "could not enroll OIDC web session", err)
+			writeOIDCCallbackError(w, r, http.StatusInternalServerError, "could not enroll OIDC web session", "failed", err)
 		}
 		return
 	}
@@ -295,6 +312,10 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	expiresAt := sess.ExpiresAt.UTC().Format(time.RFC3339)
 	setWebSignInCookies(w, r, string(sess.ID), expiresAt, string(sess.DeviceID), deviceSecret)
+	if oidcWantsHTMLRedirect(r) {
+		http.Redirect(w, r, "/web/", http.StatusSeeOther)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{
 		"deviceID":         string(sess.DeviceID),
 		"profileID":        string(profile.ID),

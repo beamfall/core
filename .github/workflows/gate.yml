@@ -40,6 +40,7 @@ jobs:
     outputs:
       has_promoted: ${{ steps.race-plan.outputs.has_promoted }}
       use_corvint: ${{ steps.race-plan.outputs.use_corvint }}
+      has_web_changes: ${{ steps.race-plan.outputs.has_web_changes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
         with:
@@ -137,16 +138,25 @@ jobs:
           mkdir -p "$plan_dir"
           EXPLAIN=1 RACE_SHORT_USE_CORVINT=1 AGENT_EVIDENCE_DIR="$plan_dir" \
             GATE_DIFF_BASE="$base" GATE_DIFF_HEAD="$head" script/race-test.sh short
-          python3 - "${plan_dir}/race-short-discovery.json" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" <<'PY'
-          import json, sys
-          disc_path, out_path, summary_path = sys.argv[1:]
+          python3 - "${plan_dir}/race-short-discovery.json" "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY" "$base" "$head" <<'PY'
+          import json, subprocess, sys
+          disc_path, out_path, summary_path, base, head = sys.argv[1:]
           rec = json.load(open(disc_path, encoding="utf-8"))
           promoted_count = rec.get("promoted_count", 0)
           has_promoted = "true" if promoted_count > 0 else "false"
           use_corvint = "1" if len(rec.get("sliced_packages", [])) > 0 else "0"
+          if base:
+              web_diff = subprocess.check_output(
+                  ["git", "diff", "--name-only", base, head, "--", "internal/web/app"],
+                  text=True,
+              ).strip()
+              has_web = "true" if web_diff else "false"
+          else:
+              has_web = "true"
           with open(out_path, "a", encoding="utf-8") as out:
               out.write(f"has_promoted={has_promoted}\n")
               out.write(f"use_corvint={use_corvint}\n")
+              out.write(f"has_web_changes={has_web}\n")
           with open(summary_path, "a", encoding="utf-8") as summary:
               summary.write("### Race plan\n")
               summary.write(f"- Scope: `{rec.get('scope')}` (corvint: `{rec.get('corvint_scope')}`)\n")
@@ -154,6 +164,7 @@ jobs:
               summary.write(f"- Runnable packages: {rec.get('runnable_count', 0)}\n")
               summary.write(f"- Corvint-sliced packages: `{', '.join(rec.get('sliced_packages', [])) or 'none'}`\n")
               summary.write(f"- Promoted packages ({promoted_count}): `{', '.join(rec.get('promoted_packages', [])) or 'none'}`\n")
+              summary.write(f"- Web app changes: `{has_web}`\n")
           PY
 
   race:
@@ -336,25 +347,77 @@ jobs:
           done
           exit "$rc"
 
+  web-app:
+    needs:
+      - gate
+    if: needs.gate.outputs.has_web_changes == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: internal/web/app/package-lock.json
+      - name: Install web app dependencies
+        working-directory: internal/web/app
+        run: npm ci --no-audit --no-fund
+      - name: Check, typecheck, test, and build web app
+        working-directory: internal/web/app
+        run: |
+          set -o pipefail
+          run_step() {
+            local name="$1"; shift
+            local log="${RUNNER_TEMP}/web-app-${name}.log"
+            local rc=0
+            "$@" 2>&1 | tee "$log" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              return 0
+            fi
+            {
+              echo "### web-app ${name} failure"
+              echo '```'
+              tail -n 60 "$log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            grep -v 'ExperimentalWarning:' "$log" | grep -E '(^[^[:space:]].*:[0-9]+|format ━|organizeImports|lint/|ERROR|FAIL|×|AssertionError|TS[0-9]{4}|error |^[+-] )' | head -n 20 | while IFS= read -r line; do
+              echo "::error title=web-app ${name} failure::${line}"
+            done
+            return "$rc"
+          }
+          run_step check npm run check
+          run_step typecheck npm run typecheck
+          run_step test npm test
+          run_step build npm run build
+
   gate-aggregate:
     runs-on: ubuntu-latest
     needs:
       - gate
       - race
       - race-promoted
+      - web-app
     if: ${{ always() && !cancelled() }}
     env:
       GATE_RESULT: ${{ needs.gate.result }}
       RACE_RESULT: ${{ needs.race.result }}
       RACE_PROMOTED_RESULT: ${{ needs.race-promoted.result }}
+      WEB_APP_RESULT: ${{ needs.web-app.result }}
     steps:
       - name: aggregate gate status
         run: |
-          echo "gate=${GATE_RESULT} race=${RACE_RESULT} race-promoted=${RACE_PROMOTED_RESULT}"
+          echo "gate=${GATE_RESULT} race=${RACE_RESULT} race-promoted=${RACE_PROMOTED_RESULT} web-app=${WEB_APP_RESULT}"
           if [ "$GATE_RESULT" != "success" ] || [ "$RACE_RESULT" != "success" ]; then
             exit 1
           fi
           case "$RACE_PROMOTED_RESULT" in
+            success|skipped) ;;
+            *) exit 1 ;;
+          esac
+          case "$WEB_APP_RESULT" in
             success|skipped) ;;
             *) exit 1 ;;
           esac

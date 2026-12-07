@@ -366,6 +366,20 @@ describe("ProfileSettingsPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("turns auto-reclaim watched Offline Packs on and clears it when turned off", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const reclaim = await screen.findByRole("switch", {
+      name: "Auto-reclaim watched Offline Packs",
+    });
+    expect(reclaim).not.toBeChecked();
+    await user.click(reclaim);
+    expect(setClientPref).toHaveBeenCalledWith("profile.offline-pack-reclaim-watched", "on");
+    await user.click(reclaim);
+    expect(setClientPref).toHaveBeenCalledWith("profile.offline-pack-reclaim-watched", "");
+  });
+
   it("shows only the ADR-0082 §37 harmless subset for a managed Profile and shows the managed note", async () => {
     setProfileKind("managed");
     renderPage();
@@ -383,6 +397,7 @@ describe("ProfileSettingsPage", () => {
     expect(screen.queryByRole("switch", { name: "Play intros and previews first" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Hide watched" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Hide details of unwatched items" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Auto-reclaim watched Offline Packs" })).toBeNull();
     expect(screen.queryByLabelText("Theme")).toBeNull();
     expect(screen.queryByLabelText("Color scheme")).toBeNull();
     expect(screen.queryByRole("group", { name: "Colour" })).toBeNull();

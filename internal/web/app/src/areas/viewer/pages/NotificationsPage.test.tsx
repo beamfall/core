@@ -80,6 +80,8 @@ const idleParty: WatchPartyState = {
   isHost: false,
   lead: false,
   leadOffer: null,
+  joinCode: "",
+  joinCodeExpiresAtMS: 0,
   timeline: null,
   members: [],
   invited: [],

@@ -594,6 +594,20 @@ export function ProfileSettingsPage() {
                 />
                 <span className="text-sm text-[var(--text-muted)]">{t("spoilerGuardLead")}</span>
               </div>
+              <div className="settings-row flex flex-col gap-1">
+                <ToggleRow
+                  labelKey="offlinePackReclaimWatched"
+                  checked={prefs.offlinePackReclaimWatched}
+                  onChange={(on) =>
+                    void persist(PREF_KEYS.offlinePackReclaimWatched, encodeBool(on), {
+                      offlinePackReclaimWatched: on,
+                    })
+                  }
+                />
+                <span className="text-sm text-[var(--text-muted)]">
+                  {t("offlinePackReclaimWatchedLead")}
+                </span>
+              </div>
               <HiddenItemsRow />
             </CollapsibleCard>
           </section>

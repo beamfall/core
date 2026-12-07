@@ -15,6 +15,9 @@ import {
   endParty,
   followLeadParty,
   inviteToParty,
+  issuePartyJoinCode,
+  joinWatchPartyWithCode,
+  revokePartyJoinCode,
   type WatchPartyState,
 } from "./watchPartyStore";
 
@@ -23,6 +26,14 @@ let storeParty: WatchPartyState;
 
 vi.mock("./watchPartyStore", () => ({
   inviteToParty: vi.fn(async () => true),
+  issuePartyJoinCode: vi.fn(async () => ({ partyID: "p1", code: "ABCDEF", expiresAtMS: 60_000 })),
+  joinWatchPartyWithCode: vi.fn(async () => "m1"),
+  normalizeWatchPartyCode: (raw: string) =>
+    raw
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 6),
+  revokePartyJoinCode: vi.fn(async () => true),
   endParty: vi.fn(async () => {}),
   decidePartyRequest: vi.fn(async () => true),
   clearWatchPartyNotice: vi.fn(),
@@ -36,6 +47,8 @@ const idle: WatchPartyState = {
   isHost: false,
   lead: false,
   leadOffer: null,
+  joinCode: "",
+  joinCodeExpiresAtMS: 0,
   timeline: null,
   members: [],
   invited: [],
@@ -52,6 +65,9 @@ beforeEach(() => {
   vi.mocked(endParty).mockClear();
   vi.mocked(decidePartyRequest).mockClear();
   vi.mocked(followLeadParty).mockClear();
+  vi.mocked(issuePartyJoinCode).mockClear();
+  vi.mocked(joinWatchPartyWithCode).mockClear();
+  vi.mocked(revokePartyJoinCode).mockClear();
   setDisplayTrimMS(0);
 });
 
@@ -273,6 +289,74 @@ describe("WatchPartyPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Watch Party works on your home network only.",
     );
+  });
+
+  it("lets a guest join a party by 6-character code and notifies caller", async () => {
+    const onOpenChange = vi.fn();
+    const onLeave = vi.fn(async () => {});
+    const onJoinedMedia = vi.fn();
+    render(
+      <I18nProvider>
+        <WatchPartyPanel
+          party={idle}
+          open
+          onOpenChange={onOpenChange}
+          onStart={vi.fn(async () => true)}
+          onLeave={onLeave}
+          onJoinedMedia={onJoinedMedia}
+        />
+      </I18nProvider>,
+    );
+
+    const codeInput = screen.getByLabelText("Join with a code");
+    await userEvent.type(codeInput, "ab-cd23");
+    expect(codeInput).toHaveValue("ABCD23");
+    await userEvent.click(screen.getByRole("button", { name: "Join" }));
+    expect(joinWatchPartyWithCode).toHaveBeenCalledWith("ABCD23");
+    expect(onJoinedMedia).toHaveBeenCalledWith("m1");
+  });
+
+  it("lets a host create, rotate, and revoke a Watch Party join code", async () => {
+    const { rerender } = render(
+      <I18nProvider>
+        <WatchPartyPanel
+          party={{ ...idle, status: "active", partyID: "p1", isHost: true, members: ["Host"] }}
+          open
+          onOpenChange={vi.fn()}
+          onStart={vi.fn(async () => true)}
+          onLeave={vi.fn(async () => {})}
+        />
+      </I18nProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Create join code" }));
+    expect(issuePartyJoinCode).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <I18nProvider>
+        <WatchPartyPanel
+          party={{
+            ...idle,
+            status: "active",
+            partyID: "p1",
+            isHost: true,
+            joinCode: "K7M9QP",
+            joinCodeExpiresAtMS: 90_000,
+            members: ["Host"],
+          }}
+          open
+          onOpenChange={vi.fn()}
+          onStart={vi.fn(async () => true)}
+          onLeave={vi.fn(async () => {})}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("K7M9QP")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "New code" }));
+    expect(issuePartyJoinCode).toHaveBeenCalledTimes(2);
+    await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(revokePartyJoinCode).toHaveBeenCalledTimes(1);
   });
 });
 

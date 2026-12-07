@@ -326,4 +326,100 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 	if unlinkedCbRec.Code != http.StatusForbidden {
 		t.Fatalf("unlinked subject callback status = %d, want 403: %s", unlinkedCbRec.Code, unlinkedCbRec.Body.String())
 	}
+
+	// Browser navigations (Accept: text/html) redirect to /web/enroll?oidc_error=not_linked on unlinked subject.
+	startReq3 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{}`)))
+	startReq3.RemoteAddr = "127.0.0.1:12345"
+	startReq3.Header.Set(auth.CSRFHeader, "1")
+	startRec3 := httptest.NewRecorder()
+	srv.ServeHTTP(startRec3, startReq3)
+	if startRec3.Code != http.StatusOK {
+		t.Fatalf("start3 status = %d, want 200", startRec3.Code)
+	}
+	var startBody3 struct {
+		AuthorizationURL string `json:"authorizationURL"`
+		State            string `json:"state"`
+	}
+	if err := json.Unmarshal(startRec3.Body.Bytes(), &startBody3); err != nil {
+		t.Fatalf("decode start3: %v", err)
+	}
+	parsedAuthURL3, _ := url.Parse(startBody3.AuthorizationURL)
+	lastNonce = parsedAuthURL3.Query().Get("nonce")
+	var stateCookie3 *http.Cookie
+	for _, c := range startRec3.Result().Cookies() {
+		if c.Name == oidcStateCookieName {
+			stateCookie3 = c
+		}
+	}
+	htmlUnlinked := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?code=user-alice&state="+url.QueryEscape(startBody3.State), nil)
+	htmlUnlinked.RemoteAddr = "127.0.0.1:12345"
+	htmlUnlinked.Header.Set("Accept", "text/html,application/xhtml+xml")
+	htmlUnlinked.AddCookie(stateCookie3)
+	htmlUnlinkedRec := httptest.NewRecorder()
+	srv.ServeHTTP(htmlUnlinkedRec, htmlUnlinked)
+	if htmlUnlinkedRec.Code != http.StatusSeeOther || htmlUnlinkedRec.Header().Get("Location") != "/web/enroll?oidc_error=not_linked" {
+		t.Fatalf("browser unlinked callback = %d location=%q, want 303 /web/enroll?oidc_error=not_linked", htmlUnlinkedRec.Code, htmlUnlinkedRec.Header().Get("Location"))
+	}
+
+	// Browser refusal redirects with oidc_error=refused.
+	htmlRefused := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?error=access_denied", nil)
+	htmlRefused.RemoteAddr = "127.0.0.1:12345"
+	htmlRefused.Header.Set("Accept", "text/html")
+	htmlRefusedRec := httptest.NewRecorder()
+	srv.ServeHTTP(htmlRefusedRec, htmlRefused)
+	if htmlRefusedRec.Code != http.StatusSeeOther || htmlRefusedRec.Header().Get("Location") != "/web/enroll?oidc_error=refused" {
+		t.Fatalf("browser refused callback = %d location=%q, want 303 /web/enroll?oidc_error=refused", htmlRefusedRec.Code, htmlRefusedRec.Header().Get("Location"))
+	}
+
+	// Browser success redirects to /web/ and sets session cookies.
+	relinkReq := newJSONRequest(http.MethodPost, "/api/web/oidc/links", bytes.NewReader([]byte(`{"profileID":"profile-default","subject":"user-alice"}`)))
+	relinkReq.RemoteAddr = "127.0.0.1:12345"
+	relinkReq.Header.Set(auth.CSRFHeader, "1")
+	authorizeManager(relinkReq)
+	relinkRec := httptest.NewRecorder()
+	srv.ServeHTTP(relinkRec, relinkReq)
+	if relinkRec.Code != http.StatusCreated {
+		t.Fatalf("relink status = %d, want 201", relinkRec.Code)
+	}
+	startReq4 := newJSONRequest(http.MethodPost, "/api/web/oidc/start", bytes.NewReader([]byte(`{}`)))
+	startReq4.RemoteAddr = "127.0.0.1:12345"
+	startReq4.Header.Set(auth.CSRFHeader, "1")
+	startRec4 := httptest.NewRecorder()
+	srv.ServeHTTP(startRec4, startReq4)
+	if startRec4.Code != http.StatusOK {
+		t.Fatalf("start4 status = %d, want 200", startRec4.Code)
+	}
+	var startBody4 struct {
+		AuthorizationURL string `json:"authorizationURL"`
+		State            string `json:"state"`
+	}
+	if err := json.Unmarshal(startRec4.Body.Bytes(), &startBody4); err != nil {
+		t.Fatalf("decode start4: %v", err)
+	}
+	parsedAuthURL4, _ := url.Parse(startBody4.AuthorizationURL)
+	lastNonce = parsedAuthURL4.Query().Get("nonce")
+	var stateCookie4 *http.Cookie
+	for _, c := range startRec4.Result().Cookies() {
+		if c.Name == oidcStateCookieName {
+			stateCookie4 = c
+		}
+	}
+	htmlSuccess := httptest.NewRequest(http.MethodGet, "/api/web/oidc/callback?code=user-alice&state="+url.QueryEscape(startBody4.State), nil)
+	htmlSuccess.RemoteAddr = "127.0.0.1:12345"
+	htmlSuccess.Header.Set("Accept", "text/html,application/xhtml+xml")
+	htmlSuccess.AddCookie(stateCookie4)
+	htmlSuccessRec := httptest.NewRecorder()
+	srv.ServeHTTP(htmlSuccessRec, htmlSuccess)
+	if htmlSuccessRec.Code != http.StatusSeeOther || htmlSuccessRec.Header().Get("Location") != "/web/" {
+		t.Fatalf("browser success callback = %d location=%q, want 303 /web/", htmlSuccessRec.Code, htmlSuccessRec.Header().Get("Location"))
+	}
+	var hasSessionCookie bool
+	for _, c := range htmlSuccessRec.Result().Cookies() {
+		if c.Name == auth.SessionCookie && c.Value != "" {
+			hasSessionCookie = true
+		}
+	}
+	if !hasSessionCookie {
+		t.Fatalf("browser success callback missing session cookie")
+	}
 }

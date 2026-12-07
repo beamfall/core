@@ -1,4 +1,4 @@
-import { Minus, Plus, RotateCcw, Users } from "lucide-react";
+import { Check, Copy, Minus, Plus, RotateCcw, Users } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +17,10 @@ import {
   endParty,
   followLeadParty,
   inviteToParty,
+  issuePartyJoinCode,
+  joinWatchPartyWithCode,
+  normalizeWatchPartyCode,
+  revokePartyJoinCode,
   useWatchPartyState,
   type WatchPartyRequest,
   type WatchPartyState,
@@ -49,23 +53,40 @@ export function WatchPartyPanel({
   onOpenChange,
   onStart,
   onLeave,
+  onJoinedMedia,
 }: {
   party: WatchPartyState;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onStart: (relaxed: boolean, lead?: boolean) => Promise<boolean>;
   onLeave: () => void;
+  onJoinedMedia?: (mediaID: string) => void;
 }) {
   const t = useT();
   const panelID = useId();
   const inputID = useId();
+  const joinCodeID = useId();
   const [name, setName] = useState("");
   const [inviting, setInviting] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
+  const [joiningCode, setJoiningCode] = useState(false);
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [control, setControl] = useState<PartyControl>("relaxed");
   const active = party.status === "active";
   const busy = party.status === "starting" || party.status === "joining";
   const leading = active && party.lead && party.isHost;
   const following = active && party.lead && !party.isHost;
+
+  useEffect(() => {
+    if (!copiedCode) return;
+    const timer = setTimeout(() => setCopiedCode(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedCode]);
+
+  useEffect(() => {
+    if (!party.joinCode) setCopiedCode(false);
+  }, [party.joinCode]);
 
   function start() {
     if (control === "lead") void onStart(false, true);
@@ -78,6 +99,22 @@ export function WatchPartyPanel({
     setInviting(true);
     if (await inviteToParty(name)) setName("");
     setInviting(false);
+  }
+
+  async function joinByCode(event: FormEvent) {
+    event.preventDefault();
+    const code = normalizeWatchPartyCode(joinCode);
+    if (!code || busy || joiningCode) return;
+    setJoiningCode(true);
+    try {
+      const item = await joinWatchPartyWithCode(code);
+      if (item) {
+        setJoinCode("");
+        onJoinedMedia?.(item);
+      }
+    } finally {
+      setJoiningCode(false);
+    }
   }
 
   const error =
@@ -142,6 +179,34 @@ export function WatchPartyPanel({
               <Button size="sm" disabled={busy} onClick={start}>
                 {busy ? t("watchPartyStarting") : t("watchPartyStart")}
               </Button>
+              <form
+                className="flex flex-col gap-1 border-t border-on-scrim/15 pt-3"
+                onSubmit={(event) => void joinByCode(event)}
+              >
+                <label htmlFor={joinCodeID} className="text-on-scrim/75">
+                  {t("watchPartyJoinCodeLabel")}
+                </label>
+                <div className="flex gap-2">
+                  <Input
+                    id={joinCodeID}
+                    value={joinCode}
+                    placeholder={t("watchPartyJoinCodePlaceholder")}
+                    autoComplete="off"
+                    maxLength={7}
+                    className="font-mono uppercase tracking-wider"
+                    disabled={busy || joiningCode}
+                    onChange={(event) => setJoinCode(normalizeWatchPartyCode(event.target.value))}
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    disabled={!normalizeWatchPartyCode(joinCode) || busy || joiningCode}
+                  >
+                    {joiningCode ? t("watchPartyJoining") : t("watchPartyJoinCodeAction")}
+                  </Button>
+                </div>
+              </form>
               {party.leadOffer && !busy && (
                 <div className="flex flex-col gap-2 border-t border-on-scrim/15 pt-3">
                   <p className="m-0 text-on-scrim/75">{t("watchPartyFollowOffer")}</p>
@@ -195,6 +260,80 @@ export function WatchPartyPanel({
                   ))}
                 </ul>
               </div>
+              {party.isHost && (
+                <div className="flex flex-col gap-2 border-t border-on-scrim/15 pt-3">
+                  <h2 className="m-0 text-xs font-medium uppercase tracking-wide text-on-scrim/60">
+                    {t("watchPartyShareCodeHeading")}
+                  </h2>
+                  {party.joinCode ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <code
+                          className="rounded bg-on-scrim/10 px-2 py-1 font-mono text-sm font-semibold tracking-widest text-on-scrim"
+                          data-party-join-code={party.joinCode}
+                        >
+                          {party.joinCode}
+                        </code>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(party.joinCode).catch(() => {});
+                            setCopiedCode(true);
+                          }}
+                        >
+                          {copiedCode ? (
+                            <Check aria-hidden className="size-3.5" />
+                          ) : (
+                            <Copy aria-hidden className="size-3.5" />
+                          )}
+                          {copiedCode ? t("watchPartyJoinCodeCopied") : t("watchPartyJoinCodeCopy")}
+                        </Button>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={codeBusy}
+                          onClick={() => {
+                            setCodeBusy(true);
+                            void issuePartyJoinCode().finally(() => setCodeBusy(false));
+                          }}
+                        >
+                          {t("watchPartyJoinCodeRotate")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={codeBusy}
+                          onClick={() => {
+                            setCodeBusy(true);
+                            void revokePartyJoinCode().finally(() => setCodeBusy(false));
+                          }}
+                        >
+                          {t("watchPartyJoinCodeRevoke")}
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={codeBusy}
+                      onClick={() => {
+                        setCodeBusy(true);
+                        void issuePartyJoinCode().finally(() => setCodeBusy(false));
+                      }}
+                    >
+                      {t("watchPartyJoinCodeCreate")}
+                    </Button>
+                  )}
+                </div>
+              )}
               {party.isHost && party.requests.length > 0 && (
                 <PartyRequests requests={party.requests} />
               )}
