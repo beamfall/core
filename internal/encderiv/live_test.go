@@ -273,7 +273,7 @@ func TestLiveRunStoresUploadsEncrypted(t *testing.T) {
 	}
 	// A restarted encoder re-sends init.mp4: the first copy stays and the run
 	// goes on.
-	if got := f.put(t, liveInitName, []byte("second"), nil); got.status != http.StatusConflict {
+	if got := f.put(t, liveInitName, []byte("second"), nil); got.status != http.StatusNoContent {
 		t.Fatalf("second PUT init: status %d", got.status)
 	}
 	lf, err := f.session.Open(testLiveRung + "/" + liveInitName)
@@ -710,8 +710,8 @@ func TestLiveRunConcurrentSameNameKeepsFirstUpload(t *testing.T) {
 	if status := <-firstDone; status != http.StatusCreated {
 		t.Errorf("first PUT status = %d, want 201", status)
 	}
-	if status := <-secondDone; status != http.StatusConflict {
-		t.Errorf("second PUT status = %d, want 409", status)
+	if status := <-secondDone; status != http.StatusNoContent {
+		t.Errorf("second PUT status = %d, want 204", status)
 	}
 	file, err := f.session.Open(testLiveRung + "/" + liveInitName)
 	if err != nil {
