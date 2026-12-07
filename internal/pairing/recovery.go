@@ -83,13 +83,12 @@ func (s *Service) RenewSession(ctx context.Context, req RenewRequest) (RenewResp
 	}
 	now := s.now()
 	key := setupAttemptKey(req.RemoteAddr)
-	if throttled, err := s.throttledFor(ctx, renewAttemptAction, key, "", now); err != nil {
+	if _, locked, err := s.store.ReserveAuthAttempt(ctx, renewAttemptAction, []string{key}, now, enrollBackoff); err != nil {
 		return RenewResponse{}, err
-	} else if throttled {
+	} else if !locked.IsZero() {
 		return RenewResponse{}, refuse(ErrThrottled, auth.RefusalPairingThrottled)
 	}
 	fail := func(reason auth.RefusalReason) (RenewResponse, error) {
-		_ = s.recordAttemptFor(ctx, renewAttemptAction, key, "", now, false)
 		return RenewResponse{}, refuse(ErrSessionRenewRefused, reason)
 	}
 	device, err := s.store.VerifyDeviceSecret(ctx, deviceID, req.DeviceSecret)

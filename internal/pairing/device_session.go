@@ -199,7 +199,7 @@ func issueRefusalFor(err error, pin string) error {
 		return refuseIssue(IssueReasonSessionReplaced, "")
 	case errors.Is(err, store.ErrDevicePlayerBound):
 		return refuseIssue(IssueReasonDevicePlayerBound, "")
-	case errors.Is(err, store.ErrProfileEntryThrottled):
+	case errors.Is(err, store.ErrProfileEntryThrottled), errors.Is(err, store.ErrCredentialKDFBusy):
 		return refuseIssue(IssueReasonProfilePINThrottled, "")
 	case errors.Is(err, store.ErrProfileDisabled):
 		return refuseIssue(IssueReasonProfileDisabled, auth.RefusalProfileUnavailable)

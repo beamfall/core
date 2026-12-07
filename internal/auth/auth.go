@@ -857,13 +857,13 @@ func (s *Service) AuthenticateIntegrationByName(ctx context.Context, name, crede
 func (s *Service) verifyIntegrationCredential(ctx context.Context, profileID store.ProfileID, credential string, setup bool) error {
 	if setup {
 		err := verifyAdminPasswordKDF(ctx, s.store, credential)
-		if err != nil && !errors.Is(err, store.ErrAdminPasswordMismatch) && !errors.Is(err, store.ErrNoAdminPassword) {
+		if err != nil && !errors.Is(err, store.ErrAdminPasswordMismatch) && !errors.Is(err, store.ErrNoAdminPassword) && !errors.Is(err, store.ErrCredentialKDFBusy) {
 			store.CheckCredentialDecoy(ctx, credential)
 		}
 		return err
 	}
 	err := s.store.VerifyProfileEntryPIN(ctx, profileID, credential)
-	if err != nil && (errors.Is(err, store.ErrMalformedProfileEntryPIN) || !errors.Is(err, store.ErrProfileEntryPINMismatch)) {
+	if err != nil && !errors.Is(err, store.ErrCredentialKDFBusy) && (errors.Is(err, store.ErrMalformedProfileEntryPIN) || !errors.Is(err, store.ErrProfileEntryPINMismatch)) {
 		store.CheckCredentialDecoy(ctx, credential)
 	}
 	return err

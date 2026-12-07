@@ -289,7 +289,7 @@ func (s *Service) Bootstrap(ctx context.Context, req SetupRequest) (SetupRespons
 
 	now := s.now()
 	attemptKey := setupAttemptKey(req.RemoteAddr)
-	if throttled, err := s.throttledFor(ctx, setupAttemptAction, attemptKey, "", now); err != nil {
+	if throttled, err := s.reserveAttemptFor(ctx, setupAttemptAction, attemptKey, "", now); err != nil {
 		return SetupResponse{}, err
 	} else if throttled {
 		return SetupResponse{}, ErrThrottled
@@ -299,14 +299,12 @@ func (s *Service) Bootstrap(ctx context.Context, req SetupRequest) (SetupRespons
 	stored := s.bootstrapToken
 	if stored == "" || s.bootstrapInProgress {
 		s.mu.Unlock()
-		_ = s.recordAttemptFor(ctx, setupAttemptAction, attemptKey, "", now, false)
 		return SetupResponse{}, ErrSetupTokenInvalid
 	}
 	// Constant-time comparison to resist timing attacks on the token. A LAN
 	// claim with no token skips the comparison; a presented token is checked.
 	if (token != "" || !req.LANClaim) && subtle.ConstantTimeCompare([]byte(token), []byte(stored)) != 1 {
 		s.mu.Unlock()
-		_ = s.recordAttemptFor(ctx, setupAttemptAction, attemptKey, "", now, false)
 		return SetupResponse{}, ErrSetupTokenInvalid
 	}
 	s.bootstrapInProgress = true
@@ -566,7 +564,7 @@ func (s *Service) Enroll(ctx context.Context, req EnrollRequest) (EnrollResponse
 	remoteKey := remoteAttemptKey(req.RemoteAddr)
 	if grant, ok := s.demoEnrollment(code); ok {
 		attemptKey := demoAttemptKey(code)
-		if throttled, err := s.throttled(ctx, attemptKey, remoteKey, now); err != nil {
+		if throttled, err := s.reserveAttempt(ctx, attemptKey, remoteKey, now); err != nil {
 			return EnrollResponse{}, err
 		} else if throttled {
 			return EnrollResponse{}, ErrThrottled
@@ -574,14 +572,13 @@ func (s *Service) Enroll(ctx context.Context, req EnrollRequest) (EnrollResponse
 		return s.enrollDemo(ctx, req, grant.ProfileID, now, attemptKey, remoteKey)
 	}
 	attemptKey := codeAttemptKey(code)
-	if throttled, err := s.throttled(ctx, attemptKey, remoteKey, now); err != nil {
+	if throttled, err := s.reserveAttempt(ctx, attemptKey, remoteKey, now); err != nil {
 		return EnrollResponse{}, err
 	} else if throttled {
 		return EnrollResponse{}, ErrThrottled
 	}
 	pending, err := s.store.PairingCode(ctx, code, now)
 	if err != nil {
-		_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 		s.logDenied(ctx, now, store.ActivityEnrollDenied)
 		if errors.Is(err, store.ErrPairingCodeInvalid) {
 			return EnrollResponse{}, ErrInvalidCode
@@ -597,7 +594,6 @@ func (s *Service) Enroll(ctx context.Context, req EnrollRequest) (EnrollResponse
 			return EnrollResponse{}, err
 		}
 		if !cfg.RemoteEnrollmentEnabled {
-			_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 			s.logDenied(ctx, now, store.ActivityEnrollDenied)
 			return EnrollResponse{}, ErrInvalidCode
 		}
@@ -611,7 +607,6 @@ func (s *Service) Enroll(ctx context.Context, req EnrollRequest) (EnrollResponse
 			return EnrollResponse{}, err
 		}
 		if disabled {
-			_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 			_ = s.store.AppendActivity(ctx, store.ActivityEntry{
 				OccurredAt: now.UTC(),
 				Action:     store.ActivityEnrollDenied,
@@ -653,7 +648,6 @@ func (s *Service) Enroll(ctx context.Context, req EnrollRequest) (EnrollResponse
 	}
 	pending, err = s.store.RedeemPairingCode(ctx, code, now, device, session)
 	if err != nil {
-		_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 		s.logDenied(ctx, now, store.ActivityEnrollDenied)
 		if errors.Is(err, store.ErrPairingCodeInvalid) || errors.Is(err, store.ErrProfileDisabled) {
 			return EnrollResponse{}, ErrInvalidCode
@@ -705,7 +699,6 @@ func (s *Service) enrollDemo(ctx context.Context, req EnrollRequest, profileID s
 			return EnrollResponse{}, err
 		}
 		if !cfg.RemoteEnrollmentEnabled {
-			_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 			s.logDenied(ctx, now, store.ActivityEnrollDenied)
 			return EnrollResponse{}, ErrInvalidCode
 		}
@@ -740,7 +733,6 @@ func (s *Service) enrollDemo(ctx context.Context, req EnrollRequest, profileID s
 		ExpiresAt: sessionExpiresAt,
 	}
 	if err := s.store.EnrollDevice(ctx, device, session); err != nil {
-		_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 		s.logDenied(ctx, now, store.ActivityEnrollDenied)
 		if errors.Is(err, store.ErrProfileDisabled) || strings.Contains(err.Error(), "profile not found") {
 			return EnrollResponse{}, ErrInvalidCode
@@ -815,13 +807,12 @@ func (s *Service) Promote(ctx context.Context, scope auth.Scope, req PromoteRequ
 	now := s.now()
 	remoteKey := remoteAttemptKey(req.RemoteAddr)
 	attemptKey := codeAttemptKey(code)
-	if throttled, err := s.throttled(ctx, attemptKey, remoteKey, now); err != nil {
+	if throttled, err := s.reserveAttempt(ctx, attemptKey, remoteKey, now); err != nil {
 		return PromoteResponse{}, err
 	} else if throttled {
 		return PromoteResponse{}, ErrThrottled
 	}
 	fail := func(err error) (PromoteResponse, error) {
-		_ = s.recordAttempt(ctx, attemptKey, remoteKey, now, false)
 		_ = s.store.AppendActivity(ctx, store.ActivityEntry{
 			OccurredAt: now.UTC(),
 			Action:     store.ActivityPromoteDenied,
@@ -884,8 +875,20 @@ func (s *Service) Promote(ctx context.Context, scope auth.Scope, req PromoteRequ
 	}, nil
 }
 
-func (s *Service) throttled(ctx context.Context, attemptKey string, remoteKey string, now time.Time) (bool, error) {
-	return s.throttledFor(ctx, enrollAttemptAction, attemptKey, remoteKey, now)
+func (s *Service) reserveAttempt(ctx context.Context, attemptKey string, remoteKey string, now time.Time) (bool, error) {
+	return s.reserveAttemptFor(ctx, enrollAttemptAction, attemptKey, remoteKey, now)
+}
+
+func (s *Service) reserveAttemptFor(ctx context.Context, action, attemptKey string, remoteKey string, now time.Time) (bool, error) {
+	keys := []string{attemptKey}
+	if remoteKey != "" && remoteKey != attemptKey {
+		keys = append(keys, remoteKey)
+	}
+	_, locked, err := s.store.ReserveAuthAttempt(ctx, action, keys, now.UTC(), enrollBackoff)
+	if err != nil {
+		return false, err
+	}
+	return !locked.IsZero(), nil
 }
 
 func (s *Service) throttledFor(ctx context.Context, action, attemptKey string, remoteKey string, now time.Time) (bool, error) {

@@ -2906,11 +2906,11 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 	attemptKey := pinAttemptKey(targetID, scope.DeviceID)
 	now := time.Now().UTC()
 	if adult {
-		until, err := h.store.AuthBackoffUntil(ctx, profileEntryAttemptAction, attemptKey, now, profileEntryBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, profileEntryAttemptAction, []string{attemptKey}, now, profileEntryBackoff)
 		if err != nil {
 			return SessionInfo{}, err
 		}
-		if now.Before(until) {
+		if !lockedUntil.IsZero() {
 			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 	}
@@ -2920,23 +2920,22 @@ func (h *Handler) switchProfile(ctx context.Context, scope auth.Scope, req reque
 		// after the new binding is durable and before returning it to clients.
 		h.transcodeTerminator.TerminateSession(scope.SessionID)
 	}
-	if adult {
-		recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
+	if adult && switchErr == nil {
+		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
 			OccurredAt: now,
 			Action:     profileEntryAttemptAction,
 			Key:        attemptKey,
-			Success:    switchErr == nil,
-		})
-		if recordErr != nil {
-			if switchErr != nil {
-				return SessionInfo{}, recordErr
-			}
+			Success:    true,
+		}); recordErr != nil {
 			slog.Error("profile entry success attempt append failed", "profile", profileID, "error", recordErr)
 		}
 	}
 	if switchErr != nil {
 		if errors.Is(switchErr, store.ErrNoProfileEntryPIN) || errors.Is(switchErr, store.ErrProfileEntryPINMismatch) {
 			return SessionInfo{}, clientError("profile PIN required")
+		}
+		if errors.Is(switchErr, store.ErrCredentialKDFBusy) {
+			return SessionInfo{}, clientError("profile PIN attempts throttled")
 		}
 		if errors.Is(switchErr, store.ErrProfileDisabled) {
 			return SessionInfo{}, clientError(switchErr.Error())
@@ -4809,24 +4808,19 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 	if fields["reveal"] {
 		now := time.Now().UTC()
 		attemptKey := pinAttemptKey(scope.ProfileID, scope.DeviceID)
-		until, err := h.store.AuthBackoffUntil(ctx, revealAttemptAction, attemptKey, now, revealBackoff)
+		_, lockedUntil, err := h.store.ReserveAuthAttempt(ctx, revealAttemptAction, []string{attemptKey}, now, revealBackoff)
 		if err != nil {
 			return nil, err
 		}
-		if now.Before(until) {
+		if !lockedUntil.IsZero() {
 			return nil, clientError("reveal attempts throttled")
 		}
 		pin := stringVar(req, "pin")
 		verifyErr := h.store.VerifyRevealPIN(ctx, scope.ProfileID, strings.TrimSpace(pin))
-		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
-			OccurredAt: now,
-			Action:     revealAttemptAction,
-			Key:        attemptKey,
-			Success:    verifyErr == nil,
-		}); recordErr != nil {
-			return nil, recordErr
-		}
 		if verifyErr != nil {
+			if errors.Is(verifyErr, store.ErrCredentialKDFBusy) {
+				return nil, clientError("reveal attempts throttled")
+			}
 			if logErr := h.logActivity(ctx, scope, store.ActivityRevealDenied, "", "", ""); logErr != nil {
 				return nil, logErr
 			}
@@ -4834,6 +4828,14 @@ func (h *Handler) revealOps(ctx context.Context, scope auth.Scope, fields map[st
 				return nil, clientError(verifyErr.Error())
 			}
 			return nil, clientError("reveal PIN mismatch")
+		}
+		if recordErr := h.store.RecordAuthAttempt(ctx, store.AuthAttempt{
+			OccurredAt: now,
+			Action:     revealAttemptAction,
+			Key:        attemptKey,
+			Success:    true,
+		}); recordErr != nil {
+			return nil, recordErr
 		}
 		if err := h.whileScopeProfile(ctx, scope, func() error {
 			return h.store.SetSessionRevealed(ctx, scope.SessionID, true)

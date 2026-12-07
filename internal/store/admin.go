@@ -65,7 +65,12 @@ func hashAdminPassword(ctx context.Context, password string, salt []byte) string
 // CheckCredentialDecoy spends the same Argon2id work as an admin password or
 // Profile entry PIN check without reading or accepting any stored credential.
 func CheckCredentialDecoy(ctx context.Context, credential string) {
-	deriveCredentialKey(ctx, credential, nil, revealArgon2Time, revealArgon2Memory, revealArgon2Threads, revealArgon2KeyLen)
+	_ = checkCredentialDecoy(ctx, credential)
+}
+
+func checkCredentialDecoy(ctx context.Context, credential string) error {
+	_, err := deriveCredentialKeyBounded(ctx, credential, nil, revealArgon2Time, revealArgon2Memory, revealArgon2Threads, revealArgon2KeyLen)
+	return err
 }
 
 // seedAdminCredentialTx writes the server admin-credential verifier inside an
@@ -237,13 +242,20 @@ func (s *Store) VerifyAdminPassword(ctx context.Context, password string) error 
 	if errors.Is(err, sql.ErrNoRows) {
 		// Spend the KDF anyway so an unset password costs the same as a wrong
 		// one — no timing oracle distinguishing "not set" from "wrong".
-		CheckCredentialDecoy(ctx, password)
+		if kdfErr := checkCredentialDecoy(ctx, password); kdfErr != nil {
+			return kdfErr
+		}
 		return ErrNoAdminPassword
 	}
 	if err != nil {
 		return err
 	}
-	if subtle.ConstantTimeCompare([]byte(hash), []byte(hashAdminPassword(ctx, password, salt))) != 1 {
+	key, err := deriveCredentialKeyBounded(ctx, password, salt, revealArgon2Time, revealArgon2Memory, revealArgon2Threads, revealArgon2KeyLen)
+	if err != nil {
+		return err
+	}
+	want := adminArgon2Prefix + hex.EncodeToString(key)
+	if subtle.ConstantTimeCompare([]byte(hash), []byte(want)) != 1 {
 		return ErrAdminPasswordMismatch
 	}
 	return nil

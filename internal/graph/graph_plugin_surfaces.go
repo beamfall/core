@@ -66,12 +66,7 @@ func (h *Handler) pluginSurfaceStanding(pluginID string) (officialSigned bool, p
 }
 
 func isAppStoreSafeSurface(pluginID string, officialSigned bool, provenance, trustState, storeSensitivity string) bool {
-	normalizedID := strings.ToLower(strings.TrimSpace(pluginID))
-	if normalizedID == "" || normalizedID == "adult" || normalizedID == "livetv" {
-		return false
-	}
-	sens := strings.ToLower(strings.TrimSpace(storeSensitivity))
-	if sens == "adult" || sens == "acquisition-adjacent" {
+	if strings.TrimSpace(pluginID) == "" || strings.TrimSpace(storeSensitivity) != "" {
 		return false
 	}
 	if !officialSigned {

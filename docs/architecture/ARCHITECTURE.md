@@ -172,6 +172,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `photoexport` | Bulk photo-export job substrate and portable manifest writer | 0045 §2.9 |
 | `playback` | Capability Profiles, `playbackInfo` negotiation, playback/HLS session lifecycle, admission control, and canonical timeline | 0010 |
 | `plugin` | Plugin contract + loader: data-only `Bundle`, strict-YAML parse, validation, composition, and activation state | 0003 |
+| `pluginsurface` | Generic Viewer plugin surface types, caller context, and worker output sanitizers (stdlib only) | 0058 |
 | `producer` | Capability-safe, store-neutral producer staging/job/publication policy: bounded metadata, domain-separated bearer fingerprints, resumable bindings, quota fences, verified idempotent atomic publication seams (CORE-199; dormant until adapters are wired) | — |
 | `proxytee` | Stream-token-gated proxy-tee archive promotion for provisional media | 0052 §2 |
 | `push` | Push-registration seam and no-op stub | 0039 |
@@ -252,6 +253,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `signatureagility` | — (leaf; CORE-3810 canonical container and Ed25519/ML-DSA-65 verification primitives) |
 | `plugin` | `capabilities`, `signatureagility` (package manifests validate capability IDs and may parse the optional signature extension) |
 | `pluginserver` | — (leaf; self-hostable signed plugin registry HTTP server — verifies Schema 2 catalogs, signed monotonic revocations, and SHA-256-checked artifacts under `os.OpenRoot`; stdlib + `plugin-sdk/catalogindex` only) |
+| `pluginsurface` | — (leaf; generic Viewer plugin surface types and sanitizers, stdlib only) |
 | `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |
 | `exportv1` | — (leaf; Beamfall Export Format v1 validator and deterministic package writer; stdlib only) |
 | `searchquery` | — (leaf; shared raw interactive-search text budget; stdlib only, no catalog or transport dependency) |
@@ -280,7 +282,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `offlinepack` | store, auth, streamtoken, encderiv — ADR-0098 area 6: the **generic, domain-agnostic** Offline Pack substrate. Owns pack rows/items, Pack-subject Stream Token grants (a `Grant.PackID`, not a fake Media subject), per-target validation through a `TargetResolver` plugin registry, manifest building (visible-only), and the `http.HandlerFunc` manifest/key serving with the dual revoke/relock/seal byte-denial check. Carries **no** music vocabulary — the Music target resolvers live in the Music plugin, registered via a core adapter. Mounted into `server` via the `SetProxyTee`-style `http.HandlerFunc` seam, so no `server → offlinepack` edge. |
 | `photoexport` | store, photometa — ADR-0045 §2.9 mode 2 (extends the My Data export of ADR-0036): the **bulk photo-export** job substrate. A job-substrate job walks a Custodial Library plane-aware (the global catalog, or a per-Library encrypted DB when Unsealed) and emits every **byte-exact** original plus a portable, Takeout-style sidecar manifest (album membership, EXIF, Location, captions). While `privacy.strip_photo_metadata` is on (CORE-3806), image-class originals go through `photometa` and location fields and memberships are left out of the manifest. Read-only, free (§2.7). Encrypted-Library originals are recovered from at-rest ciphertext through a composition-wired `ByteDecryptor` seam (the same `libencrypt` path the media byte route uses); a Sealed Library is absent until Unsealed. Domain-agnostic (invariant 1) — "album membership" is a generic `(relation, kind, title)` tuple. Wired into the job registry by composition (like `offlinepack.HandleBuildJob`), so no `server → photoexport` edge. The export-time step-up authorization gate is PANEL-18, not this package. |
 | `qbittorrent` | store, jobs, jsonstate |
-| `integrationhost` | causation, store, plugin, signatureagility — ADR-0058/0125 third-party Integration Worker runtime: verifies native worker artifacts by hash/signing key, parses the optional CORE-3810 extension without changing acceptance, launches workers out-of-process behind a narrow local Integration Host API, and enforces the closed permission vocabulary and causation admission. |
+| `integrationhost` | causation, store, plugin, pluginsurface, signatureagility — ADR-0058/0125 third-party Integration Worker runtime: verifies native worker artifacts by hash/signing key, parses the optional CORE-3810 extension without changing acceptance, launches workers out-of-process behind a narrow local Integration Host API, and enforces the closed permission vocabulary and causation admission. |
 | `webhook` | store, jsonstate |
 | `watcher` | store |
 | `schedule` | store |

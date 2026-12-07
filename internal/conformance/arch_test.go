@@ -91,9 +91,10 @@ var archWhitelist = map[string][]string{
 
 	"plugin":          {"capabilities", "signatureagility"}, // near-leaf; package manifests validate capability IDs and may carry the optional CORE-3810 signature extension
 	"pluginserver":    {},                                   // leaf; self-hostable signed plugin registry HTTP server (stdlib + plugin-sdk/catalogindex only)
+	"pluginsurface":   {},                                   // leaf; generic Viewer plugin surface types and sanitizers, stdlib only
 	"qbittorrent":     {"store", "jobs", "jsonstate"},
-	"integrationhost": {"causation", "store", "plugin", "signatureagility"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
-	"webhook":         {"store", "jsonstate"},                               // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
+	"integrationhost": {"causation", "store", "plugin", "pluginsurface", "signatureagility"}, // ADR-0058/0125 third-party Integration Worker runtime: artifact verify, out-of-process supervisor + Host API, grants/lifecycle, and mandatory causation admission before mutation seams. Domain-agnostic; imports store (catalog/event/secret/audit row types), plugin (the closed permission vocabulary), pluginsurface (generic Viewer surface descriptors/sanitizers), and the causation leaf. Reveal/jobs/ingest reach it through consumer-side seams the composition root adapts, so no direct edge.
+	"webhook":         {"store", "jsonstate"},                                                // Webhook Emitter Integration Plugin: consumes the event outbox (ADR-0040 §2.5)
 	"scrape":          {"plugin", "providerfetch"},
 	"remoteart":       {}, // leaf; CORE-2966 registry-gated remote artwork proxy: fetches only server-registered image addresses through a consumer-side egress-guarded fetcher (scrape.Engine, adapted by app)
 

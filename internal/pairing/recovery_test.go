@@ -104,7 +104,9 @@ func TestConcurrentRenewalsConverge(t *testing.T) {
 	service.generateID = func(string) (string, error) {
 		return fmt.Sprintf("session-tab-%d", next.Add(1)), nil
 	}
-	const tabs = 6
+	// Atomic ReserveAuthAttempt admits up to enrollBackoff.FreeAttempts
+	// concurrent unresolved renewals from one source before the first settles.
+	tabs := enrollBackoff.FreeAttempts
 	got := make([]RenewResponse, tabs)
 	errs := make([]error, tabs)
 	var start, done sync.WaitGroup

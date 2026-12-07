@@ -166,6 +166,9 @@ func (s *Store) IssueDeviceSession(ctx context.Context, req IssueDeviceSessionRe
 		}
 		if admitted.verifier != "" {
 			if err := verifyProfileEntryPINVerifier(ctx, admitted.verifier, req.EnterPIN); err != nil {
+				if errors.Is(err, ErrCredentialKDFBusy) {
+					return IssuedDeviceSession{}, err
+				}
 				return IssuedDeviceSession{}, ErrProfileEntryPINMismatch
 			}
 		}
