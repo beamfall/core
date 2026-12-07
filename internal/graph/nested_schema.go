@@ -426,6 +426,8 @@ var resultTypes = map[string]any{
 	"sideloadplugin":                     PluginInstallResultInfo{},
 	"removeinstalledplugin":              PluginInstallResultInfo{},
 	"rollbackplugin":                     PluginInstallResultInfo{},
+	"applystagedplugins":                 PluginHotReloadResultInfo{},
+	"plugindiagnostics":                  []PluginDiagnosticsInfo{},
 	"pluginsurfaces":                     pluginsurface.SurfaceDescriptor{},
 	"pluginsurfacequery":                 pluginsurface.QueryResponse{},
 	"invokepluginsurfaceaction":          pluginsurface.ActionResponse{},

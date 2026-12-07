@@ -251,7 +251,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `conductor` | store (Ambient Group Conductor, ADR-0035 §8 / AV-4: in-memory ephemeral group registry + four-timestamp NTP and drift math; imports `store` only for its id/time types — group state is never persisted, sync signals ride the existing `/api/events` outbox) |
 | `decodeverify` | store, jobs (decode-verify sampling job; FFmpeg remains a consumer-side seam, so there is no direct `ffmpeg` edge) |
 | `signatureagility` | — (leaf; CORE-3810 canonical container and Ed25519/ML-DSA-65 verification primitives) |
-| `plugin` | `capabilities`, `signatureagility` (package manifests validate capability IDs and may parse the optional signature extension) |
+| `plugin` | `capabilities`, `pluginsurface`, `signatureagility`, `skins` (package manifests validate capability IDs, WCAG-2.2 skin contrast, and optional signature extensions; `wasmrt` bridges sanitized viewer surface models) |
 | `pluginserver` | — (leaf; self-hostable signed plugin registry HTTP server — verifies Schema 2 catalogs, signed monotonic revocations, and SHA-256-checked artifacts under `os.OpenRoot`; stdlib + `plugin-sdk/catalogindex` only) |
 | `pluginsurface` | — (leaf; generic Viewer plugin surface types and sanitizers, stdlib only) |
 | `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |

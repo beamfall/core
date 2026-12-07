@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/pluginserver"
+	"github.com/beamfall/core/internal/pluginsurface"
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/beamfall/plugin-sdk/catalogindex"
 )
@@ -752,5 +754,550 @@ func TestHostConcurrencySemaphoreBoundsExecution(t *testing.T) {
 	}
 	if !errors.Is(blockedErr, context.DeadlineExceeded) && !errors.Is(blockedErr, ErrExecutionTimeout) {
 		t.Fatalf("blocked Invoke err = %v, want DeadlineExceeded/ErrExecutionTimeout", blockedErr)
+	}
+}
+
+var (
+	compiledCapOnce sync.Once
+	compiledCapWASM []byte
+	compiledCapErr  error
+)
+
+func compileCapPluginWASM(t *testing.T) []byte {
+	t.Helper()
+	compiledCapOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "wasmrt-cap-*")
+		if err != nil {
+			compiledCapErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		outPath := filepath.Join(dir, "plugin.wasm")
+		srcPath := filepath.Join("testdata", "capplugin", "main.go")
+		cmd := exec.Command("go", "build", "-o", outPath, srcPath)
+		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			compiledCapErr = errors.New("compile capplugin wasip1/wasm guest: " + err.Error() + "\n" + string(out))
+			return
+		}
+		compiledCapWASM, compiledCapErr = os.ReadFile(outPath)
+	})
+	if compiledCapErr != nil {
+		t.Fatal(compiledCapErr)
+	}
+	return compiledCapWASM
+}
+
+type testOutboundProxy struct {
+	mu           sync.Mutex
+	allowedHost  string
+	lastReq      WASMOutboundRequest
+	secretLookup int
+}
+
+func (p *testOutboundProxy) CheckOutbound(_ context.Context, _ string, rawURL string) error {
+	if !strings.Contains(rawURL, p.allowedHost) {
+		return errors.New("origin blocked by policy")
+	}
+	return nil
+}
+
+func (p *testOutboundProxy) RequestOutbound(_ context.Context, _ string, call WASMOutboundRequest) (WASMOutboundResponse, error) {
+	p.mu.Lock()
+	p.lastReq = call
+	p.mu.Unlock()
+	if strings.Contains(call.URL, "fail-secret") {
+		return WASMOutboundResponse{}, errors.New("upstream error with " + call.Headers.Get("Authorization"))
+	}
+	return WASMOutboundResponse{
+		StatusCode: http.StatusOK,
+		Headers:    http.Header{"X-Upstream": []string{"ok"}, "Set-Cookie": []string{"s=1"}},
+		Body:       []byte("echo:" + call.Headers.Get("Authorization") + ":" + call.Headers.Get("X-Guest")),
+	}, nil
+}
+
+type testSecretStore struct {
+	mu      sync.Mutex
+	secrets map[string]string
+	lookups int
+}
+
+func (s *testSecretStore) ResolveSecret(_ context.Context, pluginID sdk.ID, ref string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lookups++
+	val, ok := s.secrets[string(pluginID)+":"+ref]
+	if !ok {
+		return "", errors.New("secret not found")
+	}
+	return val, nil
+}
+
+type testStateStore struct {
+	mu   sync.Mutex
+	data map[string]pluginsurface.StateEntry
+}
+
+func (s *testStateStore) GetPluginState(_ context.Context, pluginID, key string) (pluginsurface.StateEntry, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.data[pluginID+":"+key]
+	return e, ok, nil
+}
+
+func (s *testStateStore) PutPluginState(_ context.Context, pluginID, key string, val json.RawMessage) (pluginsurface.StateEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := pluginsurface.StateEntry{Key: key, Value: append(json.RawMessage(nil), val...), UpdatedAt: time.Now().UTC()}
+	s.data[pluginID+":"+key] = e
+	return e, nil
+}
+
+func (s *testStateStore) DeletePluginState(_ context.Context, pluginID, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.data, pluginID+":"+key)
+	return nil
+}
+
+func (s *testStateStore) ListPluginState(_ context.Context, pluginID, prefix string, limit int) ([]pluginsurface.StateEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []pluginsurface.StateEntry
+	for k, v := range s.data {
+		if strings.HasPrefix(k, pluginID+":"+prefix) {
+			out = append(out, v)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+type testExternalLookup struct {
+	matches map[string]string
+}
+
+func (l testExternalLookup) LookupExternalIDs(_ context.Context, _ string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error) {
+	out := map[string]string{}
+	for _, q := range queries {
+		key := q.Scheme + ":" + q.Value
+		if v, ok := l.matches[key]; ok {
+			out[key] = v
+		}
+	}
+	return out, nil
+}
+
+type testCatalogBridge struct {
+	mu              sync.Mutex
+	wroteMetadata   []string
+	createdCols     []string
+	addedColMedia   []string
+	artworkSlots    []string
+	writtenMarkers  int
+	lastMarkerScope string
+}
+
+func (b *testCatalogBridge) SearchMedia(_ context.Context, _ sdk.ID, _, query string, _ int) ([]CatalogMediaItem, error) {
+	return []CatalogMediaItem{{ID: "media-1", LibraryID: "lib-1", Title: "Match " + query, Year: 2025}}, nil
+}
+
+func (b *testCatalogBridge) GetMedia(_ context.Context, _ sdk.ID, _, mediaID string) (CatalogMediaItem, bool, error) {
+	if mediaID == "media-1" {
+		return CatalogMediaItem{ID: "media-1", LibraryID: "lib-1", Title: "Sample Entry", Year: 2025}, true, nil
+	}
+	return CatalogMediaItem{}, false, nil
+}
+
+func (b *testCatalogBridge) WriteMetadata(_ context.Context, _ sdk.ID, _ string, mediaIDs []string, _ []CatalogMetadataField) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.wroteMetadata = append(b.wroteMetadata, mediaIDs...)
+	return "batch-1", nil
+}
+
+func (b *testCatalogBridge) CreateCollection(_ context.Context, _ sdk.ID, _, libraryID, name string) (CatalogCollection, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.createdCols = append(b.createdCols, name)
+	return CatalogCollection{ID: "col-1", LibraryID: libraryID, Name: name}, nil
+}
+
+func (b *testCatalogBridge) AddCollectionMedia(_ context.Context, _ sdk.ID, _, collectionID string, mediaIDs []string) (CatalogCollection, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.addedColMedia = append(b.addedColMedia, mediaIDs...)
+	return CatalogCollection{ID: collectionID, LibraryID: "lib-1", Name: "Curated Set", ItemCount: len(mediaIDs)}, nil
+}
+
+func (b *testCatalogBridge) SetArtwork(_ context.Context, _ sdk.ID, _, mediaID, slot string, _ []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.artworkSlots = append(b.artworkSlots, mediaID+":"+slot)
+	return nil
+}
+
+func (b *testCatalogBridge) WriteMarkers(_ context.Context, _ sdk.ID, _, mediaID, method string, markers []CatalogMarker) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.writtenMarkers = len(markers)
+	b.lastMarkerScope = mediaID + ":" + method
+	return nil
+}
+
+type testPlaybackBridge struct {
+	mu      sync.Mutex
+	watched map[string]bool
+}
+
+func (p *testPlaybackBridge) ReadPlaybackState(_ context.Context, _ sdk.ID, _, mediaID string) (PlaybackState, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return PlaybackState{
+		MediaID:         mediaID,
+		Found:           true,
+		PositionSeconds: 120,
+		DurationSeconds: 600,
+		Watched:         p.watched[mediaID],
+		PlayCount:       1,
+	}, nil
+}
+
+func (p *testPlaybackBridge) SetWatched(_ context.Context, _ sdk.ID, _, mediaID string, watched bool) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.watched[mediaID] = watched
+	return nil
+}
+
+func TestWASMCapabilitiesWave1AndWave15E2E(t *testing.T) {
+	ctx := context.Background()
+	capWASM := compileCapPluginWASM(t)
+
+	proxy := &testOutboundProxy{allowedHost: "api.example.com"}
+	secrets := &testSecretStore{secrets: map[string]string{
+		"cap-parent:service_token": "SUPER-SECRET-TOKEN",
+		"cap-parent:query_key":     "QUERY-SECRET-KEY",
+		"cap-parent:api_secret":    "ACTION-SECRET",
+	}}
+	stateStore := &testStateStore{data: map[string]pluginsurface.StateEntry{}}
+	extLookup := testExternalLookup{matches: map[string]string{"extdb:999": "media-resolved-999"}}
+	catBridge := &testCatalogBridge{}
+	pbBridge := &testPlaybackBridge{watched: map[string]bool{}}
+
+	host, err := NewHost(ctx, HostOptions{
+		OutboundHTTP:     proxy,
+		Secrets:          secrets,
+		State:            stateStore,
+		ExternalIDLookup: extLookup,
+		Catalog:          catBridge,
+		Playback:         pbBridge,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	parentBundle := testWASMBundle("cap-parent")
+	parentArchive, err := plugin.BuildBFPWithOptions(parentBundle, capWASM, plugin.AllowedBFPCapabilities(), plugin.BFPBuildOptions{
+		ViewerSurfaces: []plugin.ViewerSurfaceSpec{
+			{
+				ID:        "search-panel",
+				Placement: plugin.ViewerSurfacePlacementSearch,
+				Title:     plugin.L("Search Panel"),
+			},
+			{
+				ID:        "detail-panel",
+				Placement: plugin.ViewerSurfacePlacementEntityDetail,
+				Title:     plugin.L("Detail Panel"),
+			},
+			{
+				ID:        "admin-panel",
+				Placement: plugin.ViewerSurfacePlacementWorkflow,
+				Title:     plugin.L("Admin Panel"),
+				AdminOnly: true,
+			},
+		},
+		Outbound: []string{"https://api.example.com"},
+		ExtensionPoints: []plugin.ExtensionPointSpec{{
+			ID:                 "enrich-slot",
+			Interface:          "example.enrich.v1",
+			APIFloor:           "1.0.0",
+			APICeiling:         "2.0.0",
+			DisplayName:        plugin.L("Enrich Slot"),
+			MaxChildren:        4,
+			MaxPayloadBytes:    8192,
+			CallTimeoutSeconds: 5,
+			MaxConcurrentCalls: 2,
+		}},
+		Schedules: []plugin.BFPManifestSchedule{{
+			ID:          "sync-task",
+			DisplayName: "Sync Task",
+			TriggerKind: "every",
+			Interval:    30,
+			Unit:        "minutes",
+		}},
+		EventSubscriptions: []string{"playback.watched", "media.added"},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFPWithOptions parent: %v", err)
+	}
+	parentPkg, err := plugin.ParseBFP(parentArchive)
+	if err != nil {
+		t.Fatalf("ParseBFP parent: %v", err)
+	}
+
+	childBundle := testWASMBundle("cap-child")
+	childArchive, err := plugin.BuildBFPWithOptions(childBundle, capWASM, []string{"extension"}, plugin.BFPBuildOptions{
+		Extends: []plugin.ExtensionBindingSpec{{
+			ParentPluginID:   "cap-parent",
+			ExtensionPointID: "enrich-slot",
+			Interface:        "example.enrich.v1",
+			InterfaceVersion: "1.1.0",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFPWithOptions child: %v", err)
+	}
+	childPkg, err := plugin.ParseBFP(childArchive)
+	if err != nil {
+		t.Fatalf("ParseBFP child: %v", err)
+	}
+
+	// Atomic SyncModules loads both parent and child cleanly.
+	if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{
+		{Bundle: parentPkg.Bundle, Manifest: parentPkg.Manifest, WasmBytes: parentPkg.WasmBytes},
+		{Bundle: childPkg.Bundle, Manifest: childPkg.Manifest, WasmBytes: childPkg.WasmBytes},
+	}); err != nil {
+		t.Fatalf("SyncModules: %v", err)
+	}
+
+	// Failed SyncModules with corrupt WASM rolls back cleanly and keeps existing modules loaded.
+	badManifest := parentPkg.Manifest
+	badManifest.WasmSHA256 = strings.Repeat("a", 64)
+	if err := host.SyncModules(ctx, []plugin.ActiveWASMModule{
+		{Bundle: parentPkg.Bundle, Manifest: badManifest, WasmBytes: []byte{0x00, 'a', 's', 'm', 0xFF, 0xFF}},
+	}); err == nil {
+		t.Fatal("expected SyncModules failure on invalid WASM")
+	}
+	if len(host.LoadedIDs()) != 2 {
+		t.Fatalf("SyncModules rollback failed, loaded=%v", host.LoadedIDs())
+	}
+
+	// Batch parser & scorer.
+	batchParsed, err := host.ParseFilenameBatch(ctx, "cap-parent", "", []ParseFilenameRequest{
+		{Path: "/a/Alpha.mkv"}, {Path: "/b/Beta.mkv"},
+	})
+	if err != nil || len(batchParsed) != 2 || batchParsed[0].Parsed.Title != "Alpha" || batchParsed[1].Parsed.Title != "Beta" {
+		t.Fatalf("ParseFilenameBatch = (%+v, %v)", batchParsed, err)
+	}
+	batchScores, err := host.ScoreCandidateBatch(ctx, "cap-parent", "", []ScoreCandidateRequest{
+		{Candidate: sdk.Candidate{Title: "Alpha"}, Parsed: sdk.ParsedMedia{Title: "Alpha"}},
+		{Candidate: sdk.Candidate{Title: "Gamma"}, Parsed: sdk.ParsedMedia{Title: "Alpha"}},
+	})
+	if err != nil || len(batchScores) != 2 || batchScores[0] != 1.0 || batchScores[1] != 0.25 {
+		t.Fatalf("ScoreCandidateBatch = (%v, %v)", batchScores, err)
+	}
+
+	// Surface descriptors including entity-detail and AdminOnly gating.
+	nonAdminSurfaces := host.SurfaceDescriptors("", "en", false)
+	if len(nonAdminSurfaces) != 2 {
+		t.Fatalf("non-admin surfaces = %+v, want 2", nonAdminSurfaces)
+	}
+	detailSurfaces := host.SurfaceDescriptors(pluginsurface.PlacementEntityDetail, "en", false)
+	if len(detailSurfaces) != 1 || detailSurfaces[0].SurfaceID != "detail-panel" || detailSurfaces[0].Slot != pluginsurface.PlacementEntityDetail {
+		t.Fatalf("detail surfaces = %+v", detailSurfaces)
+	}
+	if _, err := host.QuerySurface(ctx, "cap-parent", pluginsurface.QueryRequest{SurfaceID: "admin-panel"}, false); err == nil {
+		t.Fatal("expected admin-panel denial for non-admin caller")
+	}
+
+	// QuerySurface with MediaID + EntityID context & sanitization.
+	detailResp, err := host.QuerySurface(ctx, "cap-parent", pluginsurface.QueryRequest{
+		SurfaceID: "detail-panel",
+		MediaID:   "media_99",
+		EntityID:  "entity_77",
+		Caller:    pluginsurface.CallerContext{ProfileID: "prof-1"},
+	}, false)
+	if err != nil {
+		t.Fatalf("QuerySurface detail-panel: %v", err)
+	}
+	if detailResp.Subtitle != "ctx:media_99/entity_77" || len(detailResp.Items) != 1 || detailResp.Items[0].MediaID != "media_99" {
+		t.Fatalf("detailResp = %+v", detailResp)
+	}
+	actResp, err := host.InvokeSurfaceAction(ctx, "cap-parent", pluginsurface.ActionRequest{
+		SurfaceID: "detail-panel",
+		ActionID:  "refresh-item",
+		MediaID:   "media_99",
+		EntityID:  "entity_77",
+	}, false)
+	if err != nil || !actResp.OK || actResp.MediaID != "media_99" || !strings.Contains(actResp.Message, "entity_77") {
+		t.Fatalf("InvokeSurfaceAction = (%+v, %v)", actResp, err)
+	}
+
+	// Outbound HTTP with zero-exposure secret injection & scrubbing + pre-check before secret lookup.
+	httpResp, err := host.QuerySurface(ctx, "cap-parent", pluginsurface.QueryRequest{
+		SurfaceID: "search-panel",
+		Query:     "http",
+		Filter:    "https://api.example.com/v1/items",
+	}, false)
+	if err != nil {
+		t.Fatalf("QuerySurface http: %v", err)
+	}
+	if strings.Contains(httpResp.Subtitle, "SUPER-SECRET-TOKEN") || !strings.Contains(httpResp.Subtitle, "[REDACTED]") {
+		t.Fatalf("outbound secret leaked or not scrubbed: %q", httpResp.Subtitle)
+	}
+	if proxy.lastReq.Headers.Get("Authorization") != "SUPER-SECRET-TOKEN" || !strings.Contains(proxy.lastReq.URL, "api_key=QUERY-SECRET-KEY") {
+		t.Fatalf("host did not inject secrets on outbound request: %+v", proxy.lastReq)
+	}
+	beforeLookups := secrets.lookups
+	if _, err := host.RunAction(ctx, "cap-parent", "http-call", map[string]string{"url": "https://blocked.invalid/x"}); err == nil {
+		t.Fatal("expected blocked origin failure")
+	}
+	if secrets.lookups != beforeLookups {
+		t.Fatalf("secret lookup occurred for unapproved origin: before=%d after=%d", beforeLookups, secrets.lookups)
+	}
+
+	// State KV + External ID lookup + Depth-1 extensions.
+	stateResp, err := host.QuerySurface(ctx, "cap-parent", pluginsurface.QueryRequest{SurfaceID: "search-panel", Query: "state"}, false)
+	if err != nil || !strings.Contains(stateResp.Subtitle, `"page":2`) {
+		t.Fatalf("state query = (%+v, %v)", stateResp, err)
+	}
+	catLookupResp, err := host.QuerySurface(ctx, "cap-parent", pluginsurface.QueryRequest{
+		SurfaceID: "search-panel",
+		Query:     "catalog",
+		Caller:    pluginsurface.CallerContext{ProfileID: "prof-1"},
+	}, false)
+	if err != nil || catLookupResp.Items[0].MediaID != "media-resolved-999" {
+		t.Fatalf("catalog lookup query = (%+v, %v)", catLookupResp, err)
+	}
+	extResp, err := host.QuerySurface(ctx, "cap-parent", pluginsurface.QueryRequest{SurfaceID: "search-panel", Query: "ext"}, false)
+	if err != nil || !strings.Contains(extResp.Subtitle, "cap-child") {
+		t.Fatalf("extension query = (%+v, %v)", extResp, err)
+	}
+	// Verify child recursion is blocked by depth-1 invariant.
+	if _, err := host.InvokeWASMExtension(withExtensionDepth(ctx, 1), WASMExtensionInvokeRequest{
+		ParentPluginID:   "cap-parent",
+		ExtensionPointID: "enrich-slot",
+		ChildPluginID:    "cap-child",
+		Interface:        "example.enrich.v1",
+		Input:            json.RawMessage(`{"tryRecurse":true}`),
+	}); err == nil {
+		t.Fatal("expected depth-1 recursion error")
+	}
+
+	// Wave 1.5 operations: Subtitle search/download (valid, oversize, invalid UTF-8).
+	if ids := host.SubtitleProviderIDs(); len(ids) != 1 || ids[0] != "cap-parent" {
+		t.Fatalf("SubtitleProviderIDs = %v", ids)
+	}
+	subs, err := host.SubtitleSearch(ctx, "cap-parent", SubtitleSearchRequest{Title: "Signal", Languages: []string{"en"}})
+	if err != nil || len(subs) != 1 || subs[0].FileID != "sub-1" || subs[0].Release != "Signal.WEB" {
+		t.Fatalf("SubtitleSearch = (%+v, %v)", subs, err)
+	}
+	subBytes, err := host.SubtitleDownload(ctx, "cap-parent", "sub-1")
+	if err != nil || !strings.Contains(string(subBytes), "Hello from WASM subtitle") {
+		t.Fatalf("SubtitleDownload = (%q, %v)", string(subBytes), err)
+	}
+	if _, err := host.SubtitleDownload(ctx, "cap-parent", "oversize"); err == nil {
+		t.Fatal("expected SubtitleDownload to reject >2 MiB payload")
+	}
+	if _, err := host.SubtitleDownload(ctx, "cap-parent", "invalid-utf8"); err == nil {
+		t.Fatal("expected SubtitleDownload to reject invalid UTF-8 payload")
+	}
+
+	// Wave 1.5 operations: Scheduled task + Event dispatch + Metadata search/fetch.
+	if tasks := host.ScheduledTasks(); len(tasks) != 1 || tasks[0].Schedule.ID != "sync-task" {
+		t.Fatalf("ScheduledTasks = %+v", tasks)
+	}
+	schedResp, err := host.RunScheduledTask(ctx, "cap-parent", RunScheduledTaskRequest{ScheduleID: "sync-task"})
+	if err != nil || !schedResp.OK || schedResp.ItemsProcessed != 7 || schedResp.Summary != "Completed sync-task" {
+		t.Fatalf("RunScheduledTask = (%+v, %v)", schedResp, err)
+	}
+	if _, err := host.RunScheduledTask(ctx, "cap-parent", RunScheduledTaskRequest{ScheduleID: "undeclared"}); err == nil {
+		t.Fatal("expected error for undeclared schedule")
+	}
+
+	if subs := host.EventSubscribers("playback.watched"); len(subs) != 1 || subs[0] != "cap-parent" {
+		t.Fatalf("EventSubscribers = %v", subs)
+	}
+	evResp, err := host.DispatchEvent(ctx, "cap-parent", EventRequest{Event: "playback.watched", MediaID: "media-1", ProfileID: "prof-1"})
+	if err != nil || !evResp.OK || !evResp.Handled || evResp.Summary != "Handled playback.watched:media-1" {
+		t.Fatalf("DispatchEvent = (%+v, %v)", evResp, err)
+	}
+	if _, err := host.DispatchEvent(ctx, "cap-parent", EventRequest{Event: "library.scanned"}); err == nil {
+		t.Fatal("expected error for unsubscribed event")
+	}
+
+	metaSearch, err := host.MetadataSearch(ctx, "cap-parent", MetadataSearchRequest{Query: "Signal", Year: 2025})
+	if err != nil || len(metaSearch.Candidates) != 1 || metaSearch.Candidates[0].Title != "Signal" || metaSearch.Candidates[0].Score != 1.0 {
+		t.Fatalf("MetadataSearch = (%+v, %v)", metaSearch, err)
+	}
+	metaFetch, err := host.MetadataFetch(ctx, "cap-parent", MetadataFetchRequest{ExternalID: "meta-42"})
+	if err != nil || metaFetch.Title != "Fetched Work" || len(metaFetch.Tags) != 1 || metaFetch.Tags[0] != "featured" {
+		t.Fatalf("MetadataFetch = (%+v, %v)", metaFetch, err)
+	}
+
+	// Wave 1.5 hostcalls: catalog.* and playback.*
+	pCtx := WithProfileID(ctx, "prof-1")
+	if res, err := host.RunAction(pCtx, "cap-parent", "catalog-search", map[string]string{"query": "alpha"}); err != nil || !strings.Contains(res.Summary, "Match alpha") {
+		t.Fatalf("catalog-search = (%+v, %v)", res, err)
+	}
+	if res, err := host.RunAction(pCtx, "cap-parent", "catalog-get", map[string]string{"mediaID": "media-1"}); err != nil || !strings.Contains(res.Summary, "Sample Entry") {
+		t.Fatalf("catalog-get = (%+v, %v)", res, err)
+	}
+	if _, err := host.RunAction(pCtx, "cap-parent", "catalog-write-meta", map[string]string{"mediaID": "media-1"}); err != nil || len(catBridge.wroteMetadata) != 1 {
+		t.Fatalf("catalog-write-meta err=%v wrote=%v", err, catBridge.wroteMetadata)
+	}
+	if _, err := host.RunAction(pCtx, "cap-parent", "catalog-collections", map[string]string{"libraryID": "lib-1", "mediaID": "media-1"}); err != nil || len(catBridge.createdCols) != 1 || len(catBridge.addedColMedia) != 1 {
+		t.Fatalf("catalog-collections err=%v cols=%v added=%v", err, catBridge.createdCols, catBridge.addedColMedia)
+	}
+	validArt := base64.StdEncoding.EncodeToString([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a})
+	if _, err := host.RunAction(pCtx, "cap-parent", "catalog-artwork", map[string]string{"mediaID": "media-1", "imageBase64": validArt}); err != nil || len(catBridge.artworkSlots) != 1 {
+		t.Fatalf("catalog-artwork err=%v slots=%v", err, catBridge.artworkSlots)
+	}
+	// Oversized artwork (> 700 KiB) rejected.
+	oversizeArt := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0xAB}, (700<<10)+64))
+	if _, err := host.RunAction(pCtx, "cap-parent", "catalog-artwork", map[string]string{"mediaID": "media-1", "imageBase64": oversizeArt}); err == nil {
+		t.Fatal("expected catalog.set_artwork >700 KiB rejection")
+	}
+	if _, err := host.RunAction(pCtx, "cap-parent", "catalog-markers", map[string]string{"mediaID": "media-1"}); err != nil || catBridge.writtenMarkers != 2 || catBridge.lastMarkerScope != "media-1:wasm:cap-parent:chapters" {
+		t.Fatalf("catalog-markers err=%v count=%d scope=%q", err, catBridge.writtenMarkers, catBridge.lastMarkerScope)
+	}
+	if _, err := host.RunAction(pCtx, "cap-parent", "catalog-markers", map[string]string{"mediaID": "media-1", "oversize": "1"}); err == nil {
+		t.Fatal("expected catalog.write_markers >500 rejection")
+	}
+	if res, err := host.RunAction(pCtx, "cap-parent", "playback-sync", map[string]string{"mediaID": "media-1"}); err != nil || !strings.Contains(res.Summary, `"positionSeconds":120`) || !pbBridge.watched["media-1"] {
+		t.Fatalf("playback-sync = (%+v, %v) watched=%v", res, err, pbBridge.watched)
+	}
+
+	// Telemetry verification: counters + redacted logs + 64-entry ring cap.
+	diag, ok := host.Diagnostics("cap-parent")
+	if !ok || !diag.Loaded || diag.TotalCalls == 0 || diag.OutboundCalls == 0 || diag.StateOps == 0 || diag.ExtensionCalls == 0 || diag.CatalogOps == 0 || diag.PlaybackOps == 0 {
+		t.Fatalf("unexpected diagnostics: %+v", diag)
+	}
+	foundRedacted := false
+	for _, entry := range diag.RecentLogs {
+		if entry.Fields["api_token"] == "[REDACTED]" {
+			foundRedacted = true
+		}
+		if strings.Contains(entry.Fields["api_token"], "must-be-redacted") {
+			t.Fatalf("sensitive log field leaked: %+v", entry)
+		}
+	}
+	if !foundRedacted {
+		t.Fatalf("expected redacted log field in %+v", diag.RecentLogs)
+	}
+	if all := host.AllDiagnostics(); len(all) != 2 {
+		t.Fatalf("AllDiagnostics len = %d, want 2", len(all))
+	}
+
+	// Verify capability denial when child lacks catalog/playback/subtitle/schedule/event/metadata caps.
+	if _, err := host.SubtitleSearch(ctx, "cap-child", SubtitleSearchRequest{Title: "X"}); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected ErrCapabilityDenied for child SubtitleSearch, got %v", err)
+	}
+	if _, err := host.MetadataSearch(ctx, "cap-child", MetadataSearchRequest{Query: "X"}); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected ErrCapabilityDenied for child MetadataSearch, got %v", err)
 	}
 }

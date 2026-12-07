@@ -261,3 +261,340 @@ func TestParseBFPRejectsDuplicateJSONKeys(t *testing.T) {
 		t.Fatalf("ParseBFP(duplicate bundle key) = %v, want ErrInvalidBFP", err)
 	}
 }
+
+func TestBuildBFPWithOptionsAndValidation(t *testing.T) {
+	bundle := sampleBFPBundle()
+	fakeWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00, 0x01}
+
+	expectedCaps := []string{
+		"action",
+		"event",
+		"extension",
+		"metadata",
+		"outbound",
+		"parser",
+		"read-catalog",
+		"read-playback-state",
+		"schedule",
+		"scorer",
+		"state",
+		"subtitle",
+		"surface",
+		"webhook",
+		"write-artwork",
+		"write-collections",
+		"write-markers",
+		"write-metadata",
+		"write-watch-state",
+	}
+	gotCaps := AllowedBFPCapabilities()
+	if len(gotCaps) != len(expectedCaps) {
+		t.Fatalf("AllowedBFPCapabilities = %v, want %v", gotCaps, expectedCaps)
+	}
+	for i := range expectedCaps {
+		if gotCaps[i] != expectedCaps[i] {
+			t.Fatalf("AllowedBFPCapabilities[%d] = %q, want %q", i, gotCaps[i], expectedCaps[i])
+		}
+	}
+
+	parentOpts := BFPBuildOptions{
+		ScorerThreshold: 0.72,
+		ViewerSurfaces: []ViewerSurfaceSpec{
+			{
+				ID:                "catalog-panel",
+				Placement:         ViewerSurfacePlacementSearch,
+				Title:             L("Catalog Panel"),
+				SearchPlaceholder: L("Filter items"),
+				Searchable:        true,
+			},
+			{
+				ID:        "detail-panel",
+				Placement: ViewerSurfacePlacementEntityDetail,
+				Title:     L("Detail Panel"),
+			},
+		},
+		Outbound: []string{"https://API.Example.COM:443/", "https://cdn.example.com", "https://api.example.com"},
+		ExtensionPoints: []ExtensionPointSpec{{
+			ID:                 "enrich-hook",
+			Interface:          "example.enrich.v1",
+			APIFloor:           "1.0.0",
+			APICeiling:         "2.0.0",
+			DisplayName:        L("Enrich Hook"),
+			PermissionCeiling:  []string{"read-catalog"},
+			MaxChildren:        4,
+			MaxPayloadBytes:    4096,
+			CallTimeoutSeconds: 5,
+			MaxConcurrentCalls: 2,
+		}},
+		Permissions: []PermissionSpec{
+			{
+				Kind:        "declared-outbound",
+				Label:       L("Declared outbound access"),
+				Description: L("Allows the plugin to send data to operator-approved network destinations."),
+			},
+			{
+				Kind:        "read-catalog",
+				Label:       L("Read catalog"),
+				Description: L("Allows the plugin to read Reveal-filtered catalog metadata. Catalog reads require explicit approval and are audited."),
+				HighRisk:    true,
+			},
+		},
+		Schedules: []BFPManifestSchedule{
+			{ID: "hourly-sync", DisplayName: "Hourly Sync", TriggerKind: "every", Interval: 60, Unit: "minutes"},
+			{ID: "nightly-audit", DisplayName: "Nightly Audit", TriggerKind: "daily", Hour: 3, Minute: 15, DefaultDisabled: true},
+			{ID: "weekly-roll", DisplayName: "Weekly Rollup", TriggerKind: "weekly", Weekday: 0, Hour: 4},
+		},
+		EventSubscriptions: []string{"playback.watched", "media.added", "playback.watched"},
+		Skins: []BFPManifestSkin{{
+			ID:   "midnight-slate",
+			Name: "Midnight Slate",
+			Mode: "dark",
+			Tokens: map[string]string{
+				"bgRoot":    "#0f1115",
+				"bgSurface": "#181c24",
+				"text":      "#f4f6fa",
+				"accent":    "#5ea1ff",
+			},
+		}},
+	}
+
+	raw, err := BuildBFPWithOptions(bundle, fakeWasm, expectedCaps, parentOpts)
+	if err != nil {
+		t.Fatalf("BuildBFPWithOptions parent: %v", err)
+	}
+	pkg, err := ParseBFP(raw)
+	if err != nil {
+		t.Fatalf("ParseBFP parent: %v", err)
+	}
+	if len(pkg.Manifest.ViewerSurfaces) != 2 || pkg.Manifest.ViewerSurfaces[1].Placement != ViewerSurfacePlacementEntityDetail {
+		t.Fatalf("ViewerSurfaces = %+v", pkg.Manifest.ViewerSurfaces)
+	}
+	if len(pkg.Manifest.Outbound) != 2 || pkg.Manifest.Outbound[0] != "https://api.example.com" || pkg.Manifest.Outbound[1] != "https://cdn.example.com" {
+		t.Fatalf("Outbound = %v", pkg.Manifest.Outbound)
+	}
+	if len(pkg.Manifest.ExtensionPoints) != 1 || pkg.Manifest.ExtensionPoints[0].ID != "enrich-hook" {
+		t.Fatalf("ExtensionPoints = %+v", pkg.Manifest.ExtensionPoints)
+	}
+	if len(pkg.Manifest.Permissions) != 2 {
+		t.Fatalf("Permissions = %+v", pkg.Manifest.Permissions)
+	}
+	if len(pkg.Manifest.Schedules) != 3 || pkg.Manifest.Schedules[0].ID != "hourly-sync" {
+		t.Fatalf("Schedules = %+v", pkg.Manifest.Schedules)
+	}
+	if len(pkg.Manifest.EventSubscriptions) != 2 || pkg.Manifest.EventSubscriptions[0] != "media.added" || pkg.Manifest.EventSubscriptions[1] != "playback.watched" {
+		t.Fatalf("EventSubscriptions = %v", pkg.Manifest.EventSubscriptions)
+	}
+	if len(pkg.Manifest.Skins) != 1 || pkg.Manifest.Skins[0].ID != "midnight-slate" {
+		t.Fatalf("Skins = %+v", pkg.Manifest.Skins)
+	}
+
+	// Child binding roundtrip.
+	childBundle := inventoryBundle("child-addon")
+	childBundle.Version = "1.0.0"
+	childBundle.SDKFloor = sdk.Version
+	childBundle.SDKCeiling = sdk.Version
+	childRaw, err := BuildBFPWithOptions(childBundle, fakeWasm, []string{"extension", "read-catalog"}, BFPBuildOptions{
+		Permissions: []PermissionSpec{{
+			Kind:        "read-catalog",
+			Label:       L("Read catalog"),
+			Description: L("Allows the plugin to read Reveal-filtered catalog metadata. Catalog reads require explicit approval and are audited."),
+			HighRisk:    true,
+		}},
+		Extends: []ExtensionBindingSpec{{
+			ParentPluginID:       "demo-addon",
+			ExtensionPointID:     "enrich-hook",
+			Interface:            "example.enrich.v1",
+			InterfaceVersion:     "1.2.0",
+			RequestedPermissions: []string{"read-catalog"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFPWithOptions child: %v", err)
+	}
+	childPkg, err := ParseBFP(childRaw)
+	if err != nil {
+		t.Fatalf("ParseBFP child: %v", err)
+	}
+	if len(childPkg.Manifest.Extends) != 1 || childPkg.Manifest.Extends[0].ParentPluginID != "demo-addon" {
+		t.Fatalf("Extends = %+v", childPkg.Manifest.Extends)
+	}
+
+	// Capability requirement enforcement.
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
+		ViewerSurfaces: parentOpts.ViewerSurfaces,
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for viewerSurfaces without surface cap, got %v", err)
+	}
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
+		Outbound: []string{"https://api.example.com"},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for outbound without outbound cap, got %v", err)
+	}
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
+		ExtensionPoints: parentOpts.ExtensionPoints,
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for extensionPoints without extension cap, got %v", err)
+	}
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
+		Schedules: parentOpts.Schedules[:1],
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for schedules without schedule cap, got %v", err)
+	}
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"parser"}, BFPBuildOptions{
+		EventSubscriptions: []string{"media.added"},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for eventSubscriptions without event cap, got %v", err)
+	}
+
+	// Depth-1 mutual exclusion.
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"extension", "read-catalog"}, BFPBuildOptions{
+		ExtensionPoints: parentOpts.ExtensionPoints,
+		Extends: []ExtensionBindingSpec{{
+			ParentPluginID:   "other-addon",
+			ExtensionPointID: "hook",
+			Interface:        "example.hook.v1",
+			InterfaceVersion: "1.0.0",
+		}},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for mutually exclusive extensionPoints and extends, got %v", err)
+	}
+
+	// Invalid outbound URLs.
+	for _, badURL := range []string{"http://user:pass@example.com", "ftp://example.com", "https://example.com/with-path"} {
+		if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"outbound"}, BFPBuildOptions{
+			Outbound: []string{badURL},
+		}); !errors.Is(err, ErrInvalidBFP) {
+			t.Fatalf("expected ErrInvalidBFP for invalid outbound URL %q, got %v", badURL, err)
+		}
+	}
+
+	// Declarative package cannot declare WASM-only extended options.
+	if _, err := BuildBFPWithOptions(bundle, nil, nil, BFPBuildOptions{
+		ViewerSurfaces: parentOpts.ViewerSurfaces,
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for declarative viewerSurfaces, got %v", err)
+	}
+	if _, err := BuildBFPWithOptions(bundle, nil, nil, BFPBuildOptions{
+		Schedules: parentOpts.Schedules[:1],
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for declarative schedules, got %v", err)
+	}
+	if _, err := BuildBFPWithOptions(bundle, nil, nil, BFPBuildOptions{
+		EventSubscriptions: []string{"media.added"},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for declarative eventSubscriptions, got %v", err)
+	}
+}
+
+func TestBFPManifestSkinsAndScheduleEventValidation(t *testing.T) {
+	bundle := sampleBFPBundle()
+	fakeWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00, 0x01}
+
+	// Declarative packages MAY ship WCAG-compliant skins.
+	lightSkin := BFPManifestSkin{
+		ID:   "paper-day",
+		Name: "Paper Day",
+		Mode: "light",
+		Tokens: map[string]string{
+			"bgRoot":    "#ffffff",
+			"bgSurface": "#f4f5f7",
+			"text":      "#111318",
+			"accent":    "#1d4ed8",
+		},
+	}
+	declRaw, err := BuildBFPWithOptions(bundle, nil, nil, BFPBuildOptions{
+		Skins: []BFPManifestSkin{lightSkin},
+	})
+	if err != nil {
+		t.Fatalf("BuildBFPWithOptions declarative skin: %v", err)
+	}
+	declPkg, err := ParseBFP(declRaw)
+	if err != nil {
+		t.Fatalf("ParseBFP declarative skin: %v", err)
+	}
+	if len(declPkg.Manifest.Skins) != 1 || declPkg.Manifest.Skins[0].ID != "paper-day" {
+		t.Fatalf("declarative skins = %+v", declPkg.Manifest.Skins)
+	}
+
+	// WCAG contrast & hex validation failure cases.
+	badSkins := []struct {
+		name string
+		skin BFPManifestSkin
+	}{
+		{
+			name: "invalid hex",
+			skin: BFPManifestSkin{
+				ID: "bad-hex", Name: "Bad Hex", Mode: "dark",
+				Tokens: map[string]string{"bgRoot": "not-a-color", "bgSurface": "#181c24", "text": "#ffffff", "accent": "#5ea1ff"},
+			},
+		},
+		{
+			name: "low text on bgRoot contrast",
+			skin: BFPManifestSkin{
+				ID: "low-root", Name: "Low Root", Mode: "dark",
+				Tokens: map[string]string{"bgRoot": "#202020", "bgSurface": "#101010", "text": "#4a4a4a", "accent": "#5ea1ff"},
+			},
+		},
+		{
+			name: "low text on bgSurface contrast",
+			skin: BFPManifestSkin{
+				ID: "low-surf", Name: "Low Surf", Mode: "dark",
+				Tokens: map[string]string{"bgRoot": "#000000", "bgSurface": "#dddddd", "text": "#ffffff", "accent": "#5ea1ff"},
+			},
+		},
+		{
+			name: "low accent on bgRoot contrast",
+			skin: BFPManifestSkin{
+				ID: "low-accent", Name: "Low Accent", Mode: "dark",
+				Tokens: map[string]string{"bgRoot": "#121212", "bgSurface": "#1b1b1b", "text": "#f5f5f5", "accent": "#2a2a2a"},
+			},
+		},
+		{
+			name: "missing required role",
+			skin: BFPManifestSkin{
+				ID: "missing-role", Name: "Missing", Mode: "dark",
+				Tokens: map[string]string{"bgRoot": "#000000", "text": "#ffffff", "accent": "#5ea1ff"},
+			},
+		},
+		{
+			name: "invalid mode",
+			skin: BFPManifestSkin{
+				ID: "bad-mode", Name: "Bad Mode", Mode: "sepia",
+				Tokens: map[string]string{"bgRoot": "#000000", "bgSurface": "#101010", "text": "#ffffff", "accent": "#5ea1ff"},
+			},
+		},
+	}
+	for _, tc := range badSkins {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := BuildBFPWithOptions(bundle, nil, nil, BFPBuildOptions{Skins: []BFPManifestSkin{tc.skin}}); !errors.Is(err, ErrInvalidBFP) {
+				t.Fatalf("expected ErrInvalidBFP for %s, got %v", tc.name, err)
+			}
+		})
+	}
+
+	// Schedule validation failure cases.
+	badSchedules := []BFPManifestSchedule{
+		{ID: "Bad_ID", DisplayName: "Bad", TriggerKind: "every", Interval: 10, Unit: "minutes"},
+		{ID: "zero-int", DisplayName: "Zero", TriggerKind: "every", Interval: 0, Unit: "minutes"},
+		{ID: "bad-unit", DisplayName: "Unit", TriggerKind: "every", Interval: 5, Unit: "days"},
+		{ID: "bad-hour", DisplayName: "Hour", TriggerKind: "daily", Hour: 24},
+		{ID: "bad-day", DisplayName: "Day", TriggerKind: "weekly", Weekday: 7, Hour: 2},
+		{ID: "bad-kind", DisplayName: "Kind", TriggerKind: "cron", Interval: 5},
+		{ID: "markup", DisplayName: "<b>Bad</b>", TriggerKind: "every", Interval: 5, Unit: "minutes"},
+	}
+	for _, sched := range badSchedules {
+		if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"schedule"}, BFPBuildOptions{Schedules: []BFPManifestSchedule{sched}}); !errors.Is(err, ErrInvalidBFP) {
+			t.Fatalf("expected ErrInvalidBFP for schedule %+v, got %v", sched, err)
+		}
+	}
+
+	// Event allowlist validation.
+	if _, err := BuildBFPWithOptions(bundle, fakeWasm, []string{"event"}, BFPBuildOptions{
+		EventSubscriptions: []string{"system.shutdown"},
+	}); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("expected ErrInvalidBFP for unknown event subscription, got %v", err)
+	}
+	if len(AllowedBFPEvents()) != 7 {
+		t.Fatalf("AllowedBFPEvents len = %d, want 7", len(AllowedBFPEvents()))
+	}
+}

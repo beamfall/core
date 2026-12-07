@@ -1858,6 +1858,41 @@ export interface PluginInstallResultInfo {
   historyCount: number;
 }
 
+export interface PluginHotReloadResultInfo {
+  applied: boolean;
+  loaded: string[];
+  unloaded: string[];
+  reloaded: string[];
+  pendingRestart: boolean;
+}
+
+export interface PluginDiagnosticLogEntry {
+  timestamp: string;
+  level: string;
+  message: string;
+}
+
+export interface PluginDiagnosticsInfo {
+  pluginID: string;
+  runtime: string;
+  version?: string;
+  loadedAt?: string;
+  capabilities: string[];
+  callCount: number;
+  errorCount: number;
+  lastError?: string;
+  lastCallAt?: string;
+  avgLatencyMS: number;
+  p95LatencyMS: number;
+  lastLatencyMS: number;
+  outboundCalls: number;
+  stateOps: number;
+  extensionCalls: number;
+  catalogOps: number;
+  playbackOps: number;
+  recentLogs: PluginDiagnosticLogEntry[];
+}
+
 /** One enrolled device in the Console device-administration list (graph.DeviceInfo, ADR-0081). */
 export interface DeviceInfo {
   deviceID: string;

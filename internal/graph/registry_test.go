@@ -425,6 +425,8 @@ var originalScopedFields = []string{
 	"sideloadplugin",
 	"removeinstalledplugin",
 	"rollbackplugin",
+	"applystagedplugins",
+	"plugindiagnostics",
 	"pluginsurfaces",
 	"pluginsurfacequery",
 	"invokepluginsurfaceaction",

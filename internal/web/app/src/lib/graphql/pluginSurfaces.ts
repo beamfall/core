@@ -10,6 +10,7 @@ const PLUGIN_SURFACES_QUERY = `query PluginSurfaces($placement: String, $locale:
     pluginID
     surfaceID
     placement
+    slot
     title
     navLabel
     description
@@ -50,6 +51,8 @@ const PLUGIN_SURFACE_QUERY = `query PluginSurfaceQuery(
   $surfaceID: String!
   $query: String
   $filter: String
+  $mediaID: String
+  $entityID: String
   $limit: Int
   $locale: String
 ) {
@@ -58,6 +61,8 @@ const PLUGIN_SURFACE_QUERY = `query PluginSurfaceQuery(
     surfaceID: $surfaceID
     query: $query
     filter: $filter
+    mediaID: $mediaID
+    entityID: $entityID
     limit: $limit
     locale: $locale
   ) {
@@ -86,6 +91,8 @@ const INVOKE_PLUGIN_SURFACE_ACTION_MUTATION = `mutation InvokePluginSurfaceActio
   $pluginID: String!
   $surfaceID: String!
   $actionID: String!
+  $mediaID: String
+  $entityID: String
   $payload: JSON
   $note: String
   $locale: String
@@ -94,6 +101,8 @@ const INVOKE_PLUGIN_SURFACE_ACTION_MUTATION = `mutation InvokePluginSurfaceActio
     pluginID: $pluginID
     surfaceID: $surfaceID
     actionID: $actionID
+    mediaID: $mediaID
+    entityID: $entityID
     payload: $payload
     note: $note
     locale: $locale
@@ -135,6 +144,8 @@ export async function queryPluginSurface(vars: {
   surfaceID: string;
   query?: string;
   filter?: string;
+  mediaID?: string;
+  entityID?: string;
   limit?: number;
   locale?: string;
 }): Promise<PluginSurfaceQueryResponse> {
@@ -149,6 +160,8 @@ export async function invokePluginSurfaceAction(vars: {
   pluginID: string;
   surfaceID: string;
   actionID: string;
+  mediaID?: string;
+  entityID?: string;
   payload?: Record<string, unknown>;
   note?: string;
   locale?: string;

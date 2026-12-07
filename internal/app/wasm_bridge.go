@@ -2,35 +2,182 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/identify"
 	"github.com/beamfall/core/internal/integrationhost"
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/plugin/wasmrt"
+	"github.com/beamfall/core/internal/pluginsurface"
 	scanpkg "github.com/beamfall/core/internal/scan"
+	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/subtitlesearch"
 	"github.com/beamfall/core/internal/webhook"
 	sdk "github.com/beamfall/plugin-sdk"
 )
+
+// WASMScheduledTaskJobKind is the durable background job kind registered for
+// scheduled tasks declared by WASM addons.
+const WASMScheduledTaskJobKind store.JobKind = "plugin.wasm.task"
+
+// wasmBridgeDeps holds late-bound composition-root seams attached to the WASM
+// runtime after earlier startup steps complete.
+type wasmBridgeDeps struct {
+	mu        sync.RWMutex
+	host      *wasmrt.Host
+	lifecycle *integrationhost.Lifecycle
+	outbound  *integrationhost.HardenedOutboundProxy
+	artwork   integrationhost.ArtworkWriter
+	extBroker integrationhost.ExtensionBroker
+	bundles   map[sdk.ID]plugin.Bundle
+}
+
+func newWASMBridgeDeps(activePlugins *plugin.Registry) *wasmBridgeDeps {
+	bundles := make(map[sdk.ID]plugin.Bundle)
+	if activePlugins != nil {
+		for _, id := range activePlugins.IDs() {
+			if b, ok := activePlugins.Bundle(id); ok {
+				bundles[id] = b
+			}
+		}
+	}
+	return &wasmBridgeDeps{bundles: bundles}
+}
+
+func (d *wasmBridgeDeps) setHost(h *wasmrt.Host) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	d.host = h
+	d.mu.Unlock()
+}
+
+func (d *wasmBridgeDeps) getHost() *wasmrt.Host {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.host
+}
+
+func (d *wasmBridgeDeps) setLifecycle(lc *integrationhost.Lifecycle) {
+	if d == nil || lc == nil {
+		return
+	}
+	d.mu.Lock()
+	d.lifecycle = lc
+	d.outbound = integrationhost.NewHardenedOutboundProxy(lc)
+	d.mu.Unlock()
+}
+
+func (d *wasmBridgeDeps) getLifecycle() *integrationhost.Lifecycle {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.lifecycle
+}
+
+func (d *wasmBridgeDeps) getOutbound() *integrationhost.HardenedOutboundProxy {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.outbound
+}
+
+func (d *wasmBridgeDeps) setArtwork(w integrationhost.ArtworkWriter) {
+	if d == nil || w == nil {
+		return
+	}
+	d.mu.Lock()
+	d.artwork = w
+	d.mu.Unlock()
+}
+
+func (d *wasmBridgeDeps) getArtwork() integrationhost.ArtworkWriter {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.artwork
+}
+
+func (d *wasmBridgeDeps) setExtensionBroker(b integrationhost.ExtensionBroker) {
+	if d == nil || b == nil {
+		return
+	}
+	d.mu.Lock()
+	d.extBroker = b
+	d.mu.Unlock()
+}
+
+func (d *wasmBridgeDeps) getExtensionBroker() integrationhost.ExtensionBroker {
+	if d == nil {
+		return nil
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.extBroker
+}
+
+func (d *wasmBridgeDeps) syncBundles(modules []plugin.ActiveWASMModule) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	if d.bundles == nil {
+		d.bundles = make(map[sdk.ID]plugin.Bundle)
+	}
+	for _, mod := range modules {
+		d.bundles[mod.Bundle.ID] = mod.Bundle
+	}
+	d.mu.Unlock()
+}
+
+func (d *wasmBridgeDeps) bundleFor(id sdk.ID) (plugin.Bundle, bool) {
+	if d == nil {
+		return plugin.Bundle{}, false
+	}
+	d.mu.RLock()
+	b, ok := d.bundles[id]
+	d.mu.RUnlock()
+	return b, ok
+}
 
 func initWASMHost(
 	ctx context.Context,
 	inventory *plugin.Inventory,
 	activePlugins *plugin.Registry,
 	st *store.Store,
+	secrets secretFiles,
 	bus *plugin.ConfigChangeBus,
 	logger *slog.Logger,
-) (*wasmrt.Host, func(), error) {
+) (*wasmrt.Host, *wasmBridgeDeps, func(), error) {
 	if inventory == nil || activePlugins == nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	modules, err := inventory.ActiveWASMModules()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	enabled := make([]plugin.ActiveWASMModule, 0, len(modules))
 	for _, mod := range modules {
@@ -38,17 +185,20 @@ func initWASMHost(
 			enabled = append(enabled, mod)
 		}
 	}
-	if len(enabled) == 0 {
-		return nil, nil, nil
-	}
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	deps := newWASMBridgeDeps(activePlugins)
+	deps.syncBundles(enabled)
+
 	host, err := wasmrt.NewHost(ctx, wasmrt.HostOptions{
 		Logger: logger,
 		ConfigLookup: func(callCtx context.Context, pluginID sdk.ID, libraryID string) (map[string]string, error) {
-			bundle, ok := activePlugins.Bundle(pluginID)
+			bundle, ok := deps.bundleFor(pluginID)
+			if !ok {
+				bundle, ok = activePlugins.Bundle(pluginID)
+			}
 			if !ok {
 				return nil, nil
 			}
@@ -75,27 +225,1250 @@ func initWASMHost(
 			}
 			return out, nil
 		},
+		OutboundHTTP:     wasmOutboundAdapter{deps: deps, st: st},
+		Secrets:          wasmSecretAdapter{secrets: secrets},
+		State:            wasmStateAdapter{store: integrationStateStore{st: st}},
+		ExternalIDLookup: wasmExternalIDLookupAdapter{st: st},
+		Catalog:          &wasmCatalogAdapter{st: st, deps: deps},
+		Playback:         &wasmPlaybackAdapter{st: st},
+		Extensions:       compositeExtensionBroker{deps: deps},
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	deps.setHost(host)
+
 	for _, mod := range enabled {
 		if err := host.LoadModule(ctx, mod.Bundle.ID, mod.Manifest, mod.WasmBytes); err != nil {
 			_ = host.Close(context.Background())
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	unsub := bus.Subscribe(func(evt plugin.ConfigChangeEvent) {
-		if _, ok := host.ManifestFor(evt.PluginID); ok {
-			logger.Debug("WASM addon config updated",
-				"plugin", evt.PluginID,
-				"scope", evt.Scope,
-				"scopeID", evt.ScopeID,
+	var unsub func()
+	if bus != nil {
+		unsub = bus.Subscribe(func(evt plugin.ConfigChangeEvent) {
+			if _, ok := host.ManifestFor(evt.PluginID); ok {
+				logger.Debug("WASM addon config updated",
+					"plugin", evt.PluginID,
+					"scope", evt.Scope,
+					"scopeID", evt.ScopeID,
+				)
+			}
+		})
+	}
+	return host, deps, unsub, nil
+}
+
+func registerWASMOutboundDeclarations(ctx context.Context, host *wasmrt.Host, lifecycle *integrationhost.Lifecycle, logger *slog.Logger) {
+	if host == nil || lifecycle == nil {
+		return
+	}
+	for _, id := range host.LoadedIDs() {
+		manifest, ok := host.ManifestFor(id)
+		if !ok || len(manifest.Outbound) == 0 {
+			continue
+		}
+		if err := lifecycle.RegisterOutboundDeclaration(ctx, plugin.OutboundDeclaration{
+			PluginID: id,
+			Origins:  manifest.Outbound,
+		}); err != nil && logger != nil {
+			logger.WarnContext(ctx, "WASM addon outbound declaration registration failed",
+				"plugin", id,
+				"error", err,
 			)
 		}
-	})
-	return host, unsub, nil
+	}
 }
+
+// --- Hostcall adapters (outbound, secrets, state, external IDs, extensions, catalog, playback) ---
+
+type wasmOutboundAdapter struct {
+	deps *wasmBridgeDeps
+	st   *store.Store
+}
+
+// CheckOutbound verifies that rawURL targets an operator-approved outbound
+// origin BEFORE any plugin-scoped secret is resolved on the host.
+func (a wasmOutboundAdapter) CheckOutbound(ctx context.Context, pluginID, rawURL string) error {
+	lc := a.deps.getLifecycle()
+	if lc == nil {
+		return fmt.Errorf("%w: outbound policy unavailable", integrationhost.ErrPermissionDenied)
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return errors.New("wasm outbound: invalid URL")
+	}
+	policy, ok, err := lc.OutboundPolicy(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: no outbound policy for %q", integrationhost.ErrPermissionDenied, pluginID)
+	}
+	origin := parsed.Scheme + "://" + parsed.Host
+	if norm, normErr := plugin.NormalizeOutboundOrigin(origin); normErr == nil && policy.Allows(norm) {
+		return nil
+	}
+	if localNorm, localErr := plugin.NormalizeLocalOutboundOrigin(origin); localErr == nil && policy.AllowsLocal(localNorm) {
+		return nil
+	}
+	return fmt.Errorf("%w: outbound origin not approved", integrationhost.ErrPermissionDenied)
+}
+
+func (a wasmOutboundAdapter) RequestOutbound(ctx context.Context, pluginID string, call wasmrt.WASMOutboundRequest) (wasmrt.WASMOutboundResponse, error) {
+	proxy := a.deps.getOutbound()
+	if proxy == nil {
+		return wasmrt.WASMOutboundResponse{}, fmt.Errorf("%w: outbound proxy unavailable", integrationhost.ErrPermissionDenied)
+	}
+	if a.st != nil {
+		if err := a.st.AppendActivity(ctx, store.ActivityEntry{
+			Action:     store.ActivityPluginOutboundRequest,
+			OccurredAt: time.Now().UTC(),
+			TargetType: "plugin",
+			TargetID:   pluginID,
+		}); err != nil {
+			return wasmrt.WASMOutboundResponse{}, err
+		}
+	}
+	resp, err := proxy.RequestOutbound(ctx, pluginID, integrationhost.OutboundRequest{
+		Method: call.Method,
+		URL:    call.URL,
+		Header: call.Headers,
+		Body:   call.Body,
+	})
+	if err != nil {
+		return wasmrt.WASMOutboundResponse{}, err
+	}
+	return wasmrt.WASMOutboundResponse{
+		StatusCode: resp.StatusCode,
+		Headers:    resp.Header,
+		Body:       resp.Body,
+	}, nil
+}
+
+type wasmSecretAdapter struct {
+	secrets secretFiles
+}
+
+func (a wasmSecretAdapter) ResolveSecret(_ context.Context, pluginID sdk.ID, ref string) (string, error) {
+	scoped := plugin.ScopedCredentialRef(pluginID, ref)
+	if scoped == "" {
+		return "", fmt.Errorf("%w: invalid plugin credential ref", integrationhost.ErrPermissionDenied)
+	}
+	return a.secrets.Secret(scoped)
+}
+
+type wasmStateAdapter struct {
+	store integrationStateStore
+}
+
+func (a wasmStateAdapter) GetPluginState(ctx context.Context, pluginID, key string) (pluginsurface.StateEntry, bool, error) {
+	return a.store.GetPluginWorkerState(ctx, pluginID, key)
+}
+
+func (a wasmStateAdapter) PutPluginState(ctx context.Context, pluginID, key string, value json.RawMessage) (pluginsurface.StateEntry, error) {
+	now := time.Now().UTC()
+	if err := a.store.PutPluginWorkerState(ctx, pluginID, key, value, now); err != nil {
+		return pluginsurface.StateEntry{}, err
+	}
+	return pluginsurface.StateEntry{
+		Key:       key,
+		Value:     append(json.RawMessage(nil), value...),
+		UpdatedAt: now,
+	}, nil
+}
+
+func (a wasmStateAdapter) DeletePluginState(ctx context.Context, pluginID, key string) error {
+	return a.store.DeletePluginWorkerState(ctx, pluginID, key)
+}
+
+func (a wasmStateAdapter) ListPluginState(ctx context.Context, pluginID, prefix string, limit int) ([]pluginsurface.StateEntry, error) {
+	return a.store.ListPluginWorkerState(ctx, pluginID, prefix, limit)
+}
+
+type wasmExternalIDLookupAdapter struct {
+	st *store.Store
+}
+
+func (a wasmExternalIDLookupAdapter) LookupExternalIDs(ctx context.Context, profileID string, queries []pluginsurface.ExternalIDQuery) (map[string]string, error) {
+	if a.st == nil {
+		return map[string]string{}, nil
+	}
+	filter, err := profileUnrevealedFilter(ctx, a.st, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return integrationExternalIDLookup{st: a.st}.LookupExternalIDs(ctx, filter, queries)
+}
+
+func profileUnrevealedFilter(ctx context.Context, st *store.Store, profileID string) (store.LibraryFilter, error) {
+	if st == nil {
+		return store.LibraryFilter{}, errors.New("store unavailable")
+	}
+	pid := store.ProfileID(strings.TrimSpace(profileID))
+	if pid == "" {
+		return store.LibraryFilter{AllLibraries: true, Revealed: false}, nil
+	}
+	profile, err := st.Profile(ctx, pid)
+	if err != nil {
+		return store.LibraryFilter{}, err
+	}
+	return store.LibraryFilter{
+		AllowedIDs:      profile.Library,
+		Revealed:        false,
+		ViewerProfileID: profile.ID,
+	}, nil
+}
+
+type compositeExtensionBroker struct {
+	deps *wasmBridgeDeps
+}
+
+func (b compositeExtensionBroker) ListExtensions(ctx context.Context, parentPluginID string) ([]wasmrt.WASMExtensionBinding, error) {
+	var out []wasmrt.WASMExtensionBinding
+	seen := make(map[string]bool)
+	if host := b.deps.getHost(); host != nil {
+		for _, item := range host.ListWASMExtensionBindings(parentPluginID) {
+			key := item.ExtensionPointID + "\x00" + item.ChildPluginID
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, item)
+			}
+		}
+	}
+	if broker := b.deps.getExtensionBroker(); broker != nil {
+		workerBindings, err := broker.ListExtensions(ctx, parentPluginID)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range workerBindings {
+			key := item.ExtensionPointID + "\x00" + item.ChildPluginID
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, wasmrt.WASMExtensionBinding{
+					ParentPluginID:   item.ParentPluginID,
+					ExtensionPointID: item.ExtensionPointID,
+					ChildPluginID:    item.ChildPluginID,
+					Interface:        item.Interface,
+					InterfaceVersion: item.InterfaceVersion,
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ExtensionPointID != out[j].ExtensionPointID {
+			return out[i].ExtensionPointID < out[j].ExtensionPointID
+		}
+		return out[i].ChildPluginID < out[j].ChildPluginID
+	})
+	return out, nil
+}
+
+func (b compositeExtensionBroker) InvokeExtension(ctx context.Context, req wasmrt.WASMExtensionInvokeRequest) (wasmrt.WASMExtensionInvokeResponse, error) {
+	if host := b.deps.getHost(); host != nil && host.HasCapability(sdk.ID(req.ChildPluginID), "extension") {
+		return host.InvokeWASMExtension(ctx, req)
+	}
+	if broker := b.deps.getExtensionBroker(); broker != nil {
+		start := time.Now()
+		resp, err := broker.InvokeExtension(ctx, integrationhost.ExtensionInvokeRequest{
+			ParentPluginID:   req.ParentPluginID,
+			ExtensionPointID: req.ExtensionPointID,
+			ChildPluginID:    req.ChildPluginID,
+			Payload:          req.Input,
+		})
+		if err != nil {
+			return wasmrt.WASMExtensionInvokeResponse{
+				OK:         false,
+				Error:      err.Error(),
+				DurationMS: time.Since(start).Milliseconds(),
+			}, err
+		}
+		return wasmrt.WASMExtensionInvokeResponse{
+			OK:           true,
+			Output:       resp.Payload,
+			DurationMS:   time.Since(start).Milliseconds(),
+			CapabilityOK: true,
+		}, nil
+	}
+	return wasmrt.WASMExtensionInvokeResponse{}, integrationhost.ErrExtensionUnavailable
+}
+
+func (m *integrationManager) extensionBroker() integrationhost.ExtensionBroker {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	b := m.deps.Extensions
+	m.mu.Unlock()
+	if b != nil {
+		return b
+	}
+	for _, w := range m.workers {
+		if w == nil {
+			continue
+		}
+		w.mu.Lock()
+		wb := w.deps.Extensions
+		w.mu.Unlock()
+		if wb != nil {
+			return wb
+		}
+	}
+	return nil
+}
+
+// --- Catalog & Playback bridges (strictly grant-checked, Reveal-filtered, audited) ---
+
+type wasmCatalogAdapter struct {
+	st   *store.Store
+	deps *wasmBridgeDeps
+}
+
+func resolveWASMGrantScope(ctx context.Context, st *store.Store, pluginID sdk.ID, kinds ...string) (store.LibraryFilter, store.ProfileID, error) {
+	if st == nil {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: store unavailable", integrationhost.ErrPermissionDenied)
+	}
+	pid := string(pluginID)
+	active, err := st.PluginActivation(ctx, pid)
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	if !active {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: plugin %s deactivated", integrationhost.ErrPluginDeactivated, pid)
+	}
+	grants, err := st.PluginGrants(ctx, pid)
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	var matched *store.PluginGrantRow
+	for _, kind := range kinds {
+		for i := range grants {
+			if grants[i].Kind == kind && grants[i].Approved {
+				matched = &grants[i]
+				break
+			}
+		}
+		if matched != nil {
+			break
+		}
+	}
+	if matched == nil {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q not approved for %s", integrationhost.ErrPermissionDenied, strings.Join(kinds, "/"), pid)
+	}
+	if matched.AllLibraries {
+		return store.LibraryFilter{AllLibraries: true, Revealed: false}, matched.BoundProfileID, nil
+	}
+	if matched.BoundProfileID == "" {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: grant %q has no scope binding", integrationhost.ErrPermissionDenied, matched.Kind)
+	}
+	profile, err := st.Profile(ctx, matched.BoundProfileID)
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	return store.LibraryFilter{
+		AllowedIDs:      profile.Library,
+		Revealed:        false,
+		ViewerProfileID: profile.ID,
+	}, matched.BoundProfileID, nil
+}
+
+func auditWASMOp(ctx context.Context, st *store.Store, action string, pluginID sdk.ID, profileID store.ProfileID, libraryID store.LibraryID) error {
+	return st.AppendActivity(ctx, store.ActivityEntry{
+		Action:     action,
+		OccurredAt: time.Now().UTC(),
+		ProfileID:  profileID,
+		TargetType: "plugin",
+		TargetID:   string(pluginID),
+		LibraryID:  libraryID,
+	})
+}
+
+func (a *wasmCatalogAdapter) SearchMedia(ctx context.Context, pluginID sdk.ID, _ string, query string, limit int) ([]wasmrt.CatalogMediaItem, error) {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
+	if err != nil {
+		return nil, err
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, boundProfile, ""); err != nil {
+		return nil, err
+	}
+	rows, err := a.st.SearchMedia(ctx, filter, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]wasmrt.CatalogMediaItem, 0, len(rows))
+	for _, row := range rows {
+		m, mErr := a.st.Media(ctx, row.ID, filter)
+		if mErr != nil {
+			continue
+		}
+		out = append(out, wasmrt.CatalogMediaItem{
+			ID:         string(m.ID),
+			LibraryID:  string(m.LibraryID),
+			Title:      m.Title,
+			Year:       m.Year,
+			MediaClass: string(m.Class),
+		})
+	}
+	return out, nil
+}
+
+func (a *wasmCatalogAdapter) GetMedia(ctx context.Context, pluginID sdk.ID, _ string, mediaID string) (wasmrt.CatalogMediaItem, bool, error) {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermReadCatalog)
+	if err != nil {
+		return wasmrt.CatalogMediaItem{}, false, err
+	}
+	m, err := a.st.Media(ctx, store.MediaID(mediaID), filter)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "not found") {
+			return wasmrt.CatalogMediaItem{}, false, nil
+		}
+		return wasmrt.CatalogMediaItem{}, false, err
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCatalogRead, pluginID, boundProfile, m.LibraryID); err != nil {
+		return wasmrt.CatalogMediaItem{}, false, err
+	}
+	item := wasmrt.CatalogMediaItem{
+		ID:         string(m.ID),
+		LibraryID:  string(m.LibraryID),
+		Title:      m.Title,
+		Year:       m.Year,
+		MediaClass: string(m.Class),
+	}
+	if extIDs, extErr := a.st.MediaExternalIDs(ctx, m.ID); extErr == nil && len(extIDs) > 0 {
+		item.ExternalIDs = make(map[string]string, len(extIDs))
+		for _, ext := range extIDs {
+			item.ExternalIDs[ext.Scheme] = ext.Value
+		}
+	}
+	if fields, fErr := a.st.MediaFields(ctx, m.ID, filter); fErr == nil && len(fields) > 0 {
+		item.Fields = make(map[string]any, len(fields))
+		for _, f := range fields {
+			switch f.Type {
+			case store.EntityFieldNumber:
+				item.Fields[f.Name] = f.Number
+			case store.EntityFieldFlag:
+				item.Fields[f.Name] = f.Flag
+			case store.EntityFieldDate:
+				if !f.Date.IsZero() {
+					item.Fields[f.Name] = f.Date.UTC().Format(time.RFC3339)
+				}
+			default:
+				item.Fields[f.Name] = f.Text
+			}
+		}
+	}
+	return item, true, nil
+}
+
+func (a *wasmCatalogAdapter) WriteMetadata(ctx context.Context, pluginID sdk.ID, _ string, mediaIDs []string, fields []wasmrt.CatalogMetadataField) (string, error) {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteMetadata)
+	if err != nil {
+		return "", err
+	}
+	snapped, err := a.st.SnapshotLibraryWriteFilter(ctx, filter.WithWriteScope(boundProfile, "", 0))
+	if err != nil {
+		return "", err
+	}
+	ids := make([]store.MediaID, len(mediaIDs))
+	var libraryID store.LibraryID
+	for i, rawID := range mediaIDs {
+		id := store.MediaID(rawID)
+		m, mErr := a.st.Media(ctx, id, snapped)
+		if mErr != nil {
+			return "", integrationhost.ErrTargetNotFound
+		}
+		if libraryID != "" && m.LibraryID != libraryID {
+			return "", errors.New("wasm catalog: media must share one Library per call")
+		}
+		libraryID = m.LibraryID
+		ids[i] = id
+	}
+	storeFields := make([]store.MediaField, 0, len(fields))
+	for _, f := range fields {
+		mf := store.MediaField{
+			Name:   f.Name,
+			Type:   store.EntityFieldType(f.Type),
+			Text:   f.Text,
+			Number: f.Number,
+			Flag:   f.Flag,
+		}
+		if mf.Type == store.EntityFieldDate {
+			if f.Date == nil || f.Date.IsZero() {
+				return "", fmt.Errorf("wasm catalog: date field %q requires a timestamp", f.Name)
+			}
+			mf.Date = f.Date.UTC()
+		}
+		storeFields = append(storeFields, mf)
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, boundProfile, libraryID); err != nil {
+		return "", err
+	}
+	batch, err := a.st.BulkEditApplyAll(ctx, ids, storeFields, snapped, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	return batch.ID, nil
+}
+
+func (a *wasmCatalogAdapter) CreateCollection(ctx context.Context, pluginID sdk.ID, _ string, libraryID, name string) (wasmrt.CatalogCollection, error) {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteCollections)
+	if err != nil {
+		return wasmrt.CatalogCollection{}, err
+	}
+	libID := store.LibraryID(libraryID)
+	visible, err := a.st.LibraryVisible(ctx, libID, filter)
+	if err != nil || !visible {
+		return wasmrt.CatalogCollection{}, integrationhost.ErrTargetNotFound
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, boundProfile, libID); err != nil {
+		return wasmrt.CatalogCollection{}, err
+	}
+	created, err := a.st.CreateCollection(ctx, store.Collection{LibraryID: libID, Name: name}, time.Now().UTC())
+	if err != nil {
+		return wasmrt.CatalogCollection{}, err
+	}
+	return wasmrt.CatalogCollection{
+		ID:        string(created.ID),
+		LibraryID: string(created.LibraryID),
+		Name:      created.Name,
+		ItemCount: created.MemberCount,
+	}, nil
+}
+
+func (a *wasmCatalogAdapter) AddCollectionMedia(ctx context.Context, pluginID sdk.ID, _ string, collectionID string, mediaIDs []string) (wasmrt.CatalogCollection, error) {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteCollections)
+	if err != nil {
+		return wasmrt.CatalogCollection{}, err
+	}
+	col, err := a.st.CollectionByID(ctx, store.CollectionID(collectionID), false)
+	if err != nil {
+		return wasmrt.CatalogCollection{}, integrationhost.ErrTargetNotFound
+	}
+	visible, err := a.st.LibraryVisible(ctx, col.LibraryID, filter)
+	if err != nil || !visible {
+		return wasmrt.CatalogCollection{}, integrationhost.ErrTargetNotFound
+	}
+	ids := make([]store.MediaID, len(mediaIDs))
+	for i, rawID := range mediaIDs {
+		id := store.MediaID(rawID)
+		m, mErr := a.st.Media(ctx, id, filter)
+		if mErr != nil {
+			return wasmrt.CatalogCollection{}, integrationhost.ErrTargetNotFound
+		}
+		if m.LibraryID != col.LibraryID {
+			return wasmrt.CatalogCollection{}, errors.New("wasm catalog: media must be in the collection's Library")
+		}
+		ids[i] = id
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginCollectionWrite, pluginID, boundProfile, col.LibraryID); err != nil {
+		return wasmrt.CatalogCollection{}, err
+	}
+	updated, err := a.st.AddCollectionMedia(ctx, col.ID, ids, filter, time.Now().UTC())
+	if err != nil {
+		return wasmrt.CatalogCollection{}, err
+	}
+	return wasmrt.CatalogCollection{
+		ID:        string(updated.ID),
+		LibraryID: string(updated.LibraryID),
+		Name:      updated.Name,
+		ItemCount: updated.MemberCount,
+	}, nil
+}
+
+func (a *wasmCatalogAdapter) SetArtwork(ctx context.Context, pluginID sdk.ID, _ string, mediaID, slot string, image []byte) error {
+	artworkWriter := a.deps.getArtwork()
+	if artworkWriter == nil {
+		return fmt.Errorf("%w: artwork writer unavailable", integrationhost.ErrPermissionDenied)
+	}
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, integrationhost.PermWriteArtwork)
+	if err != nil {
+		return err
+	}
+	m, err := a.st.Media(ctx, store.MediaID(mediaID), filter)
+	if err != nil {
+		return integrationhost.ErrTargetNotFound
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginArtworkWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+		return err
+	}
+	return artworkWriter.ImportArtwork(store.WithArtworkOwner(ctx, m.LibraryID), m.ID, slot, image)
+}
+
+func (a *wasmCatalogAdapter) WriteMarkers(ctx context.Context, pluginID sdk.ID, _ string, mediaID, method string, markers []wasmrt.CatalogMarker) error {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, a.st, pluginID, "write-markers", integrationhost.PermWriteMetadata)
+	if err != nil {
+		return err
+	}
+	m, err := a.st.Media(ctx, store.MediaID(mediaID), filter)
+	if err != nil {
+		return integrationhost.ErrTargetNotFound
+	}
+	storeMarkers := make([]store.Marker, 0, len(markers))
+	for _, mk := range markers {
+		if strings.EqualFold(strings.TrimSpace(mk.SegmentKind), store.SegmentKindAd) {
+			return errors.New("wasm catalog: ad segment kind is reserved to core detection")
+		}
+		storeMarkers = append(storeMarkers, store.Marker{
+			MediaID:      m.ID,
+			Title:        mk.Title,
+			SegmentKind:  mk.SegmentKind,
+			StartSeconds: mk.StartSeconds,
+			EndSeconds:   mk.EndSeconds,
+			Tags:         append([]string(nil), mk.Tags...),
+			Provenance:   store.ProvenanceDetected,
+			Method:       method,
+		})
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginMetadataWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+		return err
+	}
+	return a.st.ReplaceDetectedMarkers(ctx, m.ID, method, storeMarkers, filter, time.Now().UTC())
+}
+
+type wasmPlaybackAdapter struct {
+	st *store.Store
+}
+
+func resolveWASMProfileGrant(ctx context.Context, st *store.Store, pluginID sdk.ID, kind string) (store.LibraryFilter, store.ProfileID, error) {
+	filter, boundProfile, err := resolveWASMGrantScope(ctx, st, pluginID, kind)
+	if err != nil {
+		return store.LibraryFilter{}, "", err
+	}
+	if boundProfile == "" || filter.AllLibraries {
+		return store.LibraryFilter{}, "", fmt.Errorf("%w: %s requires a grant bound to one Profile", integrationhost.ErrPermissionDenied, kind)
+	}
+	return filter, boundProfile, nil
+}
+
+func (a *wasmPlaybackAdapter) ReadPlaybackState(ctx context.Context, pluginID sdk.ID, _ string, mediaID string) (wasmrt.PlaybackState, error) {
+	filter, boundProfile, err := resolveWASMProfileGrant(ctx, a.st, pluginID, integrationhost.PermReadPlaybackState)
+	if err != nil {
+		return wasmrt.PlaybackState{}, err
+	}
+	m, err := a.st.Media(ctx, store.MediaID(mediaID), filter)
+	if err != nil {
+		return wasmrt.PlaybackState{}, integrationhost.ErrTargetNotFound
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginPlaybackStateRead, pluginID, boundProfile, m.LibraryID); err != nil {
+		return wasmrt.PlaybackState{}, err
+	}
+	progress, found, err := a.st.PlaybackProgressFor(ctx, boundProfile, m.ID)
+	if err != nil {
+		return wasmrt.PlaybackState{}, err
+	}
+	state := wasmrt.PlaybackState{MediaID: string(m.ID), Found: found}
+	if found {
+		state.PositionSeconds = progress.PositionSeconds
+		state.DurationSeconds = progress.DurationSeconds
+		state.Watched = progress.Watched
+		state.PlayCount = progress.PlayCount
+		state.UpdatedAt = progress.UpdatedAt
+	}
+	return state, nil
+}
+
+func (a *wasmPlaybackAdapter) SetWatched(ctx context.Context, pluginID sdk.ID, _ string, mediaID string, watched bool) error {
+	filter, boundProfile, err := resolveWASMProfileGrant(ctx, a.st, pluginID, integrationhost.PermWriteWatchState)
+	if err != nil {
+		return err
+	}
+	m, err := a.st.Media(ctx, store.MediaID(mediaID), filter)
+	if err != nil {
+		return integrationhost.ErrTargetNotFound
+	}
+	if err := auditWASMOp(ctx, a.st, store.ActivityPluginWatchStateWrite, pluginID, boundProfile, m.LibraryID); err != nil {
+		return err
+	}
+	return integrationWatchStateWriter{st: a.st}.SetWatched(ctx, boundProfile, m.ID, watched, filter, time.Now().UTC())
+}
+
+// --- Composite Viewer Plugin Surface service (Workers + WASM) ---
+
+type compositePluginSurfaceService struct {
+	workers graph.PluginSurfaceService
+	wasm    *wasmrt.Host
+	store   *store.Store
+}
+
+func (c *compositePluginSurfaceService) PluginSurfaces(ctx context.Context, placement, locale string, includeAdmin bool) ([]pluginsurface.SurfaceDescriptor, error) {
+	seen := make(map[string]bool)
+	out := make([]pluginsurface.SurfaceDescriptor, 0)
+	if c.workers != nil {
+		list, err := c.workers.PluginSurfaces(ctx, placement, locale, includeAdmin)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range list {
+			if item.Slot == "" {
+				item.Slot = item.Placement
+			}
+			key := item.PluginID + "\x00" + item.SurfaceID
+			seen[key] = true
+			out = append(out, item)
+		}
+	}
+	if c.wasm != nil {
+		for _, item := range c.wasm.SurfaceDescriptors(placement, locale, includeAdmin) {
+			if c.store != nil {
+				active, err := c.store.PluginActivation(ctx, item.PluginID)
+				if err != nil {
+					return nil, err
+				}
+				if !active {
+					continue
+				}
+			}
+			if item.Slot == "" {
+				item.Slot = item.Placement
+			}
+			key := item.PluginID + "\x00" + item.SurfaceID
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, item)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Order != out[j].Order {
+			return out[i].Order < out[j].Order
+		}
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].SurfaceID < out[j].SurfaceID
+	})
+	return out, nil
+}
+
+func (c *compositePluginSurfaceService) QueryPluginSurface(ctx context.Context, pluginID string, req pluginsurface.QueryRequest, allowAdmin bool) (pluginsurface.QueryResponse, error) {
+	if c.wasm != nil && c.wasm.HasCapability(sdk.ID(pluginID), "surface") {
+		if c.store != nil {
+			active, err := c.store.PluginActivation(ctx, pluginID)
+			if err != nil {
+				return pluginsurface.QueryResponse{}, err
+			}
+			if !active {
+				return pluginsurface.QueryResponse{}, integrationhost.ErrPluginDeactivated
+			}
+		}
+		callCtx := wasmrt.WithProfileID(ctx, req.Caller.ProfileID)
+		return c.wasm.QuerySurface(callCtx, sdk.ID(pluginID), req, allowAdmin)
+	}
+	if c.workers != nil {
+		return c.workers.QueryPluginSurface(ctx, pluginID, req, allowAdmin)
+	}
+	return pluginsurface.QueryResponse{}, integrationhost.ErrSurfaceUnavailable
+}
+
+func (c *compositePluginSurfaceService) InvokePluginSurfaceAction(ctx context.Context, pluginID string, req pluginsurface.ActionRequest, allowAdmin bool) (pluginsurface.ActionResponse, error) {
+	if c.wasm != nil && c.wasm.HasCapability(sdk.ID(pluginID), "surface") {
+		if c.store != nil {
+			active, err := c.store.PluginActivation(ctx, pluginID)
+			if err != nil {
+				return pluginsurface.ActionResponse{}, err
+			}
+			if !active {
+				return pluginsurface.ActionResponse{}, integrationhost.ErrPluginDeactivated
+			}
+		}
+		callCtx := wasmrt.WithProfileID(ctx, req.Caller.ProfileID)
+		return c.wasm.InvokeSurfaceAction(callCtx, sdk.ID(pluginID), req, allowAdmin)
+	}
+	if c.workers != nil {
+		return c.workers.InvokePluginSurfaceAction(ctx, pluginID, req, allowAdmin)
+	}
+	return pluginsurface.ActionResponse{}, integrationhost.ErrSurfaceUnavailable
+}
+
+// --- Subtitle search provider bridge ---
+
+type wasmSubtitleProvider struct {
+	host     *wasmrt.Host
+	pluginID sdk.ID
+}
+
+func (p *wasmSubtitleProvider) ID() string {
+	return strings.ToLower(string(p.pluginID))
+}
+
+func (p *wasmSubtitleProvider) Ready(_ context.Context) bool {
+	return p.host != nil && p.host.HasCapability(p.pluginID, "subtitle")
+}
+
+func (p *wasmSubtitleProvider) Search(ctx context.Context, q subtitlesearch.Query) ([]subtitlesearch.Result, error) {
+	items, err := p.host.SubtitleSearch(ctx, p.pluginID, wasmrt.SubtitleSearchRequest{
+		OSHash:    q.OSHash,
+		ByteSize:  q.ByteSize,
+		Title:     q.Title,
+		Year:      q.Year,
+		Sequence:  q.Sequence,
+		Index:     q.Index,
+		Languages: append([]string(nil), q.Languages...),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]subtitlesearch.Result, 0, len(items))
+	providerID := p.ID()
+	for _, item := range items {
+		out = append(out, subtitlesearch.Result{
+			Provider:  providerID,
+			FileID:    item.FileID,
+			Language:  item.Language,
+			Release:   item.Release,
+			Rating:    item.Rating,
+			Downloads: item.Downloads,
+			HashMatch: item.HashMatch,
+			SDH:       item.SDH,
+			Forced:    item.Forced,
+		})
+	}
+	return out, nil
+}
+
+func (p *wasmSubtitleProvider) Download(ctx context.Context, fileID string) ([]byte, error) {
+	return p.host.SubtitleDownload(ctx, p.pluginID, fileID)
+}
+
+func wasmSubtitleProviders(host *wasmrt.Host) []subtitlesearch.ProviderRegistration {
+	if host == nil {
+		return nil
+	}
+	ids := host.SubtitleProviderIDs()
+	out := make([]subtitlesearch.ProviderRegistration, 0, len(ids))
+	for _, id := range ids {
+		pluginID := id
+		var origins []string
+		if manifest, ok := host.ManifestFor(pluginID); ok && len(manifest.Outbound) > 0 {
+			origins = append([]string(nil), manifest.Outbound...)
+		} else {
+			origins = []string{"wasm://" + strings.ToLower(string(pluginID))}
+		}
+		out = append(out, subtitlesearch.ProviderRegistration{
+			ID:      strings.ToLower(string(pluginID)),
+			Origins: origins,
+			New: func(_ subtitlesearch.Egress, _ func(string) (string, error), _ string) subtitlesearch.Provider {
+				return &wasmSubtitleProvider{host: host, pluginID: pluginID}
+			},
+		})
+	}
+	return out
+}
+
+func wasmSubtitleProviderIDs(host *wasmrt.Host) []string {
+	if host == nil {
+		return nil
+	}
+	ids := host.SubtitleProviderIDs()
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, strings.ToLower(string(id)))
+	}
+	return out
+}
+
+// --- Scheduled tasks bridge ---
+
+type wasmScheduledTaskPayload struct {
+	PluginID   string `json:"pluginID"`
+	ScheduleID string `json:"scheduleID"`
+}
+
+type wasmScheduleReconciler struct {
+	mu       sync.Mutex
+	host     *wasmrt.Host
+	schedule *schedulepkg.Service
+	logger   *slog.Logger
+	active   map[store.ScheduleID]bool
+}
+
+func registerWASMSchedules(
+	host *wasmrt.Host,
+	scheduleService *schedulepkg.Service,
+	jobRegistry *jobs.Registry,
+	st *store.Store,
+	logger *slog.Logger,
+) *wasmScheduleReconciler {
+	if host == nil || scheduleService == nil || jobRegistry == nil {
+		return nil
+	}
+	jobRegistry.Register(WASMScheduledTaskJobKind, func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		var payload wasmScheduledTaskPayload
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return jobs.Result{}, fmt.Errorf("decode WASM scheduled task payload: %w", err)
+		}
+		if payload.PluginID == "" || payload.ScheduleID == "" {
+			return jobs.Result{}, errors.New("WASM scheduled task requires pluginID and scheduleID")
+		}
+		if st != nil {
+			active, err := st.PluginActivation(ctx, payload.PluginID)
+			if err != nil {
+				return jobs.Result{}, err
+			}
+			if !active {
+				return jobs.Result{}, nil
+			}
+		}
+		if !host.HasCapability(sdk.ID(payload.PluginID), "schedule") {
+			return jobs.Result{}, nil
+		}
+		resp, err := host.RunScheduledTask(ctx, sdk.ID(payload.PluginID), wasmrt.RunScheduledTaskRequest{
+			ScheduleID:  payload.ScheduleID,
+			TriggeredAt: time.Now().UTC(),
+		})
+		if err != nil {
+			return jobs.Result{}, err
+		}
+		if !resp.OK {
+			msg := strings.TrimSpace(resp.Summary)
+			if msg == "" {
+				msg = "scheduled task reported failure"
+			}
+			return jobs.Result{}, errors.New(msg)
+		}
+		if logger != nil && strings.TrimSpace(resp.Summary) != "" {
+			logger.InfoContext(ctx, "WASM scheduled task completed",
+				"plugin", payload.PluginID,
+				"schedule", payload.ScheduleID,
+				"items", resp.ItemsProcessed,
+				"summary", resp.Summary,
+			)
+		}
+		return jobs.Result{}, nil
+	})
+	rec := &wasmScheduleReconciler{
+		host:     host,
+		schedule: scheduleService,
+		logger:   logger,
+		active:   make(map[store.ScheduleID]bool),
+	}
+	rec.syncSpecsLocked()
+	return rec
+}
+
+func (r *wasmScheduleReconciler) syncSpecsLocked() {
+	if r == nil || r.host == nil || r.schedule == nil {
+		return
+	}
+	desired := make(map[store.ScheduleID]bool)
+	for _, binding := range r.host.ScheduledTasks() {
+		schedID := store.ScheduleID("wasm:" + string(binding.PluginID) + ":" + binding.Schedule.ID)
+		desired[schedID] = true
+		pluginID := string(binding.PluginID)
+		taskID := binding.Schedule.ID
+		trigger := store.ScheduleTrigger{
+			Kind:    store.ScheduleTriggerKind(binding.Schedule.TriggerKind),
+			N:       binding.Schedule.Interval,
+			Unit:    store.ScheduleEveryUnit(binding.Schedule.Unit),
+			Weekday: binding.Schedule.Weekday,
+			Hour:    binding.Schedule.Hour,
+			Minute:  binding.Schedule.Minute,
+		}
+		r.schedule.Register(schedulepkg.Spec{
+			ID:              string(schedID),
+			JobKind:         WASMScheduledTaskJobKind,
+			DefaultTrigger:  trigger,
+			DefaultDisabled: binding.Schedule.DefaultDisabled,
+			BuildJobs: func(_ context.Context, now time.Time) ([]store.Job, error) {
+				raw, err := json.Marshal(wasmScheduledTaskPayload{
+					PluginID:   pluginID,
+					ScheduleID: taskID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return []store.Job{{
+					Kind:      WASMScheduledTaskJobKind,
+					Class:     store.JobClassBackground,
+					Payload:   raw,
+					CreatedAt: now,
+					RunAfter:  now,
+				}}, nil
+			},
+		})
+	}
+	for oldID := range r.active {
+		if !desired[oldID] {
+			r.schedule.Unregister(oldID)
+		}
+	}
+	r.active = desired
+}
+
+func (r *wasmScheduleReconciler) Reconcile(ctx context.Context, now time.Time) error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	r.syncSpecsLocked()
+	r.mu.Unlock()
+	return r.schedule.Reconcile(ctx, now)
+}
+
+// --- Reveal-filtered WASM Event Dispatcher ---
+
+type wasmEventDispatcher struct {
+	host   *wasmrt.Host
+	store  *store.Store
+	logger *slog.Logger
+}
+
+// DispatchEvent fans out one Reveal-filtered lifecycle event to every active
+// WASM addon that declared "event" and subscribed to event.
+func (d *wasmEventDispatcher) DispatchEvent(ctx context.Context, event string, mediaID string, libraryID store.LibraryID, profileID string, payload map[string]any) {
+	if d == nil || d.host == nil {
+		return
+	}
+	subscribers := d.host.EventSubscribers(event)
+	if len(subscribers) == 0 {
+		return
+	}
+	if libraryID != "" && d.store != nil {
+		visible, err := d.store.LibraryVisible(ctx, libraryID, store.LibraryFilter{AllLibraries: true, Revealed: false})
+		if err != nil || !visible {
+			// Never dispatch restricted/unrevealed Library events to WASM addons.
+			return
+		}
+	}
+	req := wasmrt.EventRequest{
+		Event:      event,
+		OccurredAt: time.Now().UTC(),
+		MediaID:    mediaID,
+		LibraryID:  string(libraryID),
+		ProfileID:  profileID,
+		Payload:    payload,
+	}
+	for _, id := range subscribers {
+		if d.store != nil {
+			active, err := d.store.PluginActivation(ctx, string(id))
+			if err != nil || !active {
+				continue
+			}
+		}
+		callCtx, cancel := context.WithTimeout(wasmrt.WithProfileID(ctx, profileID), 10*time.Second)
+		if _, err := d.host.DispatchEvent(callCtx, id, req); err != nil && d.logger != nil {
+			d.logger.WarnContext(ctx, "WASM event subscriber failed",
+				"plugin", id,
+				"event", event,
+				"error", err,
+			)
+		}
+		cancel()
+	}
+}
+
+// Watched bridges unwatched-to-watched transitions to "playback.watched" WASM subscribers.
+func (d *wasmEventDispatcher) Watched(t graph.WatchedTransition) {
+	if d == nil || d.host == nil {
+		return
+	}
+	if len(d.host.EventSubscribers("playback.watched")) == 0 {
+		return
+	}
+	payload := map[string]any{
+		"mediaID":   string(t.MediaID),
+		"libraryID": string(t.LibraryID),
+		"class":     string(t.Class),
+		"title":     t.Title,
+		"year":      t.Year,
+		"watchedAt": t.WatchedAt.UTC().Format(time.RFC3339),
+	}
+	go d.DispatchEvent(context.Background(), "playback.watched", string(t.MediaID), t.LibraryID, string(t.ProfileID), payload)
+}
+
+type multiWatchedObserver []graph.WatchedObserver
+
+func (m multiWatchedObserver) Watched(t graph.WatchedTransition) {
+	for _, obs := range m {
+		if obs != nil {
+			obs.Watched(t)
+		}
+	}
+}
+
+// --- Live Hot Reloader & Diagnostics Provider ---
+
+type wasmHotReloader struct {
+	mu        sync.Mutex
+	inventory *plugin.Inventory
+	addonMgr  *plugin.AddonManager
+	host      *wasmrt.Host
+	store     *store.Store
+	deps      *wasmBridgeDeps
+	schedules *wasmScheduleReconciler
+	logger    *slog.Logger
+}
+
+func (r *wasmHotReloader) ApplyStagedPlugins(ctx context.Context) (graph.PluginHotReloadResultInfo, error) {
+	if r == nil || r.inventory == nil || r.host == nil {
+		return graph.PluginHotReloadResultInfo{}, errors.New("plugin hot reloader unavailable")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	beforeMods, err := r.inventory.ActiveWASMModules()
+	if err != nil {
+		return graph.PluginHotReloadResultInfo{}, err
+	}
+	beforeHash := make(map[string][32]byte, len(beforeMods))
+	for _, mod := range beforeMods {
+		beforeHash[string(mod.Bundle.ID)] = sha256.Sum256(mod.WasmBytes)
+	}
+	beforeLoaded := make(map[string]bool)
+	for _, id := range r.host.LoadedIDs() {
+		beforeLoaded[string(id)] = true
+	}
+
+	_, applied, err := r.inventory.Apply()
+	if err != nil {
+		return graph.PluginHotReloadResultInfo{}, err
+	}
+	afterMods, err := r.inventory.ActiveWASMModules()
+	if err != nil {
+		return graph.PluginHotReloadResultInfo{}, err
+	}
+	overrides := map[string]bool{}
+	if r.store != nil {
+		if ov, ovErr := r.store.PluginActivations(ctx); ovErr == nil {
+			overrides = ov
+		}
+	}
+	enabled := make([]plugin.ActiveWASMModule, 0, len(afterMods))
+	afterMap := make(map[string][32]byte, len(afterMods))
+	for _, mod := range afterMods {
+		pid := string(mod.Bundle.ID)
+		if active, hasOverride := overrides[pid]; hasOverride && !active {
+			continue
+		}
+		enabled = append(enabled, mod)
+		afterMap[pid] = sha256.Sum256(mod.WasmBytes)
+	}
+
+	if err := r.host.SyncModules(ctx, enabled); err != nil {
+		return graph.PluginHotReloadResultInfo{}, err
+	}
+	r.deps.syncBundles(enabled)
+	registerWASMOutboundDeclarations(ctx, r.host, r.deps.getLifecycle(), r.logger)
+	if r.schedules != nil {
+		if err := r.schedules.Reconcile(ctx, time.Now().UTC()); err != nil && r.logger != nil {
+			r.logger.WarnContext(ctx, "WASM schedule reconciliation failed after hot reload", "error", err)
+		}
+	}
+
+	var loaded, unloaded, reloaded []string
+	for pid, digest := range afterMap {
+		if !beforeLoaded[pid] {
+			loaded = append(loaded, pid)
+			continue
+		}
+		if prevDigest, ok := beforeHash[pid]; !ok || prevDigest != digest {
+			reloaded = append(reloaded, pid)
+		}
+	}
+	for pid := range beforeLoaded {
+		if _, ok := afterMap[pid]; !ok {
+			unloaded = append(unloaded, pid)
+		}
+	}
+	sort.Strings(loaded)
+	sort.Strings(unloaded)
+	sort.Strings(reloaded)
+
+	if r.store != nil {
+		_ = r.store.AppendActivity(ctx, store.ActivityEntry{
+			Action:     store.ActivityPluginUpdate,
+			OccurredAt: time.Now().UTC(),
+			TargetType: "plugin_hot_reload",
+			TargetID:   "wasm",
+		})
+	}
+
+	pendingRestart := false
+	if r.addonMgr != nil {
+		pendingRestart = r.addonMgr.HasPendingStaged()
+	}
+	return graph.PluginHotReloadResultInfo{
+		Applied:        applied || len(loaded) > 0 || len(unloaded) > 0 || len(reloaded) > 0,
+		Loaded:         loaded,
+		Unloaded:       unloaded,
+		Reloaded:       reloaded,
+		PendingRestart: pendingRestart,
+	}, nil
+}
+
+type wasmDiagnosticsProvider struct {
+	host      *wasmrt.Host
+	inventory *plugin.Inventory
+}
+
+func (p *wasmDiagnosticsProvider) PluginDiagnostics(_ context.Context, pluginID string) ([]graph.PluginDiagnosticsInfo, error) {
+	if p == nil || p.host == nil {
+		return []graph.PluginDiagnosticsInfo{}, nil
+	}
+	versions := map[string]string{}
+	if p.inventory != nil {
+		if mods, err := p.inventory.ActiveWASMModules(); err == nil {
+			for _, mod := range mods {
+				versions[string(mod.Bundle.ID)] = mod.Bundle.Version
+			}
+		}
+	}
+	var raw []wasmrt.PluginDiagnostics
+	if pluginID != "" {
+		if d, ok := p.host.Diagnostics(sdk.ID(pluginID)); ok {
+			raw = []wasmrt.PluginDiagnostics{d}
+		}
+	} else {
+		raw = p.host.AllDiagnostics()
+	}
+	out := make([]graph.PluginDiagnosticsInfo, 0, len(raw))
+	for _, d := range raw {
+		logs := make([]graph.PluginDiagnosticLogEntry, 0, len(d.RecentLogs))
+		for _, entry := range d.RecentLogs {
+			msg := entry.Message
+			if len(entry.Fields) > 0 {
+				if encoded, err := json.Marshal(entry.Fields); err == nil {
+					msg = msg + " " + string(encoded)
+				}
+			}
+			logs = append(logs, graph.PluginDiagnosticLogEntry{
+				Timestamp: entry.Timestamp.UTC().Format(time.RFC3339),
+				Level:     entry.Level,
+				Message:   msg,
+			})
+		}
+		var lastCall string
+		if d.LastCallAt != nil && !d.LastCallAt.IsZero() {
+			lastCall = d.LastCallAt.UTC().Format(time.RFC3339)
+		}
+		caps := append([]string(nil), d.Capabilities...)
+		if caps == nil {
+			caps = []string{}
+		}
+		out = append(out, graph.PluginDiagnosticsInfo{
+			PluginID:       string(d.PluginID),
+			Runtime:        "wasm",
+			Version:        versions[string(d.PluginID)],
+			Capabilities:   caps,
+			CallCount:      d.TotalCalls,
+			ErrorCount:     d.ErrorCalls,
+			LastError:      d.LastError,
+			LastCallAt:     lastCall,
+			AvgLatencyMS:   d.AvgLatencyMs,
+			P95LatencyMS:   d.P95LatencyMs,
+			LastLatencyMS:  d.LastLatencyMs,
+			OutboundCalls:  d.OutboundCalls,
+			StateOps:       d.StateOps,
+			ExtensionCalls: d.ExtensionCalls,
+			CatalogOps:     d.CatalogOps,
+			PlaybackOps:    d.PlaybackOps,
+			RecentLogs:     logs,
+		})
+	}
+	return out, nil
+}
+
+// --- Existing scan parser, match scorer, webhook formatter, and action runner adapters ---
 
 type wasmScanParser struct {
 	host     *wasmrt.Host

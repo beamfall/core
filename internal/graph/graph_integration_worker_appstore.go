@@ -38,6 +38,8 @@ func suppressIntegrationWorkerFields() bool {
 		"sideloadplugin",
 		"removeinstalledplugin",
 		"rollbackplugin",
+		"applystagedplugins",
+		"plugindiagnostics",
 	} {
 		delete(queryFields, name)
 		delete(mutationFields, name)
@@ -121,4 +123,12 @@ func (h *Handler) removeInstalledPlugin(_ context.Context, _ auth.Scope, _ reque
 
 func (h *Handler) rollbackPlugin(_ context.Context, _ auth.Scope, _ request) (PluginInstallResultInfo, error) {
 	return PluginInstallResultInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) applyStagedPlugins(_ context.Context, _ auth.Scope, _ request) (PluginHotReloadResultInfo, error) {
+	return PluginHotReloadResultInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) pluginDiagnostics(_ context.Context, _ request) ([]PluginDiagnosticsInfo, error) {
+	return nil, clientError("unsupported query")
 }

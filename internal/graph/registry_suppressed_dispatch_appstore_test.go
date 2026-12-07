@@ -27,4 +27,6 @@ var suppressedDispatchFields = map[string]bool{
 	"sideloadplugin":               true,
 	"removeinstalledplugin":        true,
 	"rollbackplugin":               true,
+	"applystagedplugins":           true,
+	"plugindiagnostics":            true,
 }

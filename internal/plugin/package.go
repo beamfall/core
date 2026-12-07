@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -41,6 +42,8 @@ const (
 	ViewerSurfacePlacementSearch = "search"
 	// ViewerSurfacePlacementWorkflow renders a dedicated plugin workflow page at /plugin/:pluginID/:surfaceID.
 	ViewerSurfacePlacementWorkflow = "workflow"
+	// ViewerSurfacePlacementEntityDetail renders a host-sanitized panel on Viewer item/entity detail views.
+	ViewerSurfacePlacementEntityDetail = "entity-detail"
 	// MaxViewerSurfaces caps the Viewer surfaces one Integration package may declare.
 	MaxViewerSurfaces = 8
 )
@@ -254,6 +257,31 @@ func validatePackageDescriptors(manifest PackageManifest) error {
 	return nil
 }
 
+func validatePermissions(pluginID, version string, perms []PermissionSpec) error {
+	if len(perms) == 0 {
+		return nil
+	}
+	bundleVersion := strings.TrimSpace(version)
+	if bundleVersion == "" {
+		bundleVersion = "1.0.0"
+	}
+	bundle := Bundle{
+		ID:           ID(pluginID),
+		Version:      bundleVersion,
+		SDKFloor:     sdk.Version,
+		SDKCeiling:   sdk.Version,
+		DisplayName:  L("Package"),
+		MediaLabel:   L("Media"),
+		MediaClasses: []string{"video"},
+		Layouts:      []LayoutSpec{{ID: "home", Role: "browse"}},
+		Permissions:  perms,
+	}
+	if err := Validate(bundle); err != nil {
+		return fmt.Errorf("plugin package %s permissions: %w", pluginID, err)
+	}
+	return nil
+}
+
 func validatePackageOutbound(manifest PackageManifest) error {
 	if manifest.Tier == TierWorkflow && (len(manifest.Permissions) > 0 || len(manifest.Outbound) > 0) {
 		return fmt.Errorf("plugin package %s: Workflow tier cannot declare Integration permissions or outbound endpoints", manifest.ID)
@@ -269,95 +297,104 @@ func validatePackageExtensionsSelf(manifest PackageManifest) error {
 	if len(manifest.ExtensionPoints) > 0 && len(manifest.Extends) > 0 {
 		return fmt.Errorf("plugin package %s: cannot declare both extensionPoints and extends (depth-1 composition)", manifest.ID)
 	}
-	if len(manifest.ExtensionPoints) > MaxExtensionPoints {
-		return fmt.Errorf("plugin package %s: at most %d extension points may be declared", manifest.ID, MaxExtensionPoints)
-	}
 	declaredPerms := map[string]bool{}
 	for _, perm := range manifest.Permissions {
 		declaredPerms[perm.Kind] = true
 	}
 	requireDeclared := manifest.Tier == TierIntegration
+	if err := validateExtensionPoints(manifest.ID, manifest.Version, declaredPerms, requireDeclared, manifest.ExtensionPoints); err != nil {
+		return err
+	}
+	return validateExtensionBindings(manifest.ID, declaredPerms, true, manifest.Extends)
+}
 
-	slotIDs := make(map[string]bool, len(manifest.ExtensionPoints))
-	for _, slot := range manifest.ExtensionPoints {
+func validateExtensionPoints(pluginID, version string, declaredPerms map[string]bool, requireDeclared bool, points []ExtensionPointSpec) error {
+	if len(points) > MaxExtensionPoints {
+		return fmt.Errorf("plugin package %s: at most %d extension points may be declared", pluginID, MaxExtensionPoints)
+	}
+	slotIDs := make(map[string]bool, len(points))
+	for _, slot := range points {
 		if !slugPattern.MatchString(slot.ID) {
-			return fmt.Errorf("plugin package %s: extension point ID %q must be a lowercase slug", manifest.ID, slot.ID)
+			return fmt.Errorf("plugin package %s: extension point ID %q must be a lowercase slug", pluginID, slot.ID)
 		}
 		if slotIDs[slot.ID] {
-			return fmt.Errorf("plugin package %s: duplicate extension point ID %q", manifest.ID, slot.ID)
+			return fmt.Errorf("plugin package %s: duplicate extension point ID %q", pluginID, slot.ID)
 		}
 		slotIDs[slot.ID] = true
 		if err := validateExtensionInterface(slot.Interface); err != nil {
-			return fmt.Errorf("plugin package %s: extension point %q interface: %w", manifest.ID, slot.ID, err)
+			return fmt.Errorf("plugin package %s: extension point %q interface: %w", pluginID, slot.ID, err)
 		}
 		if err := validateExtensionAPIRange(slot.APIFloor, slot.APICeiling); err != nil {
-			return fmt.Errorf("plugin package %s: extension point %q: %w", manifest.ID, slot.ID, err)
+			return fmt.Errorf("plugin package %s: extension point %q: %w", pluginID, slot.ID, err)
 		}
 		if len(slot.DisplayName) == 0 || strings.TrimSpace(slot.DisplayName.Resolve("")) == "" {
-			return fmt.Errorf("plugin package %s: extension point %q displayName is required", manifest.ID, slot.ID)
+			return fmt.Errorf("plugin package %s: extension point %q displayName is required", pluginID, slot.ID)
 		}
 		if err := validateLocaleString(slot.DisplayName); err != nil {
-			return fmt.Errorf("plugin package %s: extension point %q displayName: %w", manifest.ID, slot.ID, err)
+			return fmt.Errorf("plugin package %s: extension point %q displayName: %w", pluginID, slot.ID, err)
 		}
 		if err := validateLocaleString(slot.Description); err != nil {
-			return fmt.Errorf("plugin package %s: extension point %q description: %w", manifest.ID, slot.ID, err)
+			return fmt.Errorf("plugin package %s: extension point %q description: %w", pluginID, slot.ID, err)
 		}
-		if err := validateExtensionFields(manifest, slot.ID, "input", slot.InputFields); err != nil {
+		if err := validateExtensionFields(pluginID, version, slot.ID, "input", slot.InputFields); err != nil {
 			return err
 		}
-		if err := validateExtensionFields(manifest, slot.ID, "output", slot.OutputFields); err != nil {
+		if err := validateExtensionFields(pluginID, version, slot.ID, "output", slot.OutputFields); err != nil {
 			return err
 		}
-		if err := validateExtensionPermSet(manifest.ID, "extension point "+slot.ID+" permissionCeiling", slot.PermissionCeiling, declaredPerms, requireDeclared); err != nil {
+		if err := validateExtensionPermSet(pluginID, "extension point "+slot.ID+" permissionCeiling", slot.PermissionCeiling, declaredPerms, requireDeclared); err != nil {
 			return err
 		}
 		if slot.MaxChildren <= 0 || slot.MaxChildren > MaxExtensionChildren {
-			return fmt.Errorf("plugin package %s: extension point %q maxChildren %d must be between 1 and %d", manifest.ID, slot.ID, slot.MaxChildren, MaxExtensionChildren)
+			return fmt.Errorf("plugin package %s: extension point %q maxChildren %d must be between 1 and %d", pluginID, slot.ID, slot.MaxChildren, MaxExtensionChildren)
 		}
 		if slot.MaxPayloadBytes <= 0 || slot.MaxPayloadBytes > MaxExtensionPayloadBytes {
-			return fmt.Errorf("plugin package %s: extension point %q maxPayloadBytes %d must be between 1 and %d", manifest.ID, slot.ID, slot.MaxPayloadBytes, MaxExtensionPayloadBytes)
+			return fmt.Errorf("plugin package %s: extension point %q maxPayloadBytes %d must be between 1 and %d", pluginID, slot.ID, slot.MaxPayloadBytes, MaxExtensionPayloadBytes)
 		}
 		if slot.CallTimeoutSeconds <= 0 || slot.CallTimeoutSeconds > MaxExtensionTimeoutSeconds {
-			return fmt.Errorf("plugin package %s: extension point %q callTimeoutSeconds %d must be between 1 and %d", manifest.ID, slot.ID, slot.CallTimeoutSeconds, MaxExtensionTimeoutSeconds)
+			return fmt.Errorf("plugin package %s: extension point %q callTimeoutSeconds %d must be between 1 and %d", pluginID, slot.ID, slot.CallTimeoutSeconds, MaxExtensionTimeoutSeconds)
 		}
 		if slot.MaxConcurrentCalls <= 0 || slot.MaxConcurrentCalls > MaxExtensionConcurrentCalls {
-			return fmt.Errorf("plugin package %s: extension point %q maxConcurrentCalls %d must be between 1 and %d", manifest.ID, slot.ID, slot.MaxConcurrentCalls, MaxExtensionConcurrentCalls)
+			return fmt.Errorf("plugin package %s: extension point %q maxConcurrentCalls %d must be between 1 and %d", pluginID, slot.ID, slot.MaxConcurrentCalls, MaxExtensionConcurrentCalls)
 		}
 		if slot.ResourceCeiling != nil {
 			if err := validateExtensionResource(*slot.ResourceCeiling); err != nil {
-				return fmt.Errorf("plugin package %s: extension point %q resourceCeiling: %w", manifest.ID, slot.ID, err)
+				return fmt.Errorf("plugin package %s: extension point %q resourceCeiling: %w", pluginID, slot.ID, err)
 			}
 		}
 	}
+	return nil
+}
 
-	seenBindings := make(map[string]bool, len(manifest.Extends))
-	for _, binding := range manifest.Extends {
+func validateExtensionBindings(pluginID string, declaredPerms map[string]bool, requireDeclared bool, bindings []ExtensionBindingSpec) error {
+	seenBindings := make(map[string]bool, len(bindings))
+	for _, binding := range bindings {
 		if !slugPattern.MatchString(binding.ParentPluginID) {
-			return fmt.Errorf("plugin package %s: extension parentPluginID %q must be a lowercase slug", manifest.ID, binding.ParentPluginID)
+			return fmt.Errorf("plugin package %s: extension parentPluginID %q must be a lowercase slug", pluginID, binding.ParentPluginID)
 		}
-		if binding.ParentPluginID == manifest.ID {
-			return fmt.Errorf("plugin package %s: plugin cannot extend itself", manifest.ID)
+		if binding.ParentPluginID == pluginID {
+			return fmt.Errorf("plugin package %s: plugin cannot extend itself", pluginID)
 		}
 		if !slugPattern.MatchString(binding.ExtensionPointID) {
-			return fmt.Errorf("plugin package %s: extensionPointID %q must be a lowercase slug", manifest.ID, binding.ExtensionPointID)
+			return fmt.Errorf("plugin package %s: extensionPointID %q must be a lowercase slug", pluginID, binding.ExtensionPointID)
 		}
 		bindingKey := binding.ParentPluginID + "\x00" + binding.ExtensionPointID
 		if seenBindings[bindingKey] {
-			return fmt.Errorf("plugin package %s: duplicate extension binding (%s, %s)", manifest.ID, binding.ParentPluginID, binding.ExtensionPointID)
+			return fmt.Errorf("plugin package %s: duplicate extension binding (%s, %s)", pluginID, binding.ParentPluginID, binding.ExtensionPointID)
 		}
 		seenBindings[bindingKey] = true
 		if err := validateExtensionInterface(binding.Interface); err != nil {
-			return fmt.Errorf("plugin package %s: extension interface: %w", manifest.ID, err)
+			return fmt.Errorf("plugin package %s: extension interface: %w", pluginID, err)
 		}
 		if !semver.IsValid(normalizeSemver(binding.InterfaceVersion)) {
-			return fmt.Errorf("plugin package %s: extension interfaceVersion %q must be semver", manifest.ID, binding.InterfaceVersion)
+			return fmt.Errorf("plugin package %s: extension interfaceVersion %q must be semver", pluginID, binding.InterfaceVersion)
 		}
-		if err := validateExtensionPermSet(manifest.ID, "extension requestedPermissions", binding.RequestedPermissions, declaredPerms, true); err != nil {
+		if err := validateExtensionPermSet(pluginID, "extension requestedPermissions", binding.RequestedPermissions, declaredPerms, requireDeclared); err != nil {
 			return err
 		}
 		if binding.RequiredResources != nil {
 			if err := validateExtensionResource(*binding.RequiredResources); err != nil {
-				return fmt.Errorf("plugin package %s: extension requiredResources: %w", manifest.ID, err)
+				return fmt.Errorf("plugin package %s: extension requiredResources: %w", pluginID, err)
 			}
 		}
 	}
@@ -384,13 +421,17 @@ func validateExtensionAPIRange(floor, ceiling string) error {
 	return nil
 }
 
-func validateExtensionFields(manifest PackageManifest, slotID, role string, fields []ConfigFieldSpec) error {
+func validateExtensionFields(pluginID, version, slotID, role string, fields []ConfigFieldSpec) error {
 	if len(fields) == 0 {
 		return nil
 	}
+	bundleVersion := strings.TrimSpace(version)
+	if bundleVersion == "" {
+		bundleVersion = "1.0.0"
+	}
 	synthetic := Bundle{
-		ID:           ID(manifest.ID),
-		Version:      manifest.Version,
+		ID:           ID(pluginID),
+		Version:      bundleVersion,
 		SDKFloor:     sdk.Version,
 		SDKCeiling:   sdk.Version,
 		DisplayName:  L("Package"),
@@ -400,7 +441,7 @@ func validateExtensionFields(manifest PackageManifest, slotID, role string, fiel
 		ConfigFields: fields,
 	}
 	if err := Validate(synthetic); err != nil {
-		return fmt.Errorf("plugin package %s: extension point %q %s fields: %w", manifest.ID, slotID, role, err)
+		return fmt.Errorf("plugin package %s: extension point %q %s fields: %w", pluginID, slotID, role, err)
 	}
 	return nil
 }
@@ -642,25 +683,32 @@ func validatePackageViewerSurfaces(manifest PackageManifest) error {
 	if manifest.Tier != TierIntegration {
 		return fmt.Errorf("plugin package %s: viewerSurfaces requires integration tier", manifest.ID)
 	}
-	if len(manifest.ViewerSurfaces) > MaxViewerSurfaces {
-		return fmt.Errorf("plugin package %s: viewerSurfaces count %d exceeds %d", manifest.ID, len(manifest.ViewerSurfaces), MaxViewerSurfaces)
+	return validateViewerSurfaces(manifest.ID, manifest.ViewerSurfaces)
+}
+
+func validateViewerSurfaces(pluginID string, surfaces []ViewerSurfaceSpec) error {
+	if len(surfaces) == 0 {
+		return nil
 	}
-	seen := make(map[string]bool, len(manifest.ViewerSurfaces))
-	for _, spec := range manifest.ViewerSurfaces {
+	if len(surfaces) > MaxViewerSurfaces {
+		return fmt.Errorf("plugin package %s: viewerSurfaces count %d exceeds %d", pluginID, len(surfaces), MaxViewerSurfaces)
+	}
+	seen := make(map[string]bool, len(surfaces))
+	for _, spec := range surfaces {
 		if !slugPattern.MatchString(spec.ID) {
-			return fmt.Errorf("plugin package %s: viewerSurface ID %q must be a lowercase slug", manifest.ID, spec.ID)
+			return fmt.Errorf("plugin package %s: viewerSurface ID %q must be a lowercase slug", pluginID, spec.ID)
 		}
 		if seen[spec.ID] {
-			return fmt.Errorf("plugin package %s: duplicate viewerSurface ID %q", manifest.ID, spec.ID)
+			return fmt.Errorf("plugin package %s: duplicate viewerSurface ID %q", pluginID, spec.ID)
 		}
 		seen[spec.ID] = true
 		switch spec.Placement {
-		case ViewerSurfacePlacementSearch, ViewerSurfacePlacementWorkflow:
+		case ViewerSurfacePlacementSearch, ViewerSurfacePlacementWorkflow, ViewerSurfacePlacementEntityDetail:
 		default:
-			return fmt.Errorf("plugin package %s: viewerSurface %q unknown placement %q", manifest.ID, spec.ID, spec.Placement)
+			return fmt.Errorf("plugin package %s: viewerSurface %q unknown placement %q", pluginID, spec.ID, spec.Placement)
 		}
 		if len(spec.Title) == 0 || strings.TrimSpace(spec.Title.Resolve("")) == "" {
-			return fmt.Errorf("plugin package %s: viewerSurface %q title is required", manifest.ID, spec.ID)
+			return fmt.Errorf("plugin package %s: viewerSurface %q title is required", pluginID, spec.ID)
 		}
 		for field, value := range map[string]LocaleString{
 			"title":             spec.Title,
@@ -669,13 +717,48 @@ func validatePackageViewerSurfaces(manifest PackageManifest) error {
 			"searchPlaceholder": spec.SearchPlaceholder,
 		} {
 			if err := validateLocaleString(value); err != nil {
-				return fmt.Errorf("plugin package %s: viewerSurface %q %s: %w", manifest.ID, spec.ID, field, err)
+				return fmt.Errorf("plugin package %s: viewerSurface %q %s: %w", pluginID, spec.ID, field, err)
 			}
 			for tag, text := range value {
 				if viewerSurfaceTagPattern.MatchString(text) {
-					return fmt.Errorf("plugin package %s: viewerSurface %q %s[%s] contains forbidden markup", manifest.ID, spec.ID, field, tag)
+					return fmt.Errorf("plugin package %s: viewerSurface %q %s[%s] contains forbidden markup", pluginID, spec.ID, field, tag)
 				}
 			}
+		}
+	}
+	return nil
+}
+
+// ValidateExtensionBinding verifies that one child binding matches a parent's
+// declared ExtensionPointSpec (interface, semver range, permissions, and resources).
+func ValidateExtensionBinding(slot ExtensionPointSpec, ext ExtensionBindingSpec) error {
+	if ext.ExtensionPointID != slot.ID {
+		return fmt.Errorf("extension point %q does not match %q", ext.ExtensionPointID, slot.ID)
+	}
+	if ext.Interface != slot.Interface {
+		return fmt.Errorf("extension interface %q does not match parent slot %q interface %q", ext.Interface, slot.ID, slot.Interface)
+	}
+	ver := normalizeSemver(ext.InterfaceVersion)
+	floor := normalizeSemver(slot.APIFloor)
+	ceil := normalizeSemver(slot.APICeiling)
+	if semver.Compare(ver, floor) < 0 || semver.Compare(ver, ceil) > 0 {
+		return fmt.Errorf("interfaceVersion %q outside parent range [%s, %s]", ext.InterfaceVersion, slot.APIFloor, slot.APICeiling)
+	}
+	ceilPerms := make(map[string]bool, len(slot.PermissionCeiling))
+	for _, perm := range slot.PermissionCeiling {
+		ceilPerms[perm] = true
+	}
+	for _, perm := range ext.RequestedPermissions {
+		if !ceilPerms[perm] {
+			return fmt.Errorf("requested permission %q exceeds parent permissionCeiling", perm)
+		}
+	}
+	if ext.RequiredResources != nil {
+		if slot.ResourceCeiling == nil {
+			return errors.New("extension declares requiredResources without parent resourceCeiling")
+		}
+		if err := checkExtensionResourcesWithinCeiling(*ext.RequiredResources, *slot.ResourceCeiling); err != nil {
+			return err
 		}
 	}
 	return nil

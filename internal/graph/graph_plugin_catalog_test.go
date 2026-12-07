@@ -114,12 +114,13 @@ func TestPluginCatalogDomainErrorsAndAgentTokenDenial(t *testing.T) {
 		t.Fatalf("empty rollbackPlugin errs = %#v", errs)
 	}
 
-	// Verify agent tokens are denied all 8 plugin catalog/outbound operations.
+	// Verify agent tokens are denied all plugin catalog/outbound/hot-reload operations.
 	for _, field := range []string{
 		"installpluginfromcatalog",
 		"sideloadplugin",
 		"removeinstalledplugin",
 		"rollbackplugin",
+		"applystagedplugins",
 		"setpluginregistries",
 		"setpluginoutboundorigin",
 		"setpluginlocaloutboundorigin",

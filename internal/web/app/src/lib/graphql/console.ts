@@ -50,6 +50,8 @@ import type {
   PlayStatsFilter,
   PlayStatsInfo,
   PluginCatalogResultInfo,
+  PluginDiagnosticsInfo,
+  PluginHotReloadResultInfo,
   PluginInstallResultInfo,
   PluginRegistryConfigInfo,
   PluginRegistryKeyInfo,
@@ -1855,4 +1857,37 @@ export async function rollbackPlugin(
     signal,
   );
   return data.rollbackPlugin;
+}
+
+const PLUGIN_HOT_RELOAD_RESULT_FIELDS = "applied loaded unloaded reloaded pendingRestart";
+
+const APPLY_STAGED_PLUGINS_MUTATION = `mutation ApplyStagedPlugins { applyStagedPlugins { ${PLUGIN_HOT_RELOAD_RESULT_FIELDS} } }`;
+
+export async function applyStagedPlugins(
+  signal?: AbortSignal,
+): Promise<PluginHotReloadResultInfo> {
+  const data = await graphql<{ applyStagedPlugins: PluginHotReloadResultInfo }>(
+    APPLY_STAGED_PLUGINS_MUTATION,
+    {},
+    signal,
+  );
+  return data.applyStagedPlugins;
+}
+
+const PLUGIN_DIAGNOSTICS_FIELDS =
+  "pluginID runtime version loadedAt capabilities callCount errorCount lastError lastCallAt avgLatencyMS p95LatencyMS lastLatencyMS outboundCalls stateOps extensionCalls catalogOps playbackOps recentLogs { timestamp level message }";
+
+const PLUGIN_DIAGNOSTICS_QUERY = `query PluginDiagnostics($pluginID: String) { pluginDiagnostics(pluginID: $pluginID) { ${PLUGIN_DIAGNOSTICS_FIELDS} } }`;
+
+export async function pluginDiagnostics(
+  pluginID?: string,
+  signal?: AbortSignal,
+): Promise<PluginDiagnosticsInfo[]> {
+  const trimmed = pluginID?.trim();
+  const data = await graphql<{ pluginDiagnostics: PluginDiagnosticsInfo[] | null }>(
+    PLUGIN_DIAGNOSTICS_QUERY,
+    trimmed ? { pluginID: trimmed } : {},
+    signal,
+  );
+  return data.pluginDiagnostics ?? [];
 }

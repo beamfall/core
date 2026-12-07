@@ -417,7 +417,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return nil, err
 	}
 	configBus := plugin.NewConfigChangeBus()
-	wasmHost, wasmConfigUnsub, err := initWASMHost(ctx, inventory, plugins, st, configBus, logger)
+	wasmHost, wasmDeps, wasmConfigUnsub, err := initWASMHost(ctx, inventory, plugins, st, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, configBus, logger)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -642,6 +642,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		artworkGrabber = nil
 	}
 	artworkService := artwork.NewService(st, artworkGrabber, cfg.DataDir)
+	if wasmDeps != nil {
+		wasmDeps.setArtwork(artworkService)
+	}
 	// Plugin wirings declare which Entity kinds borrow a poster from their own
 	// Media when no provider supplied one; the artwork sweep applies them.
 	// Category kinds without a declared rule derive a mosaic from what they
@@ -1103,6 +1106,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err := precomputeSchedules.registerAll(ctx, scheduleService); err != nil {
 		logger.Warn("library precompute schedules unavailable", "error", err)
 	}
+	wasmSchedules := registerWASMSchedules(wasmHost, scheduleService, jobRegistry, st, logger)
 	if err := scheduleService.Reconcile(ctx, time.Now().UTC()); err != nil {
 		return nil, err
 	}
@@ -1110,6 +1114,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Plugin Surface routes apply-update through it so the permission-expansion
 	// re-approval rule runs server-side. Dormant until a worker artifact exists.
 	integrationController := integrationLifecycle(st)
+	if wasmDeps != nil {
+		wasmDeps.setLifecycle(integrationController)
+	}
+	registerWASMOutboundDeclarations(ctx, wasmHost, integrationController, logger)
 	// Provider subtitle downloads ride the same operator-approved outbound
 	// allowlist the Integration Workers ride: the lifecycle controller is the
 	// policy source, HardenedOutboundProxy enforces it, and the adapter in
@@ -1120,7 +1128,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Online subtitle search (CORE-1690) is opt-in: with no provider configured
 	// the routes refuse and nothing dials out. The key is read per request from
 	// the 0600 secrets directory through the same credential source scrapers use.
-	wireSubtitleSearch(mediaHTTP, cfg.SubtitleSearchProviders, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, activeSubtitleProviders(executablePlugins, hooks.SubtitleProviders)...)
+	subtitleRegistrations := append(activeSubtitleProviders(executablePlugins, hooks.SubtitleProviders), wasmSubtitleProviders(wasmHost)...)
+	subtitleProviderIDs := append(append([]string(nil), cfg.SubtitleSearchProviders...), wasmSubtitleProviderIDs(wasmHost)...)
+	wireSubtitleSearch(mediaHTTP, subtitleProviderIDs, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, subtitleRegistrations...)
 	// Encrypted-Library key model: the libencrypt.Manager
 	// persists the per-Library DEK wraps + KEK to the same 0600 secretFiles store
 	// (invariant #5 — no key material in any DB column). It uses production
@@ -1748,8 +1758,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if integrationMgr != nil {
 		integrationMgr.setArtworkWriter(artworkService)
 		actionFallback = integrationMgr
-		graphHandler.SetPluginSurfaceService(integrationMgr)
+		if wasmDeps != nil {
+			wasmDeps.setExtensionBroker(integrationMgr.extensionBroker())
+		}
 	}
+	graphHandler.SetPluginSurfaceService(&compositePluginSurfaceService{
+		workers: integrationMgr,
+		wasm:    wasmHost,
+		store:   st,
+	})
 	if wasmHost != nil {
 		actionRunner := &compositeActionRunner{wasm: wasmHost, fallback: actionFallback, logger: logger}
 		graphHandler.SetIntegrationActionRunner(actionRunner)
@@ -1758,15 +1775,40 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		graphHandler.SetIntegrationActionRunner(integrationMgr)
 		workerActionRunner.Store(&integrationActionRunnerHolder{runner: integrationMgr})
 	}
-	graphHandler.SetAddonManager(plugin.NewAddonManager(cfg.DataDir, inventory, trustRoots))
+	addonMgr := plugin.NewAddonManager(cfg.DataDir, inventory, trustRoots)
+	graphHandler.SetAddonManager(addonMgr)
+	if wasmHost != nil {
+		graphHandler.SetPluginHotReloader(&wasmHotReloader{
+			inventory: inventory,
+			addonMgr:  addonMgr,
+			host:      wasmHost,
+			store:     st,
+			deps:      wasmDeps,
+			schedules: wasmSchedules,
+			logger:    logger,
+		})
+		graphHandler.SetPluginDiagnosticsProvider(&wasmDiagnosticsProvider{
+			host:      wasmHost,
+			inventory: inventory,
+		})
+	}
+	var watchedObservers []graph.WatchedObserver
 	if scrobbleDispatcher != nil {
-		graphHandler.SetWatchedObserver(scrobbleWatchedObserver{dispatcher: scrobbleDispatcher, targets: newScrobbleTargetResolver(st, plugins)})
+		watchedObservers = append(watchedObservers, scrobbleWatchedObserver{dispatcher: scrobbleDispatcher, targets: newScrobbleTargetResolver(st, plugins)})
 		// MUSIC-7 (ADR-0098 area 7): the read-only status source (dead-letter +
 		// skip feeds + configured adapters) for the operator diagnostic surface,
 		// and the richer-outbound-metadata resolver (artist/album + MBIDs from the
 		// activated Music plugin's declared relations/fields).
 		graphHandler.SetScrobbleStatusSource(scrobbleStatusSource{dispatcher: scrobbleDispatcher})
 		graphHandler.SetOutboundMetadataResolver(newScrobbleMetadataResolver(st, plugins))
+	}
+	if wasmHost != nil {
+		watchedObservers = append(watchedObservers, &wasmEventDispatcher{host: wasmHost, store: st, logger: logger})
+	}
+	if len(watchedObservers) == 1 {
+		graphHandler.SetWatchedObserver(watchedObservers[0])
+	} else if len(watchedObservers) > 1 {
+		graphHandler.SetWatchedObserver(multiWatchedObserver(watchedObservers))
 	}
 	compatHandler, err := compat.New(compat.Config{
 		Enabled: cfg.JellyfinCompat.Enabled, AllowedCIDRs: cfg.JellyfinCompat.AllowedCIDRs,

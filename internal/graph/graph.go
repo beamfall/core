@@ -673,6 +673,12 @@ type Handler struct {
 	// pluginSurfaceService queries and invokes Integration Worker declared
 	// generic Viewer surfaces (ADR-0058 / ADR-0241). Nil leaves the surface dormant.
 	pluginSurfaceService PluginSurfaceService
+	// pluginHotReloader applies staged plugin inventory changes into the live
+	// runtime without requiring a server restart.
+	pluginHotReloader PluginHotReloader
+	// pluginDiagnostics reports live runtime diagnostics and bounded logs for
+	// active sandboxed plugins.
+	pluginDiagnostics PluginDiagnosticsProvider
 	// addonManager manages dynamic plugin registries, verified installs,
 	// confirmed sideloads, removal staging, and rollback history.
 	addonManager *plugin.AddonManager
@@ -816,6 +822,68 @@ type PluginSurfaceService interface {
 	PluginSurfaces(ctx context.Context, placement, locale string, includeAdmin bool) ([]pluginsurface.SurfaceDescriptor, error)
 	QueryPluginSurface(ctx context.Context, pluginID string, req pluginsurface.QueryRequest, allowAdmin bool) (pluginsurface.QueryResponse, error)
 	InvokePluginSurfaceAction(ctx context.Context, pluginID string, req pluginsurface.ActionRequest, allowAdmin bool) (pluginsurface.ActionResponse, error)
+}
+
+// PluginHotReloadResultInfo reports the outcome of applying staged plugin
+// inventory changes to the live runtime without restarting the server.
+type PluginHotReloadResultInfo struct {
+	Applied        bool     `json:"applied"`
+	Loaded         []string `json:"loaded"`
+	Unloaded       []string `json:"unloaded"`
+	Reloaded       []string `json:"reloaded"`
+	PendingRestart bool     `json:"pendingRestart"`
+}
+
+// PluginDiagnosticLogEntry describes one recent bounded host log emitted by
+// a sandboxed plugin.
+type PluginDiagnosticLogEntry struct {
+	Timestamp string `json:"timestamp"`
+	Level     string `json:"level"`
+	Message   string `json:"message"`
+}
+
+// PluginDiagnosticsInfo reports runtime health, call counts, latency, and
+// recent bounded logs for one active sandboxed plugin.
+type PluginDiagnosticsInfo struct {
+	PluginID       string                     `json:"pluginID"`
+	Runtime        string                     `json:"runtime"`
+	Version        string                     `json:"version,omitempty"`
+	LoadedAt       string                     `json:"loadedAt,omitempty"`
+	Capabilities   []string                   `json:"capabilities"`
+	CallCount      int64                      `json:"callCount"`
+	ErrorCount     int64                      `json:"errorCount"`
+	LastError      string                     `json:"lastError,omitempty"`
+	LastCallAt     string                     `json:"lastCallAt,omitempty"`
+	AvgLatencyMS   float64                    `json:"avgLatencyMS"`
+	P95LatencyMS   float64                    `json:"p95LatencyMS"`
+	LastLatencyMS  float64                    `json:"lastLatencyMS"`
+	OutboundCalls  int64                      `json:"outboundCalls"`
+	StateOps       int64                      `json:"stateOps"`
+	ExtensionCalls int64                      `json:"extensionCalls"`
+	CatalogOps     int64                      `json:"catalogOps"`
+	PlaybackOps    int64                      `json:"playbackOps"`
+	RecentLogs     []PluginDiagnosticLogEntry `json:"recentLogs"`
+}
+
+// PluginHotReloader promotes staged plugin inventory changes into the live
+// runtime without restarting the server.
+type PluginHotReloader interface {
+	ApplyStagedPlugins(ctx context.Context) (PluginHotReloadResultInfo, error)
+}
+
+// PluginDiagnosticsProvider reports runtime diagnostics for active plugins.
+type PluginDiagnosticsProvider interface {
+	PluginDiagnostics(ctx context.Context, pluginID string) ([]PluginDiagnosticsInfo, error)
+}
+
+// SetPluginHotReloader wires the live plugin hot reloader on Handler.
+func (h *Handler) SetPluginHotReloader(reloader PluginHotReloader) {
+	h.pluginHotReloader = reloader
+}
+
+// SetPluginDiagnosticsProvider wires the live plugin diagnostics provider on Handler.
+func (h *Handler) SetPluginDiagnosticsProvider(provider PluginDiagnosticsProvider) {
+	h.pluginDiagnostics = provider
 }
 
 // SetConfigChangeBus wires the live plugin config change bus on Handler.
@@ -7647,6 +7715,7 @@ var queryFields = map[string]bool{
 	"pluginregistries":        true,
 	"fetchpluginregistrykeys": true,
 	"plugincatalog":           true,
+	"plugindiagnostics":       true,
 	"pluginconfig":            true,
 	"pluginworker":            true,
 	"updatestatus":            true,
@@ -7892,6 +7961,7 @@ var mutationFields = map[string]bool{
 	"sideloadplugin":                     true,
 	"removeinstalledplugin":              true,
 	"rollbackplugin":                     true,
+	"applystagedplugins":                 true,
 	"invokepluginsurfaceaction":          true,
 	"setscrapercredential":               true,
 	"validatescrapercredential":          true,
@@ -8095,11 +8165,13 @@ var adminFields = map[string]bool{
 	"pluginregistries":             true,
 	"fetchpluginregistrykeys":      true,
 	"plugincatalog":                true,
+	"plugindiagnostics":            true,
 	"setpluginregistries":          true,
 	"installpluginfromcatalog":     true,
 	"sideloadplugin":               true,
 	"removeinstalledplugin":        true,
 	"rollbackplugin":               true,
+	"applystagedplugins":           true,
 	"setscrapercredential":         true,
 	"validatescrapercredential":    true,
 	"disablescrapercredential":     true,

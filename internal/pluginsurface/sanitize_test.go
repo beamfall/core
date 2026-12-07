@@ -62,12 +62,18 @@ func TestSanitizeQueryResponseCapsMarkupMediaAndURLs(t *testing.T) {
 		{Label: "", Value: "ignored"},
 	}
 
+	count5 := 5
+	negCount := -2
 	raw := QueryResponse{
 		Title:             "<h1>Plugin Results</h1>",
+		Subtitle:          "<script>x</script>Filtered matches",
 		EmptyMessage:      "<p>Nothing found</p>",
 		WorkflowSurfaceID: "workflow-queue",
+		ActiveFilter:      "all",
+		NextCursor:        "<b>cursor</b>\n_page=2",
 		Filters: []FilterOption{
-			{ID: "all", Label: "<b>All</b>"},
+			{ID: "all", Label: "<b>All</b>", Count: &count5},
+			{ID: "ignored", Label: "Neg", Count: &negCount},
 			{ID: "bad/id", Label: "Skip"},
 		},
 		HeaderToggles: []HeaderToggle{
@@ -75,25 +81,25 @@ func TestSanitizeQueryResponseCapsMarkupMediaAndURLs(t *testing.T) {
 			{ID: "bad", Label: "NoAction", ActionID: "Bad!"},
 		},
 		HeaderActions: []ItemAction{
-			{ID: "refresh", Label: "Refresh", Tone: "default"},
+			{ID: "refresh", Label: "Refresh", Style: "primary", PromptPlaceholder: "<i>Why?</i>", Params: json.RawMessage(`{"all":true}`)},
 		},
 		Items: manyItems,
 	}
 
 	got := SanitizeQueryResponse(raw)
-	if got.Title != "Plugin Results" || got.EmptyMessage != "Nothing found" {
+	if got.Title != "Plugin Results" || got.Subtitle != "xFiltered matches" || got.EmptyMessage != "Nothing found" {
 		t.Fatalf("markup not stripped: %+v", got)
 	}
-	if got.WorkflowSurfaceID != "workflow-queue" {
-		t.Fatalf("workflowSurfaceID = %q", got.WorkflowSurfaceID)
+	if got.WorkflowSurfaceID != "workflow-queue" || got.ActiveFilter != "all" || got.NextCursor != "cursor_page=2" {
+		t.Fatalf("query metadata = workflow=%q activeFilter=%q nextCursor=%q", got.WorkflowSurfaceID, got.ActiveFilter, got.NextCursor)
 	}
-	if len(got.Filters) != 1 || got.Filters[0].Label != "All" {
+	if len(got.Filters) != 2 || got.Filters[0].Label != "All" || got.Filters[0].Count == nil || *got.Filters[0].Count != 5 || got.Filters[1].Count != nil {
 		t.Fatalf("filters = %+v", got.Filters)
 	}
 	if len(got.HeaderToggles) != 1 || got.HeaderToggles[0].Label != "Gate" {
 		t.Fatalf("headerToggles = %+v", got.HeaderToggles)
 	}
-	if len(got.HeaderActions) != 1 {
+	if len(got.HeaderActions) != 1 || got.HeaderActions[0].Tone != ActionTonePrimary || got.HeaderActions[0].Style != ActionTonePrimary || got.HeaderActions[0].PromptPlaceholder != "Why?" || string(got.HeaderActions[0].Payload) != `{"all":true}` || string(got.HeaderActions[0].Params) != `{"all":true}` {
 		t.Fatalf("headerActions = %+v", got.HeaderActions)
 	}
 	if len(got.Items) != MaxSurfaceItems {
@@ -103,14 +109,26 @@ func TestSanitizeQueryResponseCapsMarkupMediaAndURLs(t *testing.T) {
 	if first.Title != "Safe Title" || first.ImageURL != "https://img.example.test/poster.jpg" || first.MediaID != "media_123-abc" {
 		t.Fatalf("first item sanitized badly: %+v", first)
 	}
+	if first.BadgeLabel != "Queued" || first.Badge != "Queued" {
+		t.Fatalf("badge mirror failed: %+v", first)
+	}
 	if first.BadgeTone != BadgeToneNeutral || len([]rune(first.Description)) != MaxBodyRunes {
 		t.Fatalf("badgeTone=%q descLen=%d", first.BadgeTone, len([]rune(first.Description)))
 	}
-	if len(first.Actions) != MaxItemActions {
+	if len(first.Actions) != MaxItemActions || first.Actions[0].Style != ActionTonePrimary || string(first.Actions[0].Params) != `{"k":"v"}` {
 		t.Fatalf("first actions = %+v (want %d)", first.Actions, MaxItemActions)
 	}
 	if got.Items[1].ImageURL != "" || got.Items[1].MediaID != "" {
 		t.Fatalf("unsafe imageURL/mediaID leaked on item[1]: %+v", got.Items[1])
+	}
+
+	badgeFallback := SanitizeSurfaceItem(SurfaceItem{Title: "Card", Badge: "<b>New</b>", BadgeTone: BadgeToneSuccess})
+	if badgeFallback.BadgeLabel != "New" || badgeFallback.Badge != "New" || badgeFallback.BadgeTone != BadgeToneSuccess {
+		t.Fatalf("badge fallback mirror = %+v", badgeFallback)
+	}
+	badFilter := SanitizeQueryResponse(QueryResponse{ActiveFilter: "../bad"})
+	if badFilter.ActiveFilter != "" {
+		t.Fatalf("unsafe activeFilter accepted: %q", badFilter.ActiveFilter)
 	}
 }
 
@@ -137,6 +155,8 @@ func TestSanitizeActionResponseAndHelpers(t *testing.T) {
 		OK:      true,
 		Message: "<b>Done</b>",
 		Refresh: true,
+		MediaID: "media_ok-1",
+		Payload: json.RawMessage(`{"status":"ok"}`),
 		Item: &SurfaceItem{
 			ID:         "it-1",
 			Title:      "Item",
@@ -145,7 +165,64 @@ func TestSanitizeActionResponseAndHelpers(t *testing.T) {
 			Actions:    []ItemAction{{ID: "cancel", Label: "Cancel", Tone: "danger"}},
 		},
 	})
-	if !resp.OK || resp.Message != "Done" || !resp.Refresh || resp.Item == nil || resp.Item.BadgeTone != BadgeToneWarning {
+	if !resp.OK || resp.Message != "Done" || !resp.Refresh || resp.MediaID != "media_ok-1" || string(resp.Payload) != `{"status":"ok"}` || resp.Item == nil || resp.Item.BadgeTone != BadgeToneWarning {
 		t.Fatalf("SanitizeActionResponse = %+v", resp)
+	}
+
+	unsafeResp := SanitizeActionResponse(ActionResponse{
+		OK:      true,
+		MediaID: "../bad",
+		Payload: json.RawMessage(`{invalid`),
+	})
+	if unsafeResp.MediaID != "" || len(unsafeResp.Payload) != 0 {
+		t.Fatalf("unsafe ActionResponse fields survived: %+v", unsafeResp)
+	}
+}
+
+func TestSanitizeRequestsAndEntityDetailPlacement(t *testing.T) {
+	if PlacementEntityDetail != "entity-detail" {
+		t.Fatalf("PlacementEntityDetail = %q, want entity-detail", PlacementEntityDetail)
+	}
+	if SanitizeID("ent_42-a:1") != "ent_42-a:1" || SanitizeID("../escape") != "" || SanitizeID("bad/id") != "" {
+		t.Fatal("SanitizeID failed safety check")
+	}
+
+	q := SanitizeQueryRequest(QueryRequest{
+		SurfaceID: " detail-panel ",
+		Query:     "  alpha ",
+		Filter:    " all ",
+		MediaID:   " media_101 ",
+		EntityID:  " entity_202 ",
+	})
+	if q.SurfaceID != "detail-panel" || q.MediaID != "media_101" || q.EntityID != "entity_202" {
+		t.Fatalf("SanitizeQueryRequest valid = %+v", q)
+	}
+	qBad := SanitizeQueryRequest(QueryRequest{
+		SurfaceID: "detail-panel",
+		MediaID:   "../secret",
+		EntityID:  "bad/entity",
+	})
+	if qBad.MediaID != "" || qBad.EntityID != "" {
+		t.Fatalf("SanitizeQueryRequest leaked unsafe IDs: %+v", qBad)
+	}
+
+	a := SanitizeActionRequest(ActionRequest{
+		SurfaceID: " detail-panel ",
+		ActionID:  " sync-item ",
+		MediaID:   "media_101",
+		EntityID:  "entity_202",
+		Note:      " hello ",
+	})
+	if a.SurfaceID != "detail-panel" || a.ActionID != "sync-item" || a.MediaID != "media_101" || a.EntityID != "entity_202" || a.Note != "hello" {
+		t.Fatalf("SanitizeActionRequest valid = %+v", a)
+	}
+	aBad := SanitizeActionRequest(ActionRequest{
+		SurfaceID: "detail-panel",
+		ActionID:  "sync-item",
+		MediaID:   "a/b",
+		EntityID:  "../evil",
+	})
+	if aBad.MediaID != "" || aBad.EntityID != "" {
+		t.Fatalf("SanitizeActionRequest leaked unsafe IDs: %+v", aBad)
 	}
 }

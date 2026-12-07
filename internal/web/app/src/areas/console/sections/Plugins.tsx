@@ -25,6 +25,7 @@ import { graphql } from "@/lib/api";
 import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { displayString } from "@/lib/display";
 import {
+  applyStagedPlugins,
   fetchConsoleConfig,
   fetchLibraries,
   fetchPluginCatalog,
@@ -39,6 +40,9 @@ import {
   type PluginCatalogEntryInfo,
   type PluginCatalogResultInfo,
   type PluginConfigFieldInfo,
+  pluginDiagnostics,
+  type PluginDiagnosticsInfo,
+  type PluginHotReloadResultInfo,
   type PluginOutboundOriginInfo,
   type PluginPermissionInfo,
   type PluginRegistryConfigInfo,
@@ -240,6 +244,7 @@ export function Plugins({
   const [uninstallNotice, setUninstallNotice] = useState<{ pluginID: string; count: number } | null>(
     null,
   );
+  const [diagnosticsVersion, setDiagnosticsVersion] = useState(0);
   const rawPlugins = data?.plugins ?? [];
   useEffect(() => {
     previousPlugins.current = rawPlugins;
@@ -387,7 +392,13 @@ export function Plugins({
       )}
       {!suppressAddonSurfaces && (
         <Advanced>
-          <PluginAddonCatalogPanel onChanged={() => void refresh()} />
+          <PluginAddonCatalogPanel
+            onChanged={() => {
+              void refresh();
+              setDiagnosticsVersion((v) => v + 1);
+            }}
+          />
+          <PluginDiagnosticsPanel refreshKey={diagnosticsVersion} />
         </Advanced>
       )}
     </Section>
@@ -2172,6 +2183,8 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   const [catalog, setCatalog] = useState<PluginCatalogResultInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [hotReloadNotice, setHotReloadNotice] = useState<PluginHotReloadResultInfo | null>(null);
   const [actionFailed, setActionFailed] = useState(false);
   const [newID, setNewID] = useState("");
   const [newName, setNewName] = useState("");
@@ -2215,6 +2228,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   async function runCatalogMutation(fn: () => Promise<unknown>, clearSideload = false) {
     setBusy(true);
     setActionFailed(false);
+    setHotReloadNotice(null);
     try {
       await fn();
       if (clearSideload) {
@@ -2372,6 +2386,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   async function installEntry(entry: PluginCatalogEntryInfo, confirm?: boolean) {
     setBusy(true);
     setActionFailed(false);
+    setHotReloadNotice(null);
     try {
       await installPluginFromCatalog(entry.pluginID, {
         registryID: entry.registryID,
@@ -2383,6 +2398,24 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
     } catch {
       setActionFailed(true);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyNow() {
+    setBusy(true);
+    setApplying(true);
+    setActionFailed(false);
+    setHotReloadNotice(null);
+    try {
+      const result = await applyStagedPlugins();
+      setHotReloadNotice(result);
+      await loadAll(false);
+      onChanged();
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setApplying(false);
       setBusy(false);
     }
   }
@@ -2402,6 +2435,18 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
               className="rounded-lg border border-[var(--state-warning)]/45 bg-[var(--state-warning)]/10 px-3 py-2 text-xs"
             >
               {t("pluginCatalogPendingRestart")}
+            </div>
+          )}
+          {hotReloadNotice && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs"
+            >
+              {t("pluginCatalogHotReloadApplied", {
+                loaded: (hotReloadNotice.loaded ?? []).length,
+                reloaded: (hotReloadNotice.reloaded ?? []).length,
+                unloaded: (hotReloadNotice.unloaded ?? []).length,
+              })}
             </div>
           )}
           {catalog?.stale && (
@@ -2432,6 +2477,15 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
                 onClick={() => void loadAll(true)}
               >
                 {t("pluginCatalogRefresh")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={registryConfig?.pendingRestart ? "default" : "outline"}
+                disabled={busy || loading || applying}
+                onClick={() => void applyNow()}
+              >
+                {t(applying ? "pluginCatalogApplying" : "pluginCatalogApplyNow")}
               </Button>
               {historyCount > 0 && (
                 <ConfirmButton
@@ -2746,3 +2800,196 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   );
 }
 
+function diagnosticLogTone(level: string): StatusTone {
+  switch (level.toLowerCase()) {
+    case "error":
+      return "red";
+    case "warn":
+    case "warning":
+      return "amber";
+    case "info":
+      return "cyan";
+    default:
+      return "neutral";
+  }
+}
+
+function formatLatencyMS(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "0 ms";
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ms`;
+}
+
+function PluginDiagnosticsPanel({ refreshKey }: { refreshKey: number }) {
+  const t = useT();
+  const [items, setItems] = useState<PluginDiagnosticsInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  async function load(signal?: AbortSignal) {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      const list = await pluginDiagnostics(undefined, signal);
+      if (signal?.aborted) return;
+      setItems(list);
+    } catch {
+      if (!signal?.aborted) {
+        setLoadFailed(true);
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
+  }, [refreshKey]);
+
+  return (
+    <section className={`${CARD} p-4`} aria-label={t("pluginDiagnosticsHeading")}>
+      <Fieldset title="pluginDiagnosticsHeading">
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void load()}
+            >
+              {t("pluginDiagnosticsRefresh")}
+            </Button>
+          </div>
+
+          {loading && items.length === 0 ? (
+            <p className="console-control-help">{t("pluginDiagnosticsLoading")}</p>
+          ) : loadFailed ? (
+            <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
+              {t("pluginDiagnosticsLoadFailed")}
+            </p>
+          ) : items.length === 0 ? (
+            <p className="console-control-help">{t("pluginDiagnosticsEmpty")}</p>
+          ) : (
+            <div className="space-y-3">
+              {items.map((diag) => {
+                const capabilities = diag.capabilities ?? [];
+                const logs = diag.recentLogs ?? [];
+                const hostOpsTotal =
+                  diag.outboundCalls +
+                  diag.stateOps +
+                  diag.extensionCalls +
+                  diag.catalogOps +
+                  diag.playbackOps;
+                return (
+                  <div
+                    key={diag.pluginID}
+                    className="space-y-2.5 rounded-lg border border-[var(--border-subtle)] p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{diag.pluginID}</span>
+                        <StatusChip tone="cyan" dot={false}>
+                          {diag.runtime}
+                        </StatusChip>
+                        {diag.version && (
+                          <span className="text-muted-foreground">{diag.version}</span>
+                        )}
+                      </div>
+                      {capabilities.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {capabilities.map((cap) => (
+                            <StatusChip key={cap} tone="neutral" dot={false}>
+                              {cap}
+                            </StatusChip>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-4">
+                      <div>
+                        <span className="text-muted-foreground">
+                          {t("pluginDiagnosticsCalls")}:{" "}
+                        </span>
+                        <span className="font-mono">{diag.callCount}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">
+                          {t("pluginDiagnosticsErrors")}:{" "}
+                        </span>
+                        <span
+                          className={cn(
+                            "font-mono",
+                            diag.errorCount > 0 && "text-[var(--state-danger)]",
+                          )}
+                        >
+                          {diag.errorCount}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">
+                          {t("pluginDiagnosticsLatency")}:{" "}
+                        </span>
+                        <span className="font-mono">
+                          {formatLatencyMS(diag.avgLatencyMS)} / {formatLatencyMS(diag.p95LatencyMS)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">
+                          {t("pluginDiagnosticsHostOps")}:{" "}
+                        </span>
+                        <span className="font-mono">{hostOpsTotal}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+                      <span>outbound: {diag.outboundCalls}</span>
+                      <span>state: {diag.stateOps}</span>
+                      <span>extension: {diag.extensionCalls}</span>
+                      <span>catalog: {diag.catalogOps}</span>
+                      <span>playback: {diag.playbackOps}</span>
+                    </div>
+
+                    {diag.lastError && (
+                      <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
+                        {diag.lastError}
+                      </p>
+                    )}
+
+                    <div className="space-y-1.5 border-t border-[var(--border-subtle)] pt-2">
+                      <div className="font-medium text-muted-foreground">
+                        {t("pluginDiagnosticsRecentLogs")}
+                      </div>
+                      {logs.length === 0 ? (
+                        <p className="m-0 text-muted-foreground">{t("pluginDiagnosticsNoLogs")}</p>
+                      ) : (
+                        <ul className="m-0 list-none space-y-1 p-0">
+                          {logs.map((entry, idx) => (
+                            <li
+                              key={`${entry.timestamp}-${idx}`}
+                              className="flex flex-wrap items-baseline gap-2 font-mono text-[11px]"
+                            >
+                              <span className="text-muted-foreground">{entry.timestamp}</span>
+                              <StatusChip tone={diagnosticLogTone(entry.level)} dot={false}>
+                                {entry.level}
+                              </StatusChip>
+                              <span className="break-all">{entry.message}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Fieldset>
+    </section>
+  );
+}

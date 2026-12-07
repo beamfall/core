@@ -91,7 +91,13 @@ func (h *Handler) pluginSurfaces(ctx context.Context, scope auth.Scope, req requ
 		return []pluginsurface.SurfaceDescriptor{}, nil
 	}
 	placement := strings.ToLower(trimmedVariable(req, "placement"))
-	if placement != "" && placement != plugin.ViewerSurfacePlacementSearch && placement != plugin.ViewerSurfacePlacementWorkflow {
+	if placement == "" {
+		placement = strings.ToLower(trimmedVariable(req, "slot"))
+	}
+	if placement != "" &&
+		placement != plugin.ViewerSurfacePlacementSearch &&
+		placement != plugin.ViewerSurfacePlacementWorkflow &&
+		placement != plugin.ViewerSurfacePlacementEntityDetail {
 		return nil, clientError("invalid surface placement")
 	}
 	locale := trimmedVariable(req, "locale")
@@ -107,6 +113,9 @@ func (h *Handler) pluginSurfaces(ctx context.Context, scope auth.Scope, req requ
 	for _, s := range list {
 		if h.pluginSuppressed(plugin.ID(s.PluginID)) {
 			continue
+		}
+		if s.Slot == "" {
+			s.Slot = s.Placement
 		}
 		official, prov, trust, sens := h.pluginSurfaceStanding(s.PluginID)
 		s.OfficialSigned = official
@@ -142,10 +151,12 @@ func (h *Handler) pluginSurfaceQuery(ctx context.Context, scope auth.Scope, req 
 	profileName, isOwner := h.callerPrivilege(ctx, scope)
 	allowAdmin := scope.Admin || isOwner
 
-	queryReq := pluginsurface.QueryRequest{
+	queryReq := pluginsurface.SanitizeQueryRequest(pluginsurface.QueryRequest{
 		SurfaceID: surfaceID,
 		Query:     trimmedVariable(req, "query"),
 		Filter:    trimmedVariable(req, "filter"),
+		MediaID:   trimmedVariable(req, "mediaID"),
+		EntityID:  trimmedVariable(req, "entityID"),
 		Limit:     boundedIntVar(req, "limit", 25, pluginsurface.MaxSurfaceItems),
 		Caller: pluginsurface.CallerContext{
 			ProfileID:   string(scope.ProfileID),
@@ -154,7 +165,7 @@ func (h *Handler) pluginSurfaceQuery(ctx context.Context, scope auth.Scope, req 
 			IsAdmin:     scope.Admin,
 			Locale:      trimmedVariable(req, "locale"),
 		},
-	}
+	})
 	resp, err := h.pluginSurfaceService.QueryPluginSurface(ctx, pluginID, queryReq, allowAdmin)
 	if err != nil {
 		return pluginsurface.QueryResponse{}, mapPluginSurfaceError(err)
@@ -182,12 +193,35 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 		}
 	}
 	var payloadRaw json.RawMessage
-	if rawPayload, exists := req.Variables["payload"]; exists && rawPayload != nil {
+	rawPayload, exists := req.Variables["payload"]
+	if !exists || rawPayload == nil {
+		rawPayload, exists = req.Variables["params"]
+	}
+	if exists && rawPayload != nil {
 		encoded, err := json.Marshal(rawPayload)
 		if err != nil {
 			return pluginsurface.ActionResponse{}, clientError("invalid payload")
 		}
 		payloadRaw = encoded
+	}
+	if itemID := trimmedVariable(req, "itemID"); itemID != "" {
+		if len(payloadRaw) == 0 {
+			encoded, err := json.Marshal(map[string]any{"itemID": itemID})
+			if err != nil {
+				return pluginsurface.ActionResponse{}, clientError("invalid payload")
+			}
+			payloadRaw = encoded
+		} else {
+			var obj map[string]any
+			if err := json.Unmarshal(payloadRaw, &obj); err == nil && obj != nil {
+				if _, hasItem := obj["itemID"]; !hasItem {
+					obj["itemID"] = itemID
+					if encoded, err := json.Marshal(obj); err == nil {
+						payloadRaw = encoded
+					}
+				}
+			}
+		}
 	}
 	note := trimmedVariable(req, "note")
 	if err := pluginsurface.ValidateActionInput(surfaceID, actionID, payloadRaw, note); err != nil {
@@ -196,9 +230,11 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 
 	profileName, isOwner := h.callerPrivilege(ctx, scope)
 	allowAdmin := scope.Admin || isOwner
-	actionReq := pluginsurface.ActionRequest{
+	actionReq := pluginsurface.SanitizeActionRequest(pluginsurface.ActionRequest{
 		SurfaceID: surfaceID,
 		ActionID:  actionID,
+		MediaID:   trimmedVariable(req, "mediaID"),
+		EntityID:  trimmedVariable(req, "entityID"),
 		Payload:   payloadRaw,
 		Note:      note,
 		Caller: pluginsurface.CallerContext{
@@ -208,7 +244,7 @@ func (h *Handler) invokePluginSurfaceAction(ctx context.Context, scope auth.Scop
 			IsAdmin:     scope.Admin,
 			Locale:      trimmedVariable(req, "locale"),
 		},
-	}
+	})
 	resp, err := h.pluginSurfaceService.InvokePluginSurfaceAction(ctx, pluginID, actionReq, allowAdmin)
 	if err != nil {
 		return pluginsurface.ActionResponse{}, mapPluginSurfaceError(err)

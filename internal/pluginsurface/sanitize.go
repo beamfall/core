@@ -64,12 +64,43 @@ func ValidateActionInput(surfaceID, actionID string, payload json.RawMessage, no
 	return nil
 }
 
+// SanitizeQueryRequest normalizes optional MediaID and EntityID targets on a
+// Viewer surface query before forwarding it to a plugin runtime.
+func SanitizeQueryRequest(req QueryRequest) QueryRequest {
+	req.SurfaceID = strings.TrimSpace(req.SurfaceID)
+	req.Query = strings.TrimSpace(req.Query)
+	req.Filter = strings.TrimSpace(req.Filter)
+	req.MediaID = SanitizeMediaID(req.MediaID)
+	req.EntityID = sanitizeID(req.EntityID)
+	return req
+}
+
+// SanitizeActionRequest normalizes optional MediaID and EntityID targets on a
+// Viewer surface action before forwarding it to a plugin runtime.
+func SanitizeActionRequest(req ActionRequest) ActionRequest {
+	req.SurfaceID = strings.TrimSpace(req.SurfaceID)
+	req.ActionID = strings.TrimSpace(req.ActionID)
+	req.MediaID = SanitizeMediaID(req.MediaID)
+	req.EntityID = sanitizeID(req.EntityID)
+	req.Note = strings.TrimSpace(req.Note)
+	return req
+}
+
+// SanitizeID validates an opaque identifier (such as an EntityID or filter ID)
+// against the safe slug/ID character class.
+func SanitizeID(raw string) string {
+	return sanitizeID(raw)
+}
+
 // SanitizeQueryResponse enforces cardinality caps, plain-text copy stripping,
 // safe URLs, safe MediaIDs, and closed UI tone vocabularies on worker output.
 func SanitizeQueryResponse(resp QueryResponse) QueryResponse {
 	out := QueryResponse{
 		Title:        StripUnsafeMarkup(resp.Title, MaxTitleRunes),
+		Subtitle:     StripUnsafeMarkup(resp.Subtitle, MaxTitleRunes),
 		EmptyMessage: StripUnsafeMarkup(resp.EmptyMessage, MaxBodyRunes),
+		ActiveFilter: sanitizeID(resp.ActiveFilter),
+		NextCursor:   sanitizeCursor(resp.NextCursor),
 		Items:        make([]SurfaceItem, 0, min(len(resp.Items), MaxSurfaceItems)),
 	}
 	if slugPattern.MatchString(strings.TrimSpace(resp.WorkflowSurfaceID)) {
@@ -86,7 +117,12 @@ func SanitizeQueryResponse(resp QueryResponse) QueryResponse {
 			if id == "" || label == "" || !slugOrIDPattern.MatchString(id) {
 				continue
 			}
-			filters = append(filters, FilterOption{ID: id, Label: label})
+			opt := FilterOption{ID: id, Label: label}
+			if f.Count != nil && *f.Count >= 0 {
+				c := *f.Count
+				opt.Count = &c
+			}
+			filters = append(filters, opt)
 		}
 		out.Filters = filters
 	}
@@ -136,6 +172,8 @@ func SanitizeActionResponse(resp ActionResponse) ActionResponse {
 		OK:      resp.OK,
 		Message: StripUnsafeMarkup(resp.Message, MaxBodyRunes),
 		Refresh: resp.Refresh,
+		MediaID: SanitizeMediaID(resp.MediaID),
+		Payload: sanitizePayload(resp.Payload),
 	}
 	if resp.Item != nil {
 		item := SanitizeSurfaceItem(*resp.Item)
@@ -148,16 +186,21 @@ func SanitizeActionResponse(resp ActionResponse) ActionResponse {
 
 // SanitizeSurfaceItem normalizes and bounds one worker-returned card.
 func SanitizeSurfaceItem(it SurfaceItem) SurfaceItem {
+	badge := StripUnsafeMarkup(it.BadgeLabel, MaxLabelRunes)
+	if badge == "" {
+		badge = StripUnsafeMarkup(it.Badge, MaxLabelRunes)
+	}
 	out := SurfaceItem{
 		ID:          sanitizeID(it.ID),
 		Title:       StripUnsafeMarkup(it.Title, MaxTitleRunes),
 		Subtitle:    StripUnsafeMarkup(it.Subtitle, MaxTitleRunes),
 		Description: StripUnsafeMarkup(it.Description, MaxBodyRunes),
 		ImageURL:    SanitizeImageURL(it.ImageURL),
-		BadgeLabel:  StripUnsafeMarkup(it.BadgeLabel, MaxLabelRunes),
+		BadgeLabel:  badge,
+		Badge:       badge,
 		MediaID:     SanitizeMediaID(it.MediaID),
 	}
-	if out.BadgeLabel != "" {
+	if badge != "" {
 		out.BadgeTone = SanitizeBadgeTone(it.BadgeTone)
 	}
 	if len(it.Meta) > 0 {
@@ -192,14 +235,30 @@ func sanitizeActions(actions []ItemAction, maxCount int) []ItemAction {
 		if !slugPattern.MatchString(id) || label == "" {
 			continue
 		}
+		rawTone := strings.TrimSpace(act.Tone)
+		if rawTone == "" {
+			rawTone = strings.TrimSpace(act.Style)
+		}
+		tone := SanitizeActionTone(rawTone)
+		payload := sanitizePayload(act.Payload)
+		if len(payload) == 0 {
+			payload = sanitizePayload(act.Params)
+		}
+		var params json.RawMessage
+		if len(payload) > 0 {
+			params = json.RawMessage(append([]byte(nil), payload...))
+		}
 		out = append(out, ItemAction{
-			ID:             id,
-			Label:          label,
-			Tone:           SanitizeActionTone(act.Tone),
-			Disabled:       act.Disabled,
-			ConfirmMessage: StripUnsafeMarkup(act.ConfirmMessage, MaxBodyRunes),
-			PromptLabel:    StripUnsafeMarkup(act.PromptLabel, MaxLabelRunes),
-			Payload:        sanitizePayload(act.Payload),
+			ID:                id,
+			Label:             label,
+			Tone:              tone,
+			Style:             tone,
+			Disabled:          act.Disabled,
+			ConfirmMessage:    StripUnsafeMarkup(act.ConfirmMessage, MaxBodyRunes),
+			PromptLabel:       StripUnsafeMarkup(act.PromptLabel, MaxLabelRunes),
+			PromptPlaceholder: StripUnsafeMarkup(act.PromptPlaceholder, MaxLabelRunes),
+			Payload:           payload,
+			Params:            params,
 		})
 	}
 	return out
@@ -218,6 +277,20 @@ func sanitizeID(raw string) string {
 		return trimmed
 	}
 	return ""
+}
+
+func sanitizeCursor(raw string) string {
+	cleaned := StripUnsafeMarkup(raw, MaxTitleRunes)
+	if cleaned == "" {
+		return ""
+	}
+	cleaned = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, cleaned)
+	return strings.TrimSpace(cleaned)
 }
 
 // SanitizeMediaID permits safe opaque local Media IDs without path traversal.

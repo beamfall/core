@@ -3,16 +3,22 @@ package wasmrt
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/pluginsurface"
 	sdk "github.com/beamfall/plugin-sdk"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
@@ -39,8 +45,8 @@ var (
 type profileIDContextKey struct{}
 type libraryIDContextKey struct{}
 
-// WithProfileID attaches profileID to ctx so ConfigLookup can resolve
-// profile-scoped config overrides for WASM invocations.
+// WithProfileID attaches profileID to ctx so ConfigLookup and catalog hostcalls
+// can resolve profile-scoped overrides and Reveal filters for WASM invocations.
 func WithProfileID(ctx context.Context, profileID string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
@@ -79,7 +85,7 @@ func LibraryIDFromContext(ctx context.Context) string {
 // (default < server < library < profile) so console saves propagate without restarting.
 type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (map[string]string, error)
 
-// HostOptions configures resource bounds and config lookup for a WASM host.
+// HostOptions configures resource bounds, capability-mediated host seams, and config lookup.
 type HostOptions struct {
 	Timeout            time.Duration
 	MaxMemoryPages     uint32
@@ -87,29 +93,39 @@ type HostOptions struct {
 	MaxInputBytes      int
 	MaxConcurrentCalls int
 	ConfigLookup       ConfigLookup
+	OutboundHTTP       WASMOutboundProxy
+	Secrets            WASMSecretStore
+	State              WASMStateStore
+	ExternalIDLookup   WASMExternalIDLookup
+	Catalog            WASMCatalogBridge
+	Playback           WASMPlaybackBridge
+	Extensions         WASMExtensionBroker
 	Logger             *slog.Logger
 }
 
 type loadedModule struct {
-	compiled wazero.CompiledModule
-	manifest plugin.BFPManifest
-	caps     map[string]bool
+	compiled     wazero.CompiledModule
+	manifest     plugin.BFPManifest
+	caps         map[string]bool
+	wasmHash     [32]byte
+	manifestHash [32]byte
 }
 
 // Host compiles and executes WASI addon modules in a strict zero-FS,
-// zero-env, zero-network wazero sandbox.
+// zero-env, zero-raw-socket wazero sandbox backed by capability-mediated hostcalls.
 type Host struct {
-	rt   wazero.Runtime
-	opts HostOptions
-	sem  chan struct{}
+	rt        wazero.Runtime
+	opts      HostOptions
+	sem       chan struct{}
+	telemetry *telemetryStore
 
 	mu      sync.RWMutex
 	closed  bool
 	modules map[sdk.ID]loadedModule
 }
 
-// NewHost initializes a sandboxed wazero runtime with memory caps and context
-// cancellation enabled.
+// NewHost initializes a sandboxed wazero runtime with memory caps, context
+// cancellation, WASI preview 1, and the beamfall_host capability bridge.
 func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultTimeout
@@ -138,39 +154,56 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 		_ = rt.Close(context.Background())
 		return nil, fmt.Errorf("instantiate WASI for addon sandbox: %w", err)
 	}
+	if err := registerBeamfallHostModule(ctx, rt); err != nil {
+		_ = rt.Close(context.Background())
+		return nil, fmt.Errorf("instantiate beamfall_host for addon sandbox: %w", err)
+	}
 	return &Host{
-		rt:      rt,
-		opts:    opts,
-		sem:     make(chan struct{}, opts.MaxConcurrentCalls),
-		modules: map[sdk.ID]loadedModule{},
+		rt:        rt,
+		opts:      opts,
+		sem:       make(chan struct{}, opts.MaxConcurrentCalls),
+		telemetry: newTelemetryStore(),
+		modules:   map[sdk.ID]loadedModule{},
 	}, nil
+}
+
+func validateModuleSpec(pluginID sdk.ID, manifest plugin.BFPManifest, wasmBytes []byte) (map[string]bool, error) {
+	if pluginID == "" {
+		return nil, errors.New("plugin ID is required")
+	}
+	if manifest.PluginID != "" && manifest.PluginID != string(pluginID) {
+		return nil, fmt.Errorf("WASM manifest plugin ID %q differs from %q", manifest.PluginID, pluginID)
+	}
+	if manifest.Runtime != plugin.BFPRuntimeWasmWASIV1 {
+		return nil, fmt.Errorf("unsupported WASM runtime %q", manifest.Runtime)
+	}
+	if manifest.ABIVersion != plugin.BFPABIVersion {
+		return nil, fmt.Errorf("unsupported WASM ABI version %d", manifest.ABIVersion)
+	}
+	if math.IsNaN(manifest.ScorerThreshold) || math.IsInf(manifest.ScorerThreshold, 0) ||
+		manifest.ScorerThreshold < 0 || manifest.ScorerThreshold > 1 {
+		return nil, fmt.Errorf("WASM manifest scorer_threshold must be in (0, 1] or 0, got %v", manifest.ScorerThreshold)
+	}
+	if len(wasmBytes) == 0 {
+		return nil, errors.New("WASM binary is empty")
+	}
+	caps := make(map[string]bool, len(manifest.Capabilities))
+	for _, capName := range manifest.Capabilities {
+		caps[capName] = true
+	}
+	return caps, nil
+}
+
+func manifestDigest(manifest plugin.BFPManifest) [32]byte {
+	raw, _ := json.Marshal(manifest)
+	return sha256.Sum256(raw)
 }
 
 // LoadModule verifies manifest metadata and precompiles wasmBytes for pluginID.
 func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.BFPManifest, wasmBytes []byte) error {
-	if pluginID == "" {
-		return errors.New("plugin ID is required")
-	}
-	if manifest.PluginID != "" && manifest.PluginID != string(pluginID) {
-		return fmt.Errorf("WASM manifest plugin ID %q differs from %q", manifest.PluginID, pluginID)
-	}
-	if manifest.Runtime != plugin.BFPRuntimeWasmWASIV1 {
-		return fmt.Errorf("unsupported WASM runtime %q", manifest.Runtime)
-	}
-	if manifest.ABIVersion != plugin.BFPABIVersion {
-		return fmt.Errorf("unsupported WASM ABI version %d", manifest.ABIVersion)
-	}
-	if math.IsNaN(manifest.ScorerThreshold) || math.IsInf(manifest.ScorerThreshold, 0) ||
-		manifest.ScorerThreshold < 0 || manifest.ScorerThreshold > 1 {
-		return fmt.Errorf("WASM manifest scorer_threshold must be in (0, 1] or 0, got %v", manifest.ScorerThreshold)
-	}
-	if len(wasmBytes) == 0 {
-		return errors.New("WASM binary is empty")
-	}
-
-	caps := make(map[string]bool, len(manifest.Capabilities))
-	for _, capName := range manifest.Capabilities {
-		caps[capName] = true
+	caps, err := validateModuleSpec(pluginID, manifest, wasmBytes)
+	if err != nil {
+		return err
 	}
 
 	h.mu.RLock()
@@ -185,6 +218,9 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 		return fmt.Errorf("compile WASM module %s: %w", pluginID, err)
 	}
 
+	wHash := sha256.Sum256(wasmBytes)
+	mHash := manifestDigest(manifest)
+
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
@@ -193,14 +229,101 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 	}
 	prev, hadPrev := h.modules[pluginID]
 	h.modules[pluginID] = loadedModule{
-		compiled: compiled,
-		manifest: manifest,
-		caps:     caps,
+		compiled:     compiled,
+		manifest:     manifest,
+		caps:         caps,
+		wasmHash:     wHash,
+		manifestHash: mHash,
 	}
 	h.mu.Unlock()
 
 	if hadPrev && prev.compiled != nil {
 		_ = prev.compiled.Close(context.Background())
+	}
+	return nil
+}
+
+// SyncModules atomically reconciles the runtime module table to match modules.
+// All new or modified modules are validated and compiled BEFORE h.modules is
+// mutated; any compilation failure rolls back newly compiled modules cleanly and
+// preserves the previous active set.
+func (h *Host) SyncModules(ctx context.Context, modules []plugin.ActiveWASMModule) error {
+	if h == nil {
+		return ErrModuleNotLoaded
+	}
+	h.mu.RLock()
+	if h.closed {
+		h.mu.RUnlock()
+		return errors.New("WASM runtime host is closed")
+	}
+	prevSnapshot := make(map[sdk.ID]loadedModule, len(h.modules))
+	for id, entry := range h.modules {
+		prevSnapshot[id] = entry
+	}
+	h.mu.RUnlock()
+
+	next := make(map[sdk.ID]loadedModule, len(modules))
+	var newlyCompiled []wazero.CompiledModule
+	cleanupNew := func() {
+		for _, c := range newlyCompiled {
+			if c != nil {
+				_ = c.Close(context.Background())
+			}
+		}
+	}
+
+	for _, mod := range modules {
+		id := mod.Bundle.ID
+		if _, dup := next[id]; dup {
+			cleanupNew()
+			return fmt.Errorf("duplicate WASM module ID %q in sync set", id)
+		}
+		caps, err := validateModuleSpec(id, mod.Manifest, mod.WasmBytes)
+		if err != nil {
+			cleanupNew()
+			return fmt.Errorf("validate WASM module %s: %w", id, err)
+		}
+		wHash := sha256.Sum256(mod.WasmBytes)
+		mHash := manifestDigest(mod.Manifest)
+		if prev, ok := prevSnapshot[id]; ok && prev.compiled != nil && prev.wasmHash == wHash && prev.manifestHash == mHash {
+			next[id] = prev
+			continue
+		}
+		compiled, err := h.rt.CompileModule(ctx, mod.WasmBytes)
+		if err != nil {
+			cleanupNew()
+			return fmt.Errorf("compile WASM module %s: %w", id, err)
+		}
+		newlyCompiled = append(newlyCompiled, compiled)
+		next[id] = loadedModule{
+			compiled:     compiled,
+			manifest:     mod.Manifest,
+			caps:         caps,
+			wasmHash:     wHash,
+			manifestHash: mHash,
+		}
+	}
+
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		cleanupNew()
+		return errors.New("WASM runtime host is closed")
+	}
+	old := h.modules
+	h.modules = next
+	h.mu.Unlock()
+
+	kept := make(map[wazero.CompiledModule]bool, len(next))
+	for _, entry := range next {
+		if entry.compiled != nil {
+			kept[entry.compiled] = true
+		}
+	}
+	for _, entry := range old {
+		if entry.compiled != nil && !kept[entry.compiled] {
+			_ = entry.compiled.Close(context.Background())
+		}
 	}
 	return nil
 }
@@ -290,7 +413,7 @@ func (h *Host) Close(ctx context.Context) error {
 }
 
 // Invoke runs one capability-gated ABI v1 operation against pluginID in a fresh
-// stateless WASI instance with zero FS, env, or network access.
+// stateless WASI instance with zero FS, env, or raw network access.
 func (h *Host) Invoke(
 	ctx context.Context,
 	pluginID sdk.ID,
@@ -299,6 +422,18 @@ func (h *Host) Invoke(
 	payload any,
 	out any,
 ) error {
+	return h.invokeWithOutputLimit(ctx, pluginID, operation, libraryID, payload, out, 0)
+}
+
+func (h *Host) invokeWithOutputLimit(
+	ctx context.Context,
+	pluginID sdk.ID,
+	operation string,
+	libraryID string,
+	payload any,
+	out any,
+	maxOutputBytes int,
+) (invokeErr error) {
 	if h == nil {
 		return ErrModuleNotLoaded
 	}
@@ -317,6 +452,12 @@ func (h *Host) Invoke(
 	if !ok || entry.compiled == nil {
 		return fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
 	}
+
+	start := time.Now()
+	defer func() {
+		h.telemetry.recordInvocation(pluginID, time.Since(start), invokeErr)
+	}()
+
 	if !entry.caps[requiredCap] {
 		return fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, requiredCap, operation)
 	}
@@ -328,14 +469,19 @@ func (h *Host) Invoke(
 	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
 	defer cancel()
 
-	select {
-	case h.sem <- struct{}{}:
-		defer func() { <-h.sem }()
-	case <-callCtx.Done():
-		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
+	// Top-level invocations acquire from h.sem; nested depth-1 child extension
+	// invocations already run inside an admitted parent invocation slot.
+	extDepth := extensionDepthFromContext(ctx)
+	if extDepth == 0 {
+		select {
+		case h.sem <- struct{}{}:
+			defer func() { <-h.sem }()
+		case <-callCtx.Done():
+			if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
+			}
+			return callCtx.Err()
 		}
-		return callCtx.Err()
 	}
 
 	var configVals map[string]string
@@ -363,7 +509,21 @@ func (h *Host) Invoke(
 		return fmt.Errorf("%w: %d bytes", ErrInputLimitExceeded, len(reqBytes))
 	}
 
-	stdout := &boundedBuffer{max: h.opts.MaxOutputBytes}
+	inv := &invocationContext{
+		host:           h,
+		pluginID:       pluginID,
+		profileID:      ProfileIDFromContext(ctx),
+		caps:           entry.caps,
+		manifest:       entry.manifest,
+		extensionDepth: extDepth,
+	}
+	callCtx = withInvocationContext(callCtx, inv)
+
+	outLimit := h.opts.MaxOutputBytes
+	if maxOutputBytes > outLimit {
+		outLimit = maxOutputBytes
+	}
+	stdout := &boundedBuffer{max: outLimit}
 	stderr := &boundedBuffer{max: maxStderrBytes}
 	// WithName("") instantiates anonymously so concurrent calls never collide,
 	// and omits FS, environment variables, listeners, or sockets entirely.
@@ -380,7 +540,7 @@ func (h *Host) Invoke(
 	}
 
 	if stdout.overflow {
-		return fmt.Errorf("%w: %s output > %d bytes", ErrOutputLimitExceeded, pluginID, h.opts.MaxOutputBytes)
+		return fmt.Errorf("%w: %s output > %d bytes", ErrOutputLimitExceeded, pluginID, outLimit)
 	}
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
@@ -432,6 +592,27 @@ func (h *Host) ParseFilename(ctx context.Context, pluginID sdk.ID, libraryID, pa
 	return resp.Parsed, resp.Matched, nil
 }
 
+// ParseFilenameBatch invokes the WASM batch parser operation.
+func (h *Host) ParseFilenameBatch(ctx context.Context, pluginID sdk.ID, libraryID string, items []ParseFilenameRequest) ([]ParseFilenameResponse, error) {
+	if len(items) == 0 {
+		if !h.HasCapability(pluginID, "parser") {
+			if _, ok := h.ManifestFor(pluginID); !ok {
+				return nil, fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+			}
+			return nil, fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, "parser", OpParseFilenameBatch)
+		}
+		return []ParseFilenameResponse{}, nil
+	}
+	var resp ParseFilenameBatchResponse
+	if err := h.Invoke(ctx, pluginID, OpParseFilenameBatch, libraryID, ParseFilenameBatchRequest{Items: items}, &resp); err != nil {
+		return nil, err
+	}
+	if len(resp.Results) != len(items) {
+		return nil, fmt.Errorf("WASM plugin %s (%s): returned %d results for %d items", pluginID, OpParseFilenameBatch, len(resp.Results), len(items))
+	}
+	return resp.Results, nil
+}
+
 // ScoreCandidate invokes the WASM match scorer operation and clamps to [0, 1].
 func (h *Host) ScoreCandidate(ctx context.Context, pluginID sdk.ID, libraryID string, candidate sdk.Candidate, parsed sdk.ParsedMedia) (float64, error) {
 	var resp ScoreCandidateResponse
@@ -441,13 +622,42 @@ func (h *Host) ScoreCandidate(ctx context.Context, pluginID sdk.ID, libraryID st
 	}, &resp); err != nil {
 		return 0, err
 	}
-	if math.IsNaN(resp.Score) || math.IsInf(resp.Score, 0) || resp.Score < 0 {
-		return 0, nil
+	return clampScore(resp.Score), nil
+}
+
+// ScoreCandidateBatch invokes the WASM batch scorer operation and clamps each score to [0, 1].
+func (h *Host) ScoreCandidateBatch(ctx context.Context, pluginID sdk.ID, libraryID string, items []ScoreCandidateRequest) ([]float64, error) {
+	if len(items) == 0 {
+		if !h.HasCapability(pluginID, "scorer") {
+			if _, ok := h.ManifestFor(pluginID); !ok {
+				return nil, fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+			}
+			return nil, fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, "scorer", OpScoreCandidateBatch)
+		}
+		return []float64{}, nil
 	}
-	if resp.Score > 1 {
-		return 1, nil
+	var resp ScoreCandidateBatchResponse
+	if err := h.Invoke(ctx, pluginID, OpScoreCandidateBatch, libraryID, ScoreCandidateBatchRequest{Items: items}, &resp); err != nil {
+		return nil, err
 	}
-	return resp.Score, nil
+	if len(resp.Scores) != len(items) {
+		return nil, fmt.Errorf("WASM plugin %s (%s): returned %d scores for %d items", pluginID, OpScoreCandidateBatch, len(resp.Scores), len(items))
+	}
+	out := make([]float64, len(resp.Scores))
+	for i, s := range resp.Scores {
+		out[i] = clampScore(s)
+	}
+	return out, nil
+}
+
+func clampScore(score float64) float64 {
+	if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 {
+		return 0
+	}
+	if score > 1 {
+		return 1
+	}
+	return score
 }
 
 // RunAction invokes the WASM operator action operation.
@@ -465,6 +675,556 @@ func (h *Host) FormatWebhook(ctx context.Context, pluginID sdk.ID, req FormatWeb
 	var resp FormatWebhookResponse
 	err := h.Invoke(ctx, pluginID, OpFormatWebhook, LibraryIDFromContext(ctx), req, &resp)
 	return resp, err
+}
+
+// SurfaceDescriptors returns all declared viewer surfaces across loaded WASM
+// modules with the "surface" capability, resolved in locale and filtered by placement and admin gate.
+func (h *Host) SurfaceDescriptors(placement, locale string, includeAdmin bool) []pluginsurface.SurfaceDescriptor {
+	if h == nil {
+		return nil
+	}
+	placement = strings.TrimSpace(placement)
+	h.mu.RLock()
+	var out []pluginsurface.SurfaceDescriptor
+	for id, entry := range h.modules {
+		if !entry.caps["surface"] || len(entry.manifest.ViewerSurfaces) == 0 {
+			continue
+		}
+		for _, spec := range entry.manifest.ViewerSurfaces {
+			if placement != "" && spec.Placement != placement {
+				continue
+			}
+			if spec.AdminOnly && !includeAdmin {
+				continue
+			}
+			out = append(out, pluginsurface.SurfaceDescriptor{
+				PluginID:          string(id),
+				SurfaceID:         spec.ID,
+				Placement:         spec.Placement,
+				Slot:              spec.Placement,
+				Title:             pluginsurface.StripUnsafeMarkup(spec.Title.Resolve(locale), pluginsurface.MaxTitleRunes),
+				NavLabel:          pluginsurface.StripUnsafeMarkup(spec.NavLabel.Resolve(locale), pluginsurface.MaxLabelRunes),
+				Description:       pluginsurface.StripUnsafeMarkup(spec.Description.Resolve(locale), pluginsurface.MaxBodyRunes),
+				SearchPlaceholder: pluginsurface.StripUnsafeMarkup(spec.SearchPlaceholder.Resolve(locale), pluginsurface.MaxLabelRunes),
+				Searchable:        spec.Searchable,
+				AdminOnly:         spec.AdminOnly,
+				Healthy:           true,
+			})
+		}
+	}
+	h.mu.RUnlock()
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		if out[i].Order != out[j].Order {
+			return out[i].Order < out[j].Order
+		}
+		return out[i].SurfaceID < out[j].SurfaceID
+	})
+	return out
+}
+
+func (h *Host) authorizeSurface(pluginID sdk.ID, surfaceID string, allowAdmin bool) error {
+	if h == nil {
+		return ErrModuleNotLoaded
+	}
+	h.mu.RLock()
+	entry, ok := h.modules[pluginID]
+	h.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+	}
+	if !entry.caps["surface"] {
+		return fmt.Errorf("%w: %s requires %q for surface operations", ErrCapabilityDenied, pluginID, "surface")
+	}
+	surfaceID = strings.TrimSpace(surfaceID)
+	for _, spec := range entry.manifest.ViewerSurfaces {
+		if spec.ID == surfaceID {
+			if spec.AdminOnly && !allowAdmin {
+				return fmt.Errorf("WASM plugin %s surface %q requires admin privileges", pluginID, surfaceID)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("WASM plugin %s declares no viewer surface %q", pluginID, surfaceID)
+}
+
+// QuerySurface invokes OpSurfaceQuery on pluginID after checking AdminOnly policy
+// and returns a strictly host-sanitized QueryResponse.
+func (h *Host) QuerySurface(ctx context.Context, pluginID sdk.ID, req pluginsurface.QueryRequest, allowAdmin bool) (pluginsurface.QueryResponse, error) {
+	req = pluginsurface.SanitizeQueryRequest(req)
+	if err := h.authorizeSurface(pluginID, req.SurfaceID, allowAdmin); err != nil {
+		return pluginsurface.QueryResponse{}, err
+	}
+	if ProfileIDFromContext(ctx) == "" && strings.TrimSpace(req.Caller.ProfileID) != "" {
+		ctx = WithProfileID(ctx, strings.TrimSpace(req.Caller.ProfileID))
+	}
+	var resp pluginsurface.QueryResponse
+	if err := h.Invoke(ctx, pluginID, OpSurfaceQuery, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return pluginsurface.QueryResponse{}, err
+	}
+	return pluginsurface.SanitizeQueryResponse(resp), nil
+}
+
+// InvokeSurfaceAction validates input, checks AdminOnly policy, invokes OpSurfaceAction
+// on pluginID, and returns a strictly host-sanitized ActionResponse.
+func (h *Host) InvokeSurfaceAction(ctx context.Context, pluginID sdk.ID, req pluginsurface.ActionRequest, allowAdmin bool) (pluginsurface.ActionResponse, error) {
+	req = pluginsurface.SanitizeActionRequest(req)
+	if err := pluginsurface.ValidateActionInput(req.SurfaceID, req.ActionID, req.Payload, req.Note); err != nil {
+		return pluginsurface.ActionResponse{}, err
+	}
+	if err := h.authorizeSurface(pluginID, req.SurfaceID, allowAdmin); err != nil {
+		return pluginsurface.ActionResponse{}, err
+	}
+	if ProfileIDFromContext(ctx) == "" && strings.TrimSpace(req.Caller.ProfileID) != "" {
+		ctx = WithProfileID(ctx, strings.TrimSpace(req.Caller.ProfileID))
+	}
+	var resp pluginsurface.ActionResponse
+	if err := h.Invoke(ctx, pluginID, OpSurfaceAction, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return pluginsurface.ActionResponse{}, err
+	}
+	return pluginsurface.SanitizeActionResponse(resp), nil
+}
+
+// HandleExtension invokes OpHandleExtension on a child WASM plugin.
+func (h *Host) HandleExtension(ctx context.Context, pluginID sdk.ID, req HandleExtensionRequest) (HandleExtensionResponse, error) {
+	var resp HandleExtensionResponse
+	if err := h.Invoke(ctx, pluginID, OpHandleExtension, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return HandleExtensionResponse{}, err
+	}
+	if len(resp.Output) > plugin.MaxExtensionPayloadBytes {
+		return HandleExtensionResponse{}, fmt.Errorf("WASM extension %s output exceeds %d bytes", pluginID, plugin.MaxExtensionPayloadBytes)
+	}
+	return resp, nil
+}
+
+// WASMScheduleBinding pairs a loaded WASM plugin ID with one declared schedule spec.
+type WASMScheduleBinding struct {
+	PluginID sdk.ID
+	Schedule plugin.BFPManifestSchedule
+}
+
+// SubtitleProviderIDs returns sorted IDs of loaded WASM plugins declaring "subtitle".
+func (h *Host) SubtitleProviderIDs() []sdk.ID {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	var ids []sdk.ID
+	for id, entry := range h.modules {
+		if entry.caps["subtitle"] {
+			ids = append(ids, id)
+		}
+	}
+	h.mu.RUnlock()
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// ScheduledTasks returns every declared schedule across loaded WASM modules with "schedule".
+func (h *Host) ScheduledTasks() []WASMScheduleBinding {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	var out []WASMScheduleBinding
+	for id, entry := range h.modules {
+		if !entry.caps["schedule"] || len(entry.manifest.Schedules) == 0 {
+			continue
+		}
+		for _, sched := range entry.manifest.Schedules {
+			out = append(out, WASMScheduleBinding{PluginID: id, Schedule: sched})
+		}
+	}
+	h.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].PluginID != out[j].PluginID {
+			return out[i].PluginID < out[j].PluginID
+		}
+		return out[i].Schedule.ID < out[j].Schedule.ID
+	})
+	return out
+}
+
+// EventSubscribers returns sorted IDs of loaded WASM plugins declaring "event"
+// and subscribing to event.
+func (h *Host) EventSubscribers(event string) []sdk.ID {
+	if h == nil || strings.TrimSpace(event) == "" {
+		return nil
+	}
+	ev := strings.TrimSpace(event)
+	h.mu.RLock()
+	var ids []sdk.ID
+	for id, entry := range h.modules {
+		if entry.caps["event"] && slices.Contains(entry.manifest.EventSubscriptions, ev) {
+			ids = append(ids, id)
+		}
+	}
+	h.mu.RUnlock()
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// SubtitleSearch invokes OpSubtitleSearch on a subtitle-capable WASM addon.
+func (h *Host) SubtitleSearch(ctx context.Context, pluginID sdk.ID, req SubtitleSearchRequest) ([]SubtitleSearchResult, error) {
+	var resp SubtitleSearchResponse
+	if err := h.Invoke(ctx, pluginID, OpSubtitleSearch, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return nil, err
+	}
+	const maxResults = 100
+	out := make([]SubtitleSearchResult, 0, min(len(resp.Results), maxResults))
+	for _, r := range resp.Results {
+		if len(out) >= maxResults {
+			break
+		}
+		fileID := strings.TrimSpace(r.FileID)
+		if fileID == "" || len(fileID) > 256 || strings.ContainsAny(fileID, "\x00\r\n") {
+			continue
+		}
+		out = append(out, SubtitleSearchResult{
+			FileID:    fileID,
+			Language:  strings.ToLower(strings.TrimSpace(r.Language)),
+			Release:   pluginsurface.StripUnsafeMarkup(r.Release, pluginsurface.MaxTitleRunes),
+			Rating:    r.Rating,
+			Downloads: max(0, r.Downloads),
+			HashMatch: r.HashMatch,
+			SDH:       r.SDH,
+			Forced:    r.Forced,
+		})
+	}
+	return out, nil
+}
+
+// SubtitleDownload invokes OpSubtitleDownload on a subtitle-capable WASM addon,
+// capping returned bytes at MaxSubtitleDownloadBytes (2 MiB) and verifying valid UTF-8.
+func (h *Host) SubtitleDownload(ctx context.Context, pluginID sdk.ID, fileID string) ([]byte, error) {
+	fileID = strings.TrimSpace(fileID)
+	if fileID == "" || len(fileID) > 256 || strings.ContainsAny(fileID, "\x00\r\n") {
+		return nil, errors.New("subtitle fileId is required")
+	}
+	var resp SubtitleDownloadResponse
+	// Allow up to 3 MiB JSON stdout envelope so a 2 MiB base64 subtitle fits,
+	// then strictly enforce MaxSubtitleDownloadBytes on decoded text bytes below.
+	const maxDownloadEnvelopeBytes = 3 << 20
+	if err := h.invokeWithOutputLimit(ctx, pluginID, OpSubtitleDownload, LibraryIDFromContext(ctx), SubtitleDownloadRequest{FileID: fileID}, &resp, maxDownloadEnvelopeBytes); err != nil {
+		return nil, err
+	}
+	var data []byte
+	switch {
+	case resp.ContentBase64 != "":
+		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(resp.ContentBase64))
+		if err != nil {
+			return nil, fmt.Errorf("WASM subtitle %s invalid base64 content: %w", pluginID, err)
+		}
+		data = decoded
+	case resp.Content != "":
+		data = []byte(resp.Content)
+	default:
+		return nil, fmt.Errorf("WASM subtitle %s returned empty content", pluginID)
+	}
+	if len(data) == 0 || len(data) > MaxSubtitleDownloadBytes {
+		return nil, fmt.Errorf("WASM subtitle %s payload size %d exceeds %d bytes", pluginID, len(data), MaxSubtitleDownloadBytes)
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return nil, fmt.Errorf("WASM subtitle %s returned invalid UTF-8 subtitle text", pluginID)
+	}
+	return data, nil
+}
+
+// RunScheduledTask invokes OpRunScheduledTask on a schedule-capable WASM addon
+// after verifying scheduleID matches one of its declared schedules.
+func (h *Host) RunScheduledTask(ctx context.Context, pluginID sdk.ID, req RunScheduledTaskRequest) (RunScheduledTaskResponse, error) {
+	req.ScheduleID = strings.TrimSpace(req.ScheduleID)
+	if req.ScheduleID == "" {
+		return RunScheduledTaskResponse{}, errors.New("scheduleID is required")
+	}
+	if req.TriggeredAt.IsZero() {
+		req.TriggeredAt = time.Now().UTC()
+	}
+	if h == nil {
+		return RunScheduledTaskResponse{}, ErrModuleNotLoaded
+	}
+	h.mu.RLock()
+	entry, ok := h.modules[pluginID]
+	h.mu.RUnlock()
+	if !ok {
+		return RunScheduledTaskResponse{}, fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+	}
+	if !entry.caps["schedule"] {
+		return RunScheduledTaskResponse{}, fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, "schedule", OpRunScheduledTask)
+	}
+	declared := false
+	for _, s := range entry.manifest.Schedules {
+		if s.ID == req.ScheduleID {
+			declared = true
+			break
+		}
+	}
+	if !declared {
+		return RunScheduledTaskResponse{}, fmt.Errorf("WASM plugin %s declares no schedule %q", pluginID, req.ScheduleID)
+	}
+	var resp RunScheduledTaskResponse
+	if err := h.Invoke(ctx, pluginID, OpRunScheduledTask, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return RunScheduledTaskResponse{}, err
+	}
+	resp.Summary = pluginsurface.StripUnsafeMarkup(resp.Summary, pluginsurface.MaxBodyRunes)
+	return resp, nil
+}
+
+// DispatchEvent invokes OpOnEvent on an event-capable WASM addon subscribed to req.Event.
+func (h *Host) DispatchEvent(ctx context.Context, pluginID sdk.ID, req EventRequest) (EventResponse, error) {
+	req.Event = strings.TrimSpace(req.Event)
+	if !slices.Contains(plugin.AllowedBFPEvents(), req.Event) {
+		return EventResponse{}, fmt.Errorf("unsupported plugin event %q", req.Event)
+	}
+	if req.OccurredAt.IsZero() {
+		req.OccurredAt = time.Now().UTC()
+	}
+	req.MediaID = pluginsurface.SanitizeMediaID(req.MediaID)
+	req.LibraryID = pluginsurface.SanitizeID(req.LibraryID)
+	req.ProfileID = pluginsurface.SanitizeID(req.ProfileID)
+	if h == nil {
+		return EventResponse{}, ErrModuleNotLoaded
+	}
+	h.mu.RLock()
+	entry, ok := h.modules[pluginID]
+	h.mu.RUnlock()
+	if !ok {
+		return EventResponse{}, fmt.Errorf("%w: %s", ErrModuleNotLoaded, pluginID)
+	}
+	if !entry.caps["event"] {
+		return EventResponse{}, fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, "event", OpOnEvent)
+	}
+	if !slices.Contains(entry.manifest.EventSubscriptions, req.Event) {
+		return EventResponse{}, fmt.Errorf("WASM plugin %s is not subscribed to %q", pluginID, req.Event)
+	}
+	if ProfileIDFromContext(ctx) == "" && req.ProfileID != "" {
+		ctx = WithProfileID(ctx, req.ProfileID)
+	}
+	var resp EventResponse
+	if err := h.Invoke(ctx, pluginID, OpOnEvent, req.LibraryID, req, &resp); err != nil {
+		return EventResponse{}, err
+	}
+	resp.Summary = pluginsurface.StripUnsafeMarkup(resp.Summary, pluginsurface.MaxBodyRunes)
+	return resp, nil
+}
+
+// MetadataSearch invokes OpMetadataSearch on a metadata-capable WASM addon.
+func (h *Host) MetadataSearch(ctx context.Context, pluginID sdk.ID, req MetadataSearchRequest) (MetadataSearchResponse, error) {
+	req.Query = strings.TrimSpace(req.Query)
+	if req.Query == "" && len(req.ExternalIDs) == 0 {
+		return MetadataSearchResponse{}, errors.New("metadata search requires query or externalIDs")
+	}
+	if req.Limit <= 0 || req.Limit > 50 {
+		req.Limit = 25
+	}
+	var resp MetadataSearchResponse
+	if err := h.Invoke(ctx, pluginID, OpMetadataSearch, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return MetadataSearchResponse{}, err
+	}
+	out := make([]MetadataCandidate, 0, min(len(resp.Candidates), 50))
+	for _, c := range resp.Candidates {
+		if len(out) >= 50 {
+			break
+		}
+		extID := strings.TrimSpace(c.ExternalID)
+		title := pluginsurface.StripUnsafeMarkup(c.Title, pluginsurface.MaxTitleRunes)
+		if extID == "" || title == "" {
+			continue
+		}
+		out = append(out, MetadataCandidate{
+			ExternalID: extID,
+			Scheme:     strings.ToLower(strings.TrimSpace(c.Scheme)),
+			Title:      title,
+			Year:       c.Year,
+			Summary:    pluginsurface.StripUnsafeMarkup(c.Summary, pluginsurface.MaxBodyRunes),
+			ImageURL:   pluginsurface.SanitizeImageURL(c.ImageURL),
+			Score:      clampScore(c.Score),
+			Fields:     c.Fields,
+		})
+	}
+	return MetadataSearchResponse{Candidates: out}, nil
+}
+
+// MetadataFetch invokes OpMetadataFetch on a metadata-capable WASM addon.
+func (h *Host) MetadataFetch(ctx context.Context, pluginID sdk.ID, req MetadataFetchRequest) (MetadataFetchResponse, error) {
+	req.ExternalID = strings.TrimSpace(req.ExternalID)
+	req.MediaID = pluginsurface.SanitizeMediaID(req.MediaID)
+	if req.ExternalID == "" {
+		return MetadataFetchResponse{}, errors.New("metadata fetch requires externalID")
+	}
+	var resp MetadataFetchResponse
+	if err := h.Invoke(ctx, pluginID, OpMetadataFetch, LibraryIDFromContext(ctx), req, &resp); err != nil {
+		return MetadataFetchResponse{}, err
+	}
+	resp.ExternalID = strings.TrimSpace(resp.ExternalID)
+	if resp.ExternalID == "" {
+		resp.ExternalID = req.ExternalID
+	}
+	resp.Title = pluginsurface.StripUnsafeMarkup(resp.Title, pluginsurface.MaxTitleRunes)
+	resp.Summary = pluginsurface.StripUnsafeMarkup(resp.Summary, pluginsurface.MaxBodyRunes)
+	resp.ImageURL = pluginsurface.SanitizeImageURL(resp.ImageURL)
+	if len(resp.Tags) > 64 {
+		resp.Tags = resp.Tags[:64]
+	}
+	for i := range resp.Tags {
+		resp.Tags[i] = pluginsurface.StripUnsafeMarkup(resp.Tags[i], 64)
+	}
+	return resp, nil
+}
+
+// ListWASMExtensionBindings enumerates active loaded WASM child bindings targeting parentPluginID.
+func (h *Host) ListWASMExtensionBindings(parentPluginID string) []WASMExtensionBinding {
+	if h == nil || strings.TrimSpace(parentPluginID) == "" {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	parent, ok := h.modules[sdk.ID(parentPluginID)]
+	if !ok || !parent.caps["extension"] || len(parent.manifest.Extends) > 0 {
+		return nil
+	}
+	slots := make(map[string]plugin.ExtensionPointSpec, len(parent.manifest.ExtensionPoints))
+	for _, slot := range parent.manifest.ExtensionPoints {
+		slots[slot.ID] = slot
+	}
+	var bindings []WASMExtensionBinding
+	for childID, child := range h.modules {
+		if string(childID) == parentPluginID || !child.caps["extension"] || len(child.manifest.ExtensionPoints) > 0 {
+			continue
+		}
+		for _, ext := range child.manifest.Extends {
+			if ext.ParentPluginID != parentPluginID {
+				continue
+			}
+			slot, hasSlot := slots[ext.ExtensionPointID]
+			if !hasSlot {
+				continue
+			}
+			if err := plugin.ValidateExtensionBinding(slot, ext); err != nil {
+				continue
+			}
+			bindings = append(bindings, WASMExtensionBinding{
+				ParentPluginID:   parentPluginID,
+				ExtensionPointID: ext.ExtensionPointID,
+				ChildPluginID:    string(childID),
+				Interface:        ext.Interface,
+				InterfaceVersion: ext.InterfaceVersion,
+			})
+		}
+	}
+	sort.Slice(bindings, func(i, j int) bool {
+		if bindings[i].ExtensionPointID != bindings[j].ExtensionPointID {
+			return bindings[i].ExtensionPointID < bindings[j].ExtensionPointID
+		}
+		return bindings[i].ChildPluginID < bindings[j].ChildPluginID
+	})
+	return bindings
+}
+
+// InvokeWASMExtension verifies parent/child extension contracts and executes the child WASM module.
+func (h *Host) InvokeWASMExtension(ctx context.Context, req WASMExtensionInvokeRequest) (WASMExtensionInvokeResponse, error) {
+	if h == nil {
+		return WASMExtensionInvokeResponse{}, ErrModuleNotLoaded
+	}
+	if extensionDepthFromContext(ctx) > 1 {
+		return WASMExtensionInvokeResponse{}, errors.New("extension depth-1 limit exceeded")
+	}
+	if req.ParentPluginID == "" || req.ExtensionPointID == "" || req.ChildPluginID == "" {
+		return WASMExtensionInvokeResponse{}, errors.New("parentPluginID, extensionPointID, and childPluginID are required")
+	}
+	if req.ChildPluginID == req.ParentPluginID {
+		return WASMExtensionInvokeResponse{}, errors.New("self-extension invocation forbidden")
+	}
+
+	h.mu.RLock()
+	parent, hasParent := h.modules[sdk.ID(req.ParentPluginID)]
+	child, hasChild := h.modules[sdk.ID(req.ChildPluginID)]
+	h.mu.RUnlock()
+	if !hasParent || !parent.caps["extension"] {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("parent plugin %q lacks extension capability or is not loaded", req.ParentPluginID)
+	}
+	if len(parent.manifest.Extends) > 0 {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("parent plugin %q extends another plugin (depth-1 violated)", req.ParentPluginID)
+	}
+	if !hasChild || !child.caps["extension"] {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("child plugin %q lacks extension capability or is not loaded", req.ChildPluginID)
+	}
+	if len(child.manifest.ExtensionPoints) > 0 {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("child plugin %q declares extensionPoints (depth-1 violated)", req.ChildPluginID)
+	}
+
+	var matchedSlot plugin.ExtensionPointSpec
+	slotFound := false
+	for _, slot := range parent.manifest.ExtensionPoints {
+		if slot.ID == req.ExtensionPointID {
+			matchedSlot = slot
+			slotFound = true
+			break
+		}
+	}
+	if !slotFound {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("parent %q declares no extension point %q", req.ParentPluginID, req.ExtensionPointID)
+	}
+
+	var matchedBinding plugin.ExtensionBindingSpec
+	bindingFound := false
+	for _, ext := range child.manifest.Extends {
+		if ext.ParentPluginID == req.ParentPluginID && ext.ExtensionPointID == req.ExtensionPointID {
+			matchedBinding = ext
+			bindingFound = true
+			break
+		}
+	}
+	if !bindingFound {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("child %q does not extend %s/%s", req.ChildPluginID, req.ParentPluginID, req.ExtensionPointID)
+	}
+	if req.Interface != "" && req.Interface != matchedBinding.Interface {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("extension interface %q does not match binding interface %q", req.Interface, matchedBinding.Interface)
+	}
+	if err := plugin.ValidateExtensionBinding(matchedSlot, matchedBinding); err != nil {
+		return WASMExtensionInvokeResponse{}, err
+	}
+	if len(req.Input) > matchedSlot.MaxPayloadBytes {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("extension input exceeds point limit %d bytes", matchedSlot.MaxPayloadBytes)
+	}
+
+	if matchedSlot.CallTimeoutSeconds > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(matchedSlot.CallTimeoutSeconds)*time.Second)
+		defer cancel()
+	}
+
+	start := time.Now()
+	resp, err := h.HandleExtension(ctx, sdk.ID(req.ChildPluginID), HandleExtensionRequest{
+		ParentPluginID:   req.ParentPluginID,
+		ExtensionPointID: req.ExtensionPointID,
+		Interface:        matchedBinding.Interface,
+		InterfaceVersion: matchedBinding.InterfaceVersion,
+		Input:            req.Input,
+	})
+	durMS := time.Since(start).Milliseconds()
+	if err != nil {
+		return WASMExtensionInvokeResponse{
+			OK:           false,
+			Error:        err.Error(),
+			DurationMS:   durMS,
+			CapabilityOK: true,
+		}, err
+	}
+	if len(resp.Output) > matchedSlot.MaxPayloadBytes {
+		return WASMExtensionInvokeResponse{}, fmt.Errorf("extension output exceeds point limit %d bytes", matchedSlot.MaxPayloadBytes)
+	}
+	return WASMExtensionInvokeResponse{
+		OK:           resp.OK,
+		Error:        resp.Error,
+		Output:       resp.Output,
+		DurationMS:   durMS,
+		CapabilityOK: true,
+	}, nil
 }
 
 type boundedBuffer struct {

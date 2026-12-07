@@ -465,6 +465,57 @@ func (h *Handler) rollbackPlugin(ctx context.Context, scope auth.Scope, req requ
 	}, nil
 }
 
+func (h *Handler) applyStagedPlugins(ctx context.Context, scope auth.Scope, _ request) (PluginHotReloadResultInfo, error) {
+	if h.pluginHotReloader == nil {
+		return PluginHotReloadResultInfo{}, clientError("plugin hot reload is unavailable on this server")
+	}
+	res, err := h.pluginHotReloader.ApplyStagedPlugins(ctx)
+	if err != nil {
+		return PluginHotReloadResultInfo{}, pluginCatalogClientError(err)
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin_hot_reload", "", ""); err != nil {
+		return PluginHotReloadResultInfo{}, err
+	}
+	if res.Loaded == nil {
+		res.Loaded = []string{}
+	}
+	if res.Unloaded == nil {
+		res.Unloaded = []string{}
+	}
+	if res.Reloaded == nil {
+		res.Reloaded = []string{}
+	}
+	return res, nil
+}
+
+func (h *Handler) pluginDiagnostics(ctx context.Context, req request) ([]PluginDiagnosticsInfo, error) {
+	if h.pluginDiagnostics == nil {
+		return []PluginDiagnosticsInfo{}, nil
+	}
+	pluginID := trimmedVariable(req, "pluginID")
+	if pluginID != "" && h.pluginSuppressed(plugin.ID(pluginID)) {
+		return []PluginDiagnosticsInfo{}, nil
+	}
+	items, err := h.pluginDiagnostics.PluginDiagnostics(ctx, pluginID)
+	if err != nil {
+		return nil, pluginCatalogClientError(err)
+	}
+	out := make([]PluginDiagnosticsInfo, 0, len(items))
+	for _, item := range items {
+		if h.pluginSuppressed(plugin.ID(item.PluginID)) {
+			continue
+		}
+		if item.Capabilities == nil {
+			item.Capabilities = []string{}
+		}
+		if item.RecentLogs == nil {
+			item.RecentLogs = []PluginDiagnosticLogEntry{}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 func decodeArtifactPayload(encoded string) ([]byte, error) {
 	if strings.HasPrefix(encoded, "{") {
 		return []byte(encoded), nil

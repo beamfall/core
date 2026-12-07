@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setAdvancedSettings } from "@/lib/advancedSettings";
 import { graphql } from "@/lib/api";
 import {
+  applyStagedPlugins,
   disableScraperCredential,
   fetchConsoleConfig,
   fetchLibraries,
@@ -14,6 +15,7 @@ import {
   fetchPluginRegistryKeys,
   fetchProfilesAdmin,
   installPluginFromCatalog,
+  pluginDiagnostics,
   removeInstalledPlugin,
   rollbackPlugin,
   setPluginActive,
@@ -29,6 +31,7 @@ import { setAdminEpochSignal } from "../adminEpoch";
 import { bytesToBase64, Plugins } from "./Plugins";
 
 vi.mock("@/lib/graphql", () => ({
+  applyStagedPlugins: vi.fn(),
   fetchConsoleConfig: vi.fn(),
   fetchLibraries: vi.fn(),
   fetchPluginCatalog: vi.fn(),
@@ -37,6 +40,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchPluginRegistryKeys: vi.fn(),
   fetchProfilesAdmin: vi.fn(),
   installPluginFromCatalog: vi.fn(),
+  pluginDiagnostics: vi.fn(),
   removeInstalledPlugin: vi.fn(),
   rollbackPlugin: vi.fn(),
   setPluginActive: vi.fn(),
@@ -205,6 +209,8 @@ beforeEach(() => {
   vi.mocked(sideloadPlugin).mockReset();
   vi.mocked(removeInstalledPlugin).mockReset();
   vi.mocked(rollbackPlugin).mockReset();
+  vi.mocked(applyStagedPlugins).mockReset();
+  vi.mocked(pluginDiagnostics).mockReset();
   vi.mocked(fetchProfilesAdmin).mockResolvedValue([]);
   vi.mocked(fetchPluginRegistryKeys).mockResolvedValue([]);
   vi.mocked(fetchPluginRegistries).mockResolvedValue({
@@ -238,6 +244,14 @@ beforeEach(() => {
   vi.mocked(sideloadPlugin).mockResolvedValue(emptyInstallResult);
   vi.mocked(removeInstalledPlugin).mockResolvedValue(emptyInstallResult);
   vi.mocked(rollbackPlugin).mockResolvedValue({ ...emptyInstallResult, historyCount: 0 });
+  vi.mocked(applyStagedPlugins).mockResolvedValue({
+    applied: false,
+    loaded: [],
+    unloaded: [],
+    reloaded: [],
+    pendingRestart: false,
+  });
+  vi.mocked(pluginDiagnostics).mockResolvedValue([]);
   mockConsoleConfig(config);
   // A Library uses the keyed fixture plugin, so its keys are a setup step.
   mockLibraryPlugins(["catalog"]);
@@ -1945,6 +1959,111 @@ describe("Dynamic addon system controls", () => {
     expect(encoded.startsWith("UEsDBA")).toBe(true);
     expect(encoded).toHaveLength(Math.ceil(multiMb.length / 3) * 4);
   });
+
+  it("applies staged plugin changes live via Apply Now (Hot Reload) and refreshes state", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchPluginRegistries)
+      .mockResolvedValueOnce({
+        offlineMode: false,
+        registries: [],
+        historyCount: 1,
+        pendingRestart: true,
+      })
+      .mockResolvedValueOnce({
+        offlineMode: false,
+        registries: [],
+        historyCount: 1,
+        pendingRestart: false,
+      });
+    vi.mocked(applyStagedPlugins).mockResolvedValueOnce({
+      applied: true,
+      loaded: ["hello-wasm"],
+      unloaded: [],
+      reloaded: ["updater"],
+      pendingRestart: false,
+    });
+
+    renderPanel();
+
+    expect(
+      await screen.findByText("Staged plugin changes apply on next server restart."),
+    ).toBeVisible();
+    const callsBefore = vi.mocked(pluginDiagnostics).mock.calls.length;
+
+    await user.click(screen.getByRole("button", { name: "Apply Now (Hot Reload)" }));
+
+    await waitFor(() => expect(applyStagedPlugins).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText("Applied live (1 loaded, 1 reloaded, 0 unloaded)."),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByText("Staged plugin changes apply on next server restart.")).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(pluginDiagnostics).mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+  });
+
+  it("renders Live Diagnostics & Logs metrics, host ops, errors, and recent logs and refreshes", async () => {
+    const user = userEvent.setup();
+    vi.mocked(pluginDiagnostics)
+      .mockResolvedValueOnce([
+        {
+          pluginID: "hello-wasm",
+          runtime: "wasm",
+          version: "1.2.3",
+          capabilities: ["outbound", "state"],
+          callCount: 12,
+          errorCount: 1,
+          lastError: "upstream timeout",
+          avgLatencyMS: 4.2,
+          p95LatencyMS: 18,
+          lastLatencyMS: 5,
+          outboundCalls: 7,
+          stateOps: 3,
+          extensionCalls: 1,
+          catalogOps: 2,
+          playbackOps: 4,
+          recentLogs: [
+            {
+              timestamp: "2026-12-07T12:00:00Z",
+              level: "warn",
+              message: "cache miss",
+            },
+          ],
+        },
+      ])
+      .mockResolvedValueOnce([]);
+
+    renderPanel();
+
+    const section = await screen.findByRole("region", { name: "Live Diagnostics & Logs" });
+    expect(within(section).getByText("hello-wasm")).toBeVisible();
+    expect(within(section).getByText("wasm")).toBeVisible();
+    expect(within(section).getByText("1.2.3")).toBeVisible();
+    expect(within(section).getByText("outbound")).toBeVisible();
+    expect(within(section).getByText("state")).toBeVisible();
+    expect(within(section).getByText("12")).toBeVisible();
+    expect(within(section).getByText("1")).toBeVisible();
+    expect(within(section).getByText("4.2 ms / 18 ms")).toBeVisible();
+    expect(within(section).getByText("17")).toBeVisible();
+    expect(within(section).getByText("outbound: 7")).toBeVisible();
+    expect(within(section).getByText("state: 3")).toBeVisible();
+    expect(within(section).getByText("extension: 1")).toBeVisible();
+    expect(within(section).getByText("catalog: 2")).toBeVisible();
+    expect(within(section).getByText("playback: 4")).toBeVisible();
+    expect(within(section).getByText("upstream timeout")).toBeVisible();
+    expect(within(section).getByText("2026-12-07T12:00:00Z")).toBeVisible();
+    expect(within(section).getByText("warn")).toBeVisible();
+    expect(within(section).getByText("cache miss")).toBeVisible();
+
+    await user.click(within(section).getByRole("button", { name: "Refresh diagnostics" }));
+
+    await waitFor(() => expect(pluginDiagnostics).toHaveBeenCalledTimes(2));
+    expect(
+      await within(section).findByText("No active sandboxed plugins reporting diagnostics."),
+    ).toBeVisible();
+  });
 });
 
 describe("Plugins App Store host firewall", () => {
@@ -2009,8 +2128,11 @@ describe("Plugins App Store host firewall", () => {
     expect(screen.queryByText("Adult")).toBeNull();
     expect(screen.queryByText("qBittorrent")).toBeNull();
     expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(screen.queryByText("Live Diagnostics & Logs")).toBeNull();
     expect(fetchPluginRegistries).not.toHaveBeenCalled();
     expect(fetchPluginCatalog).not.toHaveBeenCalled();
+    expect(pluginDiagnostics).not.toHaveBeenCalled();
+    expect(applyStagedPlugins).not.toHaveBeenCalled();
 
     await openDetails("Film & TV");
     expect(screen.getByLabelText("Base URL")).toBeInTheDocument();
