@@ -1027,6 +1027,35 @@ func TestPlainLiveSinkAtomicallyReplacesUnknownDurationPlaylist(t *testing.T) {
 	}
 }
 
+func TestPlainLiveSinkAtomicallyReplacesInitSegment(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "r"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewPlainLiveSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &liveSink{session: session, rung: "r"}
+	publish := func(rename func() error) error { return rename() }
+	for _, body := range [][]byte{[]byte("init-run-1"), []byte("init-run-2")} {
+		if err := sink.upload(liveInitName, bytes.NewReader(body), publish); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "r", liveInitName)) // #nosec G304 -- test-owned temporary directory
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("init segment = %q, %v; want %q", got, err, body)
+		}
+	}
+	if err := sink.upload("seg00000.m4s", bytes.NewReader([]byte("seg-1")), publish); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.upload("seg00000.m4s", bytes.NewReader([]byte("seg-2")), publish); !errors.Is(err, errUploadExists) {
+		t.Fatalf("duplicate media segment upload = %v, want errUploadExists", err)
+	}
+}
+
 // TestLiveRunKeepsNoPlaintextWithRealFFmpeg runs the production encoder
 // against a live run and proves that no fragment it produced ever reached the
 // disk as plaintext (ADR-0236 D2).

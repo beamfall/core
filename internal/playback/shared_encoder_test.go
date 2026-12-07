@@ -137,12 +137,26 @@ func TestSharedEncoderDetachSessionPromotesAndCleansUp(t *testing.T) {
 	if leaderScratch.state != scratchLive {
 		t.Fatalf("promoted leader scratch state = %v, want scratchLive", leaderScratch.state)
 	}
-	// Detaching the last remaining member must remove the shared group from s.sharedGroups.
+	// Detaching the last remaining member must remove the shared group from s.sharedGroups,
+	// and completing both teardowns leaves s.detached at zero so Close does not hang.
 	s.mu.Lock()
-	s.transitionLocked(follower, detachSession{cleanupOnRelease: true})
+	res2 := s.transitionLocked(follower, detachSession{cleanupOnRelease: true})
+	if !res2.accepted || res2.teardown == nil {
+		s.mu.Unlock()
+		t.Fatalf("detachSession(follower) not accepted: %+v", res2)
+	}
 	remaining := len(s.sharedGroups)
+	s.transitionLocked(leader, res.teardown)
+	s.transitionLocked(follower, res2.teardown)
+	detached := s.detached
 	s.mu.Unlock()
 	if remaining != 0 {
 		t.Fatalf("sharedGroups leaked %d entries after all members detached", remaining)
+	}
+	if detached != 0 {
+		t.Fatalf("detached = %d after completing teardowns, want 0", detached)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 }
