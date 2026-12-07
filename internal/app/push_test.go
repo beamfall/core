@@ -71,7 +71,8 @@ func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
 	if !dispatcher.Configured() {
 		t.Fatal("expected dispatcher with custom push backend to be configured")
 	}
-	payload := push.Payload{Type: string(store.NotificationSubscriptionNew), EventID: "evt-123"}
+	eventID := rand.Text()
+	payload := push.Payload{Type: string(store.NotificationSubscriptionNew), EventID: eventID}
 	if err := dispatcher.Fanout(t.Context(), []push.Target{{
 		Platform: push.PushPlatform("unifiedpush"),
 		Token:    "up-token-1",
@@ -83,7 +84,7 @@ func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
 	for item := range recorder {
 		delivered = append(delivered, item)
 	}
-	if len(delivered) != 1 || delivered[0].token != "up-token-1" || delivered[0].payload.EventID != "evt-123" {
+	if len(delivered) != 1 || delivered[0].token != "up-token-1" || delivered[0].payload.EventID != eventID {
 		t.Fatalf("delivered = %+v, want unifiedpush target", delivered)
 	}
 }

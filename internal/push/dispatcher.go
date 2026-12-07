@@ -106,14 +106,17 @@ func validEventID(id string) bool {
 // platform (dormant), ErrInvalidPlatform for an unknown platform, and an error
 // if the event ID is invalid or delivery fails.
 func (d *Dispatcher) SendTo(ctx context.Context, platform PushPlatform, token string, payload Payload) error {
-	if !platform.valid() {
-		return ErrInvalidPlatform{}
+	var (
+		backend Backend
+		ok      bool
+	)
+	if d != nil {
+		backend, ok = d.backends[platform]
 	}
-	if d == nil {
-		return ErrPushNotConfigured{Platform: platform}
-	}
-	backend, ok := d.backends[platform]
 	if !ok {
+		if !platform.valid() {
+			return ErrInvalidPlatform{}
+		}
 		return ErrPushNotConfigured{Platform: platform}
 	}
 	if !validEventID(payload.EventID) {

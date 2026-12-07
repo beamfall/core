@@ -23,11 +23,16 @@ func TestIntegrationHostPromotedMutationSeams(t *testing.T) {
 	const pluginID = "ext-worker"
 
 	deps := IntegrationHostDeps(st, secretFiles{dir: t.TempDir()}, integrationLifecycle(st))
-	grants := integrationGrantStore{st: st, declaredPermissions: []string{
-		integrationhost.PermPluginJob,
-		integrationhost.PermRequestIngest,
-		integrationhost.PermRequestFileMutation,
-	}}
+	activeBinding := strings.Repeat("a", 64)
+	grants := integrationGrantStore{
+		st:              st,
+		manifestBinding: activeBinding,
+		declaredPermissions: []string{
+			integrationhost.PermPluginJob,
+			integrationhost.PermRequestIngest,
+			integrationhost.PermRequestFileMutation,
+		},
+	}
 	for _, kind := range []string{
 		integrationhost.PermPluginJob,
 		integrationhost.PermRequestIngest,
@@ -37,6 +42,11 @@ func TestIntegrationHostPromotedMutationSeams(t *testing.T) {
 			PluginID: pluginID, Kind: kind, Approved: true, AllLibraries: true,
 		}, time.Now()); err != nil {
 			t.Fatalf("set grant %s: %v", kind, err)
+		}
+		if integrationhost.IsHighRisk(kind) {
+			if err := grants.SetGrantApprovalBinding(ctx, pluginID, kind, activeBinding); err != nil {
+				t.Fatalf("set grant approval binding %s: %v", kind, err)
+			}
 		}
 	}
 	host := integrationhost.NewHost(pluginID, deps, grants, nil)

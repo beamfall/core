@@ -133,6 +133,30 @@ func TestDispatcherRejectsLegacyStructuredEventID(t *testing.T) {
 	}
 }
 
+func TestDispatcherRoutesCustomRegisteredPlatform(t *testing.T) {
+	customBackend := &recordingBackend{}
+	const customPlatform PushPlatform = "unifiedpush"
+	d := NewDispatcher(map[PushPlatform]Backend{customPlatform: customBackend})
+
+	payload := Payload{Type: "subscription_new", EventID: rand.Text()}
+	if err := d.SendTo(t.Context(), customPlatform, "up-token", payload); err != nil {
+		t.Fatalf("SendTo(custom): %v", err)
+	}
+	if customBackend.calls != 1 {
+		t.Fatalf("customBackend.calls = %d, want 1", customBackend.calls)
+	}
+
+	var invalidErr ErrInvalidPlatform
+	if err := d.SendTo(t.Context(), PushPlatform("sms"), "sms-token", payload); !errors.As(err, &invalidErr) {
+		t.Fatalf("SendTo(unregistered unknown) err = %v, want ErrInvalidPlatform", err)
+	}
+
+	var notConfiguredErr ErrPushNotConfigured
+	if err := d.SendTo(t.Context(), PlatformAPNS, "apns-token", payload); !errors.As(err, &notConfiguredErr) || notConfiguredErr.Platform != PlatformAPNS {
+		t.Fatalf("SendTo(unconfigured built-in) err = %v, want ErrPushNotConfigured{Platform: apns}", err)
+	}
+}
+
 type recordingBackend struct{ calls int }
 
 func (b *recordingBackend) Send(context.Context, string, Payload) error { b.calls++; return nil }

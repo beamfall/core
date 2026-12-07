@@ -22,4 +22,4 @@
 
 ## 5. Audit & CI Verification
 
-- [ ] 5.1 Run static audits (`gofmt`, unused imports, vocab/literal/hooks/writer conformance) and pass CI (`gate`, `race`, `race-promoted`, `gate-aggregate`) with zero failure annotations
+- [x] 5.1 Run static audits (`gofmt`, unused imports, vocab/literal/hooks/writer conformance) and pass CI (`gate`, `race`, `race-promoted`, `gate-aggregate`) with zero failure annotations
