@@ -152,7 +152,7 @@ func TestDispatcherRoutesCustomRegisteredPlatform(t *testing.T) {
 	}
 
 	var notConfiguredErr ErrPushNotConfigured
-	if err := d.SendTo(t.Context(), PlatformAPNS, "apns-token", payload); !errors.As(err, &notConfiguredErr) || notConfiguredErr.Platform != PlatformAPNS {
+	if err := d.SendTo(t.Context(), PlatformAPNs, "apns-token", payload); !errors.As(err, &notConfiguredErr) || notConfiguredErr.Platform != PlatformAPNs {
 		t.Fatalf("SendTo(unconfigured built-in) err = %v, want ErrPushNotConfigured{Platform: apns}", err)
 	}
 }
