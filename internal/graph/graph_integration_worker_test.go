@@ -515,3 +515,90 @@ func TestWASMBundleDescriptorActionAndInputValidation(t *testing.T) {
 		t.Fatal("expected non-WASM bundle without worker manifest to be rejected")
 	}
 }
+
+type recordingLocalOutboundLifecycle struct {
+	recordingIntegrationLifecycle
+	policy plugin.OutboundPolicy
+}
+
+func (r *recordingLocalOutboundLifecycle) OutboundPolicy(_ context.Context, _ string) (plugin.OutboundPolicy, bool, error) {
+	return r.policy, true, nil
+}
+
+func (r *recordingLocalOutboundLifecycle) ApproveOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.Approve(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func (r *recordingLocalOutboundLifecycle) RevokeOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.Revoke(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func (r *recordingLocalOutboundLifecycle) ApproveLocalOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.ApproveLocal(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func (r *recordingLocalOutboundLifecycle) RevokeLocalOutboundOrigin(_ context.Context, _, origin string) error {
+	next, err := r.policy.RevokeLocal(origin)
+	if err != nil {
+		return err
+	}
+	r.policy = next
+	return nil
+}
+
+func TestSetPluginLocalOutboundOrigin(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newConsoleHandler(t, st)
+	installVerifiedGraphWorker(t, st, handler, "demo")
+	policy, err := plugin.NewOutboundPolicy(plugin.OutboundDeclaration{PluginID: "demo"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.integrationLifecycle = &recordingLocalOutboundLifecycle{policy: policy}
+	openManagerAdminSession(t, st)
+
+	data, errs := post(t, handler,
+		`{"query":"mutation L($pluginID:String!,$origin:String!,$approved:Boolean!){ setPluginLocalOutboundOrigin(pluginID:$pluginID,origin:$origin,approved:$approved){ pluginID localOutboundOrigins } }","variables":{"pluginID":"demo","origin":"HTTP://192.168.1.50:8989/","approved":true}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("approve local outbound errs = %#v", errs)
+	}
+	var info PluginWorkerInfo
+	mustUnmarshal(t, data["setPluginLocalOutboundOrigin"], &info)
+	if len(info.LocalOutboundOrigins) != 1 || info.LocalOutboundOrigins[0] != "http://192.168.1.50:8989" {
+		t.Fatalf("localOutboundOrigins = %#v", info.LocalOutboundOrigins)
+	}
+
+	_, errs = post(t, handler,
+		`{"query":"mutation L($pluginID:String!,$origin:String!,$approved:Boolean!){ setPluginLocalOutboundOrigin(pluginID:$pluginID,origin:$origin,approved:$approved){ pluginID localOutboundOrigins } }","variables":{"pluginID":"demo","origin":"http://169.254.169.254","approved":true}}`,
+		authorizeManager)
+	if len(errs) == 0 {
+		t.Fatal("expected metadata IP local origin to be rejected")
+	}
+
+	data, errs = post(t, handler,
+		`{"query":"mutation L($pluginID:String!,$origin:String!,$approved:Boolean!){ setPluginLocalOutboundOrigin(pluginID:$pluginID,origin:$origin,approved:$approved){ pluginID localOutboundOrigins } }","variables":{"pluginID":"demo","origin":"http://192.168.1.50:8989","approved":false}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("revoke local outbound errs = %#v", errs)
+	}
+	mustUnmarshal(t, data["setPluginLocalOutboundOrigin"], &info)
+	if len(info.LocalOutboundOrigins) != 0 {
+		t.Fatalf("expected revoked localOutboundOrigins to be empty, got %#v", info.LocalOutboundOrigins)
+	}
+}

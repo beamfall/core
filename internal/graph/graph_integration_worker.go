@@ -46,6 +46,11 @@ type integrationOutboundController interface {
 	RevokeOutboundOrigin(ctx context.Context, pluginID, origin string) error
 }
 
+type integrationLocalOutboundController interface {
+	ApproveLocalOutboundOrigin(ctx context.Context, pluginID, origin string) error
+	RevokeLocalOutboundOrigin(ctx context.Context, pluginID, origin string) error
+}
+
 type integrationWorkerRestarter interface {
 	RestartWorker(ctx context.Context, pluginID string) error
 }
@@ -90,15 +95,16 @@ type PluginOutboundOriginInfo struct {
 // Integration Worker plus its grant-approval state, surfaced in the Plugin
 // Surface status (ADR-0070 status card). It carries no secret material.
 type PluginWorkerInfo struct {
-	PluginID        string                     `json:"pluginID"`
-	Version         string                     `json:"version,omitempty"`
-	ArtifactSHA256  string                     `json:"artifactSHA256,omitempty"`
-	State           string                     `json:"state"`
-	LastError       string                     `json:"lastError,omitempty"`
-	Installed       bool                       `json:"installed"`
-	Grants          []PluginGrantInfo          `json:"grants"`
-	OutboundOrigins []PluginOutboundOriginInfo `json:"outboundOrigins"`
-	UpdateSource    *PluginUpdateSourceInfo    `json:"updateSource,omitempty"`
+	PluginID             string                     `json:"pluginID"`
+	Version              string                     `json:"version,omitempty"`
+	ArtifactSHA256       string                     `json:"artifactSHA256,omitempty"`
+	State                string                     `json:"state"`
+	LastError            string                     `json:"lastError,omitempty"`
+	Installed            bool                       `json:"installed"`
+	Grants               []PluginGrantInfo          `json:"grants"`
+	OutboundOrigins      []PluginOutboundOriginInfo `json:"outboundOrigins"`
+	LocalOutboundOrigins []string                   `json:"localOutboundOrigins"`
+	UpdateSource         *PluginUpdateSourceInfo    `json:"updateSource,omitempty"`
 	// LifecycleActions is the closed set of server-owned actions a Manager/Console
 	// may request for this plugin. Stable ids; the client renders
 	// native controls.
@@ -131,11 +137,12 @@ type PluginUpdateSourceInfo struct {
 // the Console can render "not installed" with the configurable actions.
 func (h *Handler) pluginWorkerInfo(ctx context.Context, pluginID string) (PluginWorkerInfo, error) {
 	info := PluginWorkerInfo{
-		PluginID:         pluginID,
-		State:            "not-installed",
-		Grants:           []PluginGrantInfo{},
-		OutboundOrigins:  []PluginOutboundOriginInfo{},
-		LifecycleActions: advertisedPluginLifecycleActions(),
+		PluginID:             pluginID,
+		State:                "not-installed",
+		Grants:               []PluginGrantInfo{},
+		OutboundOrigins:      []PluginOutboundOriginInfo{},
+		LocalOutboundOrigins: []string{},
+		LifecycleActions:     advertisedPluginLifecycleActions(),
 	}
 	worker, installed, err := h.store.IntegrationWorker(ctx, pluginID)
 	if err != nil {
@@ -182,6 +189,9 @@ func (h *Handler) pluginWorkerInfo(ctx context.Context, pluginID string) (Plugin
 					Origin:   origin,
 					Approved: approvedSet[origin],
 				})
+			}
+			if len(policy.LocalApproved) > 0 {
+				info.LocalOutboundOrigins = append([]string(nil), policy.LocalApproved...)
 			}
 		}
 	}
@@ -309,6 +319,41 @@ func (h *Handler) setPluginOutboundOrigin(ctx context.Context, _ auth.Scope, req
 	}
 	if err != nil {
 		return PluginWorkerInfo{}, err
+	}
+	return h.pluginWorkerInfo(ctx, pluginID)
+}
+
+// setPluginLocalOutboundOrigin approves or revokes one operator-configured
+// local/LAN origin for an Integration Worker. Manager-gated; audited by Lifecycle.
+func (h *Handler) setPluginLocalOutboundOrigin(ctx context.Context, _ auth.Scope, req request) (PluginWorkerInfo, error) {
+	pluginID := trimmedVariable(req, "pluginID")
+	origin := trimmedVariable(req, "origin")
+	if pluginID == "" || origin == "" {
+		return PluginWorkerInfo{}, clientError("pluginID and origin are required")
+	}
+	if !h.knownWorkerPlugin(ctx, pluginID) {
+		return PluginWorkerInfo{}, clientError("unknown plugin")
+	}
+	v := newVars(req)
+	approved, hasApproved := v.Bool("approved")
+	if err := v.Err(); err != nil {
+		return PluginWorkerInfo{}, err
+	}
+	if !hasApproved {
+		return PluginWorkerInfo{}, clientError("approved is required")
+	}
+	ctrl, ok := h.integrationLifecycle.(integrationLocalOutboundController)
+	if !ok {
+		return PluginWorkerInfo{}, clientError("local outbound origin policy is unavailable on this server")
+	}
+	var err error
+	if approved {
+		err = ctrl.ApproveLocalOutboundOrigin(ctx, pluginID, origin)
+	} else {
+		err = ctrl.RevokeLocalOutboundOrigin(ctx, pluginID, origin)
+	}
+	if err != nil {
+		return PluginWorkerInfo{}, clientError(err.Error())
 	}
 	return h.pluginWorkerInfo(ctx, pluginID)
 }

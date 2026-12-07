@@ -471,6 +471,14 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "registryID", Kind: "string", Optional: true},
 		{Name: "version", Kind: "string", Optional: true},
 	},
+	"invokepluginsurfaceaction": {
+		{Name: "actionID", Kind: "string"},
+		{Name: "locale", Kind: "string", Optional: true},
+		{Name: "note", Kind: "string", Optional: true},
+		{Name: "payload", Kind: "object", Optional: true},
+		{Name: "pluginID", Kind: "string"},
+		{Name: "surfaceID", Kind: "string"},
+	},
 	"invitetowatchparty": {
 		{Name: "displayName", Kind: "string"},
 		{Name: "partyID", Kind: "string"},
@@ -712,6 +720,18 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "scopeID", Kind: "string", Optional: true},
 	},
 	"pluginregistries": {},
+	"pluginsurfacequery": {
+		{Name: "filter", Kind: "string", Optional: true},
+		{Name: "limit", Kind: "int", Optional: true},
+		{Name: "locale", Kind: "string", Optional: true},
+		{Name: "pluginID", Kind: "string"},
+		{Name: "query", Kind: "string", Optional: true},
+		{Name: "surfaceID", Kind: "string"},
+	},
+	"pluginsurfaces": {
+		{Name: "locale", Kind: "string", Optional: true},
+		{Name: "placement", Kind: "string", Optional: true},
+	},
 	"pluginworker": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
@@ -1158,6 +1178,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "scope", Kind: "string", Optional: true},
 		{Name: "scopeID", Kind: "string", Optional: true},
 		{Name: "values", Kind: "object", Optional: true},
+	},
+	"setpluginlocaloutboundorigin": {
+		{Name: "approved", Kind: "boolean"},
+		{Name: "origin", Kind: "string"},
+		{Name: "pluginID", Kind: "string"},
 	},
 	"setpluginoutboundorigin": {
 		{Name: "approved", Kind: "boolean"},

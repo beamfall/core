@@ -34,6 +34,7 @@ import (
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/scan"
 	schedulepkg "github.com/beamfall/core/internal/schedule"
 	"github.com/beamfall/core/internal/store"
@@ -669,6 +670,9 @@ type Handler struct {
 	// Descriptors to the worker transport after graph validates the descriptor
 	// and its required grants. Nil means run-action is unavailable.
 	integrationActionRunner integrationhost.ActionRunner
+	// pluginSurfaceService queries and invokes Integration Worker declared
+	// generic Viewer surfaces (ADR-0058 / ADR-0241). Nil leaves the surface dormant.
+	pluginSurfaceService PluginSurfaceService
 	// addonManager manages dynamic plugin registries, verified installs,
 	// confirmed sideloads, removal staging, and rollback history.
 	addonManager *plugin.AddonManager
@@ -804,6 +808,14 @@ func (h *Handler) SetOfflinePacks(svc OfflinePackService) {
 // rollback manager on Handler.
 func (h *Handler) SetAddonManager(mgr *plugin.AddonManager) {
 	h.addonManager = mgr
+}
+
+// PluginSurfaceService exposes generic worker-provided Viewer surfaces and
+// interactive action execution (ADR-0058 / ADR-0241).
+type PluginSurfaceService interface {
+	PluginSurfaces(ctx context.Context, placement, locale string, includeAdmin bool) ([]pluginsurface.SurfaceDescriptor, error)
+	QueryPluginSurface(ctx context.Context, pluginID string, req pluginsurface.QueryRequest, allowAdmin bool) (pluginsurface.QueryResponse, error)
+	InvokePluginSurfaceAction(ctx context.Context, pluginID string, req pluginsurface.ActionRequest, allowAdmin bool) (pluginsurface.ActionResponse, error)
 }
 
 // SetConfigChangeBus wires the live plugin config change bus on Handler.
@@ -7501,6 +7513,8 @@ var queryFields = map[string]bool{
 	"navigationmanifest":     true,
 	"manifest":               true,
 	"plugins":                true,
+	"pluginsurfaces":         true,
+	"pluginsurfacequery":     true,
 	"playbackrenditioncache": true,
 	"entity":                 true,
 	"entitiesformedia":       true,
@@ -7868,6 +7882,7 @@ var mutationFields = map[string]bool{
 	"setpluginconfig":                    true,
 	"approvepluginpermission":            true,
 	"setpluginoutboundorigin":            true,
+	"setpluginlocaloutboundorigin":       true,
 	"setpluginupdatesource":              true,
 	"runpluginlifecycleaction":           true,
 	"setpluginregistries":                true,
@@ -7875,6 +7890,7 @@ var mutationFields = map[string]bool{
 	"sideloadplugin":                     true,
 	"removeinstalledplugin":              true,
 	"rollbackplugin":                     true,
+	"invokepluginsurfaceaction":          true,
 	"setscrapercredential":               true,
 	"validatescrapercredential":          true,
 	"disablescrapercredential":           true,
@@ -8062,28 +8078,29 @@ var adminFields = map[string]bool{
 	"rewrapencryptedlibrary":    true,
 	"encryptedlibrarystatus":    true,
 	// Plugins + server config (§4)
-	"consoleconfig":             true,
-	"setconsoleconfig":          true,
-	"setpluginactive":           true,
-	"uninstallplugindata":       true,
-	"pluginconfig":              true,
-	"setpluginconfig":           true,
-	"pluginworker":              true,
-	"approvepluginpermission":   true,
-	"setpluginoutboundorigin":   true,
-	"setpluginupdatesource":     true,
-	"runpluginlifecycleaction":  true,
-	"pluginregistries":          true,
-	"fetchpluginregistrykeys":   true,
-	"plugincatalog":             true,
-	"setpluginregistries":       true,
-	"installpluginfromcatalog":  true,
-	"sideloadplugin":            true,
-	"removeinstalledplugin":     true,
-	"rollbackplugin":            true,
-	"setscrapercredential":      true,
-	"validatescrapercredential": true,
-	"disablescrapercredential":  true,
+	"consoleconfig":                true,
+	"setconsoleconfig":             true,
+	"setpluginactive":              true,
+	"uninstallplugindata":          true,
+	"pluginconfig":                 true,
+	"setpluginconfig":              true,
+	"pluginworker":                 true,
+	"approvepluginpermission":      true,
+	"setpluginoutboundorigin":      true,
+	"setpluginlocaloutboundorigin": true,
+	"setpluginupdatesource":        true,
+	"runpluginlifecycleaction":     true,
+	"pluginregistries":             true,
+	"fetchpluginregistrykeys":      true,
+	"plugincatalog":                true,
+	"setpluginregistries":          true,
+	"installpluginfromcatalog":     true,
+	"sideloadplugin":               true,
+	"removeinstalledplugin":        true,
+	"rollbackplugin":               true,
+	"setscrapercredential":         true,
+	"validatescrapercredential":    true,
+	"disablescrapercredential":     true,
 	// Opt-in update awareness (ADR-0013 §7 — Console operation class)
 	"updatestatus": true,
 	// Profiles & access — CRUD + policies (§4)

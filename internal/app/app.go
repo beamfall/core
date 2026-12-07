@@ -1748,6 +1748,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if integrationMgr != nil {
 		integrationMgr.setArtworkWriter(artworkService)
 		actionFallback = integrationMgr
+		graphHandler.SetPluginSurfaceService(integrationMgr)
 	}
 	if wasmHost != nil {
 		actionRunner := &compositeActionRunner{wasm: wasmHost, fallback: actionFallback, logger: logger}

@@ -36,9 +36,19 @@ const (
 	MaxExtensionConcurrentCalls = 8
 	// MaxExtensionInterfaceLength caps extension interface names in bytes.
 	MaxExtensionInterfaceLength = 128
+
+	// ViewerSurfacePlacementSearch renders an expandable search provider panel on Viewer /search.
+	ViewerSurfacePlacementSearch = "search"
+	// ViewerSurfacePlacementWorkflow renders a dedicated plugin workflow page at /plugin/:pluginID/:surfaceID.
+	ViewerSurfacePlacementWorkflow = "workflow"
+	// MaxViewerSurfaces caps the Viewer surfaces one Integration package may declare.
+	MaxViewerSurfaces = 8
 )
 
-var extensionInterfacePattern = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)*$`)
+var (
+	extensionInterfacePattern = regexp.MustCompile(`^[a-z0-9]+(?:[.-][a-z0-9]+)*$`)
+	viewerSurfaceTagPattern   = regexp.MustCompile(`<[a-zA-Z!/][^>]*>`)
+)
 
 // PackageManifest is the shared packaging envelope for Domain, Workflow, and
 // Integration plugins. Tier-specific runtime payloads remain in their existing
@@ -58,6 +68,20 @@ type PackageManifest struct {
 	Status          []StatusFieldSpec            `json:"status,omitempty"`
 	ExtensionPoints []ExtensionPointSpec         `json:"extensionPoints,omitempty"`
 	Extends         []ExtensionBindingSpec       `json:"extends,omitempty"`
+	ViewerSurfaces  []ViewerSurfaceSpec          `json:"viewerSurfaces,omitempty"`
+}
+
+// ViewerSurfaceSpec declares one host-rendered interactive UI surface exposed
+// by an Integration Worker in the Viewer (ADR-0058 / ADR-0241).
+type ViewerSurfaceSpec struct {
+	ID                string       `json:"id"`
+	Placement         string       `json:"placement"`
+	Title             LocaleString `json:"title"`
+	NavLabel          LocaleString `json:"navLabel,omitempty"`
+	Description       LocaleString `json:"description,omitempty"`
+	SearchPlaceholder LocaleString `json:"searchPlaceholder,omitempty"`
+	Searchable        bool         `json:"searchable,omitempty"`
+	AdminOnly         bool         `json:"adminOnly,omitempty"`
 }
 
 // ExtensionResourceSpec bounds one extension worker's compute footprint.
@@ -182,6 +206,9 @@ func ValidatePackageManifest(manifest PackageManifest) error {
 	}
 	if err := validateUpdatePin(manifest.UpdatePin); err != nil {
 		return fmt.Errorf("plugin package %s: %w", manifest.ID, err)
+	}
+	if err := validatePackageViewerSurfaces(manifest); err != nil {
+		return err
 	}
 	return validateStatus(manifest)
 }
@@ -604,6 +631,52 @@ func validateStatus(manifest PackageManifest) error {
 			return fmt.Errorf("plugin package %s: duplicate status field %q", manifest.ID, field.Name)
 		}
 		seen[field.Name] = true
+	}
+	return nil
+}
+
+func validatePackageViewerSurfaces(manifest PackageManifest) error {
+	if len(manifest.ViewerSurfaces) == 0 {
+		return nil
+	}
+	if manifest.Tier != TierIntegration {
+		return fmt.Errorf("plugin package %s: viewerSurfaces requires integration tier", manifest.ID)
+	}
+	if len(manifest.ViewerSurfaces) > MaxViewerSurfaces {
+		return fmt.Errorf("plugin package %s: viewerSurfaces count %d exceeds %d", manifest.ID, len(manifest.ViewerSurfaces), MaxViewerSurfaces)
+	}
+	seen := make(map[string]bool, len(manifest.ViewerSurfaces))
+	for _, spec := range manifest.ViewerSurfaces {
+		if !slugPattern.MatchString(spec.ID) {
+			return fmt.Errorf("plugin package %s: viewerSurface ID %q must be a lowercase slug", manifest.ID, spec.ID)
+		}
+		if seen[spec.ID] {
+			return fmt.Errorf("plugin package %s: duplicate viewerSurface ID %q", manifest.ID, spec.ID)
+		}
+		seen[spec.ID] = true
+		switch spec.Placement {
+		case ViewerSurfacePlacementSearch, ViewerSurfacePlacementWorkflow:
+		default:
+			return fmt.Errorf("plugin package %s: viewerSurface %q unknown placement %q", manifest.ID, spec.ID, spec.Placement)
+		}
+		if len(spec.Title) == 0 || strings.TrimSpace(spec.Title.Resolve("")) == "" {
+			return fmt.Errorf("plugin package %s: viewerSurface %q title is required", manifest.ID, spec.ID)
+		}
+		for field, value := range map[string]LocaleString{
+			"title":             spec.Title,
+			"navLabel":          spec.NavLabel,
+			"description":       spec.Description,
+			"searchPlaceholder": spec.SearchPlaceholder,
+		} {
+			if err := validateLocaleString(value); err != nil {
+				return fmt.Errorf("plugin package %s: viewerSurface %q %s: %w", manifest.ID, spec.ID, field, err)
+			}
+			for tag, text := range value {
+				if viewerSurfaceTagPattern.MatchString(text) {
+					return fmt.Errorf("plugin package %s: viewerSurface %q %s[%s] contains forbidden markup", manifest.ID, spec.ID, field, tag)
+				}
+			}
+		}
 	}
 	return nil
 }

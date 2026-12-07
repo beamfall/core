@@ -142,6 +142,7 @@ func (s *Store) PurgePluginOperationalState(ctx context.Context, pluginID string
 	for _, stmt := range []string{
 		`DELETE FROM plugin_grant WHERE plugin_id = ?`,
 		`DELETE FROM plugin_update_source WHERE plugin_id = ?`,
+		`DELETE FROM plugin_worker_state WHERE plugin_id = ?`,
 		`DELETE FROM integration_worker WHERE plugin_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, pluginID); err != nil {

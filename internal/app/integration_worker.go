@@ -120,9 +120,10 @@ func (g integrationGrantStore) OutboundPolicy(ctx context.Context, pluginID stri
 		}
 		return plugin.OutboundPolicy{}, false, fmt.Errorf("integrationhost: decode outbound policy for plugin %q: %w", pluginID, err)
 	}
-	normalized, err := plugin.NewOutboundPolicy(
+	normalized, err := plugin.NewOutboundPolicyWithLocal(
 		plugin.OutboundDeclaration{PluginID: policy.PluginID, Origins: policy.Declared},
 		policy.Approved,
+		policy.LocalApproved,
 	)
 	if err != nil {
 		return plugin.OutboundPolicy{}, false, fmt.Errorf("integrationhost: validate outbound policy for plugin %q: %w", pluginID, err)
@@ -134,9 +135,10 @@ func (g integrationGrantStore) OutboundPolicy(ctx context.Context, pluginID stri
 }
 
 func (g integrationGrantStore) SetOutboundPolicy(ctx context.Context, policy plugin.OutboundPolicy, now time.Time) error {
-	normalized, err := plugin.NewOutboundPolicy(
+	normalized, err := plugin.NewOutboundPolicyWithLocal(
 		plugin.OutboundDeclaration{PluginID: policy.PluginID, Origins: policy.Declared},
 		policy.Approved,
+		policy.LocalApproved,
 	)
 	if err != nil {
 		return err
@@ -270,11 +272,13 @@ func integrationHostDeps(st *store.Store, secrets secretFiles, lifecycle *integr
 		// Scoped writes and the playback read (CORE-1695). Artwork needs the
 		// artwork service, which the composition root attaches with
 		// setArtworkWriter before Run.
-		Scope:       st,
-		Metadata:    st,
-		Collections: st,
-		WatchState:  integrationWatchStateWriter{st: st},
-		Playback:    st,
+		Scope:            st,
+		Metadata:         st,
+		Collections:      st,
+		WatchState:       integrationWatchStateWriter{st: st},
+		Playback:         st,
+		State:            integrationStateStore{st: st},
+		ExternalIDLookup: integrationExternalIDLookup{st: st},
 	}
 }
 

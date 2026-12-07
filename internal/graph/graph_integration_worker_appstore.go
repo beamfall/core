@@ -9,12 +9,16 @@ import (
 	"github.com/beamfall/core/internal/integrationhost"
 )
 
+const isAppStoreBuild = true
+
 // ADR-0058 / ADR-0133 Integration Worker Console surface — App Store half.
 // App Store binaries must not expose worker state, grant approval, update-source
-// configuration, or lifecycle-action endpoints. The dispatcher literals remain
-// in graph.go for conformance visibility, but this file removes the fields from
-// the scoped registries before graph.go assembles scopedFields, so callers see
-// them as unknown top-level fields.
+// configuration, install/sideload, outbound-origin, or lifecycle-action endpoints.
+// Generic Viewer plugin surfaces (pluginsurfaces, pluginsurfacequery,
+// invokepluginsurfaceaction) remain compiled and are strictly gated at runtime to
+// verified signed official store-safe plugins only. The dispatcher literals remain
+// in graph.go for conformance visibility, while this file removes admin/worker
+// fields from the scoped registries before graph.go assembles scopedFields.
 
 var _ = suppressIntegrationWorkerFields()
 
@@ -23,6 +27,7 @@ func suppressIntegrationWorkerFields() bool {
 		"pluginworker",
 		"approvepluginpermission",
 		"setpluginoutboundorigin",
+		"setpluginlocaloutboundorigin",
 		"setpluginupdatesource",
 		"runpluginlifecycleaction",
 		"pluginregistries",
@@ -75,6 +80,10 @@ func (h *Handler) setPluginUpdateSource(_ context.Context, _ auth.Scope, _ reque
 }
 
 func (h *Handler) setPluginOutboundOrigin(_ context.Context, _ auth.Scope, _ request) (PluginWorkerInfo, error) {
+	return PluginWorkerInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) setPluginLocalOutboundOrigin(_ context.Context, _ auth.Scope, _ request) (PluginWorkerInfo, error) {
 	return PluginWorkerInfo{}, clientError("unsupported query")
 }
 

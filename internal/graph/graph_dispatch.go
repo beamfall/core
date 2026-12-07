@@ -291,23 +291,25 @@ var diagnosticsTokenMutations = map[string]bool{
 // Admin Session only, so a token can never mint another credential, read the
 // backup key, or widen who may sign in from the network.
 var agentTokenDenied = map[string]bool{
-	"createapitoken":              true,
-	"createapikey":                true,
-	"registerimportsource":        true,
-	"transferprofileowner":        true,
-	"revealbackupkey":             true,
-	"acknowledgebackupkey":        true,
-	"verifybackupnow":             true,
-	"setjellyfincompat":           true,
-	"setprofileintegrationsignin": true,
-	"createjellyfincompatkey":     true,
-	"installpluginfromcatalog":    true,
-	"sideloadplugin":              true,
-	"removeinstalledplugin":       true,
-	"rollbackplugin":              true,
-	"setpluginregistries":         true,
-	"setpluginoutboundorigin":     true,
-	"fetchpluginregistrykeys":     true,
+	"createapitoken":               true,
+	"createapikey":                 true,
+	"registerimportsource":         true,
+	"transferprofileowner":         true,
+	"revealbackupkey":              true,
+	"acknowledgebackupkey":         true,
+	"verifybackupnow":              true,
+	"setjellyfincompat":            true,
+	"setprofileintegrationsignin":  true,
+	"createjellyfincompatkey":      true,
+	"installpluginfromcatalog":     true,
+	"sideloadplugin":               true,
+	"removeinstalledplugin":        true,
+	"rollbackplugin":               true,
+	"setpluginregistries":          true,
+	"setpluginoutboundorigin":      true,
+	"setpluginlocaloutboundorigin": true,
+	"fetchpluginregistrykeys":      true,
+	"invokepluginsurfaceaction":    true,
 }
 
 // sessionOnlyReads are admin reads no token tier may run: the Console's
@@ -524,6 +526,7 @@ var fieldDispatchRuns = [...]fieldDispatchFunc{
 	165: dispatchFieldBlock165,
 	166: dispatchFieldBlock166,
 	167: dispatchFieldBlock167,
+	168: dispatchFieldBlock168,
 }
 
 var fieldHandlerRegistry = map[string]fieldHandler{
@@ -531,6 +534,9 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"subscriptionnotificationsettings":    newFieldHandler("subscriptionNotificationSettings", "subscriptionNotificationSettings", fieldRead, roleSession, 162),
 	"setfollownotifications":              newFieldHandler("setFollowNotifications", "setFollowNotifications", fieldMutation, roleSession, 162),
 	"setsubscriptionnotificationsettings": newFieldHandler("setSubscriptionNotificationSettings", "setSubscriptionNotificationSettings", fieldMutation, roleSession, 162),
+	"pluginsurfaces":                      newFieldHandler("pluginSurfaces", "pluginSurfaces", fieldRead, roleSession, 168),
+	"pluginsurfacequery":                  newFieldHandler("pluginSurfaceQuery", "pluginSurfaceQuery", fieldRead, roleSession, 168),
+	"invokepluginsurfaceaction":           newFieldHandler("invokePluginSurfaceAction", "invokePluginSurfaceAction", fieldMutation, roleSession, 168),
 
 	"acceptpendingaitag":                 newFieldHandler("acceptPendingAITag", "acceptPendingAITag", fieldMutation, roleSession|roleAdmin, 77),
 	"acceptwatchparty":                   newFieldHandler("acceptWatchParty", "acceptWatchParty", fieldMutation, roleSession, 138),
@@ -876,6 +882,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setpluginactive":                    newFieldHandler("setPluginActive", "setPluginActive", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginconfig":                    newFieldHandler("setPluginConfig", "setPluginConfig", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginoutboundorigin":            newFieldHandler("setPluginOutboundOrigin", "setPluginOutboundOrigin", fieldMutation, roleSession|roleAdmin, 66),
+	"setpluginlocaloutboundorigin":       newFieldHandler("setPluginLocalOutboundOrigin", "setPluginLocalOutboundOrigin", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginregistries":                newFieldHandler("setPluginRegistries", "setPluginRegistries", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginupdatesource":              newFieldHandler("setPluginUpdateSource", "setPluginUpdateSource", fieldMutation, roleSession|roleAdmin, 66),
 	"installpluginfromcatalog":           newFieldHandler("installPluginFromCatalog", "installPluginFromCatalog", fieldMutation, roleSession|roleAdmin, 66),
@@ -2730,7 +2737,7 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 	// Console server config (console-config, ADR-0007 §4 / ADR-0013 §5): read
 	// runtime config + plugin activation, mutate config values, activate or
 	// deactivate plugins. Admin-Session-gated (the Console mutation class).
-	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["pluginconfig"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["fetchpluginregistrykeys"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
+	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["pluginconfig"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginlocaloutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["fetchpluginregistrykeys"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
 		if fields["consoleconfig"] {
 			result, err := h.consoleConfig(ctx, scope, req)
 			if resp := resolveField(dispatch, "consoleconfig", result, err); len(resp.Errors) > 0 {
@@ -2788,6 +2795,12 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 		if fields["setpluginoutboundorigin"] {
 			result, err := h.setPluginOutboundOrigin(ctx, scope, req)
 			if resp := resolveField(dispatch, "setpluginoutboundorigin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setpluginlocaloutboundorigin"] {
+			result, err := h.setPluginLocalOutboundOrigin(ctx, scope, req)
+			if resp := resolveField(dispatch, "setpluginlocaloutboundorigin", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}
@@ -5338,6 +5351,33 @@ func dispatchFieldBlock167(dispatch *fieldDispatchContext) response {
 	if fields["revokewatchpartyjoincode"] {
 		result, err := h.revokeWatchPartyJoinCode(ctx, scope, req)
 		if resp := resolveField(dispatch, "revokewatchpartyjoincode", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	return response{}
+}
+
+func dispatchFieldBlock168(dispatch *fieldDispatchContext) response {
+	h := dispatch.handler
+	ctx := dispatch.ctx
+	scope := dispatch.scope
+	req := dispatch.req
+	fields := dispatch.fields
+	if fields["pluginsurfaces"] {
+		result, err := h.pluginSurfaces(ctx, scope, req)
+		if resp := resolveField(dispatch, "pluginsurfaces", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["pluginsurfacequery"] {
+		result, err := h.pluginSurfaceQuery(ctx, scope, req)
+		if resp := resolveField(dispatch, "pluginsurfacequery", result, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["invokepluginsurfaceaction"] {
+		result, err := h.invokePluginSurfaceAction(ctx, scope, req)
+		if resp := resolveField(dispatch, "invokepluginsurfaceaction", result, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}

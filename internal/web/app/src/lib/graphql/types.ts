@@ -2773,3 +2773,80 @@ export interface AccessRequestInfo {
   ttlExpiresAt: string;
   responder: string;
 }
+
+export interface PluginSurfaceDescriptor {
+  pluginID: string;
+  surfaceID: string;
+  placement: "search" | "workflow" | string;
+  title: string;
+  navLabel?: string;
+  description?: string;
+  searchPlaceholder?: string;
+  searchable: boolean;
+  adminOnly: boolean;
+  healthy: boolean;
+  officialSigned?: boolean;
+  pluginProvenance?: string;
+  pluginTrustState?: string;
+  storeSensitivity?: string;
+}
+
+export interface PluginSurfaceFilterOption {
+  id: string;
+  label: string;
+}
+
+export interface PluginSurfaceMetaField {
+  label: string;
+  value: string;
+}
+
+export interface PluginSurfaceItemAction {
+  id: string;
+  label: string;
+  tone?: "default" | "primary" | "danger" | string;
+  disabled?: boolean;
+  confirmMessage?: string;
+  promptLabel?: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface PluginSurfaceHeaderToggle {
+  id: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  actionID: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface PluginSurfaceItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description?: string;
+  imageURL?: string;
+  badgeLabel?: string;
+  badgeTone?: "neutral" | "accent" | "success" | "warning" | "danger" | string;
+  mediaID?: string;
+  meta?: PluginSurfaceMetaField[];
+  actions?: PluginSurfaceItemAction[];
+}
+
+export interface PluginSurfaceQueryResponse {
+  title?: string;
+  emptyMessage?: string;
+  workflowSurfaceID?: string;
+  filters?: PluginSurfaceFilterOption[];
+  headerToggles?: PluginSurfaceHeaderToggle[];
+  headerActions?: PluginSurfaceItemAction[];
+  items: PluginSurfaceItem[];
+}
+
+export interface PluginSurfaceActionResponse {
+  ok: boolean;
+  message?: string;
+  refresh: boolean;
+  item?: PluginSurfaceItem | null;
+}
+

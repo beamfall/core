@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/causation"
+	"github.com/beamfall/core/internal/pluginsurface"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -53,7 +54,10 @@ type hostRequest struct {
 	Inputs           map[string]string       `json:"inputs,omitempty"`
 	Causation        causation.Token         `json:"causationToken,omitempty"`
 	// Write carries the arguments of the scoped write and playback-read methods.
-	Write *WriteRequest `json:"write,omitempty"`
+	Write         *WriteRequest                   `json:"write,omitempty"`
+	SurfaceQuery  *pluginsurface.QueryRequest     `json:"surfaceQuery,omitempty"`
+	SurfaceAction *pluginsurface.ActionRequest    `json:"surfaceAction,omitempty"`
+	ExternalIDs   []pluginsurface.ExternalIDQuery `json:"externalIDs,omitempty"`
 }
 
 // hostResponse is the supervisor's reply. Err is the permission-denied (or other)
@@ -89,9 +93,22 @@ const (
 	methodExtensionInvoke     = "extension-invoke"
 	methodHandleExtension     = "handle-extension"
 	methodExtensionResult     = "extension-result"
+	methodStateGet            = "state-get"
+	methodStatePut            = "state-put"
+	methodStateDelete         = "state-delete"
+	methodStateList           = "state-list"
+	methodLookupExternalIDs   = "lookup-external-ids"
+	methodSurfaceQuery        = "surface-query"
+	methodSurfaceAction       = "surface-action"
+	methodSurfaceResult       = "surface-result"
 )
 
 type extensionResult struct {
+	payload json.RawMessage
+	err     error
+}
+
+type surfaceResult struct {
 	payload json.RawMessage
 	err     error
 }
@@ -112,6 +129,9 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 	}
 	if s.pendingExtensions == nil {
 		s.pendingExtensions = map[string]chan extensionResult{}
+	}
+	if s.pendingSurfaces == nil {
+		s.pendingSurfaces = map[string]chan surfaceResult{}
 	}
 	s.actionMu.Unlock()
 	defer s.failPendingActions(fmt.Errorf("integrationhost: worker disconnected"))
@@ -135,6 +155,10 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 		}
 		if req.Method == methodExtensionResult {
 			s.completeExtension(req.RequestID, req.Payload, req.Err)
+			continue
+		}
+		if req.Method == methodSurfaceResult {
+			s.completeSurface(req.RequestID, req.Payload, req.Err)
 			continue
 		}
 		resp := s.dispatch(ctx, req)
@@ -246,6 +270,8 @@ func (s *Supervisor) failPendingActions(err error) {
 	s.pendingActions = nil
 	pendingExt := s.pendingExtensions
 	s.pendingExtensions = nil
+	pendingSurf := s.pendingSurfaces
+	s.pendingSurfaces = nil
 	s.actionConn = nil
 	s.actionMu.Unlock()
 	for _, ch := range pending {
@@ -253,6 +279,9 @@ func (s *Supervisor) failPendingActions(err error) {
 	}
 	for _, ch := range pendingExt {
 		ch <- extensionResult{err: err}
+	}
+	for _, ch := range pendingSurf {
+		ch <- surfaceResult{err: err}
 	}
 }
 
@@ -412,6 +441,21 @@ func (s *Supervisor) dispatchOwned(ctx context.Context, req hostRequest) hostRes
 	case methodLinkProfile:
 		err := s.host.LinkProfile(ctx, store.ProfileID(req.Ref), req.Value)
 		return jsonResp(struct{}{}, err)
+	case methodStateGet:
+		entry, err := s.host.GetPluginState(ctx, req.Ref)
+		return jsonResp(entry, err)
+	case methodStatePut:
+		err := s.host.PutPluginState(ctx, req.Ref, req.Payload)
+		return jsonResp(struct{}{}, err)
+	case methodStateDelete:
+		err := s.host.DeletePluginState(ctx, req.Ref)
+		return jsonResp(struct{}{}, err)
+	case methodStateList:
+		entries, err := s.host.ListPluginState(ctx, req.Ref, req.Limit)
+		return jsonResp(entries, err)
+	case methodLookupExternalIDs:
+		matches, err := s.host.LookupExternalIDs(ctx, store.ProfileID(req.Ref), req.ExternalIDs)
+		return jsonResp(matches, err)
 	case methodWriteMetadata, methodCreateCollection, methodAddCollectionMedia,
 		methodSetArtwork, methodSetWatched, methodReadPlaybackState:
 		return s.dispatchWrite(causation.WithToken(ctx, req.Causation), req.Method, req.Write)

@@ -77,6 +77,8 @@ func NewHardenedOutboundProxy(source OutboundPolicySource) *HardenedOutboundProx
 	return p
 }
 
+type outboundModeKey struct{}
+
 // RequestOutbound validates the plugin declaration before constructing or
 // sending a request. Errors never echo a raw URL because it may contain secrets.
 func (p *HardenedOutboundProxy) RequestOutbound(ctx context.Context, pluginID string, call OutboundRequest) (OutboundResponse, error) {
@@ -87,10 +89,11 @@ func (p *HardenedOutboundProxy) RequestOutbound(ctx context.Context, pluginID st
 	if err != nil {
 		return OutboundResponse{}, errors.New("integrationhost: invalid outbound URL")
 	}
-	if err := validateOutboundURL(parsed); err != nil {
+	localMode, err := p.requireApprovedMode(ctx, pluginID, parsed)
+	if err != nil {
 		return OutboundResponse{}, err
 	}
-	if err := p.requireApproved(ctx, pluginID, parsed); err != nil {
+	if err := validateOutboundURL(parsed, localMode); err != nil {
 		return OutboundResponse{}, err
 	}
 	method := strings.ToUpper(strings.TrimSpace(call.Method))
@@ -100,7 +103,8 @@ func (p *HardenedOutboundProxy) RequestOutbound(ctx context.Context, pluginID st
 	if method == http.MethodConnect {
 		return OutboundResponse{}, errors.New("integrationhost: CONNECT is not allowed")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, parsed.String(), bytes.NewReader(call.Body))
+	reqCtx := context.WithValue(ctx, outboundModeKey{}, localMode)
+	req, err := http.NewRequestWithContext(reqCtx, method, parsed.String(), bytes.NewReader(call.Body))
 	if err != nil {
 		return OutboundResponse{}, errors.New("integrationhost: invalid outbound request")
 	}
@@ -127,40 +131,65 @@ func (p *HardenedOutboundProxy) RequestOutbound(ctx context.Context, pluginID st
 	return OutboundResponse{StatusCode: resp.StatusCode, Header: resp.Header.Clone(), Body: body}, nil
 }
 
-func (p *HardenedOutboundProxy) requireApproved(ctx context.Context, pluginID string, target *url.URL) error {
+func (p *HardenedOutboundProxy) requireApprovedMode(ctx context.Context, pluginID string, target *url.URL) (bool, error) {
+	if target == nil || target.Hostname() == "" {
+		return false, errors.New("integrationhost: outbound URL requires a host")
+	}
+	if target.User != nil {
+		return false, errors.New("integrationhost: outbound URL credentials are not allowed")
+	}
 	policy, ok, err := p.source.OutboundPolicy(ctx, pluginID)
 	if err != nil {
-		return fmt.Errorf("integrationhost: resolve outbound policy: %w", err)
+		return false, fmt.Errorf("integrationhost: resolve outbound policy: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("%w: outbound policy is not registered for plugin %q", ErrPermissionDenied, pluginID)
+		return false, fmt.Errorf("%w: outbound policy is not registered for plugin %q", ErrPermissionDenied, pluginID)
 	}
-	policy, err = plugin.NewOutboundPolicy(
+	policy, err = plugin.NewOutboundPolicyWithLocal(
 		plugin.OutboundDeclaration{PluginID: policy.PluginID, Origins: policy.Declared},
 		policy.Approved,
+		policy.LocalApproved,
 	)
 	if err != nil || string(policy.PluginID) != pluginID {
-		return fmt.Errorf("%w: outbound policy is invalid for plugin %q", ErrPermissionDenied, pluginID)
+		return false, fmt.Errorf("%w: outbound policy is invalid for plugin %q", ErrPermissionDenied, pluginID)
 	}
-	targetOrigin, err := plugin.NormalizeOutboundOrigin(target.Scheme + "://" + target.Host)
-	if err != nil {
-		return errors.New("integrationhost: outbound target has an invalid origin")
+	originCandidate := target.Scheme + "://" + target.Host
+	if publicOrigin, err := plugin.NormalizeOutboundOrigin(originCandidate); err == nil {
+		if policy.Allows(publicOrigin) {
+			return false, nil
+		}
 	}
-	if policy.Allows(targetOrigin) {
-		return nil
+	if localOrigin, err := plugin.NormalizeLocalOutboundOrigin(originCandidate); err == nil {
+		if policy.AllowsLocal(localOrigin) {
+			return true, nil
+		}
+		return false, fmt.Errorf("%w: outbound origin %q is not operator-approved for plugin %q", ErrPermissionDenied, localOrigin, pluginID)
 	}
-	return fmt.Errorf("%w: outbound origin %q is not operator-approved for plugin %q", ErrPermissionDenied, targetOrigin, pluginID)
+	if publicOrigin, err := plugin.NormalizeOutboundOrigin(originCandidate); err == nil {
+		return false, fmt.Errorf("%w: outbound origin %q is not operator-approved for plugin %q", ErrPermissionDenied, publicOrigin, pluginID)
+	}
+	return false, errors.New("integrationhost: outbound target has an invalid origin")
 }
 
-func validateOutboundURL(parsed *url.URL) error {
+func validateOutboundURL(parsed *url.URL, localMode bool) error {
 	if parsed == nil || parsed.Hostname() == "" {
 		return errors.New("integrationhost: outbound URL requires a host")
 	}
-	if parsed.Scheme != "https" {
-		return errors.New("integrationhost: outbound URL requires https")
-	}
 	if parsed.User != nil {
 		return errors.New("integrationhost: outbound URL credentials are not allowed")
+	}
+	if localMode {
+		scheme := strings.ToLower(parsed.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return errors.New("integrationhost: local outbound URL requires http or https")
+		}
+		if ip := net.ParseIP(parsed.Hostname()); ip != nil && plugin.IsForbiddenLocalOutboundIP(ip) {
+			return errors.New("integrationhost: local outbound target is in a forbidden IP range")
+		}
+		return nil
+	}
+	if parsed.Scheme != "https" {
+		return errors.New("integrationhost: outbound URL requires https")
 	}
 	if net.ParseIP(parsed.Hostname()) != nil {
 		return errors.New("integrationhost: outbound URL requires a hostname")
@@ -172,47 +201,70 @@ func (p *HardenedOutboundProxy) checkRedirect(req *http.Request, via []*http.Req
 	if len(via) >= maxOutboundRedirects {
 		return fmt.Errorf("integrationhost: refused after %d outbound redirects", maxOutboundRedirects)
 	}
-	if err := validateOutboundURL(req.URL); err != nil {
+	localMode, _ := via[0].Context().Value(outboundModeKey{}).(bool)
+	if len(via) == 0 {
+		return errors.New("integrationhost: refused cross-origin outbound redirect")
+	}
+	if err := validateOutboundURL(req.URL, localMode); err != nil {
 		return err
 	}
-	if len(via) == 0 || !sameOrigin(req.URL, via[0].URL) {
+	if !sameOriginForMode(req.URL, via[0].URL, localMode) {
 		return errors.New("integrationhost: refused cross-origin outbound redirect")
 	}
 	return nil
 }
 
-func sameOrigin(a, b *url.URL) bool {
+func sameOriginForMode(a, b *url.URL, localMode bool) bool {
 	if a == nil || b == nil {
 		return false
+	}
+	if localMode {
+		aOrigin, aErr := plugin.NormalizeLocalOutboundOrigin(a.Scheme + "://" + a.Host)
+		bOrigin, bErr := plugin.NormalizeLocalOutboundOrigin(b.Scheme + "://" + b.Host)
+		return aErr == nil && bErr == nil && aOrigin == bOrigin
 	}
 	aOrigin, aErr := plugin.NormalizeOutboundOrigin(a.Scheme + "://" + a.Host)
 	bOrigin, bErr := plugin.NormalizeOutboundOrigin(b.Scheme + "://" + b.Host)
 	return aErr == nil && bErr == nil && aOrigin == bOrigin
 }
 
+func sameOrigin(a, b *url.URL) bool {
+	return sameOriginForMode(a, b, false)
+}
+
 // dialContext resolves the hostname exactly once for this connection attempt,
-// rejects every non-public answer, then dials the already-vetted concrete IP.
+// rejects disallowed answers, then dials the already-vetted concrete IP.
 // The transport retains the original hostname for TLS SNI/certificate checks.
 func (p *HardenedOutboundProxy) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, errors.New("integrationhost: refused malformed outbound dial address")
 	}
-	addresses, err := p.resolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("integrationhost: resolve outbound host %q: %w", host, err)
+	localMode, _ := ctx.Value(outboundModeKey{}).(bool)
+	var addrs []net.IPAddr
+	if ip := net.ParseIP(host); ip != nil {
+		addrs = []net.IPAddr{{IP: ip}}
+	} else {
+		addrs, err = p.resolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("integrationhost: resolve outbound host %q: %w", host, err)
+		}
+		if len(addrs) == 0 {
+			return nil, fmt.Errorf("integrationhost: outbound host %q resolved to no addresses", host)
+		}
 	}
-	if len(addresses) == 0 {
-		return nil, fmt.Errorf("integrationhost: outbound host %q resolved to no addresses", host)
-	}
-	for _, address := range addresses {
-		if !p.publicIP(address.IP) {
+	for _, resolved := range addrs {
+		if localMode {
+			if plugin.IsForbiddenLocalOutboundIP(resolved.IP) {
+				return nil, fmt.Errorf("integrationhost: refused local outbound host %q resolving to a disallowed address", host)
+			}
+		} else if !p.publicIP(resolved.IP) {
 			return nil, fmt.Errorf("integrationhost: refused outbound host %q resolving to a non-public address", host)
 		}
 	}
 	var dialErrors []error
-	for _, address := range addresses {
-		conn, dialErr := p.dial(ctx, network, net.JoinHostPort(address.IP.String(), port))
+	for _, resolved := range addrs {
+		conn, dialErr := p.dial(ctx, network, net.JoinHostPort(resolved.IP.String(), port))
 		if dialErr == nil {
 			return conn, nil
 		}

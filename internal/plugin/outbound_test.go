@@ -110,3 +110,58 @@ func TestOutboundPolicyReconcilesManifestChangesFailClosed(t *testing.T) {
 		t.Fatal("new declaration must require fresh operator approval")
 	}
 }
+
+func TestOutboundPolicyLocalOriginsAndForbiddenIPs(t *testing.T) {
+	policy, err := NewOutboundPolicyWithLocal(
+		OutboundDeclaration{PluginID: "worker", Origins: []string{"https://kept.example.test"}},
+		[]string{"https://kept.example.test"},
+		[]string{"HTTP://192.168.1.50:8989/"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !policy.AllowsLocal("http://192.168.1.50:8989") {
+		t.Fatal("normalized local origin should be allowed")
+	}
+	if policy.AllowsLocal("http://192.168.1.50:7878") {
+		t.Fatal("different port must not be allowed")
+	}
+	policy, err = policy.ApproveLocal("https://[fd00::10]:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !policy.AllowsLocal("https://[fd00::10]") {
+		t.Fatal("default https port on IPv6 should normalize cleanly")
+	}
+	for _, bad := range []string{
+		"ftp://192.168.1.50:21",
+		"http://169.254.169.254",
+		"http://[fe80::1]",
+		"http://0.0.0.0:8080",
+		"http://[::]:8080",
+		"http://224.0.0.1:8080",
+		"http://192.168.1.50:8080/api",
+		"http://user@192.168.1.50:8080",
+	} {
+		if _, err := NormalizeLocalOutboundOrigin(bad); err == nil {
+			t.Fatalf("NormalizeLocalOutboundOrigin(%q) accepted forbidden origin", bad)
+		}
+	}
+	reconciled, err := policy.Reconcile(OutboundDeclaration{
+		PluginID: "worker",
+		Origins:  []string{"https://changed.example.test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reconciled.AllowsLocal("http://192.168.1.50:8989") {
+		t.Fatal("Reconcile must preserve operator-approved local origins across manifest updates")
+	}
+	revoked, err := reconciled.RevokeLocal("http://192.168.1.50:8989")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked.AllowsLocal("http://192.168.1.50:8989") {
+		t.Fatal("revoked local origin stayed allowed")
+	}
+}

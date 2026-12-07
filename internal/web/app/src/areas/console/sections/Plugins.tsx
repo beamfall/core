@@ -1524,18 +1524,21 @@ type PluginWorkerInfo = {
   installed: boolean;
   grants: PluginWorkerGrant[];
   outboundOrigins?: PluginOutboundOriginInfo[];
+  localOutboundOrigins?: string[];
   updateSource?: PluginWorkerUpdateSource | null;
   lifecycleActions: string[];
 };
 
 const WORKER_FIELDS =
-  "pluginID version artifactSHA256 state lastError installed grants { kind highRisk approved boundProfileID allLibraries } outboundOrigins { origin approved } updateSource { kind location pinKind pin } lifecycleActions";
+  "pluginID version artifactSHA256 state lastError installed grants { kind highRisk approved boundProfileID allLibraries } outboundOrigins { origin approved } localOutboundOrigins updateSource { kind location pinKind pin } lifecycleActions";
 
 const PLUGIN_WORKER_QUERY = `query PluginWorker($pluginID: String!) { pluginWorker(pluginID: $pluginID) { ${WORKER_FIELDS} } }`;
 
 const APPROVE_PLUGIN_PERMISSION_MUTATION = `mutation ApprovePluginPermission($pluginID: String!, $kind: String!, $approved: Boolean!, $allLibraries: Boolean, $boundProfileID: String) { approvePluginPermission(pluginID: $pluginID, kind: $kind, approved: $approved, allLibraries: $allLibraries, boundProfileID: $boundProfileID) { ${WORKER_FIELDS} } }`;
 
 const SET_PLUGIN_OUTBOUND_ORIGIN_MUTATION = `mutation SetPluginOutboundOrigin($pluginID: String!, $origin: String!, $approved: Boolean!) { setPluginOutboundOrigin(pluginID: $pluginID, origin: $origin, approved: $approved) { ${WORKER_FIELDS} } }`;
+
+const SET_PLUGIN_LOCAL_OUTBOUND_ORIGIN_MUTATION = `mutation SetPluginLocalOutboundOrigin($pluginID: String!, $origin: String!, $approved: Boolean!) { setPluginLocalOutboundOrigin(pluginID: $pluginID, origin: $origin, approved: $approved) { ${WORKER_FIELDS} } }`;
 
 const SET_PLUGIN_UPDATE_SOURCE_MUTATION = `mutation SetPluginUpdateSource($pluginID: String!, $kind: String!, $location: String!, $pinKind: String!, $pin: String!, $signingKey: String, $signature: String) { setPluginUpdateSource(pluginID: $pluginID, kind: $kind, location: $location, pinKind: $pinKind, pin: $pin, signingKey: $signingKey, signature: $signature) { ${WORKER_FIELDS} } }`;
 
@@ -1562,6 +1565,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
   const [pinValue, setPinValue] = useState("");
   const [signingKey, setSigningKey] = useState("");
   const [signature, setSignature] = useState("");
+  const [localOriginInput, setLocalOriginInput] = useState("");
 
   function applyWorker(next: PluginWorkerInfo) {
     setWorker(next);
@@ -1643,6 +1647,27 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
     }
   }
 
+  async function saveLocalOutboundOrigin(origin: string, approved: boolean) {
+    const normalized = origin.trim();
+    if (!normalized) return;
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const res = await graphql<{ setPluginLocalOutboundOrigin: PluginWorkerInfo }>(
+        SET_PLUGIN_LOCAL_OUTBOUND_ORIGIN_MUTATION,
+        { pluginID, origin: normalized, approved },
+      );
+      applyWorker(res.setPluginLocalOutboundOrigin);
+      if (approved) {
+        setLocalOriginInput("");
+      }
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveUpdateSource() {
     setBusy(true);
     setActionFailed(false);
@@ -1695,6 +1720,7 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
   }
 
   const outboundOrigins = worker?.outboundOrigins ?? [];
+  const localOutboundOrigins = worker?.localOutboundOrigins ?? [];
   const advertisedActions = new Set(worker?.lifecycleActions ?? []);
   const missingSigningMaterial =
     pinKind === "signing-key" && (!signingKey.trim() || !signature.trim());
@@ -1777,6 +1803,52 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                             void saveOutboundOrigin(entry.origin, approved)
                           }
                         />
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                  <div className="console-control-label">
+                    {t("pluginWorkerLocalOutboundHeading")}
+                  </div>
+                  <p className="console-control-help">{t("pluginWorkerLocalOutboundHelp")}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <Input
+                      aria-label={t("pluginWorkerLocalOutboundHeading")}
+                      placeholder={t("pluginWorkerLocalOutboundPlaceholder")}
+                      value={localOriginInput}
+                      onChange={(e) => setLocalOriginInput(e.target.value)}
+                      className="min-w-48 flex-1"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || !localOriginInput.trim()}
+                      onClick={() => void saveLocalOutboundOrigin(localOriginInput, true)}
+                    >
+                      {t("pluginWorkerLocalOutboundApprove")}
+                    </Button>
+                  </div>
+                  {localOutboundOrigins.length === 0 ? (
+                    <p className="console-control-help">{t("pluginWorkerLocalOutboundEmpty")}</p>
+                  ) : (
+                    localOutboundOrigins.map((origin) => (
+                      <div
+                        key={origin}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 py-2 text-xs"
+                      >
+                        <span className="break-all font-mono">{origin}</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void saveLocalOutboundOrigin(origin, false)}
+                        >
+                          {t("pluginWorkerLocalOutboundRevoke")}
+                        </Button>
                       </div>
                     ))
                   )}

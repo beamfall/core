@@ -27,7 +27,11 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { displayString } from "@/lib/display";
-import type { LibrarySummary, NavigationNode } from "@/lib/graphql/types";
+import type {
+  LibrarySummary,
+  NavigationNode,
+  PluginSurfaceDescriptor,
+} from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { libraryIcon } from "@/lib/libraryIcons";
 import { pivotOfPath, rememberedLibraryPath } from "@/lib/libraryPivot";
@@ -107,6 +111,7 @@ export function LibrarySidebar({
   onSavePrefs,
   showPersonal = false,
   pathname = "",
+  workflowSurfaces = [],
   className,
   ...aside
 }: Omit<ComponentProps<"aside">, "id" | "children"> & {
@@ -131,6 +136,8 @@ export function LibrarySidebar({
   showPersonal?: boolean;
   /** The current route path: marks the active "Your stuff" entry and keeps the open Library's pivot. */
   pathname?: string;
+  /** Active Integration Worker workflow surfaces shown in Viewer navigation. */
+  workflowSurfaces?: PluginSurfaceDescriptor[];
 }) {
   const t = useT();
   const displayLocale = useDisplayLocale();
@@ -537,6 +544,36 @@ export function LibrarySidebar({
                   <ul className="bf-side-list">{personal.pinned.map(personalItem)}</ul>
                 )}
             {saveError("personal")}
+          </div>
+        )}
+        {workflowSurfaces.length > 0 && (
+          <div id={`${id}-plugins`}>
+            <div className="bf-side-heading-row">
+              <h2 className="bf-side-heading">{t("sidebarPluginTools")}</h2>
+            </div>
+            <ul className="bf-side-list">
+              {workflowSurfaces.map((surface) => {
+                const label = surface.navLabel || surface.title;
+                const to = `/plugin/${encodeURIComponent(surface.pluginID)}/${encodeURIComponent(surface.surfaceID)}`;
+                const active = pathname === to || pathname.startsWith(`${to}/`);
+                return (
+                  <li key={`${surface.pluginID}:${surface.surfaceID}`}>
+                    <Link
+                      to={to}
+                      aria-current={active ? "page" : undefined}
+                      className={"bf-side-link" + (active ? " is-active" : "")}
+                      title={collapsed && !drawer ? label : undefined}
+                      onClick={onNavigate}
+                    >
+                      <span aria-hidden className="bf-side-glyph">
+                        <LayoutGrid className="size-[18px]" />
+                      </span>
+                      <span className="bf-side-label">{label}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </nav>

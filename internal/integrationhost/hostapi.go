@@ -44,14 +44,16 @@ type Deps struct {
 	Linker    ProfileLinker
 	// Scoped write and playback-read seams (writes.go). Scope resolves targets
 	// through the grant's Library filter and is required by every one of them.
-	Scope       ScopeReader
-	Metadata    MetadataWriter
-	Collections CollectionWriter
-	Artwork     ArtworkWriter
-	WatchState  WatchStateWriter
-	Playback    PlaybackReader
-	Extensions  ExtensionBroker
-	Artifacts   ArtifactPublisher
+	Scope            ScopeReader
+	Metadata         MetadataWriter
+	Collections      CollectionWriter
+	Artwork          ArtworkWriter
+	WatchState       WatchStateWriter
+	Playback         PlaybackReader
+	Extensions       ExtensionBroker
+	Artifacts        ArtifactPublisher
+	State            PluginStateStore
+	ExternalIDLookup ExternalIDCatalogLookup
 }
 
 // PublishArtifactRequest is a validated publication request for a generated

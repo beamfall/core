@@ -24,6 +24,7 @@ export * from "./console";
 export * from "./feeds";
 export * from "./manage";
 export * from "./party";
+export * from "./pluginSurfaces";
 export type * from "./types";
 export * from "./viewer";
 export * from "./watchparty";

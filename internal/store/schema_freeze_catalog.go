@@ -192,4 +192,6 @@ package store
 // keyed aliases and a bounded rotation cursor. Both are off query hot paths.
 // Catalog 0162 adds keyset-order indexes for bounded Live Source lineup and
 // guide pages; no stored row shape changes.
-const schemaFreezeCatalogMigrations = 158
+// Catalog 0163 adds plugin_worker_state for generic Integration Worker state
+// persistence, off catalog entity/media hot paths.
+const schemaFreezeCatalogMigrations = 159

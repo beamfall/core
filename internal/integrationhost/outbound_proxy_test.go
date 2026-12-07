@@ -201,3 +201,83 @@ func TestSameOriginNormalizesDefaultPort(t *testing.T) {
 		t.Fatal("default HTTPS port should normalize to the same origin")
 	}
 }
+
+func TestHardenedOutboundProxyLocalApprovedOriginsAndMetadataGuard(t *testing.T) {
+	policy, err := plugin.NewOutboundPolicyWithLocal(
+		plugin.OutboundDeclaration{PluginID: "worker", Origins: []string{"https://public.example.test"}},
+		[]string{"https://public.example.test"},
+		[]string{"http://service.local:8989", "http://metadata.local:8080"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewHardenedOutboundProxy(staticOutboundPolicy{"worker": policy})
+
+	// Unapproved LAN origin fails before transport.
+	called := false
+	p.client.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		called = true
+		return nil, errors.New("must not run")
+	})
+	if _, err := p.RequestOutbound(context.Background(), "worker", OutboundRequest{
+		URL: "http://192.168.1.50:7878/api/v3/item",
+	}); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("unapproved LAN origin error = %v, want permission denied", err)
+	}
+	if called {
+		t.Fatal("transport reached for unapproved LAN origin")
+	}
+
+	// Approved HTTP LAN origin works when DNS resolves to private LAN IP.
+	p.resolver = fixedResolver{{IP: net.ParseIP("192.168.1.50")}}
+	var gotURL string
+	p.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		gotURL = req.URL.String()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+			Request:    req,
+		}, nil
+	})
+	resp, err := p.RequestOutbound(context.Background(), "worker", OutboundRequest{
+		Method: "GET",
+		URL:    "http://service.local:8989/api/v3/list",
+	})
+	if err != nil {
+		t.Fatalf("approved LAN request failed: %v", err)
+	}
+	if gotURL != "http://service.local:8989/api/v3/list" || string(resp.Body) != `{"ok":true}` {
+		t.Fatalf("LAN response = %+v (url=%q)", resp, gotURL)
+	}
+
+	// Same-origin redirect in local mode is allowed; cross-origin is denied.
+	localCtx := context.WithValue(context.Background(), outboundModeKey{}, true)
+	first, _ := http.NewRequestWithContext(localCtx, http.MethodGet, "http://service.local:8989/start", nil)
+	same, _ := http.NewRequest(http.MethodGet, "http://service.local:8989/next", nil)
+	if err := p.checkRedirect(same, []*http.Request{first}); err != nil {
+		t.Fatalf("same-origin local redirect rejected: %v", err)
+	}
+	cross, _ := http.NewRequest(http.MethodGet, "http://other.local:7878/next", nil)
+	if err := p.checkRedirect(cross, []*http.Request{first}); err == nil {
+		t.Fatal("cross-origin local redirect accepted")
+	}
+
+	// Even an operator-approved local origin must NEVER dial link-local/metadata IPs.
+	for _, forbiddenIP := range []string{"169.254.169.254", "fe80::1"} {
+		dialed := false
+		p.resolver = fixedResolver{{IP: net.ParseIP(forbiddenIP)}}
+		p.dial = func(context.Context, string, string) (net.Conn, error) {
+			dialed = true
+			return nil, errors.New("dial must not execute")
+		}
+		p.client.Transport = &http.Transport{DialContext: p.dialContext}
+		if _, err := p.RequestOutbound(context.Background(), "worker", OutboundRequest{
+			URL: "http://metadata.local:8080/latest/meta-data/",
+		}); err == nil {
+			t.Fatalf("forbidden IP %s allowed during local outbound dial", forbiddenIP)
+		}
+		if dialed {
+			t.Fatalf("dial reached forbidden IP %s", forbiddenIP)
+		}
+	}
+}
