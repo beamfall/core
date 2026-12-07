@@ -631,7 +631,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// A completed scan re-arms the artwork sweep so new imports get posters
 	// without a restart; the sweep job dedupes while one is already queued.
 	assetService := genassets.NewService(st, ffmpegRunner, cfg.DataDir)
-	skipDetection := configureSkipDetectionJobs(cfg.DataDir, st, ffmpegRunner, jobRegistry, resourceGovernor, jobWake, logger)
+	if analyzer := activeImageAnalyzer(executablePlugins, hooks.ImageAnalyzers, cfg, logger); analyzer != nil {
+		assetService.SetImageAnalyzer(analyzer)
+	}
+	if sonic := activeSonicAnalyzer(executablePlugins, hooks.SonicAnalyzers, cfg, logger); sonic != nil {
+		assetService.SetSonicAnalysis(ffmpegRunner, sonic)
+	}
+	skipDetection := configureSkipDetectionJobs(cfg.DataDir, st, ffmpegRunner, jobRegistry, resourceGovernor, jobWake, logger, activeSkipDetectors(executablePlugins, hooks.SkipDetectors)...)
 	// Manual identification uses the hardened scrape engine. Local image
 	// metadata is plugin hook code, wired below by Library plugin ID.
 	// Scraper credentials: the owner's saved secrets, then any defaults an
@@ -640,7 +646,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	scrapeEngine := newScrapeEngine(
 		scrape.WithReleaseVersion(capabilities.ReleaseVersion),
 		scrape.WithCredentials(scraperCredentials),
-		scrape.WithConfigSource(pluginConfigWithDefaults{saved: st, bundles: executablePlugins}),
+		scrape.WithConfigSource(pluginConfigWithDefaults{saved: st, bundles: plugins}),
 	)
 	// Compiled filename-parser hooks, keyed by active plugin ID.
 	// Hook implementations live in first-party plugin modules; Core only wires
@@ -683,6 +689,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	var embeddingProvider EnrichmentProvider
 	if hooks.EnrichmentProvider != nil {
 		embeddingProvider = hooks.EnrichmentProvider(enrichmentEnabled)
+	}
+	if embeddingProvider == nil || !embeddingProvider.Available() {
+		if alt := activeEmbeddingProvider(executablePlugins, hooks.EmbeddingProviders, enrichmentEnabled); alt != nil && (embeddingProvider == nil || alt.Available()) {
+			embeddingProvider = alt
+		}
 	}
 	var encryptedBackupCipher func() store.EncryptedLibraryDBCipher
 	// CORE-2393: a live transcode preempts scans like generation.
@@ -732,6 +743,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			if cacheErr := st.RefreshLibraryHealthCache(ctx, time.Now().UTC()); cacheErr != nil {
 				logger.Warn("library health cache refresh failed", "error", cacheErr)
 			}
+			runPostScanHooks(ctx, st, executablePlugins, hooks.PostScanHooks, job, logger)
 		}
 		return result, err
 	})
@@ -779,6 +791,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// through the governor like the other FFmpeg-driven jobs.
 	convertService := convert.NewService(st, convert.NewFFmpegConverter(ffmpegRunner))
 	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, convert.Handler(convertService)))
+	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, LabelMapHandler(st, executablePlugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
 	// Precomputed playback rendition cache root: the disposable,
 	// budget-governed cache directory the precompute generation writes into and the
 	// budget eviction sweeps. Disk-backed under DataDir, never a Library Version.
@@ -955,7 +968,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// each target Library's Incoming Folder, and hands off to the standard scan.
 	// The handler is a no-op when qBittorrent is unconfigured, so the job and its
 	// schedule always exist (the Console wires config live later).
-	qbitIngestor, err := buildQBittorrentIngestor(ctx, cfg, st, logger, jobWake)
+	qbitIngestor, err := buildQBittorrentIngestorWithSources(ctx, cfg, st, logger, jobWake, activeDownloadSources(executablePlugins, hooks.DownloadSources))
 	if err != nil {
 		return nil, err
 	}
@@ -1064,7 +1077,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Online subtitle search (CORE-1690) is opt-in: with no provider configured
 	// the routes refuse and nothing dials out. The key is read per request from
 	// the 0600 secrets directory through the same credential source scrapers use.
-	wireSubtitleSearch(mediaHTTP, cfg.SubtitleSearchProviders, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")})
+	wireSubtitleSearch(mediaHTTP, cfg.SubtitleSearchProviders, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, activeSubtitleProviders(executablePlugins, hooks.SubtitleProviders)...)
 	// Encrypted-Library key model: the libencrypt.Manager
 	// persists the per-Library DEK wraps + KEK to the same 0600 secretFiles store
 	// (invariant #5 — no key material in any DB column). It uses production
@@ -1226,7 +1239,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	var webPush *push.ProtectedWebPush
 	var webPushPublicKey string
 	if cfg.PushRegistrationEnabled {
-		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger)
+		pushDispatcher, webPush, webPushPublicKey = configuredPush(secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, logger, activePushBackends(executablePlugins, hooks.PushBackends)...)
 	}
 	graphPushRegistrar := pushRegistrarAdapter{
 		registrar: push.NewRegistrar(pushTokenStore{store: st}, cfg.PushRegistrationEnabled),
@@ -1451,6 +1464,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return edges
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
+	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
+		graphHandler.SetLyricsProviders(lp...)
+	}
 	graphServer := serverGraphHandler{Handler: graphHandler}
 	srv := server.New(
 		manifests,
@@ -1643,7 +1659,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// outbox the SSE surface reads, plus derived notifications (Media added,
 	// playback, sign-ins, devices). Owners manage endpoints in the console;
 	// with none configured the emitter idles.
-	webhookManager, err := buildWebhookManager(cfg, st, artworkService, libEncryptManager, logger)
+	webhookManager, err := buildWebhookManager(cfg, st, artworkService, libEncryptManager, logger, activeWebhookFormatters(executablePlugins, hooks.WebhookFormatters)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1678,7 +1694,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// enabled, verified worker out-of-process. nil (dormant) unless an operator has
 	// installed a worker through the Console lifecycle flow; Run starts its
 	// supervision goroutine only then.
-	integrationMgr, err := buildIntegrationManager(ctx, st, executablePlugins, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, integrationController, logger, cfg.IntegrationWorkerHardeningShimPath)
+	integrationMgr, err := buildIntegrationManager(ctx, st, plugins, secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}, integrationController, logger, cfg.IntegrationWorkerHardeningShimPath)
 	if err != nil {
 		return nil, err
 	}
@@ -3156,6 +3172,10 @@ func (inactiveScrobbleAdapter) Submit(context.Context, scrobble.Scrobble) error 
 // store (<DataDir>/secrets/qbittorrent, 0600 invariant 5) and never read from
 // the catalog DB or the bootstrap config.
 func buildQBittorrentIngestor(ctx context.Context, cfg config.Config, st *store.Store, logger *slog.Logger, wake *jobWake) (*qbittorrent.Ingestor, error) {
+	return buildQBittorrentIngestorWithSources(ctx, cfg, st, logger, wake, nil)
+}
+
+func buildQBittorrentIngestorWithSources(ctx context.Context, cfg config.Config, st *store.Store, logger *slog.Logger, wake *jobWake, extraSources []DownloadSourceHook) (*qbittorrent.Ingestor, error) {
 	ledger, err := qbittorrent.OpenLedger(filepath.Join(cfg.DataDir, "qbittorrent-ingest.json"))
 	if err != nil {
 		return nil, err
@@ -3214,6 +3234,23 @@ func buildQBittorrentIngestor(ctx context.Context, cfg config.Config, st *store.
 		if err != nil {
 			approvedRoots = nil
 			logger.WarnContext(ctx, "qbittorrent ingest: approved download roots unavailable at boot; imports are refused until ingest is reconfigured")
+		}
+	}
+	if source == nil {
+		secrets := secretFiles{dir: filepath.Join(cfg.DataDir, "secrets")}
+		for _, hook := range extraSources {
+			if hook.New == nil {
+				continue
+			}
+			candSource, candRoots, err := hook.New(ctx, cfg, secrets, logger)
+			if err != nil {
+				return nil, fmt.Errorf("download source %q: %w", hook.Name, err)
+			}
+			if candSource != nil {
+				source = candSource
+				approvedRoots = candRoots
+				break
+			}
 		}
 	}
 	return qbittorrent.NewIngestor(qbittorrent.Config{

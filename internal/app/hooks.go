@@ -3,16 +3,26 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/url"
+	"strings"
 
+	"github.com/beamfall/core/internal/config"
+	"github.com/beamfall/core/internal/genassets"
 	"github.com/beamfall/core/internal/graph"
 	"github.com/beamfall/core/internal/identify"
+	"github.com/beamfall/core/internal/lyrics"
 	"github.com/beamfall/core/internal/migrate"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/push"
+	"github.com/beamfall/core/internal/qbittorrent"
 	"github.com/beamfall/core/internal/scan"
 	"github.com/beamfall/core/internal/scrape"
+	"github.com/beamfall/core/internal/skipdetect"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/subtitlesearch"
+	"github.com/beamfall/core/internal/webhook"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 )
 
@@ -35,6 +45,16 @@ type Hooks struct {
 	ScrobbleAdapters               []ScrobbleAdapterHook
 	FeedSearcher                   *FeedSearcherHook
 	PrePlayPolicy                  *PrePlayPolicyHook
+	SubtitleProviders              []SubtitleProviderHook
+	LyricsProviders                []LyricsProviderHook
+	WebhookFormatters              []WebhookFormatterHook
+	PushBackends                   []PushBackendHook
+	SkipDetectors                  []SkipDetectorHook
+	ImageAnalyzers                 []ImageAnalyzerHook
+	SonicAnalyzers                 []SonicAnalyzerHook
+	PostScanHooks                  []PostScanHook
+	DownloadSources                []DownloadSourceHook
+	EmbeddingProviders             []EmbeddingProviderHook
 	// LiveSourceProviders build a live Library's guide provider, keyed by
 	// plugin ID (ADR-0244 D2). One is used only while its plugin is active and
 	// its Bundle declares the live-source feature.
@@ -44,6 +64,68 @@ type Hooks struct {
 	// and its existing SSRF-gated document fetcher; only the builder interprets
 	// plugin-domain fields. App Store builds compile no such builder.
 	LiveSourceProviderBuilders map[string]LiveSourceProviderBuilder
+}
+
+// SubtitleProviderHook contributes an online subtitle search provider.
+type SubtitleProviderHook struct {
+	PluginID     string
+	Registration subtitlesearch.ProviderRegistration
+}
+
+// LyricsProviderHook contributes a lyrics resolver evaluated ahead of built-in readers.
+type LyricsProviderHook struct {
+	PluginID string
+	Provider lyrics.Provider
+}
+
+// WebhookFormatterHook contributes a custom outbound webhook formatter.
+type WebhookFormatterHook struct {
+	PluginID  string
+	Formatter webhook.Formatter
+}
+
+// PushBackendHook contributes a custom push-notification transport backend.
+type PushBackendHook struct {
+	PluginID string
+	Platform push.PushPlatform
+	New      func(secrets SecretSource, logger *slog.Logger) (push.Backend, error)
+}
+
+// SkipDetectorHook contributes a custom segment detector to skip detection.
+type SkipDetectorHook struct {
+	PluginID string
+	Detector skipdetect.SegmentDetector
+}
+
+// ImageAnalyzerHook contributes a pluggable still-image analyzer for image enrichment.
+type ImageAnalyzerHook struct {
+	PluginID string
+	New      func(cfg config.Config, logger *slog.Logger) (genassets.ImageAnalyzer, error)
+}
+
+// SonicAnalyzerHook contributes a pluggable audio sonic feature analyzer.
+type SonicAnalyzerHook struct {
+	PluginID string
+	New      func(cfg config.Config, logger *slog.Logger) (genassets.SonicAnalyzer, error)
+}
+
+// PostScanHook runs best-effort after a successful library scan job completes.
+type PostScanHook struct {
+	PluginID string
+	Run      func(ctx context.Context, st *store.Store, job store.Job, logger *slog.Logger) error
+}
+
+// DownloadSourceHook contributes a completed-download source for ingest fallback.
+type DownloadSourceHook struct {
+	PluginID string
+	Name     string
+	New      func(ctx context.Context, cfg config.Config, secrets SecretSource, logger *slog.Logger) (qbittorrent.Source, []string, error)
+}
+
+// EmbeddingProviderHook contributes a semantic embedding provider candidate.
+type EmbeddingProviderHook struct {
+	PluginID string
+	New      EnrichmentProviderFactory
 }
 
 // LiveSourceProviderFactory returns the live source provider for one Library
@@ -323,5 +405,148 @@ func registerOfflinePackResolvers(service *offlinepack.Service, st *store.Store,
 		}
 		service.RegisterResolver(hook.Kind, resolver)
 		seen[hook.Kind] = true
+	}
+}
+
+func hookPluginActive(registry *plugin.Registry, pluginID string) bool {
+	if strings.TrimSpace(pluginID) == "" {
+		return true
+	}
+	_, ok := activeBundle(registry, pluginID)
+	return ok
+}
+
+func activeSubtitleProviders(registry *plugin.Registry, hooks []SubtitleProviderHook) []subtitlesearch.ProviderRegistration {
+	var out []subtitlesearch.ProviderRegistration
+	for _, hook := range hooks {
+		if !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		out = append(out, hook.Registration)
+	}
+	return out
+}
+
+func activeLyricsProviders(registry *plugin.Registry, hooks []LyricsProviderHook) []lyrics.Provider {
+	var out []lyrics.Provider
+	for _, hook := range hooks {
+		if hook.Provider == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		out = append(out, hook.Provider)
+	}
+	return out
+}
+
+func activeWebhookFormatters(registry *plugin.Registry, hooks []WebhookFormatterHook) []webhook.Formatter {
+	var out []webhook.Formatter
+	for _, hook := range hooks {
+		if hook.Formatter == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		out = append(out, hook.Formatter)
+	}
+	return out
+}
+
+func activePushBackends(registry *plugin.Registry, hooks []PushBackendHook) []PushBackendHook {
+	var out []PushBackendHook
+	for _, hook := range hooks {
+		if hook.Platform == "" || hook.New == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		out = append(out, hook)
+	}
+	return out
+}
+
+func activeSkipDetectors(registry *plugin.Registry, hooks []SkipDetectorHook) []skipdetect.SegmentDetector {
+	var out []skipdetect.SegmentDetector
+	for _, hook := range hooks {
+		if hook.Detector == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		out = append(out, hook.Detector)
+	}
+	return out
+}
+
+func activeImageAnalyzer(registry *plugin.Registry, hooks []ImageAnalyzerHook, cfg config.Config, logger *slog.Logger) genassets.ImageAnalyzer {
+	for _, hook := range hooks {
+		if hook.New == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		analyzer, err := hook.New(cfg, logger)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("custom image analyzer initialization failed", "plugin", hook.PluginID, "error", err)
+			}
+			continue
+		}
+		if analyzer != nil {
+			return analyzer
+		}
+	}
+	return nil
+}
+
+func activeSonicAnalyzer(registry *plugin.Registry, hooks []SonicAnalyzerHook, cfg config.Config, logger *slog.Logger) genassets.SonicAnalyzer {
+	for _, hook := range hooks {
+		if hook.New == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		analyzer, err := hook.New(cfg, logger)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("custom sonic analyzer initialization failed", "plugin", hook.PluginID, "error", err)
+			}
+			continue
+		}
+		if analyzer != nil {
+			return analyzer
+		}
+	}
+	return nil
+}
+
+func activeDownloadSources(registry *plugin.Registry, hooks []DownloadSourceHook) []DownloadSourceHook {
+	var out []DownloadSourceHook
+	for _, hook := range hooks {
+		if hook.New == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		out = append(out, hook)
+	}
+	return out
+}
+
+func activeEmbeddingProvider(registry *plugin.Registry, hooks []EmbeddingProviderHook, enabled bool) EnrichmentProvider {
+	var fallback EnrichmentProvider
+	for _, hook := range hooks {
+		if hook.New == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		candidate := hook.New(enabled)
+		if candidate == nil {
+			continue
+		}
+		if candidate.Available() {
+			return candidate
+		}
+		if fallback == nil {
+			fallback = candidate
+		}
+	}
+	return fallback
+}
+
+func runPostScanHooks(ctx context.Context, st *store.Store, registry *plugin.Registry, hooks []PostScanHook, job store.Job, logger *slog.Logger) {
+	for _, hook := range hooks {
+		if hook.Run == nil || !hookPluginActive(registry, hook.PluginID) {
+			continue
+		}
+		if err := hook.Run(ctx, st, job, logger); err != nil && logger != nil {
+			logger.Warn("post-scan hook failed", "plugin", hook.PluginID, "error", err)
+		}
 	}
 }

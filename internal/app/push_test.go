@@ -56,3 +56,35 @@ func TestSubscriptionNotificationsFanOutOnlyOpaqueEvent(t *testing.T) {
 		t.Fatalf("deliveries per device=%v", tokens)
 	}
 }
+
+func TestConfiguredPushRegistersCustomBackendHook(t *testing.T) {
+	recorder := make(pushRecorder, 2)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	secrets := secretFiles{dir: t.TempDir()}
+
+	dispatcher, _, _ := configuredPush(secrets, logger, PushBackendHook{
+		Platform: push.PushPlatform("unifiedpush"),
+		New: func(SecretSource, *slog.Logger) (push.Backend, error) {
+			return recorder, nil
+		},
+	})
+	if !dispatcher.Configured() {
+		t.Fatal("expected dispatcher with custom push backend to be configured")
+	}
+	eventID := rand.Text()
+	payload := push.Payload{Type: string(store.NotificationSubscriptionNew), EventID: eventID}
+	if err := dispatcher.Fanout(t.Context(), []push.Target{{
+		Platform: push.PushPlatform("unifiedpush"),
+		Token:    "up-token-1",
+	}}, payload); err != nil {
+		t.Fatalf("Fanout(unifiedpush): %v", err)
+	}
+	close(recorder)
+	var delivered []pushDelivery
+	for item := range recorder {
+		delivered = append(delivered, item)
+	}
+	if len(delivered) != 1 || delivered[0].token != "up-token-1" || delivered[0].payload.EventID != eventID {
+		t.Fatalf("delivered = %+v, want unifiedpush target", delivered)
+	}
+}

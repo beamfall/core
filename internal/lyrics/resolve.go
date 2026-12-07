@@ -1,6 +1,7 @@
 package lyrics
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -20,6 +21,51 @@ const (
 )
 
 var errNotRegular = errors.New("lyrics: not a regular file")
+
+// Provider resolves lyrics for a Media item before Core's built-in sources.
+// Returning ok=false or an empty Document falls through to subsequent providers
+// and built-in sidecar/embedded/field resolution.
+type Provider interface {
+	ResolveLyrics(ctx context.Context, primaryPath, fieldText string) (doc Document, source string, ok bool)
+}
+
+// Resolver runs pluggable lyrics Providers ahead of Core's built-in Resolve.
+type Resolver struct {
+	providers []Provider
+}
+
+// NewResolver builds a Resolver over non-nil providers in precedence order.
+func NewResolver(providers ...Provider) *Resolver {
+	var out []Provider
+	for _, p := range providers {
+		if p != nil {
+			out = append(out, p)
+		}
+	}
+	return &Resolver{providers: out}
+}
+
+// Resolve tries registered providers in order and falls back to Core's built-in
+// sidecar/embedded/metadata resolution when none yields non-empty lyrics.
+func (r *Resolver) Resolve(ctx context.Context, primaryPath, fieldText string) (Document, string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r != nil {
+		for _, p := range r.providers {
+			doc, source, ok := p.ResolveLyrics(ctx, primaryPath, fieldText)
+			if !ok || doc.Empty() {
+				continue
+			}
+			source = strings.TrimSpace(source)
+			if source == "" {
+				source = "plugin"
+			}
+			return doc, source
+		}
+	}
+	return Resolve(primaryPath, fieldText)
+}
 
 // Resolve finds the lyrics for the audio file at primary. fieldText is the
 // lyrics a plugin stored for the item, if any. Sources are tried in order:

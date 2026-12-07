@@ -9,6 +9,7 @@ import (
 
 	"github.com/beamfall/core/internal/app"
 	"github.com/beamfall/core/internal/graph"
+	"github.com/beamfall/core/internal/lyrics"
 	"github.com/beamfall/core/internal/migrate"
 	"github.com/beamfall/core/internal/offlinepack"
 	"github.com/beamfall/core/internal/plugin"
@@ -23,6 +24,7 @@ import (
 	music "github.com/beamfall/plugin-music"
 	photos "github.com/beamfall/plugin-photos"
 	feeds "github.com/beamfall/plugin-podcasts"
+	sdk "github.com/beamfall/plugin-sdk"
 )
 
 func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
@@ -63,6 +65,10 @@ func firstPartyHooksForBundles(bundles []plugin.Bundle) app.Hooks {
 	}
 	if active[karaoke.PluginID] {
 		hooks.Parsers[karaoke.PluginID] = karaoke.New()
+		hooks.LyricsProviders = append(hooks.LyricsProviders, app.LyricsProviderHook{
+			PluginID: karaoke.PluginID,
+			Provider: karaokeLyricsProvider{parser: karaoke.New()},
+		})
 	}
 	if active[photos.PluginID] {
 		hooks.LocalExtractors[photos.PluginID] = []scanpkg.LocalExtractor{photosLocalExtractor{inner: photos.New()}}
@@ -527,4 +533,41 @@ func musicReleaseTypeGroupRule() app.EntityGroupRule {
 		values = append(values, app.EntityGroupValue{Value: g.Value, Label: g.Label})
 	}
 	return app.EntityGroupRule{PluginID: music.PluginID, Kind: "album", Field: music.ReleaseTypeField, Groups: values}
+}
+
+type karaokeLyricsProvider struct {
+	parser *karaoke.Parser
+}
+
+func (p karaokeLyricsProvider) ResolveLyrics(_ context.Context, primaryPath, _ string) (lyrics.Document, string, bool) {
+	if p.parser == nil || primaryPath == "" {
+		return lyrics.Document{}, "", false
+	}
+	kl, ok := p.parser.TimedLyrics(primaryPath, sdk.ParseProbe{})
+	if !ok || len(kl.Lines) == 0 {
+		return lyrics.Document{}, "", false
+	}
+	if kl.Source == karaoke.LyricsSourceLRC || kl.Source == karaoke.LyricsSourceEmbeddedLRC {
+		return lyrics.Document{}, "", false
+	}
+	lines := make([]lyrics.Line, 0, min(len(kl.Lines), lyrics.MaxLines))
+	for _, line := range kl.Lines {
+		if len(lines) >= lyrics.MaxLines {
+			break
+		}
+		text := strings.TrimSpace(line.Text)
+		if text == "" {
+			continue
+		}
+		ms := max(0, int(line.Start.Milliseconds()))
+		lines = append(lines, lyrics.Line{StartMs: &ms, Text: text})
+	}
+	if len(lines) == 0 {
+		return lyrics.Document{}, "", false
+	}
+	source := strings.TrimSpace(kl.Source)
+	if source == "" {
+		source = karaoke.PluginID
+	}
+	return lyrics.Document{Synced: true, Lines: lines}, source, true
 }

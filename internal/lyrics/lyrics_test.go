@@ -2,6 +2,7 @@ package lyrics
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -236,5 +237,58 @@ func TestSidecarRefusesSymlinkAndOversize(t *testing.T) {
 	}
 	if got := readSidecar(filepath.Join(dir, "song.lrc"), ".lrc"); got != "" {
 		t.Fatal("a sidecar must not be its own primary")
+	}
+}
+
+type stubLyricsProvider struct {
+	doc    Document
+	source string
+	ok     bool
+}
+
+func (p stubLyricsProvider) ResolveLyrics(context.Context, string, string) (Document, string, bool) {
+	return p.doc, p.source, p.ok
+}
+
+func TestResolverProviderPrecedenceAndFallback(t *testing.T) {
+	dir := t.TempDir()
+	track := filepath.Join(dir, "song.flac")
+	write(t, track, []byte("fLaC"))
+	write(t, filepath.Join(dir, "song.txt"), []byte("plain sidecar"))
+
+	ms := 1200
+	emptyDoc := stubLyricsProvider{doc: Document{Lines: []Line{{Text: "   "}}}, source: "empty", ok: true}
+	miss := stubLyricsProvider{ok: false}
+	hit := stubLyricsProvider{
+		doc:    Document{Synced: true, Lines: []Line{{StartMs: &ms, Text: "Plugin line"}}},
+		source: "ultrastar",
+		ok:     true,
+	}
+
+	resolver := NewResolver(nil, miss, emptyDoc, hit)
+	doc, src := resolver.Resolve(context.Background(), track, "")
+	if !doc.Synced || src != "ultrastar" || len(doc.Lines) != 1 || doc.Lines[0].Text != "Plugin line" {
+		t.Fatalf("got (%+v, %q), want ultrastar plugin hit", doc, src)
+	}
+
+	blankSource := NewResolver(stubLyricsProvider{
+		doc: Document{Lines: []Line{{Text: "Named default"}}},
+		ok:  true,
+	})
+	doc, src = blankSource.Resolve(context.Background(), track, "")
+	if src != "plugin" || len(doc.Lines) != 1 || doc.Lines[0].Text != "Named default" {
+		t.Fatalf("got (%+v, %q), want default plugin source", doc, src)
+	}
+
+	fallback := NewResolver(miss, emptyDoc)
+	doc, src = fallback.Resolve(context.Background(), track, "field words")
+	if doc.Synced || src != SourceMetadata || len(doc.Lines) != 1 || doc.Lines[0].Text != "field words" {
+		t.Fatalf("fallback = (%+v, %q), want metadata", doc, src)
+	}
+
+	var nilResolver *Resolver
+	doc, src = nilResolver.Resolve(context.Background(), track, "")
+	if src != SourceSidecarTxt || len(doc.Lines) != 1 || doc.Lines[0].Text != "plain sidecar" {
+		t.Fatalf("nil resolver = (%+v, %q), want sidecar-txt", doc, src)
 	}
 }

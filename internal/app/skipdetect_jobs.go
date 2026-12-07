@@ -42,9 +42,11 @@ func configureSkipDetectionJobs(
 	resourceGovernor *governor.Governor,
 	wake *jobWake,
 	logger *slog.Logger,
+	detectors ...skipdetect.SegmentDetector,
 ) *skipDetectionJobs {
 	configured := &skipDetectionJobs{store: st, wake: wake, logger: logger}
 	video := skipdetect.NewService(st, extractor)
+	video.AddSegmentDetectors(detectors...)
 	registry.Register(skipdetect.SweepJobKind, governedSweep(resourceGovernor, logger, skipdetect.SweepHandler(video)))
 
 	projection, err := loadAudioAdProjection(filepath.Join(dataDir, "models", audioAdModelDirectory))

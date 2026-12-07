@@ -349,3 +349,50 @@ func mustPNGBytes(t *testing.T, img image.Image) []byte {
 	}
 	return buf.Bytes()
 }
+
+type stubImageAnalyzer struct {
+	doc ImageEnrich
+	err error
+}
+
+func (a stubImageAnalyzer) AnalyzeImage(_ context.Context, _ string) (ImageEnrich, error) {
+	return a.doc, a.err
+}
+
+func TestSetImageAnalyzerReplacesBuiltinAndPropagatesErrors(t *testing.T) {
+	svc, st, _ := newTestService(t, &fakeGen{})
+	path := writePNG(t, t.TempDir(), "custom.png", structuredImage(32, 32))
+	media, fp := seedImageMedia(t, st, path, "Custom Still")
+
+	wantErr := errors.New("model failed")
+	svc.SetImageAnalyzer(stubImageAnalyzer{err: wantErr})
+	if err := svc.GenerateImageEnrich(context.Background(), media.ID); !errors.Is(err, wantErr) {
+		t.Fatalf("err = %v, want %v", err, wantErr)
+	}
+	if _, err := os.Stat(svc.ImageEnrichPath(fp)); !os.IsNotExist(err) {
+		t.Fatalf("failed analyzer wrote asset: %v", err)
+	}
+
+	svc.SetImageAnalyzer(stubImageAnalyzer{doc: ImageEnrich{
+		Version: imageEnrichVersion,
+		Cols:    1,
+		Rows:    1,
+		Depth:   []float64{0.9},
+		Salient: SalientRegion{MinX: 0.2, MinY: 0.2, MaxX: 0.8, MaxY: 0.8},
+		Palette: []PaletteColor{{R: 12, G: 34, B: 56, Weight: 1}},
+	}})
+	if err := svc.GenerateImageEnrich(context.Background(), media.ID); err != nil {
+		t.Fatalf("GenerateImageEnrich(custom): %v", err)
+	}
+	raw, err := os.ReadFile(svc.ImageEnrichPath(fp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got ImageEnrich
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Cols != 1 || len(got.Palette) != 1 || got.Palette[0].R != 12 {
+		t.Fatalf("got = %+v, want custom analyzer output", got)
+	}
+}

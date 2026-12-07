@@ -746,3 +746,77 @@ func TestManagerSecretClearRotateRetryAndOrphanCleanup(t *testing.T) {
 		t.Fatalf("deliberate identical create after reopen = (%+v, %v), endpoints=%d, want 2 distinct endpoints", cViewNext, err, len(cm3.Endpoints()))
 	}
 }
+
+type managerStubFormatter struct {
+	format      Format
+	overrideURL string
+}
+
+func (f managerStubFormatter) Format() Format { return f.format }
+
+func (f managerStubFormatter) Render(_ Endpoint, n Notification) (RenderedRequest, error) {
+	return RenderedRequest{
+		URL:     f.overrideURL,
+		Headers: map[string]string{"X-Custom-Format": string(f.format)},
+		Body:    []byte(`{"kind":"` + n.Kind + `"}`),
+	}, nil
+}
+
+func TestManagerCustomFormatterDeliveryAndURLBinding(t *testing.T) {
+	dir := t.TempDir()
+	doer := &recordingDoer{}
+	m, err := OpenManager(ManagerOptions{
+		ConfigPath: filepath.Join(dir, "webhook-endpoints.json"),
+		StatePath:  filepath.Join(dir, "webhook-dead-letter.json"),
+		Secrets:    &memSecrets{values: map[string]string{}},
+		Events:     &fixedEvents{},
+		Client:     doer,
+		Formatters: []Formatter{
+			managerStubFormatter{format: "apprise"},
+			managerStubFormatter{format: "ssrf-override", overrideURL: "http://169.254.169.254/latest"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenManager: %v", err)
+	}
+	formats := m.Formats()
+	if len(formats) != len(Formats)+2 {
+		t.Fatalf("Formats = %v", formats)
+	}
+
+	view, err := m.SaveEndpoint(EndpointInput{
+		Name:   "Apprise",
+		Format: "apprise",
+		URL:    "https://notify.example/hook",
+	})
+	if err != nil || view.Format != "apprise" {
+		t.Fatalf("SaveEndpoint = (%+v, %v)", view, err)
+	}
+	res, err := m.TestEndpoint(context.Background(), view.ID)
+	if err != nil || !res.OK {
+		t.Fatalf("TestEndpoint(apprise) = (%+v, %v)", res, err)
+	}
+	reqs := doer.all()
+	if len(reqs) != 1 || reqs[0].url != "https://notify.example/hook" ||
+		reqs[0].header.Get("X-Custom-Format") != "apprise" ||
+		reqs[0].header.Get("Content-Type") != "application/json" ||
+		!strings.Contains(string(reqs[0].body), KindTest) {
+		t.Fatalf("recorded custom delivery = %+v", reqs)
+	}
+
+	badView, err := m.SaveEndpoint(EndpointInput{
+		Name:   "Redirect Attempt",
+		Format: "ssrf-override",
+		URL:    "https://notify.example/hook2",
+	})
+	if err != nil {
+		t.Fatalf("SaveEndpoint(ssrf-override): %v", err)
+	}
+	badRes, err := m.TestEndpoint(context.Background(), badView.ID)
+	if err != nil || badRes.OK {
+		t.Fatalf("TestEndpoint with mismatched URL = (%+v, %v), want delivery refused", badRes, err)
+	}
+	if len(doer.all()) != 1 {
+		t.Fatalf("SSRF override sent outbound request: %+v", doer.all())
+	}
+}

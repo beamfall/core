@@ -142,6 +142,8 @@ type Config struct {
 	// PollInterval is how often the emitter checks the outbox for new events.
 	// Zero defaults to defaultPollInterval.
 	PollInterval time.Duration
+	// Formatters holds optional custom webhook formatters alongside built-ins.
+	Formatters *FormatterRegistry
 }
 
 const (
@@ -217,6 +219,7 @@ type Emitter struct {
 	deliveries DeliveryRecorder
 	artwork    ArtworkSource
 	mailer     Mailer
+	formatters *FormatterRegistry
 }
 
 // New builds the emitter, or returns (nil, nil) when no endpoints are
@@ -263,6 +266,7 @@ func buildEmitter(cfg Config, events EventStore, client Doer, deadLetter DeadLet
 		now:        time.Now,
 		sleep:      sleepCtx,
 		mailer:     smtpMailer{},
+		formatters: cfg.Formatters,
 	}
 	e.deliveries, _ = deadLetter.(DeliveryRecorder)
 	if err := e.SetEndpoints(cfg.Endpoints); err != nil {
@@ -274,13 +278,13 @@ func buildEmitter(cfg Config, events EventStore, client Doer, deadLetter DeadLet
 // SetEndpoints validates and installs a new endpoint set. An invalid set
 // leaves the running endpoints unchanged.
 func (e *Emitter) SetEndpoints(endpoints []Endpoint) error {
-	if err := validateSet(endpoints); err != nil {
+	if err := validateSetWith(endpoints, e.formatters); err != nil {
 		return err
 	}
 	clients := make(map[string]endpointClient, len(endpoints))
 	installed := make([]Endpoint, 0, len(endpoints))
 	for _, ep := range endpoints {
-		allowLocal, _ := validateEndpoint(ep)
+		allowLocal, _ := validateEndpointWith(ep, e.formatters)
 		installed = append(installed, ep)
 		if e.injected != nil {
 			clients[ep.ID] = endpointClient{doer: e.injected, url: ep.URL, allowPrivate: ep.AllowPrivateNetwork}
@@ -302,13 +306,17 @@ func (e *Emitter) SetEndpoints(endpoints []Endpoint) error {
 // validateSet checks a whole endpoint set without installing it: unique IDs
 // and every endpoint valid.
 func validateSet(endpoints []Endpoint) error {
+	return validateSetWith(endpoints, nil)
+}
+
+func validateSetWith(endpoints []Endpoint, reg *FormatterRegistry) error {
 	seen := make(map[string]bool, len(endpoints))
 	for _, ep := range endpoints {
 		if seen[ep.ID] {
 			return ErrConfigDiagnostic
 		}
 		seen[ep.ID] = true
-		if _, err := validateEndpoint(ep); err != nil {
+		if _, err := validateEndpointWith(ep, reg); err != nil {
 			return ErrConfigDiagnostic
 		}
 	}
@@ -347,10 +355,14 @@ func (e *Emitter) client(ep Endpoint) (Doer, bool) {
 // validateEndpoint checks one endpoint and reports whether its destination
 // approves local address classes.
 func validateEndpoint(ep Endpoint) (bool, error) {
+	return validateEndpointWith(ep, nil)
+}
+
+func validateEndpointWith(ep Endpoint, reg *FormatterRegistry) (bool, error) {
 	if strings.TrimSpace(ep.ID) == "" || strings.TrimSpace(ep.URL) == "" {
 		return false, ErrConfigDiagnostic
 	}
-	format, ok := ParseFormat(string(ep.Format))
+	format, ok := reg.ParseFormat(string(ep.Format))
 	if !ok {
 		return false, ErrConfigDiagnostic
 	}
@@ -636,6 +648,32 @@ func (e *Emitter) sendNotification(ctx context.Context, ep Endpoint, n Notificat
 			return 0, ErrTransportDiagnostic
 		}
 		return 0, e.mailer.Send(ctx, ep, renderEmail(ep, n))
+	}
+	if custom, ok := e.formatters.Lookup(ep.format()); ok {
+		rendered, err := custom.Render(ep, n)
+		if err != nil {
+			return 0, ErrRequestDiagnostic
+		}
+		if rendered.URL != "" && rendered.URL != ep.URL {
+			return 0, ErrRequestDiagnostic
+		}
+		method := strings.TrimSpace(rendered.Method)
+		if method == "" {
+			method = http.MethodPost
+		}
+		header := http.Header{}
+		for key, value := range rendered.Headers {
+			header.Set(key, value)
+		}
+		if header.Get("Content-Type") == "" {
+			header.Set("Content-Type", "application/json")
+		}
+		return e.send(ctx, ep, outbound{
+			method: method,
+			url:    ep.URL,
+			header: header,
+			body:   rendered.Body,
+		})
 	}
 	out, err := renderNotification(ep, n)
 	if err != nil {

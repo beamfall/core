@@ -3,6 +3,7 @@ package webhook
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"mime/multipart"
@@ -10,6 +11,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -50,6 +52,123 @@ func ParseFormat(raw string) (Format, bool) {
 		}
 	}
 	return "", false
+}
+
+// RenderedRequest is the pure-data HTTP request produced by a custom Formatter.
+// The emitter binds delivery to the configured endpoint URL and rejects any
+// attempt to redirect delivery elsewhere.
+type RenderedRequest struct {
+	Method  string
+	URL     string
+	Headers map[string]string
+	Body    []byte
+}
+
+// Formatter renders a derived Notification into an outbound HTTP request for a
+// custom webhook format.
+type Formatter interface {
+	Format() Format
+	Render(ep Endpoint, n Notification) (RenderedRequest, error)
+}
+
+// FormatterRegistry holds custom webhook formatters alongside the built-in
+// formats.
+type FormatterRegistry struct {
+	mu         sync.RWMutex
+	formatters map[Format]Formatter
+	order      []Format
+}
+
+// NewFormatterRegistry creates an empty custom formatter registry.
+func NewFormatterRegistry() *FormatterRegistry {
+	return &FormatterRegistry{
+		formatters: map[Format]Formatter{},
+	}
+}
+
+// Register adds one custom Formatter, rejecting built-in collisions, invalid
+// format slugs, and duplicate registrations.
+func (r *FormatterRegistry) Register(f Formatter) error {
+	if r == nil || f == nil {
+		return errors.New("webhook formatter and registry must be non-nil")
+	}
+	raw := strings.TrimSpace(string(f.Format()))
+	if !validCustomFormatSlug(raw) {
+		return fmt.Errorf("invalid webhook format slug %q", f.Format())
+	}
+	id := Format(raw)
+	if _, builtin := ParseFormat(raw); builtin {
+		return fmt.Errorf("cannot override built-in webhook format %q", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.formatters == nil {
+		r.formatters = map[Format]Formatter{}
+	}
+	if _, exists := r.formatters[id]; exists {
+		return fmt.Errorf("duplicate webhook format %q", id)
+	}
+	r.formatters[id] = f
+	r.order = append(r.order, id)
+	return nil
+}
+
+// Lookup finds a custom formatter by Format. A nil registry answers false.
+func (r *FormatterRegistry) Lookup(f Format) (Formatter, bool) {
+	if r == nil {
+		return nil, false
+	}
+	id := Format(strings.ToLower(strings.TrimSpace(string(f))))
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	formatter, ok := r.formatters[id]
+	return formatter, ok
+}
+
+// ParseFormat resolves both built-in formats and registered custom formats.
+func (r *FormatterRegistry) ParseFormat(raw string) (Format, bool) {
+	if f, ok := ParseFormat(raw); ok {
+		return f, true
+	}
+	if r == nil {
+		return "", false
+	}
+	id := Format(strings.ToLower(strings.TrimSpace(raw)))
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.formatters[id]
+	if !ok {
+		return "", false
+	}
+	return id, true
+}
+
+// Formats lists built-in formats followed by custom formats in registration order.
+func (r *FormatterRegistry) Formats() []Format {
+	out := append([]Format(nil), Formats...)
+	if r == nil {
+		return out
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append(out, r.order...)
+}
+
+func validCustomFormatSlug(id string) bool {
+	if len(id) == 0 || len(id) > 32 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if i > 0 && c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // Derived event kinds. They are computed by the emitter from the event spine,

@@ -20,7 +20,7 @@ import (
 
 // configuredPush builds only the transports with credentials in the protected
 // secrets directory. Credentials and provider errors can contain secrets.
-func configuredPush(secrets secretFiles, logger *slog.Logger) (*push.Dispatcher, *push.ProtectedWebPush, string) {
+func configuredPush(secrets secretFiles, logger *slog.Logger, extra ...PushBackendHook) (*push.Dispatcher, *push.ProtectedWebPush, string) {
 	backends := map[push.PushPlatform]push.Backend{}
 	transport := &http.Transport{ForceAttemptHTTP2: true}
 	//io:ignore — handed to the internal/push backends; egress covered by egress-push-apns and egress-push-fcm.
@@ -82,6 +82,24 @@ func configuredPush(secrets secretFiles, logger *slog.Logger) (*push.Dispatcher,
 		if protected == nil {
 			publicKey = ""
 			logger.Warn("invalid Web Push credentials")
+		}
+	}
+	for _, hook := range extra {
+		if hook.Platform == "" || hook.New == nil {
+			continue
+		}
+		if _, exists := backends[hook.Platform]; exists {
+			continue
+		}
+		backend, err := hook.New(secrets, logger)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("custom push backend unavailable", "platform", string(hook.Platform))
+			}
+			continue
+		}
+		if backend != nil {
+			backends[hook.Platform] = backend
 		}
 	}
 	return push.NewDispatcher(backends), protected, publicKey

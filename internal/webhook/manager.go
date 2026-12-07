@@ -39,9 +39,10 @@ type ManagerOptions struct {
 	// manager from its settings.
 	Derive DeriveOptions
 	// Client and Mailer replace the default delivery transports (tests).
-	Client Doer
-	Mailer Mailer
-	Logger *slog.Logger
+	Client     Doer
+	Mailer     Mailer
+	Logger     *slog.Logger
+	Formatters []Formatter
 }
 
 // Endpoint problems reported to the console for an endpoint that is on disk
@@ -104,10 +105,11 @@ const maxNameRunes = 80
 // restart. Edits are serialized; each is validated in full before anything
 // is written, and the running set only changes after the file is saved.
 type Manager struct {
-	opts    ManagerOptions
-	logger  *slog.Logger
-	state   *FileDeadLetter
-	emitter *Emitter
+	opts       ManagerOptions
+	logger     *slog.Logger
+	state      *FileDeadLetter
+	emitter    *Emitter
+	formatters *FormatterRegistry
 
 	mu              sync.Mutex
 	file            fileConfig
@@ -129,6 +131,16 @@ func OpenManager(opts ManagerOptions) (*Manager, error) {
 	if opts.Secrets == nil || opts.Events == nil || opts.ConfigPath == "" || opts.StatePath == "" {
 		return nil, ErrConfigDiagnostic
 	}
+	formatters := NewFormatterRegistry()
+	for _, f := range opts.Formatters {
+		if f == nil {
+			continue
+		}
+		if err := formatters.Register(f); err != nil {
+			logger.Error("webhook formatter registration failed", "error", err)
+			return nil, ErrConfigDiagnostic
+		}
+	}
 	state, err := OpenDeadLetter(opts.StatePath)
 	if err != nil {
 		logger.Error("webhook state read failed", "error", err)
@@ -143,6 +155,7 @@ func OpenManager(opts ManagerOptions) (*Manager, error) {
 		opts:            opts,
 		logger:          logger,
 		state:           state,
+		formatters:      formatters,
 		file:            fc,
 		baseURL:         fc.PublicBaseURL,
 		unsyncedCreates: map[string]string{},
@@ -164,6 +177,7 @@ func OpenManager(opts ManagerOptions) (*Manager, error) {
 		BaseBackoff:  time.Duration(fc.BaseBackoffSeconds) * time.Second,
 		PollInterval: time.Duration(fc.PollIntervalMS) * time.Millisecond,
 		Endpoints:    running,
+		Formatters:   formatters,
 	}
 	em, err := buildEmitter(cfg, opts.Events, opts.Client, state, logger)
 	if err != nil {
@@ -212,8 +226,8 @@ func (m *Manager) resolve(fe fileEndpoint) (Endpoint, string) {
 		}
 		secret = []byte(value)
 	}
-	ep := fe.endpoint(secret)
-	if _, err := validateEndpoint(ep); err != nil {
+	ep := fe.endpointWith(secret, m.formatters)
+	if _, err := validateEndpointWith(ep, m.formatters); err != nil {
 		if len(secret) == 0 && needsSecret(ep) {
 			return Endpoint{}, ProblemSecretMissing
 		}
@@ -235,6 +249,14 @@ func needsSecret(ep Endpoint) bool {
 // Run drives the emitter until ctx is canceled.
 func (m *Manager) Run(ctx context.Context) { m.emitter.Run(ctx) }
 
+// Formats lists built-in and registered custom webhook formats.
+func (m *Manager) Formats() []Format {
+	if m == nil {
+		return NewFormatterRegistry().Formats()
+	}
+	return m.formatters.Formats()
+}
+
 func (m *Manager) publicBaseURL() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -253,7 +275,7 @@ func (m *Manager) Endpoints() []EndpointView {
 }
 
 func (m *Manager) view(fe fileEndpoint) EndpointView {
-	format, ok := ParseFormat(fe.Format)
+	format, ok := m.formatters.ParseFormat(fe.Format)
 	if !ok {
 		format = Format(fe.Format)
 	}
@@ -382,8 +404,8 @@ func (m *Manager) SaveEndpoint(in EndpointInput) (EndpointView, error) {
 	} else {
 		fe.PendingCreateKey = ""
 	}
-	ep := fe.endpoint([]byte(secret))
-	if _, err := validateEndpoint(ep); err != nil {
+	ep := fe.endpointWith([]byte(secret), m.formatters)
+	if _, err := validateEndpointWith(ep, m.formatters); err != nil {
 		return EndpointView{}, ErrConfigDiagnostic
 	}
 
@@ -407,7 +429,7 @@ func (m *Manager) SaveEndpoint(in EndpointInput) (EndpointView, error) {
 	if err != nil {
 		return EndpointView{}, err
 	}
-	if err := validateSet(running); err != nil {
+	if err := validateSetWith(running, m.formatters); err != nil {
 		return EndpointView{}, ErrConfigDiagnostic
 	}
 
@@ -537,7 +559,7 @@ func (m *Manager) purgeStaleSecretRefs(cfg fileConfig) {
 
 // buildFileEndpoint applies a console input over the saved endpoint.
 func (m *Manager) buildFileEndpoint(in EndpointInput, prior fileEndpoint, existing bool) (fileEndpoint, error) {
-	format, ok := ParseFormat(in.Format)
+	format, ok := m.formatters.ParseFormat(in.Format)
 	if !ok {
 		return fileEndpoint{}, ErrConfigDiagnostic
 	}

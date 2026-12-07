@@ -118,6 +118,13 @@ type ImageEnrich struct {
 	Flat    bool           `json:"flat"` // true → degenerate image, client uses shader-only fallback
 }
 
+// ImageAnalyzer derives still-image depth, saliency, and palette enrichment.
+// Composition wires an optional external/plugin implementation via
+// Service.SetImageAnalyzer.
+type ImageAnalyzer interface {
+	AnalyzeImage(ctx context.Context, path string) (ImageEnrich, error)
+}
+
 // ImageEnrichPath returns where a fingerprint's image-enrichment asset lives
 // (whether or not it exists yet).
 func (s *Service) ImageEnrichPath(fingerprint string) string {
@@ -183,6 +190,10 @@ func (s *Service) GenerateImageEnrich(ctx context.Context, id store.MediaID) err
 		// A failure to open it is an error, not a flat "analysed" marker.
 		if doc, err = s.analyzeEncryptedImage(media.LibraryID, file); err != nil {
 			return fmt.Errorf("reading encrypted image for %s: %w", id, err)
+		}
+	} else if s.imageAnalyzer != nil {
+		if doc, err = s.imageAnalyzer.AnalyzeImage(ctx, file.Path); err != nil {
+			return fmt.Errorf("analyzing image for %s: %w", id, err)
 		}
 	} else {
 		doc = analyzeImageFile(file.Path)

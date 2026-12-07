@@ -227,19 +227,24 @@ func TestIntegrationHostDepsMutationLoopPromotionTripwire(t *testing.T) {
 	if deps.Outbound == nil {
 		t.Fatal("IntegrationHostDeps must wire the hardened outbound policy proxy")
 	}
-	if wired := integrationWorkerMutationSeams(deps); len(wired) != 0 {
-		t.Fatalf("IntegrationHostDeps wired mutation seams %v; ADR-0125 requires loop containment before promotion", wired)
+	if wired := integrationWorkerMutationSeams(deps); len(wired) != 3 {
+		t.Fatalf("IntegrationHostDeps wired mutation seams = %v, want [Jobs Ingest FileMut]", wired)
 	}
 	if err := integrationWorkerMutationPromotionViolation(deps); err != nil {
 		t.Fatal(err)
 	}
 
-	grants := integrationGrantStore{st: st, declaredPermissions: []string{
-		integrationhost.PermPluginJob,
-		integrationhost.PermRequestIngest,
-		integrationhost.PermRequestFileMutation,
-		integrationhost.PermDeclaredOutbound,
-	}}
+	activeBinding := strings.Repeat("a", 64)
+	grants := integrationGrantStore{
+		st:              st,
+		manifestBinding: activeBinding,
+		declaredPermissions: []string{
+			integrationhost.PermPluginJob,
+			integrationhost.PermRequestIngest,
+			integrationhost.PermRequestFileMutation,
+			integrationhost.PermDeclaredOutbound,
+		},
+	}
 	for _, kind := range []string{
 		integrationhost.PermPluginJob,
 		integrationhost.PermRequestIngest,
@@ -251,16 +256,35 @@ func TestIntegrationHostDepsMutationLoopPromotionTripwire(t *testing.T) {
 		}, time.Now()); err != nil {
 			t.Fatalf("set grant %s: %v", kind, err)
 		}
+		if integrationhost.IsHighRisk(kind) {
+			if err := grants.SetGrantApprovalBinding(ctx, pluginID, kind, activeBinding); err != nil {
+				t.Fatalf("set grant approval binding %s: %v", kind, err)
+			}
+		}
 	}
 	host := integrationhost.NewHost(pluginID, deps, grants, nil)
-	if _, err := host.EnqueueJob(ctx, "kind", nil, time.Time{}); !errors.Is(err, integrationhost.ErrPermissionDenied) {
-		t.Fatalf("plugin-job with nil seam: want permission denied, got %v", err)
+	// Without a server-issued causation token, promoted mutation seams must still fail closed.
+	if _, err := host.EnqueueJob(ctx, "kind", nil, time.Time{}); err == nil {
+		t.Fatal("plugin-job without causation token must fail closed")
 	}
-	if err := host.RequestIngest(ctx, "lib"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
-		t.Fatalf("request-ingest with nil seam: want permission denied, got %v", err)
+	if err := host.RequestIngest(ctx, "lib"); err == nil {
+		t.Fatal("request-ingest without causation token must fail closed")
 	}
-	if err := host.RequestFileMutation(ctx, integrationhost.FileMutationRequest{Op: "move"}); !errors.Is(err, integrationhost.ErrPermissionDenied) {
-		t.Fatalf("request-file-mutation with nil seam: want permission denied, got %v", err)
+	if err := host.RequestFileMutation(ctx, integrationhost.FileMutationRequest{Op: "move"}); err == nil {
+		t.Fatal("request-file-mutation without causation token must fail closed")
+	}
+	// Dropping the CausationCap structural marker must fail closed with ErrPermissionDenied.
+	uncontainedDeps := deps
+	uncontainedDeps.Causation = nil
+	uncontainedHost := integrationhost.NewHost(pluginID, uncontainedDeps, grants, nil)
+	if _, err := uncontainedHost.EnqueueJob(ctx, "kind", nil, time.Time{}); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("plugin-job with nil causation: want permission denied, got %v", err)
+	}
+	if err := uncontainedHost.RequestIngest(ctx, "lib"); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("request-ingest with nil causation: want permission denied, got %v", err)
+	}
+	if err := uncontainedHost.RequestFileMutation(ctx, integrationhost.FileMutationRequest{Op: "move"}); !errors.Is(err, integrationhost.ErrPermissionDenied) {
+		t.Fatalf("request-file-mutation with nil causation: want permission denied, got %v", err)
 	}
 	outboundToken, err := deps.Causation.TokenFor(t.Name(), time.Now())
 	if err != nil {
