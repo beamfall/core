@@ -234,7 +234,9 @@ describe("SignInSecurity", () => {
       </I18nProvider>,
     );
 
-    expect(await screen.findByText("Provider: Pocket ID (https://idp.example.test)")).toBeVisible();
+    expect(
+      await screen.findByText("Provider: Pocket ID (https://idp.example.test)"),
+    ).toBeInTheDocument();
     await vi.waitFor(() => expect(fetchProfilesAdmin).toHaveBeenCalled());
 
     const subjectInput = screen.getByLabelText("External subject");

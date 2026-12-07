@@ -41,6 +41,13 @@ export const setupStrings = {
     setupSecurityStrictDetail:
       "Only paired devices can sign in. To recover, run beamfall pairing-code on the server.",
     setupSecurityRecommended: "Recommended",
+    oidcSignInWith: "Sign in with {provider}",
+    oidcErrorNotLinked: "This SSO identity is not linked to a Beamfall profile yet.",
+    oidcErrorDisabled: "The linked Beamfall profile is disabled.",
+    oidcErrorExpired: "Sign-in timed out. Start again.",
+    oidcErrorRefused: "The identity provider declined sign-in.",
+    oidcErrorUnconfigured: "Single sign-on is not configured on this server.",
+    oidcErrorFailed: "Single sign-on failed. Try again.",
   },
   fr: {
     setupBrandSuffix: "Configuration du serveur",
@@ -86,6 +93,13 @@ export const setupStrings = {
     setupSecurityStrictDetail:
       "Seuls les appareils jumelés peuvent se connecter. Pour récupérer l’accès, exécutez beamfall pairing-code sur le serveur.",
     setupSecurityRecommended: "Recommandé",
+    oidcSignInWith: "Se connecter avec {provider}",
+    oidcErrorNotLinked: "Cette identité SSO n’est pas encore associée à un profil Beamfall.",
+    oidcErrorDisabled: "Le profil Beamfall associé est désactivé.",
+    oidcErrorExpired: "La connexion a expiré. Recommencez.",
+    oidcErrorRefused: "Le fournisseur d’identité a refusé la connexion.",
+    oidcErrorUnconfigured: "L’authentification unique n’est pas configurée sur ce serveur.",
+    oidcErrorFailed: "Échec de l’authentification unique. Réessayez.",
   },
   de: {
     setupBrandSuffix: "Server-Einrichtung",
@@ -132,6 +146,13 @@ export const setupStrings = {
     setupSecurityStrictDetail:
       "Nur gekoppelte Geräte können sich anmelden. Zur Wiederherstellung führe beamfall pairing-code auf dem Server aus.",
     setupSecurityRecommended: "Empfohlen",
+    oidcSignInWith: "Mit {provider} anmelden",
+    oidcErrorNotLinked: "Diese SSO-Identität ist noch keinem Beamfall-Profil zugeordnet.",
+    oidcErrorDisabled: "Das zugeordnete Beamfall-Profil ist deaktiviert.",
+    oidcErrorExpired: "Die Anmeldung ist abgelaufen. Bitte neu starten.",
+    oidcErrorRefused: "Der Identitätsanbieter hat die Anmeldung abgelehnt.",
+    oidcErrorUnconfigured: "Single Sign-On ist auf diesem Server nicht konfiguriert.",
+    oidcErrorFailed: "Single Sign-On fehlgeschlagen. Bitte erneut versuchen.",
   },
   es: {
     setupBrandSuffix: "Configuración del servidor",
@@ -177,6 +198,13 @@ export const setupStrings = {
     setupSecurityStrictDetail:
       "Solo los dispositivos emparejados pueden iniciar sesión. Para recuperar el acceso, ejecuta beamfall pairing-code en el servidor.",
     setupSecurityRecommended: "Recomendado",
+    oidcSignInWith: "Iniciar sesión con {provider}",
+    oidcErrorNotLinked: "Esta identidad SSO aún no está vinculada a un perfil de Beamfall.",
+    oidcErrorDisabled: "El perfil de Beamfall vinculado está desactivado.",
+    oidcErrorExpired: "El inicio de sesión caducó. Inténtalo de nuevo.",
+    oidcErrorRefused: "El proveedor de identidad rechazó el inicio de sesión.",
+    oidcErrorUnconfigured: "El inicio de sesión único no está configurado en este servidor.",
+    oidcErrorFailed: "Error de inicio de sesión único. Inténtalo de nuevo.",
   },
   pt: {
     setupBrandSuffix: "Configuração do servidor",
@@ -220,5 +248,12 @@ export const setupStrings = {
     setupSecurityStrictDetail:
       "Somente dispositivos pareados podem entrar. Para recuperar o acesso, execute beamfall pairing-code no servidor.",
     setupSecurityRecommended: "Recomendado",
+    oidcSignInWith: "Entrar com {provider}",
+    oidcErrorNotLinked: "Esta identidade SSO ainda não está vinculada a um perfil Beamfall.",
+    oidcErrorDisabled: "O perfil Beamfall vinculado está desativado.",
+    oidcErrorExpired: "O login expirou. Tente novamente.",
+    oidcErrorRefused: "O provedor de identidade recusou o login.",
+    oidcErrorUnconfigured: "O login único não está configurado neste servidor.",
+    oidcErrorFailed: "Falha no login único. Tente novamente.",
   },
 } as const;
