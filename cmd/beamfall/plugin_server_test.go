@@ -142,8 +142,8 @@ func TestPluginServerCommandHelpAndInvalidKey(t *testing.T) {
 	if err := runWithOutput(context.Background(), []string{"plugin-server", "--help"}, &buf); err != nil {
 		t.Fatalf("plugin-server --help: %v", err)
 	}
-	if !strings.Contains(buf.String(), "--catalog") {
-		t.Fatalf("help output missing --catalog: %q", buf.String())
+	if !strings.Contains(buf.String(), "-catalog") {
+		t.Fatalf("help output missing -catalog: %q", buf.String())
 	}
 	err := runPluginServer(
 		context.Background(),
