@@ -39,6 +39,7 @@ var archWhitelist = map[string][]string{
 	"hostmetrics":       {},                                                     // leaf; in-memory one-hour ring of host CPU, memory and this server's own network traffic for the console (CORE-1195), stdlib only, never persisted or sent off the server
 	"redact":            {},                                                     // leaf; log-text redaction shared by jobs and logtail (CORE-1716), stdlib only
 	"chapters":          {},                                                     // leaf; chapter lists from fetched chapters documents and from timestamps in item descriptions (CORE-2965), stdlib only
+	"lanorigin":         {},                                                     // leaf; dormant host-enrolled LAN stream bindings (CORE-250), stdlib only, no internal deps
 	"livesource":        {},                                                     // leaf; lineup and Schedule Slot normalization and now/next for the ADR-0244 live-source seam (CORE-3772), stdlib only
 	"liveguide":         {"store", "jobs", "livesource", "redact"},              // ADR-0244 D2/D3 guide refresh job (CORE-3773): pulls lineup and schedule through a consumer-side Provider seam and writes them through store; provider errors are logged redacted
 	"lyrics":            {},                                                     // leaf; local lyric reads (LRC and plain sidecars, ID3v2 SYLT/USLT) for the mediaLyrics graph read (CORE-1638), stdlib only

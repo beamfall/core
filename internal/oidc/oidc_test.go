@@ -315,6 +315,7 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 		t.Fatalf("ed25519: %v", err)
 	}
 
+	var nowMu sync.RWMutex
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	var jwksMu sync.RWMutex
 	jwksEntries := []jwkEntry{
@@ -353,7 +354,11 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 		MinRefreshInterval: 30 * time.Second,
 		ClockSkew:          time.Minute,
 		Client:             srv.Client(),
-		Clock:              func() time.Time { return now },
+		Clock: func() time.Time {
+			nowMu.RLock()
+			defer nowMu.RUnlock()
+			return now
+		},
 	})
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
@@ -435,6 +440,9 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 			t.Fatalf("%s: got err=%v, want %v", tc.name, err, tc.wantErr)
 		}
 	}
+	if fetches := jwksFetches.Load(); fetches != 2 {
+		t.Fatalf("expected 2 JWKS fetches after unknown-kid rate limit, got %d", fetches)
+	}
 
 	// Valid multi-audience with matching azp succeeds.
 	if _, err := verifier.VerifyIDToken(context.Background(), signTestJWT(t, "EdDSA", "ed-1", nil, multiAudWithAzp, edPriv), "nonce-abc"); err != nil {
@@ -453,6 +461,10 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 	})
 	jwksMu.Unlock()
 
+	nowMu.Lock()
+	now = now.Add(time.Minute)
+	nowMu.Unlock()
+
 	rotatedTok := signTestJWT(t, "EdDSA", "ed-2", nil, baseClaims, edPriv2)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -466,8 +478,8 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 	}
 	wg.Wait()
 
-	if fetches := jwksFetches.Load(); fetches != 2 {
-		t.Fatalf("expected exactly 2 JWKS fetches after rotation with rate limit, got %d", fetches)
+	if fetches := jwksFetches.Load(); fetches != 3 {
+		t.Fatalf("expected 3 JWKS fetches after rotation with rate limit, got %d", fetches)
 	}
 
 	// Subsequent unknown kid within cooldown does not trigger another fetch.
@@ -475,8 +487,8 @@ func TestVerifierAlgorithmsAndSecurity(t *testing.T) {
 	if _, err := verifier.VerifyIDToken(context.Background(), unknownTok, "nonce-abc"); !errors.Is(err, ErrUnknownKeyID) {
 		t.Fatalf("expected ErrUnknownKeyID, got %v", err)
 	}
-	if fetches := jwksFetches.Load(); fetches != 2 {
-		t.Fatalf("rate-limit should keep JWKS fetches at 2, got %d", fetches)
+	if fetches := jwksFetches.Load(); fetches != 3 {
+		t.Fatalf("rate-limit should keep JWKS fetches at 3, got %d", fetches)
 	}
 }
 

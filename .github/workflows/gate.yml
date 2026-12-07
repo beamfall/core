@@ -242,10 +242,11 @@ jobs:
         run: |
           set -o pipefail
           log="${RUNNER_TEMP}/gate-race.log"
-          if make gate-race 2>&1 | tee "$log"; then
+          rc=0
+          make gate-race 2>&1 | tee "$log" || rc=$?
+          if [ "$rc" -eq 0 ]; then
             exit 0
           fi
-          rc=$?
           {
             echo "### gate-race failure summary"
             echo '```'
@@ -332,10 +333,11 @@ jobs:
         run: |
           set -o pipefail
           log="${RUNNER_TEMP}/gate-race-promoted-${{ matrix.shard }}.log"
-          if script/race-test.sh short 2>&1 | tee "$log"; then
+          rc=0
+          script/race-test.sh short 2>&1 | tee "$log" || rc=$?
+          if [ "$rc" -eq 0 ]; then
             exit 0
           fi
-          rc=$?
           {
             echo "### race-promoted shard ${{ matrix.shard }} failure summary"
             echo '```'

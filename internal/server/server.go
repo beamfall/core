@@ -22,6 +22,7 @@ import (
 	"path"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1343,6 +1344,12 @@ type playerPartyMediaStore interface {
 func (s *Server) rejectMissingPlayerDisplayCapability(w http.ResponseWriter, r *http.Request, scope auth.Scope) bool {
 	if !scope.IsPlayerBound() || scope.HasClientCapability(string(capabilities.CapabilityPlayerDisplay)) {
 		return false
+	}
+	if _, hasCtxCaps := auth.ClientCapabilitiesFromContext(r.Context()); !hasCtxCaps && s.compat != nil {
+		if allowed, _, record := s.compatAuthorize(r, scope); allowed && record.DecisionID != "" &&
+			slices.Contains(record.Contract.RequestedCapabilities, string(capabilities.CapabilityPlayerDisplay)) {
+			return false
+		}
 	}
 	writeJSON(w, http.StatusForbidden, map[string]any{
 		"error":  "update required",
