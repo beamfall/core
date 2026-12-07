@@ -407,6 +407,13 @@ func validateInventoryEntry(entry InventoryEntry) (Bundle, error) {
 }
 
 func decodeInventoryBundle(raw []byte) (Bundle, error) {
+	if IsBFP(raw) {
+		pkg, err := ParseBFP(raw)
+		if err != nil {
+			return Bundle{}, err
+		}
+		return pkg.Bundle, nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	var bundle Bundle
@@ -420,6 +427,41 @@ func decodeInventoryBundle(raw []byte) (Bundle, error) {
 		return Bundle{}, err
 	}
 	return bundle, nil
+}
+
+// ActiveWASMModule holds one SDK-compatible verified WASI plugin package from
+// the active dynamic inventory.
+type ActiveWASMModule struct {
+	Bundle    Bundle
+	Manifest  BFPManifest
+	WasmBytes []byte
+}
+
+// ActiveWASMModules returns verified WASI modules from the active dynamic
+// inventory whose declared Bundle SDK range is compatible with sdk.Version.
+func (i *Inventory) ActiveWASMModules() ([]ActiveWASMModule, error) {
+	modules := make([]ActiveWASMModule, 0)
+	for _, entry := range i.active.Entries {
+		if !IsBFP(entry.Artifact) {
+			continue
+		}
+		pkg, err := ParseBFP(entry.Artifact)
+		if err != nil {
+			return nil, err
+		}
+		if pkg.Manifest.Runtime != BFPRuntimeWasmWASIV1 {
+			continue
+		}
+		if !sdk.CompatibleWithSDK(pkg.Bundle, sdk.Version) {
+			continue
+		}
+		modules = append(modules, ActiveWASMModule{
+			Bundle:    pkg.Bundle,
+			Manifest:  pkg.Manifest,
+			WasmBytes: pkg.WasmBytes,
+		})
+	}
+	return modules, nil
 }
 
 // requireEmbeddedSDK rejects a bundle whose SDK range excludes the embedded

@@ -9,6 +9,7 @@ import {
   fetchConsoleConfig,
   fetchLibraries,
   fetchPluginCatalog,
+  fetchPluginConfig,
   fetchPluginRegistries,
   installPluginFromCatalog,
   removeInstalledPlugin,
@@ -29,6 +30,7 @@ vi.mock("@/lib/graphql", () => ({
   fetchConsoleConfig: vi.fn(),
   fetchLibraries: vi.fn(),
   fetchPluginCatalog: vi.fn(),
+  fetchPluginConfig: vi.fn(),
   fetchPluginRegistries: vi.fn(),
   installPluginFromCatalog: vi.fn(),
   removeInstalledPlugin: vi.fn(),
@@ -187,6 +189,7 @@ beforeEach(() => {
   vi.mocked(fetchConsoleConfig).mockReset();
   vi.mocked(graphql).mockReset();
   vi.mocked(setPluginActive).mockReset();
+  vi.mocked(fetchPluginConfig).mockReset();
   vi.mocked(setPluginConfig).mockReset();
   vi.mocked(uninstallPluginData).mockReset();
   vi.mocked(fetchPluginRegistries).mockReset();
@@ -1405,5 +1408,91 @@ describe("Dynamic addon system controls", () => {
     await user.click(within(dialog).getByRole("button", { name: "Rollback (2)" }));
     await waitFor(() => expect(rollbackPlugin).toHaveBeenCalledWith(true));
   });
+
+  it("supports scoped config switching, conditional visibility, and override reset", async () => {
+    const user = userEvent.setup();
+    const scopedPlugin: PluginStandingFixture = {
+      ...activePlugin,
+      config: [
+        {
+          name: "mode",
+          type: "text",
+          label: "Mode",
+          required: false,
+          default: "auto",
+          value: "auto",
+          configured: false,
+          scopes: ["server", "library"],
+        },
+        {
+          name: "customTag",
+          type: "text",
+          label: "Custom tag",
+          required: false,
+          default: "",
+          value: "",
+          configured: false,
+          scopes: ["server", "library"],
+          visibleWhen: { field: "mode", equals: "custom" },
+          advanced: true,
+        },
+      ],
+    };
+    mockConsoleConfig({
+      ...config,
+      plugins: [scopedPlugin],
+    });
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false },
+    ]);
+    vi.mocked(fetchPluginConfig).mockResolvedValue({
+      pluginID: "studio-meta",
+      scope: "library",
+      scopeID: "lib-1",
+      fields: [
+        {
+          name: "mode",
+          type: "text",
+          label: "Mode",
+          required: false,
+          default: "auto",
+          value: "custom",
+          configured: true,
+          scopes: ["server", "library"],
+          effectiveSource: "library",
+          inheritedValue: "auto",
+          overridden: true,
+        },
+        {
+          name: "customTag",
+          type: "text",
+          label: "Custom tag",
+          required: false,
+          default: "",
+          value: "vip",
+          configured: true,
+          scopes: ["server", "library"],
+          visibleWhen: { field: "mode", equals: "custom" },
+          advanced: true,
+          effectiveSource: "library",
+          overridden: true,
+        },
+      ],
+    });
+
+    renderPanel();
+    await openDetails();
+    expect(screen.queryByLabelText("Custom tag")).not.toBeInTheDocument();
+
+    const scopeTrigger = await screen.findByLabelText("Scope");
+    await user.click(scopeTrigger);
+    await user.click(await screen.findByRole("option", { name: "Home Archive" }));
+
+    await waitFor(() =>
+      expect(fetchPluginConfig).toHaveBeenCalledWith("studio-meta", "library", "lib-1", expect.any(AbortSignal)),
+    );
+    expect(await screen.findByLabelText("Custom tag")).toBeInTheDocument();
+  });
 });
+
 

@@ -57,6 +57,7 @@ import (
 	"github.com/beamfall/core/internal/playback"
 	"github.com/beamfall/core/internal/playback/subtitleingest"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/proxytee"
 	"github.com/beamfall/core/internal/push"
 	"github.com/beamfall/core/internal/qbittorrent"
@@ -118,10 +119,13 @@ type App struct {
 	// no worker artifact is installed (the runtime is dormant — opt-in, like the
 	// webhook/scrobble plugins). When non-nil, Run supervises each installed
 	// worker out-of-process under the shared jobs lifecycle.
-	integration *integrationManager
-	logger      *slog.Logger
-	setupToken  string
-	jobWake     *jobWake
+	integration     *integrationManager
+	wasmHost        *wasmrt.Host
+	wasmConfigUnsub func()
+	configBus       *plugin.ConfigChangeBus
+	logger          *slog.Logger
+	setupToken      string
+	jobWake         *jobWake
 	// jobClaimSafetyInterval discovers jobs persisted outside this process. Local
 	// enqueue seams wake claimers immediately; the poll is deliberately slower
 	// so idle workers do not continuously query an empty queue.
@@ -407,6 +411,12 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		_ = st.Close()
 		return nil, err
 	}
+	configBus := plugin.NewConfigChangeBus()
+	wasmHost, wasmConfigUnsub, err := initWASMHost(ctx, inventory, plugins, st, configBus, logger)
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
 	var mediaFieldSearchPolicies []store.MediaFieldSearchPolicy
 	for _, id := range plugins.IDs() {
 		bundle, _ := plugins.Bundle(id)
@@ -656,6 +666,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Hook implementations live in first-party plugin modules; Core only wires
 	// hooks for bundles admitted by plugin.NewRegistry above.
 	parsers := scanParsers(executablePlugins, hooks.Parsers)
+	parsers = mergeWASMScanParsers(parsers, wasmHost, logger)
 	// Composed-picture renditions: parsers that describe a picture
 	// for picture-less Media, discovered by their optional method.
 	composers := newPictureComposers(st, parsers)
@@ -1004,6 +1015,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	identifyService.SetFingerprints(st)
 	identifyService.SetMediaTitles(parserMediaTitles{store: st, parsers: parsers})
 	registerIdentifyScorers(identifyService, executablePlugins, hooks.IdentifyScorers)
+	registerWASMIdentifyScorers(identifyService, wasmHost, logger)
 	// Wire PIPE-1's scan-time pipeline: the Unmatched queue (below-threshold
 	// parking) + the FREEZE-3 import match-pin (rescan respects an operator fix),
 	// then hand the configured service to the scan adapter created above.
@@ -1476,6 +1488,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		return edges
 	})
 	graphHandler := graph.NewHandler(manifests, authService, st, plugins, graphOptions)
+	graphHandler.SetConfigChangeBus(configBus)
 	if lp := activeLyricsProviders(executablePlugins, hooks.LyricsProviders); len(lp) > 0 {
 		graphHandler.SetLyricsProviders(lp...)
 	}
@@ -1671,7 +1684,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// outbox the SSE surface reads, plus derived notifications (Media added,
 	// playback, sign-ins, devices). Owners manage endpoints in the console;
 	// with none configured the emitter idles.
-	webhookManager, err := buildWebhookManager(cfg, st, artworkService, libEncryptManager, logger, activeWebhookFormatters(executablePlugins, hooks.WebhookFormatters)...)
+	webhookFormatters := append([]webhook.Formatter(nil), activeWebhookFormatters(executablePlugins, hooks.WebhookFormatters)...)
+	webhookFormatters = append(webhookFormatters, wasmWebhookFormatters(wasmHost)...)
+	webhookManager, err := buildWebhookManager(cfg, st, artworkService, libEncryptManager, logger, webhookFormatters...)
 	if err != nil {
 		return nil, err
 	}
@@ -1710,8 +1725,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if err != nil {
 		return nil, err
 	}
+	var actionFallback integrationhost.ActionRunner
 	if integrationMgr != nil {
 		integrationMgr.setArtworkWriter(artworkService)
+		actionFallback = integrationMgr
+	}
+	if wasmHost != nil {
+		actionRunner := &compositeActionRunner{wasm: wasmHost, fallback: actionFallback}
+		graphHandler.SetIntegrationActionRunner(actionRunner)
+		workerActionRunner.Store(&integrationActionRunnerHolder{runner: actionRunner})
+	} else if integrationMgr != nil {
 		graphHandler.SetIntegrationActionRunner(integrationMgr)
 		workerActionRunner.Store(&integrationActionRunnerHolder{runner: integrationMgr})
 	}
@@ -1801,6 +1824,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		webhook:                webhookManager,
 		scrobble:               scrobbleDispatcher,
 		integration:            integrationMgr,
+		wasmHost:               wasmHost,
+		wasmConfigUnsub:        wasmConfigUnsub,
+		configBus:              configBus,
 		logger:                 logger,
 		setupToken:             setupToken,
 		jobWake:                jobWake,
@@ -2180,6 +2206,15 @@ func (a *App) checkpointRuntimeState() error {
 	if a.proxyTee != nil {
 		if closeErr := a.proxyTee.Close(); closeErr != nil {
 			a.logger.Warn("proxy archive root close failed", "error", closeErr)
+			err = errors.Join(err, closeErr)
+		}
+	}
+	if a.wasmConfigUnsub != nil {
+		a.wasmConfigUnsub()
+	}
+	if a.wasmHost != nil {
+		if closeErr := a.wasmHost.Close(context.Background()); closeErr != nil {
+			a.logger.Warn("WASM plugin host close failed", "error", closeErr)
 			err = errors.Join(err, closeErr)
 		}
 	}

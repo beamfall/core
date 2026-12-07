@@ -638,3 +638,45 @@ func TestInventoryStageRemoveAndRollbackHistory(t *testing.T) {
 		t.Fatalf("Apply after StageRollback = (%v, %v, %v)", bundleIDs(bundles), applied, err)
 	}
 }
+
+func TestInventoryZeroCompiledBundlesLoadsDynamicBFP(t *testing.T) {
+	dir := t.TempDir()
+	addon := inventoryBundle("dynamic-bfp")
+	bfpBytes, err := BuildBFP(addon, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inv.Stage(sideloadRequest(t, addon, bfpBytes)); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := OpenInventory(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restarted.Apply()
+	if err != nil || !applied {
+		t.Fatalf("Apply() with zero builtins = (%v, %v, %v)", bundleIDs(bundles), applied, err)
+	}
+	standings, err := restarted.ActiveStandings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := NewInventoryRegistry(bundles, nil, standings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.Bundle("dynamic-bfp"); !ok {
+		t.Fatal("expected dynamic-bfp bundle in zero-builtin registry")
+	}
+	builtins, err := NewBuiltinRegistry(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(builtins.IDs()) != 0 {
+		t.Fatalf("expected 0 builtin IDs, got %v", builtins.IDs())
+	}
+}

@@ -423,6 +423,9 @@ func decodeArtifactPayload(encoded string) ([]byte, error) {
 	if raw, err := base64.StdEncoding.DecodeString(encoded); err == nil {
 		return raw, nil
 	}
+	if raw, err := base64.RawStdEncoding.DecodeString(encoded); err == nil {
+		return raw, nil
+	}
 	return base64.RawURLEncoding.DecodeString(encoded)
 }
 

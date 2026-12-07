@@ -410,6 +410,7 @@ var resultTypes = map[string]any{
 	"setpluginactive":                    ConsoleConfigInfo{},
 	"uninstallplugindata":                UninstallPluginDataResult{},
 	"setpluginconfig":                    ConsoleConfigInfo{},
+	"pluginconfig":                       PluginScopedConfigInfo{},
 	"pluginworker":                       PluginWorkerInfo{},
 	"approvepluginpermission":            PluginWorkerInfo{},
 	"setpluginoutboundorigin":            PluginWorkerInfo{},

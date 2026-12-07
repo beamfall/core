@@ -48,6 +48,9 @@ type LibrarySummary struct {
 	// the wire so older payloads stay valid. A client draws its own
 	// placeholder for a name it does not know.
 	Icon string `json:"icon,omitempty"`
+	// Surfaces forwards plugin-declared declarative surface templates mapped to
+	// closed host primitives; omitted when empty.
+	Surfaces []plugin.SurfaceSpec `json:"surfaces,omitempty"`
 }
 
 // NavigationNode is an allowlisted navigation entry. Title is a locale map
@@ -89,6 +92,10 @@ type Section struct {
 	ID                    string              `json:"id"`
 	Kind                  string              `json:"kind"`
 	Title                 plugin.LocaleString `json:"title"`
+	Subtitle              plugin.LocaleString `json:"subtitle,omitempty"`
+	CardStyle             string              `json:"cardStyle,omitempty"`
+	Limit                 int                 `json:"limit,omitempty"`
+	HideWhenEmpty         bool                `json:"hideWhenEmpty,omitempty"`
 	ArtworkSlot           string              `json:"artworkSlot"`
 	Source                SourceSpec          `json:"source"`
 	ProgressFilter        string              `json:"progressFilter,omitempty"`
@@ -242,6 +249,9 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 			if bundle, ok := s.plugins.Bundle(plugin.ID(*library.PluginID)); ok {
 				summary.Accent = bundle.Accent
 				summary.StoreSensitivity = bundle.StoreSensitivity
+				if len(bundle.Surfaces) > 0 {
+					summary.Surfaces = append([]plugin.SurfaceSpec(nil), bundle.Surfaces...)
+				}
 				declaredIcon = bundle.LibraryDefaults.Icon
 				mediaClasses = bundle.MediaClasses
 				for _, layout := range BundleLayouts(bundle) {
@@ -639,6 +649,10 @@ func BundleLayouts(bundle plugin.Bundle) []Layout {
 				ID:                    section.ID,
 				Kind:                  section.Kind,
 				Title:                 section.Title,
+				Subtitle:              section.Subtitle,
+				CardStyle:             section.CardStyle,
+				Limit:                 section.Limit,
+				HideWhenEmpty:         section.HideWhenEmpty,
 				ArtworkSlot:           section.ArtworkSlot,
 				ProgressFilter:        section.ProgressFilter,
 				ProgressFilterOptions: section.ProgressFilterOptions,

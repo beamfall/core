@@ -672,6 +672,9 @@ type Handler struct {
 	// addonManager manages dynamic plugin registries, verified installs,
 	// confirmed sideloads, removal staging, and rollback history.
 	addonManager *plugin.AddonManager
+	// configChangeBus notifies in-process plugin runtimes when scoped plugin
+	// config values are persisted or cleared.
+	configChangeBus *plugin.ConfigChangeBus
 	// scraperCredentialInvalidator clears runtime auth caches after an AuthRef
 	// rotates or is disabled. The scrape engine caches login-bearer tokens by
 	// endpoint+AuthRef; mutation success must make old tokens stop being reused.
@@ -801,6 +804,11 @@ func (h *Handler) SetOfflinePacks(svc OfflinePackService) {
 // rollback manager on Handler.
 func (h *Handler) SetAddonManager(mgr *plugin.AddonManager) {
 	h.addonManager = mgr
+}
+
+// SetConfigChangeBus wires the live plugin config change bus on Handler.
+func (h *Handler) SetConfigChangeBus(bus *plugin.ConfigChangeBus) {
+	h.configChangeBus = bus
 }
 
 // PushRegistrar is the device-push-token registration seam (ADR-0039 §2.5 /
@@ -7622,6 +7630,7 @@ var queryFields = map[string]bool{
 	"consoleconfig":          true,
 	"pluginregistries":       true,
 	"plugincatalog":          true,
+	"pluginconfig":           true,
 	"pluginworker":           true,
 	"updatestatus":           true,
 	"transcodeconfig":        true,
@@ -8056,6 +8065,7 @@ var adminFields = map[string]bool{
 	"setconsoleconfig":          true,
 	"setpluginactive":           true,
 	"uninstallplugindata":       true,
+	"pluginconfig":              true,
 	"setpluginconfig":           true,
 	"pluginworker":              true,
 	"approvepluginpermission":   true,

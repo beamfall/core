@@ -702,6 +702,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "refresh", Kind: "boolean", Optional: true},
 		{Name: "registryID", Kind: "string", Optional: true},
 	},
+	"pluginconfig": {
+		{Name: "pluginID", Kind: "string"},
+		{Name: "scope", Kind: "string", Optional: true},
+		{Name: "scopeID", Kind: "string", Optional: true},
+	},
 	"pluginregistries": {},
 	"pluginworker": {
 		{Name: "actionID", Kind: "string", Optional: true},
@@ -1146,6 +1151,8 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setpluginconfig": {
 		{Name: "clear", Kind: "list", Optional: true},
 		{Name: "pluginID", Kind: "string"},
+		{Name: "scope", Kind: "string", Optional: true},
+		{Name: "scopeID", Kind: "string", Optional: true},
 		{Name: "values", Kind: "object", Optional: true},
 	},
 	"setpluginoutboundorigin": {

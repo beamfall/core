@@ -26,7 +26,7 @@ import (
 
 const (
 	registryConfigSchemaVersion = 1
-	maxArtifactDownloadBytes    = 16 << 20
+	maxArtifactDownloadBytes    = MaxBFPArchiveBytes
 	maxEnvelopeDownloadBytes    = 256 << 10
 )
 
@@ -79,6 +79,7 @@ type InstalledAddonInfo struct {
 	Provenance     PluginProvenance `json:"provenance"`
 	TrustState     PluginTrustState `json:"trustState"`
 	Executable     bool             `json:"executable"`
+	HasWASM        bool             `json:"hasWASM,omitempty"`
 	Staged         bool             `json:"staged"`
 }
 
@@ -694,6 +695,7 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 			Provenance:     entry.Provenance,
 			TrustState:     entry.Trust.State,
 			Executable:     false,
+			HasWASM:        artifactHasWASM(entry.Artifact),
 			Staged:         staged,
 		})
 	}
@@ -715,6 +717,7 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 				Provenance:     entry.Provenance,
 				TrustState:     entry.Trust.State,
 				Executable:     false,
+				HasWASM:        artifactHasWASM(entry.Artifact),
 				Staged:         true,
 			})
 		}
@@ -724,6 +727,14 @@ func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
 		return strings.Compare(a.PluginID, b.PluginID)
 	})
 	return out, nil
+}
+
+func artifactHasWASM(raw []byte) bool {
+	if !IsBFP(raw) {
+		return false
+	}
+	pkg, err := ParseBFP(raw)
+	return err == nil && pkg.Manifest.Runtime == BFPRuntimeWasmWASIV1
 }
 
 func (m *AddonManager) installationIndex() (map[string]string, map[string]bool) {

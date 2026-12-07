@@ -1,0 +1,449 @@
+package wasmrt
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/pluginserver"
+	sdk "github.com/beamfall/plugin-sdk"
+	"github.com/beamfall/plugin-sdk/catalogindex"
+)
+
+var (
+	compiledSampleOnce sync.Once
+	compiledSampleWASM []byte
+	compiledSampleErr  error
+)
+
+func compileSamplePluginWASM(t *testing.T) []byte {
+	t.Helper()
+	compiledSampleOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "wasmrt-sample-*")
+		if err != nil {
+			compiledSampleErr = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		outPath := filepath.Join(dir, "plugin.wasm")
+		srcPath := filepath.Join("testdata", "sampleplugin", "main.go")
+		cmd := exec.Command("go", "build", "-o", outPath, srcPath)
+		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			compiledSampleErr = errors.New("compile wasip1/wasm guest: " + err.Error() + "\n" + string(out))
+			return
+		}
+		compiledSampleWASM, compiledSampleErr = os.ReadFile(outPath)
+	})
+	if compiledSampleErr != nil {
+		t.Fatal(compiledSampleErr)
+	}
+	return compiledSampleWASM
+}
+
+func testWASMBundle(id string) plugin.Bundle {
+	return plugin.Bundle{
+		ID:           sdk.ID(id),
+		DisplayName:  plugin.L("Sample WASM Addon"),
+		MediaLabel:   plugin.L("Entry"),
+		MediaClasses: []string{"video"},
+		Version:      "1.0.0",
+		SDKFloor:     sdk.Version,
+		SDKCeiling:   sdk.Version,
+		Layouts: []sdk.LayoutSpec{
+			{ID: "home", Role: "browse"},
+		},
+	}
+}
+
+func signTestEnvelope(
+	t *testing.T,
+	pluginID, version, digestHex string,
+	authorKeyID string, authorPriv ed25519.PrivateKey,
+	regKeyID string, regPriv ed25519.PrivateKey,
+	checksVersion string,
+) []byte {
+	t.Helper()
+	issuedAt := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
+	manifestObj := map[string]any{
+		"artifact_sha256": digestHex,
+		"author_key_id":   authorKeyID,
+		"issued_at":       issuedAt,
+		"plugin_id":       pluginID,
+		"version":         version,
+	}
+	canonM, err := json.Marshal(manifestObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var genericManifest any
+	if err := json.Unmarshal(canonM, &genericManifest); err != nil {
+		t.Fatal(err)
+	}
+	authSig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(authorPriv, canonM))
+	canonRegPayload, err := json.Marshal(map[string]any{
+		"author_signature": authSig,
+		"manifest":         genericManifest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]any{
+		"author_signed": map[string]any{
+			"manifest":         genericManifest,
+			"author_signature": authSig,
+		},
+		"checks_version":            checksVersion,
+		"registry_key_id":           regKeyID,
+		"registry_countersignature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(regPriv, canonRegPayload)),
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func signTestCatalog(
+	t *testing.T,
+	regPriv ed25519.PrivateKey,
+	regKeyID string,
+	pluginID sdk.ID,
+	version, deliveryRef, artifactHex string,
+	revPub ed25519.PublicKey,
+	revPriv ed25519.PrivateKey,
+) []byte {
+	t.Helper()
+	const license = "LicenseRef-Test-Fixture"
+	const reviewerID = "Test fixture reviewer"
+	policy, err := catalogindex.SignPolicy(catalogindex.Policy{
+		PolicyID:              "TEST-POLICY",
+		IssuedAt:              time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+		Licenses:              []catalogindex.PolicyLicense{{Expression: license}},
+		Reviewers:             []catalogindex.PolicyReviewer{{KeyID: "reviewer", Identity: reviewerID, PublicKey: base64.RawURLEncoding.EncodeToString(revPub)}},
+		AttestationMaxAgeDays: 365,
+	}, regKeyID, regPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyDigest, err := catalogindex.PolicyDigest(policy.Policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := catalogindex.Entry{
+		PluginID:       string(pluginID),
+		Version:        version,
+		SDKFloor:       sdk.Version,
+		SDKCeiling:     sdk.Version,
+		ArtifactSHA256: artifactHex,
+		DeliveryRef:    deliveryRef,
+		Legal: catalogindex.Legal{
+			LicenseExpression: license,
+			Notices:           []catalogindex.Notice{{Path: "LICENSE", SHA256: strings.Repeat("b", 64)}},
+			SourceRepository:  "https://example.invalid/plugins/" + string(pluginID),
+			SourceCommit:      strings.Repeat("c", 40),
+			SourceSHA256:      strings.Repeat("d", 64),
+			ProvenanceSHA256:  strings.Repeat("e", 64),
+			RightsAttestation: catalogindex.RightsAttestation{
+				ReviewerKeyID:    "reviewer",
+				ReviewerIdentity: reviewerID,
+				ReviewedAt:       time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC),
+				Disposition:      catalogindex.DispositionApproved,
+			},
+		},
+	}
+	entry.Legal.RightsAttestation, err = catalogindex.SignRightsAttestation(entry, policyDigest, revPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := catalogindex.SignIndex(catalogindex.Index{
+		SchemaVersion: catalogindex.SchemaVersion,
+		Sequence:      1,
+		IssuedAt:      time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC),
+		Entries:       []catalogindex.Entry{entry},
+	}, policy, regKeyID, regPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func signTestRevocations(t *testing.T, priv ed25519.PrivateKey, keyID string) []byte {
+	t.Helper()
+	list := pluginserver.RevocationList{
+		Version:       1,
+		IssuedAt:      time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC),
+		RevokedKeyIDs: nil,
+	}
+	raw, err := json.Marshal(struct {
+		List          pluginserver.RevocationList `json:"list"`
+		RegistryKeyID string                      `json:"registry_key_id"`
+	}{List: list, RegistryKeyID: keyID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if err := dec.Decode(&generic); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := json.Marshal(generic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := pluginserver.SignedRevocationList{
+		List:          list,
+		RegistryKeyID: keyID,
+		Signature:     base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, canon)),
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestWASMRuntimeE2EPipelineAndLiveConfig(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+	bundle := testWASMBundle("music")
+	bfpBytes, err := plugin.BuildBFP(bundle, wasmBytes, []string{"parser", "scorer", "action", "webhook"})
+	if err != nil {
+		t.Fatalf("BuildBFP: %v", err)
+	}
+
+	regPub, regPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authPub, authPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revPub, revPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		regKeyID      = "reg-main"
+		authorKeyID   = "author-1"
+		checksVersion = "checks-v1"
+		deliveryRef   = "music-1.0.0.bfp"
+	)
+
+	sum := sha256.Sum256(bfpBytes)
+	hexSum := hex.EncodeToString(sum[:])
+	envBytes := signTestEnvelope(t, string(bundle.ID), bundle.Version, hexSum, authorKeyID, authPriv, regKeyID, regPriv, checksVersion)
+
+	serverDir := t.TempDir()
+	artDir := filepath.Join(serverDir, "artifacts")
+	if err := os.MkdirAll(artDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artDir, deliveryRef), bfpBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artDir, deliveryRef+".sig.json"), envBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catPath := filepath.Join(serverDir, "catalog-index.v2.json")
+	if err := os.WriteFile(catPath, signTestCatalog(t, regPriv, regKeyID, bundle.ID, bundle.Version, deliveryRef, hexSum, revPub, revPriv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	revPath := filepath.Join(serverDir, "revocations.json")
+	if err := os.WriteFile(revPath, signTestRevocations(t, regPriv, regKeyID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ps, err := pluginserver.NewServer(pluginserver.ServerConfig{
+		CatalogPath:     catPath,
+		RevocationsPath: revPath,
+		ArtifactsDir:    artDir,
+		TrustedKeys:     map[string]ed25519.PublicKey{regKeyID: regPub},
+	})
+	if err != nil {
+		t.Fatalf("pluginserver.NewServer: %v", err)
+	}
+	defer func() { _ = ps.Close() }()
+
+	srv := httptest.NewServer(ps.Handler())
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	invDir := filepath.Join(dataDir, "plugins", "inventory")
+	inv, err := plugin.OpenInventory(invDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := plugin.PluginTrustRoots{
+		Authors:        map[string]ed25519.PublicKey{authorKeyID: authPub},
+		ChecksVersions: map[string]struct{}{checksVersion: {}},
+	}
+	mgr := plugin.NewAddonManager(dataDir, inv, roots)
+	if _, err := mgr.SaveConfig(plugin.RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []plugin.RegistrySource{{
+			ID:              "local",
+			Name:            "Local",
+			BaseURL:         srv.URL,
+			PublicKeys:      map[string]string{regKeyID: base64.RawURLEncoding.EncodeToString(regPub)},
+			ChecksVersion:   checksVersion,
+			AllowThirdParty: true,
+			Enabled:         true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mgr.Catalog(ctx, "local", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.InstallFromCatalog(ctx, "local", string(bundle.ID), bundle.Version); err != nil {
+		t.Fatal(err)
+	}
+
+	restartedInv, err := plugin.OpenInventory(invDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, applied, err := restartedInv.Apply(); err != nil || !applied {
+		t.Fatalf("Apply() = (applied=%v, err=%v)", applied, err)
+	}
+	listed, err := plugin.NewAddonManager(dataDir, restartedInv, roots).ListInstalled()
+	if err != nil || len(listed) != 1 || !listed[0].HasWASM {
+		t.Fatalf("ListInstalled() = (%#v, %v), want 1 HasWASM=true entry", listed, err)
+	}
+	modules, err := restartedInv.ActiveWASMModules()
+	if err != nil || len(modules) != 1 {
+		t.Fatalf("ActiveWASMModules() = (%d, %v), want 1", len(modules), err)
+	}
+
+	var cfgMu sync.RWMutex
+	cfgMode := "strict"
+	host, err := NewHost(ctx, HostOptions{
+		ConfigLookup: func(context.Context, sdk.ID, string) (map[string]string, error) {
+			cfgMu.RLock()
+			defer cfgMu.RUnlock()
+			return map[string]string{"mode": cfgMode}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	if err := host.LoadModule(ctx, modules[0].Bundle.ID, modules[0].Manifest, modules[0].WasmBytes); err != nil {
+		t.Fatalf("LoadModule: %v", err)
+	}
+
+	parsed, ok, err := host.ParseFilename(ctx, bundle.ID, "lib-1", "/media/Example Work (2024).mkv", sdk.ParseProbe{})
+	if err != nil || !ok {
+		t.Fatalf("ParseFilename = (%+v, ok=%v, err=%v)", parsed, ok, err)
+	}
+	if parsed.Title != "Example Work" || parsed.Year != 2024 || parsed.Hints["cfg_mode"] != "strict" {
+		t.Fatalf("unexpected ParseFilename result: %+v", parsed)
+	}
+
+	// Verify live config propagation without reloading the WASM module.
+	cfgMu.Lock()
+	cfgMode = "fast"
+	cfgMu.Unlock()
+	parsed2, ok, err := host.ParseFilename(ctx, bundle.ID, "lib-1", "/media/Example Work (2024).mkv", sdk.ParseProbe{})
+	if err != nil || !ok || parsed2.Hints["cfg_mode"] != "fast" {
+		t.Fatalf("live config change not reflected: (%+v, ok=%v, err=%v)", parsed2, ok, err)
+	}
+
+	score, err := host.ScoreCandidate(ctx, bundle.ID, "lib-1", sdk.Candidate{Title: "Example Work", Year: 2024}, parsed)
+	if err != nil || score != 1.0 {
+		t.Fatalf("ScoreCandidate = (%v, %v), want 1.0", score, err)
+	}
+
+	actionResp, err := host.RunAction(ctx, bundle.ID, "echo", map[string]string{"target": "item-7"})
+	if err != nil || actionResp.Outputs["echo"] != "item-7" {
+		t.Fatalf("RunAction = (%+v, %v)", actionResp, err)
+	}
+
+	hookResp, err := host.FormatWebhook(ctx, bundle.ID, FormatWebhookRequest{Event: "item.added", Title: "Example Work"})
+	if err != nil || !strings.Contains(hookResp.Body, "item.added") || hookResp.Headers["X-Sample-Addon"] != "v1" {
+		t.Fatalf("FormatWebhook = (%+v, %v)", hookResp, err)
+	}
+}
+
+func TestWASMSandboxSecurityAndLimits(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+	bundle := testWASMBundle("wasm-sec")
+
+	// Load with ONLY action capability (parser capability deliberately omitted).
+	bfpBytes, err := plugin.BuildBFP(bundle, wasmBytes, []string{"action"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := plugin.ParseBFP(bfpBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	host, err := NewHost(ctx, HostOptions{
+		Timeout:        10 * time.Second,
+		MaxOutputBytes: 4096,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	if err := host.LoadModule(ctx, bundle.ID, pkg.Manifest, pkg.WasmBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	// Undeclared capability rejected before instantiation.
+	if _, _, err := host.ParseFilename(ctx, bundle.ID, "", "file (2025).mkv", sdk.ParseProbe{}); !errors.Is(err, ErrCapabilityDenied) {
+		t.Fatalf("expected ErrCapabilityDenied for parser op, got %v", err)
+	}
+
+	// No filesystem access: reading /etc/passwd inside guest must fail.
+	if _, err := host.RunAction(ctx, bundle.ID, "read-fs", nil); err == nil {
+		t.Fatal("expected read-fs inside sandbox to fail")
+	}
+
+	// Zero host environment variables leaked.
+	envResp, err := host.RunAction(ctx, bundle.ID, "read-env", nil)
+	if err != nil {
+		t.Fatalf("read-env failed: %v", err)
+	}
+	if count, ok := envResp.Outputs["envCount"].(float64); !ok || count != 0 {
+		t.Fatalf("expected 0 env vars in sandbox, got %#v", envResp.Outputs)
+	}
+
+	// Oversized stdout rejected without unbounded allocation.
+	if _, err := host.RunAction(ctx, bundle.ID, "oversize-output", nil); !errors.Is(err, ErrOutputLimitExceeded) {
+		t.Fatalf("expected ErrOutputLimitExceeded on oversize stdout, got %v", err)
+	}
+
+	// Infinite spin terminated promptly by execution timeout.
+	spinCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if _, err := host.RunAction(spinCtx, bundle.ID, "spin-timeout", nil); !errors.Is(err, ErrExecutionTimeout) {
+		t.Fatalf("expected ErrExecutionTimeout on spin-timeout, got %v", err)
+	}
+}

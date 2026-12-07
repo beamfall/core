@@ -25,8 +25,10 @@ import {
   fetchConsoleConfig,
   fetchLibraries,
   fetchPluginCatalog,
+  fetchPluginConfig,
   fetchPluginRegistries,
   installPluginFromCatalog,
+  type LibrarySummary,
   type PluginActionDescriptor,
   type PluginActivationInfo,
   type PluginCatalogEntryInfo,
@@ -177,6 +179,16 @@ export function Plugins() {
   // "Key needed" is for plugins some Library uses (CORE-2311).
   const libraries = useAsync(fetchLibraries);
   const libraryPlugins = useMemo(() => libraryPluginIDs(libraries.data), [libraries.data]);
+  const librariesByPlugin = useMemo(() => {
+    const map = new Map<string, LibrarySummary[]>();
+    for (const lib of libraries.data ?? []) {
+      if (!lib.pluginID) continue;
+      const list = map.get(lib.pluginID) ?? [];
+      list.push(lib);
+      map.set(lib.pluginID, list);
+    }
+    return map;
+  }, [libraries.data]);
   const [actionFailed, setActionFailed] = useState(false);
   const [uninstallNotice, setUninstallNotice] = useState<{ pluginID: string; count: number } | null>(
     null,
@@ -198,8 +210,18 @@ export function Plugins() {
     await publishMutation(() => setPluginActive(pluginID, active));
   }
 
-  async function saveConfig(pluginID: string, values: Record<string, unknown>, clear: string[]) {
-    await publishMutation(() => setPluginConfig(pluginID, values, clear));
+  async function saveConfig(
+    pluginID: string,
+    values: Record<string, unknown>,
+    clear: string[],
+    scope?: string,
+    scopeID?: string,
+  ) {
+    await publishMutation(() =>
+      scope && scope !== "server"
+        ? setPluginConfig(pluginID, values, clear, scope, scopeID)
+        : setPluginConfig(pluginID, values, clear),
+    );
   }
 
   async function uninstall(pluginID: string) {
@@ -294,6 +316,7 @@ export function Plugins() {
                 plugin={p}
                 displayLocale={displayLocale}
                 libraryPlugins={libraryPlugins}
+                boundLibraries={librariesByPlugin.get(p.id) ?? []}
                 onToggle={(active) => toggle(p.id, active)}
                 onCredential={credentialAction}
                 onSaveConfig={saveConfig}
@@ -323,6 +346,7 @@ function PluginCard({
   plugin,
   displayLocale,
   libraryPlugins,
+  boundLibraries,
   onToggle,
   onCredential,
   onSaveConfig,
@@ -332,12 +356,15 @@ function PluginCard({
   plugin: PluginWithStanding;
   displayLocale: string;
   libraryPlugins: Set<string> | null;
+  boundLibraries: LibrarySummary[];
   onToggle: (active: boolean) => Promise<void>;
   onCredential: (action: () => Promise<unknown>) => Promise<boolean>;
   onSaveConfig: (
     pluginID: string,
     values: Record<string, unknown>,
     clear: string[],
+    scope?: string,
+    scopeID?: string,
   ) => Promise<void>;
   onRunAction: (
     pluginID: string,
@@ -435,6 +462,7 @@ function PluginCard({
         <PluginDetail
           plugin={plugin}
           displayLocale={displayLocale}
+          boundLibraries={boundLibraries}
           onSaveConfig={onSaveConfig}
           onRunAction={onRunAction}
         />
@@ -461,15 +489,19 @@ function PluginCard({
 function PluginDetail({
   plugin,
   displayLocale,
+  boundLibraries,
   onSaveConfig,
   onRunAction,
 }: {
   plugin: PluginActivationInfo;
   displayLocale: string;
+  boundLibraries: LibrarySummary[];
   onSaveConfig: (
     pluginID: string,
     values: Record<string, unknown>,
     clear: string[],
+    scope?: string,
+    scopeID?: string,
   ) => Promise<void>;
   onRunAction: (pluginID: string, actionID: string, inputs?: Record<string, unknown>) => Promise<void>;
 }) {
@@ -492,6 +524,7 @@ function PluginDetail({
         <PluginConfigEditor
           plugin={plugin}
           fields={config}
+          boundLibraries={boundLibraries}
           displayLocale={displayLocale}
           onSave={onSaveConfig}
         />
@@ -620,41 +653,131 @@ function PluginLifecycle({
 function PluginConfigEditor({
   plugin,
   fields,
+  boundLibraries,
   displayLocale,
   onSave,
 }: {
   plugin: PluginActivationInfo;
   fields: PluginConfigFieldInfo[];
+  boundLibraries: LibrarySummary[];
   displayLocale: string;
-  onSave: (pluginID: string, values: Record<string, unknown>, clear: string[]) => Promise<void>;
+  onSave: (
+    pluginID: string,
+    values: Record<string, unknown>,
+    clear: string[],
+    scope?: string,
+    scopeID?: string,
+  ) => Promise<void>;
 }) {
   const t = useT();
-  const initial = useMemo(() => fieldValues(fields), [fields]);
+  const hasLibraryScopes =
+    boundLibraries.length > 0 && fields.some((f) => f.scopes?.includes("library"));
+  const [selectedScope, setSelectedScope] = useState("server");
+  const activeLibraryID = selectedScope.startsWith("library:")
+    ? selectedScope.slice("library:".length)
+    : "";
+  const effectiveLibraryID =
+    activeLibraryID && boundLibraries.some((lib) => lib.id === activeLibraryID)
+      ? activeLibraryID
+      : "";
+  const [scopedFields, setScopedFields] = useState<PluginConfigFieldInfo[] | null>(null);
+  const [scopeLoading, setScopeLoading] = useState(false);
+
+  useEffect(() => {
+    if (!hasLibraryScopes || !effectiveLibraryID) {
+      setScopedFields(null);
+      setScopeLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setScopeLoading(true);
+    fetchPluginConfig(plugin.id, "library", effectiveLibraryID, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setScopedFields(res.fields ?? []);
+          setScopeLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setScopedFields(null);
+          setScopeLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, [hasLibraryScopes, effectiveLibraryID, plugin.id]);
+
+  const activeFields = useMemo(() => {
+    if (!effectiveLibraryID) return fields;
+    const base = scopedFields ?? fields;
+    return base.filter((f) => f.scopes?.includes("library"));
+  }, [effectiveLibraryID, fields, scopedFields]);
+
+  const initial = useMemo(() => fieldValues(activeFields), [activeFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  // Re-seed the buffer whenever the server truth changes (e.g. after a save
-  // folds the fresh config back in).
-  const initialKey = JSON.stringify(initial);
+  // Re-seed the buffer whenever the server truth or active scope changes.
+  const initialKey = `${effectiveLibraryID}:${JSON.stringify(initial)}`;
   const [seenKey, setSeenKey] = useState(initialKey);
   if (seenKey !== initialKey) {
     setSeenKey(initialKey);
     setDraft(initial);
   }
 
-  const dirty = fields.some((f) => (draft[f.name] ?? "") !== (initial[f.name] ?? ""));
+  const visibleFields = useMemo(
+    () =>
+      activeFields.filter(
+        (f) => !f.visibleWhen || (draft[f.visibleWhen.field] ?? "") === f.visibleWhen.equals,
+      ),
+    [activeFields, draft],
+  );
+
+  const groupedStandard = useMemo(() => {
+    const groups: { name: string; items: PluginConfigFieldInfo[] }[] = [];
+    const byName = new Map<string, PluginConfigFieldInfo[]>();
+    for (const field of visibleFields) {
+      if (field.advanced) continue;
+      const groupName = field.group ?? "";
+      let list = byName.get(groupName);
+      if (!list) {
+        list = [];
+        byName.set(groupName, list);
+        groups.push({ name: groupName, items: list });
+      }
+      list.push(field);
+    }
+    return groups;
+  }, [visibleFields]);
+
+  const advancedFields = useMemo(
+    () => visibleFields.filter((f) => Boolean(f.advanced)),
+    [visibleFields],
+  );
+
+  const dirty = activeFields.some((f) => (draft[f.name] ?? "") !== (initial[f.name] ?? ""));
+
+  async function refreshScopedView() {
+    if (!effectiveLibraryID) return;
+    try {
+      const refreshed = await fetchPluginConfig(plugin.id, "library", effectiveLibraryID);
+      setScopedFields(refreshed.fields ?? []);
+    } catch {
+      // keep saved server state even if follow-up read fails
+    }
+  }
 
   async function save() {
     const values: Record<string, unknown> = {};
     const clear: string[] = [];
-    for (const field of fields) {
+    for (const field of activeFields) {
       const next = (draft[field.name] ?? "").trim();
       const prev = (initial[field.name] ?? "").trim();
       if (next === prev) continue;
       if (next === "") {
-        if (field.required && !field.default) {
+        if (!effectiveLibraryID && field.required && !field.default) {
           setSaved(false);
           setFailed(true);
           return;
@@ -668,7 +791,11 @@ function PluginConfigEditor({
       }
       if (field.type === "number") {
         const number = Number(next);
-        if (!Number.isFinite(number)) {
+        if (
+          !Number.isFinite(number) ||
+          (field.min !== undefined && number < field.min) ||
+          (field.max !== undefined && number > field.max)
+        ) {
           setSaved(false);
           setFailed(true);
           return;
@@ -676,13 +803,52 @@ function PluginConfigEditor({
         values[field.name] = number;
         continue;
       }
+      if (field.maxLength && field.maxLength > 0 && [...next].length > field.maxLength) {
+        setSaved(false);
+        setFailed(true);
+        return;
+      }
+      if (field.type === "text" && field.pattern) {
+        try {
+          if (!new RegExp(field.pattern).test(next)) {
+            setSaved(false);
+            setFailed(true);
+            return;
+          }
+        } catch {
+          setSaved(false);
+          setFailed(true);
+          return;
+        }
+      }
       values[field.name] = next;
     }
     setBusy(true);
     setSaved(false);
     setFailed(false);
     try {
-      await onSave(plugin.id, values, clear);
+      if (effectiveLibraryID) {
+        await onSave(plugin.id, values, clear, "library", effectiveLibraryID);
+        await refreshScopedView();
+      } else {
+        await onSave(plugin.id, values, clear);
+      }
+      setSaved(true);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetOverride(fieldName: string) {
+    if (!effectiveLibraryID) return;
+    setBusy(true);
+    setSaved(false);
+    setFailed(false);
+    try {
+      await onSave(plugin.id, {}, [fieldName], "library", effectiveLibraryID);
+      await refreshScopedView();
       setSaved(true);
     } catch {
       setFailed(true);
@@ -693,20 +859,85 @@ function PluginConfigEditor({
 
   return (
     <Fieldset title="pluginConfigHeading" help="pluginConfigLead">
-      {fields.length === 0 ? (
+      {hasLibraryScopes && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="console-control-label">{t("pluginConfigScopeLabel")}</span>
+          <Select
+            value={effectiveLibraryID ? `library:${effectiveLibraryID}` : "server"}
+            onValueChange={(nextScope) => {
+              setSelectedScope(nextScope);
+              setSaved(false);
+              setFailed(false);
+            }}
+          >
+            <SelectTrigger className="w-56" aria-label={t("pluginConfigScopeLabel")}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="server">{t("pluginConfigScopeServer")}</SelectItem>
+              {boundLibraries.map((lib) => (
+                <SelectItem key={lib.id} value={`library:${lib.id}`}>
+                  {lib.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      {activeFields.length === 0 ? (
         <p className="console-control-help">{t("pluginConfigEmpty")}</p>
       ) : (
         <div className="space-y-3">
-          {fields.map((field) => (
-            <ConfigField
-              key={field.name}
-              field={field}
-              value={draft[field.name] ?? ""}
-              disabled={!plugin.active}
-              displayLocale={displayLocale}
-              onChange={(v) => setDraft((current) => ({ ...current, [field.name]: v }))}
-            />
+          {groupedStandard.map((group) => (
+            <div key={group.name || "__default__"} className="space-y-2">
+              {group.name && (
+                <h4 className="m-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {group.name}
+                </h4>
+              )}
+              {group.items.map((field) => (
+                <ConfigField
+                  key={field.name}
+                  field={field}
+                  value={draft[field.name] ?? ""}
+                  disabled={!plugin.active || scopeLoading}
+                  isLibraryScope={Boolean(effectiveLibraryID)}
+                  displayLocale={displayLocale}
+                  onReset={
+                    effectiveLibraryID && field.overridden
+                      ? () => void resetOverride(field.name)
+                      : undefined
+                  }
+                  onChange={(v) => setDraft((current) => ({ ...current, [field.name]: v }))}
+                />
+              ))}
+            </div>
           ))}
+          {advancedFields.length > 0 && (
+            <details className="rounded-lg border border-[var(--border-subtle)] px-3 py-2">
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                {t("pluginConfigAdvancedGroup")}
+              </summary>
+              <div className="mt-2 space-y-2">
+                {advancedFields.map((field) => (
+                  <ConfigField
+                    key={field.name}
+                    field={field}
+                    value={draft[field.name] ?? ""}
+                    disabled={!plugin.active || scopeLoading}
+                    isLibraryScope={Boolean(effectiveLibraryID)}
+                    displayLocale={displayLocale}
+                    onReset={
+                      effectiveLibraryID && field.overridden
+                        ? () => void resetOverride(field.name)
+                        : undefined
+                    }
+                    onChange={(v) => setDraft((current) => ({ ...current, [field.name]: v }))}
+                  />
+                ))}
+              </div>
+            </details>
+          )}
           {!plugin.active && (
             <p className="console-control-help">{t("pluginConfigInactiveHelp")}</p>
           )}
@@ -727,7 +958,7 @@ function PluginConfigEditor({
             <Button
               type="button"
               size="sm"
-              disabled={!plugin.active || busy || !dirty}
+              disabled={!plugin.active || busy || scopeLoading || !dirty}
               onClick={() => void save()}
             >
               {t("pluginConfigSave")}
@@ -746,18 +977,36 @@ function ConfigField({
   field,
   value,
   disabled,
+  isLibraryScope,
   displayLocale,
+  onReset,
   onChange,
 }: {
   field: PluginConfigFieldInfo;
   value: string;
   disabled: boolean;
+  isLibraryScope?: boolean;
   displayLocale: string;
+  onReset?: () => void;
   onChange: (value: string) => void;
 }) {
   const t = useT();
   const label = displayString(field.label, displayLocale) || field.name;
-  const help = field.required ? t("pluginConfigRequired") : undefined;
+  const description = field.description ? displayString(field.description, displayLocale) : "";
+  const rangeHint =
+    field.type === "number" && field.min !== undefined && field.max !== undefined
+      ? t("pluginConfigRange", { min: String(field.min), max: String(field.max) })
+      : field.type === "number" && field.min !== undefined
+        ? t("pluginConfigMin", { min: String(field.min) })
+        : field.type === "number" && field.max !== undefined
+          ? t("pluginConfigMax", { max: String(field.max) })
+          : "";
+  const helpParts = [
+    description,
+    field.required ? t("pluginConfigRequired") : "",
+    rangeHint,
+  ].filter(Boolean);
+  const help = helpParts.join(" · ");
 
   let control: ReactNode;
   if (field.type === "flag") {
@@ -803,7 +1052,11 @@ function ConfigField({
         }
         value={value}
         disabled={disabled}
-        placeholder={field.default || ""}
+        min={field.type === "number" ? field.min : undefined}
+        max={field.type === "number" ? field.max : undefined}
+        maxLength={field.maxLength && field.maxLength > 0 ? field.maxLength : undefined}
+        pattern={field.type === "text" && field.pattern ? field.pattern : undefined}
+        placeholder={field.inheritedValue || field.default || ""}
         aria-label={label}
         className="w-48"
         onChange={(e) => onChange(e.target.value)}
@@ -817,10 +1070,27 @@ function ConfigField({
         <div className="console-control-label">
           {label}
           {field.required && <span className="ml-1 text-[var(--state-warning)]">*</span>}
+          {isLibraryScope && field.overridden && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {t("pluginConfigOverridden")}
+            </span>
+          )}
+          {isLibraryScope && !field.overridden && field.effectiveSource && (
+            <span className="ml-2 text-xs font-normal text-muted-foreground">
+              {t("pluginConfigInherited", { source: field.effectiveSource })}
+            </span>
+          )}
         </div>
         {help && <p className="console-control-help">{help}</p>}
       </div>
-      <div className="flex shrink-0 items-center gap-2">{control}</div>
+      <div className="flex shrink-0 items-center gap-2">
+        {onReset && !disabled && (
+          <Button type="button" size="sm" variant="ghost" onClick={onReset}>
+            {t("pluginConfigResetOverride")}
+          </Button>
+        )}
+        {control}
+      </div>
     </div>
   );
 }

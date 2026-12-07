@@ -406,6 +406,7 @@ var originalScopedFields = []string{
 	"setpluginactive",
 	"setprofilelibraries",
 	"uninstallplugindata",
+	"pluginconfig",
 	"setpluginconfig",
 	// ADR-0058 third-party Integration Worker Plugin Surface: the
 	// server-declared worker read + the grant-approval / update-source /

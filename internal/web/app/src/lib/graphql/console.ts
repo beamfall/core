@@ -53,6 +53,7 @@ import type {
   PluginInstallResultInfo,
   PluginRegistryConfigInfo,
   PluginRegistrySourceInput,
+  PluginScopedConfigInfo,
   PrePlayClipsInfo,
   ProfileAdminInfo,
   QBittorrentIngestInfo,
@@ -126,8 +127,10 @@ export async function checkRemoteAccessReachability(
 
 // --- Console config: workers + plugin activation (ADR-0013) ---------------
 
-const CONSOLE_CONFIG_FIELDS =
-  "backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { name type label required default value configured options { value label } } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { name type label required default value configured options { value label } } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }";
+const PLUGIN_CONFIG_FIELD_SELECTION =
+  "name type label required default value configured options { value label } description group scopes advanced min max pattern maxLength visibleWhen { field equals } effectiveSource inheritedValue overridden";
+
+const CONSOLE_CONFIG_FIELDS = `backgroundWorkers updateCheckEnabled updateCheckChannel remoteEnrollmentEnabled remoteMaxBitrate viewerPairingCodesDisabled eventsRetentionDays sessionLifetimeDays adminSessionMinutes stripPhotoMetadata plugins { id displayName active controlPolicy config { ${PLUGIN_CONFIG_FIELD_SELECTION} } permissions { kind label description highRisk } status { id label state detail } actions { id label icon risk requiredPermissions inputFields { ${PLUGIN_CONFIG_FIELD_SELECTION} } confirmation } scrapers { pluginID scraperID displayName kind endpoint authRef authStyle credentialRequired credentialConfigured credentialStatus credentialError credentialHelp { label helpURL helpLabel } } }`;
 
 const CONSOLE_CONFIG_QUERY = `query ConsoleConfig { consoleConfig { ${CONSOLE_CONFIG_FIELDS} } }`;
 
@@ -210,24 +213,48 @@ export async function uninstallPluginData(
   return data.uninstallPluginData;
 }
 
-const SET_PLUGIN_CONFIG_MUTATION = `mutation SetPluginConfig($pluginID: String!, $values: JSON, $clear: [String!]) { setPluginConfig(pluginID: $pluginID, values: $values, clear: $clear) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const PLUGIN_CONFIG_QUERY = `query PluginConfig($pluginID: String!, $scope: String, $scopeID: String) { pluginConfig(pluginID: $pluginID, scope: $scope, scopeID: $scopeID) { pluginID scope scopeID fields { ${PLUGIN_CONFIG_FIELD_SELECTION} } } }`;
+
+/** PluginConfig — resolve effective and override values for one plugin scope. */
+export async function fetchPluginConfig(
+  pluginID: string,
+  scope?: string,
+  scopeID?: string,
+  signal?: AbortSignal,
+): Promise<PluginScopedConfigInfo> {
+  const data = await graphql<{ pluginConfig: PluginScopedConfigInfo }>(
+    PLUGIN_CONFIG_QUERY,
+    { pluginID, scope, scopeID },
+    signal,
+  );
+  return data.pluginConfig;
+}
+
+const SET_PLUGIN_CONFIG_MUTATION = `mutation SetPluginConfig($pluginID: String!, $values: JSON, $clear: [String!], $scope: String, $scopeID: String) { setPluginConfig(pluginID: $pluginID, values: $values, clear: $clear, scope: $scope, scopeID: $scopeID) { ${CONSOLE_CONFIG_FIELDS} } }`;
 
 /** SetPluginConfig — update non-secret typed plugin config values. */
 export async function setPluginConfig(
   pluginID: string,
   values: Record<string, unknown>,
   clear: string[] = [],
-
+  scopeOrSignal?: string | AbortSignal,
+  scopeID?: string,
   signal?: AbortSignal,
 ): Promise<ConsoleConfigInfo> {
+  const scope = typeof scopeOrSignal === "string" ? scopeOrSignal : undefined;
+  const resolvedSignal =
+    typeof scopeOrSignal === "string" ? signal : (scopeOrSignal ?? signal);
+  const variables: Record<string, unknown> = { pluginID, values, clear };
+  if (scope !== undefined) {
+    variables.scope = scope;
+  }
+  if (scopeID !== undefined) {
+    variables.scopeID = scopeID;
+  }
   const data = await graphql<{ setPluginConfig: ConsoleConfigInfo }>(
     SET_PLUGIN_CONFIG_MUTATION,
-    {
-      pluginID,
-      values,
-      clear,
-    },
-    signal,
+    variables,
+    resolvedSignal,
   );
   return data.setPluginConfig;
 }

@@ -84,6 +84,7 @@ vi.mock("@/lib/graphql", () => ({
     ],
   }),
   setPluginActive: vi.fn(),
+  fetchPluginConfig: vi.fn(),
   setPluginConfig: vi.fn(),
   setScraperCredential: vi.fn(),
   validateScraperCredential: vi.fn(),

@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,13 +21,15 @@ import (
 const pluginHelp = `Usage: beamfall plugin <command> [flags]
 
 Commands:
-  list       list built-in, active, and staged plugins
-  registry   manage configured plugin registries and offline mode
-  search     query available plugins from configured registries
-  install    download, verify, and stage a plugin from a registry catalog
-  sideload   validate and stage a local bundle file (--confirm required)
-  remove     stage removal of a dynamically installed plugin
-  rollback   stage rollback to the previous dynamic inventory snapshot
+  list            list built-in, active, and staged plugins
+  registry        manage configured plugin registries and offline mode
+  search          query available plugins from configured registries
+  install         download, verify, and stage a plugin from a registry catalog
+  sideload        validate and stage a local bundle or .bfp archive (--confirm required)
+  remove          stage removal of a dynamically installed plugin
+  rollback        stage rollback to the previous dynamic inventory snapshot
+  pack            build a verifiable .bfp archive from a bundle JSON and optional WASI binary
+  export-builtin  export a compiled first-party bundle as a .bfp archive or JSON
 `
 
 const pluginRegistryHelp = `Usage: beamfall plugin registry <list|add|remove|offline> [flags]
@@ -78,6 +82,10 @@ func pluginCommand(ctx context.Context, args []string, stdout io.Writer) error {
 		return pluginRemoveCommand(args[1:], stdout)
 	case "rollback":
 		return pluginRollbackCommand(args[1:], stdout)
+	case "pack":
+		return pluginPackCommand(args[1:], stdout)
+	case "export-builtin":
+		return pluginExportBuiltinCommand(args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown plugin subcommand %q\n\n%s", args[0], pluginHelp)
 	}
@@ -91,14 +99,27 @@ func defaultPluginDataDir() string {
 	return filepath.Clean(cfg.DataDir)
 }
 
+func defaultPluginCoreOnly() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("BEAMFALL_CORE_ONLY")), "true") ||
+		strings.TrimSpace(os.Getenv("BEAMFALL_CORE_ONLY")) == "1"
+}
+
 func openCLIAddonManager(dataDir string) (*plugin.AddonManager, error) {
+	return openCLIAddonManagerWithCoreOnly(dataDir, defaultPluginCoreOnly())
+}
+
+func openCLIAddonManagerWithCoreOnly(dataDir string, coreOnly bool) (*plugin.AddonManager, error) {
 	cleaned := strings.TrimSpace(dataDir)
 	if cleaned == "" {
 		return nil, errors.New("--data-dir is required")
 	}
 	cleaned = filepath.Clean(cleaned)
 	invDir := filepath.Join(cleaned, "plugins", "inventory")
-	inv, err := plugin.OpenInventory(invDir, firstPartyBundles())
+	var builtins []plugin.Bundle
+	if !coreOnly {
+		builtins = firstPartyBundles()
+	}
+	inv, err := plugin.OpenInventory(invDir, builtins)
 	if err != nil {
 		return nil, err
 	}
@@ -108,8 +129,10 @@ func openCLIAddonManager(dataDir string) (*plugin.AddonManager, error) {
 func pluginListCommand(args []string, stdout io.Writer) error {
 	fs := commandFlagSet("beamfall plugin list", stdout)
 	dataDir := defaultPluginDataDir()
+	coreOnly := defaultPluginCoreOnly()
 	asJSON := false
 	fs.StringVar(&dataDir, "data-dir", dataDir, "data directory")
+	fs.BoolVar(&coreOnly, "core-only", coreOnly, "ignore compiled first-party plugins")
 	fs.BoolVar(&asJSON, "json", false, "output JSON")
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err
@@ -117,7 +140,7 @@ func pluginListCommand(args []string, stdout io.Writer) error {
 	if fs.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
-	mgr, err := openCLIAddonManager(dataDir)
+	mgr, err := openCLIAddonManagerWithCoreOnly(dataDir, coreOnly)
 	if err != nil {
 		return err
 	}
@@ -132,11 +155,15 @@ func pluginListCommand(args []string, stdout io.Writer) error {
 	}
 	for _, item := range items {
 		kind := "dynamic"
+		runtimeMode := plugin.BFPRuntimeDeclarative
 		if item.Executable {
 			kind = "executable"
+			runtimeMode = "builtin"
+		} else if item.HasWASM {
+			runtimeMode = plugin.BFPRuntimeWasmWASIV1
 		}
-		_, err := fmt.Fprintf(stdout, "id=%s version=%s source=%s trust=%s staged=%v\n",
-			item.PluginID, item.Version, kind, item.TrustState, item.Staged)
+		_, err := fmt.Fprintf(stdout, "id=%s version=%s source=%s runtime=%s trust=%s staged=%v\n",
+			item.PluginID, item.Version, kind, runtimeMode, item.TrustState, item.Staged)
 		if err != nil {
 			return err
 		}
@@ -495,5 +522,124 @@ func pluginRollbackCommand(args []string, stdout io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "staged rollback snapshot entries=%d (restart server to apply)\n", count)
+	return err
+}
+
+func pluginPackCommand(args []string, stdout io.Writer) error {
+	fs := commandFlagSet("beamfall plugin pack", stdout)
+	var bundlePath, wasmPath, capsCSV, outPath string
+	fs.StringVar(&bundlePath, "bundle", "", "path to validated bundle JSON file")
+	fs.StringVar(&wasmPath, "wasm", "", "optional path to compiled plugin.wasm WASI binary")
+	fs.StringVar(&capsCSV, "capabilities", "", "comma-separated WASM capabilities (parser,scorer,action,webhook)")
+	fs.StringVar(&outPath, "out", "", "output .bfp archive file path")
+	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if strings.TrimSpace(bundlePath) == "" || strings.TrimSpace(outPath) == "" {
+		return errors.New("--bundle and --out are required")
+	}
+	bundleRaw, err := os.ReadFile(filepath.Clean(bundlePath)) // #nosec G304 -- explicit CLI input file path.
+	if err != nil {
+		return fmt.Errorf("read bundle JSON: %w", err)
+	}
+	var bundle plugin.Bundle
+	if err := json.Unmarshal(bundleRaw, &bundle); err != nil {
+		return fmt.Errorf("decode bundle JSON: %w", err)
+	}
+	var wasmBytes []byte
+	if strings.TrimSpace(wasmPath) != "" {
+		wasmBytes, err = os.ReadFile(filepath.Clean(wasmPath)) // #nosec G304 -- explicit CLI input file path.
+		if err != nil {
+			return fmt.Errorf("read wasm module: %w", err)
+		}
+	}
+	var caps []string
+	for _, part := range strings.Split(capsCSV, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			caps = append(caps, trimmed)
+		}
+	}
+	archive, err := plugin.BuildBFP(bundle, wasmBytes, caps)
+	if err != nil {
+		return err
+	}
+	cleanedOut := filepath.Clean(outPath)
+	if err := os.MkdirAll(filepath.Dir(cleanedOut), 0o750); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	if err := os.WriteFile(cleanedOut, archive, 0o600); err != nil {
+		return fmt.Errorf("write .bfp archive: %w", err)
+	}
+	sum := sha256.Sum256(archive)
+	pkg, _ := plugin.ParseBFP(archive)
+	_, err = fmt.Fprintf(stdout, "packed id=%s version=%s runtime=%s sha256=%s path=%s\n",
+		bundle.ID, bundle.Version, pkg.Manifest.Runtime, hex.EncodeToString(sum[:]), cleanedOut)
+	return err
+}
+
+func pluginExportBuiltinCommand(args []string, stdout io.Writer) error {
+	fs := commandFlagSet("beamfall plugin export-builtin", stdout)
+	var pluginID, format, outPath string
+	fs.StringVar(&pluginID, "id", "", "compiled first-party plugin ID to export")
+	fs.StringVar(&format, "format", "bfp", "export format (bfp or json)")
+	fs.StringVar(&outPath, "out", "", "output file or directory path")
+	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	pluginID = strings.TrimSpace(pluginID)
+	format = strings.ToLower(strings.TrimSpace(format))
+	outPath = strings.TrimSpace(outPath)
+	if pluginID == "" || outPath == "" {
+		return errors.New("--id and --out are required")
+	}
+	var selected *plugin.Bundle
+	for _, b := range firstPartyBundles() {
+		if string(b.ID) == pluginID {
+			copyBundle := b
+			selected = &copyBundle
+			break
+		}
+	}
+	if selected == nil {
+		return fmt.Errorf("unknown compiled first-party plugin %q", pluginID)
+	}
+	var (
+		payload []byte
+		ext     string
+		err     error
+	)
+	switch format {
+	case "bfp", "":
+		payload, err = plugin.BuildBFP(*selected, nil, nil)
+		ext = ".bfp"
+	case "json":
+		payload, err = json.MarshalIndent(*selected, "", "  ")
+		payload = append(payload, '\n')
+		ext = ".json"
+	default:
+		return fmt.Errorf("unsupported export format %q (expected bfp or json)", format)
+	}
+	if err != nil {
+		return err
+	}
+	cleanedOut := filepath.Clean(outPath)
+	if info, statErr := os.Stat(cleanedOut); statErr == nil && info.IsDir() {
+		cleanedOut = filepath.Join(cleanedOut, string(selected.ID)+"-"+selected.Version+ext)
+	}
+	if err := os.MkdirAll(filepath.Dir(cleanedOut), 0o750); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	if err := os.WriteFile(cleanedOut, payload, 0o600); err != nil {
+		return fmt.Errorf("write exported bundle: %w", err)
+	}
+	sum := sha256.Sum256(payload)
+	_, err = fmt.Fprintf(stdout, "exported id=%s version=%s format=%s sha256=%s path=%s\n",
+		selected.ID, selected.Version, strings.TrimPrefix(ext, "."), hex.EncodeToString(sum[:]), cleanedOut)
 	return err
 }

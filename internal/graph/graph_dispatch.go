@@ -717,6 +717,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"playerdisplays":                     newFieldHandler("playerDisplays", "playerDisplays", fieldRead, roleSession, 129),
 	"plugins":                            newFieldHandler("plugins", "", fieldRead, roleSession, 5),
 	"plugincatalog":                      newFieldHandler("pluginCatalog", "pluginCatalog", fieldRead, roleSession|roleAdmin, 66),
+	"pluginconfig":                       newFieldHandler("pluginConfig", "pluginConfig", fieldRead, roleSession|roleAdmin, 66),
 	"pluginregistries":                   newFieldHandler("pluginRegistries", "pluginRegistries", fieldRead, roleSession|roleAdmin, 66),
 	"pluginworker":                       newFieldHandler("pluginWorker", "pluginWorker", fieldRead, roleSession|roleAdmin, 66),
 	"precomputeplaybackrenditions":       newFieldHandler("precomputePlaybackRenditions", "precomputePlaybackRenditions", fieldMutation, roleSession|roleAdmin, 75),
@@ -2721,10 +2722,16 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 	// Console server config (console-config, ADR-0007 §4 / ADR-0013 §5): read
 	// runtime config + plugin activation, mutate config values, activate or
 	// deactivate plugins. Admin-Session-gated (the Console mutation class).
-	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
+	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["pluginconfig"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
 		if fields["consoleconfig"] {
 			result, err := h.consoleConfig(ctx, scope, req)
 			if resp := resolveField(dispatch, "consoleconfig", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["pluginconfig"] {
+			result, err := h.pluginConfig(ctx, req)
+			if resp := resolveField(dispatch, "pluginconfig", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

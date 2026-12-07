@@ -1639,6 +1639,18 @@ export interface PluginActivationInfo {
   scrapers: PluginScraperInfo[];
 }
 
+export interface PluginConfigConditionInfo {
+  field: string;
+  equals: string;
+}
+
+export interface PluginScopedConfigInfo {
+  pluginID: string;
+  scope: string;
+  scopeID?: string;
+  fields: PluginConfigFieldInfo[];
+}
+
 /** Typed, non-secret plugin configuration field (graph.PluginConfigFieldInfo). */
 export interface PluginConfigFieldInfo {
   name: string;
@@ -1649,6 +1661,18 @@ export interface PluginConfigFieldInfo {
   value?: string;
   configured: boolean;
   options?: PluginConfigOptionInfo[];
+  description?: DisplayString;
+  group?: string;
+  scopes?: string[];
+  advanced?: boolean;
+  min?: number;
+  max?: number;
+  pattern?: string;
+  maxLength?: number;
+  visibleWhen?: PluginConfigConditionInfo;
+  effectiveSource?: string;
+  inheritedValue?: string;
+  overridden?: boolean;
 }
 
 export interface PluginConfigOptionInfo {
