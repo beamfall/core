@@ -489,14 +489,14 @@ func (h *Handler) applyStagedPlugins(ctx context.Context, scope auth.Scope, _ re
 }
 
 func (h *Handler) pluginDiagnostics(ctx context.Context, req request) ([]PluginDiagnosticsInfo, error) {
-	if h.pluginDiagnostics == nil {
+	if h.pluginDiagnosticsProvider == nil {
 		return []PluginDiagnosticsInfo{}, nil
 	}
 	pluginID := trimmedVariable(req, "pluginID")
 	if pluginID != "" && h.pluginSuppressed(plugin.ID(pluginID)) {
 		return []PluginDiagnosticsInfo{}, nil
 	}
-	items, err := h.pluginDiagnostics.PluginDiagnostics(ctx, pluginID)
+	items, err := h.pluginDiagnosticsProvider.PluginDiagnostics(ctx, pluginID)
 	if err != nil {
 		return nil, pluginCatalogClientError(err)
 	}

@@ -640,7 +640,7 @@ func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scop
 		}
 	}
 	if scope.ProfileID != "" {
-		ctx = wasmrt.WithProfileID(ctx, scope.ProfileID)
+		ctx = wasmrt.WithProfileID(ctx, string(scope.ProfileID))
 	}
 	if len(encodedInputs) > 0 {
 		if ir, ok := h.integrationActionRunner.(integrationhost.ActionInputRunner); ok {

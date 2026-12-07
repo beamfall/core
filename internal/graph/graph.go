@@ -676,9 +676,9 @@ type Handler struct {
 	// pluginHotReloader applies staged plugin inventory changes into the live
 	// runtime without requiring a server restart.
 	pluginHotReloader PluginHotReloader
-	// pluginDiagnostics reports live runtime diagnostics and bounded logs for
-	// active sandboxed plugins.
-	pluginDiagnostics PluginDiagnosticsProvider
+	// pluginDiagnosticsProvider reports live runtime diagnostics and bounded logs
+	// for active sandboxed plugins.
+	pluginDiagnosticsProvider PluginDiagnosticsProvider
 	// addonManager manages dynamic plugin registries, verified installs,
 	// confirmed sideloads, removal staging, and rollback history.
 	addonManager *plugin.AddonManager
@@ -883,7 +883,7 @@ func (h *Handler) SetPluginHotReloader(reloader PluginHotReloader) {
 
 // SetPluginDiagnosticsProvider wires the live plugin diagnostics provider on Handler.
 func (h *Handler) SetPluginDiagnosticsProvider(provider PluginDiagnosticsProvider) {
-	h.pluginDiagnostics = provider
+	h.pluginDiagnosticsProvider = provider
 }
 
 // SetConfigChangeBus wires the live plugin config change bus on Handler.
