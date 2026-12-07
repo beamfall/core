@@ -53,6 +53,7 @@ export const pluginRegistryStrings = {
     pluginCatalogSideloadFile: "Choose .bfp or JSON file",
     pluginCatalogSideloadSelected: "Selected: {name} ({size})",
     pluginCatalogSideloadReadFailed: "Could not read the selected bundle file.",
+    pluginCatalogSideloadEmpty: "The selected bundle file is empty.",
   },
   fr: {
     pluginUninstalledPurged: "{pluginID} désinstallé ({count} purgés).",
@@ -112,6 +113,7 @@ export const pluginRegistryStrings = {
     pluginCatalogSideloadFile: "Choisir un fichier .bfp ou JSON",
     pluginCatalogSideloadSelected: "Sélectionné : {name} ({size})",
     pluginCatalogSideloadReadFailed: "Impossible de lire le fichier de bundle sélectionné.",
+    pluginCatalogSideloadEmpty: "Le fichier de bundle sélectionné est vide.",
   },
   de: {
     pluginUninstalledPurged: "{pluginID} deinstalliert ({count} bereinigt).",
@@ -171,6 +173,7 @@ export const pluginRegistryStrings = {
     pluginCatalogSideloadFile: ".bfp- oder JSON-Datei wählen",
     pluginCatalogSideloadSelected: "Ausgewählt: {name} ({size})",
     pluginCatalogSideloadReadFailed: "Die ausgewählte Bundle-Datei konnte nicht gelesen werden.",
+    pluginCatalogSideloadEmpty: "Die ausgewählte Bundle-Datei ist leer.",
   },
   es: {
     pluginUninstalledPurged: "{pluginID} desinstalado ({count} purgados).",
@@ -230,6 +233,7 @@ export const pluginRegistryStrings = {
     pluginCatalogSideloadFile: "Elegir archivo .bfp o JSON",
     pluginCatalogSideloadSelected: "Seleccionado: {name} ({size})",
     pluginCatalogSideloadReadFailed: "No se pudo leer el archivo del paquete seleccionado.",
+    pluginCatalogSideloadEmpty: "El archivo del paquete seleccionado está vacío.",
   },
   pt: {
     pluginUninstalledPurged: "{pluginID} desinstalado ({count} removidos).",
@@ -289,5 +293,6 @@ export const pluginRegistryStrings = {
     pluginCatalogSideloadFile: "Escolher arquivo .bfp ou JSON",
     pluginCatalogSideloadSelected: "Selecionado: {name} ({size})",
     pluginCatalogSideloadReadFailed: "Não foi possível ler o arquivo de pacote selecionado.",
+    pluginCatalogSideloadEmpty: "O arquivo de pacote selecionado está vazio.",
   },
 } as const;

@@ -10,6 +10,7 @@ export const pluginConfigStrings = {
     pluginConfigSave: "Save configuration",
     pluginConfigSaved: "Configuration saved.",
     pluginConfigFailed: "Could not save the plugin configuration.",
+    pluginConfigScopeLoadFailed: "Could not load the configuration for this scope.",
     pluginConfigRequired: "Required",
     pluginConfigInactiveHelp: "Reactivate the plugin to edit its configuration.",
     pluginConfigEmpty: "This plugin has no configurable settings.",
@@ -42,6 +43,8 @@ export const pluginConfigStrings = {
     pluginActionsEmpty: "This plugin declares no actions.",
     pluginActionRun: "Run",
     pluginActionUnavailable: "Action execution is not yet available on this server.",
+    pluginActionInvalidInputs:
+      "Fill in all required fields with valid values before running this action.",
     pluginActionRequires: "Requires {permissions}",
     pluginRiskInfo: "Info",
     pluginRiskLow: "Low",
@@ -70,6 +73,7 @@ export const pluginConfigStrings = {
     pluginConfigSave: "Enregistrer la configuration",
     pluginConfigSaved: "Configuration enregistrée.",
     pluginConfigFailed: "Impossible d’enregistrer la configuration du plugin.",
+    pluginConfigScopeLoadFailed: "Impossible de charger la configuration pour cette portée.",
     pluginConfigRequired: "Obligatoire",
     pluginConfigInactiveHelp: "Réactivez le plugin pour modifier sa configuration.",
     pluginConfigEmpty: "Ce plugin n’a aucun paramètre configurable.",
@@ -102,6 +106,8 @@ export const pluginConfigStrings = {
     pluginActionsEmpty: "Ce plugin ne déclare aucune action.",
     pluginActionRun: "Exécuter",
     pluginActionUnavailable: "L’exécution d’actions n’est pas encore disponible sur ce serveur.",
+    pluginActionInvalidInputs:
+      "Renseignez tous les champs obligatoires avec des valeurs valides avant d’exécuter cette action.",
     pluginActionRequires: "Nécessite {permissions}",
     pluginRiskInfo: "Info",
     pluginRiskLow: "Faible",
@@ -130,6 +136,8 @@ export const pluginConfigStrings = {
     pluginConfigSave: "Konfiguration speichern",
     pluginConfigSaved: "Konfiguration gespeichert.",
     pluginConfigFailed: "Die Plugin-Konfiguration konnte nicht gespeichert werden.",
+    pluginConfigScopeLoadFailed:
+      "Die Konfiguration für diesen Bereich konnte nicht geladen werden.",
     pluginConfigRequired: "Erforderlich",
     pluginConfigInactiveHelp: "Aktiviere das Plugin wieder, um seine Konfiguration zu bearbeiten.",
     pluginConfigEmpty: "Dieses Plugin hat keine konfigurierbaren Einstellungen.",
@@ -163,6 +171,8 @@ export const pluginConfigStrings = {
     pluginActionRun: "Ausführen",
     pluginActionUnavailable:
       "Das Ausführen von Aktionen ist auf diesem Server noch nicht verfügbar.",
+    pluginActionInvalidInputs:
+      "Fülle alle erforderlichen Felder mit gültigen Werten aus, bevor du diese Aktion ausführst.",
     pluginActionRequires: "Erfordert {permissions}",
     pluginRiskInfo: "Info",
     pluginRiskLow: "Niedrig",
@@ -191,6 +201,7 @@ export const pluginConfigStrings = {
     pluginConfigSave: "Guardar configuración",
     pluginConfigSaved: "Configuración guardada.",
     pluginConfigFailed: "No se pudo guardar la configuración del plugin.",
+    pluginConfigScopeLoadFailed: "No se pudo cargar la configuración para este ámbito.",
     pluginConfigRequired: "Obligatorio",
     pluginConfigInactiveHelp: "Reactiva el plugin para editar su configuración.",
     pluginConfigEmpty: "Este plugin no tiene ajustes configurables.",
@@ -223,6 +234,8 @@ export const pluginConfigStrings = {
     pluginActionsEmpty: "Este plugin no declara acciones.",
     pluginActionRun: "Ejecutar",
     pluginActionUnavailable: "La ejecución de acciones aún no está disponible en este servidor.",
+    pluginActionInvalidInputs:
+      "Completa todos los campos obligatorios con valores válidos antes de ejecutar esta acción.",
     pluginActionRequires: "Requiere {permissions}",
     pluginRiskInfo: "Info",
     pluginRiskLow: "Bajo",
@@ -251,6 +264,7 @@ export const pluginConfigStrings = {
     pluginConfigSave: "Salvar configuração",
     pluginConfigSaved: "Configuração salva.",
     pluginConfigFailed: "Não foi possível salvar a configuração do plugin.",
+    pluginConfigScopeLoadFailed: "Não foi possível carregar a configuração para este escopo.",
     pluginConfigRequired: "Obrigatório",
     pluginConfigInactiveHelp: "Reative o plugin para editar sua configuração.",
     pluginConfigEmpty: "Este plugin não tem configurações editáveis.",
@@ -283,6 +297,8 @@ export const pluginConfigStrings = {
     pluginActionsEmpty: "Este plugin não declara ações.",
     pluginActionRun: "Executar",
     pluginActionUnavailable: "A execução de ações ainda não está disponível neste servidor.",
+    pluginActionInvalidInputs:
+      "Preencha todos os campos obrigatórios com valores válidos antes de executar esta ação.",
     pluginActionRequires: "Requer {permissions}",
     pluginRiskInfo: "Info",
     pluginRiskLow: "Baixo",

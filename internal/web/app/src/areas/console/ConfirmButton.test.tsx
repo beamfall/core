@@ -89,4 +89,28 @@ describe("ConfirmButton (CORE-1207)", () => {
     expect(screen.queryByText("nope")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument();
   });
+
+  it("blocks opening the dialog when onBeforeOpen returns false", async () => {
+    const user = userEvent.setup();
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
+    let allow = false;
+    render(
+      <I18nProvider>
+        <ConfirmButton
+          label="Revoke"
+          confirm="cancel"
+          onBeforeOpen={() => allow}
+          onConfirm={onConfirm}
+        />
+      </I18nProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    allow = true;
+    await user.click(screen.getByRole("button", { name: "Revoke" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
 });

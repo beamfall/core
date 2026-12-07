@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Advanced, useShowAdvanced } from "@/lib/advancedSettings";
 import { graphql } from "@/lib/api";
+import { isBeamfallAppStoreHost } from "@/lib/beamfallHost";
 import { displayString } from "@/lib/display";
 import {
   fetchConsoleConfig,
@@ -171,11 +172,46 @@ function trustBadge(
   );
 }
 
+const BUNDLED_OFFICIAL_PLUGIN_IDS = new Set([
+  "filmtv",
+  "music",
+  "podcasts",
+  "photos",
+  "audiobook",
+  "familyarchive",
+  "karaoke",
+]);
+
+const APP_STORE_DENIED_PLUGIN_IDS = new Set(["adult", "qbittorrent", "official-adult"]);
+
+function isAppStoreAllowedPlugin(plugin: PluginWithStanding): boolean {
+  if (APP_STORE_DENIED_PLUGIN_IDS.has(plugin.id) || plugin.id.startsWith("adult")) {
+    return false;
+  }
+  if (!plugin.provenance && !plugin.trustState) {
+    return BUNDLED_OFFICIAL_PLUGIN_IDS.has(plugin.id);
+  }
+  if (plugin.provenance !== "First-Party") {
+    return false;
+  }
+  if (plugin.trustState === "Trusted") {
+    return true;
+  }
+  if (plugin.trustState === "Unsigned") {
+    return BUNDLED_OFFICIAL_PLUGIN_IDS.has(plugin.id);
+  }
+  return false;
+}
+
 // Plugins (ADR-0013 / ADR-0003, CORE-1115): one compact card per installed
 // plugin. The header carries activation and standing; provider keys (scraper
 // credentials grouped by AuthRef) sit directly under it so a missing key is
 // never buried; everything else lives behind a Details toggle.
-export function Plugins() {
+export function Plugins({
+  suppressAddonSurfaces = isBeamfallAppStoreHost(),
+}: {
+  suppressAddonSurfaces?: boolean;
+} = {}) {
   const t = useT();
   const displayLocale = useDisplayLocale();
   const previousPlugins = useRef<PluginWithStanding[]>([]);
@@ -204,17 +240,21 @@ export function Plugins() {
   const [uninstallNotice, setUninstallNotice] = useState<{ pluginID: string; count: number } | null>(
     null,
   );
-  const plugins = data?.plugins ?? [];
+  const rawPlugins = data?.plugins ?? [];
   useEffect(() => {
-    previousPlugins.current = plugins;
-  }, [plugins]);
+    previousPlugins.current = rawPlugins;
+  }, [rawPlugins]);
+  const plugins = useMemo(
+    () => (suppressAddonSurfaces ? rawPlugins.filter(isAppStoreAllowedPlugin) : rawPlugins),
+    [rawPlugins, suppressAddonSurfaces],
+  );
   const pluginStandingUnavailable = data?.pluginStandingUnavailable ?? false;
   const hasUnrecognizedTrust = plugins.some((plugin) => plugin.trustState === "Unrecognized");
 
   async function publishMutation(
     mutation: () => Promise<Awaited<ReturnType<typeof fetchConsoleConfig>>>,
   ) {
-    await replace(async (signal) => addPluginStanding(await mutation(), plugins, signal));
+    await replace(async (signal) => addPluginStanding(await mutation(), rawPlugins, signal));
   }
 
   async function toggle(pluginID: string, active: boolean) {
@@ -329,6 +369,7 @@ export function Plugins() {
                 libraryPlugins={libraryPlugins}
                 boundLibraries={librariesByPlugin.get(p.id) ?? []}
                 profiles={availableProfiles}
+                suppressAddonSurfaces={suppressAddonSurfaces}
                 onToggle={(active) => toggle(p.id, active)}
                 onCredential={credentialAction}
                 onSaveConfig={saveConfig}
@@ -344,9 +385,11 @@ export function Plugins() {
           {t("consoleScraperActionFailed")}
         </p>
       )}
-      <Advanced>
-        <PluginAddonCatalogPanel onChanged={() => void refresh()} />
-      </Advanced>
+      {!suppressAddonSurfaces && (
+        <Advanced>
+          <PluginAddonCatalogPanel onChanged={() => void refresh()} />
+        </Advanced>
+      )}
     </Section>
   );
 }
@@ -360,6 +403,7 @@ function PluginCard({
   libraryPlugins,
   boundLibraries,
   profiles,
+  suppressAddonSurfaces,
   onToggle,
   onCredential,
   onSaveConfig,
@@ -371,6 +415,7 @@ function PluginCard({
   libraryPlugins: Set<string> | null;
   boundLibraries: LibrarySummary[];
   profiles: ProfileAdminInfo[];
+  suppressAddonSurfaces: boolean;
   onToggle: (active: boolean) => Promise<void>;
   onCredential: (action: () => Promise<unknown>) => Promise<boolean>;
   onSaveConfig: (
@@ -478,11 +523,12 @@ function PluginCard({
           displayLocale={displayLocale}
           boundLibraries={boundLibraries}
           profiles={profiles}
+          suppressAddonSurfaces={suppressAddonSurfaces}
           onSaveConfig={onSaveConfig}
           onRunAction={onRunAction}
         />
         <Advanced>
-          <PluginWorkerPanel pluginID={plugin.id} />
+          {!suppressAddonSurfaces && <PluginWorkerPanel pluginID={plugin.id} />}
           <PluginLifecycle
             plugin={plugin}
             displayLocale={displayLocale}
@@ -506,6 +552,7 @@ function PluginDetail({
   displayLocale,
   boundLibraries,
   profiles,
+  suppressAddonSurfaces,
   onSaveConfig,
   onRunAction,
 }: {
@@ -513,6 +560,7 @@ function PluginDetail({
   displayLocale: string;
   boundLibraries: LibrarySummary[];
   profiles: ProfileAdminInfo[];
+  suppressAddonSurfaces: boolean;
   onSaveConfig: (
     pluginID: string,
     values: Record<string, unknown>,
@@ -530,7 +578,10 @@ function PluginDetail({
   const actions = plugin.actions ?? [];
 
   const hasDeclarations =
-    config.length > 0 || permissions.length > 0 || status.length > 0 || actions.length > 0;
+    config.length > 0 ||
+    permissions.length > 0 ||
+    status.length > 0 ||
+    (!suppressAddonSurfaces && actions.length > 0);
   if (!hasDeclarations) return null;
 
   // Normal shows the config and status a plugin declares; the permission
@@ -576,7 +627,7 @@ function PluginDetail({
         </Fieldset>
       )}
 
-      {showAdvanced && (
+      {!suppressAddonSurfaces && showAdvanced && (
         <Fieldset title="pluginActionsHeading" help="pluginActionsLead">
           {actions.length === 0 ? (
             <p className="console-control-help">{t("pluginActionsEmpty")}</p>
@@ -724,27 +775,32 @@ function PluginConfigEditor({
     fields: PluginConfigFieldInfo[];
   } | null>(null);
   const [scopeLoading, setScopeLoading] = useState(false);
+  const [scopeLoadFailed, setScopeLoadFailed] = useState(false);
 
   useEffect(() => {
     if (effectiveScope === "server" || !effectiveScopeID) {
       setScopedResult(null);
       setScopeLoading(false);
+      setScopeLoadFailed(false);
       return;
     }
     const targetKey = `${effectiveScope}:${effectiveScopeID}`;
     const controller = new AbortController();
     setScopeLoading(true);
+    setScopeLoadFailed(false);
     fetchPluginConfig(plugin.id, effectiveScope, effectiveScopeID, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
           setScopedResult({ scopeKey: targetKey, fields: res.fields ?? [] });
           setScopeLoading(false);
+          setScopeLoadFailed(false);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
           setScopedResult(null);
           setScopeLoading(false);
+          setScopeLoadFailed(true);
         }
       });
     return () => controller.abort();
@@ -752,9 +808,9 @@ function PluginConfigEditor({
 
   const activeFields = useMemo(() => {
     if (effectiveScope === "server" || !effectiveScopeID) return fields;
-    const base = scopedResult?.scopeKey === activeScopeKey ? scopedResult.fields : fields;
-    return base.filter((f) => f.scopes?.includes(effectiveScope));
-  }, [activeScopeKey, effectiveScope, effectiveScopeID, fields, scopedResult]);
+    if (scopeLoadFailed || scopedResult?.scopeKey !== activeScopeKey) return [];
+    return scopedResult.fields.filter((f) => f.scopes?.includes(effectiveScope));
+  }, [activeScopeKey, effectiveScope, effectiveScopeID, fields, scopeLoadFailed, scopedResult]);
 
   const initial = useMemo(() => fieldValues(activeFields), [activeFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
@@ -814,6 +870,7 @@ function PluginConfigEditor({
   }
 
   async function save() {
+    if (scopeLoadFailed || scopeLoading) return;
     const values: Record<string, unknown> = {};
     const clear: string[] = [];
     for (const field of activeFields) {
@@ -886,7 +943,7 @@ function PluginConfigEditor({
   }
 
   async function resetOverride(fieldName: string) {
-    if (effectiveScope === "server" || !effectiveScopeID) return;
+    if (effectiveScope === "server" || !effectiveScopeID || scopeLoadFailed || scopeLoading) return;
     setBusy(true);
     setSaved(false);
     setFailed(false);
@@ -953,7 +1010,20 @@ function PluginConfigEditor({
           </Select>
         </div>
       )}
-      {activeFields.length === 0 ? (
+      {scopeLoadFailed ? (
+        <div className="space-y-3">
+          <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
+            {t("pluginConfigScopeLoadFailed")}
+          </p>
+          <div className="flex items-center justify-end gap-3">
+            <Button type="button" size="sm" disabled>
+              {t("pluginConfigSave")}
+            </Button>
+          </div>
+        </div>
+      ) : scopeLoading && activeFields.length === 0 ? (
+        <Skeleton className="h-16 w-full" />
+      ) : activeFields.length === 0 ? (
         <p className="console-control-help">{t("pluginConfigEmpty")}</p>
       ) : (
         <div className="space-y-3">
@@ -969,7 +1039,7 @@ function PluginConfigEditor({
                   key={field.name}
                   field={field}
                   value={draft[field.name] ?? ""}
-                  disabled={!plugin.active || scopeLoading}
+                  disabled={!plugin.active || scopeLoading || scopeLoadFailed}
                   isScoped={Boolean(effectiveScopeID)}
                   displayLocale={displayLocale}
                   onReset={
@@ -993,7 +1063,7 @@ function PluginConfigEditor({
                     key={field.name}
                     field={field}
                     value={draft[field.name] ?? ""}
-                    disabled={!plugin.active || scopeLoading}
+                    disabled={!plugin.active || scopeLoading || scopeLoadFailed}
                     isScoped={Boolean(effectiveScopeID)}
                     displayLocale={displayLocale}
                     onReset={
@@ -1027,7 +1097,7 @@ function PluginConfigEditor({
             <Button
               type="button"
               size="sm"
-              disabled={!plugin.active || busy || scopeLoading || !dirty}
+              disabled={!plugin.active || busy || scopeLoading || scopeLoadFailed || !dirty}
               onClick={() => void save()}
             >
               {t("pluginConfigSave")}
@@ -1231,6 +1301,53 @@ const RISK_LABELS: Record<
   high: "pluginRiskHigh",
 };
 
+function buildActionInputs(
+  inputFields: PluginConfigFieldInfo[],
+  inputDraft: Record<string, string>,
+): Record<string, unknown> | undefined | null {
+  if (inputFields.length === 0) return undefined;
+  const built: Record<string, unknown> = {};
+  for (const field of inputFields) {
+    const next = (inputDraft[field.name] ?? "").trim();
+    if (next === "") {
+      if (field.required && !field.default) {
+        return null;
+      }
+      continue;
+    }
+    if (field.type === "flag") {
+      built[field.name] = next === "1" || next === "true";
+      continue;
+    }
+    if (field.type === "number") {
+      const number = Number(next);
+      if (
+        !Number.isFinite(number) ||
+        (field.min !== undefined && number < field.min) ||
+        (field.max !== undefined && number > field.max)
+      ) {
+        return null;
+      }
+      built[field.name] = number;
+      continue;
+    }
+    if (field.maxLength && field.maxLength > 0 && [...next].length > field.maxLength) {
+      return null;
+    }
+    if (field.type === "text" && field.pattern) {
+      try {
+        if (!new RegExp(field.pattern).test(next)) {
+          return null;
+        }
+      } catch {
+        return null;
+      }
+    }
+    built[field.name] = next;
+  }
+  return built;
+}
+
 // ActionRow renders one server-declared Action Descriptor as a trusted control.
 // High-risk actions route through the confirm dialog (HARD invariant #6).
 function ActionRow({
@@ -1248,11 +1365,12 @@ function ActionRow({
 }) {
   const t = useT();
   const [notice, setNotice] = useState(false);
+  const [inputError, setInputError] = useState(false);
   const [pending, setPending] = useState(false);
-  const inputFields = action.inputFields ?? [];
+  const inputFields = useMemo(() => action.inputFields ?? [], [action.inputFields]);
   const initialInputs = useMemo(() => fieldValues(inputFields), [inputFields]);
   const [inputDraft, setInputDraft] = useState<Record<string, string>>(initialInputs);
-  const initialKey = JSON.stringify(initialInputs);
+  const initialKey = useMemo(() => JSON.stringify(initialInputs), [initialInputs]);
   const [seenKey, setSeenKey] = useState(initialKey);
   if (seenKey !== initialKey) {
     setSeenKey(initialKey);
@@ -1263,45 +1381,36 @@ function ActionRow({
   const confirmText = action.confirmation ? displayString(action.confirmation, displayLocale) : "";
   const tone = RISK_TONES[action.risk] ?? "neutral";
   const riskLabel = RISK_LABELS[action.risk];
-  const perms = action.requiredPermissions ?? [];
+  const perms = useMemo(() => action.requiredPermissions ?? [], [action.requiredPermissions]);
   const highRisk = action.risk === "high";
   const needsConfirm = highRisk || confirmText !== "";
+  const validatedInputs = useMemo(
+    () => buildActionInputs(inputFields, inputDraft),
+    [inputFields, inputDraft],
+  );
+
+  function validateBeforeConfirm(): boolean {
+    if (validatedInputs === null) {
+      setInputError(true);
+      setNotice(false);
+      return false;
+    }
+    setInputError(false);
+    return true;
+  }
 
   async function run() {
-    let encodedInputs: Record<string, unknown> | undefined;
-    if (inputFields.length > 0) {
-      const built: Record<string, unknown> = {};
-      for (const field of inputFields) {
-        const next = (inputDraft[field.name] ?? "").trim();
-        if (next === "") {
-          if (field.required && !field.default) {
-            setNotice(true);
-            return;
-          }
-          continue;
-        }
-        if (field.type === "flag") {
-          built[field.name] = next === "1" || next === "true";
-          continue;
-        }
-        if (field.type === "number") {
-          const number = Number(next);
-          if (!Number.isFinite(number)) {
-            setNotice(true);
-            return;
-          }
-          built[field.name] = number;
-          continue;
-        }
-        built[field.name] = next;
-      }
-      encodedInputs = built;
+    if (validatedInputs === null) {
+      setInputError(true);
+      setNotice(false);
+      return;
     }
 
     setPending(true);
+    setInputError(false);
     setNotice(false);
     try {
-      await onRun(pluginID, action.id, encodedInputs);
+      await onRun(pluginID, action.id, validatedInputs);
     } catch {
       setNotice(true);
     } finally {
@@ -1319,6 +1428,11 @@ function ActionRow({
               {t("pluginActionRequires", { permissions: perms.join(", ") })}
             </p>
           )}
+          {inputError && (
+            <p role="alert" className="text-xs text-[var(--state-danger)]">
+              {t("pluginActionInvalidInputs")}
+            </p>
+          )}
           {notice && (
             <p role="status" className="text-xs text-muted-foreground">
               {t("pluginActionUnavailable")}
@@ -1334,6 +1448,7 @@ function ActionRow({
               label={t("pluginActionRun")}
               confirm="pluginActionConfirmTitle"
               disabled={!active || pending}
+              onBeforeOpen={validateBeforeConfirm}
               onConfirm={() => void run()}
             >
               {confirmText || undefined}
@@ -1360,7 +1475,11 @@ function ActionRow({
               value={inputDraft[field.name] ?? ""}
               disabled={!active || pending}
               displayLocale={displayLocale}
-              onChange={(v) => setInputDraft((current) => ({ ...current, [field.name]: v }))}
+              onChange={(v) => {
+                setInputError(false);
+                setNotice(false);
+                setInputDraft((current) => ({ ...current, [field.name]: v }));
+              }}
             />
           ))}
         </div>
@@ -1959,13 +2078,20 @@ function readBlobArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
   });
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000;
-  let binary = "";
+export function bytesToBase64(bytes: Uint8Array): string {
+  // Process in 3-byte-aligned chunks without argument spreading (`...`) so
+  // multi-MB .bfp uploads cannot overflow call-stack argument limits.
+  const chunkSize = 0x6000;
+  const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...Array.from(bytes.subarray(i, i + chunkSize)));
+    const end = Math.min(i + chunkSize, bytes.length);
+    let binary = "";
+    for (let j = i; j < end; j++) {
+      binary += String.fromCharCode(bytes[j]);
+    }
+    parts.push(btoa(binary));
   }
-  return btoa(binary);
+  return parts.join("");
 }
 
 function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
@@ -1987,7 +2113,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   const [artifact, setArtifact] = useState("");
   const [envelope, setEnvelope] = useState("");
   const [sideloadFile, setSideloadFile] = useState<{ name: string; size: number } | null>(null);
-  const [sideloadFileError, setSideloadFileError] = useState(false);
+  const [sideloadFileError, setSideloadFileError] = useState<"empty" | "read" | null>(null);
   const sideloadInputRef = useRef<HTMLInputElement | null>(null);
 
   async function loadAll(refreshCatalog: boolean, signal?: AbortSignal) {
@@ -2023,7 +2149,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
         setArtifact("");
         setEnvelope("");
         setSideloadFile(null);
-        setSideloadFileError(false);
+        setSideloadFileError(null);
         if (sideloadInputRef.current) sideloadInputRef.current.value = "";
       }
       await loadAll(false);
@@ -2071,9 +2197,21 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
 
   async function handleSideloadFile(file: File | undefined) {
     if (!file) return;
-    setSideloadFileError(false);
+    setSideloadFileError(null);
+    if (file.size === 0) {
+      setArtifact("");
+      setSideloadFile(null);
+      setSideloadFileError("empty");
+      return;
+    }
     try {
       const bytes = new Uint8Array(await readBlobArrayBuffer(file));
+      if (bytes.length === 0) {
+        setArtifact("");
+        setSideloadFile(null);
+        setSideloadFileError("empty");
+        return;
+      }
       const lowerName = file.name.toLowerCase();
       const isZipHeader =
         bytes.length >= 4 &&
@@ -2088,11 +2226,19 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
         isZipHeader;
       const nextArtifact = isBfp
         ? bytesToBase64(bytes)
-        : new TextDecoder("utf-8").decode(bytes);
+        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      if (nextArtifact.trim() === "") {
+        setArtifact("");
+        setSideloadFile(null);
+        setSideloadFileError("empty");
+        return;
+      }
       setArtifact(nextArtifact);
       setSideloadFile({ name: file.name, size: file.size });
     } catch {
-      setSideloadFileError(true);
+      setArtifact("");
+      setSideloadFile(null);
+      setSideloadFileError("read");
     }
   }
 
@@ -2476,7 +2622,11 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
               )}
               {sideloadFileError && (
                 <span role="alert" className="text-xs text-[var(--state-danger)]">
-                  {t("pluginCatalogSideloadReadFailed")}
+                  {t(
+                    sideloadFileError === "empty"
+                      ? "pluginCatalogSideloadEmpty"
+                      : "pluginCatalogSideloadReadFailed",
+                  )}
                 </span>
               )}
             </div>
@@ -2488,7 +2638,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
                 onChange={(e) => {
                   setArtifact(e.target.value);
                   setSideloadFile(null);
-                  setSideloadFileError(false);
+                  setSideloadFileError(null);
                 }}
               />
               <Input

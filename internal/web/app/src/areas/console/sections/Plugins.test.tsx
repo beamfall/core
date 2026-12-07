@@ -26,7 +26,7 @@ import {
 import type { ConsoleConfigInfo, PluginActivationInfo } from "@/lib/graphql/types";
 import { I18nProvider } from "@/lib/i18n";
 import { setAdminEpochSignal } from "../adminEpoch";
-import { Plugins } from "./Plugins";
+import { bytesToBase64, Plugins } from "./Plugins";
 
 vi.mock("@/lib/graphql", () => ({
   fetchConsoleConfig: vi.fn(),
@@ -250,6 +250,7 @@ function mockLibraryPlugins(pluginIDs: string[]) {
 }
 
 afterEach(() => {
+  delete window.beamfallHost;
   setAdminEpochSignal();
   localStorage.clear();
   setAdvancedSettings(false);
@@ -1793,6 +1794,246 @@ describe("Dynamic addon system controls", () => {
     await user.upload(fileInput, jsonFile);
     await waitFor(() => expect(artifactInput).toHaveValue('{"id":"json-addon"}'));
     expect(screen.getByText("Selected: addon.json (19 B)")).toBeVisible();
+  });
+
+  it("shows an error banner, disables saving, and avoids falling back to server fields when scoped config load fails", async () => {
+    const user = userEvent.setup();
+    const scopedPlugin: PluginStandingFixture = {
+      ...activePlugin,
+      config: [
+        {
+          name: "baseURL",
+          type: "url",
+          label: "Base URL",
+          required: true,
+          value: "https://meta.example.org",
+          configured: true,
+          scopes: ["server", "library"],
+        },
+      ],
+    };
+    mockConsoleConfig({
+      ...config,
+      plugins: [scopedPlugin],
+    });
+    vi.mocked(fetchLibraries).mockResolvedValue([
+      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false },
+    ]);
+    vi.mocked(fetchPluginConfig).mockRejectedValueOnce(new Error("scope read failed"));
+
+    renderPanel();
+    await openDetails();
+    expect(await screen.findByLabelText("Base URL")).toHaveValue("https://meta.example.org");
+
+    await user.click(await screen.findByLabelText("Scope"));
+    await user.click(await screen.findByRole("option", { name: "Home Archive" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load the configuration for this scope.",
+    );
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save configuration" })).toBeDisabled();
+    expect(setPluginConfig).not.toHaveBeenCalled();
+
+    await user.click(screen.getByLabelText("Scope"));
+    await user.click(await screen.findByRole("option", { name: "Server defaults" }));
+    expect(await screen.findByLabelText("Base URL")).toHaveValue("https://meta.example.org");
+  });
+
+  it("validates required ActionRow inputFields before opening the confirmation dialog", async () => {
+    const user = userEvent.setup();
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...activePlugin,
+          actions: [
+            {
+              id: "sync-item",
+              label: "Sync item",
+              risk: "medium",
+              inputFields: [
+                {
+                  name: "targetID",
+                  type: "text",
+                  label: "Target ID",
+                  required: true,
+                  configured: false,
+                },
+                {
+                  name: "limit",
+                  type: "number",
+                  label: "Item limit",
+                  required: true,
+                  min: 1,
+                  configured: false,
+                },
+              ],
+              confirmation: "Confirm target sync?",
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel();
+    await openDetails();
+
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Fill in all required fields with valid values before running this action.",
+    );
+    expect(graphql).not.toHaveBeenCalledWith(
+      expect.stringContaining("runPluginLifecycleAction"),
+      expect.anything(),
+    );
+
+    await user.type(screen.getByLabelText("Target ID"), "item-42");
+    await user.type(screen.getByLabelText("Item limit"), "0");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Fill in all required fields with valid values before running this action.",
+    );
+
+    const limitInput = screen.getByLabelText("Item limit");
+    await user.clear(limitInput);
+    await user.type(limitInput, "2");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Run" }));
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(expect.stringContaining("runPluginLifecycleAction"), {
+        pluginID: "studio-meta",
+        actionID: "sync-item",
+        inputs: { targetID: "item-42", limit: 2 },
+      }),
+    );
+  });
+
+  it("rejects empty .bfp uploads, rejects invalid UTF-8 bundles, and encodes multi-MB .bfp buffers safely", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    const fileInput = await screen.findByLabelText("Choose .bfp or JSON file");
+    const artifactInput = screen.getByLabelText("Bundle JSON or base64");
+
+    const emptyBfp = new File([], "empty.bfp", { type: "application/zip" });
+    await user.upload(fileInput, emptyBfp);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The selected bundle file is empty.");
+    expect(artifactInput).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Sideload" })).toBeDisabled();
+    expect(sideloadPlugin).not.toHaveBeenCalled();
+
+    const badUtf8 = new File([new Uint8Array([0xff, 0xfe, 0x7b])], "bad.json", {
+      type: "application/json",
+    });
+    await user.upload(fileInput, badUtf8);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not read the selected bundle file.",
+    );
+    expect(artifactInput).toHaveValue("");
+
+    const multiMb = new Uint8Array(4 * 1024 * 1024 + 2);
+    multiMb.set([0x50, 0x4b, 0x03, 0x04], 0);
+    const encoded = bytesToBase64(multiMb);
+    expect(encoded.startsWith("UEsDBA")).toBe(true);
+    expect(encoded).toHaveLength(Math.ceil(multiMb.length / 3) * 4);
+  });
+});
+
+describe("Plugins App Store host firewall", () => {
+  it("hides non-official plugins, addon catalog, worker panel, and actions when isBeamfallAppStoreHost() is true", async () => {
+    window.beamfallHost = {
+      kind: "apple-manager",
+      platform: "ipad",
+      clientClass: "ipad-manager-app-store",
+    };
+    const officialBuiltin: PluginStandingFixture = {
+      ...activePlugin,
+      id: "filmtv",
+      displayName: "Film & TV",
+      provenance: "First-Party",
+      trustState: "Trusted",
+    };
+    const officialUnsignedBuiltin = standingPlugin("music", "Music", "First-Party", "Unsigned");
+    const signedOfficialAddon = standingPlugin(
+      "official-comics",
+      "Official Comics",
+      "First-Party",
+      "Trusted",
+    );
+    const communityAddon = standingPlugin(
+      "studio-meta",
+      "Studio Metadata",
+      "Third-Party",
+      "Trusted",
+    );
+    const sideloadedAddon = standingPlugin(
+      "community-sideload",
+      "Community Sideload",
+      "Sideloaded",
+      "Unsigned",
+    );
+    const spoofedBuiltin = standingPlugin("podcasts", "Spoofed Podcasts", "Sideloaded", "Unsigned");
+    const adultBuiltin = standingPlugin("adult", "Adult", "First-Party", "Trusted");
+    const qbitBuiltin = standingPlugin("qbittorrent", "qBittorrent", "First-Party", "Trusted");
+
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        officialBuiltin,
+        officialUnsignedBuiltin,
+        signedOfficialAddon,
+        communityAddon,
+        sideloadedAddon,
+        spoofedBuiltin,
+        adultBuiltin,
+        qbitBuiltin,
+      ],
+    });
+
+    renderPanel();
+
+    expect(await screen.findByText("Film & TV")).toBeVisible();
+    expect(screen.getByText("Music")).toBeVisible();
+    expect(screen.getByText("Official Comics")).toBeVisible();
+    expect(screen.queryByText("Studio Metadata")).toBeNull();
+    expect(screen.queryByText("Community Sideload")).toBeNull();
+    expect(screen.queryByText("Spoofed Podcasts")).toBeNull();
+    expect(screen.queryByText("Adult")).toBeNull();
+    expect(screen.queryByText("qBittorrent")).toBeNull();
+    expect(screen.queryByText("Plugin registries & addons")).toBeNull();
+    expect(fetchPluginRegistries).not.toHaveBeenCalled();
+    expect(fetchPluginCatalog).not.toHaveBeenCalled();
+
+    await openDetails("Film & TV");
+    expect(screen.getByLabelText("Base URL")).toBeInTheDocument();
+    expect(screen.queryByText("Refresh catalog")).toBeNull();
+    expect(screen.queryByText("Outbound origins")).toBeNull();
+    expect(graphql).not.toHaveBeenCalledWith(
+      expect.stringContaining("pluginWorker"),
+      expect.anything(),
+    );
+  });
+
+  it("keeps full plugin and addon surfaces on apple-manager-macos-direct hosts", async () => {
+    window.beamfallHost = {
+      kind: "apple-manager",
+      platform: "macos",
+      clientClass: "apple-manager-macos-direct",
+    };
+    mockConsoleConfig(config);
+
+    renderPanel();
+
+    expect(await screen.findByText("Studio Metadata")).toBeVisible();
+    expect(await screen.findByText("Plugin registries & addons")).toBeVisible();
   });
 });
 
