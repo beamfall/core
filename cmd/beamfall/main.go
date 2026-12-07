@@ -70,6 +70,8 @@ func runWithOutput(ctx context.Context, args []string, stdout io.Writer) error {
 		return mcpCommand(ctx, args[1:], stdout)
 	case "pairing-code":
 		return pairingCodeCommand(ctx, args[1:], stdout)
+	case "plugin-server":
+		return pluginServerCommand(ctx, args[1:], stdout)
 	case "release":
 		return releaseCommand(ctx, args[1:], stdout)
 	case "reset-admin-password":
@@ -100,6 +102,7 @@ Commands:
   backup                 request a server-side backup
   mcp                    run a Model Context Protocol stdio server for AI agents
   pairing-code           mint a one-time owner pairing code to sign in a browser
+  plugin-server          run a self-hosted signed plugin registry HTTP server
   release                release helper commands
   reset-admin-password   set the local admin password while the server is stopped
   restore                restore a backup while the server is stopped

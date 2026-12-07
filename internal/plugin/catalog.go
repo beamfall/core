@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/beamfall/plugin-sdk/catalogindex"
@@ -32,15 +34,32 @@ type CatalogAvailability struct {
 }
 
 type CatalogConsumer struct {
+	url       string
 	cachePath string
 	roots     PluginTrustRoots
 	client    *http.Client
 }
 
 func NewCatalogConsumer(cachePath string, roots PluginTrustRoots) *CatalogConsumer {
+	return newCatalogConsumer(CatalogURL, cachePath, roots)
+}
+
+// NewCatalogConsumerForURL creates a CatalogConsumer targeting a specific
+// registry catalog URL (e.g. a self-hosted beamfall plugin-server). The URL
+// must be http or https with a non-empty host and no query or fragment.
+func NewCatalogConsumerForURL(catalogURL, cachePath string, roots PluginTrustRoots) (*CatalogConsumer, error) {
+	cleaned, err := validateRegistryEndpointURL(catalogURL)
+	if err != nil {
+		return nil, err
+	}
+	return newCatalogConsumer(cleaned, cachePath, roots), nil
+}
+
+func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots) *CatalogConsumer {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &CatalogConsumer{
+		url:       catalogURL,
 		cachePath: cachePath,
 		roots:     roots,
 		client: &http.Client{
@@ -53,26 +72,47 @@ func NewCatalogConsumer(cachePath string, roots PluginTrustRoots) *CatalogConsum
 	}
 }
 
+// URL returns the configured catalog endpoint URL.
+func (c *CatalogConsumer) URL() string {
+	if c.url == "" {
+		return CatalogURL
+	}
+	return c.url
+}
+
 func (c *CatalogConsumer) Check(ctx context.Context, installed []ID) (CatalogAvailability, error) {
+	index, stale, err := c.checkIndex(ctx)
+	return filterCatalog(index, installed, stale), err
+}
+
+// CheckAll fetches, verifies, and caches the signed catalog index and returns
+// every verified entry without filtering by installed plugin IDs.
+func (c *CatalogConsumer) CheckAll(ctx context.Context) (CatalogAvailability, error) {
+	index, stale, err := c.checkIndex(ctx)
+	entries := append([]catalogindex.Entry(nil), index.Entries...)
+	return CatalogAvailability{Entries: entries, Stale: stale}, err
+}
+
+func (c *CatalogConsumer) checkIndex(ctx context.Context) (catalogindex.Index, bool, error) {
 	cachedRaw, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
 	if err != nil {
-		return filterCatalog(cached, installed, cachedRaw != nil), errors.Join(cacheErr, err)
+		return cached, cachedRaw != nil, errors.Join(cacheErr, err)
 	}
 	candidate, err := catalogindex.ParseAndVerify(candidateRaw, c.registryKeys(), 0)
 	if err != nil {
-		return filterCatalog(cached, installed, cachedRaw != nil), errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
+		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
 	}
 	if cachedRaw != nil && candidate.Sequence < cached.Sequence {
-		return filterCatalog(cached, installed, true), ErrCatalogRollback
+		return cached, true, ErrCatalogRollback
 	}
 	if cachedRaw != nil && candidate.Sequence == cached.Sequence {
-		return filterCatalog(cached, installed, false), cacheErr
+		return cached, false, cacheErr
 	}
 	if err := writeStateFile(c.cachePath, candidateRaw); err != nil {
-		return filterCatalog(cached, installed, cachedRaw != nil), errors.Join(cacheErr, fmt.Errorf("cache plugin catalog: %w", err))
+		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("cache plugin catalog: %w", err))
 	}
-	return filterCatalog(candidate, installed, false), cacheErr
+	return candidate, false, cacheErr
 }
 
 func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
@@ -96,7 +136,7 @@ func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
 }
 
 func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, CatalogURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
 	}
@@ -116,6 +156,30 @@ func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
 		return nil, fmt.Errorf("%w: response exceeds %d bytes", ErrCatalogCorrupt, catalogResponseMaxSize)
 	}
 	return raw, nil
+}
+
+func validateRegistryEndpointURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("registry endpoint URL is required")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid registry endpoint URL: %w", err)
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return "", fmt.Errorf("unsupported registry endpoint scheme %q", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return "", errors.New("registry endpoint URL requires a host")
+	}
+	if parsed.User != nil {
+		return "", errors.New("registry endpoint URL must not carry credentials")
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", errors.New("registry endpoint URL must not carry query or fragment")
+	}
+	return parsed.String(), nil
 }
 
 func filterCatalog(index catalogindex.Index, installed []ID, stale bool) CatalogAvailability {

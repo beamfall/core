@@ -250,6 +250,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `decodeverify` | store, jobs (decode-verify sampling job; FFmpeg remains a consumer-side seam, so there is no direct `ffmpeg` edge) |
 | `signatureagility` | — (leaf; CORE-3810 canonical container and Ed25519/ML-DSA-65 verification primitives) |
 | `plugin` | `capabilities`, `signatureagility` (package manifests validate capability IDs and may parse the optional signature extension) |
+| `pluginserver` | — (leaf; self-hostable signed plugin registry HTTP server — verifies Schema 2 catalogs, signed monotonic revocations, and SHA-256-checked artifacts under `os.OpenRoot`; stdlib + `plugin-sdk/catalogindex` only) |
 | `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |
 | `searchquery` | — (leaf; shared raw interactive-search text budget; stdlib only, no catalog or transport dependency) |
 | `web` | — (the `go:embed` shim only) |
