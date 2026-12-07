@@ -94,14 +94,15 @@ type Supervisor struct {
 	listener net.Listener
 	running  bool
 
-	writeMu          sync.Mutex
-	actionMu         sync.Mutex
-	actionConn       net.Conn
-	actionTimeout    time.Duration
-	handshakeTimeout time.Duration
-	capabilities     []string
-	pendingActions   map[string]chan error
-	generation       *GenerationLease
+	writeMu           sync.Mutex
+	actionMu          sync.Mutex
+	actionConn        net.Conn
+	actionTimeout     time.Duration
+	handshakeTimeout  time.Duration
+	capabilities      []string
+	pendingActions    map[string]chan error
+	pendingExtensions map[string]chan extensionResult
+	generation        *GenerationLease
 }
 
 // DefaultActionTimeout bounds one worker action independently of the caller's
@@ -120,7 +121,34 @@ func NewSupervisor(pluginID string, artifact Artifact, host *Host, logger *slog.
 	if now == nil {
 		now = time.Now
 	}
-	return &Supervisor{pluginID: pluginID, artifact: artifact, host: host, logger: logger, now: now, actionTimeout: DefaultActionTimeout, sandboxPath: defaultWorkerSandboxPath()}
+	var caps []string
+	if host != nil && host.deps.Extensions != nil {
+		caps = []string{CapabilityExtensionsV1}
+	}
+	return &Supervisor{
+		pluginID:      pluginID,
+		artifact:      artifact,
+		host:          host,
+		logger:        logger,
+		now:           now,
+		actionTimeout: DefaultActionTimeout,
+		sandboxPath:   defaultWorkerSandboxPath(),
+		capabilities:  caps,
+	}
+}
+
+// SetCapabilities configures the optional capability strings advertised during
+// Host API handshake negotiation. Call before Run.
+func (s *Supervisor) SetCapabilities(caps ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.capabilities = append([]string(nil), caps...)
+}
+
+func (s *Supervisor) configuredCapabilities() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.capabilities...)
 }
 
 // SetActionTimeout configures the host-side worker-action deadline. Non-positive

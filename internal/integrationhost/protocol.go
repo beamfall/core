@@ -33,21 +33,23 @@ var ErrActionTimeout = errors.New("integrationhost: worker action timed out")
 // hostRequest is one Host API call from the worker. Method names the operation;
 // the remaining fields are method-specific (unused fields are ignored).
 type hostRequest struct {
-	Method    string              `json:"method"`
-	RequestID string              `json:"requestID,omitempty"`
-	ActionID  string              `json:"actionID,omitempty"`
-	Err       string              `json:"err,omitempty"`
-	AfterSeq  int64               `json:"afterSeq,omitempty"`
-	Limit     int                 `json:"limit,omitempty"`
-	Ref       string              `json:"ref,omitempty"`
-	Value     string              `json:"value,omitempty"`
-	Kind      string              `json:"kind,omitempty"`
-	Payload   json.RawMessage     `json:"payload,omitempty"`
-	RunAfter  *time.Time          `json:"runAfter,omitempty"`
-	LibraryID string              `json:"libraryID,omitempty"`
-	FileMut   FileMutationRequest `json:"fileMutation,omitempty"`
-	Outbound  OutboundRequest     `json:"outbound,omitempty"`
-	Causation causation.Token     `json:"causationToken,omitempty"`
+	Method           string              `json:"method"`
+	RequestID        string              `json:"requestID,omitempty"`
+	ActionID         string              `json:"actionID,omitempty"`
+	Err              string              `json:"err,omitempty"`
+	AfterSeq         int64               `json:"afterSeq,omitempty"`
+	Limit            int                 `json:"limit,omitempty"`
+	Ref              string              `json:"ref,omitempty"`
+	Value            string              `json:"value,omitempty"`
+	Kind             string              `json:"kind,omitempty"`
+	Payload          json.RawMessage     `json:"payload,omitempty"`
+	RunAfter         *time.Time          `json:"runAfter,omitempty"`
+	LibraryID        string              `json:"libraryID,omitempty"`
+	ExtensionPointID string              `json:"extensionPointID,omitempty"`
+	ChildPluginID    string              `json:"childPluginID,omitempty"`
+	FileMut          FileMutationRequest `json:"fileMutation,omitempty"`
+	Outbound         OutboundRequest     `json:"outbound,omitempty"`
+	Causation        causation.Token     `json:"causationToken,omitempty"`
 	// Write carries the arguments of the scoped write and playback-read methods.
 	Write *WriteRequest `json:"write,omitempty"`
 }
@@ -80,7 +82,16 @@ const (
 	methodSetArtwork          = "set-artwork"
 	methodSetWatched          = "set-watched"
 	methodReadPlaybackState   = "read-playback-state"
+	methodExtensionList       = "extension-list"
+	methodExtensionInvoke     = "extension-invoke"
+	methodHandleExtension     = "handle-extension"
+	methodExtensionResult     = "extension-result"
 )
+
+type extensionResult struct {
+	payload json.RawMessage
+	err     error
+}
 
 // handleConn runs the per-connection protocol: handshake then request loop. A
 // failed handshake closes the connection without serving any method. Each
@@ -95,6 +106,9 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 	s.actionConn = conn
 	if s.pendingActions == nil {
 		s.pendingActions = map[string]chan error{}
+	}
+	if s.pendingExtensions == nil {
+		s.pendingExtensions = map[string]chan extensionResult{}
 	}
 	s.actionMu.Unlock()
 	defer s.failPendingActions(fmt.Errorf("integrationhost: worker disconnected"))
@@ -114,6 +128,10 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 		}
 		if req.Method == methodActionResult {
 			s.completeAction(req.RequestID, req.Err)
+			continue
+		}
+		if req.Method == methodExtensionResult {
+			s.completeExtension(req.RequestID, req.Payload, req.Err)
 			continue
 		}
 		resp := s.dispatch(ctx, req)
@@ -217,11 +235,110 @@ func (s *Supervisor) failPendingActions(err error) {
 	s.actionMu.Lock()
 	pending := s.pendingActions
 	s.pendingActions = nil
+	pendingExt := s.pendingExtensions
+	s.pendingExtensions = nil
 	s.actionConn = nil
 	s.actionMu.Unlock()
 	for _, ch := range pending {
 		ch <- err
 	}
+	for _, ch := range pendingExt {
+		ch <- extensionResult{err: err}
+	}
+}
+
+// HandleExtension sends a Core-brokered handle-extension request to the
+// connected child worker and waits for its extension-result frame.
+func (s *Supervisor) HandleExtension(ctx context.Context, childPluginID, extensionPointID string, payload json.RawMessage, token causation.Token) (json.RawMessage, error) {
+	if childPluginID != s.pluginID {
+		return nil, fmt.Errorf("integrationhost: extension plugin mismatch")
+	}
+	if !s.generation.Current() {
+		return nil, ErrWorkerGenerationRetired
+	}
+	requestID, err := mintToken()
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan extensionResult, 1)
+	s.actionMu.Lock()
+	conn := s.actionConn
+	if conn == nil {
+		s.actionMu.Unlock()
+		return nil, fmt.Errorf("%w: worker unavailable", ErrExtensionUnavailable)
+	}
+	if s.pendingExtensions == nil {
+		s.pendingExtensions = map[string]chan extensionResult{}
+	}
+	s.pendingExtensions[requestID] = ch
+	s.actionMu.Unlock()
+
+	if token == "" {
+		token, err = s.host.causationTokenFor("extension:"+requestID, s.host.now().UTC())
+		if err != nil {
+			s.dropExtension(requestID)
+			return nil, err
+		}
+	}
+	frame, err := json.Marshal(hostRequest{
+		Method:           methodHandleExtension,
+		RequestID:        requestID,
+		ExtensionPointID: extensionPointID,
+		ChildPluginID:    childPluginID,
+		Payload:          payload,
+		Causation:        token,
+	})
+	if err != nil {
+		s.dropExtension(requestID)
+		return nil, err
+	}
+	s.writeMu.Lock()
+	err = writeFrame(conn, frame)
+	s.writeMu.Unlock()
+	if err != nil {
+		s.dropExtension(requestID)
+		return nil, err
+	}
+
+	timer := time.NewTimer(s.configuredActionTimeout())
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		if !s.generation.Current() {
+			return nil, ErrWorkerGenerationRetired
+		}
+		return res.payload, res.err
+	case <-ctx.Done():
+		s.dropExtension(requestID)
+		return nil, ctx.Err()
+	case <-timer.C:
+		s.dropExtension(requestID)
+		return nil, ErrActionTimeout
+	}
+}
+
+func (s *Supervisor) completeExtension(requestID string, payload json.RawMessage, errText string) {
+	if requestID == "" {
+		return
+	}
+	var res extensionResult
+	res.payload = payload
+	if errText != "" {
+		res.err = errors.New(errText)
+	}
+	s.actionMu.Lock()
+	ch := s.pendingExtensions[requestID]
+	delete(s.pendingExtensions, requestID)
+	s.actionMu.Unlock()
+	if ch != nil {
+		ch <- res
+	}
+}
+
+func (s *Supervisor) dropExtension(requestID string) {
+	s.actionMu.Lock()
+	delete(s.pendingExtensions, requestID)
+	s.actionMu.Unlock()
 }
 
 // dispatch routes one request to the matching Host method. Every method enforces
@@ -268,6 +385,13 @@ func (s *Supervisor) dispatchOwned(ctx context.Context, req hostRequest) hostRes
 	case methodRequestOutbound:
 		ctx = causation.WithToken(ctx, req.Causation)
 		resp, err := s.host.RequestOutbound(ctx, req.Outbound)
+		return jsonResp(resp, err)
+	case methodExtensionList:
+		bindings, err := s.host.ListExtensions(ctx)
+		return jsonResp(bindings, err)
+	case methodExtensionInvoke:
+		ctx = causation.WithToken(ctx, req.Causation)
+		resp, err := s.host.InvokeExtension(ctx, req.ExtensionPointID, req.ChildPluginID, req.Payload)
 		return jsonResp(resp, err)
 	case methodWriteStatus:
 		err := s.host.WriteStatus(ctx, req.Kind, req.Value)

@@ -106,12 +106,20 @@ func (m *integrationManager) runGeneration(ctx context.Context) (result error) {
 	m.mu.Lock()
 	deps := m.deps // setArtworkWriter writes it under mu
 	m.mu.Unlock()
-	host := integrationhost.NewHost(m.pluginID, deps, integrationGrantStore{
+	var grantSource integrationhost.GrantSource = integrationGrantStore{
 		st: m.st, declaredPermissions: m.permissions, manifestBinding: m.manifestBinding,
-	}, time.Now)
+	}
+	if m.attenuatedGrant != nil {
+		grantSource = m.attenuatedGrant
+	}
+	host := integrationhost.NewHost(m.pluginID, deps, grantSource, time.Now)
 	sup := integrationhost.NewSupervisor(m.pluginID, m.artifact, host, m.logger, time.Now)
 	sup.SetHardeningShim(m.shimPath)
 	sup.SetGenerationLease(lease)
+	if m.extensionBroker != nil {
+		m.extensionBroker.SetInvoker(m.pluginID, sup)
+		defer m.extensionBroker.SetInvoker(m.pluginID, nil)
+	}
 
 	m.mu.Lock()
 	m.lease = lease

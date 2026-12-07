@@ -143,9 +143,15 @@ const (
 	// ActivityPluginDeadLetterRetry audits an operator-requested dead-letter
 	// retry lifecycle action.
 	ActivityPluginDeadLetterRetry = "plugin.dead_letter_retry"
-	ActivityScheduleUpdate        = "schedule.update"
-	ActivityTokenCreate           = "token.create"
-	ActivityTokenRevoke           = "token.revoke"
+	// ActivityPluginExtensionInvoke audits a parent Integration Worker invoking
+	// a bound child extension slot through the Core Host API broker.
+	ActivityPluginExtensionInvoke = "plugin.extension_invoke"
+	// ActivityPluginExtensionBind audits a sub-plugin binding to a parent
+	// extension slot.
+	ActivityPluginExtensionBind = "plugin.extension_bind"
+	ActivityScheduleUpdate      = "schedule.update"
+	ActivityTokenCreate         = "token.create"
+	ActivityTokenRevoke         = "token.revoke"
 	// ActivityKeyCreate / ActivityKeyRevoke audit scoped API key lifecycle,
 	// distinct from the ADR-0013 admin token events. Neither
 	// carries the key secret.
