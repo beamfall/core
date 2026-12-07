@@ -484,7 +484,7 @@ func serveCachedBytes(w http.ResponseWriter, r *http.Request, contentType, cache
 	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
-		_, _ = w.Write(body)
+		_, _ = w.Write(body) // #nosec G705 -- body is cryptographically verified JSON served as application/json with nosniff
 	}
 }
 
