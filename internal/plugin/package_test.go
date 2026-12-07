@@ -94,3 +94,187 @@ func TestPackageRejectsCoreOutboundPolicyConfigField(t *testing.T) {
 		t.Fatal("plugin package claimed Core's reserved outbound-policy config key")
 	}
 }
+
+func loadTestIntegrationManifest(t *testing.T) PackageManifest {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "package-"+TierIntegration+".json")) // #nosec G304 -- fixed test fixture path.
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := ParsePackageManifest(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return manifest
+}
+
+func TestValidatePackageManifestExtensionsRules(t *testing.T) {
+	baseSlot := ExtensionPointSpec{
+		ID:                 "transcribe",
+		Interface:          "beamfall.media.transcribe",
+		APIFloor:           "1.0.0",
+		APICeiling:         "2.0.0",
+		DisplayName:        L("Transcription"),
+		Description:        L("Speech to text"),
+		InputFields:        []ConfigFieldSpec{{Name: "language", Type: "text", Label: L("Language")}},
+		OutputFields:       []ConfigFieldSpec{{Name: "transcript", Type: "text", Label: L("Transcript")}},
+		PermissionCeiling:  []string{"read-catalog"},
+		MaxChildren:        4,
+		MaxPayloadBytes:    32 << 10,
+		CallTimeoutSeconds: 15,
+		MaxConcurrentCalls: 2,
+		ResourceCeiling: &ExtensionResourceSpec{
+			CPUUnits: 2, MemoryBytes: 256 << 20, ScratchBytes: 64 << 20, WallTimeSeconds: 15, GPU: "optional",
+		},
+	}
+
+	t.Run("valid extension points accepted", func(t *testing.T) {
+		m := loadTestIntegrationManifest(t)
+		m.ExtensionPoints = []ExtensionPointSpec{baseSlot}
+		if err := ValidatePackageManifest(m); err != nil {
+			t.Fatalf("valid parent manifest rejected: %v", err)
+		}
+	})
+
+	t.Run("depth-1 forbids both extensionPoints and extends", func(t *testing.T) {
+		m := loadTestIntegrationManifest(t)
+		m.ExtensionPoints = []ExtensionPointSpec{baseSlot}
+		m.Extends = []ExtensionBindingSpec{{
+			ParentPluginID:   "other-plugin",
+			ExtensionPointID: "transcribe",
+			Interface:        "beamfall.media.transcribe",
+			InterfaceVersion: "1.0.0",
+		}}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("manifest declaring both extensionPoints and extends accepted")
+		}
+	})
+
+	t.Run("workflow tier forbids extensions", func(t *testing.T) {
+		data, err := os.ReadFile(filepath.Join("testdata", "package-"+TierWorkflow+".json")) // #nosec G304 -- fixed test fixture path.
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := ParsePackageManifest(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.ExtensionPoints = []ExtensionPointSpec{baseSlot}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("workflow manifest with extensionPoints accepted")
+		}
+	})
+
+	t.Run("self-extension rejected", func(t *testing.T) {
+		m := loadTestIntegrationManifest(t)
+		m.Extends = []ExtensionBindingSpec{{
+			ParentPluginID:   m.ID,
+			ExtensionPointID: "transcribe",
+			Interface:        "beamfall.media.transcribe",
+			InterfaceVersion: "1.0.0",
+		}}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("self-extension accepted")
+		}
+	})
+
+	t.Run("undeclared permissionCeiling and over-cap bounds rejected", func(t *testing.T) {
+		m := loadTestIntegrationManifest(t)
+		slot := baseSlot
+		slot.PermissionCeiling = []string{"status-write"}
+		m.ExtensionPoints = []ExtensionPointSpec{slot}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("undeclared permissionCeiling accepted")
+		}
+
+		slot = baseSlot
+		slot.MaxChildren = MaxExtensionChildren + 1
+		m.ExtensionPoints = []ExtensionPointSpec{slot}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("oversize maxChildren accepted")
+		}
+
+		slot = baseSlot
+		slot.APIFloor = "2.1.0"
+		m.ExtensionPoints = []ExtensionPointSpec{slot}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("inverted semver range accepted")
+		}
+
+		slot = baseSlot
+		slot.Interface = "Bad Interface!"
+		m.ExtensionPoints = []ExtensionPointSpec{slot}
+		if err := ValidatePackageManifest(m); err == nil {
+			t.Fatal("invalid interface accepted")
+		}
+	})
+}
+
+func TestValidatePackageExtensionsCrossManifest(t *testing.T) {
+	parent := loadTestIntegrationManifest(t)
+	parent.ID = "parent-worker"
+	parent.ExtensionPoints = []ExtensionPointSpec{{
+		ID:                 "enrich",
+		Interface:          "beamfall.media.enrich",
+		APIFloor:           "1.0.0",
+		APICeiling:         "1.5.0",
+		DisplayName:        L("Enrich"),
+		PermissionCeiling:  []string{"read-catalog"},
+		MaxChildren:        1,
+		MaxPayloadBytes:    16 << 10,
+		CallTimeoutSeconds: 10,
+		MaxConcurrentCalls: 2,
+		ResourceCeiling: &ExtensionResourceSpec{
+			CPUUnits: 2, MemoryBytes: 128 << 20, ScratchBytes: 32 << 20, WallTimeSeconds: 10, GPU: "none",
+		},
+	}}
+
+	makeChild := func(id string) PackageManifest {
+		child := loadTestIntegrationManifest(t)
+		child.ID = id
+		child.Extends = []ExtensionBindingSpec{{
+			ParentPluginID:       parent.ID,
+			ExtensionPointID:     "enrich",
+			Interface:            "beamfall.media.enrich",
+			InterfaceVersion:     "1.2.0",
+			RequestedPermissions: []string{"read-catalog"},
+			RequiredResources: &ExtensionResourceSpec{
+				CPUUnits: 1, MemoryBytes: 64 << 20, ScratchBytes: 8 << 20, WallTimeSeconds: 5, GPU: "none",
+			},
+		}}
+		return child
+	}
+
+	if err := ValidatePackageExtensions([]PackageManifest{parent, makeChild("child-a")}); err != nil {
+		t.Fatalf("valid parent+child rejected: %v", err)
+	}
+
+	// Out-of-range interface version
+	badVer := makeChild("child-ver")
+	badVer.Extends[0].InterfaceVersion = "2.0.0"
+	if err := ValidatePackageExtensions([]PackageManifest{parent, badVer}); err == nil {
+		t.Fatal("out-of-range interfaceVersion accepted")
+	}
+
+	// Permission escalation beyond parent ceiling
+	badPerm := makeChild("child-perm")
+	badPerm.Permissions = append(badPerm.Permissions, PermissionSpec{
+		Kind: "status-write", Label: L("Status"), Description: L("Status"),
+	})
+	badPerm.Extends[0].RequestedPermissions = []string{"status-write"}
+	if err := ValidatePackageExtensions([]PackageManifest{parent, badPerm}); err == nil {
+		t.Fatal("permission escalation above permissionCeiling accepted")
+	}
+
+	// Exceeding resource ceiling (GPU)
+	badRes := makeChild("child-res")
+	badRes.Extends[0].RequiredResources.GPU = "required"
+	if err := ValidatePackageExtensions([]PackageManifest{parent, badRes}); err == nil {
+		t.Fatal("resource escalation above resourceCeiling accepted")
+	}
+
+	// Exceeding MaxChildren
+	if err := ValidatePackageExtensions([]PackageManifest{parent, makeChild("child-a"), makeChild("child-b")}); err == nil {
+		t.Fatal("children exceeding maxChildren accepted")
+	}
+}

@@ -415,8 +415,12 @@ type integrationManager struct {
 	deps            integrationhost.Deps
 	pluginID        string
 	artifact        integrationhost.Artifact
+	manifest        plugin.PackageManifest
+	hasManifest     bool
 	permissions     []string
 	manifestBinding string
+	extensionBroker *integrationhost.LocalExtensionBroker
+	attenuatedGrant integrationhost.GrantSource
 	logger          *slog.Logger
 	shimPath        string
 
@@ -462,6 +466,7 @@ func buildIntegrationManager(ctx context.Context, st *store.Store, plugins *plug
 	}
 	cap := causation.NewCausationCap(causation.DefaultLimits(), time.Now)
 	workers := make(map[string]*integrationManager)
+	var order []string
 	for _, id := range plugins.IDs() {
 		m, err := buildIntegrationManagerForWithCausation(ctx, st, string(id), secrets, lifecycle, logger, shimPath, cap)
 		if err != nil {
@@ -477,7 +482,11 @@ func buildIntegrationManager(ctx context.Context, st *store.Store, plugins *plug
 		}
 		if m != nil {
 			workers[string(id)] = m
+			order = append(order, string(id))
 		}
+	}
+	if err := wireIntegrationExtensions(ctx, st, order, workers, logger); err != nil {
+		return nil, err
 	}
 	if len(workers) == 0 {
 		return nil, nil
@@ -488,6 +497,141 @@ func buildIntegrationManager(ctx context.Context, st *store.Store, plugins *plug
 		}
 	}
 	return &integrationManager{st: st, logger: logger, workers: workers}, nil
+}
+
+func wireIntegrationExtensions(ctx context.Context, st *store.Store, order []string, workers map[string]*integrationManager, logger *slog.Logger) error {
+	var hasExtensions bool
+	manifestByID := make(map[string]plugin.PackageManifest, len(workers))
+	for _, id := range order {
+		m := workers[id]
+		if m == nil || !m.hasManifest {
+			continue
+		}
+		manifestByID[id] = m.manifest
+		if len(m.manifest.ExtensionPoints) > 0 || len(m.manifest.Extends) > 0 {
+			hasExtensions = true
+		}
+	}
+	if !hasExtensions {
+		return nil
+	}
+
+	var acceptedChildren []plugin.PackageManifest
+	for _, id := range order {
+		m := workers[id]
+		if m == nil || !m.hasManifest || len(m.manifest.Extends) == 0 {
+			continue
+		}
+		checkSet := make([]plugin.PackageManifest, 0, len(acceptedChildren)+len(m.manifest.Extends)+1)
+		seen := map[string]bool{}
+		addManifest := func(pm plugin.PackageManifest) {
+			if seen[pm.ID] {
+				return
+			}
+			seen[pm.ID] = true
+			checkSet = append(checkSet, pm)
+		}
+		for _, ext := range m.manifest.Extends {
+			if parent, ok := manifestByID[ext.ParentPluginID]; ok {
+				addManifest(parent)
+			}
+		}
+		for _, child := range acceptedChildren {
+			addManifest(child)
+		}
+		addManifest(m.manifest)
+		if err := plugin.ValidatePackageExtensions(checkSet); err != nil {
+			if qErr := quarantineIntegrationWorker(ctx, st, id, err); qErr != nil {
+				return qErr
+			}
+			logger.Error("integration extension quarantined", "plugin_id", id, "error", err)
+			delete(workers, id)
+			delete(manifestByID, id)
+			continue
+		}
+		acceptedChildren = append(acceptedChildren, m.manifest)
+	}
+
+	broker := integrationhost.NewLocalExtensionBroker()
+	slotsByKey := make(map[string]plugin.ExtensionPointSpec)
+	for _, id := range order {
+		m := workers[id]
+		if m == nil || !m.hasManifest || len(m.manifest.ExtensionPoints) == 0 {
+			continue
+		}
+		m.deps.Extensions = broker
+		for _, slot := range m.manifest.ExtensionPoints {
+			slotsByKey[m.pluginID+"\x00"+slot.ID] = slot
+		}
+	}
+	for _, id := range order {
+		m := workers[id]
+		if m == nil || !m.hasManifest || len(m.manifest.Extends) == 0 {
+			continue
+		}
+		var childSource integrationhost.ManifestGrantSource = integrationGrantStore{
+			st:                  st,
+			declaredPermissions: m.permissions,
+			manifestBinding:     m.manifestBinding,
+		}
+		failed := false
+		for _, ext := range m.manifest.Extends {
+			parent := workers[ext.ParentPluginID]
+			slot, ok := slotsByKey[ext.ParentPluginID+"\x00"+ext.ExtensionPointID]
+			if parent == nil || !ok {
+				err := fmt.Errorf("integrationhost: missing parent %q extension point %q", ext.ParentPluginID, ext.ExtensionPointID)
+				if qErr := quarantineIntegrationWorker(ctx, st, id, err); qErr != nil {
+					return qErr
+				}
+				logger.Error("integration extension quarantined", "plugin_id", id, "error", err)
+				delete(workers, id)
+				failed = true
+				break
+			}
+			binding := integrationhost.ExtensionBinding{
+				ParentPluginID:       parent.pluginID,
+				ExtensionPointID:     ext.ExtensionPointID,
+				ChildPluginID:        m.pluginID,
+				Interface:            ext.Interface,
+				InterfaceVersion:     ext.InterfaceVersion,
+				PermissionCeiling:    slot.PermissionCeiling,
+				RequestedPermissions: ext.RequestedPermissions,
+				MaxPayloadBytes:      slot.MaxPayloadBytes,
+				CallTimeoutSeconds:   slot.CallTimeoutSeconds,
+				MaxConcurrentCalls:   slot.MaxConcurrentCalls,
+				ResourceCeiling:      slot.ResourceCeiling,
+				RequiredResources:    ext.RequiredResources,
+			}
+			if err := broker.RegisterBinding(binding); err != nil {
+				if qErr := quarantineIntegrationWorker(ctx, st, id, err); qErr != nil {
+					return qErr
+				}
+				logger.Error("integration extension quarantined", "plugin_id", id, "error", err)
+				delete(workers, id)
+				failed = true
+				break
+			}
+			parentSource := integrationGrantStore{
+				st:                  st,
+				declaredPermissions: parent.permissions,
+				manifestBinding:     parent.manifestBinding,
+			}
+			childSource = integrationhost.AttenuatedGrantSource{
+				Parent:         parentSource,
+				Child:          childSource,
+				Profiles:       st,
+				ParentPluginID: parent.pluginID,
+				ChildPluginID:  m.pluginID,
+				Binding:        binding,
+			}
+		}
+		if failed {
+			continue
+		}
+		m.extensionBroker = broker
+		m.attenuatedGrant = childSource
+	}
+	return nil
 }
 
 type integrationWorkerQuarantineError struct {
@@ -635,6 +779,8 @@ func buildIntegrationManagerForArtifact(ctx context.Context, st *store.Store, pl
 		deps:            integrationHostDeps(st, secrets, lifecycle, cap),
 		pluginID:        pluginID,
 		artifact:        artifact,
+		manifest:        manifest,
+		hasManifest:     found,
 		permissions:     permissions,
 		manifestBinding: manifestBinding,
 		logger:          logger,

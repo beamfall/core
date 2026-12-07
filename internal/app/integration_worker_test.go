@@ -907,3 +907,119 @@ func TestIntegrationHostDepsScopedWriteSeamsShipWithContainment(t *testing.T) {
 }
 
 type fakeArtworkWriter struct{ integrationhost.ArtworkWriter }
+
+func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
+	st := storetest.Open(t)
+	ctx := context.Background()
+
+	loadManifest := func(id string) plugin.PackageManifest {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join("..", "plugin", "testdata", "package-integration.json")) // #nosec G304 -- fixed test fixture path.
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := plugin.ParsePackageManifest(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.ID = id
+		return m
+	}
+
+	parentManifest := loadManifest("parent-ext")
+	parentManifest.ExtensionPoints = []plugin.ExtensionPointSpec{{
+		ID:                 "slot",
+		Interface:          "beamfall.media.slot",
+		APIFloor:           "1.0.0",
+		APICeiling:         "2.0.0",
+		DisplayName:        plugin.L("Slot"),
+		PermissionCeiling:  []string{integrationhost.PermReadCatalog},
+		MaxChildren:        1,
+		MaxPayloadBytes:    4096,
+		CallTimeoutSeconds: 5,
+		MaxConcurrentCalls: 2,
+	}}
+
+	childValid := loadManifest("child-valid")
+	childValid.Extends = []plugin.ExtensionBindingSpec{{
+		ParentPluginID:       parentManifest.ID,
+		ExtensionPointID:     "slot",
+		Interface:            "beamfall.media.slot",
+		InterfaceVersion:     "1.5.0",
+		RequestedPermissions: []string{integrationhost.PermReadCatalog},
+	}}
+
+	childOverCap := loadManifest("child-overcap")
+	childOverCap.Extends = []plugin.ExtensionBindingSpec{{
+		ParentPluginID:       parentManifest.ID,
+		ExtensionPointID:     "slot",
+		Interface:            "beamfall.media.slot",
+		InterfaceVersion:     "1.5.0",
+		RequestedPermissions: []string{integrationhost.PermReadCatalog},
+	}}
+
+	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
+		PluginID: "child-overcap", Version: "1.0.0", State: "installed",
+	}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	workers := map[string]*integrationManager{
+		parentManifest.ID: {
+			st:          st,
+			pluginID:    parentManifest.ID,
+			manifest:    parentManifest,
+			hasManifest: true,
+			permissions: []string{integrationhost.PermReadCatalog},
+		},
+		childValid.ID: {
+			st:          st,
+			pluginID:    childValid.ID,
+			manifest:    childValid,
+			hasManifest: true,
+			permissions: []string{integrationhost.PermReadCatalog, integrationhost.PermStatusWrite},
+		},
+		childOverCap.ID: {
+			st:          st,
+			pluginID:    childOverCap.ID,
+			manifest:    childOverCap,
+			hasManifest: true,
+			permissions: []string{integrationhost.PermReadCatalog},
+		},
+	}
+	order := []string{parentManifest.ID, childValid.ID, childOverCap.ID}
+	if err := wireIntegrationExtensions(ctx, st, order, workers, slog.Default()); err != nil {
+		t.Fatalf("wireIntegrationExtensions: %v", err)
+	}
+	if workers[parentManifest.ID] == nil || workers[childValid.ID] == nil {
+		t.Fatal("valid parent or child was dropped during extension wiring")
+	}
+	if workers[childOverCap.ID] != nil {
+		t.Fatal("child exceeding maxChildren stayed wired instead of quarantining")
+	}
+	row, ok, err := st.IntegrationWorker(ctx, "child-overcap")
+	if err != nil || !ok || row.State != "failed" {
+		t.Fatalf("quarantined child row = %+v (ok=%v err=%v), want state=failed", row, ok, err)
+	}
+	if workers[parentManifest.ID].deps.Extensions == nil {
+		t.Fatal("parent worker did not receive Extensions broker seam")
+	}
+	if workers[childValid.ID].extensionBroker == nil || workers[childValid.ID].attenuatedGrant == nil {
+		t.Fatal("child worker did not receive broker or attenuatedGrant")
+	}
+	bindings, err := workers[parentManifest.ID].deps.Extensions.ListExtensions(ctx, parentManifest.ID)
+	if err != nil || len(bindings) != 1 || bindings[0].ChildPluginID != childValid.ID {
+		t.Fatalf("registered bindings = %+v (err=%v), want only %s", bindings, err, childValid.ID)
+	}
+	attenuatedSrc, ok := workers[childValid.ID].attenuatedGrant.(integrationhost.ManifestGrantSource)
+	if !ok {
+		t.Fatalf("attenuatedGrant %T does not implement ManifestGrantSource", workers[childValid.ID].attenuatedGrant)
+	}
+	declared, err := attenuatedSrc.DeclaredPermissions(ctx, childValid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(declared) != 1 || declared[0] != integrationhost.PermReadCatalog {
+		t.Fatalf("attenuated declared permissions = %v, want [%s]", declared, integrationhost.PermReadCatalog)
+	}
+}

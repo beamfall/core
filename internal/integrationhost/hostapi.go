@@ -47,6 +47,7 @@ type Deps struct {
 	Artwork     ArtworkWriter
 	WatchState  WatchStateWriter
 	Playback    PlaybackReader
+	Extensions  ExtensionBroker
 }
 
 // StatusWriter records a worker's status / dead-letter write (status-write
@@ -265,6 +266,16 @@ func (h *Host) inheritedToken(event store.OutboxEvent) causation.Token {
 // Profile's Library set from the store for a Profile-bound grant. The auth.Scope
 // resolution is the reference shape; this package reads profile.Library directly.
 func (h *Host) resolveFilter(ctx context.Context, grant Grant) (store.LibraryFilter, error) {
+	if scoped, ok := h.grants.(ScopedGrantSource); ok {
+		filter, handled, err := scoped.EffectiveLibraryFilter(ctx, h.pluginID, grant)
+		if err != nil {
+			return store.LibraryFilter{}, err
+		}
+		if handled {
+			filter.Revealed = false
+			return filter, nil
+		}
+	}
 	if grant.AllLibraries {
 		return grant.libraryFilter(nil), nil
 	}
@@ -465,6 +476,63 @@ func (h *Host) RequestOutbound(ctx context.Context, req OutboundRequest) (Outbou
 	}
 	if len(marshalled) > maxOutboundFrameBytes {
 		return OutboundResponse{}, fmt.Errorf("integrationhost: outbound response too large (%d)", len(marshalled))
+	}
+	return resp, nil
+}
+
+// ListExtensions returns all active extension bindings exposed by this
+// plugin through Core's broker. Fails closed when Deps.Extensions is nil.
+func (h *Host) ListExtensions(ctx context.Context) ([]ExtensionBinding, error) {
+	if h.deps.Extensions == nil {
+		return nil, fmt.Errorf("%w: extensions unavailable", ErrPermissionDenied)
+	}
+	return h.deps.Extensions.ListExtensions(ctx, h.pluginID)
+}
+
+// InvokeExtension brokers one parent-to-child extension call through Core.
+// Fail-closed order: require Deps.Extensions; validate target IDs and request
+// size; admit mutation through CausationCap; append ActivityPluginExtensionInvoke
+// before dispatch (requires Audit); broker the invocation; and enforce the
+// response payload ceiling.
+func (h *Host) InvokeExtension(ctx context.Context, extensionPointID, childPluginID string, payload json.RawMessage) (ExtensionInvokeResponse, error) {
+	if h.deps.Extensions == nil {
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extensions unavailable", ErrPermissionDenied)
+	}
+	if h.deps.Audit == nil {
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extensions require an audit ledger", ErrPermissionDenied)
+	}
+	if extensionPointID == "" || childPluginID == "" {
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extension point and child plugin IDs are required", ErrExtensionPolicy)
+	}
+	if childPluginID == h.pluginID {
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: self-extension invocation forbidden", ErrExtensionPolicy)
+	}
+	if len(payload) > plugin.MaxExtensionPayloadBytes {
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extension payload %d exceeds limit %d", ErrExtensionPolicy, len(payload), plugin.MaxExtensionPayloadBytes)
+	}
+	if err := h.admitMutation(ctx, methodExtensionInvoke); err != nil {
+		return ExtensionInvokeResponse{}, err
+	}
+	if err := h.deps.Audit.AppendActivity(ctx, store.ActivityEntry{
+		Action:     store.ActivityPluginExtensionInvoke,
+		OccurredAt: h.now().UTC(),
+		TargetType: "plugin-extension",
+		TargetID:   h.pluginID + "/" + extensionPointID + "/" + childPluginID,
+	}); err != nil {
+		return ExtensionInvokeResponse{}, err
+	}
+	resp, err := h.deps.Extensions.InvokeExtension(ctx, ExtensionInvokeRequest{
+		ParentPluginID:   h.pluginID,
+		ExtensionPointID: extensionPointID,
+		ChildPluginID:    childPluginID,
+		Payload:          payload,
+		Causation:        causation.TokenFromContext(ctx),
+	})
+	if err != nil {
+		return ExtensionInvokeResponse{}, err
+	}
+	if len(resp.Payload) > plugin.MaxExtensionPayloadBytes {
+		return ExtensionInvokeResponse{}, fmt.Errorf("%w: extension response %d exceeds limit %d", ErrExtensionPolicy, len(resp.Payload), plugin.MaxExtensionPayloadBytes)
 	}
 	return resp, nil
 }
