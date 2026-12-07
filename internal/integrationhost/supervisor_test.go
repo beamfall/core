@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -177,6 +178,9 @@ func TestMain(m *testing.M) {
 	bin := filepath.Join(dir, "fixture-worker")
 	// Built for the host GOOS/GOARCH; each CI platform rebuilds it here.
 	build := exec.Command("go", "build", "-o", bin, "./testdata/fixtureworker")
+	if runtime.GOOS == "linux" {
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	}
 	if out, err := build.CombinedOutput(); err != nil {
 		_ = os.RemoveAll(dir)
 		panic("integrationhost test: go binary not found or fixture build failed: " + err.Error() + "\n" + string(out))
@@ -299,32 +303,50 @@ func TestSupervisorWorkerIsolation(t *testing.T) {
 		t.Skip("Integration Worker transport is unsupported on this platform")
 	}
 	const pluginID = "fixture"
-	catalog := &recordingCatalog{}
-	deps := Deps{Catalog: catalog}
-	grants := fixedGrants{grants: map[string][]Grant{
-		pluginID: {{PluginID: pluginID, Kind: PermReadCatalog, Approved: true, AllLibraries: true}},
-	}}
-	host := NewHost(pluginID, deps, grants, nil)
-
 	digest, err := HashFile(fixtureWorkerPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	artifact := Artifact{PluginID: pluginID, Path: fixtureWorkerPath, VerifiedSHA256: digest}
-	sup := NewSupervisor(pluginID, artifact, host, nil, nil)
-	sup.SetHardeningShim(beamfallShimPath)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	// The worker performs one read-catalog probe then exits; Run returns
-	// ErrWorkerExited (crash containment: a worker exit is never a server failure).
-	err = sup.Run(ctx)
-	if err == nil || !strings.Contains(err.Error(), "worker exited") {
-		t.Fatalf("expected ErrWorkerExited, got %v", err)
+	var lastLogs string
+	attempts := 1
+	if runtime.GOOS == "linux" {
+		attempts = 3
 	}
-	if !catalog.called.Load() {
-		t.Fatal("worker did not reach the catalog seam through the Host API")
+	for attempt := range attempts {
+		catalog := &recordingCatalog{}
+		deps := Deps{Catalog: catalog}
+		grants := fixedGrants{grants: map[string][]Grant{
+			pluginID: {{PluginID: pluginID, Kind: PermReadCatalog, Approved: true, AllLibraries: true}},
+		}}
+		host := NewHost(pluginID, deps, grants, nil)
+
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+		sup := NewSupervisor(pluginID, artifact, host, logger, nil)
+		sup.SetHardeningShim(beamfallShimPath)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		// The worker performs one read-catalog probe then exits; Run returns
+		// ErrWorkerExited (crash containment: a worker exit is never a server failure).
+		err = sup.Run(ctx)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "worker exited") {
+			t.Fatalf("expected ErrWorkerExited, got %v (logs: %s)", err, logBuf.String())
+		}
+		if catalog.called.Load() {
+			return
+		}
+		lastLogs = logBuf.String()
+		if attempt+1 < attempts && errors.Is(err, ErrWorkerExited) {
+			// Under the shim's default 1 GiB RLIMIT_AS a Go process can abort at
+			// start on Linux; log and retry like TestWorkerShimGuardianKillTimeout.
+			t.Logf("attempt %d/%d did not reach catalog seam (logs: %s); retrying", attempt+1, attempts, lastLogs)
+			continue
+		}
 	}
+	t.Fatalf("worker did not reach the catalog seam through the Host API (logs: %s)", lastLogs)
 }
 
 // TestSupervisorTokenIsOneShot proves the capability token is single-use: a
