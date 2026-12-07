@@ -417,6 +417,7 @@ var originalScopedFields = []string{
 	"setpluginupdatesource",
 	"runpluginlifecycleaction",
 	"pluginregistries",
+	"fetchpluginregistrykeys",
 	"plugincatalog",
 	"setpluginregistries",
 	"installpluginfromcatalog",

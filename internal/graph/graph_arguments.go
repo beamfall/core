@@ -398,7 +398,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "id", Kind: "string"},
 	},
 	"clearmediaordinal": fieldArguments["clearmediaordinal"],
-	"fixmatch":          fieldArguments["fixmatch"],
+	"fetchpluginregistrykeys": {
+		{Name: "url", Kind: "string"},
+	},
+	"fixmatch": fieldArguments["fixmatch"],
 	"fixmatchcandidates": {
 		{Name: "mediaID", Kind: "string", Optional: true},
 		{Name: "pluginID", Kind: "string"},

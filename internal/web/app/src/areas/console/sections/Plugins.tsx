@@ -12,12 +12,14 @@ import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { Advanced, useShowAdvanced } from "@/lib/advancedSettings";
 import { graphql } from "@/lib/api";
 import { displayString } from "@/lib/display";
@@ -27,6 +29,8 @@ import {
   fetchPluginCatalog,
   fetchPluginConfig,
   fetchPluginRegistries,
+  fetchPluginRegistryKeys,
+  fetchProfilesAdmin,
   installPluginFromCatalog,
   type LibrarySummary,
   type PluginActionDescriptor,
@@ -37,9 +41,11 @@ import {
   type PluginOutboundOriginInfo,
   type PluginPermissionInfo,
   type PluginRegistryConfigInfo,
+  type PluginRegistryKeyInfo,
   type PluginRegistrySourceInfo,
   type PluginRegistrySourceInput,
   type PluginStatusInfo,
+  type ProfileAdminInfo,
   removeInstalledPlugin,
   rollbackPlugin,
   setPluginActive,
@@ -178,6 +184,11 @@ export function Plugins() {
   );
   // "Key needed" is for plugins some Library uses (CORE-2311).
   const libraries = useAsync(fetchLibraries);
+  const profiles = useAsync(fetchProfilesAdmin);
+  const availableProfiles = useMemo(
+    () => (profiles.data ?? []).filter((profile) => !profile.disabled),
+    [profiles.data],
+  );
   const libraryPlugins = useMemo(() => libraryPluginIDs(libraries.data), [libraries.data]);
   const librariesByPlugin = useMemo(() => {
     const map = new Map<string, LibrarySummary[]>();
@@ -317,6 +328,7 @@ export function Plugins() {
                 displayLocale={displayLocale}
                 libraryPlugins={libraryPlugins}
                 boundLibraries={librariesByPlugin.get(p.id) ?? []}
+                profiles={availableProfiles}
                 onToggle={(active) => toggle(p.id, active)}
                 onCredential={credentialAction}
                 onSaveConfig={saveConfig}
@@ -347,6 +359,7 @@ function PluginCard({
   displayLocale,
   libraryPlugins,
   boundLibraries,
+  profiles,
   onToggle,
   onCredential,
   onSaveConfig,
@@ -357,6 +370,7 @@ function PluginCard({
   displayLocale: string;
   libraryPlugins: Set<string> | null;
   boundLibraries: LibrarySummary[];
+  profiles: ProfileAdminInfo[];
   onToggle: (active: boolean) => Promise<void>;
   onCredential: (action: () => Promise<unknown>) => Promise<boolean>;
   onSaveConfig: (
@@ -463,6 +477,7 @@ function PluginCard({
           plugin={plugin}
           displayLocale={displayLocale}
           boundLibraries={boundLibraries}
+          profiles={profiles}
           onSaveConfig={onSaveConfig}
           onRunAction={onRunAction}
         />
@@ -490,12 +505,14 @@ function PluginDetail({
   plugin,
   displayLocale,
   boundLibraries,
+  profiles,
   onSaveConfig,
   onRunAction,
 }: {
   plugin: PluginActivationInfo;
   displayLocale: string;
   boundLibraries: LibrarySummary[];
+  profiles: ProfileAdminInfo[];
   onSaveConfig: (
     pluginID: string,
     values: Record<string, unknown>,
@@ -525,6 +542,7 @@ function PluginDetail({
           plugin={plugin}
           fields={config}
           boundLibraries={boundLibraries}
+          profiles={profiles}
           displayLocale={displayLocale}
           onSave={onSaveConfig}
         />
@@ -654,12 +672,14 @@ function PluginConfigEditor({
   plugin,
   fields,
   boundLibraries,
+  profiles,
   displayLocale,
   onSave,
 }: {
   plugin: PluginActivationInfo;
   fields: PluginConfigFieldInfo[];
   boundLibraries: LibrarySummary[];
+  profiles: ProfileAdminInfo[];
   displayLocale: string;
   onSave: (
     pluginID: string,
@@ -672,46 +692,69 @@ function PluginConfigEditor({
   const t = useT();
   const hasLibraryScopes =
     boundLibraries.length > 0 && fields.some((f) => f.scopes?.includes("library"));
+  const hasProfileScopes =
+    profiles.length > 0 && fields.some((f) => f.scopes?.includes("profile"));
+  const hasScopes = hasLibraryScopes || hasProfileScopes;
   const [selectedScope, setSelectedScope] = useState("server");
-  const activeLibraryID = selectedScope.startsWith("library:")
-    ? selectedScope.slice("library:".length)
-    : "";
+  const activeLibraryID =
+    hasLibraryScopes && selectedScope.startsWith("library:")
+      ? selectedScope.slice("library:".length)
+      : "";
   const effectiveLibraryID =
     activeLibraryID && boundLibraries.some((lib) => lib.id === activeLibraryID)
       ? activeLibraryID
       : "";
-  const [scopedFields, setScopedFields] = useState<PluginConfigFieldInfo[] | null>(null);
+  const activeProfileID =
+    hasProfileScopes && selectedScope.startsWith("profile:")
+      ? selectedScope.slice("profile:".length)
+      : "";
+  const effectiveProfileID =
+    activeProfileID && profiles.some((profile) => profile.id === activeProfileID)
+      ? activeProfileID
+      : "";
+  const effectiveScope: "server" | "library" | "profile" = effectiveLibraryID
+    ? "library"
+    : effectiveProfileID
+      ? "profile"
+      : "server";
+  const effectiveScopeID = effectiveLibraryID || effectiveProfileID;
+  const activeScopeKey = effectiveScopeID ? `${effectiveScope}:${effectiveScopeID}` : "server";
+  const [scopedResult, setScopedResult] = useState<{
+    scopeKey: string;
+    fields: PluginConfigFieldInfo[];
+  } | null>(null);
   const [scopeLoading, setScopeLoading] = useState(false);
 
   useEffect(() => {
-    if (!hasLibraryScopes || !effectiveLibraryID) {
-      setScopedFields(null);
+    if (effectiveScope === "server" || !effectiveScopeID) {
+      setScopedResult(null);
       setScopeLoading(false);
       return;
     }
+    const targetKey = `${effectiveScope}:${effectiveScopeID}`;
     const controller = new AbortController();
     setScopeLoading(true);
-    fetchPluginConfig(plugin.id, "library", effectiveLibraryID, controller.signal)
+    fetchPluginConfig(plugin.id, effectiveScope, effectiveScopeID, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) {
-          setScopedFields(res.fields ?? []);
+          setScopedResult({ scopeKey: targetKey, fields: res.fields ?? [] });
           setScopeLoading(false);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setScopedFields(null);
+          setScopedResult(null);
           setScopeLoading(false);
         }
       });
     return () => controller.abort();
-  }, [hasLibraryScopes, effectiveLibraryID, plugin.id]);
+  }, [effectiveScope, effectiveScopeID, plugin.id]);
 
   const activeFields = useMemo(() => {
-    if (!effectiveLibraryID) return fields;
-    const base = scopedFields ?? fields;
-    return base.filter((f) => f.scopes?.includes("library"));
-  }, [effectiveLibraryID, fields, scopedFields]);
+    if (effectiveScope === "server" || !effectiveScopeID) return fields;
+    const base = scopedResult?.scopeKey === activeScopeKey ? scopedResult.fields : fields;
+    return base.filter((f) => f.scopes?.includes(effectiveScope));
+  }, [activeScopeKey, effectiveScope, effectiveScopeID, fields, scopedResult]);
 
   const initial = useMemo(() => fieldValues(activeFields), [activeFields]);
   const [draft, setDraft] = useState<Record<string, string>>(initial);
@@ -720,7 +763,7 @@ function PluginConfigEditor({
   const [failed, setFailed] = useState(false);
 
   // Re-seed the buffer whenever the server truth or active scope changes.
-  const initialKey = `${effectiveLibraryID}:${JSON.stringify(initial)}`;
+  const initialKey = `${activeScopeKey}:${JSON.stringify(initial)}`;
   const [seenKey, setSeenKey] = useState(initialKey);
   if (seenKey !== initialKey) {
     setSeenKey(initialKey);
@@ -760,10 +803,11 @@ function PluginConfigEditor({
   const dirty = activeFields.some((f) => (draft[f.name] ?? "") !== (initial[f.name] ?? ""));
 
   async function refreshScopedView() {
-    if (!effectiveLibraryID) return;
+    if (effectiveScope === "server" || !effectiveScopeID) return;
+    const targetKey = `${effectiveScope}:${effectiveScopeID}`;
     try {
-      const refreshed = await fetchPluginConfig(plugin.id, "library", effectiveLibraryID);
-      setScopedFields(refreshed.fields ?? []);
+      const refreshed = await fetchPluginConfig(plugin.id, effectiveScope, effectiveScopeID);
+      setScopedResult({ scopeKey: targetKey, fields: refreshed.fields ?? [] });
     } catch {
       // keep saved server state even if follow-up read fails
     }
@@ -777,7 +821,7 @@ function PluginConfigEditor({
       const prev = (initial[field.name] ?? "").trim();
       if (next === prev) continue;
       if (next === "") {
-        if (!effectiveLibraryID && field.required && !field.default) {
+        if (!effectiveScopeID && field.required && !field.default) {
           setSaved(false);
           setFailed(true);
           return;
@@ -827,8 +871,8 @@ function PluginConfigEditor({
     setSaved(false);
     setFailed(false);
     try {
-      if (effectiveLibraryID) {
-        await onSave(plugin.id, values, clear, "library", effectiveLibraryID);
+      if (effectiveScope !== "server" && effectiveScopeID) {
+        await onSave(plugin.id, values, clear, effectiveScope, effectiveScopeID);
         await refreshScopedView();
       } else {
         await onSave(plugin.id, values, clear);
@@ -842,12 +886,12 @@ function PluginConfigEditor({
   }
 
   async function resetOverride(fieldName: string) {
-    if (!effectiveLibraryID) return;
+    if (effectiveScope === "server" || !effectiveScopeID) return;
     setBusy(true);
     setSaved(false);
     setFailed(false);
     try {
-      await onSave(plugin.id, {}, [fieldName], "library", effectiveLibraryID);
+      await onSave(plugin.id, {}, [fieldName], effectiveScope, effectiveScopeID);
       await refreshScopedView();
       setSaved(true);
     } catch {
@@ -859,11 +903,11 @@ function PluginConfigEditor({
 
   return (
     <Fieldset title="pluginConfigHeading" help="pluginConfigLead">
-      {hasLibraryScopes && (
+      {hasScopes && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <span className="console-control-label">{t("pluginConfigScopeLabel")}</span>
           <Select
-            value={effectiveLibraryID ? `library:${effectiveLibraryID}` : "server"}
+            value={activeScopeKey}
             onValueChange={(nextScope) => {
               setSelectedScope(nextScope);
               setSaved(false);
@@ -875,11 +919,36 @@ function PluginConfigEditor({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="server">{t("pluginConfigScopeServer")}</SelectItem>
-              {boundLibraries.map((lib) => (
-                <SelectItem key={lib.id} value={`library:${lib.id}`}>
-                  {lib.title}
-                </SelectItem>
-              ))}
+              {hasLibraryScopes && (
+                <SelectGroup aria-label={t("pluginConfigScopeLibraries")}>
+                  <div
+                    aria-hidden="true"
+                    className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
+                  >
+                    {t("pluginConfigScopeLibraries")}
+                  </div>
+                  {boundLibraries.map((lib) => (
+                    <SelectItem key={lib.id} value={`library:${lib.id}`}>
+                      {lib.title}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+              {hasProfileScopes && (
+                <SelectGroup aria-label={t("pluginConfigScopeProfiles")}>
+                  <div
+                    aria-hidden="true"
+                    className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
+                  >
+                    {t("pluginConfigScopeProfiles")}
+                  </div>
+                  {profiles.map((profile) => (
+                    <SelectItem key={profile.id} value={`profile:${profile.id}`}>
+                      {profile.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
             </SelectContent>
           </Select>
         </div>
@@ -901,10 +970,10 @@ function PluginConfigEditor({
                   field={field}
                   value={draft[field.name] ?? ""}
                   disabled={!plugin.active || scopeLoading}
-                  isLibraryScope={Boolean(effectiveLibraryID)}
+                  isScoped={Boolean(effectiveScopeID)}
                   displayLocale={displayLocale}
                   onReset={
-                    effectiveLibraryID && field.overridden
+                    effectiveScopeID && field.overridden
                       ? () => void resetOverride(field.name)
                       : undefined
                   }
@@ -925,10 +994,10 @@ function PluginConfigEditor({
                     field={field}
                     value={draft[field.name] ?? ""}
                     disabled={!plugin.active || scopeLoading}
-                    isLibraryScope={Boolean(effectiveLibraryID)}
+                    isScoped={Boolean(effectiveScopeID)}
                     displayLocale={displayLocale}
                     onReset={
-                      effectiveLibraryID && field.overridden
+                      effectiveScopeID && field.overridden
                         ? () => void resetOverride(field.name)
                         : undefined
                     }
@@ -977,7 +1046,7 @@ function ConfigField({
   field,
   value,
   disabled,
-  isLibraryScope,
+  isScoped,
   displayLocale,
   onReset,
   onChange,
@@ -985,7 +1054,7 @@ function ConfigField({
   field: PluginConfigFieldInfo;
   value: string;
   disabled: boolean;
-  isLibraryScope?: boolean;
+  isScoped?: boolean;
   displayLocale: string;
   onReset?: () => void;
   onChange: (value: string) => void;
@@ -1070,12 +1139,12 @@ function ConfigField({
         <div className="console-control-label">
           {label}
           {field.required && <span className="ml-1 text-[var(--state-warning)]">*</span>}
-          {isLibraryScope && field.overridden && (
+          {isScoped && field.overridden && (
             <span className="ml-2 text-xs font-normal text-muted-foreground">
               {t("pluginConfigOverridden")}
             </span>
           )}
-          {isLibraryScope && !field.overridden && field.effectiveSource && (
+          {isScoped && !field.overridden && field.effectiveSource && (
             <span className="ml-2 text-xs font-normal text-muted-foreground">
               {t("pluginConfigInherited", { source: field.effectiveSource })}
             </span>
@@ -1869,6 +1938,36 @@ function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySou
   };
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const exp = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const value = bytes / 1024 ** exp;
+  const text = exp === 0 ? String(value) : value.toFixed(1);
+  return `${text} ${units[exp]}`;
+}
+
+function readBlobArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === "function") {
+    return blob.arrayBuffer();
+  }
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error ?? new Error("file read failed"));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...Array.from(bytes.subarray(i, i + chunkSize)));
+  }
+  return btoa(binary);
+}
+
 function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   const t = useT();
   const [registryConfig, setRegistryConfig] = useState<PluginRegistryConfigInfo | null>(null);
@@ -1883,8 +1982,13 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   const [newAuthorKey, setNewAuthorKey] = useState("");
   const [newAllowThirdParty, setNewAllowThirdParty] = useState(false);
   const [newAllowUnsigned, setNewAllowUnsigned] = useState(false);
+  const [fetchingKeys, setFetchingKeys] = useState(false);
+  const [fetchKeysError, setFetchKeysError] = useState<string | null>(null);
   const [artifact, setArtifact] = useState("");
   const [envelope, setEnvelope] = useState("");
+  const [sideloadFile, setSideloadFile] = useState<{ name: string; size: number } | null>(null);
+  const [sideloadFileError, setSideloadFileError] = useState(false);
+  const sideloadInputRef = useRef<HTMLInputElement | null>(null);
 
   async function loadAll(refreshCatalog: boolean, signal?: AbortSignal) {
     setLoading(true);
@@ -1918,6 +2022,9 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
       if (clearSideload) {
         setArtifact("");
         setEnvelope("");
+        setSideloadFile(null);
+        setSideloadFileError(false);
+        if (sideloadInputRef.current) sideloadInputRef.current.value = "";
       }
       await loadAll(false);
       onChanged();
@@ -1940,6 +2047,52 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
       setActionFailed(true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function discoverRegistryKeys() {
+    const url = newURL.trim();
+    if (!url) return;
+    setFetchingKeys(true);
+    setFetchKeysError(null);
+    try {
+      const keys = await fetchPluginRegistryKeys(url);
+      if (keys.length === 0) {
+        setFetchKeysError(t("pluginCatalogFetchKeysEmpty"));
+        return;
+      }
+      setNewKey(keys.map((k) => `${k.kid}=${k.publicKey}`).join("\n"));
+    } catch {
+      setFetchKeysError(t("pluginCatalogFetchKeysFailed"));
+    } finally {
+      setFetchingKeys(false);
+    }
+  }
+
+  async function handleSideloadFile(file: File | undefined) {
+    if (!file) return;
+    setSideloadFileError(false);
+    try {
+      const bytes = new Uint8Array(await readBlobArrayBuffer(file));
+      const lowerName = file.name.toLowerCase();
+      const isZipHeader =
+        bytes.length >= 4 &&
+        bytes[0] === 0x50 &&
+        bytes[1] === 0x4b &&
+        bytes[2] === 0x03 &&
+        bytes[3] === 0x04;
+      const isBfp =
+        lowerName.endsWith(".bfp") ||
+        file.type === "application/zip" ||
+        file.type === "application/x-zip-compressed" ||
+        isZipHeader;
+      const nextArtifact = isBfp
+        ? bytesToBase64(bytes)
+        : new TextDecoder("utf-8").decode(bytes);
+      setArtifact(nextArtifact);
+      setSideloadFile({ name: file.name, size: file.size });
+    } catch {
+      setSideloadFileError(true);
     }
   }
 
@@ -1972,6 +2125,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
       setNewAuthorKey("");
       setNewAllowThirdParty(false);
       setNewAllowUnsigned(false);
+      setFetchKeysError(null);
       await loadAll(true);
     } catch {
       setActionFailed(true);
@@ -2126,16 +2280,34 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
-            <Input
-              aria-label={t("pluginCatalogRegistryURL")}
-              placeholder={t("pluginCatalogRegistryURL")}
-              value={newURL}
-              onChange={(e) => setNewURL(e.target.value)}
-            />
-            <Input
+            <div className="flex gap-2">
+              <Input
+                aria-label={t("pluginCatalogRegistryURL")}
+                placeholder={t("pluginCatalogRegistryURL")}
+                value={newURL}
+                onChange={(e) => {
+                  setNewURL(e.target.value);
+                  setFetchKeysError(null);
+                }}
+                className="min-w-0 flex-1"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-10 shrink-0"
+                disabled={busy || fetchingKeys || newURL.trim().length === 0}
+                onClick={() => void discoverRegistryKeys()}
+              >
+                {t(fetchingKeys ? "pluginCatalogFetchingKeys" : "pluginCatalogFetchKeys")}
+              </Button>
+            </div>
+            <Textarea
               aria-label={t("pluginCatalogRegistryKey")}
               placeholder={t("pluginCatalogRegistryKey")}
               value={newKey}
+              rows={1}
+              className="min-h-10"
               onChange={(e) => setNewKey(e.target.value)}
             />
             <Input
@@ -2145,6 +2317,11 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
               onChange={(e) => setNewAuthorKey(e.target.value)}
               className="sm:col-span-2"
             />
+            {fetchKeysError && (
+              <p role="alert" className="m-0 text-xs text-[var(--state-danger)] sm:col-span-2">
+                {fetchKeysError}
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-4">
@@ -2266,12 +2443,53 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
 
           <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
             <div className="console-control-label">{t("pluginCatalogSideloadHeading")}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={sideloadInputRef}
+                type="file"
+                accept=".bfp,.json,application/zip,application/json"
+                className="sr-only"
+                tabIndex={-1}
+                aria-label={t("pluginCatalogSideloadFile")}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  void handleSideloadFile(file);
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => sideloadInputRef.current?.click()}
+              >
+                {t("pluginCatalogSideloadFile")}
+              </Button>
+              {sideloadFile && (
+                <span className="text-xs text-muted-foreground">
+                  {t("pluginCatalogSideloadSelected", {
+                    name: sideloadFile.name,
+                    size: formatBytes(sideloadFile.size),
+                  })}
+                </span>
+              )}
+              {sideloadFileError && (
+                <span role="alert" className="text-xs text-[var(--state-danger)]">
+                  {t("pluginCatalogSideloadReadFailed")}
+                </span>
+              )}
+            </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <Input
                 aria-label={t("pluginCatalogSideloadArtifact")}
                 placeholder={t("pluginCatalogSideloadArtifact")}
                 value={artifact}
-                onChange={(e) => setArtifact(e.target.value)}
+                onChange={(e) => {
+                  setArtifact(e.target.value);
+                  setSideloadFile(null);
+                  setSideloadFileError(false);
+                }}
               />
               <Input
                 aria-label={t("pluginCatalogSideloadEnvelope")}

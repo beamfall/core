@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -578,5 +579,118 @@ func TestWASMRuntimeNonOfficialPluginServerThirdPartyID(t *testing.T) {
 	parsed, ok, err := host.ParseFilename(ctx, bundle.ID, "lib-comm", "/media/Community Release (2026).mkv", sdk.ParseProbe{})
 	if err != nil || !ok || parsed.Title != "Community Release" || parsed.Year != 2026 {
 		t.Fatalf("ParseFilename = (%+v, ok=%v, err=%v)", parsed, ok, err)
+	}
+}
+
+func TestWASMProfileIDContextAndConfigLookupEndToEnd(t *testing.T) {
+	if got := ProfileIDFromContext(nil); got != "" {
+		t.Fatalf("ProfileIDFromContext(nil) = %q, want empty", got)
+	}
+	if got := ProfileIDFromContext(context.Background()); got != "" {
+		t.Fatalf("ProfileIDFromContext(background) = %q, want empty", got)
+	}
+	pCtx := WithProfileID(nil, "profile-42")
+	if got := ProfileIDFromContext(pCtx); got != "profile-42" {
+		t.Fatalf("ProfileIDFromContext(WithProfileID) = %q, want profile-42", got)
+	}
+
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+	bundle := testWASMBundle("profile-cfg")
+	bundle.ConfigFields = []plugin.ConfigFieldSpec{
+		{
+			Name:    "mode",
+			Type:    "text",
+			Label:   plugin.L("Mode"),
+			Default: "default-mode",
+			Scopes:  []string{"server", "library", "profile"},
+		},
+	}
+	bfpBytes, err := plugin.BuildBFP(bundle, wasmBytes, []string{"parser", "scorer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := plugin.ParseBFP(bfpBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify LoadModule rejects out-of-range ScorerThreshold.
+	badHost, err := NewHost(ctx, HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = badHost.Close(ctx) }()
+	for _, bad := range []float64{-0.1, 1.2, math.NaN(), math.Inf(1)} {
+		m := pkg.Manifest
+		m.ScorerThreshold = bad
+		if err := badHost.LoadModule(ctx, bundle.ID, m, pkg.WasmBytes); err == nil {
+			t.Fatalf("LoadModule accepted invalid ScorerThreshold %v", bad)
+		}
+	}
+
+	serverVals := map[string]string{"mode": "server-mode"}
+	libraryVals := map[string]string{"lib-1": "library-mode"}
+	profileVals := map[string]string{"profile-42": "profile-mode"}
+
+	var lastSeenProfile string
+	host, err := NewHost(ctx, HostOptions{
+		ConfigLookup: func(callCtx context.Context, _ sdk.ID, libraryID string) (map[string]string, error) {
+			profID := ProfileIDFromContext(callCtx)
+			lastSeenProfile = profID
+			var libMap, profMap map[string]string
+			if v, ok := libraryVals[libraryID]; ok {
+				libMap = map[string]string{"mode": v}
+			}
+			if v, ok := profileVals[profID]; ok {
+				profMap = map[string]string{"mode": v}
+			}
+			scope := plugin.ConfigScopeServer
+			if profID != "" {
+				scope = plugin.ConfigScopeProfile
+			} else if libraryID != "" {
+				scope = plugin.ConfigScopeLibrary
+			}
+			resolved := plugin.ResolveEffectiveConfig(bundle.ConfigFields, serverVals, libMap, profMap, scope)
+			out := make(map[string]string, len(resolved))
+			for _, field := range resolved {
+				if field.EffectiveValue != "" {
+					out[field.Spec.Name] = field.EffectiveValue
+				}
+			}
+			return out, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+
+	m := pkg.Manifest
+	m.ScorerThreshold = 0.72
+	if err := host.LoadModule(ctx, bundle.ID, m, pkg.WasmBytes); err != nil {
+		t.Fatal(err)
+	}
+	loadedManifest, ok := host.ManifestFor(bundle.ID)
+	if !ok || loadedManifest.ScorerThreshold != 0.72 {
+		t.Fatalf("ManifestFor ScorerThreshold = (%v, %v), want (0.72, true)", loadedManifest.ScorerThreshold, ok)
+	}
+
+	// Without profile in ctx -> library scope wins over server.
+	parsedLib, ok, err := host.ParseFilename(ctx, bundle.ID, "lib-1", "/media/Work (2025).mkv", sdk.ParseProbe{})
+	if err != nil || !ok || lastSeenProfile != "" || parsedLib.Hints["cfg_mode"] != "library-mode" {
+		t.Fatalf("library-scope ParseFilename = (%+v, ok=%v, profile=%q, err=%v)", parsedLib, ok, lastSeenProfile, err)
+	}
+
+	// With profile in ctx -> profile scope wins over library and server.
+	parsedProf, ok, err := host.ParseFilename(WithProfileID(ctx, "profile-42"), bundle.ID, "lib-1", "/media/Work (2025).mkv", sdk.ParseProbe{})
+	if err != nil || !ok || lastSeenProfile != "profile-42" || parsedProf.Hints["cfg_mode"] != "profile-mode" {
+		t.Fatalf("profile-scope ParseFilename = (%+v, ok=%v, profile=%q, err=%v)", parsedProf, ok, lastSeenProfile, err)
+	}
+
+	// Profile without override falls back to inherited library scope.
+	parsedFallback, ok, err := host.ParseFilename(WithProfileID(ctx, "profile-other"), bundle.ID, "lib-1", "/media/Work (2025).mkv", sdk.ParseProbe{})
+	if err != nil || !ok || lastSeenProfile != "profile-other" || parsedFallback.Hints["cfg_mode"] != "library-mode" {
+		t.Fatalf("profile-fallback ParseFilename = (%+v, ok=%v, profile=%q, err=%v)", parsedFallback, ok, lastSeenProfile, err)
 	}
 }

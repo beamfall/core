@@ -626,6 +626,7 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"evictplaybackrenditioncache":        newFieldHandler("evictPlaybackRenditionCache", "evictPlaybackRenditionCache", fieldMutation, roleSession|roleAdmin, 75),
 	"extensionrequest":                   newFieldHandler("extensionRequest", "extensionRequest", fieldRead, roleSession, 95),
 	"clearmediaordinal":                  newFieldHandler("clearMediaOrdinal", "clearMediaOrdinal", fieldMutation, roleSession|roleManager, 60),
+	"fetchpluginregistrykeys":            newFieldHandler("fetchPluginRegistryKeys", "fetchPluginRegistryKeys", fieldRead, roleSession|roleAdmin, 66),
 	"fixmatch":                           newFieldHandler("fixMatch", "fixMatch", fieldMutation, roleSession|roleManager, 60),
 	"fixmatchcandidates":                 newFieldHandler("fixMatchCandidates", "fixMatchCandidates", fieldRead, roleSession|roleManager, 60),
 	"fixmatchchildren":                   newFieldHandler("fixMatchChildren", "fixMatchChildren", fieldRead, roleSession|roleManager, 60),
@@ -2722,7 +2723,7 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 	// Console server config (console-config, ADR-0007 §4 / ADR-0013 §5): read
 	// runtime config + plugin activation, mutate config values, activate or
 	// deactivate plugins. Admin-Session-gated (the Console mutation class).
-	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["pluginconfig"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
+	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["pluginconfig"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["fetchpluginregistrykeys"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
 		if fields["consoleconfig"] {
 			result, err := h.consoleConfig(ctx, scope, req)
 			if resp := resolveField(dispatch, "consoleconfig", result, err); len(resp.Errors) > 0 {
@@ -2798,6 +2799,12 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 		if fields["pluginregistries"] {
 			result, err := h.pluginRegistries(ctx, req)
 			if resp := resolveField(dispatch, "pluginregistries", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["fetchpluginregistrykeys"] {
+			result, err := h.fetchPluginRegistryKeys(ctx, req)
+			if resp := resolveField(dispatch, "fetchpluginregistrykeys", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

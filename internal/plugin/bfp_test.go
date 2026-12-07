@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 
 	sdk "github.com/beamfall/plugin-sdk"
@@ -156,4 +157,79 @@ func rewriteZIPForTest(t *testing.T, raw []byte, xform func(string, []byte) (str
 	}
 	_ = zw.Close()
 	return buf.Bytes()
+}
+
+func TestBFPManifestScorerThresholdValidation(t *testing.T) {
+	base := BFPManifest{
+		FormatVersion: BFPFormatVersion,
+		PluginID:      "demo-addon",
+		Version:       "1.2.3",
+		Runtime:       BFPRuntimeWasmWASIV1,
+		WasmEntry:     BFPWasmPath,
+		ABIVersion:    BFPABIVersion,
+		Capabilities:  []string{"scorer"},
+	}
+	for _, valid := range []float64{0, 0.01, 0.75, 1.0} {
+		m := base
+		m.ScorerThreshold = valid
+		if err := m.Validate(); err != nil {
+			t.Fatalf("Validate(threshold=%v) = %v, want nil", valid, err)
+		}
+	}
+	for _, invalid := range []float64{-0.01, -1, 1.01, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		m := base
+		m.ScorerThreshold = invalid
+		if err := m.Validate(); !errors.Is(err, ErrInvalidBFP) {
+			t.Fatalf("Validate(threshold=%v) = %v, want ErrInvalidBFP", invalid, err)
+		}
+	}
+	decl := BFPManifest{
+		FormatVersion:   BFPFormatVersion,
+		PluginID:        "demo-addon",
+		Version:         "1.2.3",
+		Runtime:         BFPRuntimeDeclarative,
+		ScorerThreshold: 0.75,
+	}
+	if err := decl.Validate(); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("Validate(declarative with scorer_threshold) = %v, want ErrInvalidBFP", err)
+	}
+
+	// Verify ParseBFP round-trips valid scorer_threshold and rejects out-of-range values.
+	bundle := sampleBFPBundle()
+	fakeWasm := []byte{0x00, 'a', 's', 'm', 0x01, 0x00, 0x00, 0x00}
+	archive, err := BuildBFP(bundle, fakeWasm, []string{"scorer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withThreshold := rewriteZIPForTest(t, archive, func(name string, data []byte) (string, []byte) {
+		if name == BFPManifestPath {
+			var m BFPManifest
+			_ = json.Unmarshal(data, &m)
+			m.ScorerThreshold = 0.65
+			out, _ := json.Marshal(m)
+			return name, out
+		}
+		return name, data
+	}, "", nil)
+	pkg, err := ParseBFP(withThreshold)
+	if err != nil {
+		t.Fatalf("ParseBFP(valid scorer_threshold): %v", err)
+	}
+	if pkg.Manifest.ScorerThreshold != 0.65 {
+		t.Fatalf("ScorerThreshold = %v, want 0.65", pkg.Manifest.ScorerThreshold)
+	}
+
+	badArchive := rewriteZIPForTest(t, archive, func(name string, data []byte) (string, []byte) {
+		if name == BFPManifestPath {
+			var m BFPManifest
+			_ = json.Unmarshal(data, &m)
+			m.ScorerThreshold = 1.5
+			out, _ := json.Marshal(m)
+			return name, out
+		}
+		return name, data
+	}, "", nil)
+	if _, err := ParseBFP(badArchive); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("ParseBFP(scorer_threshold=1.5) = %v, want ErrInvalidBFP", err)
+	}
 }

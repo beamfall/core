@@ -52,15 +52,18 @@ func initWASMHost(
 			if !ok {
 				return nil, nil
 			}
-			srvVals, libVals, _, err := st.EffectivePluginConfigValues(callCtx, string(pluginID), libraryID, "")
+			profileID := wasmrt.ProfileIDFromContext(callCtx)
+			srvVals, libVals, profVals, err := st.EffectivePluginConfigValues(callCtx, string(pluginID), libraryID, profileID)
 			if err != nil {
 				return nil, err
 			}
 			scope := plugin.ConfigScopeServer
-			if libraryID != "" {
+			if profileID != "" {
+				scope = plugin.ConfigScopeProfile
+			} else if libraryID != "" {
 				scope = plugin.ConfigScopeLibrary
 			}
-			resolved := plugin.ResolveEffectiveConfig(bundle.ConfigFields, srvVals, libVals, nil, scope)
+			resolved := plugin.ResolveEffectiveConfig(bundle.ConfigFields, srvVals, libVals, profVals, scope)
 			out := make(map[string]string, len(resolved))
 			for _, field := range resolved {
 				if field.EffectiveValue != "" {
@@ -158,11 +161,15 @@ func registerWASMIdentifyScorers(service *identify.Service, host *wasmrt.Host, l
 		if !host.HasCapability(id, "scorer") {
 			continue
 		}
+		threshold := defaultWASMThreshold
+		if manifest, ok := host.ManifestFor(id); ok && manifest.ScorerThreshold > 0 {
+			threshold = manifest.ScorerThreshold
+		}
 		service.RegisterScorer(string(id), &wasmMatchScorer{
 			host:     host,
 			pluginID: id,
 			logger:   logger,
-		}, defaultWASMThreshold)
+		}, threshold)
 	}
 }
 
@@ -248,6 +255,7 @@ func wasmWebhookFormatters(host *wasmrt.Host) []webhook.Formatter {
 type compositeActionRunner struct {
 	wasm     *wasmrt.Host
 	fallback integrationhost.ActionRunner
+	logger   *slog.Logger
 }
 
 func (r *compositeActionRunner) RunAction(ctx context.Context, pluginID, actionID string) error {
@@ -256,7 +264,16 @@ func (r *compositeActionRunner) RunAction(ctx context.Context, pluginID, actionI
 
 func (r *compositeActionRunner) RunActionWithInputs(ctx context.Context, pluginID, actionID string, inputs map[string]string) error {
 	if r.wasm != nil && r.wasm.HasCapability(sdk.ID(pluginID), "action") {
-		_, err := r.wasm.RunAction(ctx, sdk.ID(pluginID), actionID, inputs)
+		resp, err := r.wasm.RunAction(ctx, sdk.ID(pluginID), actionID, inputs)
+		if err == nil && r.logger != nil {
+			if summary := strings.TrimSpace(resp.Summary); summary != "" {
+				r.logger.InfoContext(ctx, "WASM plugin action completed",
+					"plugin", pluginID,
+					"action", actionID,
+					"summary", summary,
+				)
+			}
+		}
 		return err
 	}
 	if r.fallback == nil {

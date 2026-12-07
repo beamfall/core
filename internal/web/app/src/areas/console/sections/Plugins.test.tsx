@@ -11,6 +11,8 @@ import {
   fetchPluginCatalog,
   fetchPluginConfig,
   fetchPluginRegistries,
+  fetchPluginRegistryKeys,
+  fetchProfilesAdmin,
   installPluginFromCatalog,
   removeInstalledPlugin,
   rollbackPlugin,
@@ -32,6 +34,8 @@ vi.mock("@/lib/graphql", () => ({
   fetchPluginCatalog: vi.fn(),
   fetchPluginConfig: vi.fn(),
   fetchPluginRegistries: vi.fn(),
+  fetchPluginRegistryKeys: vi.fn(),
+  fetchProfilesAdmin: vi.fn(),
   installPluginFromCatalog: vi.fn(),
   removeInstalledPlugin: vi.fn(),
   rollbackPlugin: vi.fn(),
@@ -193,12 +197,16 @@ beforeEach(() => {
   vi.mocked(setPluginConfig).mockReset();
   vi.mocked(uninstallPluginData).mockReset();
   vi.mocked(fetchPluginRegistries).mockReset();
+  vi.mocked(fetchPluginRegistryKeys).mockReset();
+  vi.mocked(fetchProfilesAdmin).mockReset();
   vi.mocked(fetchPluginCatalog).mockReset();
   vi.mocked(setPluginRegistries).mockReset();
   vi.mocked(installPluginFromCatalog).mockReset();
   vi.mocked(sideloadPlugin).mockReset();
   vi.mocked(removeInstalledPlugin).mockReset();
   vi.mocked(rollbackPlugin).mockReset();
+  vi.mocked(fetchProfilesAdmin).mockResolvedValue([]);
+  vi.mocked(fetchPluginRegistryKeys).mockResolvedValue([]);
   vi.mocked(fetchPluginRegistries).mockResolvedValue({
     offlineMode: false,
     registries: [],
@@ -1578,9 +1586,213 @@ describe("Dynamic addon system controls", () => {
     await user.click(await screen.findByRole("option", { name: "Home Archive" }));
 
     await waitFor(() =>
-      expect(fetchPluginConfig).toHaveBeenCalledWith("studio-meta", "library", "lib-1", expect.any(AbortSignal)),
+      expect(fetchPluginConfig).toHaveBeenCalledWith(
+        "studio-meta",
+        "library",
+        "lib-1",
+        expect.any(AbortSignal),
+      ),
     );
     expect(await screen.findByLabelText("Custom tag")).toBeInTheDocument();
+  });
+
+  it("supports profile-scoped config switching, filtering, saving, and override reset", async () => {
+    const user = userEvent.setup();
+    const profileScopedPlugin: PluginStandingFixture = {
+      ...activePlugin,
+      config: [
+        {
+          name: "serverOnly",
+          type: "text",
+          label: "Server only",
+          required: false,
+          value: "srv",
+          configured: true,
+          scopes: ["server"],
+        },
+        {
+          name: "subtitleStyle",
+          type: "text",
+          label: "Subtitle style",
+          required: true,
+          value: "clean",
+          configured: true,
+          scopes: ["server", "profile"],
+        },
+      ],
+    };
+    mockConsoleConfig({
+      ...config,
+      plugins: [profileScopedPlugin],
+    });
+    vi.mocked(fetchProfilesAdmin).mockResolvedValue([
+      {
+        id: "prof-1",
+        name: "Alex",
+        kind: "adult",
+        libraryIDs: [],
+        disabled: false,
+      },
+    ]);
+    vi.mocked(fetchPluginConfig).mockResolvedValue({
+      pluginID: "studio-meta",
+      scope: "profile",
+      scopeID: "prof-1",
+      fields: [
+        {
+          name: "serverOnly",
+          type: "text",
+          label: "Server only",
+          required: false,
+          value: "srv",
+          configured: true,
+          scopes: ["server"],
+        },
+        {
+          name: "subtitleStyle",
+          type: "text",
+          label: "Subtitle style",
+          required: true,
+          value: "bold",
+          configured: true,
+          scopes: ["server", "profile"],
+          effectiveSource: "profile",
+          inheritedValue: "clean",
+          overridden: true,
+        },
+      ],
+    });
+
+    renderPanel();
+    await openDetails();
+    expect(screen.getByLabelText("Server only")).toBeVisible();
+
+    const scopeTrigger = await screen.findByLabelText("Scope");
+    await user.click(scopeTrigger);
+    await user.click(await screen.findByRole("option", { name: "Alex" }));
+
+    await waitFor(() =>
+      expect(fetchPluginConfig).toHaveBeenCalledWith(
+        "studio-meta",
+        "profile",
+        "prof-1",
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(screen.queryByLabelText("Server only")).not.toBeInTheDocument();
+    const styleInput = await screen.findByLabelText("Subtitle style");
+    expect(styleInput).toHaveValue("bold");
+    expect(screen.getByText("Overridden")).toBeVisible();
+
+    await user.clear(styleInput);
+    await user.type(styleInput, "large");
+    await user.click(screen.getByRole("button", { name: "Save configuration" }));
+
+    await waitFor(() =>
+      expect(setPluginConfig).toHaveBeenCalledWith(
+        "studio-meta",
+        { subtitleStyle: "large" },
+        [],
+        "profile",
+        "prof-1",
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() =>
+      expect(setPluginConfig).toHaveBeenCalledWith(
+        "studio-meta",
+        {},
+        ["subtitleStyle"],
+        "profile",
+        "prof-1",
+      ),
+    );
+  });
+
+  it("discovers registry signing keys via Fetch keys (TOFU) and reports errors inline", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    const fetchButton = await screen.findByRole("button", { name: "Fetch keys" });
+    expect(fetchButton).toBeDisabled();
+
+    const urlInput = screen.getByLabelText("Registry base URL");
+    await user.type(urlInput, "https://registry.example.org");
+    expect(fetchButton).toBeEnabled();
+
+    vi.mocked(fetchPluginRegistryKeys).mockRejectedValueOnce(new Error("tls failure"));
+    await user.click(fetchButton);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not fetch signing keys from that registry URL.",
+    );
+
+    vi.mocked(fetchPluginRegistryKeys).mockResolvedValueOnce([
+      { kid: "k1", publicKey: "pub1" },
+      { kid: "k2", publicKey: "pub2" },
+    ]);
+    await user.click(fetchButton);
+
+    await waitFor(() =>
+      expect(fetchPluginRegistryKeys).toHaveBeenCalledWith("https://registry.example.org"),
+    );
+    expect(screen.getByLabelText("Public key (KID=KEY)")).toHaveValue("k1=pub1\nk2=pub2");
+
+    await user.type(screen.getByLabelText("Registry ID"), "community");
+    await user.click(screen.getByRole("button", { name: "Add registry" }));
+    await waitFor(() =>
+      expect(setPluginRegistries).toHaveBeenCalledWith({
+        registries: [
+          expect.objectContaining({
+            id: "community",
+            baseURL: "https://registry.example.org",
+            publicKeys: [
+              { kid: "k1", publicKey: "pub1" },
+              { kid: "k2", publicKey: "pub2" },
+            ],
+          }),
+        ],
+      }),
+    );
+  });
+
+  it("reads .bfp ZIP archives as base64 and .json files as UTF-8 text in Sideload", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    const fileInput = await screen.findByLabelText("Choose .bfp or JSON file");
+    expect(fileInput).toHaveAttribute("accept", ".bfp,.json,application/zip,application/json");
+
+    // Binary .bfp archive larger than a 32 KiB chunk to verify stack-safe base64 encoding.
+    const zipBytes = new Uint8Array(40_000);
+    zipBytes.set([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00], 0);
+    const bfpFile = new File([zipBytes], "addon.bfp", { type: "application/zip" });
+    await user.upload(fileInput, bfpFile);
+
+    const artifactInput = screen.getByLabelText("Bundle JSON or base64");
+    await waitFor(() =>
+      expect((artifactInput as HTMLInputElement).value.startsWith("UEsDBBQA")).toBe(true),
+    );
+    expect((artifactInput as HTMLInputElement).value).toHaveLength(53_336);
+    expect(screen.getByText("Selected: addon.bfp (39.1 KB)")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Sideload" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Sideload" }));
+    await waitFor(() =>
+      expect(sideloadPlugin).toHaveBeenCalledWith(
+        expect.stringMatching(/^UEsDBBQA/),
+        true,
+        undefined,
+      ),
+    );
+
+    const jsonFile = new File(['{"id":"json-addon"}'], "addon.json", {
+      type: "application/json",
+    });
+    await user.upload(fileInput, jsonFile);
+    await waitFor(() => expect(artifactInput).toHaveValue('{"id":"json-addon"}'));
+    expect(screen.getByText("Selected: addon.json (19 B)")).toBeVisible();
   });
 });
 

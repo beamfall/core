@@ -150,10 +150,7 @@ func (m *AddonManager) Config() (RegistryConfig, error) {
 func (m *AddonManager) loadConfigLocked() (RegistryConfig, error) {
 	raw, err := os.ReadFile(m.configPath()) // #nosec G304 -- fixed filename inside manager dataDir.
 	if errors.Is(err, os.ErrNotExist) {
-		return RegistryConfig{
-			SchemaVersion: registryConfigSchemaVersion,
-			Registries:    []RegistrySource{},
-		}, nil
+		return DefaultRegistryConfig(m.roots), nil
 	}
 	if err != nil {
 		return RegistryConfig{}, fmt.Errorf("read plugin registry config: %w", err)

@@ -52,6 +52,7 @@ import type {
   PluginCatalogResultInfo,
   PluginInstallResultInfo,
   PluginRegistryConfigInfo,
+  PluginRegistryKeyInfo,
   PluginRegistrySourceInput,
   PluginScopedConfigInfo,
   PrePlayClipsInfo,
@@ -1738,6 +1739,22 @@ export async function fetchPluginRegistries(
     signal,
   );
   return data.pluginRegistries;
+}
+
+const FETCH_PLUGIN_REGISTRY_KEYS_QUERY =
+  "query FetchPluginRegistryKeys($url: String!) { fetchPluginRegistryKeys(url: $url) { kid publicKey } }";
+
+/** FetchPluginRegistryKeys — discover signing public keys from a registry URL (TOFU). */
+export async function fetchPluginRegistryKeys(
+  url: string,
+  signal?: AbortSignal,
+): Promise<PluginRegistryKeyInfo[]> {
+  const data = await graphql<{ fetchPluginRegistryKeys: PluginRegistryKeyInfo[] | null }>(
+    FETCH_PLUGIN_REGISTRY_KEYS_QUERY,
+    { url },
+    signal,
+  );
+  return data.fetchPluginRegistryKeys ?? [];
 }
 
 const PLUGIN_CATALOG_QUERY = `query PluginCatalog($registryID: String, $refresh: Boolean) { pluginCatalog(registryID: $registryID, refresh: $refresh) { ${PLUGIN_CATALOG_FIELDS} } }`;

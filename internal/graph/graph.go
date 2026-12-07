@@ -7622,38 +7622,39 @@ var queryFields = map[string]bool{
 	"accessrequest":         true,
 	"pendingaccessrequests": true,
 	// ADR-0113 §2.3: per-title access grant read.
-	"accessgrantsforprofile": true,
-	"remoteaccess":           true,
-	"watcherstatus":          true,
-	"mediafieldlocks":        true,
-	"mediametadata":          true,
-	"consoleconfig":          true,
-	"pluginregistries":       true,
-	"plugincatalog":          true,
-	"pluginconfig":           true,
-	"pluginworker":           true,
-	"updatestatus":           true,
-	"transcodeconfig":        true,
-	"livesessions":           true,
-	"managedlivesessions":    true,
-	"offlineowner":           true,
-	"hostmetrics":            true,
-	"playhistory":            true,
-	"playstats":              true,
-	"devices":                true,
-	"setupstate":             true,
-	"importers":              true,
-	"importstatus":           true,
-	"scanestimate":           true,
-	"savedfilters":           true,
-	"collections":            true,
-	"smartcollections":       true,
-	"channels":               true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
-	"livesources":            true, // ADR-0244 D2: a live Library's lineup with now/next
-	"livesourcepage":         true, // CORE-248: bounded keyset lineup page
-	"liveschedule":           true, // ADR-0244 D2: bounded guide-window read
-	"liveschedulepage":       true, // CORE-248: bounded visible-window guide page
-	"retentionrules":         true, // ADR-0051 RET-2; admin-gated (see adminFields)
+	"accessgrantsforprofile":  true,
+	"remoteaccess":            true,
+	"watcherstatus":           true,
+	"mediafieldlocks":         true,
+	"mediametadata":           true,
+	"consoleconfig":           true,
+	"pluginregistries":        true,
+	"fetchpluginregistrykeys": true,
+	"plugincatalog":           true,
+	"pluginconfig":            true,
+	"pluginworker":            true,
+	"updatestatus":            true,
+	"transcodeconfig":         true,
+	"livesessions":            true,
+	"managedlivesessions":     true,
+	"offlineowner":            true,
+	"hostmetrics":             true,
+	"playhistory":             true,
+	"playstats":               true,
+	"devices":                 true,
+	"setupstate":              true,
+	"importers":               true,
+	"importstatus":            true,
+	"scanestimate":            true,
+	"savedfilters":            true,
+	"collections":             true,
+	"smartcollections":        true,
+	"channels":                true, // ADR-0158 CHAN-1: Library Channels (per-Profile + server-shared)
+	"livesources":             true, // ADR-0244 D2: a live Library's lineup with now/next
+	"livesourcepage":          true, // CORE-248: bounded keyset lineup page
+	"liveschedule":            true, // ADR-0244 D2: bounded guide-window read
+	"liveschedulepage":        true, // CORE-248: bounded visible-window guide page
+	"retentionrules":          true, // ADR-0051 RET-2; admin-gated (see adminFields)
 	// Stations (MUSIC-5, ADR-0098 area 5): saved-Station reads + the read-only
 	// generation preview (computes a rolling window, mutates nothing).
 	"stations":        true,
@@ -8073,6 +8074,7 @@ var adminFields = map[string]bool{
 	"setpluginupdatesource":     true,
 	"runpluginlifecycleaction":  true,
 	"pluginregistries":          true,
+	"fetchpluginregistrykeys":   true,
 	"plugincatalog":             true,
 	"setpluginregistries":       true,
 	"installpluginfromcatalog":  true,

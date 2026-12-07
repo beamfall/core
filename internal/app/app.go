@@ -346,6 +346,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		_ = st.Close()
 		return nil, err
 	}
+	trustRoots, err := plugin.DefaultTrustRoots()
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("load plugin trust roots: %w", err)
+	}
 	jobWake := newJobWake()
 	inventory, err := plugin.OpenInventory(filepath.Join(cfg.DataDir, "plugins", "inventory"), executableBundles)
 	if err != nil {
@@ -1731,14 +1736,14 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		actionFallback = integrationMgr
 	}
 	if wasmHost != nil {
-		actionRunner := &compositeActionRunner{wasm: wasmHost, fallback: actionFallback}
+		actionRunner := &compositeActionRunner{wasm: wasmHost, fallback: actionFallback, logger: logger}
 		graphHandler.SetIntegrationActionRunner(actionRunner)
 		workerActionRunner.Store(&integrationActionRunnerHolder{runner: actionRunner})
 	} else if integrationMgr != nil {
 		graphHandler.SetIntegrationActionRunner(integrationMgr)
 		workerActionRunner.Store(&integrationActionRunnerHolder{runner: integrationMgr})
 	}
-	graphHandler.SetAddonManager(plugin.NewAddonManager(cfg.DataDir, inventory, plugin.PluginTrustRoots{}))
+	graphHandler.SetAddonManager(plugin.NewAddonManager(cfg.DataDir, inventory, trustRoots))
 	if scrobbleDispatcher != nil {
 		graphHandler.SetWatchedObserver(scrobbleWatchedObserver{dispatcher: scrobbleDispatcher, targets: newScrobbleTargetResolver(st, plugins)})
 		// MUSIC-7 (ADR-0098 area 7): the read-only status source (dead-letter +

@@ -26,6 +26,7 @@ func suppressIntegrationWorkerFields() bool {
 		"setpluginupdatesource",
 		"runpluginlifecycleaction",
 		"pluginregistries",
+		"fetchpluginregistrykeys",
 		"plugincatalog",
 		"setpluginregistries",
 		"installpluginfromcatalog",
@@ -83,6 +84,10 @@ func (h *Handler) runPluginLifecycleAction(_ context.Context, _ auth.Scope, _ re
 
 func (h *Handler) pluginRegistries(_ context.Context, _ request) (PluginRegistryConfigInfo, error) {
 	return PluginRegistryConfigInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) fetchPluginRegistryKeys(_ context.Context, _ request) ([]PluginRegistryKeyInfo, error) {
+	return nil, clientError("unsupported query")
 }
 
 func (h *Handler) pluginCatalog(_ context.Context, _ request) (PluginCatalogResultInfo, error) {

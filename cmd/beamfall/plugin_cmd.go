@@ -123,7 +123,11 @@ func openCLIAddonManagerWithCoreOnly(dataDir string, coreOnly bool) (*plugin.Add
 	if err != nil {
 		return nil, err
 	}
-	return plugin.NewAddonManager(cleaned, inv, plugin.PluginTrustRoots{}), nil
+	roots, err := plugin.DefaultTrustRoots()
+	if err != nil {
+		return nil, err
+	}
+	return plugin.NewAddonManager(cleaned, inv, roots), nil
 }
 
 func pluginListCommand(args []string, stdout io.Writer) error {

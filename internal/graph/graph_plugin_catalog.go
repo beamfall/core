@@ -138,6 +138,22 @@ func (h *Handler) pluginRegistries(_ context.Context, _ request) (PluginRegistry
 	return h.registryConfigInfo(mgr, cfg)
 }
 
+func (h *Handler) fetchPluginRegistryKeys(ctx context.Context, req request) ([]PluginRegistryKeyInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return nil, err
+	}
+	rawURL := trimmedVariable(req, "url")
+	if rawURL == "" {
+		return nil, clientError("url is required")
+	}
+	keys, err := mgr.FetchRegistryKeys(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	return sortedRegistryKeyInfo(keys), nil
+}
+
 func (h *Handler) pluginCatalog(ctx context.Context, req request) (PluginCatalogResultInfo, error) {
 	mgr, err := h.requireAddonManager()
 	if err != nil {

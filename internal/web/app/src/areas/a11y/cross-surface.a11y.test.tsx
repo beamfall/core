@@ -34,6 +34,8 @@ import { expectNoAxeViolations, expectNoPositiveTabindex } from "@/test/axe";
 vi.mock("@/lib/graphql", () => ({
   // Plugins asks for keys only for plugins a Library uses (CORE-2311).
   fetchLibraries: vi.fn().mockResolvedValue([]),
+  fetchProfilesAdmin: vi.fn().mockResolvedValue([]),
+  fetchPluginRegistryKeys: vi.fn().mockResolvedValue([]),
   // Console: Plugins
   fetchConsoleConfig: vi.fn().mockResolvedValue({
     backgroundWorkers: 2,

@@ -35,8 +35,28 @@ var (
 	ErrExecutionTimeout    = errors.New("WASM plugin execution timed out")
 )
 
+type profileIDContextKey struct{}
+
+// WithProfileID attaches profileID to ctx so ConfigLookup can resolve
+// profile-scoped config overrides for WASM invocations.
+func WithProfileID(ctx context.Context, profileID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, profileIDContextKey{}, profileID)
+}
+
+// ProfileIDFromContext returns the profile ID attached via WithProfileID, or "".
+func ProfileIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(profileIDContextKey{}).(string)
+	return id
+}
+
 // ConfigLookup resolves current non-secret effective config for one WASM addon
-// (default < server < library) so console saves propagate without restarting.
+// (default < server < library < profile) so console saves propagate without restarting.
 type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (map[string]string, error)
 
 // HostOptions configures resource bounds and config lookup for a WASM host.
@@ -113,6 +133,10 @@ func (h *Host) LoadModule(ctx context.Context, pluginID sdk.ID, manifest plugin.
 	}
 	if manifest.ABIVersion != plugin.BFPABIVersion {
 		return fmt.Errorf("unsupported WASM ABI version %d", manifest.ABIVersion)
+	}
+	if math.IsNaN(manifest.ScorerThreshold) || math.IsInf(manifest.ScorerThreshold, 0) ||
+		manifest.ScorerThreshold < 0 || manifest.ScorerThreshold > 1 {
+		return fmt.Errorf("WASM manifest scorer_threshold must be in (0, 1] or 0, got %v", manifest.ScorerThreshold)
 	}
 	if len(wasmBytes) == 0 {
 		return errors.New("WASM binary is empty")

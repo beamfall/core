@@ -46,6 +46,13 @@ export const pluginRegistryStrings = {
       "Non-official servers and community addons run on server/web; mobile apps support signed official plugins only.",
     pluginCatalogInstallUnsignedConfirm:
       "Stage this addon from a non-official server? It will run on server/web only (not mobile apps).",
+    pluginCatalogFetchKeys: "Fetch keys",
+    pluginCatalogFetchingKeys: "Fetching...",
+    pluginCatalogFetchKeysFailed: "Could not fetch signing keys from that registry URL.",
+    pluginCatalogFetchKeysEmpty: "No signing keys were returned by that registry URL.",
+    pluginCatalogSideloadFile: "Choose .bfp or JSON file",
+    pluginCatalogSideloadSelected: "Selected: {name} ({size})",
+    pluginCatalogSideloadReadFailed: "Could not read the selected bundle file.",
   },
   fr: {
     pluginUninstalledPurged: "{pluginID} désinstallé ({count} purgés).",
@@ -96,6 +103,15 @@ export const pluginRegistryStrings = {
       "Les serveurs non officiels et modules communautaires fonctionnent sur serveur et web ; les apps mobiles n’acceptent que les modules officiels signés.",
     pluginCatalogInstallUnsignedConfirm:
       "Préparer ce module depuis un serveur non officiel ? Il fonctionnera uniquement sur serveur/web (pas sur mobile).",
+    pluginCatalogFetchKeys: "Récupérer les clés",
+    pluginCatalogFetchingKeys: "Récupération...",
+    pluginCatalogFetchKeysFailed:
+      "Impossible de récupérer les clés de signature depuis cette URL de registre.",
+    pluginCatalogFetchKeysEmpty:
+      "Aucune clé de signature n’a été renvoyée par cette URL de registre.",
+    pluginCatalogSideloadFile: "Choisir un fichier .bfp ou JSON",
+    pluginCatalogSideloadSelected: "Sélectionné : {name} ({size})",
+    pluginCatalogSideloadReadFailed: "Impossible de lire le fichier de bundle sélectionné.",
   },
   de: {
     pluginUninstalledPurged: "{pluginID} deinstalliert ({count} bereinigt).",
@@ -146,6 +162,15 @@ export const pluginRegistryStrings = {
       "Nicht offizielle Server und Community-Addons laufen auf Server und Web; mobile Apps unterstützen nur signierte offizielle Plugins.",
     pluginCatalogInstallUnsignedConfirm:
       "Dieses Addon von einem nicht offiziellen Server vormerken? Es läuft nur auf Server/Web (nicht auf Mobilgeräten).",
+    pluginCatalogFetchKeys: "Schlüssel abrufen",
+    pluginCatalogFetchingKeys: "Wird abgerufen...",
+    pluginCatalogFetchKeysFailed:
+      "Signierschlüssel konnten nicht von dieser Register-URL abgerufen werden.",
+    pluginCatalogFetchKeysEmpty:
+      "Von dieser Register-URL wurden keine Signierschlüssel zurückgegeben.",
+    pluginCatalogSideloadFile: ".bfp- oder JSON-Datei wählen",
+    pluginCatalogSideloadSelected: "Ausgewählt: {name} ({size})",
+    pluginCatalogSideloadReadFailed: "Die ausgewählte Bundle-Datei konnte nicht gelesen werden.",
   },
   es: {
     pluginUninstalledPurged: "{pluginID} desinstalado ({count} purgados).",
@@ -196,6 +221,15 @@ export const pluginRegistryStrings = {
       "Los servidores no oficiales y complementos comunitarios funcionan en servidor y web; las apps móviles solo admiten plugins oficiales firmados.",
     pluginCatalogInstallUnsignedConfirm:
       "¿Preparar este complemento desde un servidor no oficial? Solo funcionará en servidor/web (no en móviles).",
+    pluginCatalogFetchKeys: "Obtener claves",
+    pluginCatalogFetchingKeys: "Obteniendo...",
+    pluginCatalogFetchKeysFailed:
+      "No se pudieron obtener las claves de firma desde esa URL de registro.",
+    pluginCatalogFetchKeysEmpty:
+      "Esa URL de registro no devolvió ninguna clave de firma.",
+    pluginCatalogSideloadFile: "Elegir archivo .bfp o JSON",
+    pluginCatalogSideloadSelected: "Seleccionado: {name} ({size})",
+    pluginCatalogSideloadReadFailed: "No se pudo leer el archivo del paquete seleccionado.",
   },
   pt: {
     pluginUninstalledPurged: "{pluginID} desinstalado ({count} removidos).",
@@ -246,5 +280,14 @@ export const pluginRegistryStrings = {
       "Servidores não oficiais e extensões da comunidade funcionam no servidor e na web; os apps móveis aceitam apenas plugins oficiais assinados.",
     pluginCatalogInstallUnsignedConfirm:
       "Preparar esta extensão de um servidor não oficial? Ela funcionará apenas no servidor/web (não em dispositivos móveis).",
+    pluginCatalogFetchKeys: "Obter chaves",
+    pluginCatalogFetchingKeys: "Obtendo...",
+    pluginCatalogFetchKeysFailed:
+      "Não foi possível obter as chaves de assinatura dessa URL de registro.",
+    pluginCatalogFetchKeysEmpty:
+      "Nenhuma chave de assinatura foi retornada por essa URL de registro.",
+    pluginCatalogSideloadFile: "Escolher arquivo .bfp ou JSON",
+    pluginCatalogSideloadSelected: "Selecionado: {name} ({size})",
+    pluginCatalogSideloadReadFailed: "Não foi possível ler o arquivo de pacote selecionado.",
   },
 } as const;

@@ -87,9 +87,13 @@ func registerAudioAdHandlers(registry *jobs.Registry, resourceGovernor *governor
 }
 
 func loadAudioAdProjection(root string) (integrationhost.ModelProjection, error) {
+	roots, err := plugin.DefaultTrustRoots()
+	if err != nil {
+		return integrationhost.ModelProjection{}, err
+	}
 	loader, err := integrationhost.NewModelLoader(integrationhost.ModelRuntime{
 		Version: skipdetect.AudioAdRuntimeVersion, FeatureSetVersion: ffmpeg.AudioAdFeatureSetVersion,
-	}, plugin.PluginTrustRoots{}, nil)
+	}, roots, nil)
 	if err != nil {
 		return integrationhost.ModelProjection{}, err
 	}

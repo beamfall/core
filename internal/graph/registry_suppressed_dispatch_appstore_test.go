@@ -19,6 +19,7 @@ var suppressedDispatchFields = map[string]bool{
 	"setpluginupdatesource":       true,
 	"runpluginlifecycleaction":    true,
 	"pluginregistries":            true,
+	"fetchpluginregistrykeys":     true,
 	"plugincatalog":               true,
 	"setpluginregistries":         true,
 	"installpluginfromcatalog":    true,

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -52,16 +53,66 @@ var (
 
 // BFPManifest is the canonical manifest.json header carried inside a .bfp archive.
 type BFPManifest struct {
-	FormatVersion int      `json:"formatVersion"`
-	PluginID      string   `json:"pluginID"`
-	Version       string   `json:"version"`
-	SDKFloor      string   `json:"sdkFloor,omitempty"`
-	SDKCeiling    string   `json:"sdkCeiling,omitempty"`
-	Runtime       string   `json:"runtime"`
-	WasmEntry     string   `json:"wasmEntry,omitempty"`
-	WasmSHA256    string   `json:"wasmSHA256,omitempty"`
-	Capabilities  []string `json:"capabilities,omitempty"`
-	ABIVersion    int      `json:"abiVersion,omitempty"`
+	FormatVersion   int      `json:"formatVersion"`
+	PluginID        string   `json:"pluginID"`
+	Version         string   `json:"version"`
+	SDKFloor        string   `json:"sdkFloor,omitempty"`
+	SDKCeiling      string   `json:"sdkCeiling,omitempty"`
+	Runtime         string   `json:"runtime"`
+	WasmEntry       string   `json:"wasmEntry,omitempty"`
+	WasmSHA256      string   `json:"wasmSHA256,omitempty"`
+	Capabilities    []string `json:"capabilities,omitempty"`
+	ABIVersion      int      `json:"abiVersion,omitempty"`
+	ScorerThreshold float64  `json:"scorer_threshold,omitempty"`
+}
+
+// Validate checks static BFPManifest invariants including runtime fields and
+// ScorerThreshold bounds (0 when unset, or (0, 1] finite).
+func (m BFPManifest) Validate() error {
+	if m.FormatVersion != BFPFormatVersion {
+		return fmt.Errorf("%w: unsupported format version %d", ErrInvalidBFP, m.FormatVersion)
+	}
+	if strings.TrimSpace(m.PluginID) == "" {
+		return fmt.Errorf("%w: pluginID is required", ErrInvalidBFP)
+	}
+	if strings.TrimSpace(m.Version) == "" {
+		return fmt.Errorf("%w: version is required", ErrInvalidBFP)
+	}
+	if err := validateScorerThreshold(m.ScorerThreshold); err != nil {
+		return err
+	}
+	switch m.Runtime {
+	case BFPRuntimeDeclarative:
+		if m.WasmEntry != "" || m.WasmSHA256 != "" || len(m.Capabilities) > 0 || m.ABIVersion != 0 || m.ScorerThreshold != 0 {
+			return fmt.Errorf("%w: declarative package cannot declare WASM fields", ErrInvalidBFP)
+		}
+	case BFPRuntimeWasmWASIV1:
+		if m.ABIVersion != BFPABIVersion {
+			return fmt.Errorf("%w: unsupported WASM ABI version %d", ErrInvalidBFP, m.ABIVersion)
+		}
+		if m.WasmEntry != BFPWasmPath {
+			return fmt.Errorf("%w: wasmEntry must be %q", ErrInvalidBFP, BFPWasmPath)
+		}
+		if _, err := normalizeBFPCapabilities(m.Capabilities, true); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("%w: unknown runtime %q", ErrInvalidBFP, m.Runtime)
+	}
+	return nil
+}
+
+func validateScorerThreshold(threshold float64) error {
+	if math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		return fmt.Errorf("%w: scorer_threshold must be a finite number", ErrInvalidBFP)
+	}
+	if threshold == 0 {
+		return nil
+	}
+	if threshold < 0 || threshold > 1 {
+		return fmt.Errorf("%w: scorer_threshold must be in (0, 1] or 0 (unset), got %v", ErrInvalidBFP, threshold)
+	}
+	return nil
 }
 
 // BFPPackage holds the validated manifest, Bundle declaration, and optional WASM
@@ -214,8 +265,8 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 	if err := sdk.ValidateBundle(bundle); err != nil {
 		return BFPPackage{}, fmt.Errorf("%w: validate %s: %v", ErrInvalidBFP, BFPBundlePath, err)
 	}
-	if manifest.FormatVersion != BFPFormatVersion {
-		return BFPPackage{}, fmt.Errorf("%w: unsupported format version %d", ErrInvalidBFP, manifest.FormatVersion)
+	if err := manifest.Validate(); err != nil {
+		return BFPPackage{}, err
 	}
 	if manifest.PluginID != string(bundle.ID) || manifest.Version != bundle.Version ||
 		manifest.SDKFloor != bundle.SDKFloor || manifest.SDKCeiling != bundle.SDKCeiling {
@@ -224,8 +275,8 @@ func ParseBFP(raw []byte) (BFPPackage, error) {
 
 	switch manifest.Runtime {
 	case BFPRuntimeDeclarative:
-		if len(wasmBytes) > 0 || manifest.WasmEntry != "" || manifest.WasmSHA256 != "" || len(manifest.Capabilities) > 0 || manifest.ABIVersion != 0 {
-			return BFPPackage{}, fmt.Errorf("%w: declarative package cannot declare WASM fields", ErrInvalidBFP)
+		if len(wasmBytes) > 0 {
+			return BFPPackage{}, fmt.Errorf("%w: declarative package cannot include %s", ErrInvalidBFP, BFPWasmPath)
 		}
 	case BFPRuntimeWasmWASIV1:
 		if manifest.ABIVersion != BFPABIVersion {

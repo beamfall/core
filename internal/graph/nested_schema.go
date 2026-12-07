@@ -417,6 +417,7 @@ var resultTypes = map[string]any{
 	"setpluginupdatesource":              PluginWorkerInfo{},
 	"runpluginlifecycleaction":           PluginWorkerInfo{},
 	"pluginregistries":                   PluginRegistryConfigInfo{},
+	"fetchpluginregistrykeys":            []PluginRegistryKeyInfo{},
 	"plugincatalog":                      PluginCatalogResultInfo{},
 	"setpluginregistries":                PluginRegistryConfigInfo{},
 	"installpluginfromcatalog":           PluginInstallResultInfo{},
