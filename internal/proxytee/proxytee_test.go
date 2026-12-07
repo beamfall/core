@@ -1282,7 +1282,7 @@ func newLiveProxyHarness(t *testing.T, opener OriginOpener, maxStreams int) *liv
 	t.Helper()
 	ctx := t.Context()
 	st := storetest.Open(t)
-	library, err := st.CreateLibrary(ctx, "Live Proxy", false, "", "profile-default")
+	library, err := st.CreateLibrary(ctx, "Live Proxy", false, "live-proxy-plugin", "profile-default")
 	if err != nil {
 		t.Fatal(err)
 	}

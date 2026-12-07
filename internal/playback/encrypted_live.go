@@ -130,7 +130,10 @@ func (s *Sessions) startEncryptedRung(ctx context.Context, start *encoderStart, 
 // atomic loopback sink. Files remain plaintext, but the sink reserves exact
 // bytes before publication and FFmpeg owns no writable scratch path.
 func (s *Sessions) startUploadedRung(ctx context.Context, start *encoderStart, rung Rung, segment int) (*ffmpeg.HLSProcess, error) {
-	session, run := start.session, start.run
+	s.mu.Lock()
+	session := start.session
+	s.mu.Unlock()
+	run := start.run
 	starter, ok := s.transcoder.(uploadedTranscoder)
 	if !ok || session.upload == nil {
 		return nil, errors.New("playback: uploaded HLS output is unavailable")
