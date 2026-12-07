@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Design token drift gate (ADR-0106, CORE-1179): the web app's generated token CSS and theme
-// presets (internal/web/app/src/styles/tokens.css, src/lib/theme/theme.generated.ts) must equal a
-// fresh generation from the latest published beamfall-design-system token release. The generator
-// is internal/web/app/scripts/generate-theme-tokens.mjs; this gate runs its --check mode.
+// Design token drift gate (ADR-0106, CORE-1179): the web app's generated token CSS, preset CSS,
+// theme presets and token-contract descriptor (internal/web/app/src/styles/tokens.css,
+// src/styles/tokens-preset.css, src/lib/theme/theme.generated.ts, test/token-contract.config.json)
+// must equal a fresh generation from the latest published beamfall-design-system token release.
+// The generator is internal/web/app/scripts/generate-theme-tokens.mjs; this gate runs its --check mode.
 //
 // The design system is a sibling checkout ($BEAMFALL_DESIGN_SYSTEM_DIR, or
 // ../beamfall-design-system); when it is absent the gate is skipped, like core's other

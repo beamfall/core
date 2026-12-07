@@ -12,10 +12,12 @@ import (
 // The canonical brand accent comes from the web app's generated copy of the
 // design-system tokens (internal/web/app/scripts/generate-theme-tokens.mjs, whose
 // --check mode tools/gate/design-token-drift.mjs runs against the design-system
-// release): the default preset's resolved dark accent, emitted both into
-// tokens.css (--theme-dark-accent) and into theme.generated.ts.
+// release): the default preset's resolved dark accent, emitted into
+// tokens-preset.css (--theme-dark-accent) and into theme.generated.ts, matching
+// the canonical --beam-500 primitive in tokens.css.
 const (
 	designTokensFile        = embeddedWebClientSrcDir + "/styles/tokens.css"
+	designPresetTokensFile  = embeddedWebClientSrcDir + "/styles/tokens-preset.css"
 	generatedThemeFile      = embeddedWebClientSrcDir + "/lib/theme/theme.generated.ts"
 	navOverridePageFile     = embeddedWebClientSrcDir + "/areas/manage/pages/NavOverridePage.tsx"
 	brandAccentPrimitiveVar = "beam-500"
@@ -30,18 +32,21 @@ func TestThemeAccentDefaultMatchesBrandToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", designTokensFile, err)
 	}
-	root := rootBlocks(t, string(tokens))
-	brand := cssVar(root, defaultAccentRoleVar)
-	if brand == "" {
-		t.Fatalf("%s :root has no --%s", designTokensFile, defaultAccentRoleVar)
+	presetTokens, err := os.ReadFile(designPresetTokensFile)
+	if err != nil {
+		t.Fatalf("read %s: %v", designPresetTokensFile, err)
 	}
-	if primitive := cssVar(root, brandAccentPrimitiveVar); !strings.EqualFold(primitive, brand) {
-		t.Fatalf("%s :root --%s = %q, want --%s %q; update brandAccentPrimitiveVar if the brand accent moved",
-			designTokensFile, defaultAccentRoleVar, brand, brandAccentPrimitiveVar, primitive)
+	brand := cssVar(rootBlocks(t, designPresetTokensFile, string(presetTokens)), defaultAccentRoleVar)
+	if brand == "" {
+		t.Fatalf("%s :root has no --%s", designPresetTokensFile, defaultAccentRoleVar)
+	}
+	if primitive := cssVar(rootBlocks(t, designTokensFile, string(tokens)), brandAccentPrimitiveVar); !strings.EqualFold(primitive, brand) {
+		t.Fatalf("%s :root --%s = %q, want %s :root --%s %q; update brandAccentPrimitiveVar if the brand accent moved",
+			designPresetTokensFile, defaultAccentRoleVar, brand, designTokensFile, brandAccentPrimitiveVar, primitive)
 	}
 
 	if !strings.EqualFold(manifest.DefaultAccentColor, brand) {
-		t.Errorf("manifest.DefaultAccentColor = %q, want brand accent %q from %s", manifest.DefaultAccentColor, brand, designTokensFile)
+		t.Errorf("manifest.DefaultAccentColor = %q, want brand accent %q from %s", manifest.DefaultAccentColor, brand, designPresetTokensFile)
 	}
 
 	generated, err := os.ReadFile(generatedThemeFile)
@@ -53,7 +58,7 @@ func TestThemeAccentDefaultMatchesBrandToken(t *testing.T) {
 		t.Fatalf("%s: THEME_DEFAULT_ACCENT constant not found", generatedThemeFile)
 	}
 	if web := string(m[1]); !strings.EqualFold(web, brand) {
-		t.Errorf("web THEME_DEFAULT_ACCENT = %q, want brand accent %q from %s", web, brand, designTokensFile)
+		t.Errorf("web THEME_DEFAULT_ACCENT = %q, want brand accent %q from %s", web, brand, designPresetTokensFile)
 	}
 
 	page, err := os.ReadFile(navOverridePageFile)
@@ -65,16 +70,15 @@ func TestThemeAccentDefaultMatchesBrandToken(t *testing.T) {
 	}
 }
 
-// rootBlocks joins the bodies of the top-level `:root { ... }` blocks: the
-// canonical primitives and the default (Cinema) theme roles.
-func rootBlocks(t *testing.T, css string) string {
+// rootBlocks joins the bodies of the top-level `:root { ... }` blocks in a stylesheet.
+func rootBlocks(t *testing.T, path, css string) string {
 	t.Helper()
 	var bodies []string
 	for _, m := range regexp.MustCompile(`(?m)^:root\s*\{([^}]*)\}`).FindAllStringSubmatch(css, -1) {
 		bodies = append(bodies, m[1])
 	}
 	if len(bodies) == 0 {
-		t.Fatal("tokens.css has no :root block")
+		t.Fatalf("%s has no :root block", path)
 	}
 	return strings.Join(bodies, "\n")
 }

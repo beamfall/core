@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 // Fails when app CSS or TSX carries a raw colour (CORE-1179). Colour comes from the theme
-// roles (src/styles/theme.css over the generated src/styles/tokens.css), so a preset or theme
-// document re-skins everything; a literal would stay fixed under every theme.
+// roles (src/styles/theme.css over the generated src/styles/tokens.css and
+// src/styles/tokens-preset.css), so a preset or theme document re-skins everything; a literal
+// would stay fixed under every theme.
 //
 //   node scripts/check-colour-literals.mjs     # scans src/**/*.css and src/**/*.tsx
 //
-// Exempt: the generated src/styles/tokens.css and test files. Colour data that is user
-// content (subtitle swatches, library accents) belongs in .ts modules, not markup or styles.
+// Exempt: the generated src/styles/tokens.css, src/styles/tokens-preset.css and test files. Colour
+// data that is user content (subtitle swatches, library accents) belongs in .ts modules, not markup
+// or styles.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const EXEMPT = new Set(["src/styles/tokens.css"]);
+const EXEMPT = new Set(["src/styles/tokens.css", "src/styles/tokens-preset.css"]);
 
 const NAMED = [
   "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue",

@@ -11,7 +11,9 @@
       "**",
       "!src/l10n/locales.json",
       "!src/styles/tokens.css",
+      "!src/styles/tokens-preset.css",
       "!src/lib/theme/theme.generated.ts",
+      "!test/token-contract.config.json",
       "!vendor/oscillux"
     ]
   },

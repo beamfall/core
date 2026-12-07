@@ -1,16 +1,18 @@
 /* Theme roles (ADR-0106 vocabulary, ADR-0231 D7, CORE-1179).
  *
- * tokens.css is generated from the design-system release and carries each scheme's resolved
- * roles as --theme-dark-* / --theme-light-*. This file maps them onto the role names the app
- * styles against; the run-time theme seam (src/lib/theme/runtime.ts) re-skins the app by
- * overriding the --theme-* values inline on <html>, so nothing here changes per preset.
+ * tokens.css is generated from the canonical design-system release, and tokens-preset.css
+ * carries the default preset's resolved roles as --theme-dark-* / --theme-light-*. This file
+ * maps them onto the role names the app styles against; the run-time theme seam
+ * (src/lib/theme/runtime.ts) re-skins the app by overriding the --theme-* values inline on <html>,
+ * so nothing here changes per preset.
  *
  * <html data-theme="light"> selects the light scheme (the device's light/dark/system choice).
  * Media surfaces (.bf-media, .bf-mini-player) and the Cinema shell (.theme-cinema: first-run setup
  * and the sign-in gates, drawn over the dark backdrop) stay on the active preset's dark scheme in
  * every mode: video, artwork and the backdrop read against a dark stage. `:root .theme-cinema`
  * outranks the design-system's static .theme-cinema block in tokens.css, so presets still apply.
- * No colour literals here or anywhere outside tokens.css (scripts/check-colour-literals.mjs). */
+ * No colour literals here or anywhere outside tokens.css and tokens-preset.css
+ * (scripts/check-colour-literals.mjs). */
 
 :root,
 :where(.bf-media, .bf-mini-player),

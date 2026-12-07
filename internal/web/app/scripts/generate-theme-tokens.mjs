@@ -2,8 +2,8 @@
 // Generates the web app's token CSS and shipped theme presets from the latest published
 // beamfall-design-system token release (ADR-0106, ADR-0231 D7/D10, CORE-1179).
 //
-//   node scripts/generate-theme-tokens.mjs           # write src/styles/tokens.css + theme.generated.ts
-//   node scripts/generate-theme-tokens.mjs --check   # exit 1 when either file has drifted
+//   node scripts/generate-theme-tokens.mjs           # write tokens CSS, preset CSS, theme.generated.ts + contract
+//   node scripts/generate-theme-tokens.mjs --check   # exit 1 when any output has drifted
 //
 // The design system is a sibling checkout: $BEAMFALL_DESIGN_SYSTEM_DIR, or
 // ../beamfall-design-system next to the core repository root. Only derived values leave it:
@@ -11,7 +11,8 @@
 // computed here by the app's own resolver. Preset documents, the resolver spec and the golden
 // vectors stay in the design system.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -27,7 +28,9 @@ const REPO_ROOT = resolve(APP_DIR, "../../..");
 
 export const OUTPUTS = {
   css: join(APP_DIR, "src/styles/tokens.css"),
+  presetCss: join(APP_DIR, "src/styles/tokens-preset.css"),
   ts: join(APP_DIR, "src/lib/theme/theme.generated.ts"),
+  contract: join(APP_DIR, "test/token-contract.config.json"),
 };
 
 export function designSystemDir(env = process.env) {
@@ -52,6 +55,33 @@ export function designSystemUnavailable(dsDir = designSystemDir()) {
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
+/** Mirrors design-system/tokens/consumer-projection.mjs parseCssDeclarations exactly. */
+function parseCssDeclarations(source) {
+  const text = source.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g,
+    (literal) => {
+      if (literal.startsWith("/*")) return "";
+      if (/[{};]/.test(literal)) throw new Error("unsupported consumed CSS string");
+      return literal;
+    },
+  );
+  const declarations = new Map();
+  const blocks = /([^{}]+)\{([^{}]*)\}/g;
+  for (const [, rawSelector, body] of text.matchAll(blocks)) {
+    const selector = rawSelector.trim();
+    if (/--[^:;{}]*:/.test(body.replace(/--[\w-]+\s*:[^;]+(?:;|$)/g, ""))) {
+      throw new Error("unsupported consumed CSS declaration");
+    }
+    for (const [, property, value] of body.matchAll(/--([\w-]+)\s*:\s*([^;]+)(?:;|$)/g)) {
+      const key = `${selector}|${property}`;
+      if (declarations.has(key)) throw new Error(`duplicate consumed CSS declaration ${key}`);
+      declarations.set(key, value.trim());
+    }
+  }
+  if (!declarations.size) throw new Error("no consumed CSS declarations");
+  return declarations;
+}
+
 function shadows(css, selector) {
   const block = new RegExp(
     `(?:^|\\n)${selector.replaceAll(".", "\\.")} \\{([\\s\\S]*?)\\n\\}`,
@@ -65,14 +95,31 @@ function shadows(css, selector) {
   return { card: pick("shadow-card"), window: pick("shadow-window") };
 }
 
-/** Builds both outputs from the design-system checkout at `dsDir`. */
+/** Builds all derived outputs from the design-system checkout at `dsDir`. */
 export function generate(dsDir = designSystemDir()) {
   const tokensDir = join(dsDir, "tokens");
   const index = readJson(join(tokensDir, "releases/index.json"));
   const release = index.latestPublished;
+  const publication = index.publications?.[release];
+  if (!publication) {
+    throw new Error(`release ${release} missing from tokens/releases/index.json publications`);
+  }
+  const bundleSha256 = publication.bundleSha256;
+  const artifactSha256 = publication.artifacts?.["beamfall-tokens.json"]?.sha256;
+  if (!bundleSha256 || !artifactSha256) {
+    throw new Error(`release ${release} missing bundleSha256 or beamfall-tokens.json sha256`);
+  }
+
   const releaseDir = join(tokensDir, "releases", release);
   const releaseCss = readFileSync(join(releaseDir, "beamfall-tokens.css"), "utf8");
-  const tokens = readJson(join(releaseDir, "beamfall-tokens.json"));
+  const tokensJsonBytes = readFileSync(join(releaseDir, "beamfall-tokens.json"));
+  const actualArtifactSha256 = createHash("sha256").update(tokensJsonBytes).digest("hex");
+  if (actualArtifactSha256 !== artifactSha256) {
+    throw new Error(
+      `release ${release} beamfall-tokens.json sha256 mismatch: expected ${artifactSha256}, got ${actualArtifactSha256}`,
+    );
+  }
+  const tokens = JSON.parse(tokensJsonBytes.toString("utf8"));
   const catalog = readJson(join(tokensDir, "theme/presets.json"));
 
   const base = compileBasePalettes(tokens.theme);
@@ -95,14 +142,34 @@ export function generate(dsDir = designSystemDir()) {
     "/* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).",
     " *",
     ` * Source: beamfall-design-system token release ${release}`,
-    " * (tokens/releases/<release>/beamfall-tokens.css), followed by the default preset's resolved",
-    " * roles for both schemes. src/styles/theme.css maps the --theme-<scheme>-* values onto the",
-    " * role names; the run-time theme seam (src/lib/theme/runtime.ts) overrides them inline.",
+    " * (tokens/releases/<release>/beamfall-tokens.css). The default preset's resolved roles for",
+    " * both schemes live in src/styles/tokens-preset.css; src/styles/theme.css maps them onto the",
+    " * role names, and the run-time theme seam (src/lib/theme/runtime.ts) overrides them inline.",
     " *",
     " * @import beamfall-tokens.css  ← governance marker (beamfall-design-system conformance)",
     " */",
     "",
     releaseCss.trimEnd(),
+    "",
+  ].join("\n");
+
+  const expectedDeclarations = parseCssDeclarations(releaseCss);
+  const actualDeclarations = parseCssDeclarations(css);
+  if (
+    actualDeclarations.size !== expectedDeclarations.size ||
+    [...expectedDeclarations.entries()].some(([key, value]) => actualDeclarations.get(key) !== value)
+  ) {
+    throw new Error(`generated tokens.css declarations diverge from release ${release} beamfall-tokens.css`);
+  }
+
+  const presetCss = [
+    "/* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).",
+    " *",
+    ` * Source: beamfall-design-system token release ${release} and its preset catalog.`,
+    " * Default preset's resolved roles for both schemes. src/styles/theme.css maps the",
+    " * --theme-<scheme>-* values onto the role names; the run-time theme seam",
+    " * (src/lib/theme/runtime.ts) overrides them inline.",
+    " */",
     "",
     `/* Resolved roles: preset "${fallback.id}" (default). */`,
     ":root {",
@@ -160,7 +227,26 @@ export function generate(dsDir = designSystemDir()) {
     "",
   ].join("\n");
 
-  return { release, css, ts };
+  const declarations = Object.fromEntries(
+    [...expectedDeclarations.keys()].map((key) => [key, key]),
+  );
+  const contract = `${JSON.stringify(
+    {
+      version: release,
+      bundleSha256,
+      artifactSha256,
+      projections: {
+        "core-web-app": {
+          format: "css-values",
+          declarations,
+        },
+      },
+    },
+    null,
+    2,
+  )}\n`;
+
+  return { release, css, presetCss, ts, contract };
 }
 
 /** Returns the outputs whose committed bytes differ from a fresh generation. */
@@ -189,8 +275,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(`theme tokens: generated files match design-system release (${dsDir})`);
   } else {
     const out = generate(dsDir);
-    writeFileSync(OUTPUTS.css, out.css);
-    writeFileSync(OUTPUTS.ts, out.ts);
+    for (const [key, path] of Object.entries(OUTPUTS)) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, out[key]);
+    }
     console.log(`theme tokens: wrote release ${out.release} outputs from ${dsDir}`);
   }
 }

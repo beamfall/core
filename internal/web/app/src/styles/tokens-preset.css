@@ -1,0 +1,51 @@
+/* GENERATED FILE — do not edit. Run: npm run tokens:generate (scripts/generate-theme-tokens.mjs).
+ *
+ * Source: beamfall-design-system token release 1.1.0 and its preset catalog.
+ * Default preset's resolved roles for both schemes. src/styles/theme.css maps the
+ * --theme-<scheme>-* values onto the role names; the run-time theme seam
+ * (src/lib/theme/runtime.ts) overrides them inline.
+ */
+
+/* Resolved roles: preset "beamfall" (default). */
+:root {
+  --theme-dark-bg-root: #070c10;
+  --theme-dark-bg-surface: #0f171d;
+  --theme-dark-bg-raised: #18232b;
+  --theme-dark-bg-overlay: #070c10e0;
+  --theme-dark-line: #31414a;
+  --theme-dark-line-soft: #ffffff1a;
+  --theme-dark-border-strong: #55666f;
+  --theme-dark-text: #eef6f8;
+  --theme-dark-text-muted: #9bb0ba;
+  --theme-dark-accent: #9fd8e5;
+  --theme-dark-accent-ink: #070c10;
+  --theme-dark-accent-on-light: #9fd8e5;
+  --theme-dark-focus-ring: #9fd8e5eb;
+  --theme-dark-state-direct: #52bc7f;
+  --theme-dark-state-remote: #6f8fc9;
+  --theme-dark-state-restricted: #bd81c5;
+  --theme-dark-state-warning: #e0b34a;
+  --theme-dark-state-danger: #d96e63;
+  --theme-dark-shadow-card: 0 10px 24px rgba(0, 0, 0, .28);
+  --theme-dark-shadow-window: 0 24px 60px rgba(0, 0, 0, .40);
+  --theme-light-bg-root: #f3f7f9;
+  --theme-light-bg-surface: #f8fbfc;
+  --theme-light-bg-raised: #fcfeff;
+  --theme-light-bg-overlay: #f8fbfcf0;
+  --theme-light-line: #7b929e;
+  --theme-light-line-soft: #1733401a;
+  --theme-light-border-strong: #657f8b;
+  --theme-light-text: #162128;
+  --theme-light-text-muted: #52656f;
+  --theme-light-accent: #4ba6be;
+  --theme-light-accent-ink: #070c10;
+  --theme-light-accent-on-light: #176a80;
+  --theme-light-focus-ring: #176a80d1;
+  --theme-light-state-direct: #267d4f;
+  --theme-light-state-remote: #3f619e;
+  --theme-light-state-restricted: #8f5a97;
+  --theme-light-state-warning: #92670f;
+  --theme-light-state-danger: #b8453a;
+  --theme-light-shadow-card: 0 6px 18px rgba(20, 46, 58, .10);
+  --theme-light-shadow-window: 0 24px 60px rgba(20, 46, 58, .16);
+}
