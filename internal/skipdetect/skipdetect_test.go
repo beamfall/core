@@ -1108,3 +1108,59 @@ func TestFingerprintSuccessReplacesPriorMarkers(t *testing.T) {
 	}
 	assertManualAndSuppressionKept(t, st, id, manual)
 }
+
+type stubSegmentDetector struct {
+	method    string
+	proposals []SegmentProposal
+	err       error
+	calls     int
+}
+
+func (d *stubSegmentDetector) Method() string { return d.method }
+
+func (d *stubSegmentDetector) Detect(_ context.Context, _ store.Media, _ string) ([]SegmentProposal, error) {
+	d.calls++
+	return d.proposals, d.err
+}
+
+func TestCustomSegmentDetectorProposalsAndGates(t *testing.T) {
+	st := storetest.Open(t)
+	det := &fakeDetector{chaptersByPath: map[string][]ffmpeg.Chapter{}}
+	svc := NewService(st, det)
+	svc.now = fixedClock()
+
+	custom := &stubSegmentDetector{
+		method: "plugin-intro-tagger",
+		proposals: []SegmentProposal{
+			{Kind: "intro", StartSeconds: 12, EndSeconds: 42, Confidence: 0.91},
+			{Kind: "credits", StartSeconds: -1, EndSeconds: 5, Confidence: 0.9},  // out of range: negative start
+			{Kind: "recap", StartSeconds: 0, EndSeconds: 999, Confidence: 0.9},   // out of range: exceeds duration
+			{Kind: "preview", StartSeconds: 10, EndSeconds: 20, Confidence: 1.5}, // invalid confidence
+		},
+	}
+	svc.AddSegmentDetectors(nil, &stubSegmentDetector{method: " "}, custom)
+
+	disabledMedia, _ := seedVideo(t, st, "library-local", "disabled-clip", 300)
+	if err := svc.DetectForMedia(context.Background(), disabledMedia.ID); err != nil {
+		t.Fatalf("DetectForMedia(disabled): %v", err)
+	}
+	if custom.calls != 0 {
+		t.Fatalf("custom detector ran on opt-out library (%d calls)", custom.calls)
+	}
+
+	enable(t, st, "library-local")
+	if err := svc.DetectForMedia(context.Background(), disabledMedia.ID); err != nil {
+		t.Fatalf("DetectForMedia(enabled): %v", err)
+	}
+	if custom.calls != 1 {
+		t.Fatalf("custom detector calls = %d, want 1", custom.calls)
+	}
+	markers := markersOf(t, st, disabledMedia.ID)
+	if len(markers) != 1 {
+		t.Fatalf("markers = %+v, want only valid intro proposal", markers)
+	}
+	intro, ok := segmentOfKind(markers, "intro")
+	if !ok || intro.Method != "plugin-intro-tagger" || intro.StartSeconds != 12 || intro.EndSeconds == nil || *intro.EndSeconds != 42 {
+		t.Fatalf("custom marker = %+v (ok=%v)", intro, ok)
+	}
+}

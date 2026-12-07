@@ -126,17 +126,36 @@ func subtitleSearchUserAgent() string {
 // newSubtitleSearcher builds the searcher for the enabled providers, or nil
 // when none is enabled (the routes then refuse and nothing dials out).
 func newSubtitleSearcher(providers []string, secrets interface{ Secret(string) (string, error) }) mediahttp.SubtitleSearcher {
+	return newSubtitleSearcherWithProviders(providers, secrets, nil)
+}
+
+func newSubtitleSearcherWithProviders(providers []string, secrets interface{ Secret(string) (string, error) }, extra []subtitlesearch.ProviderRegistration) mediahttp.SubtitleSearcher {
+	reg := subtitlesearch.DefaultProviderRegistry()
+	for _, item := range extra {
+		_ = reg.Register(item)
+	}
 	policy := subtitleSearchPolicy{origins: map[string][]string{}}
 	var built []subtitlesearch.Provider
 	proxy := integrationhost.NewHardenedOutboundProxy(policy)
 	egress := subtitleSearchEgress{proxy: proxy}
-	for _, id := range providers {
-		if id != subtitlesearch.OpenSubtitlesID {
+	secretLookup := func(string) (string, error) {
+		return "", subtitlesearch.ErrNoKey
+	}
+	if secrets != nil {
+		secretLookup = secrets.Secret
+	}
+	userAgent := subtitleSearchUserAgent()
+	seen := map[string]bool{}
+	for _, rawID := range providers {
+		entry, ok := reg.Lookup(rawID)
+		if !ok || seen[entry.ID] {
 			continue
 		}
-		policy.origins[id] = append([]string{subtitlesearch.OpenSubtitlesAPIOrigin}, subtitlesearch.OpenSubtitlesDownloadOrigins...)
-		key := func() (string, error) { return secrets.Secret(subtitlesearch.OpenSubtitlesKeyRef) }
-		built = append(built, subtitlesearch.NewOpenSubtitles(egress, key, subtitleSearchUserAgent()))
+		seen[entry.ID] = true
+		policy.origins[entry.ID] = append([]string(nil), entry.Origins...)
+		if p := entry.New(egress, secretLookup, userAgent); p != nil {
+			built = append(built, p)
+		}
 	}
 	if len(built) == 0 {
 		return nil
@@ -147,8 +166,8 @@ func newSubtitleSearcher(providers []string, secrets interface{ Secret(string) (
 // wireSubtitleSearch is the single production wiring path for CORE-1690. It
 // takes the operator's secrets files, not the bundled-credential source, so a
 // key can only come from the operator.
-func wireSubtitleSearch(handler *mediahttp.Handler, providers []string, secrets secretFiles) {
-	if searcher := newSubtitleSearcher(providers, secrets); searcher != nil {
+func wireSubtitleSearch(handler *mediahttp.Handler, providers []string, secrets secretFiles, extra ...subtitlesearch.ProviderRegistration) {
+	if searcher := newSubtitleSearcherWithProviders(providers, secrets, extra); searcher != nil {
 		handler.SetSubtitleSearch(searcher)
 	}
 }

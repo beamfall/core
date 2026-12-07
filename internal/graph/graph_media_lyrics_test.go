@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beamfall/core/internal/lyrics"
 	"github.com/beamfall/core/internal/store"
 	"github.com/beamfall/core/internal/store/storetest"
 )
@@ -132,5 +133,55 @@ func TestMediaLyricsServesStoredTranscriptAndPreferredChapters(t *testing.T) {
 		`{"query":"query($mediaID:String!){ markers(mediaID:$mediaID){ title } }","variables":{"mediaID":"`+string(media.ID)+`"}}`)
 	if s := string(body); !strings.Contains(s, "From document") || strings.Contains(s, "From notes") {
 		t.Fatalf("markers = %s", s)
+	}
+}
+
+type graphStubLyricsProvider struct {
+	text string
+	ms   int
+}
+
+func (p graphStubLyricsProvider) ResolveLyrics(_ context.Context, primaryPath, _ string) (lyrics.Document, string, bool) {
+	if !strings.HasSuffix(primaryPath, "karaoke.mp3") {
+		return lyrics.Document{}, "", false
+	}
+	ms := p.ms
+	return lyrics.Document{
+		Synced: true,
+		Lines:  []lyrics.Line{{StartMs: &ms, Text: p.text}},
+	}, "ultrastar", true
+}
+
+func TestMediaLyricsUsesRegisteredLyricsProviders(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	handler.SetLyricsProviders(graphStubLyricsProvider{text: "Timed line", ms: 2400})
+	dir := t.TempDir()
+
+	audio := importLyricsMedia(t, st, filepath.Join(dir, "karaoke.mp3"), store.MediaClassAudio)
+	resp := queryMediaLyrics(t, handler, string(audio.ID))
+	got := resp.Data.MediaLyrics
+	if len(resp.Errors) != 0 || !got.Synced || got.Source != "ultrastar" || len(got.Lines) != 1 ||
+		got.Lines[0].StartMs == nil || *got.Lines[0].StartMs != 2400 || got.Lines[0].Text != "Timed line" {
+		t.Fatalf("custom provider mediaLyrics = %+v, errors=%v", got, resp.Errors)
+	}
+
+	// Stored transcript documents still take precedence over lyrics providers.
+	if err := st.PutMediaDocument(context.Background(), store.MediaDocument{
+		MediaID: audio.ID, Kind: store.MediaDocumentTranscript, SourceURL: "https://cdn.example/t.vtt",
+		MediaType: "text/vtt", Body: []byte("WEBVTT\n\n00:01.000 --> 00:02.000\nTranscript wins\n"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp = queryMediaLyrics(t, handler, string(audio.ID))
+	if resp.Data.MediaLyrics.Source != "document" || resp.Data.MediaLyrics.Lines[0].Text != "Transcript wins" {
+		t.Fatalf("stored transcript priority lost: %+v", resp.Data.MediaLyrics)
+	}
+
+	// Non-audio items still answer empty without invoking audio lyrics providers.
+	video := importLyricsMedia(t, st, filepath.Join(dir, "karaoke.mp3.mkv"), store.MediaClassVideo)
+	resp = queryMediaLyrics(t, handler, string(video.ID))
+	if len(resp.Errors) != 0 || resp.Data.MediaLyrics.Source != "" || len(resp.Data.MediaLyrics.Lines) != 0 {
+		t.Fatalf("video mediaLyrics = %+v, errors=%v", resp.Data.MediaLyrics, resp.Errors)
 	}
 }

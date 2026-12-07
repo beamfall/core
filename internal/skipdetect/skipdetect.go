@@ -186,19 +186,47 @@ type openingTextCueDetector interface {
 	OpeningTextCues(ctx context.Context, src string, maxSeconds int) ([]ffmpeg.TextCue, error)
 }
 
+// SegmentProposal is a candidate skip segment returned by a custom SegmentDetector.
+type SegmentProposal struct {
+	Kind         string
+	StartSeconds float64
+	EndSeconds   float64
+	Confidence   float64
+}
+
+// SegmentDetector runs pluggable skip-segment detection alongside built-in methods.
+type SegmentDetector interface {
+	Method() string
+	Detect(ctx context.Context, media store.Media, primaryPath string) ([]SegmentProposal, error)
+}
+
 // Service runs skip-segment detection for one Media at a time. It owns no
 // storage of its own — detected segments are Markers, written through the
 // store's manual-respecting ReplaceDetectedSegment.
 type Service struct {
-	store    *store.Store
-	detector Detector
-	now      func() time.Time
+	store          *store.Store
+	detector       Detector
+	extraDetectors []SegmentDetector
+	now            func() time.Time
 }
 
 // NewService builds the detector. now defaults to time.Now (UTC applied at
 // write); a test injects a fixed clock.
 func NewService(st *store.Store, detector Detector) *Service {
 	return &Service{store: st, detector: detector, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// AddSegmentDetectors registers pluggable segment detectors for subsequent runs.
+func (s *Service) AddSegmentDetectors(detectors ...SegmentDetector) {
+	if s == nil {
+		return
+	}
+	for _, d := range detectors {
+		if d == nil || strings.TrimSpace(d.Method()) == "" {
+			continue
+		}
+		s.extraDetectors = append(s.extraDetectors, d)
+	}
 }
 
 // serverFilter is the detector's server-internal read scope: it sees every
@@ -249,6 +277,52 @@ func (s *Service) DetectForMedia(ctx context.Context, id store.MediaID) error {
 	}
 	if err := s.fingerprintSiblings(ctx, media, file.Path); err != nil {
 		errs = append(errs, fmt.Errorf("fingerprint: %w", err))
+	}
+	if err := s.runExtraDetectors(ctx, media, file.Path); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) runExtraDetectors(ctx context.Context, media store.Media, path string) error {
+	if len(s.extraDetectors) == 0 {
+		return nil
+	}
+	var errs []error
+	maxEnd := float64(media.DurationSeconds) + 1
+	for _, d := range s.extraDetectors {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		method := strings.TrimSpace(d.Method())
+		if method == "" {
+			continue
+		}
+		proposals, err := d.Detect(ctx, media, path)
+		if err != nil {
+			if ctx.Err() != nil {
+				errs = append(errs, ctx.Err())
+				break
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", method, err))
+			continue
+		}
+		for _, p := range proposals {
+			kind := strings.TrimSpace(p.Kind)
+			if kind == "" || math.IsNaN(p.StartSeconds) || math.IsNaN(p.EndSeconds) || math.IsInf(p.StartSeconds, 0) || math.IsInf(p.EndSeconds, 0) {
+				continue
+			}
+			if p.StartSeconds < 0 || p.EndSeconds <= p.StartSeconds || p.EndSeconds > maxEnd {
+				continue
+			}
+			if math.IsNaN(p.Confidence) || p.Confidence < 0 || p.Confidence > 1 {
+				continue
+			}
+			if _, err := s.store.ReplaceDetectedSegment(ctx, media.ID, kind, p.StartSeconds, p.EndSeconds, method, p.Confidence, store.FlavorNone, s.now()); err != nil {
+				errs = append(errs, fmt.Errorf("%s write %s: %w", method, kind, err))
+			}
+		}
 	}
 	return errors.Join(errs...)
 }

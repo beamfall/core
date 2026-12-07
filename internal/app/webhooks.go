@@ -25,7 +25,7 @@ import (
 // passwords) live in 0600 files under <DataDir>/secrets (invariant #4) and
 // never in the JSON. Cursors, the dead-letter and the delivery log are
 // plugin-private JSON at <DataDir>/webhook-dead-letter.json — no core schema.
-func buildWebhookManager(cfg config.Config, st *store.Store, art *artwork.Service, crypto *libencrypt.Manager, logger *slog.Logger) (*webhook.Manager, error) {
+func buildWebhookManager(cfg config.Config, st *store.Store, art *artwork.Service, crypto *libencrypt.Manager, logger *slog.Logger, formatters ...webhook.Formatter) (*webhook.Manager, error) {
 	sealed := func(id store.LibraryID) bool {
 		return crypto.Provisioned(string(id)) && crypto.Sealed(string(id))
 	}
@@ -39,7 +39,8 @@ func buildWebhookManager(cfg config.Config, st *store.Store, art *artwork.Servic
 			Sealed:  sealed,
 			Artwork: webhookArtwork{store: st, artwork: art},
 		},
-		Logger: logger,
+		Logger:     logger,
+		Formatters: formatters,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("webhook emitter: %w", err)

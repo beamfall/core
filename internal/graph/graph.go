@@ -29,6 +29,7 @@ import (
 	"github.com/beamfall/core/internal/ingest"
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/l10n"
+	"github.com/beamfall/core/internal/lyrics"
 	"github.com/beamfall/core/internal/manifest"
 	"github.com/beamfall/core/internal/observability"
 	"github.com/beamfall/core/internal/offlinepack"
@@ -757,9 +758,10 @@ type Handler struct {
 	liveCursorKey [32]byte
 	// livePageSlots bounds concurrent lineup/guide work so slow consumers
 	// cannot multiply SQLite and JSON allocations without limit.
-	livePageSlots chan struct{}
-	nowFunc       func() time.Time
-	afterFunc     func(time.Duration, func()) func() bool
+	livePageSlots   chan struct{}
+	nowFunc         func() time.Time
+	afterFunc       func(time.Duration, func()) func() bool
+	lyricsProviders []lyrics.Provider
 }
 
 // OfflinePackService is the consumer-side seam for the Offline Pack substrate

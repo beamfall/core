@@ -15,8 +15,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/beamfall/core/internal/serverrole"
 )
@@ -853,6 +855,62 @@ func (r RemoteAccessConfig) RelayConfigured() bool {
 // SubtitleProviderOpenSubtitles names the OpenSubtitles REST provider.
 const SubtitleProviderOpenSubtitles = "opensubtitles"
 
+var (
+	subtitleProvidersMu         sync.RWMutex
+	registeredSubtitleProviders = map[string]bool{
+		SubtitleProviderOpenSubtitles: true,
+	}
+)
+
+// RegisterSubtitleProvider adds a lowercase subtitle provider slug to the
+// set accepted by bootstrap configuration validation.
+func RegisterSubtitleProvider(id string) error {
+	trimmed := strings.TrimSpace(id)
+	if !validSubtitleProviderSlug(trimmed) {
+		return fmt.Errorf("invalid subtitle search provider %q", id)
+	}
+	subtitleProvidersMu.Lock()
+	defer subtitleProvidersMu.Unlock()
+	registeredSubtitleProviders[trimmed] = true
+	return nil
+}
+
+// SubtitleSearchProviderRegistered reports whether id is registered for bootstrap
+// subtitle search configuration.
+func SubtitleSearchProviderRegistered(id string) bool {
+	subtitleProvidersMu.RLock()
+	defer subtitleProvidersMu.RUnlock()
+	return registeredSubtitleProviders[id]
+}
+
+func supportedSubtitleProviders() string {
+	subtitleProvidersMu.RLock()
+	out := make([]string, 0, len(registeredSubtitleProviders))
+	for id := range registeredSubtitleProviders {
+		out = append(out, id)
+	}
+	subtitleProvidersMu.RUnlock()
+	slices.Sort(out)
+	return strings.Join(out, ", ")
+}
+
+func validSubtitleProviderSlug(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if i > 0 && c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func validate(cfg Config) (Config, error) {
 	if cfg.Addr == "" {
 		return Config{}, errors.New("addr is required")
@@ -917,8 +975,8 @@ func validate(cfg Config) (Config, error) {
 		}
 	}
 	for _, provider := range cfg.SubtitleSearchProviders {
-		if provider != SubtitleProviderOpenSubtitles {
-			return Config{}, fmt.Errorf("unknown subtitle search provider %q (supported: %s)", provider, SubtitleProviderOpenSubtitles)
+		if !SubtitleSearchProviderRegistered(provider) {
+			return Config{}, fmt.Errorf("unknown subtitle search provider %q (supported: %s)", provider, supportedSubtitleProviders())
 		}
 	}
 	if cfg.JellyfinCompat.Enabled && len(cfg.JellyfinCompat.AllowedCIDRs) == 0 {

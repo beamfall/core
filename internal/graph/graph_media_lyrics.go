@@ -28,6 +28,18 @@ type MediaLyricLine struct {
 	Text    string `json:"text"`
 }
 
+// SetLyricsProviders configures pluggable lyrics providers evaluated ahead
+// of Core's built-in sidecar, embedded, and field resolution.
+func (h *Handler) SetLyricsProviders(providers ...lyrics.Provider) {
+	var out []lyrics.Provider
+	for _, p := range providers {
+		if p != nil {
+			out = append(out, p)
+		}
+	}
+	h.lyricsProviders = out
+}
+
 // mediaLyrics resolves mediaLyrics(mediaID), read at request time from the
 // item's primary file, its same-name sidecars and its lyrics field (CORE-1638).
 // A stored transcript document comes first, for any item class, since a feed
@@ -56,7 +68,7 @@ func (h *Handler) mediaLyrics(ctx context.Context, scope auth.Scope, req request
 	if err != nil {
 		return empty, clientError("unknown media")
 	}
-	doc, source := lyrics.Resolve(primaryMediaPath(files), h.lyricsFieldText(ctx, mediaID, scope))
+	doc, source := lyrics.NewResolver(h.lyricsProviders...).Resolve(ctx, primaryMediaPath(files), h.lyricsFieldText(ctx, mediaID, scope))
 	return lyricsInfo(doc, source), nil
 }
 

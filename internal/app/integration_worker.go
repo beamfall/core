@@ -239,12 +239,10 @@ func (l integrationProfileLinker) LinkProfile(ctx context.Context, pluginID stri
 
 // IntegrationHostDeps builds the Host dependency seams from *store.Store, the
 // 0600 secret store, and the shared server lifecycle authority. Profiles,
-// catalog, events, secrets, audit, status writes, profile links, the shared
-// causation cap, and the SSRF-hardened outbound proxy (per-origin operator
-// approval enforced by the lifecycle policy source) are wired. Ingest/file-
-// mutation/jobs remain nil until their Core handoff paths are promoted (the
-// Host returns permission-denied for an unavailable capability even when
-// granted — the dormant-capability posture).
+// catalog, events, secrets, audit, jobs, ingest, audited file mutations, status
+// writes, profile links, the shared causation cap, and the SSRF-hardened
+// outbound proxy (per-origin operator approval enforced by the lifecycle policy
+// source) are wired.
 // Exported so a worker-install/launch path (and its tests) constructs the Host
 // without re-deriving the adapters.
 func IntegrationHostDeps(st *store.Store, secrets secretFiles, lifecycle *integrationhost.Lifecycle) integrationhost.Deps {
@@ -258,6 +256,9 @@ func integrationHostDeps(st *store.Store, secrets secretFiles, lifecycle *integr
 		Profiles:  st,
 		Secrets:   secrets,
 		Audit:     st,
+		Jobs:      integrationJobEnqueuer{st: st},
+		Ingest:    integrationIngestRequester{st: st},
+		FileMut:   integrationFileMutationRequester{st: st},
 		Causation: cap,
 		Outbound:  integrationhost.NewHardenedOutboundProxy(lifecycle),
 		Status:    integrationStatusWriter{st: st},

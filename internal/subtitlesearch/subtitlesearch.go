@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -76,8 +77,132 @@ type Provider interface {
 	// Ready reports whether the provider can make requests (it has a key).
 	Ready(ctx context.Context) bool
 	Search(ctx context.Context, q Query) ([]Result, error)
-	// Download returns the subtitle file's bytes as SRT text.
+	// Download returns the subtitle file's bytes as subtitle text (SRT, WebVTT, or ASS/SSA).
 	Download(ctx context.Context, fileID string) ([]byte, error)
+}
+
+// ProviderFactory constructs a Provider backed by the hardened egress seam
+// and operator secret store.
+type ProviderFactory func(egress Egress, secrets func(ref string) (string, error), userAgent string) Provider
+
+// ProviderRegistration describes one subtitle provider and the outbound origins
+// it may reach when enabled.
+type ProviderRegistration struct {
+	ID      string
+	Origins []string
+	New     ProviderFactory
+}
+
+// ProviderRegistry stores available subtitle providers keyed by lowercase slug.
+type ProviderRegistry struct {
+	mu      sync.RWMutex
+	entries map[string]ProviderRegistration
+	order   []string
+}
+
+// NewProviderRegistry returns an empty subtitle provider registry.
+func NewProviderRegistry() *ProviderRegistry {
+	return &ProviderRegistry{
+		entries: map[string]ProviderRegistration{},
+	}
+}
+
+// DefaultProviderRegistry returns a registry pre-seeded with built-in providers.
+func DefaultProviderRegistry() *ProviderRegistry {
+	reg := NewProviderRegistry()
+	_ = reg.Register(ProviderRegistration{
+		ID:      OpenSubtitlesID,
+		Origins: append([]string{OpenSubtitlesAPIOrigin}, OpenSubtitlesDownloadOrigins...),
+		New: func(egress Egress, secrets func(ref string) (string, error), userAgent string) Provider {
+			key := func() (string, error) {
+				if secrets == nil {
+					return "", ErrNoKey
+				}
+				return secrets(OpenSubtitlesKeyRef)
+			}
+			return NewOpenSubtitles(egress, key, userAgent)
+		},
+	})
+	return reg
+}
+
+// Register validates and adds one subtitle provider registration.
+func (r *ProviderRegistry) Register(reg ProviderRegistration) error {
+	if r == nil {
+		return errors.New("subtitle provider registry is nil")
+	}
+	id := strings.ToLower(strings.TrimSpace(reg.ID))
+	if !validProviderSlug(id) {
+		return fmt.Errorf("invalid subtitle provider id %q", reg.ID)
+	}
+	if reg.New == nil {
+		return fmt.Errorf("subtitle provider %q constructor is required", id)
+	}
+	var origins []string
+	for _, origin := range reg.Origins {
+		trimmed := strings.TrimSpace(origin)
+		if trimmed != "" {
+			origins = append(origins, trimmed)
+		}
+	}
+	if len(origins) == 0 {
+		return fmt.Errorf("subtitle provider %q requires at least one origin", id)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.entries[id]; exists {
+		return fmt.Errorf("duplicate subtitle provider %q", id)
+	}
+	r.entries[id] = ProviderRegistration{
+		ID:      id,
+		Origins: origins,
+		New:     reg.New,
+	}
+	r.order = append(r.order, id)
+	return nil
+}
+
+// Lookup returns the registration for id, if registered.
+func (r *ProviderRegistry) Lookup(id string) (ProviderRegistration, bool) {
+	if r == nil {
+		return ProviderRegistration{}, false
+	}
+	normalized := strings.ToLower(strings.TrimSpace(id))
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	entry, ok := r.entries[normalized]
+	if !ok {
+		return ProviderRegistration{}, false
+	}
+	entry.Origins = slices.Clone(entry.Origins)
+	return entry, true
+}
+
+// IDs returns registered provider IDs in registration order.
+func (r *ProviderRegistry) IDs() []string {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.order)
+}
+
+func validProviderSlug(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if i > 0 && c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 var (
@@ -85,8 +210,8 @@ var (
 	ErrDisabled = errors.New("subtitle search is not enabled")
 	// ErrNoKey reports that the provider has no API key to send.
 	ErrNoKey = errors.New("subtitle provider has no API key")
-	// ErrNotSubtitle reports downloaded bytes that are not SRT text.
-	ErrNotSubtitle = errors.New("downloaded file is not an SRT subtitle")
+	// ErrNotSubtitle reports downloaded bytes that are not recognized subtitle text.
+	ErrNotSubtitle = errors.New("downloaded file is not a valid subtitle")
 )
 
 // ProviderError is a provider answering with a non-success status.
@@ -173,7 +298,7 @@ func (s *Service) Search(ctx context.Context, q Query) ([]Result, error) {
 	return results, nil
 }
 
-// Download fetches one file from the named provider and checks it is SRT text.
+// Download fetches one file from the named provider and checks it is subtitle text.
 func (s *Service) Download(ctx context.Context, providerID, fileID string) ([]byte, error) {
 	if !s.Enabled() {
 		return nil, ErrDisabled
@@ -189,12 +314,84 @@ func (s *Service) Download(ctx context.Context, providerID, fileID string) ([]by
 		if err != nil {
 			return nil, err
 		}
-		if !LooksLikeSRT(body) {
+		if !LooksLikeSubtitle(body) {
 			return nil, ErrNotSubtitle
 		}
 		return body, nil
 	}
 	return nil, ErrDisabled
+}
+
+// LooksLikeSubtitle reports whether body is valid UTF-8 subtitle text in SRT,
+// WebVTT, or ASS/SSA format with no NUL bytes.
+func LooksLikeSubtitle(body []byte) bool {
+	if len(body) == 0 || slices.Contains(body, 0) {
+		return false
+	}
+	text := strings.TrimPrefix(string(body), "\ufeff")
+	if !utf8.ValidString(text) {
+		return false
+	}
+	if LooksLikeSRT(body) || looksLikeVTT(text) || looksLikeASS(text) {
+		return true
+	}
+	return false
+}
+
+func looksLikeVTT(text string) bool {
+	sawHeader := false
+	for raw := range strings.Lines(text) {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if !sawHeader {
+			if !strings.HasPrefix(line, "WEBVTT") {
+				return false
+			}
+			if len(line) > len("WEBVTT") && line[len("WEBVTT")] != ' ' && line[len("WEBVTT")] != '\t' {
+				return false
+			}
+			sawHeader = true
+			if strings.Contains(line, "-->") {
+				return true
+			}
+			continue
+		}
+		if vttTiming(line) {
+			return true
+		}
+	}
+	return false
+}
+
+func vttTiming(line string) bool {
+	start, end, ok := strings.Cut(line, "-->")
+	if !ok {
+		return false
+	}
+	return vttStamp(strings.TrimSpace(start)) && vttStamp(firstField(end))
+}
+
+func vttStamp(s string) bool {
+	clock, millis, ok := strings.Cut(strings.ReplaceAll(s, ",", "."), ".")
+	if !ok || len(millis) == 0 || len(millis) > 3 || !digits(millis) {
+		return false
+	}
+	parts := strings.Split(clock, ":")
+	if len(parts) != 2 && len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if len(part) == 0 || len(part) > 2 || !digits(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func looksLikeASS(text string) bool {
+	return strings.Contains(text, "[Script Info]") && strings.Contains(text, "[Events]")
 }
 
 // LooksLikeSRT reports whether body is UTF-8 text with at least one SRT cue

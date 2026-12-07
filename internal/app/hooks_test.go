@@ -2,13 +2,21 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/beamfall/core/internal/apptest/plugintest"
 	"github.com/beamfall/core/internal/config"
+	"github.com/beamfall/core/internal/genassets"
+	"github.com/beamfall/core/internal/lyrics"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/skipdetect"
 	"github.com/beamfall/core/internal/store"
+	"github.com/beamfall/core/internal/webhook"
 	scrobble "github.com/beamfall/plugin-sdk/scrobble"
 )
 
@@ -91,5 +99,113 @@ func TestKnownInactiveScrobbleServiceIsIgnoredWithoutMaskingUnknown(t *testing.T
 	}
 	if _, err := buildScrobbleDispatcherWithRegistryAndInactive(cfg, st, nil, newScrobbleHTTPClient(), registry, map[scrobble.Service]bool{"inactive": true}); err == nil || !strings.Contains(err.Error(), "unknown service") {
 		t.Fatalf("unknown service error = %v", err)
+	}
+}
+
+func TestHookPluginActiveChecksRegistry(t *testing.T) {
+	bundle := plugintest.Compatible(plugin.Bundle{
+		ID:          "active-plug",
+		Version:     "1.0.0",
+		DisplayName: plugin.L("Active"),
+		MediaLabel:  plugin.L("Item"),
+		Layouts:     []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
+	})
+	registry, err := plugin.NewBuiltinRegistry([]plugin.Bundle{bundle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hookPluginActive(registry, "") {
+		t.Fatal("empty pluginID should be active")
+	}
+	if !hookPluginActive(registry, "active-plug") {
+		t.Fatal("active bundle reported inactive")
+	}
+	if hookPluginActive(registry, "inactive-plug") {
+		t.Fatal("inactive pluginID reported active")
+	}
+	if !hookPluginActive(nil, "") || hookPluginActive(nil, "active-plug") {
+		t.Fatal("nil registry gating incorrect")
+	}
+}
+
+type hookStubWebhookFormatter struct{ format webhook.Format }
+
+func (f hookStubWebhookFormatter) Format() webhook.Format { return f.format }
+func (hookStubWebhookFormatter) Render(webhook.Endpoint, webhook.Notification) (webhook.RenderedRequest, error) {
+	return webhook.RenderedRequest{Body: []byte(`{}`)}, nil
+}
+
+type hookStubLyricsProvider struct{}
+
+func (hookStubLyricsProvider) ResolveLyrics(context.Context, string, string) (lyrics.Document, string, bool) {
+	return lyrics.Document{}, "", false
+}
+
+type hookStubImageAnalyzer struct{}
+
+func (hookStubImageAnalyzer) AnalyzeImage(context.Context, string) (genassets.ImageEnrich, error) {
+	return genassets.ImageEnrich{Version: 1, Flat: true}, nil
+}
+
+type hookStubSonicAnalyzer struct{}
+
+func (hookStubSonicAnalyzer) Kind() store.EmbeddingKind { return "sonic-test" }
+func (hookStubSonicAnalyzer) Analyze(context.Context, []float32, int, int) ([]float32, error) {
+	return []float32{0.5}, nil
+}
+
+type hookStubSkipDetector struct{}
+
+func (hookStubSkipDetector) Method() string { return "custom-skip" }
+func (hookStubSkipDetector) Detect(context.Context, store.Media, string) ([]skipdetect.SegmentProposal, error) {
+	return nil, nil
+}
+
+func TestAppNewWiresPluggableHooks(t *testing.T) {
+	imageCalls := 0
+	sonicCalls := 0
+	inactiveEmbedCalls := 0
+
+	hooks := Hooks{
+		WebhookFormatters: []WebhookFormatterHook{{Formatter: hookStubWebhookFormatter{format: "custom-fmt"}}},
+		LyricsProviders:   []LyricsProviderHook{{Provider: hookStubLyricsProvider{}}},
+		ImageAnalyzers: []ImageAnalyzerHook{{New: func(config.Config, *slog.Logger) (genassets.ImageAnalyzer, error) {
+			imageCalls++
+			return hookStubImageAnalyzer{}, nil
+		}}},
+		SonicAnalyzers: []SonicAnalyzerHook{{New: func(config.Config, *slog.Logger) (genassets.SonicAnalyzer, error) {
+			sonicCalls++
+			return hookStubSonicAnalyzer{}, nil
+		}}},
+		SkipDetectors: []SkipDetectorHook{{Detector: hookStubSkipDetector{}}},
+		EmbeddingProviders: []EmbeddingProviderHook{{
+			PluginID: "unloaded-plugin",
+			New: func(bool) EnrichmentProvider {
+				inactiveEmbedCalls++
+				return countingEnrichmentProvider{}
+			},
+		}},
+		PostScanHooks: []PostScanHook{{Run: func(context.Context, *store.Store, store.Job, *slog.Logger) error {
+			return nil
+		}}},
+	}
+
+	app, err := New(t.Context(), testConfig(t), nil, nil, hooks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	if imageCalls != 1 {
+		t.Fatalf("imageCalls = %d, want 1", imageCalls)
+	}
+	if sonicCalls != 1 {
+		t.Fatalf("sonicCalls = %d, want 1", sonicCalls)
+	}
+	if inactiveEmbedCalls != 0 {
+		t.Fatalf("inactiveEmbedCalls = %d, want 0", inactiveEmbedCalls)
+	}
+	if !slices.Contains(app.webhook.Formats(), webhook.Format("custom-fmt")) {
+		t.Fatalf("webhook formats = %v, want custom-fmt", app.webhook.Formats())
 	}
 }

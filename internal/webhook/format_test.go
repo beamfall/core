@@ -256,3 +256,42 @@ func TestNonGenericEndpointIgnoresSpineKinds(t *testing.T) {
 		t.Fatal("an empty filter accepts every derived kind")
 	}
 }
+
+type stubCustomFormatter struct {
+	format Format
+	req    RenderedRequest
+	err    error
+}
+
+func (f stubCustomFormatter) Format() Format { return f.format }
+func (f stubCustomFormatter) Render(_ Endpoint, _ Notification) (RenderedRequest, error) {
+	return f.req, f.err
+}
+
+func TestFormatterRegistryRegistrationAndCollisions(t *testing.T) {
+	reg := NewFormatterRegistry()
+	if err := reg.Register(stubCustomFormatter{format: FormatDiscord}); err == nil {
+		t.Fatal("built-in format collision accepted")
+	}
+	for _, bad := range []Format{"", "-bad", "BadFormat", "with space", Format(strings.Repeat("x", 33))} {
+		if err := reg.Register(stubCustomFormatter{format: bad}); err == nil {
+			t.Fatalf("invalid slug %q accepted", bad)
+		}
+	}
+	if err := reg.Register(stubCustomFormatter{format: "pushover"}); err != nil {
+		t.Fatalf("Register(pushover): %v", err)
+	}
+	if err := reg.Register(stubCustomFormatter{format: "pushover"}); err == nil {
+		t.Fatal("duplicate custom format accepted")
+	}
+	if got, ok := reg.ParseFormat("PushOver"); !ok || got != "pushover" {
+		t.Fatalf("ParseFormat = (%q, %v), want pushover", got, ok)
+	}
+	if _, ok := reg.Lookup("pushover"); !ok {
+		t.Fatal("Lookup(pushover) failed")
+	}
+	formats := reg.Formats()
+	if formats[len(formats)-1] != "pushover" || len(formats) != len(Formats)+1 {
+		t.Fatalf("Formats = %v", formats)
+	}
+}

@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/beamfall/core/internal/auth"
@@ -129,10 +130,19 @@ func webhookEndpointInfo(view webhook.EndpointView) WebhookEndpointInfo {
 	}
 }
 
-func webhookSettingsInfo(s webhook.Settings) WebhookSettingsInfo {
+func webhookSettingsInfo(admin WebhookAdmin, s webhook.Settings) WebhookSettingsInfo {
+	formats := append([]string(nil), webhookFormats...)
+	if fl, ok := admin.(interface{ Formats() []webhook.Format }); ok {
+		for _, f := range fl.Formats() {
+			name := string(f)
+			if !slices.Contains(formats, name) {
+				formats = append(formats, name)
+			}
+		}
+	}
 	return WebhookSettingsInfo{
 		PublicBaseURL: s.PublicBaseURL,
-		Formats:       append([]string(nil), webhookFormats...),
+		Formats:       formats,
 		EventKinds:    append([]string(nil), webhook.DerivedKinds...),
 	}
 }
@@ -266,7 +276,7 @@ func (h *Handler) webhookSettings() (WebhookSettingsInfo, error) {
 	if err != nil {
 		return WebhookSettingsInfo{}, err
 	}
-	return webhookSettingsInfo(admin.Settings()), nil
+	return webhookSettingsInfo(admin, admin.Settings()), nil
 }
 
 // setWebhookSettings saves the shared options.
@@ -291,5 +301,5 @@ func (h *Handler) setWebhookSettings(ctx context.Context, scope auth.Scope, req 
 	if saveErr != nil {
 		return WebhookSettingsInfo{}, webhookError(saveErr)
 	}
-	return webhookSettingsInfo(saved), nil
+	return webhookSettingsInfo(admin, saved), nil
 }

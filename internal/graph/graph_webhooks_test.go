@@ -213,3 +213,39 @@ func TestWebhookFieldsReportUnavailableWithoutManager(t *testing.T) {
 		t.Fatalf("errors = %q, want webhooks are unavailable", errs)
 	}
 }
+
+type customFormatsWebhooks struct {
+	*fakeWebhooks
+	formats []webhook.Format
+}
+
+func (c customFormatsWebhooks) Formats() []webhook.Format {
+	return c.formats
+}
+
+func TestWebhookSettingsIncludesCustomFormats(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	handler.SetWebhooks(customFormatsWebhooks{
+		fakeWebhooks: &fakeWebhooks{settings: webhook.Settings{PublicBaseURL: "https://media.example"}},
+		formats:      append(append([]webhook.Format(nil), webhook.Formats...), "apprise"),
+	})
+	openManagerAdminSession(t, st)
+
+	data, errs := postLibraryTrash(t, handler, `{"query":"query WebhookSettings { webhookSettings { publicBaseURL formats eventKinds } }"}`)
+	if len(errs) != 0 {
+		t.Fatalf("errors = %q", errs)
+	}
+	var info WebhookSettingsInfo
+	if err := json.Unmarshal(data["webhookSettings"], &info); err != nil {
+		t.Fatalf("decode webhookSettings: %v (%s)", err, data["webhookSettings"])
+	}
+	if len(info.Formats) != len(webhookFormats)+1 || info.Formats[len(info.Formats)-1] != "apprise" {
+		t.Fatalf("formats = %v, want built-in formats followed by apprise", info.Formats)
+	}
+	for i, want := range webhookFormats {
+		if info.Formats[i] != want {
+			t.Fatalf("built-in format order[%d] = %q, want %q", i, info.Formats[i], want)
+		}
+	}
+}

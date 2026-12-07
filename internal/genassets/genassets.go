@@ -169,6 +169,8 @@ type Service struct {
 	// nil leaves it inactive.
 	sonicDecoder  ExcerptDecoder
 	sonicAnalyzer SonicAnalyzer
+	// imageAnalyzer overrides the built-in pure-Go still-image analyzer when wired.
+	imageAnalyzer ImageAnalyzer
 }
 
 // SealedPredicate reports whether a Library is currently Sealed (ADR-0098 area
@@ -192,6 +194,11 @@ func NewService(st *store.Store, gen Generator, dataDir string) *Service {
 	service := &Service{store: st, gen: gen, dir: filepath.Join(dataDir, "generated")}
 	_, service.publishErr = service.SweepPublicationResidue()
 	return service
+}
+
+// SetImageAnalyzer wires a pluggable still-image analyzer for GenerateImageEnrich.
+func (s *Service) SetImageAnalyzer(analyzer ImageAnalyzer) {
+	s.imageAnalyzer = analyzer
 }
 
 // SetSealed wires the Sealed Library predicate (ADR-0098 area 2). Nil disables it.

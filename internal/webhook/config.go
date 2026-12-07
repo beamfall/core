@@ -103,7 +103,11 @@ func LoadConfig(path string, secrets SecretSource) (Config, error) {
 // endpoint builds the runtime Endpoint from its on-disk form and resolved
 // secret.
 func (fe fileEndpoint) endpoint(secret []byte) Endpoint {
-	format, _ := ParseFormat(fe.Format)
+	return fe.endpointWith(secret, nil)
+}
+
+func (fe fileEndpoint) endpointWith(secret []byte, reg *FormatterRegistry) Endpoint {
+	format, _ := reg.ParseFormat(fe.Format)
 	if fe.Format != "" && format == "" {
 		format = Format(fe.Format) // invalid: validateEndpoint rejects it
 	}
