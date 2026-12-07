@@ -447,3 +447,136 @@ func TestWASMSandboxSecurityAndLimits(t *testing.T) {
 		t.Fatalf("expected ErrExecutionTimeout on spin-timeout, got %v", err)
 	}
 }
+
+func TestWASMRuntimeNonOfficialPluginServerThirdPartyID(t *testing.T) {
+	ctx := context.Background()
+	wasmBytes := compileSamplePluginWASM(t)
+	bundle := testWASMBundle("wasm-demo")
+	bfpBytes, err := plugin.BuildBFP(bundle, wasmBytes, []string{"parser", "scorer", "action", "webhook"})
+	if err != nil {
+		t.Fatalf("BuildBFP: %v", err)
+	}
+
+	regPub, regPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authPub, authPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revPub, revPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		regKeyID      = "comm-reg"
+		authorKeyID   = "comm-author"
+		checksVersion = "checks-v1"
+		deliveryRef   = "wasm-demo-1.0.0.bfp"
+	)
+
+	sum := sha256.Sum256(bfpBytes)
+	hexSum := hex.EncodeToString(sum[:])
+	envBytes := signTestEnvelope(t, string(bundle.ID), bundle.Version, hexSum, authorKeyID, authPriv, regKeyID, regPriv, checksVersion)
+
+	serverDir := t.TempDir()
+	artDir := filepath.Join(serverDir, "artifacts")
+	if err := os.MkdirAll(artDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artDir, deliveryRef), bfpBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artDir, deliveryRef+".sig.json"), envBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	catPath := filepath.Join(serverDir, "catalog-index.v2.json")
+	if err := os.WriteFile(catPath, signTestCatalog(t, regPriv, regKeyID, bundle.ID, bundle.Version, deliveryRef, hexSum, revPub, revPriv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ps, err := pluginserver.NewServer(pluginserver.ServerConfig{
+		CatalogPath:     catPath,
+		ArtifactsDir:    artDir,
+		TrustedKeys:     map[string]ed25519.PublicKey{regKeyID: regPub},
+		AllowThirdParty: true,
+	})
+	if err != nil {
+		t.Fatalf("pluginserver.NewServer: %v", err)
+	}
+	defer func() { _ = ps.Close() }()
+
+	srv := httptest.NewServer(ps.Handler())
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	invDir := filepath.Join(dataDir, "plugins", "inventory")
+	inv, err := plugin.OpenInventory(invDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := plugin.NewAddonManager(dataDir, inv, plugin.PluginTrustRoots{})
+	keys, err := mgr.FetchRegistryKeys(ctx, srv.URL)
+	if err != nil {
+		t.Fatalf("FetchRegistryKeys: %v", err)
+	}
+	if _, err := mgr.SaveConfig(plugin.RegistryConfig{
+		SchemaVersion: 1,
+		Registries: []plugin.RegistrySource{{
+			ID:              "community-wasm",
+			Name:            "Community WASM",
+			BaseURL:         srv.URL,
+			PublicKeys:      keys,
+			AuthorKeys:      map[string]string{authorKeyID: base64.RawURLEncoding.EncodeToString(authPub)},
+			ChecksVersion:   checksVersion,
+			AllowThirdParty: true,
+			Enabled:         true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := mgr.InstallFromCatalog(ctx, "community-wasm", string(bundle.ID), bundle.Version)
+	if err != nil {
+		t.Fatalf("InstallFromCatalog(wasm-demo): %v", err)
+	}
+	if staged.Provenance != plugin.ProvenanceThirdParty || staged.Trust.State != plugin.PluginTrusted {
+		t.Fatalf("staged standing = (%q, %q), want (Third-Party, Trusted)", staged.Provenance, staged.Trust.State)
+	}
+
+	restartedInv, err := plugin.OpenInventory(invDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restartedInv.Apply()
+	if err != nil || !applied {
+		t.Fatalf("Apply = (%v, %v, %v)", bundles, applied, err)
+	}
+	reg, err := plugin.NewInventoryRegistry(bundles, nil, map[sdk.ID]plugin.PluginStanding{
+		bundle.ID: {Provenance: staged.Provenance, TrustState: staged.Trust.State},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reg.IsOfficialSigned(bundle.ID) {
+		t.Fatal("community WASM addon must not report IsOfficialSigned == true")
+	}
+
+	modules, err := restartedInv.ActiveWASMModules()
+	if err != nil || len(modules) != 1 {
+		t.Fatalf("ActiveWASMModules = (%d, %v), want 1", len(modules), err)
+	}
+	host, err := NewHost(ctx, HostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+	if err := host.LoadModule(ctx, modules[0].Bundle.ID, modules[0].Manifest, modules[0].WasmBytes); err != nil {
+		t.Fatal(err)
+	}
+	parsed, ok, err := host.ParseFilename(ctx, bundle.ID, "lib-comm", "/media/Community Release (2026).mkv", sdk.ParseProbe{})
+	if err != nil || !ok || parsed.Title != "Community Release" || parsed.Year != 2026 {
+		t.Fatalf("ParseFilename = (%+v, ok=%v, err=%v)", parsed, ok, err)
+	}
+}

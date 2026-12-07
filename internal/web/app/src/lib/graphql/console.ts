@@ -1719,10 +1719,10 @@ export async function extensionRequest(
 // --- Dynamic plugin registries & addon catalog ------------------------------
 
 const PLUGIN_REGISTRY_CONFIG_FIELDS =
-  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } checksVersion allowThirdParty enabled }";
+  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } authorKeys { kid publicKey } checksVersion allowThirdParty allowUnsigned official enabled }";
 
 const PLUGIN_CATALOG_FIELDS =
-  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license installed installedVersion staged stale }";
+  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license official installed installedVersion staged stale }";
 
 const PLUGIN_INSTALL_RESULT_FIELDS =
   "pluginID version artifactSHA256 origin provenance trustState pendingRestart historyCount";
@@ -1771,11 +1771,11 @@ export async function setPluginRegistries(
   return data.setPluginRegistries;
 }
 
-const INSTALL_PLUGIN_FROM_CATALOG_MUTATION = `mutation InstallPluginFromCatalog($pluginID: String!, $registryID: String, $version: String) { installPluginFromCatalog(pluginID: $pluginID, registryID: $registryID, version: $version) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+const INSTALL_PLUGIN_FROM_CATALOG_MUTATION = `mutation InstallPluginFromCatalog($pluginID: String!, $registryID: String, $version: String, $confirm: Boolean) { installPluginFromCatalog(pluginID: $pluginID, registryID: $registryID, version: $version, confirm: $confirm) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
 
 export async function installPluginFromCatalog(
   pluginID: string,
-  options: { registryID?: string; version?: string } = {},
+  options: { registryID?: string; version?: string; confirm?: boolean } = {},
   signal?: AbortSignal,
 ): Promise<PluginInstallResultInfo> {
   const data = await graphql<{ installPluginFromCatalog: PluginInstallResultInfo }>(
@@ -1784,6 +1784,7 @@ export async function installPluginFromCatalog(
       pluginID,
       ...(options.registryID ? { registryID: options.registryID } : {}),
       ...(options.version ? { version: options.version } : {}),
+      ...(options.confirm !== undefined ? { confirm: options.confirm } : {}),
     },
     signal,
   );

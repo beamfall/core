@@ -16,3 +16,9 @@
 ## 4. Wave 5 — Core-Only Kernel & Surface Forwarding
 
 - [x] 4.1 Add `Config.CoreOnly` (`--core-only` / `BEAMFALL_CORE_ONLY`), guard empty-plugin boot in `internal/app`, and forward `SectionSpec` hints & `Surfaces` in `internal/manifest`.
+
+## 5. Wave 6 — Non-Official Plugin Servers & Mobile Signed-Official-Only Enforcement
+
+- [x] 5.1 Add `AllowThirdParty` to `internal/pluginserver` and `--allow-third-party` / `BEAMFALL_PLUGIN_SERVER_ALLOW_THIRD_PARTY` to `beamfall plugin-server`.
+- [x] 5.2 Add non-official registry support (`AuthorKeys`, `AllowUnsigned`, `CatalogInstallOptions.Confirm`, `IsOfficialRegistry`, `FetchRegistryKeys`) with strict first-party anti-spoofing to `internal/plugin/manager.go`, CLI, Admin GraphQL, and Web Console.
+- [x] 5.3 Add `Registry.IsOfficialSigned`, emit `PluginProvenance` / `PluginTrustState` / `OfficialSigned` on `manifest.LibrarySummary`, and enforce signed-official-only plugins on Apple (`apple-ui`, `apple`) and Android (`android-ui`) mobile surfaces.

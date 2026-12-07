@@ -338,3 +338,82 @@ func TestServerReloadGuardsRollbackEquivocationAndConcurrentReaders(t *testing.T
 		t.Fatal("active catalog did not advance to sequence 3")
 	}
 }
+
+func TestServerAllowThirdPartyHostsCommunityPluginsAndRejectsByDefault(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	artifactsDir := filepath.Join(dir, "artifacts")
+	if err := os.MkdirAll(artifactsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unsignedBytes := []byte("unsigned-community-addon")
+	unsignedSum := sha256.Sum256(unsignedBytes)
+	unsignedHex := hex.EncodeToString(unsignedSum[:])
+	deliveryRef := "community-comics-1.0.0.bfp"
+	if err := os.WriteFile(filepath.Join(artifactsDir, deliveryRef), unsignedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	catalogPath := filepath.Join(dir, "catalog-index.v2.json")
+	catalogBytes := buildSignedCatalog(t, priv, "comm-1", 1, "community-comics", deliveryRef, unsignedHex)
+	if err := os.WriteFile(catalogPath, catalogBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default configuration rejects non-first-party plugin IDs.
+	if _, err := NewServer(ServerConfig{
+		CatalogPath:  catalogPath,
+		ArtifactsDir: artifactsDir,
+		TrustedKeys:  map[string]ed25519.PublicKey{"comm-1": pub},
+	}); err == nil {
+		t.Fatal("expected NewServer with AllowThirdParty=false to reject third-party plugin ID")
+	}
+
+	// Non-official mode serves third-party catalogs, keys, and verified artifacts (with 404 for absent .sig.json).
+	srv, err := NewServer(ServerConfig{
+		CatalogPath:     catalogPath,
+		ArtifactsDir:    artifactsDir,
+		TrustedKeys:     map[string]ed25519.PublicKey{"comm-1": pub},
+		AllowThirdParty: true,
+	})
+	if err != nil {
+		t.Fatalf("NewServer(AllowThirdParty=true): %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	h := srv.Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/catalog-index.v2.json", nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), catalogBytes) {
+		t.Fatalf("GET catalog = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/keys.json", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"key_id":"comm-1"`) {
+		t.Fatalf("GET keys = %d body=%q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artifacts/"+deliveryRef, nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), unsignedBytes) {
+		t.Fatalf("GET artifact = %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artifacts/"+deliveryRef+".sig.json", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET absent .sig.json = %d, want 404", rec.Code)
+	}
+
+	// Writing a valid countersigned sidecar switches .sig.json from 404 to 200.
+	sigDoc := []byte(`{"author_signed":{"manifest":{"plugin_id":"community-comics","version":"1.0.0","artifact_sha256":"` + unsignedHex + `"}},"registry_key_id":"comm-1"}`)
+	if err := os.WriteFile(filepath.Join(artifactsDir, deliveryRef+".sig.json"), sigDoc, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/artifacts/"+deliveryRef+".sig.json", nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), sigDoc) {
+		t.Fatalf("GET present .sig.json = %d", rec.Code)
+	}
+}

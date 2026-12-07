@@ -1796,8 +1796,11 @@ export interface PluginRegistrySourceInfo {
   catalogURL?: string;
   revocationsURL?: string;
   publicKeys: PluginRegistryKeyInfo[];
+  authorKeys?: PluginRegistryKeyInfo[];
   checksVersion?: string;
   allowThirdParty: boolean;
+  allowUnsigned?: boolean;
+  official?: boolean;
   enabled: boolean;
 }
 
@@ -1808,8 +1811,10 @@ export interface PluginRegistrySourceInput {
   catalogURL?: string;
   revocationsURL?: string;
   publicKeys?: PluginRegistryKeyInfo[] | Record<string, string>;
+  authorKeys?: PluginRegistryKeyInfo[] | Record<string, string>;
   checksVersion?: string;
   allowThirdParty?: boolean;
+  allowUnsigned?: boolean;
   enabled: boolean;
 }
 
@@ -1829,6 +1834,7 @@ export interface PluginCatalogEntryInfo {
   deliveryRef: string;
   artifactSHA256: string;
   license: string;
+  official?: boolean;
   installed: boolean;
   installedVersion?: string;
   staged: boolean;

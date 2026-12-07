@@ -38,6 +38,14 @@ export const pluginRegistryStrings = {
     pluginCatalogRollback: "Rollback ({count})",
     pluginCatalogRollbackConfirm: "Restore the previous dynamic plugin inventory snapshot?",
     pluginCatalogActionFailed: "Plugin catalog operation failed.",
+    pluginCatalogAuthorKey: "Author keys (KID=KEY, optional)",
+    pluginCatalogAllowUnsigned: "Allow unsigned addons",
+    pluginCatalogOfficialBadge: "Official",
+    pluginCatalogCommunityBadge: "Non-official",
+    pluginCatalogMobileNotice:
+      "Non-official servers and community addons run on server/web; mobile apps support signed official plugins only.",
+    pluginCatalogInstallUnsignedConfirm:
+      "Stage this addon from a non-official server? It will run on server/web only (not mobile apps).",
   },
   fr: {
     pluginUninstalledPurged: "{pluginID} désinstallé ({count} purgés).",
@@ -80,6 +88,14 @@ export const pluginRegistryStrings = {
     pluginCatalogRollbackConfirm:
       "Restaurer l’instantané précédent de l’inventaire dynamique des modules ?",
     pluginCatalogActionFailed: "L’opération sur le catalogue des modules a échoué.",
+    pluginCatalogAuthorKey: "Clés d’auteur (KID=KEY, facultatif)",
+    pluginCatalogAllowUnsigned: "Autoriser les modules non signés",
+    pluginCatalogOfficialBadge: "Officiel",
+    pluginCatalogCommunityBadge: "Non officiel",
+    pluginCatalogMobileNotice:
+      "Les serveurs non officiels et modules communautaires fonctionnent sur serveur et web ; les apps mobiles n’acceptent que les modules officiels signés.",
+    pluginCatalogInstallUnsignedConfirm:
+      "Préparer ce module depuis un serveur non officiel ? Il fonctionnera uniquement sur serveur/web (pas sur mobile).",
   },
   de: {
     pluginUninstalledPurged: "{pluginID} deinstalliert ({count} bereinigt).",
@@ -122,6 +138,14 @@ export const pluginRegistryStrings = {
     pluginCatalogRollbackConfirm:
       "Vorherigen Schnappschuss des dynamischen Plugin-Inventars wiederherstellen?",
     pluginCatalogActionFailed: "Vorgang im Plugin-Katalog fehlgeschlagen.",
+    pluginCatalogAuthorKey: "Autorenschlüssel (KID=KEY, optional)",
+    pluginCatalogAllowUnsigned: "Unsignierte Addons erlauben",
+    pluginCatalogOfficialBadge: "Offiziell",
+    pluginCatalogCommunityBadge: "Nicht offiziell",
+    pluginCatalogMobileNotice:
+      "Nicht offizielle Server und Community-Addons laufen auf Server und Web; mobile Apps unterstützen nur signierte offizielle Plugins.",
+    pluginCatalogInstallUnsignedConfirm:
+      "Dieses Addon von einem nicht offiziellen Server vormerken? Es läuft nur auf Server/Web (nicht auf Mobilgeräten).",
   },
   es: {
     pluginUninstalledPurged: "{pluginID} desinstalado ({count} purgados).",
@@ -164,6 +188,14 @@ export const pluginRegistryStrings = {
     pluginCatalogRollbackConfirm:
       "¿Restaurar la instantánea anterior del inventario dinámico de plugins?",
     pluginCatalogActionFailed: "Falló la operación en el catálogo de plugins.",
+    pluginCatalogAuthorKey: "Claves de autor (KID=KEY, opcional)",
+    pluginCatalogAllowUnsigned: "Permitir complementos sin firmar",
+    pluginCatalogOfficialBadge: "Oficial",
+    pluginCatalogCommunityBadge: "No oficial",
+    pluginCatalogMobileNotice:
+      "Los servidores no oficiales y complementos comunitarios funcionan en servidor y web; las apps móviles solo admiten plugins oficiales firmados.",
+    pluginCatalogInstallUnsignedConfirm:
+      "¿Preparar este complemento desde un servidor no oficial? Solo funcionará en servidor/web (no en móviles).",
   },
   pt: {
     pluginUninstalledPurged: "{pluginID} desinstalado ({count} removidos).",
@@ -206,5 +238,13 @@ export const pluginRegistryStrings = {
     pluginCatalogRollbackConfirm:
       "Restaurar o instantâneo anterior do inventário dinâmico de plugins?",
     pluginCatalogActionFailed: "Falha na operação do catálogo de plugins.",
+    pluginCatalogAuthorKey: "Chaves de autor (KID=KEY, opcional)",
+    pluginCatalogAllowUnsigned: "Permitir extensões não assinadas",
+    pluginCatalogOfficialBadge: "Oficial",
+    pluginCatalogCommunityBadge: "Não oficial",
+    pluginCatalogMobileNotice:
+      "Servidores não oficiais e extensões da comunidade funcionam no servidor e na web; os apps móveis aceitam apenas plugins oficiais assinados.",
+    pluginCatalogInstallUnsignedConfirm:
+      "Preparar esta extensão de um servidor não oficial? Ela funcionará apenas no servidor/web (não em dispositivos móveis).",
   },
 } as const;

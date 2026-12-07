@@ -70,18 +70,22 @@ func runPluginServer(
 		artifactsDir    string
 		catalogMaxAge   time.Duration
 		revCacheMaxAge  time.Duration
+		allowThirdParty bool
 		trustedKeys     trustedRegistryKeyFlags
 	)
 	defaultListen := strings.TrimSpace(getenv("BEAMFALL_PLUGIN_SERVER_LISTEN"))
 	if defaultListen == "" {
 		defaultListen = ":8090"
 	}
+	envAllowThirdParty := strings.TrimSpace(getenv("BEAMFALL_PLUGIN_SERVER_ALLOW_THIRD_PARTY"))
+	defaultAllowThirdParty := strings.EqualFold(envAllowThirdParty, "true") || envAllowThirdParty == "1"
 	fs.StringVar(&listenAddr, "listen", defaultListen, "TCP address to listen on")
 	fs.StringVar(&catalogPath, "catalog", strings.TrimSpace(getenv("BEAMFALL_PLUGIN_SERVER_CATALOG_PATH")), "path to signed catalog-index.v2.json")
 	fs.StringVar(&revocationsPath, "revocations", strings.TrimSpace(getenv("BEAMFALL_PLUGIN_SERVER_REVOCATIONS_PATH")), "optional path to signed revocations.json")
 	fs.StringVar(&artifactsDir, "artifacts-dir", strings.TrimSpace(getenv("BEAMFALL_PLUGIN_SERVER_ARTIFACTS_DIR")), "optional directory holding plugin artifacts and .sig.json sidecars")
 	fs.DurationVar(&catalogMaxAge, "catalog-max-age", 5*time.Minute, "Cache-Control max-age for catalog responses")
 	fs.DurationVar(&revCacheMaxAge, "revocations-max-age", 5*time.Minute, "Cache-Control max-age for revocation responses")
+	fs.BoolVar(&allowThirdParty, "allow-third-party", defaultAllowThirdParty, "allow third-party community plugin IDs in served catalogs")
 	fs.Var(&trustedKeys, "trusted-key", "trusted registry public key as KID=BASE64_RAW_URL_ED25519_PUBLIC_KEY (repeatable)")
 
 	if envKeys := strings.TrimSpace(getenv("BEAMFALL_PLUGIN_SERVER_TRUSTED_KEYS")); envKeys != "" {
@@ -106,6 +110,7 @@ func runPluginServer(
 		RevocationsPath:        revocationsPath,
 		ArtifactsDir:           artifactsDir,
 		TrustedKeys:            trustedKeys,
+		AllowThirdParty:        allowThirdParty,
 		CatalogCacheMaxAge:     catalogMaxAge,
 		RevocationsCacheMaxAge: revCacheMaxAge,
 	})

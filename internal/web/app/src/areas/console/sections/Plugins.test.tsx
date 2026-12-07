@@ -1409,6 +1409,95 @@ describe("Dynamic addon system controls", () => {
     await waitFor(() => expect(rollbackPlugin).toHaveBeenCalledWith(true));
   });
 
+  it("supports non-official registries with author keys, unsigned flag, mobile notice, and confirm install", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchPluginRegistries).mockResolvedValue({
+      offlineMode: false,
+      pendingRestart: false,
+      historyCount: 0,
+      registries: [
+        {
+          id: "community",
+          name: "Community",
+          baseURL: "https://addons.example.org",
+          publicKeys: [{ kid: "comm-k1", publicKey: "regpub" }],
+          authorKeys: [{ kid: "auth-1", publicKey: "authpub" }],
+          allowThirdParty: true,
+          allowUnsigned: true,
+          official: false,
+          enabled: true,
+        },
+      ],
+    });
+    vi.mocked(fetchPluginCatalog).mockResolvedValue({
+      stale: false,
+      offlineMode: false,
+      entries: [
+        {
+          registryID: "community",
+          pluginID: "community-comics",
+          version: "1.2.0",
+          sdkFloor: "1.0.0",
+          sdkCeiling: "2.0.0",
+          deliveryRef: "comics.bfp",
+          artifactSHA256: "abc123",
+          license: "MIT",
+          official: false,
+          installed: false,
+          staged: false,
+          stale: false,
+        },
+      ],
+    });
+
+    renderPanel();
+    expect(await screen.findByText("community-comics")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Non-official servers and community addons run on server/web; mobile apps support signed official plugins only.",
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByText("Non-official").length).toBeGreaterThanOrEqual(2);
+
+    await user.type(screen.getByLabelText("Registry ID"), "homebrew");
+    await user.type(screen.getByLabelText("Registry name"), "Homebrew");
+    await user.type(screen.getByLabelText("Registry base URL"), "https://hb.example.org");
+    await user.type(screen.getByLabelText("Public key (KID=KEY)"), "k2=pub2");
+    await user.type(screen.getByLabelText("Author keys (KID=KEY, optional)"), "a1=apub1");
+    await user.click(screen.getByLabelText("Allow third-party plugins"));
+    await user.click(screen.getByLabelText("Allow unsigned addons"));
+    await user.click(screen.getByRole("button", { name: "Add registry" }));
+    await waitFor(() =>
+      expect(setPluginRegistries).toHaveBeenCalledWith({
+        registries: expect.arrayContaining([
+          expect.objectContaining({
+            id: "homebrew",
+            allowThirdParty: true,
+            allowUnsigned: true,
+            publicKeys: [{ kid: "k2", publicKey: "pub2" }],
+            authorKeys: [{ kid: "a1", publicKey: "apub1" }],
+          }),
+        ]),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Install" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(
+      within(dialog).getByText(
+        "Stage this addon from a non-official server? It will run on server/web only (not mobile apps).",
+      ),
+    ).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Install" }));
+    await waitFor(() =>
+      expect(installPluginFromCatalog).toHaveBeenCalledWith("community-comics", {
+        registryID: "community",
+        version: "1.2.0",
+        confirm: true,
+      }),
+    );
+  });
+
   it("supports scoped config switching, conditional visibility, and override reset", async () => {
     const user = userEvent.setup();
     const scopedPlugin: PluginStandingFixture = {

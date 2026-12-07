@@ -463,6 +463,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "envelope", Kind: "string"},
 	},
 	"installpluginfromcatalog": {
+		{Name: "confirm", Kind: "boolean", Optional: true},
 		{Name: "pluginID", Kind: "string"},
 		{Name: "registryID", Kind: "string", Optional: true},
 		{Name: "version", Kind: "string", Optional: true},

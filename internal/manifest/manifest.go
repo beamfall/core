@@ -51,6 +51,18 @@ type LibrarySummary struct {
 	// Surfaces forwards plugin-declared declarative surface templates mapped to
 	// closed host primitives; omitted when empty.
 	Surfaces []plugin.SurfaceSpec `json:"surfaces,omitempty"`
+	// PluginProvenance reports loader-owned authorship provenance for the
+	// bound plugin ("First-Party", "Third-Party", "Sideloaded"); omitted when
+	// unbound or absent.
+	PluginProvenance string `json:"pluginProvenance,omitempty"`
+	// PluginTrustState reports loader-owned cryptographic trust standing for
+	// the bound plugin ("Trusted", "Unsigned", "Unrecognized", "Revoked",
+	// "Tampered"); omitted when unbound or absent.
+	PluginTrustState string `json:"pluginTrustState,omitempty"`
+	// OfficialSigned reports whether the bound plugin is a verified signed
+	// official plugin (or compiled first-party builtin) supported on mobile
+	// surfaces; omitted when the Library is not bound to an activated plugin.
+	OfficialSigned *bool `json:"officialSigned,omitempty"`
 }
 
 // NavigationNode is an allowlisted navigation entry. Title is a locale map
@@ -246,12 +258,19 @@ func (s *Service) DocumentInZone(ctx context.Context, scope auth.Scope, zone *ti
 		var declaredIcon string
 		var mediaClasses []string
 		if library.PluginID != nil && s.plugins != nil {
-			if bundle, ok := s.plugins.Bundle(plugin.ID(*library.PluginID)); ok {
+			pid := plugin.ID(*library.PluginID)
+			if bundle, ok := s.plugins.Bundle(pid); ok {
 				summary.Accent = bundle.Accent
 				summary.StoreSensitivity = bundle.StoreSensitivity
 				if len(bundle.Surfaces) > 0 {
 					summary.Surfaces = append([]plugin.SurfaceSpec(nil), bundle.Surfaces...)
 				}
+				if standing, hasStanding := s.plugins.Standing(pid); hasStanding {
+					summary.PluginProvenance = string(standing.Provenance)
+					summary.PluginTrustState = string(standing.TrustState)
+				}
+				official := s.plugins.IsOfficialSigned(pid)
+				summary.OfficialSigned = &official
 				declaredIcon = bundle.LibraryDefaults.Icon
 				mediaClasses = bundle.MediaClasses
 				for _, layout := range BundleLayouts(bundle) {

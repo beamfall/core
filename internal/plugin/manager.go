@@ -28,6 +28,7 @@ const (
 	registryConfigSchemaVersion = 1
 	maxArtifactDownloadBytes    = MaxBFPArchiveBytes
 	maxEnvelopeDownloadBytes    = 256 << 10
+	maxKeysDownloadBytes        = 64 << 10
 )
 
 var (
@@ -47,8 +48,10 @@ type RegistrySource struct {
 	CatalogURL      string            `json:"catalogURL,omitempty"`
 	RevocationsURL  string            `json:"revocationsURL,omitempty"`
 	PublicKeys      map[string]string `json:"publicKeys,omitempty"`
+	AuthorKeys      map[string]string `json:"authorKeys,omitempty"`
 	ChecksVersion   string            `json:"checksVersion,omitempty"`
 	AllowThirdParty bool              `json:"allowThirdParty,omitempty"`
+	AllowUnsigned   bool              `json:"allowUnsigned,omitempty"`
 	Enabled         bool              `json:"enabled"`
 }
 
@@ -64,10 +67,19 @@ type RegistryConfig struct {
 type CatalogPluginEntry struct {
 	RegistryID       string             `json:"registryID"`
 	Entry            catalogindex.Entry `json:"entry"`
+	Official         bool               `json:"official"`
 	Installed        bool               `json:"installed"`
 	InstalledVersion string             `json:"installedVersion,omitempty"`
 	Staged           bool               `json:"staged"`
 	Stale            bool               `json:"stale"`
+}
+
+// CatalogInstallOptions configures one plugin install from a configured registry.
+type CatalogInstallOptions struct {
+	RegistryID string
+	PluginID   string
+	Version    string
+	Confirm    bool
 }
 
 // InstalledAddonInfo describes an installed, executable, or staged bundle on this server.
@@ -232,26 +244,38 @@ func (m *AddonManager) validateConfig(cfg RegistryConfig) (RegistryConfig, error
 			}
 			src.RevocationsURL = cleaned
 		}
-		if len(src.PublicKeys) > 0 {
-			cleanKeys := make(map[string]string, len(src.PublicKeys))
-			for kid, encoded := range src.PublicKeys {
-				kid = strings.TrimSpace(kid)
-				encoded = strings.TrimSpace(encoded)
-				if kid == "" || encoded == "" {
-					return RegistryConfig{}, fmt.Errorf("registry %q public key requires non-empty kid and value", src.ID)
-				}
-				if _, err := decodeEd25519PublicKey(encoded); err != nil {
-					return RegistryConfig{}, fmt.Errorf("registry %q key %q: %w", src.ID, kid, err)
-				}
-				cleanKeys[kid] = encoded
-			}
-			src.PublicKeys = cleanKeys
-		} else {
-			src.PublicKeys = nil
+		publicKeys, err := normalizeRegistryKeyMap(src.ID, "public", src.PublicKeys)
+		if err != nil {
+			return RegistryConfig{}, err
 		}
+		src.PublicKeys = publicKeys
+		authorKeys, err := normalizeRegistryKeyMap(src.ID, "author", src.AuthorKeys)
+		if err != nil {
+			return RegistryConfig{}, err
+		}
+		src.AuthorKeys = authorKeys
 		out.Registries = append(out.Registries, src)
 	}
 	return out, nil
+}
+
+func normalizeRegistryKeyMap(registryID, kind string, raw map[string]string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	cleanKeys := make(map[string]string, len(raw))
+	for kid, encoded := range raw {
+		kid = strings.TrimSpace(kid)
+		encoded = strings.TrimSpace(encoded)
+		if kid == "" || encoded == "" {
+			return nil, fmt.Errorf("registry %q %s key requires non-empty kid and value", registryID, kind)
+		}
+		if _, err := decodeEd25519PublicKey(encoded); err != nil {
+			return nil, fmt.Errorf("registry %q %s key %q: %w", registryID, kind, kid, err)
+		}
+		cleanKeys[kid] = encoded
+	}
+	return cleanKeys, nil
 }
 
 func (src RegistrySource) effectiveCatalogURL() string {
@@ -271,6 +295,85 @@ func (src RegistrySource) effectiveRevocationsURL() string {
 	return ""
 }
 
+// IsOfficialRegistry reports whether src strictly points to release-bundled
+// official registry trust roots with third-party/unsigned overrides disabled.
+func (m *AddonManager) IsOfficialRegistry(src RegistrySource) bool {
+	if m == nil || len(m.roots.Registries) == 0 || src.AllowThirdParty || src.AllowUnsigned || len(src.AuthorKeys) > 0 {
+		return false
+	}
+	for kid, encoded := range src.PublicKeys {
+		pub, err := decodeEd25519PublicKey(encoded)
+		if err != nil {
+			return false
+		}
+		root, ok := m.roots.Registries[kid]
+		if !ok || !bytes.Equal(root.PublicKey, pub) {
+			return false
+		}
+	}
+	return true
+}
+
+// FetchRegistryKeys retrieves Ed25519 public keys from a plugin server's
+// /keys.json endpoint for operator TOFU pinning.
+func (m *AddonManager) FetchRegistryKeys(ctx context.Context, rawURL string) (map[string]string, error) {
+	cfg, err := m.Config()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.OfflineMode {
+		return nil, ErrOfflineMode
+	}
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, errors.New("registry URL is required")
+	}
+	if !strings.HasSuffix(trimmed, "/keys.json") {
+		trimmed = strings.TrimRight(trimmed, "/") + "/keys.json"
+	}
+	keysURL, err := validateRegistryEndpointURL(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("registry keys URL: %w", err)
+	}
+	body, statusCode, err := m.downloadBounded(ctx, keysURL, maxKeysDownloadBytes)
+	if err != nil {
+		return nil, fmt.Errorf("fetch registry keys: %w", err)
+	}
+	if statusCode != http.StatusOK {
+		return nil, fmt.Errorf("fetch registry keys: HTTP status %d", statusCode)
+	}
+	var doc struct {
+		Keys []struct {
+			KeyID     string `json:"key_id"`
+			Algorithm string `json:"algorithm"`
+			PublicKey string `json:"public_key"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("decode registry keys: %w", err)
+	}
+	if len(doc.Keys) == 0 {
+		return nil, errors.New("registry returned zero public keys")
+	}
+	out := make(map[string]string, len(doc.Keys))
+	for _, entry := range doc.Keys {
+		kid := strings.TrimSpace(entry.KeyID)
+		pub := strings.TrimSpace(entry.PublicKey)
+		alg := strings.TrimSpace(entry.Algorithm)
+		if kid == "" || pub == "" {
+			return nil, errors.New("registry keys entry has empty key_id or public_key")
+		}
+		if alg != "" && alg != "Ed25519" {
+			return nil, fmt.Errorf("unsupported registry key algorithm %q for %q", alg, kid)
+		}
+		if _, err := decodeEd25519PublicKey(pub); err != nil {
+			return nil, fmt.Errorf("registry key %q: %w", kid, err)
+		}
+		out[kid] = pub
+	}
+	return out, nil
+}
+
 func (m *AddonManager) rootsForRegistry(src RegistrySource) (PluginTrustRoots, PluginTrustRoots, error) {
 	catalogRoots := cloneTrustRoots(m.roots)
 	artifactRoots := cloneTrustRoots(m.roots)
@@ -279,6 +382,9 @@ func (m *AddonManager) rootsForRegistry(src RegistrySource) (PluginTrustRoots, P
 	}
 	if artifactRoots.Registries == nil {
 		artifactRoots.Registries = make(map[string]RegistryTrustRoot)
+	}
+	if artifactRoots.Authors == nil {
+		artifactRoots.Authors = make(map[string]ed25519.PublicKey)
 	}
 	var boundChecks map[string]struct{}
 	if src.ChecksVersion != "" {
@@ -295,10 +401,35 @@ func (m *AddonManager) rootsForRegistry(src RegistrySource) (PluginTrustRoots, P
 		if err != nil {
 			return PluginTrustRoots{}, PluginTrustRoots{}, err
 		}
-		catalogRoots.Registries[kid] = RegistryTrustRoot{PublicKey: pub, ChecksVersions: cloneStringSet(boundChecks)}
+		if existing, exists := m.roots.Registries[kid]; exists && !bytes.Equal(existing.PublicKey, pub) {
+			return PluginTrustRoots{}, PluginTrustRoots{}, fmt.Errorf("registry %q public key %q conflicts with bundled trust root", src.ID, kid)
+		}
+		catalogChecks := cloneStringSet(boundChecks)
+		if existing, exists := catalogRoots.Registries[kid]; exists && len(catalogChecks) == 0 {
+			catalogChecks = cloneStringSet(existing.ChecksVersions)
+		}
+		catalogRoots.Registries[kid] = RegistryTrustRoot{PublicKey: pub, ChecksVersions: catalogChecks}
 		if len(boundChecks) == 1 {
 			artifactRoots.Registries[kid] = RegistryTrustRoot{PublicKey: pub, ChecksVersions: cloneStringSet(boundChecks)}
 		}
+	}
+	for kid, encoded := range src.AuthorKeys {
+		pub, err := decodeEd25519PublicKey(encoded)
+		if err != nil {
+			return PluginTrustRoots{}, PluginTrustRoots{}, err
+		}
+		if _, firstParty := m.roots.FirstPartyAuthorKeyIDs[kid]; firstParty {
+			return PluginTrustRoots{}, PluginTrustRoots{}, fmt.Errorf("registry %q author key %q conflicts with first-party trust root", src.ID, kid)
+		}
+		if existing, exists := m.roots.Authors[kid]; exists && !bytes.Equal(existing, pub) {
+			return PluginTrustRoots{}, PluginTrustRoots{}, fmt.Errorf("registry %q author key %q conflicts with bundled author key", src.ID, kid)
+		}
+		artifactRoots.Authors[kid] = pub
+	}
+	// Non-official plugin servers must never mint First-Party provenance even if an
+	// author signature uses a key ID present in m.roots.FirstPartyAuthorKeyIDs.
+	if !m.IsOfficialRegistry(src) {
+		artifactRoots.FirstPartyAuthorKeyIDs = nil
 	}
 	return catalogRoots, artifactRoots, nil
 }
@@ -390,11 +521,13 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 		if err != nil {
 			errs = append(errs, fmt.Errorf("registry %s: %w", src.ID, err))
 		}
+		official := m.IsOfficialRegistry(src)
 		for _, entry := range avail.Entries {
 			ver, installed := installedVersions[entry.PluginID]
 			results = append(results, CatalogPluginEntry{
 				RegistryID:       src.ID,
 				Entry:            entry,
+				Official:         official,
 				Installed:        installed,
 				InstalledVersion: ver,
 				Staged:           stagedIDs[entry.PluginID],
@@ -414,6 +547,18 @@ func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh b
 // InstallFromCatalog resolves one plugin entry from enabled registries, verifies
 // revocations, artifact digest, and countersignature, and stages it into inventory.
 func (m *AddonManager) InstallFromCatalog(ctx context.Context, registryID, pluginID, version string) (InventoryEntry, error) {
+	return m.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: registryID,
+		PluginID:   pluginID,
+		Version:    version,
+	})
+}
+
+// InstallFromCatalogWithOptions resolves one plugin entry from enabled
+// registries, verifies revocations, artifact digest, and optional signature
+// envelope, and stages it into inventory (admitting unsigned non-official
+// artifacts only when Confirm or registry AllowUnsigned is explicitly set).
+func (m *AddonManager) InstallFromCatalogWithOptions(ctx context.Context, opts CatalogInstallOptions) (InventoryEntry, error) {
 	cfg, err := m.Config()
 	if err != nil {
 		return InventoryEntry{}, err
@@ -421,9 +566,9 @@ func (m *AddonManager) InstallFromCatalog(ctx context.Context, registryID, plugi
 	if cfg.OfflineMode {
 		return InventoryEntry{}, ErrOfflineMode
 	}
-	pluginID = strings.TrimSpace(pluginID)
-	version = strings.TrimSpace(version)
-	registryID = strings.TrimSpace(registryID)
+	pluginID := strings.TrimSpace(opts.PluginID)
+	version := strings.TrimSpace(opts.Version)
+	registryID := strings.TrimSpace(opts.RegistryID)
 	if pluginID == "" {
 		return InventoryEntry{}, errors.New("pluginID is required")
 	}
@@ -545,6 +690,16 @@ func (m *AddonManager) InstallFromCatalog(ctx context.Context, registryID, plugi
 		return InventoryEntry{}, fmt.Errorf("%w: trust state %s", ErrArtifactRejected, assessment.State)
 	}
 
+	var confirmation *StageConfirmation
+	if assessment.State == PluginUnsigned && (opts.Confirm || chosenSrc.AllowUnsigned) {
+		confirmation = &StageConfirmation{
+			Origin:         BundleOriginRegistry,
+			PluginID:       ID(chosenEntry.PluginID),
+			Version:        chosenEntry.Version,
+			ArtifactSHA256: digestHex,
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.inventory == nil {
@@ -557,6 +712,7 @@ func (m *AddonManager) InstallFromCatalog(ctx context.Context, registryID, plugi
 		RevokedAuthorKeyIDs: revokedAuthorKeyIDs,
 		Catalog:             chosenEntry,
 		Origin:              BundleOriginRegistry,
+		Confirmation:        confirmation,
 	})
 }
 

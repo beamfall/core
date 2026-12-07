@@ -1836,14 +1836,21 @@ function WorkerGrantRow({
 }
 
 function parseRegistryPublicKeys(raw: string): PluginRegistrySourceInput["publicKeys"] | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const eq = trimmed.indexOf("=");
-  if (eq <= 0 || eq === trimmed.length - 1) return undefined;
-  const kid = trimmed.slice(0, eq).trim();
-  const publicKey = trimmed.slice(eq + 1).trim();
-  if (!kid || !publicKey) return undefined;
-  return [{ kid, publicKey }];
+  const parts = raw
+    .split(/[\n,]/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return undefined;
+  const out: NonNullable<PluginRegistryKeyInfo[]> = [];
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    if (eq <= 0 || eq === part.length - 1) return undefined;
+    const kid = part.slice(0, eq).trim();
+    const publicKey = part.slice(eq + 1).trim();
+    if (!kid || !publicKey) return undefined;
+    out.push({ kid, publicKey });
+  }
+  return out;
 }
 
 function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySourceInput {
@@ -1854,8 +1861,10 @@ function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySou
     catalogURL: reg.catalogURL,
     revocationsURL: reg.revocationsURL,
     publicKeys: reg.publicKeys,
+    authorKeys: reg.authorKeys,
     checksVersion: reg.checksVersion,
     allowThirdParty: reg.allowThirdParty,
+    allowUnsigned: reg.allowUnsigned,
     enabled: reg.enabled,
   };
 }
@@ -1871,7 +1880,9 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
   const [newName, setNewName] = useState("");
   const [newURL, setNewURL] = useState("");
   const [newKey, setNewKey] = useState("");
+  const [newAuthorKey, setNewAuthorKey] = useState("");
   const [newAllowThirdParty, setNewAllowThirdParty] = useState(false);
+  const [newAllowUnsigned, setNewAllowUnsigned] = useState(false);
   const [artifact, setArtifact] = useState("");
   const [envelope, setEnvelope] = useState("");
 
@@ -1941,7 +1952,9 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
       name: newName.trim() || id,
       baseURL,
       publicKeys: parseRegistryPublicKeys(newKey),
+      authorKeys: parseRegistryPublicKeys(newAuthorKey),
       allowThirdParty: newAllowThirdParty,
+      allowUnsigned: newAllowUnsigned,
       enabled: true,
     };
     const existing = (registryConfig?.registries ?? [])
@@ -1956,7 +1969,9 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
       setNewName("");
       setNewURL("");
       setNewKey("");
+      setNewAuthorKey("");
       setNewAllowThirdParty(false);
+      setNewAllowUnsigned(false);
       await loadAll(true);
     } catch {
       setActionFailed(true);
@@ -1982,13 +1997,14 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  async function installEntry(entry: PluginCatalogEntryInfo) {
+  async function installEntry(entry: PluginCatalogEntryInfo, confirm?: boolean) {
     setBusy(true);
     setActionFailed(false);
     try {
       await installPluginFromCatalog(entry.pluginID, {
         registryID: entry.registryID,
         version: entry.version,
+        ...(confirm !== undefined ? { confirm } : {}),
       });
       await loadAll(false);
       onChanged();
@@ -2007,6 +2023,7 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
     <section className={`${CARD} p-4`} aria-label={t("pluginCatalogHeading")}>
       <Fieldset title="pluginCatalogHeading" help="pluginCatalogLead">
         <div className="space-y-4">
+          <p className="m-0 text-xs text-muted-foreground">{t("pluginCatalogMobileNotice")}</p>
           {registryConfig?.pendingRestart && (
             <div
               role="status"
@@ -2065,8 +2082,19 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <div className="font-medium">
-                      {reg.name} <span className="text-muted-foreground">({reg.id})</span>
+                    <div className="flex flex-wrap items-center gap-2 font-medium">
+                      <span>
+                        {reg.name} <span className="text-muted-foreground">({reg.id})</span>
+                      </span>
+                      {reg.official !== undefined && (
+                        <StatusChip tone={reg.official ? "green" : "amber"}>
+                          {t(
+                            reg.official
+                              ? "pluginCatalogOfficialBadge"
+                              : "pluginCatalogCommunityBadge",
+                          )}
+                        </StatusChip>
+                      )}
                     </div>
                     <div className="break-all text-muted-foreground">{reg.baseURL}</div>
                   </div>
@@ -2110,16 +2138,33 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
               value={newKey}
               onChange={(e) => setNewKey(e.target.value)}
             />
+            <Input
+              aria-label={t("pluginCatalogAuthorKey")}
+              placeholder={t("pluginCatalogAuthorKey")}
+              value={newAuthorKey}
+              onChange={(e) => setNewAuthorKey(e.target.value)}
+              className="sm:col-span-2"
+            />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-1.5 text-xs">
-              <input
-                type="checkbox"
-                checked={newAllowThirdParty}
-                onChange={(e) => setNewAllowThirdParty(e.target.checked)}
-              />
-              <span>{t("pluginCatalogAllowThirdParty")}</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={newAllowThirdParty}
+                  onChange={(e) => setNewAllowThirdParty(e.target.checked)}
+                />
+                <span>{t("pluginCatalogAllowThirdParty")}</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={newAllowUnsigned}
+                  onChange={(e) => setNewAllowUnsigned(e.target.checked)}
+                />
+                <span>{t("pluginCatalogAllowUnsigned")}</span>
+              </label>
+            </div>
             <Button
               type="button"
               size="sm"
@@ -2145,6 +2190,15 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{entry.pluginID}</span>
                         <span className="text-muted-foreground">{entry.version}</span>
+                        {entry.official !== undefined && (
+                          <StatusChip tone={entry.official ? "green" : "amber"}>
+                            {t(
+                              entry.official
+                                ? "pluginCatalogOfficialBadge"
+                                : "pluginCatalogCommunityBadge",
+                            )}
+                          </StatusChip>
+                        )}
                         {entry.installed && (
                           <StatusChip tone="green">
                             {t("pluginCatalogInstalled", {
@@ -2161,17 +2215,36 @@ function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      {!entry.installed && !entry.staged && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void installEntry(entry)}
-                        >
-                          {t("pluginCatalogInstall")}
-                        </Button>
-                      )}
+                      {!entry.installed &&
+                        !entry.staged &&
+                        (entry.official === false ? (
+                          <ConfirmButton
+                            size="sm"
+                            variant="outline"
+                            label={t("pluginCatalogInstall")}
+                            confirm="pluginCatalogInstallUnsignedConfirm"
+                            disabled={busy}
+                            onConfirm={() =>
+                              runCatalogMutation(() =>
+                                installPluginFromCatalog(entry.pluginID, {
+                                  registryID: entry.registryID,
+                                  version: entry.version,
+                                  confirm: true,
+                                }),
+                              )
+                            }
+                          />
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => void installEntry(entry)}
+                          >
+                            {t("pluginCatalogInstall")}
+                          </Button>
+                        ))}
                       {(entry.installed || entry.staged) && (
                         <ConfirmButton
                           size="sm"

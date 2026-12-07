@@ -123,9 +123,10 @@ func normalizeSemver(version string) string {
 
 // Registry holds the activated bundles for one App instance.
 type Registry struct {
-	bundles  map[ID]Bundle
-	standing map[ID]PluginStanding
-	order    []ID
+	bundles    map[ID]Bundle
+	standing   map[ID]PluginStanding
+	executable map[ID]bool
+	order      []ID
 }
 
 // NewRegistry validates and activates unsigned bundles from the generic
@@ -193,8 +194,9 @@ func newRegistryWithPaths(bundles []Bundle, pathFor func(ID) pluginLoadPath) (*R
 	// the executable-owned set Core ships.
 	normalized := normalizedBundleVersions(bundles)
 	r := &Registry{
-		bundles:  map[ID]Bundle{},
-		standing: map[ID]PluginStanding{},
+		bundles:    map[ID]Bundle{},
+		standing:   map[ID]PluginStanding{},
+		executable: map[ID]bool{},
 	}
 	for _, bundle := range normalized {
 		if err := Validate(bundle); err != nil {
@@ -208,10 +210,14 @@ func newRegistryWithPaths(bundles []Bundle, pathFor func(ID) pluginLoadPath) (*R
 			return nil, fmt.Errorf("clone plugin %q: %w", bundle.ID, err)
 		}
 		scopeBundleCredentialRefs(&owned)
+		path := pathFor(bundle.ID)
 		trust := AssessPluginTrust(nil, nil, PluginTrustRoots{}, nil)
 		r.bundles[bundle.ID] = owned
+		if path == loadPathBuiltin {
+			r.executable[bundle.ID] = true
+		}
 		r.standing[bundle.ID] = PluginStanding{
-			Provenance: derivePluginProvenance(pathFor(bundle.ID), trust.State),
+			Provenance: derivePluginProvenance(path, trust.State),
 			TrustState: trust.State,
 		}
 		r.order = append(r.order, bundle.ID)
@@ -243,6 +249,21 @@ func (r *Registry) Standing(id ID) (PluginStanding, bool) {
 	}
 	standing, ok := r.standing[id]
 	return standing, ok
+}
+
+// IsOfficialSigned reports whether an activated plugin has verified official
+// standing for mobile surfaces: either compiled into the server executable as a
+// first-party builtin, or dynamically installed with verified first-party
+// authorship and registry countersignature.
+func (r *Registry) IsOfficialSigned(id ID) bool {
+	if r == nil {
+		return false
+	}
+	standing, ok := r.standing[id]
+	if !ok || standing.Provenance != ProvenanceFirstParty {
+		return false
+	}
+	return r.executable[id] || standing.TrustState == PluginTrusted
 }
 
 func cloneBundle(bundle Bundle) (Bundle, error) {

@@ -26,3 +26,22 @@ When `--core-only` or `BEAMFALL_CORE_ONLY=true` is enabled, `beamfall` SHALL boo
 
 - **WHEN** `startServer` runs with `CoreOnly: true`
 - **THEN** `app.New` receives `nil` compiled bundles and empty `app.Hooks` without panicking
+
+### Requirement: Non-Official Plugin Server Support
+
+`pluginserver` SHALL accept third-party plugin IDs when explicitly configured (`AllowThirdParty: true` / `--allow-third-party` / `BEAMFALL_PLUGIN_SERVER_ALLOW_THIRD_PARTY`). `AddonManager` SHALL support non-official plugin servers with pinned registry keys (including `/keys.json` discovery), optional community `AuthorKeys`, and explicit operator confirmation (`AllowUnsigned` or per-install `Confirm`) for unsigned artifacts whose SHA-256 matches the verified catalog, while never allowing operator-supplied keys to grant `ProvenanceFirstParty` or override release-bundled trust roots.
+
+#### Scenario: Community-signed and confirmed unsigned addons install from non-official servers without acquiring first-party provenance
+
+- **WHEN** an operator adds a non-official plugin server (`AllowThirdParty: true`) and installs either a community-signed plugin using pinned `AuthorKeys` or an unsigned plugin with explicit confirmation
+- **THEN** the plugin installs cleanly as `Third-Party` / `Trusted` or `Sideloaded` / `Unsigned`, while tampered or unconfirmed unsigned artifacts fail closed and `First-Party` provenance remains unreachable
+
+### Requirement: Signed-Official-Only Mobile Surface Enforcement
+
+`plugin.Registry.IsOfficialSigned(id)` SHALL return `true` only for compiled first-party builtins or dynamically installed plugins with verified `ProvenanceFirstParty` + `PluginTrusted`. `manifest.LibrarySummary` SHALL emit additive `pluginProvenance`, `pluginTrustState`, and `officialSigned` fields for bound libraries, and mobile surfaces SHALL allow only unbound libraries and non-store-sensitive signed official plugins (falling back to the compiled official ID allowlist when older servers omit standing fields), suppressing non-official, third-party, unsigned, and sideloaded libraries, navigation nodes, and detail layouts.
+
+#### Scenario: Non-official or unsigned addon renders on server/web but is suppressed on mobile surfaces
+
+- **WHEN** a library is bound to a non-official third-party or unsigned dynamic plugin
+- **THEN** `LibrarySummary.OfficialSigned` is `false` and mobile surface policies exclude that library, its navigation entries, and its layouts while continuing to admit signed official non-sensitive libraries
+

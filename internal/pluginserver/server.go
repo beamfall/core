@@ -49,6 +49,9 @@ type ServerConfig struct {
 	// Every served catalog and revocation document MUST verify against one of
 	// these keys before it is admitted into memory.
 	TrustedKeys map[string]ed25519.PublicKey
+	// AllowThirdParty permits catalogs served by this instance to admit
+	// non-first-party community plugin IDs (non-official plugin server mode).
+	AllowThirdParty bool
 	// CatalogCacheMaxAge controls Cache-Control max-age on /catalog-index.v2.json.
 	CatalogCacheMaxAge time.Duration
 	// RevocationsCacheMaxAge controls Cache-Control max-age on /revocations.json.
@@ -177,7 +180,12 @@ func (s *Server) Reload() error {
 	if err != nil {
 		return fmt.Errorf("pluginserver: read catalog: %w", err)
 	}
-	parsedCatalog, err := catalogindex.ParseAndVerify(catalogRaw, s.trustedKeys, 0)
+	parsedCatalog, err := catalogindex.ParseAndVerifyWithOptions(
+		catalogRaw,
+		s.trustedKeys,
+		0,
+		catalogindex.VerifyOptions{AllowThirdParty: s.cfg.AllowThirdParty},
+	)
 	if err != nil {
 		return fmt.Errorf("pluginserver: verify catalog: %w", err)
 	}

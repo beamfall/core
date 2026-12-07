@@ -71,7 +71,7 @@ func pluginCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	case "list":
 		return pluginListCommand(args[1:], stdout)
 	case "registry":
-		return pluginRegistryCommand(args[1:], stdout)
+		return pluginRegistryCommand(ctx, args[1:], stdout)
 	case "search":
 		return pluginSearchCommand(ctx, args[1:], stdout)
 	case "install":
@@ -162,8 +162,8 @@ func pluginListCommand(args []string, stdout io.Writer) error {
 		} else if item.HasWASM {
 			runtimeMode = plugin.BFPRuntimeWasmWASIV1
 		}
-		_, err := fmt.Fprintf(stdout, "id=%s version=%s source=%s runtime=%s trust=%s staged=%v\n",
-			item.PluginID, item.Version, kind, runtimeMode, item.TrustState, item.Staged)
+		_, err := fmt.Fprintf(stdout, "id=%s version=%s source=%s runtime=%s trust=%s provenance=%s staged=%v\n",
+			item.PluginID, item.Version, kind, runtimeMode, item.TrustState, item.Provenance, item.Staged)
 		if err != nil {
 			return err
 		}
@@ -171,7 +171,7 @@ func pluginListCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func pluginRegistryCommand(args []string, stdout io.Writer) error {
+func pluginRegistryCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 || helpArg(args[:1]) {
 		_, err := fmt.Fprint(stdout, pluginRegistryHelp)
 		return err
@@ -203,8 +203,8 @@ func pluginRegistryCommand(args []string, stdout io.Writer) error {
 			return err
 		}
 		for _, reg := range cfg.Registries {
-			if _, err := fmt.Fprintf(stdout, "id=%s name=%q url=%s enabled=%v third_party=%v\n",
-				reg.ID, reg.Name, reg.BaseURL, reg.Enabled, reg.AllowThirdParty); err != nil {
+			if _, err := fmt.Fprintf(stdout, "id=%s name=%q url=%s enabled=%v third_party=%v allow_unsigned=%v official=%v\n",
+				reg.ID, reg.Name, reg.BaseURL, reg.Enabled, reg.AllowThirdParty, reg.AllowUnsigned, mgr.IsOfficialRegistry(reg)); err != nil {
 				return err
 			}
 		}
@@ -221,8 +221,11 @@ func pluginRegistryCommand(args []string, stdout io.Writer) error {
 			revocationsURL  string
 			checksVersion   string
 			allowThirdParty bool
+			allowUnsigned   bool
+			fetchKeys       bool
 			disabled        bool
 			keys            registryKeyFlagMap
+			authorKeys      registryKeyFlagMap
 		)
 		fs.StringVar(&dataDir, "data-dir", dataDir, "data directory")
 		fs.StringVar(&id, "id", "", "unique registry identifier")
@@ -232,7 +235,10 @@ func pluginRegistryCommand(args []string, stdout io.Writer) error {
 		fs.StringVar(&revocationsURL, "revocations-url", "", "optional explicit revocations.json URL")
 		fs.StringVar(&checksVersion, "checks-version", "", "optional pinned checks version")
 		fs.Var(&keys, "public-key", "trusted registry public key KID=BASE64_RAW_URL_ED25519_PUBLIC_KEY (repeatable)")
+		fs.Var(&authorKeys, "author-key", "trusted community author public key KID=BASE64_RAW_URL_ED25519_PUBLIC_KEY (repeatable)")
 		fs.BoolVar(&allowThirdParty, "allow-third-party", false, "admit third-party plugin IDs from this registry")
+		fs.BoolVar(&allowUnsigned, "allow-unsigned", false, "admit unsigned bundles matching the verified catalog from this registry")
+		fs.BoolVar(&fetchKeys, "fetch-keys", false, "fetch registry public keys from <url>/keys.json")
 		fs.BoolVar(&disabled, "disabled", false, "add registry in disabled state")
 		if helped, err := parseCommandFlags(fs, args[1:]); err != nil || helped {
 			return err
@@ -240,6 +246,20 @@ func pluginRegistryCommand(args []string, stdout io.Writer) error {
 		mgr, err := openCLIAddonManager(dataDir)
 		if err != nil {
 			return err
+		}
+		if fetchKeys {
+			fetched, err := mgr.FetchRegistryKeys(ctx, baseURL)
+			if err != nil {
+				return err
+			}
+			if keys == nil {
+				keys = make(registryKeyFlagMap, len(fetched))
+			}
+			for kid, encoded := range fetched {
+				if _, exists := keys[kid]; !exists {
+					keys[kid] = encoded
+				}
+			}
 		}
 		cfg, err := mgr.Config()
 		if err != nil {
@@ -255,8 +275,10 @@ func pluginRegistryCommand(args []string, stdout io.Writer) error {
 			CatalogURL:      catalogURL,
 			RevocationsURL:  revocationsURL,
 			PublicKeys:      keys,
+			AuthorKeys:      authorKeys,
 			ChecksVersion:   checksVersion,
 			AllowThirdParty: allowThirdParty,
+			AllowUnsigned:   allowUnsigned,
 			Enabled:         !disabled,
 		}
 		replaced := false
@@ -401,8 +423,8 @@ func pluginSearchCommand(ctx context.Context, args []string, stdout io.Writer) e
 		return enc.Encode(matched)
 	}
 	for _, item := range matched {
-		_, err := fmt.Fprintf(stdout, "registry=%s id=%s version=%s license=%s installed=%v staged=%v\n",
-			item.RegistryID, item.Entry.PluginID, item.Entry.Version, item.Entry.Legal.LicenseExpression, item.Installed, item.Staged)
+		_, err := fmt.Fprintf(stdout, "registry=%s official=%v id=%s version=%s license=%s installed=%v staged=%v\n",
+			item.RegistryID, item.Official, item.Entry.PluginID, item.Entry.Version, item.Entry.Legal.LicenseExpression, item.Installed, item.Staged)
 		if err != nil {
 			return err
 		}
@@ -416,10 +438,12 @@ func pluginInstallCommand(ctx context.Context, args []string, stdout io.Writer) 
 	var (
 		registryID string
 		version    string
+		confirm    bool
 	)
 	fs.StringVar(&dataDir, "data-dir", dataDir, "data directory")
 	fs.StringVar(&registryID, "registry", "", "preferred registry ID")
 	fs.StringVar(&version, "version", "", "optional plugin version")
+	fs.BoolVar(&confirm, "confirm", false, "confirm installing an unsigned plugin from a non-official server")
 	if helped, err := parseCommandFlags(fs, args); err != nil || helped {
 		return err
 	}
@@ -431,12 +455,17 @@ func pluginInstallCommand(ctx context.Context, args []string, stdout io.Writer) 
 	if err != nil {
 		return err
 	}
-	entry, err := mgr.InstallFromCatalog(ctx, registryID, pluginID, version)
+	entry, err := mgr.InstallFromCatalogWithOptions(ctx, plugin.CatalogInstallOptions{
+		RegistryID: registryID,
+		PluginID:   pluginID,
+		Version:    version,
+		Confirm:    confirm,
+	})
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "staged plugin=%s sha256=%s trust=%s (restart server to apply)\n",
-		pluginID, entry.ArtifactSHA256, entry.Trust.State)
+	_, err = fmt.Fprintf(stdout, "staged plugin=%s sha256=%s trust=%s provenance=%s (restart server to apply)\n",
+		pluginID, entry.ArtifactSHA256, entry.Trust.State, entry.Provenance)
 	return err
 }
 

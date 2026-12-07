@@ -28,8 +28,11 @@ type PluginRegistrySourceInfo struct {
 	CatalogURL      string                  `json:"catalogURL,omitempty"`
 	RevocationsURL  string                  `json:"revocationsURL,omitempty"`
 	PublicKeys      []PluginRegistryKeyInfo `json:"publicKeys"`
+	AuthorKeys      []PluginRegistryKeyInfo `json:"authorKeys"`
 	ChecksVersion   string                  `json:"checksVersion,omitempty"`
 	AllowThirdParty bool                    `json:"allowThirdParty"`
+	AllowUnsigned   bool                    `json:"allowUnsigned"`
+	Official        bool                    `json:"official"`
 	Enabled         bool                    `json:"enabled"`
 }
 
@@ -51,6 +54,7 @@ type PluginCatalogEntryInfo struct {
 	DeliveryRef      string `json:"deliveryRef"`
 	ArtifactSHA256   string `json:"artifactSHA256"`
 	License          string `json:"license"`
+	Official         bool   `json:"official"`
 	Installed        bool   `json:"installed"`
 	InstalledVersion string `json:"installedVersion,omitempty"`
 	Staged           bool   `json:"staged"`
@@ -83,6 +87,15 @@ func (h *Handler) requireAddonManager() (*plugin.AddonManager, error) {
 	return h.addonManager, nil
 }
 
+func sortedRegistryKeyInfo(raw map[string]string) []PluginRegistryKeyInfo {
+	keys := make([]PluginRegistryKeyInfo, 0, len(raw))
+	for kid, pub := range raw {
+		keys = append(keys, PluginRegistryKeyInfo{KID: kid, PublicKey: pub})
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].KID < keys[j].KID })
+	return keys
+}
+
 func (h *Handler) registryConfigInfo(mgr *plugin.AddonManager, cfg plugin.RegistryConfig) (PluginRegistryConfigInfo, error) {
 	historyCount, err := mgr.HistoryCount()
 	if err != nil {
@@ -90,20 +103,18 @@ func (h *Handler) registryConfigInfo(mgr *plugin.AddonManager, cfg plugin.Regist
 	}
 	regs := make([]PluginRegistrySourceInfo, 0, len(cfg.Registries))
 	for _, r := range cfg.Registries {
-		keys := make([]PluginRegistryKeyInfo, 0, len(r.PublicKeys))
-		for kid, pub := range r.PublicKeys {
-			keys = append(keys, PluginRegistryKeyInfo{KID: kid, PublicKey: pub})
-		}
-		sort.Slice(keys, func(i, j int) bool { return keys[i].KID < keys[j].KID })
 		regs = append(regs, PluginRegistrySourceInfo{
 			ID:              r.ID,
 			Name:            r.Name,
 			BaseURL:         r.BaseURL,
 			CatalogURL:      r.CatalogURL,
 			RevocationsURL:  r.RevocationsURL,
-			PublicKeys:      keys,
+			PublicKeys:      sortedRegistryKeyInfo(r.PublicKeys),
+			AuthorKeys:      sortedRegistryKeyInfo(r.AuthorKeys),
 			ChecksVersion:   r.ChecksVersion,
 			AllowThirdParty: r.AllowThirdParty,
+			AllowUnsigned:   r.AllowUnsigned,
+			Official:        mgr.IsOfficialRegistry(r),
 			Enabled:         r.Enabled,
 		})
 	}
@@ -160,6 +171,7 @@ func (h *Handler) pluginCatalog(ctx context.Context, req request) (PluginCatalog
 			DeliveryRef:      item.Entry.DeliveryRef,
 			ArtifactSHA256:   item.Entry.ArtifactSHA256,
 			License:          item.Entry.Legal.LicenseExpression,
+			Official:         item.Official,
 			Installed:        item.Installed,
 			InstalledVersion: item.InstalledVersion,
 			Staged:           item.Staged,
@@ -218,6 +230,35 @@ func (h *Handler) setPluginRegistries(ctx context.Context, scope auth.Scope, req
 	return h.registryConfigInfo(mgr, saved)
 }
 
+func parseRegistryKeyVar(raw any, fieldName string) (map[string]string, error) {
+	var keys map[string]string
+	switch rawKeys := raw.(type) {
+	case map[string]any:
+		keys = make(map[string]string, len(rawKeys))
+		for kid, rawVal := range rawKeys {
+			val, _ := rawVal.(string)
+			keys[kid] = val
+		}
+	case []any:
+		keys = make(map[string]string, len(rawKeys))
+		for _, item := range rawKeys {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return nil, clientError(fieldName + " entries must be objects")
+			}
+			kid, _ := entry["kid"].(string)
+			pub, _ := entry["publicKey"].(string)
+			if kid != "" || pub != "" {
+				keys[kid] = pub
+			}
+		}
+	case nil:
+	default:
+		return nil, clientError(fieldName + " must be a map or list")
+	}
+	return keys, nil
+}
+
 func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
 	strField := func(key string) string {
 		s, _ := obj[key].(string)
@@ -230,30 +271,13 @@ func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
 		}
 		return b
 	}
-	var keys map[string]string
-	switch rawKeys := obj["publicKeys"].(type) {
-	case map[string]any:
-		keys = make(map[string]string, len(rawKeys))
-		for kid, rawVal := range rawKeys {
-			val, _ := rawVal.(string)
-			keys[kid] = val
-		}
-	case []any:
-		keys = make(map[string]string, len(rawKeys))
-		for _, item := range rawKeys {
-			entry, ok := item.(map[string]any)
-			if !ok {
-				return plugin.RegistrySource{}, clientError("publicKeys entries must be objects")
-			}
-			kid, _ := entry["kid"].(string)
-			pub, _ := entry["publicKey"].(string)
-			if kid != "" || pub != "" {
-				keys[kid] = pub
-			}
-		}
-	case nil:
-	default:
-		return plugin.RegistrySource{}, clientError("publicKeys must be a map or list")
+	publicKeys, err := parseRegistryKeyVar(obj["publicKeys"], "publicKeys")
+	if err != nil {
+		return plugin.RegistrySource{}, err
+	}
+	authorKeys, err := parseRegistryKeyVar(obj["authorKeys"], "authorKeys")
+	if err != nil {
+		return plugin.RegistrySource{}, err
 	}
 	return plugin.RegistrySource{
 		ID:              strField("id"),
@@ -261,9 +285,11 @@ func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
 		BaseURL:         strField("baseURL"),
 		CatalogURL:      strField("catalogURL"),
 		RevocationsURL:  strField("revocationsURL"),
-		PublicKeys:      keys,
+		PublicKeys:      publicKeys,
+		AuthorKeys:      authorKeys,
 		ChecksVersion:   strField("checksVersion"),
 		AllowThirdParty: boolField("allowThirdParty", false),
+		AllowUnsigned:   boolField("allowUnsigned", false),
 		Enabled:         boolField("enabled", true),
 	}, nil
 }
@@ -279,8 +305,14 @@ func (h *Handler) installPluginFromCatalog(ctx context.Context, scope auth.Scope
 	}
 	registryID := trimmedVariable(req, "registryID")
 	version := trimmedVariable(req, "version")
+	confirm := boolVar(req, "confirm")
 
-	entry, err := mgr.InstallFromCatalog(ctx, registryID, pluginID, version)
+	entry, err := mgr.InstallFromCatalogWithOptions(ctx, plugin.CatalogInstallOptions{
+		RegistryID: registryID,
+		PluginID:   pluginID,
+		Version:    version,
+		Confirm:    confirm,
+	})
 	if err != nil {
 		return PluginInstallResultInfo{}, err
 	}
