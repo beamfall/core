@@ -138,6 +138,7 @@ resolver over `store` typed methods. No `internal/util`, no `internal/model`, no
 | `conformance` | Test-only: conformance suites, committed data files, and wire/route/golden checks | 0016 |
 | `decodeverify` | Decode-verify sampling job service over store/jobs with a consumer-side decode seam | 0009 §9 |
 | `discovery` | LAN/server discovery helpers | 0012 |
+| `exportv1` | Beamfall Export Format v1 validator and deterministic package writer; pure stdlib only | CORE-0374 |
 | `ffmpeg` | The ONE FFmpeg boundary: probe (`ParseProbe` pure), frame grab, sprites, subtitle extract, HLS transcode procs, hw detect, and invocation hardening | 0010, 0012 §10, 0013 §4 |
 | `filmtvintegration` | ORG-52 core-side integration test only (no production code) for Film & TV migration sources now owned by the plugin module | 0028 §6, 0037 §2.1, 0114 |
 | `genassets` | Derivative asset jobs: trickplay sprites, thumbnails, loudness, silence maps, and asset sweeps | 0009, 0013 |
@@ -252,6 +253,7 @@ arch test ever disagree, **the test wins** — the test is the law, this table i
 | `plugin` | `capabilities`, `signatureagility` (package manifests validate capability IDs and may parse the optional signature extension) |
 | `pluginserver` | — (leaf; self-hostable signed plugin registry HTTP server — verifies Schema 2 catalogs, signed monotonic revocations, and SHA-256-checked artifacts under `os.OpenRoot`; stdlib + `plugin-sdk/catalogindex` only) |
 | `producer` | — (leaf; pure capability, lifecycle, quota, binding and publication policy; stdlib only; no worker/filesystem/store adapter) |
+| `exportv1` | — (leaf; Beamfall Export Format v1 validator and deterministic package writer; stdlib only) |
 | `searchquery` | — (leaf; shared raw interactive-search text budget; stdlib only, no catalog or transport dependency) |
 | `web` | — (the `go:embed` shim only) |
 | `streamtoken` | store, auth (auth supplies the verifying `Scope`), serverrole (gates `Issue` on the ADR-0123 §2 / ADR-0129 §1 attached authority face — an attached Origin Node never issues) |

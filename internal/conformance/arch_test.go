@@ -63,6 +63,7 @@ var archWhitelist = map[string][]string{
 	"push":              {},                                                     // leaf; ADR-0039 push primitive — persisting registrar + APNs/FCM/Web-Push dispatcher (owns its store/HTTP/credential seams, no internal deps)
 	"signatureagility":  {},                                                     // leaf; CORE-3810 canonical algorithm-agile signature extension and domain-separated verification primitives
 	"producer":          {},                                                     // leaf; CORE-199 capability-safe producer staging/job/publication policy; pure stdlib with no internal deps
+	"exportv1":          {},                                                     // leaf; CORE-0374 Beamfall Export Format v1 validator and deterministic writer, stdlib only
 	"release":           {"signatureagility"},                                   // supply-chain integrity core (PANEL-11 / ADR-0013 §A) — current ed25519 policy plus the optional CORE-3810 extension format
 	"reveal":            {},
 	"skins":             {},                              // leaf; user-authored color Skins (ADR-0125) — server-side WCAG-2.2 contrast math for hard-role validation, stdlib only, no internal deps
