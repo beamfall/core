@@ -273,7 +273,7 @@ func TestLiveRunStoresUploadsEncrypted(t *testing.T) {
 	}
 	// A restarted encoder re-sends init.mp4: the first copy stays and the run
 	// goes on.
-	if got := f.put(t, liveInitName, []byte("second"), nil); got.status != http.StatusConflict {
+	if got := f.put(t, liveInitName, []byte("second"), nil); got.status != http.StatusNoContent {
 		t.Fatalf("second PUT init: status %d", got.status)
 	}
 	lf, err := f.session.Open(testLiveRung + "/" + liveInitName)
@@ -710,8 +710,8 @@ func TestLiveRunConcurrentSameNameKeepsFirstUpload(t *testing.T) {
 	if status := <-firstDone; status != http.StatusCreated {
 		t.Errorf("first PUT status = %d, want 201", status)
 	}
-	if status := <-secondDone; status != http.StatusConflict {
-		t.Errorf("second PUT status = %d, want 409", status)
+	if status := <-secondDone; status != http.StatusNoContent {
+		t.Errorf("second PUT status = %d, want 204", status)
 	}
 	file, err := f.session.Open(testLiveRung + "/" + liveInitName)
 	if err != nil {
@@ -1024,6 +1024,35 @@ func TestPlainLiveSinkAtomicallyReplacesUnknownDurationPlaylist(t *testing.T) {
 		if err != nil || !bytes.Equal(got, body) {
 			t.Fatalf("playlist = %q, %v; want %q", got, err, body)
 		}
+	}
+}
+
+func TestPlainLiveSinkAtomicallyReplacesInitSegment(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "r"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	session, err := NewPlainLiveSession(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &liveSink{session: session, rung: "r"}
+	publish := func(rename func() error) error { return rename() }
+	for _, body := range [][]byte{[]byte("init-run-1"), []byte("init-run-2")} {
+		if err := sink.upload(liveInitName, bytes.NewReader(body), publish); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "r", liveInitName)) // #nosec G304 -- test-owned temporary directory
+		if err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("init segment = %q, %v; want %q", got, err, body)
+		}
+	}
+	if err := sink.upload("seg00000.m4s", bytes.NewReader([]byte("seg-1")), publish); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.upload("seg00000.m4s", bytes.NewReader([]byte("seg-2")), publish); !errors.Is(err, errUploadExists) {
+		t.Fatalf("duplicate media segment upload = %v, want errUploadExists", err)
 	}
 }
 

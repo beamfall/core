@@ -304,8 +304,9 @@ func (s *LiveSession) put(rel string, body io.Reader, runBytes *int64, admit fun
 }
 
 // replace stores a mutable plaintext upload (the unknown-duration event
-// playlist) through the same bounded writer, then atomically renames it over
-// the previous version. Segment and init files remain first-writer-wins.
+// playlist or a restarted plaintext encoder's init.mp4) through the same
+// bounded writer, then atomically renames it over the previous version. Media
+// segments and encrypted init files remain first-writer-wins.
 func (s *LiveSession) replace(rel string, body io.Reader, runBytes *int64, admit func(int64) error, publish func(func() error) error) error {
 	if !s.plaintext {
 		return errors.New("encderiv: mutable live upload requires a plaintext session")
@@ -541,7 +542,7 @@ func (k *liveSink) upload(name string, body io.Reader, publish func(func() error
 		_, err := io.Copy(io.Discard, body)
 		return err
 	}
-	if name == liveIndexName {
+	if name == liveIndexName || (name == liveInitName && k.session.plaintext) {
 		return k.session.replace(k.rung+"/"+name, body, &k.uploadedBytes, k.admit, publish)
 	}
 	return k.session.put(k.rung+"/"+name, body, &k.uploadedBytes, k.admit, publish)

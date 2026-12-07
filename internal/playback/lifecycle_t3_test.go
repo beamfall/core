@@ -1643,11 +1643,14 @@ case " $* " in
     exit 0 ;;
   *" -version "*) printf '%s\n' 'ffmpeg version T3'; exit 0 ;;
 esac
+case " $* " in
+  *" -i http:"*) : > "$fixture/unexpected-spawn"; exit 1 ;;
+esac
 for arg do output="$arg"; done
 case "$output" in
-  http:*) : > "$fixture/unexpected-spawn"; exit 1 ;;
+  http:*) curl -fsS -X PUT --data-binary init "${output%/*}/init.mp4" >/dev/null || exit 1 ;;
+  *) printf init > "${output%/*}/init.mp4" ;;
 esac
-printf init > "${output%/*}/init.mp4"
 if [ ! -f "$fixture/victim" ]; then
   : > "$fixture/victim"
   exec /bin/sleep 60
