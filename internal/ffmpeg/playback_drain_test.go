@@ -66,9 +66,12 @@ func preparedArtifact(ctx context.Context, s *playback.Sessions, library store.L
 }
 
 type sharedPreparationTranscoder struct {
-	*ffmpeg.Runner
 	resolve func(context.Context, string) bool
 	starts  atomic.Int32
+}
+
+func (*sharedPreparationTranscoder) StartHLS(context.Context, string, string, ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
+	return nil, errors.New("unexpected StartHLS")
 }
 
 func (f *sharedPreparationTranscoder) StartHLSSegments(ctx context.Context, src, dir string, _ int, _ int, _ ffmpeg.Rendition) (*ffmpeg.HLSProcess, error) {
@@ -91,7 +94,7 @@ func TestT4DrainLetsSharedEncoderPreparationContinue(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f := &sharedPreparationTranscoder{Runner: ffmpeg.New(), resolve: func(ctx context.Context, src string) bool {
+			f := &sharedPreparationTranscoder{resolve: func(ctx context.Context, src string) bool {
 				if src == aSrc {
 					ctx = observeLookup(ctx, aWaiting, waitCount)
 				}
