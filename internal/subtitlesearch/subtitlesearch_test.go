@@ -7,17 +7,17 @@ import (
 	"testing"
 )
 
-type stubProvider struct {
+type registryStubProvider struct {
 	id   string
 	body []byte
 }
 
-func (p stubProvider) ID() string                 { return p.id }
-func (p stubProvider) Ready(context.Context) bool { return true }
-func (p stubProvider) Search(context.Context, Query) ([]Result, error) {
+func (p registryStubProvider) ID() string                 { return p.id }
+func (p registryStubProvider) Ready(context.Context) bool { return true }
+func (p registryStubProvider) Search(context.Context, Query) ([]Result, error) {
 	return []Result{{Provider: p.id, FileID: "1", Language: "en"}}, nil
 }
-func (p stubProvider) Download(context.Context, string) ([]byte, error) {
+func (p registryStubProvider) Download(context.Context, string) ([]byte, error) {
 	return p.body, nil
 }
 
@@ -35,17 +35,17 @@ func TestProviderRegistryDefaultsAndCustomRegistration(t *testing.T) {
 		ID:      "OpenSubtitles",
 		Origins: []string{"https://other.example"},
 		New: func(Egress, func(string) (string, error), string) Provider {
-			return stubProvider{id: "opensubtitles"}
+			return registryStubProvider{id: "opensubtitles"}
 		},
 	}); err == nil {
 		t.Fatal("duplicate built-in provider accepted")
 	}
 
 	for _, bad := range []ProviderRegistration{
-		{ID: "", Origins: []string{"https://x.example"}, New: func(Egress, func(string) (string, error), string) Provider { return stubProvider{id: "x"} }},
-		{ID: "-bad", Origins: []string{"https://x.example"}, New: func(Egress, func(string) (string, error), string) Provider { return stubProvider{id: "x"} }},
-		{ID: "bad/slug", Origins: []string{"https://x.example"}, New: func(Egress, func(string) (string, error), string) Provider { return stubProvider{id: "x"} }},
-		{ID: "no-origins", New: func(Egress, func(string) (string, error), string) Provider { return stubProvider{id: "x"} }},
+		{ID: "", Origins: []string{"https://x.example"}, New: func(Egress, func(string) (string, error), string) Provider { return registryStubProvider{id: "x"} }},
+		{ID: "-bad", Origins: []string{"https://x.example"}, New: func(Egress, func(string) (string, error), string) Provider { return registryStubProvider{id: "x"} }},
+		{ID: "bad/slug", Origins: []string{"https://x.example"}, New: func(Egress, func(string) (string, error), string) Provider { return registryStubProvider{id: "x"} }},
+		{ID: "no-origins", New: func(Egress, func(string) (string, error), string) Provider { return registryStubProvider{id: "x"} }},
 		{ID: "no-ctor", Origins: []string{"https://x.example"}},
 	} {
 		if err := reg.Register(bad); err == nil {
@@ -57,7 +57,7 @@ func TestProviderRegistryDefaultsAndCustomRegistration(t *testing.T) {
 		ID:      "subdl-mirror",
 		Origins: []string{" https://api.subdl.example "},
 		New: func(_ Egress, _ func(string) (string, error), _ string) Provider {
-			return stubProvider{id: "subdl-mirror", body: []byte("WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n")}
+			return registryStubProvider{id: "subdl-mirror", body: []byte("WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n")}
 		},
 	}
 	if err := reg.Register(custom); err != nil {
@@ -115,7 +115,7 @@ func TestLooksLikeSubtitleFormats(t *testing.T) {
 		}
 	}
 
-	svc := NewService(stubProvider{id: "custom", body: []byte("<html>oops</html>")})
+	svc := NewService(registryStubProvider{id: "custom", body: []byte("<html>oops</html>")})
 	if _, err := svc.Download(context.Background(), "custom", "1"); !errors.Is(err, ErrNotSubtitle) {
 		t.Fatalf("Download invalid = %v, want ErrNotSubtitle", err)
 	}
