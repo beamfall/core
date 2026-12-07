@@ -28,7 +28,6 @@ interface Manifest {
 // web console cannot yet reach.
 const WEB_PARITY_GAPS = [
   "acceptpendingaitag",
-  "approvepluginpermission",
   "bulkfetchmissingartworkselected",
   "bulkmergeduplicatesselected",
   "bulkrescanunmatchedselected",
@@ -40,7 +39,6 @@ const WEB_PARITY_GAPS = [
   "libraryindexstatus",
   "operatordeleteprofiledata",
   "pendingaitagqueue",
-  "pluginworker",
   "provisionencryptedlibrary",
   "qualitypolicy",
   "registerimportsource",
@@ -53,7 +51,6 @@ const WEB_PARITY_GAPS = [
   "sealencryptedlibrary",
   "setlibraryaiindexing",
   "setlibrarybacking",
-  "setpluginupdatesource",
   "setqbittorrentingest",
   "setqualitypolicy",
   "setscrobbleeligibility",
