@@ -368,6 +368,8 @@ var clientErrorCodes = map[string]ErrorCode{
 	"scan preview token has expired":                                                       ErrorCodeConflict,
 	"sonic analysis is not available on this server":                                       ErrorCodeConflict,
 	"scan preview is stale because the library changed":                                    ErrorCodeConflict,
+	"live page cursor is invalid or stale; restart from the first page":                    ErrorCodeConflict,
+	"watch party join code expired":                                                        ErrorCodeConflict,
 
 	"offline pack job did not produce a pack":    ErrorCodeInternal,
 	"playback rendition cache is not configured": ErrorCodeInternal,
@@ -389,11 +391,17 @@ var clientErrorCodes = map[string]ErrorCode{
 	"original quality is limited to 4 GiB per item; choose high, medium or low quality": ErrorCodeInvalid,
 	"this item has several files; update the app to download it":                        ErrorCodeInvalid,
 	"not a number": ErrorCodeInvalid,
-	"permission is not declared by the active plugin manifest": ErrorCodeInvalid,
-	"pre-authorization applies to managed profiles only":       ErrorCodeInvalid,
-	"required plugin config field cannot be cleared":           ErrorCodeInvalid,
-	"scan root is not a folder":                                ErrorCodeInvalid,
-	"unsupported query":                                        ErrorCodeInvalid,
+	"permission is not declared by the active plugin manifest":               ErrorCodeInvalid,
+	"pre-authorization applies to managed profiles only":                     ErrorCodeInvalid,
+	"required plugin config field cannot be cleared":                         ErrorCodeInvalid,
+	"scan root is not a folder":                                              ErrorCodeInvalid,
+	"unsupported query":                                                      ErrorCodeInvalid,
+	"ifVersion is too long":                                                  ErrorCodeInvalid,
+	"libraryID is too long":                                                  ErrorCodeInvalid,
+	"live page accumulation limit reached; narrow the time or source window": ErrorCodeInvalid,
+	"live page accumulation limit reached; restart with a narrower request":  ErrorCodeInvalid,
+	"live page item exceeds the response byte limit":                         ErrorCodeInvalid,
+	"liveSourceIDs contains an invalid ID":                                   ErrorCodeInvalid,
 }
 
 type clientErrorRule struct {

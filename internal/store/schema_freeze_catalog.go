@@ -192,4 +192,4 @@ package store
 // keyed aliases and a bounded rotation cursor. Both are off query hot paths.
 // Catalog 0162 adds keyset-order indexes for bounded Live Source lineup and
 // guide pages; no stored row shape changes.
-const schemaFreezeCatalogMigrations = 157
+const schemaFreezeCatalogMigrations = 158
