@@ -118,7 +118,7 @@ func TestValidatePackageManifestExtensionsRules(t *testing.T) {
 		Description:        L("Speech to text"),
 		InputFields:        []ConfigFieldSpec{{Name: "language", Type: "text", Label: L("Language")}},
 		OutputFields:       []ConfigFieldSpec{{Name: "transcript", Type: "text", Label: L("Transcript")}},
-		PermissionCeiling:  []string{"read-catalog"},
+		PermissionCeiling:  []string{"status-write"},
 		MaxChildren:        4,
 		MaxPayloadBytes:    32 << 10,
 		CallTimeoutSeconds: 15,
@@ -181,7 +181,7 @@ func TestValidatePackageManifestExtensionsRules(t *testing.T) {
 	t.Run("undeclared permissionCeiling and over-cap bounds rejected", func(t *testing.T) {
 		m := loadTestIntegrationManifest(t)
 		slot := baseSlot
-		slot.PermissionCeiling = []string{"status-write"}
+		slot.PermissionCeiling = []string{"read-catalog"}
 		m.ExtensionPoints = []ExtensionPointSpec{slot}
 		if err := ValidatePackageManifest(m); err == nil {
 			t.Fatal("undeclared permissionCeiling accepted")
@@ -219,7 +219,7 @@ func TestValidatePackageExtensionsCrossManifest(t *testing.T) {
 		APIFloor:           "1.0.0",
 		APICeiling:         "1.5.0",
 		DisplayName:        L("Enrich"),
-		PermissionCeiling:  []string{"read-catalog"},
+		PermissionCeiling:  []string{"status-write"},
 		MaxChildren:        1,
 		MaxPayloadBytes:    16 << 10,
 		CallTimeoutSeconds: 10,
@@ -237,7 +237,7 @@ func TestValidatePackageExtensionsCrossManifest(t *testing.T) {
 			ExtensionPointID:     "enrich",
 			Interface:            "beamfall.media.enrich",
 			InterfaceVersion:     "1.2.0",
-			RequestedPermissions: []string{"read-catalog"},
+			RequestedPermissions: []string{"status-write"},
 			RequiredResources: &ExtensionResourceSpec{
 				CPUUnits: 1, MemoryBytes: 64 << 20, ScratchBytes: 8 << 20, WallTimeSeconds: 5, GPU: "none",
 			},
@@ -259,9 +259,9 @@ func TestValidatePackageExtensionsCrossManifest(t *testing.T) {
 	// Permission escalation beyond parent ceiling
 	badPerm := makeChild("child-perm")
 	badPerm.Permissions = append(badPerm.Permissions, PermissionSpec{
-		Kind: "status-write", Label: L("Status"), Description: L("Status"),
+		Kind: "read-catalog", Label: L("Read catalog"), Description: L("Read catalog"), HighRisk: true,
 	})
-	badPerm.Extends[0].RequestedPermissions = []string{"status-write"}
+	badPerm.Extends[0].RequestedPermissions = []string{"read-catalog"}
 	if err := ValidatePackageExtensions([]PackageManifest{parent, badPerm}); err == nil {
 		t.Fatal("permission escalation above permissionCeiling accepted")
 	}

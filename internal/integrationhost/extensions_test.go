@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/beamfall/core/internal/causation"
-	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -80,6 +79,19 @@ func connectTestWorkerConn(t *testing.T, sup *Supervisor, caps []string) (net.Co
 	var ack negotiationAck
 	if err := json.Unmarshal(ackRaw, &ack); err != nil {
 		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		sup.actionMu.Lock()
+		ready := sup.actionConn != nil
+		sup.actionMu.Unlock()
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for supervisor actionConn readiness")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	return cliConn, ack
 }
@@ -200,7 +212,25 @@ func TestUDSParentCoreChildExtensionRoundTripWithCausationAndAudit(t *testing.T)
 			return
 		}
 		// Child reads catalog over its own UDS connection before answering handle-extension.
-		catResp := callHostFrame(t, childConn, hostRequest{Method: methodReadCatalog})
+		catReqRaw, err := json.Marshal(hostRequest{Method: methodReadCatalog})
+		if err != nil {
+			childErrCh <- err
+			return
+		}
+		if err := writeFrame(childConn, catReqRaw); err != nil {
+			childErrCh <- err
+			return
+		}
+		catRespRaw, err := readFrame(childConn)
+		if err != nil {
+			childErrCh <- err
+			return
+		}
+		var catResp hostResponse
+		if err := json.Unmarshal(catRespRaw, &catResp); err != nil {
+			childErrCh <- err
+			return
+		}
 		if catResp.Err != "" {
 			childErrCh <- errors.New("child read-catalog failed: " + catResp.Err)
 			return

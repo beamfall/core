@@ -933,7 +933,7 @@ func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
 		APIFloor:           "1.0.0",
 		APICeiling:         "2.0.0",
 		DisplayName:        plugin.L("Slot"),
-		PermissionCeiling:  []string{integrationhost.PermReadCatalog},
+		PermissionCeiling:  []string{integrationhost.PermStatusWrite},
 		MaxChildren:        1,
 		MaxPayloadBytes:    4096,
 		CallTimeoutSeconds: 5,
@@ -946,7 +946,7 @@ func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
 		ExtensionPointID:     "slot",
 		Interface:            "beamfall.media.slot",
 		InterfaceVersion:     "1.5.0",
-		RequestedPermissions: []string{integrationhost.PermReadCatalog},
+		RequestedPermissions: []string{integrationhost.PermStatusWrite},
 	}}
 
 	childOverCap := loadManifest("child-overcap")
@@ -955,7 +955,7 @@ func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
 		ExtensionPointID:     "slot",
 		Interface:            "beamfall.media.slot",
 		InterfaceVersion:     "1.5.0",
-		RequestedPermissions: []string{integrationhost.PermReadCatalog},
+		RequestedPermissions: []string{integrationhost.PermStatusWrite},
 	}}
 
 	if err := st.SetIntegrationWorker(ctx, store.IntegrationWorkerRow{
@@ -970,21 +970,21 @@ func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
 			pluginID:    parentManifest.ID,
 			manifest:    parentManifest,
 			hasManifest: true,
-			permissions: []string{integrationhost.PermReadCatalog},
+			permissions: []string{integrationhost.PermStatusWrite},
 		},
 		childValid.ID: {
 			st:          st,
 			pluginID:    childValid.ID,
 			manifest:    childValid,
 			hasManifest: true,
-			permissions: []string{integrationhost.PermReadCatalog, integrationhost.PermStatusWrite},
+			permissions: []string{integrationhost.PermStatusWrite, integrationhost.PermDeclaredOutbound},
 		},
 		childOverCap.ID: {
 			st:          st,
 			pluginID:    childOverCap.ID,
 			manifest:    childOverCap,
 			hasManifest: true,
-			permissions: []string{integrationhost.PermReadCatalog},
+			permissions: []string{integrationhost.PermStatusWrite},
 		},
 	}
 	order := []string{parentManifest.ID, childValid.ID, childOverCap.ID}
@@ -1019,7 +1019,7 @@ func TestWireIntegrationExtensionsAndQuarantine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(declared) != 1 || declared[0] != integrationhost.PermReadCatalog {
-		t.Fatalf("attenuated declared permissions = %v, want [%s]", declared, integrationhost.PermReadCatalog)
+	if len(declared) != 1 || declared[0] != integrationhost.PermStatusWrite {
+		t.Fatalf("attenuated declared permissions = %v, want [%s]", declared, integrationhost.PermStatusWrite)
 	}
 }
