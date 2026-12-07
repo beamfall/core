@@ -694,3 +694,63 @@ func TestWASMProfileIDContextAndConfigLookupEndToEnd(t *testing.T) {
 		t.Fatalf("profile-fallback ParseFilename = (%+v, ok=%v, profile=%q, err=%v)", parsedFallback, ok, lastSeenProfile, err)
 	}
 }
+
+func TestHostConcurrencySemaphoreBoundsExecution(t *testing.T) {
+	if got := LibraryIDFromContext(nil); got != "" {
+		t.Fatalf("LibraryIDFromContext(nil) = %q, want empty", got)
+	}
+	if got := LibraryIDFromContext(WithLibraryID(nil, "lib-7")); got != "lib-7" {
+		t.Fatalf("LibraryIDFromContext = %q, want lib-7", got)
+	}
+
+	ctx := context.Background()
+	bundle := testWASMBundle("conc-test")
+	wasmBytes := compileSamplePluginWASM(t)
+	bfpBytes, err := plugin.BuildBFP(bundle, wasmBytes, []string{"parser", "action"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := plugin.ParseBFP(bfpBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	host, err := NewHost(ctx, HostOptions{
+		Timeout:            2 * time.Second,
+		MaxConcurrentCalls: 1,
+		ConfigLookup: func(callCtx context.Context, _ sdk.ID, _ string) (map[string]string, error) {
+			entered <- struct{}{}
+			<-release
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = host.Close(ctx) }()
+	if err := host.LoadModule(ctx, bundle.ID, pkg.Manifest, pkg.WasmBytes); err != nil {
+		t.Fatal(err)
+	}
+
+	// First call acquires the sole concurrency slot and blocks in ConfigLookup.
+	firstDone := make(chan error, 1)
+	go func() {
+		_, _, callErr := host.ParseFilename(ctx, bundle.ID, "", "/media/First (2025).mkv", sdk.ParseProbe{})
+		firstDone <- callErr
+	}()
+	<-entered
+
+	// Second concurrent call must block on the saturated concurrency semaphore until its context expires.
+	blockedCtx, cancelBlocked := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancelBlocked()
+	_, _, blockedErr := host.ParseFilename(blockedCtx, bundle.ID, "", "/media/Blocked (2025).mkv", sdk.ParseProbe{})
+	close(release)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first call error: %v", err)
+	}
+	if !errors.Is(blockedErr, context.DeadlineExceeded) && !errors.Is(blockedErr, ErrExecutionTimeout) {
+		t.Fatalf("blocked Invoke err = %v, want DeadlineExceeded/ErrExecutionTimeout", blockedErr)
+	}
+}

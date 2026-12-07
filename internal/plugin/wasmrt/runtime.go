@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	defaultTimeout        = 15 * time.Second
-	defaultMaxMemoryPages = 1024 // 64 MiB
-	defaultMaxInputBytes  = 1 << 20
-	defaultMaxOutputBytes = 1 << 20
-	maxStderrBytes        = 16 << 10
+	defaultTimeout            = 15 * time.Second
+	defaultMaxMemoryPages     = 1024 // 64 MiB
+	defaultMaxInputBytes      = 1 << 20
+	defaultMaxOutputBytes     = 1 << 20
+	defaultMaxConcurrentCalls = 8
+	maxStderrBytes            = 16 << 10
 )
 
 var (
@@ -36,6 +37,7 @@ var (
 )
 
 type profileIDContextKey struct{}
+type libraryIDContextKey struct{}
 
 // WithProfileID attaches profileID to ctx so ConfigLookup can resolve
 // profile-scoped config overrides for WASM invocations.
@@ -55,18 +57,37 @@ func ProfileIDFromContext(ctx context.Context) string {
 	return id
 }
 
+// WithLibraryID attaches libraryID to ctx so callers without an explicit library
+// parameter can propagate library-scoped config resolution into WASM invocations.
+func WithLibraryID(ctx context.Context, libraryID string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, libraryIDContextKey{}, libraryID)
+}
+
+// LibraryIDFromContext returns the library ID attached via WithLibraryID, or "".
+func LibraryIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(libraryIDContextKey{}).(string)
+	return id
+}
+
 // ConfigLookup resolves current non-secret effective config for one WASM addon
 // (default < server < library < profile) so console saves propagate without restarting.
 type ConfigLookup func(ctx context.Context, pluginID sdk.ID, libraryID string) (map[string]string, error)
 
 // HostOptions configures resource bounds and config lookup for a WASM host.
 type HostOptions struct {
-	Timeout        time.Duration
-	MaxMemoryPages uint32
-	MaxOutputBytes int
-	MaxInputBytes  int
-	ConfigLookup   ConfigLookup
-	Logger         *slog.Logger
+	Timeout            time.Duration
+	MaxMemoryPages     uint32
+	MaxOutputBytes     int
+	MaxInputBytes      int
+	MaxConcurrentCalls int
+	ConfigLookup       ConfigLookup
+	Logger             *slog.Logger
 }
 
 type loadedModule struct {
@@ -80,6 +101,7 @@ type loadedModule struct {
 type Host struct {
 	rt   wazero.Runtime
 	opts HostOptions
+	sem  chan struct{}
 
 	mu      sync.RWMutex
 	closed  bool
@@ -101,6 +123,9 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 	if opts.MaxInputBytes <= 0 {
 		opts.MaxInputBytes = defaultMaxInputBytes
 	}
+	if opts.MaxConcurrentCalls <= 0 {
+		opts.MaxConcurrentCalls = defaultMaxConcurrentCalls
+	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -116,6 +141,7 @@ func NewHost(ctx context.Context, opts HostOptions) (*Host, error) {
 	return &Host{
 		rt:      rt,
 		opts:    opts,
+		sem:     make(chan struct{}, opts.MaxConcurrentCalls),
 		modules: map[sdk.ID]loadedModule{},
 	}, nil
 }
@@ -295,9 +321,26 @@ func (h *Host) Invoke(
 		return fmt.Errorf("%w: %s requires %q for %s", ErrCapabilityDenied, pluginID, requiredCap, operation)
 	}
 
+	if libraryID == "" {
+		libraryID = LibraryIDFromContext(ctx)
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
+	defer cancel()
+
+	select {
+	case h.sem <- struct{}{}:
+		defer func() { <-h.sem }()
+	case <-callCtx.Done():
+		if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %s %s after %s", ErrExecutionTimeout, pluginID, operation, h.opts.Timeout)
+		}
+		return callCtx.Err()
+	}
+
 	var configVals map[string]string
 	if h.opts.ConfigLookup != nil {
-		configVals, err = h.opts.ConfigLookup(ctx, pluginID, libraryID)
+		configVals, err = h.opts.ConfigLookup(callCtx, pluginID, libraryID)
 		if err != nil {
 			return fmt.Errorf("resolve config for WASM addon %s: %w", pluginID, err)
 		}
@@ -319,9 +362,6 @@ func (h *Host) Invoke(
 	if len(reqBytes) > h.opts.MaxInputBytes {
 		return fmt.Errorf("%w: %d bytes", ErrInputLimitExceeded, len(reqBytes))
 	}
-
-	callCtx, cancel := context.WithTimeout(ctx, h.opts.Timeout)
-	defer cancel()
 
 	stdout := &boundedBuffer{max: h.opts.MaxOutputBytes}
 	stderr := &boundedBuffer{max: maxStderrBytes}
@@ -413,7 +453,7 @@ func (h *Host) ScoreCandidate(ctx context.Context, pluginID sdk.ID, libraryID st
 // RunAction invokes the WASM operator action operation.
 func (h *Host) RunAction(ctx context.Context, pluginID sdk.ID, actionID string, inputs map[string]string) (RunActionResponse, error) {
 	var resp RunActionResponse
-	err := h.Invoke(ctx, pluginID, OpRunAction, "", RunActionRequest{
+	err := h.Invoke(ctx, pluginID, OpRunAction, LibraryIDFromContext(ctx), RunActionRequest{
 		ActionID: actionID,
 		Inputs:   inputs,
 	}, &resp)
@@ -423,7 +463,7 @@ func (h *Host) RunAction(ctx context.Context, pluginID sdk.ID, actionID string, 
 // FormatWebhook invokes the WASM webhook formatter operation.
 func (h *Host) FormatWebhook(ctx context.Context, pluginID sdk.ID, req FormatWebhookRequest) (FormatWebhookResponse, error) {
 	var resp FormatWebhookResponse
-	err := h.Invoke(ctx, pluginID, OpFormatWebhook, "", req, &resp)
+	err := h.Invoke(ctx, pluginID, OpFormatWebhook, LibraryIDFromContext(ctx), req, &resp)
 	return resp, err
 }
 

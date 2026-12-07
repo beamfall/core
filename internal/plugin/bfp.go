@@ -381,6 +381,9 @@ func writeDeterministicZIPEntry(zw *zip.Writer, name string, data []byte) error 
 }
 
 func decodeStrictJSON(raw []byte, dst any) error {
+	if err := RejectDuplicateJSONKeys(raw); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {

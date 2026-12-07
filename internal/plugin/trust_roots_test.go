@@ -329,21 +329,36 @@ func TestDefaultRegistryConfigAndOfficialSignedInstallFromFileRoots(t *testing.T
 		t.Fatal("expected seeded default registry to satisfy IsOfficialRegistry() == true")
 	}
 
-	// Route the official registry URL to our local httptest pluginserver (without
-	// overriding PublicKeys or AuthorKeys) so bundled file roots perform all verification.
-	officialTestSrc := defReg
-	officialTestSrc.BaseURL = srv.URL
-	officialTestSrc.CatalogURL = srv.URL + "/catalog-index.v2.json"
-	officialTestSrc.RevocationsURL = srv.URL + "/revocations.json"
-	if !mgr.IsOfficialRegistry(officialTestSrc) {
-		t.Fatal("expected officialTestSrc to satisfy IsOfficialRegistry() == true")
+	// Changing official URLs to a non-official host must fail IsOfficialRegistry, even
+	// when keeping PublicKeys intact.
+	spoofURLSrc := defReg
+	spoofURLSrc.BaseURL = srv.URL
+	spoofURLSrc.CatalogURL = srv.URL + "/catalog-index.v2.json"
+	spoofURLSrc.RevocationsURL = srv.URL + "/revocations.json"
+	if mgr.IsOfficialRegistry(spoofURLSrc) {
+		t.Fatal("expected modified-URL source to fail IsOfficialRegistry() == false")
 	}
 
-	// Intercept outbound requests in DefaultRegistryConfig shape too via HTTP RoundTripper?
-	// Save officialTestSrc and verify full catalog + signed install + First-Party/Trusted + IsOfficialSigned.
+	// Empty PublicKeys must also fail IsOfficialRegistry on any URL.
+	noKeysSrc := defReg
+	noKeysSrc.PublicKeys = nil
+	if mgr.IsOfficialRegistry(noKeysSrc) {
+		t.Fatal("expected empty-PublicKeys source to fail IsOfficialRegistry() == false")
+	}
+
+	// Route the official registry URL constants through our local httptest pluginserver
+	// so bundled file roots perform all verification against the real official URLs.
+	mgr.SetHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			clone := req.Clone(req.Context())
+			clone.URL.Scheme = "http"
+			clone.URL.Host = strings.TrimPrefix(srv.URL, "http://")
+			return http.DefaultTransport.RoundTrip(clone)
+		}),
+	})
 	if _, err := mgr.SaveConfig(RegistryConfig{
 		SchemaVersion: 1,
-		Registries:    []RegistrySource{officialTestSrc},
+		Registries:    []RegistrySource{defReg},
 	}); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}

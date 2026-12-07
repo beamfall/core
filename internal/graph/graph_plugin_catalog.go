@@ -5,6 +5,7 @@ package graph
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,7 +134,7 @@ func (h *Handler) pluginRegistries(_ context.Context, _ request) (PluginRegistry
 	}
 	cfg, err := mgr.Config()
 	if err != nil {
-		return PluginRegistryConfigInfo{}, err
+		return PluginRegistryConfigInfo{}, pluginCatalogClientError(err)
 	}
 	return h.registryConfigInfo(mgr, cfg)
 }
@@ -149,7 +150,7 @@ func (h *Handler) fetchPluginRegistryKeys(ctx context.Context, req request) ([]P
 	}
 	keys, err := mgr.FetchRegistryKeys(ctx, rawURL)
 	if err != nil {
-		return nil, err
+		return nil, pluginCatalogClientError(err)
 	}
 	return sortedRegistryKeyInfo(keys), nil
 }
@@ -170,11 +171,11 @@ func (h *Handler) pluginCatalog(ctx context.Context, req request) (PluginCatalog
 	}
 	cfg, err := mgr.Config()
 	if err != nil {
-		return PluginCatalogResultInfo{}, err
+		return PluginCatalogResultInfo{}, pluginCatalogClientError(err)
 	}
 	entries, stale, err := mgr.Catalog(ctx, registryID, refresh)
 	if err != nil && len(entries) == 0 {
-		return PluginCatalogResultInfo{}, err
+		return PluginCatalogResultInfo{}, pluginCatalogClientError(err)
 	}
 	wireEntries := make([]PluginCatalogEntryInfo, 0, len(entries))
 	for _, item := range entries {
@@ -208,7 +209,7 @@ func (h *Handler) setPluginRegistries(ctx context.Context, scope auth.Scope, req
 	}
 	cfg, err := mgr.Config()
 	if err != nil {
-		return PluginRegistryConfigInfo{}, err
+		return PluginRegistryConfigInfo{}, pluginCatalogClientError(err)
 	}
 	v := newVars(req)
 	if offline, ok := v.Bool("offlineMode"); ok {
@@ -238,7 +239,7 @@ func (h *Handler) setPluginRegistries(ctx context.Context, scope auth.Scope, req
 	}
 	saved, err := mgr.SaveConfig(cfg)
 	if err != nil {
-		return PluginRegistryConfigInfo{}, clientError(err.Error())
+		return PluginRegistryConfigInfo{}, pluginCatalogClientError(err)
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityConfigUpdate, "plugin_registries", "", ""); err != nil {
 		return PluginRegistryConfigInfo{}, err
@@ -330,7 +331,7 @@ func (h *Handler) installPluginFromCatalog(ctx context.Context, scope auth.Scope
 		Confirm:    confirm,
 	})
 	if err != nil {
-		return PluginInstallResultInfo{}, err
+		return PluginInstallResultInfo{}, pluginCatalogClientError(err)
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {
 		return PluginInstallResultInfo{}, err
@@ -380,7 +381,7 @@ func (h *Handler) sideloadPlugin(ctx context.Context, scope auth.Scope, req requ
 	}
 	entry, err := mgr.Sideload(artifact, envelope, true)
 	if err != nil {
-		return PluginInstallResultInfo{}, err
+		return PluginInstallResultInfo{}, pluginCatalogClientError(err)
 	}
 	var pluginID, ver string
 	for _, item := range mustListInstalledIgnoringError(mgr) {
@@ -422,7 +423,7 @@ func (h *Handler) removeInstalledPlugin(ctx context.Context, scope auth.Scope, r
 		return PluginInstallResultInfo{}, clientError("plugin removal requires confirmation (confirm: true)")
 	}
 	if err := mgr.Remove(plugin.ID(pluginID)); err != nil {
-		return PluginInstallResultInfo{}, err
+		return PluginInstallResultInfo{}, pluginCatalogClientError(err)
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityPluginUninstall, "0", pluginID, ""); err != nil {
 		return PluginInstallResultInfo{}, err
@@ -448,7 +449,7 @@ func (h *Handler) rollbackPlugin(ctx context.Context, scope auth.Scope, req requ
 	}
 	count, err := mgr.Rollback()
 	if err != nil {
-		return PluginInstallResultInfo{}, err
+		return PluginInstallResultInfo{}, pluginCatalogClientError(err)
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin_rollback", strconv.Itoa(count), ""); err != nil {
 		return PluginInstallResultInfo{}, err
@@ -483,4 +484,47 @@ func mustListInstalledIgnoringError(mgr *plugin.AddonManager) []plugin.Installed
 		return nil
 	}
 	return items
+}
+
+func pluginCatalogClientError(err error) error {
+	switch {
+	case errors.Is(err, plugin.ErrOfflineMode):
+		return clientError("plugin remote operation is disabled in offline mode")
+	case errors.Is(err, plugin.ErrRegistryNotFound):
+		return clientError("plugin registry not found")
+	case errors.Is(err, plugin.ErrCatalogEntryNotFound):
+		return clientError("plugin not found in enabled registries")
+	case errors.Is(err, plugin.ErrInventoryNotFound):
+		return clientError("unknown plugin")
+	case errors.Is(err, plugin.ErrInventoryNoHistory):
+		return clientError("no prior plugin inventory snapshot available for rollback")
+	case errors.Is(err, plugin.ErrInventoryConfirmation):
+		return clientError("plugin installation requires explicit confirmation")
+	case errors.Is(err, plugin.ErrInventoryIncompatible):
+		return clientError("plugin does not support this server's plugin SDK")
+	case errors.Is(err, plugin.ErrInventoryIdentity):
+		return clientError("plugin artifact metadata does not match bundle")
+	case errors.Is(err, plugin.ErrArtifactRejected):
+		return clientError("plugin artifact failed verification")
+	case errors.Is(err, plugin.ErrCatalogCorrupt), errors.Is(err, plugin.ErrCatalogRollback):
+		return clientError("plugin catalog failed integrity verification")
+	case errors.Is(err, plugin.ErrRevocationCorrupt), errors.Is(err, plugin.ErrRevocationRollback):
+		return clientError("plugin revocation list failed integrity verification")
+	case errors.Is(err, plugin.ErrInvalidBFP), errors.Is(err, plugin.ErrTamperedBFP), errors.Is(err, plugin.ErrOversizedBFP), errors.Is(err, plugin.ErrInvalidBFPCap):
+		return clientError("invalid plugin package")
+	case errors.Is(err, plugin.ErrInvalidRegistryConfig):
+		return clientError("invalid plugin registry configuration")
+	case errors.Is(err, plugin.ErrInvalidRegistryEndpoint):
+		return clientError("invalid plugin registry URL")
+	case errors.Is(err, plugin.ErrInvalidRegistryKeys):
+		return clientError("invalid plugin registry public keys")
+	case errors.Is(err, plugin.ErrCatalogUnavailable):
+		return clientError("plugin catalog unavailable")
+	case errors.Is(err, plugin.ErrRevocationUnavailable):
+		return clientError("plugin revocation list unavailable")
+	case errors.Is(err, plugin.ErrRegistryUnavailable):
+		return clientError("plugin registry unavailable")
+	default:
+		return err
+	}
 }

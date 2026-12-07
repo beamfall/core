@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -663,6 +664,17 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 		FirstPartyAuthorKeyIDs: map[string]struct{}{officialAuthKeyID: {}},
 	}
 	mgr := NewAddonManager(dataDir, inv, roots)
+	mgr.SetHTTPClient(&http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Host == "registry.beamfall.com" {
+				clone := req.Clone(req.Context())
+				clone.URL.Scheme = "http"
+				clone.URL.Host = strings.TrimPrefix(officialSrv.URL, "http://")
+				return http.DefaultTransport.RoundTrip(clone)
+			}
+			return http.DefaultTransport.RoundTrip(req)
+		}),
+	})
 
 	// Discover community server keys via /keys.json.
 	discoveredKeys, err := mgr.FetchRegistryKeys(ctx, commSrv.URL)
@@ -676,7 +688,7 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 	officialSrc := RegistrySource{
 		ID:            "official",
 		Name:          "Official",
-		BaseURL:       officialSrv.URL,
+		BaseURL:       DefaultOfficialRegistryBaseURL,
 		PublicKeys:    map[string]string{officialRegKeyID: base64.RawURLEncoding.EncodeToString(officialRegPub)},
 		ChecksVersion: checksVersion,
 		Enabled:       true,
@@ -696,6 +708,15 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 	}
 	if mgr.IsOfficialRegistry(communitySrc) {
 		t.Fatal("expected IsOfficialRegistry(communitySrc) == false")
+	}
+	// Arbitrary third-party URL with empty PublicKeys cannot spoof Official: true.
+	if mgr.IsOfficialRegistry(RegistrySource{
+		ID:      "third-party-empty-keys",
+		Name:    "Spoof",
+		BaseURL: commSrv.URL,
+		Enabled: true,
+	}) {
+		t.Fatal("expected arbitrary URL with empty PublicKeys to fail IsOfficialRegistry")
 	}
 
 	// Anti-spoofing: colliding official registry key ID or first-party author key ID must fail closed.
@@ -866,5 +887,169 @@ func TestAddonManagerNonOfficialServerTrustAndMobileStanding(t *testing.T) {
 		if reg.IsOfficialSigned(id) {
 			t.Fatalf("non-official plugin %s must have IsOfficialSigned == false", id)
 		}
+	}
+}
+
+type staticHostIPResolver map[string][]net.IPAddr
+
+func (r staticHostIPResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	return r[host], nil
+}
+
+func TestAddonManagerCustomPublicKeysPreservedWithoutChecksVersion(t *testing.T) {
+	ctx := context.Background()
+	regPub, regPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authPub, authPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revPub, revPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle := inventoryBundle("custom-pinned")
+	bundle.SDKFloor = sdk.Version
+	art := inventoryArtifact(t, bundle)
+	sum := sha256.Sum256(art)
+	hexSum := hex.EncodeToString(sum[:])
+
+	// Sign with custom registry key and custom author key under checks_version "1".
+	envBytes := buildCountersignedEnvelope(t, string(bundle.ID), bundle.Version, hexSum, "custom-auth", authPriv, "custom-reg", regPriv, "1")
+	tamperedEnv := append([]byte(nil), envBytes...)
+	var envMap map[string]any
+	_ = json.Unmarshal(tamperedEnv, &envMap)
+	envMap["registry_countersignature"] = base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))
+	badRegEnv, _ := json.Marshal(envMap)
+
+	catBytes := buildManagerTestCatalog(t, regPriv, "custom-reg", 1, bundle.ID, bundle.Version, "custom.json", hexSum, revPub, revPriv)
+
+	var serveTampered atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/catalog-index.v2.json":
+			_, _ = w.Write(catBytes)
+		case "/artifacts/custom.json":
+			_, _ = w.Write(art)
+		case "/artifacts/custom.json.sig.json":
+			if serveTampered.Load() {
+				_, _ = w.Write(badRegEnv)
+			} else {
+				_, _ = w.Write(envBytes)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	inv, err := OpenInventory(filepath.Join(dataDir, "inv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Empty bundled trust roots (0 ChecksVersions) simulates dev/operator-only setup.
+	mgr := NewAddonManager(dataDir, inv, PluginTrustRoots{})
+	src := RegistrySource{
+		ID:              "custom-ops",
+		Name:            "Custom",
+		BaseURL:         srv.URL,
+		PublicKeys:      map[string]string{"custom-reg": base64.RawURLEncoding.EncodeToString(regPub)},
+		AuthorKeys:      map[string]string{"custom-auth": base64.RawURLEncoding.EncodeToString(authPub)},
+		AllowThirdParty: true,
+		AllowUnsigned:   false,
+		Enabled:         true,
+	}
+
+	_, artifactRoots, err := mgr.rootsForRegistry(src)
+	if err != nil {
+		t.Fatalf("rootsForRegistry: %v", err)
+	}
+	pinned, ok := artifactRoots.Registries["custom-reg"]
+	if !ok || !pinned.PublicKey.Equal(regPub) {
+		t.Fatalf("artifactRoots.Registries missing custom operator PublicKey: %#v", artifactRoots.Registries)
+	}
+
+	if _, err := mgr.SaveConfig(RegistryConfig{SchemaVersion: 1, Registries: []RegistrySource{src}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unpinned checksVersion yields PluginUnrecognized: must reject without confirmation.
+	if _, err := mgr.InstallFromCatalog(ctx, "custom-ops", string(bundle.ID), ""); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginUnrecognized install = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// Forged registry signature must be detected against pinned custom-reg and fail with ErrArtifactRejected even if confirmed.
+	serveTampered.Store(true)
+	if _, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "custom-ops",
+		PluginID:   string(bundle.ID),
+		Confirm:    true,
+	}); !errors.Is(err, ErrArtifactRejected) {
+		t.Fatalf("tampered registry signature with custom PublicKeys = %v, want ErrArtifactRejected", err)
+	}
+
+	// With valid signature and explicit confirmation, operator-pinned custom install succeeds.
+	serveTampered.Store(false)
+	entry, err := mgr.InstallFromCatalogWithOptions(ctx, CatalogInstallOptions{
+		RegistryID: "custom-ops",
+		PluginID:   string(bundle.ID),
+		Confirm:    true,
+	})
+	if err != nil {
+		t.Fatalf("confirmed custom install: %v", err)
+	}
+	if entry.Trust.State != PluginUnrecognized || entry.Provenance != ProvenanceSideloaded {
+		t.Fatalf("entry standing = (%q, %q), want (Unrecognized, Sideloaded)", entry.Trust.State, entry.Provenance)
+	}
+}
+
+func TestAddonManagerDefaultSSRFHygiene(t *testing.T) {
+	ctx := context.Background()
+	inv, err := OpenInventory(filepath.Join(t.TempDir(), "inv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewAddonManager(t.TempDir(), inv, PluginTrustRoots{})
+
+	// Non-HTTP/HTTPS schemes must fail closed.
+	if _, _, err := mgr.downloadBounded(ctx, "file:///etc/passwd", 1024); err == nil {
+		t.Fatal("expected file:// scheme to be rejected")
+	}
+	if _, _, err := mgr.downloadBounded(ctx, "gopher://127.0.0.1:70/1", 1024); err == nil {
+		t.Fatal("expected gopher:// scheme to be rejected")
+	}
+
+	dialFn := safeRegistryDialContext(&net.Dialer{Timeout: time.Second}, staticHostIPResolver{
+		"metadata.internal": {{IP: net.ParseIP("169.254.169.254")}},
+		"linklocal6.test":   {{IP: net.ParseIP("fe80::1")}},
+		"ec2v6.test":        {{IP: net.ParseIP("fd00:ec2::254")}},
+	})
+	for _, blocked := range []string{
+		"169.254.169.254:80",
+		"[::ffff:169.254.169.254]:80",
+		"[fe80::1]:80",
+		"[fd00:ec2::254]:80",
+		"0.0.0.0:80",
+		"metadata.internal:80",
+		"linklocal6.test:80",
+		"ec2v6.test:80",
+	} {
+		if conn, err := dialFn(ctx, "tcp", blocked); err == nil {
+			_ = conn.Close()
+			t.Fatalf("expected SSRF dialer to block %s", blocked)
+		}
+	}
+
+	// Redirect responses must never be followed and httptest loopback remains reachable.
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data/", http.StatusFound)
+	}))
+	defer redirectSrv.Close()
+	if _, status, err := mgr.downloadBounded(ctx, redirectSrv.URL+"/keys.json", 1024); err != nil || status != http.StatusFound {
+		t.Fatalf("redirect response = (%d, %v), want (302, nil) without following redirect", status, err)
 	}
 }

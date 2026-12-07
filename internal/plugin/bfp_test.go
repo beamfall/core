@@ -233,3 +233,31 @@ func TestBFPManifestScorerThresholdValidation(t *testing.T) {
 		t.Fatalf("ParseBFP(scorer_threshold=1.5) = %v, want ErrInvalidBFP", err)
 	}
 }
+
+func TestParseBFPRejectsDuplicateJSONKeys(t *testing.T) {
+	bundle := sampleBFPBundle()
+	archive, err := BuildBFP(bundle, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dupManifest := rewriteZIPForTest(t, archive, func(name string, data []byte) (string, []byte) {
+		if name == BFPManifestPath {
+			return name, []byte(`{"formatVersion":1,"formatVersion":1,"pluginID":"demo-addon","version":"1.2.3","runtime":"declarative"}`)
+		}
+		return name, data
+	}, "", nil)
+	if _, err := ParseBFP(dupManifest); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("ParseBFP(duplicate manifest key) = %v, want ErrInvalidBFP", err)
+	}
+
+	dupBundle := rewriteZIPForTest(t, archive, func(name string, data []byte) (string, []byte) {
+		if name == BFPBundlePath {
+			return name, []byte(`{"ID":"demo-addon","ID":"demo-addon","Version":"1.2.3"}`)
+		}
+		return name, data
+	}, "", nil)
+	if _, err := ParseBFP(dupBundle); !errors.Is(err, ErrInvalidBFP) {
+		t.Fatalf("ParseBFP(duplicate bundle key) = %v, want ErrInvalidBFP", err)
+	}
+}

@@ -50,9 +50,17 @@ func TestFetchPluginRegistryKeys(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"keys": map[string]string{
-				"key-b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-				"key-a": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+			"keys": []map[string]string{
+				{
+					"key_id":     "key-b",
+					"algorithm":  "Ed25519",
+					"public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+				},
+				{
+					"key_id":     "key-a",
+					"algorithm":  "Ed25519",
+					"public_key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+				},
 			},
 		})
 	}))
@@ -68,5 +76,56 @@ func TestFetchPluginRegistryKeys(t *testing.T) {
 	mustUnmarshal(t, data["fetchPluginRegistryKeys"], &keys)
 	if len(keys) != 2 || keys[0].KID != "key-a" || keys[1].KID != "key-b" {
 		t.Fatalf("fetchPluginRegistryKeys = %#v, want sorted [key-a key-b]", keys)
+	}
+}
+
+func TestPluginCatalogDomainErrorsAndAgentTokenDenial(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	inv, err := plugin.OpenInventory(filepath.Join(t.TempDir(), "inventory"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := plugin.NewAddonManager(t.TempDir(), inv, plugin.PluginTrustRoots{})
+	handler.SetAddonManager(mgr)
+	openManagerAdminSession(t, st)
+
+	// Invalid registry config returns sanitized client error without internal paths.
+	_, errs := post(t, handler,
+		`{"query":"mutation S($registries:[PluginRegistryInput!]){ setPluginRegistries(registries:$registries){ offlineMode } }","variables":{"registries":[{"id":"bad id","name":"Bad","baseURL":"https://registry.example"}]}}`,
+		authorizeManager)
+	if len(errs) == 0 || errs[0].Message != "invalid plugin registry configuration" {
+		t.Fatalf("invalid setPluginRegistries errs = %#v", errs)
+	}
+
+	// Unknown plugin removal maps to sanitized client error.
+	_, errs = post(t, handler,
+		`{"query":"mutation R($id:String!,$confirm:Boolean!){ removeInstalledPlugin(pluginID:$id,confirm:$confirm){ pluginID } }","variables":{"id":"nonexistent","confirm":true}}`,
+		authorizeManager)
+	if len(errs) == 0 || errs[0].Message != "unknown plugin" {
+		t.Fatalf("unknown removeInstalledPlugin errs = %#v", errs)
+	}
+
+	// Rollback with empty history maps to sanitized client error.
+	_, errs = post(t, handler,
+		`{"query":"mutation B($confirm:Boolean!){ rollbackPlugin(confirm:$confirm){ version } }","variables":{"confirm":true}}`,
+		authorizeManager)
+	if len(errs) == 0 || errs[0].Message != "no prior plugin inventory snapshot available for rollback" {
+		t.Fatalf("empty rollbackPlugin errs = %#v", errs)
+	}
+
+	// Verify agent tokens are denied all 7 plugin catalog/outbound operations.
+	for _, field := range []string{
+		"installpluginfromcatalog",
+		"sideloadplugin",
+		"removeinstalledplugin",
+		"rollbackplugin",
+		"setpluginregistries",
+		"setpluginoutboundorigin",
+		"fetchpluginregistrykeys",
+	} {
+		if !agentTokenDenied[field] {
+			t.Errorf("agentTokenDenied missing %q", field)
+		}
 	}
 }

@@ -423,3 +423,26 @@ func TestOIDCAdminLinkUnlinkAndSignInFlow(t *testing.T) {
 		t.Fatalf("browser success callback missing session cookie")
 	}
 }
+
+func TestOIDCStateCookiePathHonorsBaseURL(t *testing.T) {
+	rootReq := httptest.NewRequest(http.MethodPost, "/api/web/oidc/start", nil)
+	if got := oidcStateCookiePath(rootReq); got != "/api/web/oidc" {
+		t.Fatalf("oidcStateCookiePath(no baseURL) = %q, want /api/web/oidc", got)
+	}
+
+	base, err := parseBaseURL("https://media.example/beamfall")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefixedReq := rootReq.WithContext(contextWithBaseURL(rootReq, base))
+	if got := oidcStateCookiePath(prefixedReq); got != "/beamfall/api/web/oidc" {
+		t.Fatalf("oidcStateCookiePath(with baseURL) = %q, want /beamfall/api/web/oidc", got)
+	}
+
+	rec := httptest.NewRecorder()
+	clearOIDCStateCookie(rec, prefixedReq)
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Path != "/beamfall/api/web/oidc" {
+		t.Fatalf("clearOIDCStateCookie cookies = %#v, want Path=/beamfall/api/web/oidc", cookies)
+	}
+}

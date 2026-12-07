@@ -130,19 +130,11 @@ func NewRevocationConsumer(revocationsURL, cachePath string, roots PluginTrustRo
 	if err != nil {
 		return nil, err
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &RevocationConsumer{
 		url:       cleaned,
 		cachePath: cachePath,
 		roots:     roots,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		client:    newSafeRegistryHTTPClient(10 * time.Second),
 	}, nil
 }
 

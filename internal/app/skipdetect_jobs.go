@@ -36,6 +36,7 @@ type skipDetectionJobs struct {
 // validation; absence or rejection remains inert and enumerates no Media.
 func configureSkipDetectionJobs(
 	dataDir string,
+	trustRoots plugin.PluginTrustRoots,
 	st *store.Store,
 	extractor *ffmpeg.Runner,
 	registry *jobs.Registry,
@@ -49,7 +50,7 @@ func configureSkipDetectionJobs(
 	video.AddSegmentDetectors(detectors...)
 	registry.Register(skipdetect.SweepJobKind, governedSweep(resourceGovernor, logger, skipdetect.SweepHandler(video)))
 
-	projection, err := loadAudioAdProjection(filepath.Join(dataDir, "models", audioAdModelDirectory))
+	projection, err := loadAudioAdProjection(filepath.Join(dataDir, "models", audioAdModelDirectory), trustRoots)
 	if err != nil {
 		registerAudioAdHandlers(registry, resourceGovernor, nil)
 		if errors.Is(err, os.ErrNotExist) {
@@ -86,14 +87,10 @@ func registerAudioAdHandlers(registry *jobs.Registry, resourceGovernor *governor
 	registry.Register(skipdetect.AudioAdJobKind, governedGeneration(resourceGovernor, child))
 }
 
-func loadAudioAdProjection(root string) (integrationhost.ModelProjection, error) {
-	roots, err := plugin.DefaultTrustRoots()
-	if err != nil {
-		return integrationhost.ModelProjection{}, err
-	}
+func loadAudioAdProjection(root string, trustRoots plugin.PluginTrustRoots) (integrationhost.ModelProjection, error) {
 	loader, err := integrationhost.NewModelLoader(integrationhost.ModelRuntime{
 		Version: skipdetect.AudioAdRuntimeVersion, FeatureSetVersion: ffmpeg.AudioAdFeatureSetVersion,
-	}, roots, nil)
+	}, trustRoots, nil)
 	if err != nil {
 		return integrationhost.ModelProjection{}, err
 	}

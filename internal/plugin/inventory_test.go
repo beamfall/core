@@ -680,3 +680,52 @@ func TestInventoryZeroCompiledBundlesLoadsDynamicBFP(t *testing.T) {
 		t.Fatalf("expected 0 builtin IDs, got %v", builtins.IDs())
 	}
 }
+
+func TestInventoryRequireStageConfirmationNonTrustedStates(t *testing.T) {
+	bundle := inventoryBundle("unrecognized-stage")
+	inv, err := OpenInventory(filepath.Join(t.TempDir(), "inv"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. PluginUnrecognized (unknown author root) must reject without explicit confirmation.
+	unrecognizedReq := signedRegistryRequest(t, bundle, false)
+	delete(unrecognizedReq.Roots.Authors, "author-test")
+	if _, err := inv.Stage(unrecognizedReq); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginUnrecognized Stage = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// 2. PluginRevoked must reject when unconfirmed in requireStageConfirmation.
+	revokedReq := signedRegistryRequest(t, bundle, false)
+	revokedReq.RevokedAuthorKeyIDs = []string{"author-test"}
+	if _, err := inv.Stage(revokedReq); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginRevoked Stage = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// 3. PluginTampered must reject when unconfirmed in requireStageConfirmation.
+	tamperedReq := signedRegistryRequest(t, bundle, false)
+	tamperedReq.Envelope = []byte(`{"bad":true}`)
+	if _, err := inv.Stage(tamperedReq); !errors.Is(err, ErrInventoryConfirmation) {
+		t.Fatalf("unconfirmed PluginTampered Stage = %v, want ErrInventoryConfirmation", err)
+	}
+
+	// 4. Trusted registry bundle succeeds without confirmation; confirmed Unrecognized succeeds as Sideloaded.
+	trustedReq := signedRegistryRequest(t, bundle, false)
+	if _, err := inv.Stage(trustedReq); err != nil {
+		t.Fatalf("trusted Stage: %v", err)
+	}
+
+	unrecognizedReq.Confirmation = &StageConfirmation{
+		Origin:         BundleOriginRegistry,
+		PluginID:       bundle.ID,
+		Version:        bundle.Version,
+		ArtifactSHA256: artifactDigest(unrecognizedReq.Artifact),
+	}
+	staged, err := inv.Stage(unrecognizedReq)
+	if err != nil {
+		t.Fatalf("confirmed PluginUnrecognized Stage: %v", err)
+	}
+	if staged.Trust.State != PluginUnrecognized || staged.Provenance != ProvenanceSideloaded {
+		t.Fatalf("staged standing = (%q, %q), want (Unrecognized, Sideloaded)", staged.Trust.State, staged.Provenance)
+	}
+}

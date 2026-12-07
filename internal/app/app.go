@@ -422,6 +422,20 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		_ = st.Close()
 		return nil, err
 	}
+	wasmOwned := true
+	defer func() {
+		if !wasmOwned {
+			return
+		}
+		if wasmConfigUnsub != nil {
+			wasmConfigUnsub()
+		}
+		if wasmHost != nil {
+			if closeErr := wasmHost.Close(context.Background()); closeErr != nil {
+				resultErr = errors.Join(resultErr, closeErr)
+			}
+		}
+	}()
 	var mediaFieldSearchPolicies []store.MediaFieldSearchPolicy
 	for _, id := range plugins.IDs() {
 		bundle, _ := plugins.Bundle(id)
@@ -656,7 +670,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if sonic := activeSonicAnalyzer(executablePlugins, hooks.SonicAnalyzers, cfg, logger); sonic != nil {
 		assetService.SetSonicAnalysis(ffmpegRunner, sonic)
 	}
-	skipDetection := configureSkipDetectionJobs(cfg.DataDir, st, ffmpegRunner, jobRegistry, resourceGovernor, jobWake, logger, activeSkipDetectors(executablePlugins, hooks.SkipDetectors)...)
+	skipDetection := configureSkipDetectionJobs(cfg.DataDir, trustRoots, st, ffmpegRunner, jobRegistry, resourceGovernor, jobWake, logger, activeSkipDetectors(executablePlugins, hooks.SkipDetectors)...)
 	// Manual identification uses the hardened scrape engine. Local image
 	// metadata is plugin hook code, wired below by Library plugin ID.
 	// Scraper credentials: the owner's saved secrets, then any defaults an
@@ -1783,7 +1797,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 			RedirectURL:           cfg.OIDC.RedirectURL,
 			Scopes:                cfg.OIDC.Scopes,
 			AllowInsecureLoopback: cfg.OIDC.AllowInsecureLoopback,
-		}, cfg.OIDC.ProviderName, st, nil, nil)
+		}, cfg.OIDC.ProviderName, st, oidc.NewHTTPClient(cfg.OIDC.AllowInsecureLoopback), nil)
 		if err != nil {
 			return nil, fmt.Errorf("configure OIDC: %w", err)
 		}
@@ -1848,6 +1862,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	proxyTeeOwned = false
 	watcherOwned = false
 	sessionsAndStoreOwned = false
+	wasmOwned = false
 	return app, nil
 }
 

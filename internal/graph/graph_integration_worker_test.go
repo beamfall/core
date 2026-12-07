@@ -421,3 +421,97 @@ func TestDeclaredDormantLifecycleActionsFailExplicitly(t *testing.T) {
 		}
 	}
 }
+
+type fakeWASMActionRunner struct {
+	fakeActionRunner
+	wasmPlugins map[string]bool
+	lastInputs  map[string]string
+}
+
+func (f *fakeWASMActionRunner) HasWASMActionProvider(pluginID string) bool {
+	return f.wasmPlugins[pluginID]
+}
+
+func (f *fakeWASMActionRunner) RunActionWithInputs(_ context.Context, pluginID, actionID string, inputs map[string]string) error {
+	f.pluginID = pluginID
+	f.actionID = actionID
+	f.lastInputs = inputs
+	f.calls++
+	return nil
+}
+
+func TestWASMBundleDescriptorActionAndInputValidation(t *testing.T) {
+	st := storetest.Open(t)
+	minCount := 1.0
+	maxCount := 10.0
+	wasmBundle := plugin.Bundle{
+		ID:      "wasm-action-demo",
+		Version: "1.0.0",
+		Permissions: []plugin.PermissionSpec{
+			{Kind: "declared-outbound", Reason: plugin.L("Need outbound")},
+		},
+		Actions: []plugin.ActionSpec{
+			{
+				ID:                  "sync-now",
+				Label:               plugin.L("Sync Now"),
+				Risk:                "low",
+				RequiredPermissions: []string{"declared-outbound"},
+				InputFields: []plugin.ConfigFieldSpec{
+					{Name: "limit", Type: "number", Label: plugin.L("Limit"), Min: &minCount, Max: &maxCount, Required: true},
+					{Name: "tag", Type: "text", Label: plugin.L("Tag"), Pattern: `^[a-z]+$`, MaxLength: 8},
+				},
+			},
+		},
+	}
+	reg, err := plugin.NewRegistry([]plugin.Bundle{wasmBundle}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := newTestHandlerWithStore(st)
+	handler.SetPlugins(reg)
+	runner := &fakeWASMActionRunner{wasmPlugins: map[string]bool{"wasm-action-demo": true}}
+	handler.SetIntegrationActionRunner(runner)
+
+	if err := st.SetPluginGrant(context.Background(), store.PluginGrantRow{
+		PluginID: "wasm-action-demo",
+		Kind:     "declared-outbound",
+		Approved: true,
+	}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	openManagerAdminSession(t, st)
+
+	// Out-of-range numeric input and non-matching pattern must fail via ValidateConfigFieldValue.
+	_, errs := post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":99}}}`,
+		authorizeManager)
+	if len(errs) == 0 || runner.calls != 0 {
+		t.Fatalf("expected limit > max to be rejected, got errs=%#v calls=%d", errs, runner.calls)
+	}
+	_, errs = post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":5,"tag":"BAD_123"}}}`,
+		authorizeManager)
+	if len(errs) == 0 || runner.calls != 0 {
+		t.Fatalf("expected invalid pattern to be rejected, got errs=%#v calls=%d", errs, runner.calls)
+	}
+
+	// Valid WASM descriptor action dispatches via consoleManagedBundle fallback.
+	_, errs = post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":5,"tag":"ok"}}}`,
+		authorizeManager)
+	if len(errs) != 0 {
+		t.Fatalf("valid WASM action errs = %#v", errs)
+	}
+	if runner.calls != 1 || runner.actionID != "sync-now" || runner.lastInputs["limit"] != "5" || runner.lastInputs["tag"] != "ok" {
+		t.Fatalf("runner = %+v", runner)
+	}
+
+	// Non-WASM active bundle without a verified worker manifest must still fail closed.
+	runner.wasmPlugins["wasm-action-demo"] = false
+	_, errs = post(t, handler,
+		`{"query":"mutation R($pluginID:String!,$action:String!,$actionID:String,$inputs:JSON){ runPluginLifecycleAction(pluginID:$pluginID,action:$action,actionID:$actionID,inputs:$inputs){ pluginID } }","variables":{"pluginID":"wasm-action-demo","action":"run-action","actionID":"sync-now","inputs":{"limit":5}}}`,
+		authorizeManager)
+	if len(errs) == 0 {
+		t.Fatal("expected non-WASM bundle without worker manifest to be rejected")
+	}
+}

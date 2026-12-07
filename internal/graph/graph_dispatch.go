@@ -301,6 +301,13 @@ var agentTokenDenied = map[string]bool{
 	"setjellyfincompat":           true,
 	"setprofileintegrationsignin": true,
 	"createjellyfincompatkey":     true,
+	"installpluginfromcatalog":    true,
+	"sideloadplugin":              true,
+	"removeinstalledplugin":       true,
+	"rollbackplugin":              true,
+	"setpluginregistries":         true,
+	"setpluginoutboundorigin":     true,
+	"fetchpluginregistrykeys":     true,
 }
 
 // sessionOnlyReads are admin reads no token tier may run: the Console's

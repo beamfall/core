@@ -15,6 +15,7 @@ import (
 	"github.com/beamfall/core/internal/auth"
 	"github.com/beamfall/core/internal/integrationhost"
 	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/plugin/wasmrt"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -522,13 +523,40 @@ func (h *Handler) appendIntegrationActivity(ctx context.Context, scope auth.Scop
 
 const actionPluginRunAction = "plugin.run_action"
 
+type wasmActionCapabilityChecker interface {
+	HasWASMActionProvider(pluginID string) bool
+}
+
 func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scope, pluginID, actionID string, rawInputs map[string]any) error {
-	manifest, manifestBinding, err := h.verifiedWorkerManifest(ctx, pluginID)
-	if err != nil {
-		return clientError("verified active plugin manifest is unavailable")
+	var (
+		actions         []plugin.ActionSpec
+		manifestBinding string
+		isWorker        bool
+	)
+	manifest, binding, err := h.verifiedWorkerManifest(ctx, pluginID)
+	if err == nil {
+		actions = manifest.Actions
+		manifestBinding = binding
+		isWorker = true
+	} else {
+		wasmChecker, hasChecker := h.integrationActionRunner.(wasmActionCapabilityChecker)
+		if !hasChecker || !wasmChecker.HasWASMActionProvider(pluginID) {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		if _, incompat := h.incompatiblePlugin(plugin.ID(pluginID)); incompat || h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		if _, active := h.plugins.Bundle(plugin.ID(pluginID)); !active {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		bundle, ok := h.consoleManagedBundle(plugin.ID(pluginID))
+		if !ok {
+			return clientError("verified active plugin manifest is unavailable")
+		}
+		actions = bundle.Actions
 	}
 	var spec plugin.ActionSpec
-	for _, action := range manifest.Actions {
+	for _, action := range actions {
 		if action.ID == actionID {
 			spec = action
 			break
@@ -550,7 +578,7 @@ func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scop
 		if !grant.Approved {
 			continue
 		}
-		if integrationhost.IsHighRisk(grant.Kind) {
+		if isWorker && integrationhost.IsHighRisk(grant.Kind) {
 			binding, ok, bindingErr := integrationhost.GrantApprovalBinding(h.store.IntegrationArtifactRoot(), pluginID, grant.Kind)
 			if bindingErr != nil || !ok || binding != manifestBinding {
 				continue
@@ -565,6 +593,9 @@ func (h *Handler) runPluginDescriptorAction(ctx context.Context, scope auth.Scop
 		if !approved[kind] {
 			return clientError(fmt.Sprintf("permission %s is not approved", kind))
 		}
+	}
+	if scope.ProfileID != "" {
+		ctx = wasmrt.WithProfileID(ctx, scope.ProfileID)
 	}
 	if len(encodedInputs) > 0 {
 		if ir, ok := h.integrationActionRunner.(integrationhost.ActionInputRunner); ok {
@@ -598,11 +629,17 @@ func encodeActionInputs(spec plugin.ActionSpec, rawInputs map[string]any) (map[s
 		if err != nil {
 			return nil, err
 		}
+		if err := plugin.ValidateConfigFieldValue(field, val); err != nil {
+			return nil, clientError(err.Error())
+		}
 		encoded[name] = val
 	}
 	for _, f := range spec.InputFields {
 		if val, provided := encoded[f.Name]; !provided || strings.TrimSpace(val) == "" {
 			if f.Default != "" {
+				if err := plugin.ValidateConfigFieldValue(f, f.Default); err != nil {
+					return nil, clientError(err.Error())
+				}
 				encoded[f.Name] = f.Default
 			} else if f.Required {
 				return nil, clientError(f.Name + " is required")

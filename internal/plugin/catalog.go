@@ -63,20 +63,12 @@ func NewCatalogConsumerForURLWithOptions(catalogURL, cachePath string, roots Plu
 }
 
 func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots, opts catalogindex.VerifyOptions) *CatalogConsumer {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
 	return &CatalogConsumer{
 		url:        catalogURL,
 		cachePath:  cachePath,
 		roots:      roots,
 		verifyOpts: opts,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		client:     newSafeRegistryHTTPClient(10 * time.Second),
 	}
 }
 
@@ -151,6 +143,13 @@ func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
 }
 
 func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
+	parsedURL, err := url.Parse(c.URL())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+	}
+	if scheme := strings.ToLower(parsedURL.Scheme); scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrCatalogUnavailable, parsedURL.Scheme)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
@@ -176,23 +175,23 @@ func (c *CatalogConsumer) fetch(ctx context.Context) ([]byte, error) {
 func validateRegistryEndpointURL(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", errors.New("registry endpoint URL is required")
+		return "", fmt.Errorf("%w: registry endpoint URL is required", ErrInvalidRegistryEndpoint)
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return "", fmt.Errorf("invalid registry endpoint URL: %w", err)
+		return "", fmt.Errorf("%w: invalid registry endpoint URL: %v", ErrInvalidRegistryEndpoint, err)
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return "", fmt.Errorf("unsupported registry endpoint scheme %q", parsed.Scheme)
+		return "", fmt.Errorf("%w: unsupported registry endpoint scheme %q", ErrInvalidRegistryEndpoint, parsed.Scheme)
 	}
 	if parsed.Host == "" {
-		return "", errors.New("registry endpoint URL requires a host")
+		return "", fmt.Errorf("%w: registry endpoint URL requires a host", ErrInvalidRegistryEndpoint)
 	}
 	if parsed.User != nil {
-		return "", errors.New("registry endpoint URL must not carry credentials")
+		return "", fmt.Errorf("%w: registry endpoint URL must not carry credentials", ErrInvalidRegistryEndpoint)
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", errors.New("registry endpoint URL must not carry query or fragment")
+		return "", fmt.Errorf("%w: registry endpoint URL must not carry query or fragment", ErrInvalidRegistryEndpoint)
 	}
 	return parsed.String(), nil
 }

@@ -52,6 +52,9 @@ func initWASMHost(
 			if !ok {
 				return nil, nil
 			}
+			if libraryID == "" {
+				libraryID = wasmrt.LibraryIDFromContext(callCtx)
+			}
 			profileID := wasmrt.ProfileIDFromContext(callCtx)
 			srvVals, libVals, profVals, err := st.EffectivePluginConfigValues(callCtx, string(pluginID), libraryID, profileID)
 			if err != nil {
@@ -200,7 +203,11 @@ func (w *wasmWebhookFormatter) Format() webhook.Format {
 }
 
 func (w *wasmWebhookFormatter) Render(ep webhook.Endpoint, n webhook.Notification) (webhook.RenderedRequest, error) {
-	resp, err := w.host.FormatWebhook(context.Background(), w.pluginID, wasmrt.FormatWebhookRequest{
+	ctx := context.Background()
+	if n.AggregateType == "library" && n.AggregateID != "" {
+		ctx = wasmrt.WithLibraryID(ctx, n.AggregateID)
+	}
+	resp, err := w.host.FormatWebhook(ctx, w.pluginID, wasmrt.FormatWebhookRequest{
 		Event: n.Kind,
 		Title: n.Title,
 		Payload: map[string]any{
@@ -256,6 +263,10 @@ type compositeActionRunner struct {
 	wasm     *wasmrt.Host
 	fallback integrationhost.ActionRunner
 	logger   *slog.Logger
+}
+
+func (r *compositeActionRunner) HasWASMActionProvider(pluginID string) bool {
+	return r != nil && r.wasm != nil && r.wasm.HasCapability(sdk.ID(pluginID), "action")
 }
 
 func (r *compositeActionRunner) RunAction(ctx context.Context, pluginID, actionID string) error {

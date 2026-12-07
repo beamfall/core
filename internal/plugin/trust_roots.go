@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,12 +227,19 @@ func DefaultRegistryConfig(roots PluginTrustRoots) RegistryConfig {
 	if len(roots.Registries) == 0 {
 		return cfg
 	}
+	pubKeys := make(map[string]string, len(roots.Registries))
+	for kid, root := range roots.Registries {
+		if len(root.PublicKey) == ed25519.PublicKeySize {
+			pubKeys[kid] = base64.RawURLEncoding.EncodeToString(root.PublicKey)
+		}
+	}
 	cfg.Registries = []RegistrySource{{
 		ID:              DefaultOfficialRegistryID,
 		Name:            DefaultOfficialRegistryName,
 		BaseURL:         DefaultOfficialRegistryBaseURL,
 		CatalogURL:      CatalogURL,
 		RevocationsURL:  RevocationsURL,
+		PublicKeys:      pubKeys,
 		AllowThirdParty: false,
 		AllowUnsigned:   false,
 		Enabled:         true,

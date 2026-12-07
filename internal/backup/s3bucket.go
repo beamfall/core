@@ -14,7 +14,12 @@ import (
 
 const defaultS3HTTPTimeout = 30 * time.Second
 
-var defaultS3HTTPClient = &http.Client{Timeout: defaultS3HTTPTimeout}
+var defaultS3HTTPClient = &http.Client{
+	Timeout: defaultS3HTTPTimeout,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // S3Bucket is a minimal S3-compatible BucketClient for the BYO-bucket path.
 // It uses only the S3 REST API (PUT, GET, DELETE, LIST via

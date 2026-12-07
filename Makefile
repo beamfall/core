@@ -400,7 +400,6 @@ release-toolchain-images-check:
 app-store-binary-firewall-check:
 	@for input in \
 		"APPLE_IPHONE_IPA=$(APPLE_IPHONE_IPA)" \
-		"APPLE_IPAD_IPA=$(APPLE_IPAD_IPA)" \
 		"APPLE_TVOS_IPA=$(APPLE_TVOS_IPA)" \
 		"ANDROID_MOBILE_AAB=$(ANDROID_MOBILE_AAB)" \
 		"ANDROID_TV_AAB=$(ANDROID_TV_AAB)"; do \
@@ -410,7 +409,6 @@ app-store-binary-firewall-check:
 	@echo "app-store-binary-firewall-check: closed Apple apps from $(APPLE_STORE_APPS_REPO)"
 	@script/app-store-firewall-static-check.sh --require-repos \
 		--target "apple:beamfall-iphone:$(APPLE_STORE_APPS_REPO)/Apps/BeamfallMobile" \
-		--target "apple:beamfall-ipad:$(APPLE_STORE_APPS_REPO)/Apps/BeamfallPad" \
 		--target "apple:beamfall-tvos:$(APPLE_STORE_APPS_REPO)/Apps/BeamfallTV" \
 		--target "apple:beamfall-apple-policy:$(APPLE_STORE_APPS_REPO)/Sources/BeamfallAppStorePolicy" \
 		--target "apple:beamfall-mobile:$(APPLE_STORE_APPS_REPO)/Sources/BeamfallMobile" \
@@ -418,7 +416,6 @@ app-store-binary-firewall-check:
 		--target "android:beamfall-android-mobile:$(ANDROID_RELEASE_REPO)/app-mobile/src/main" \
 		--target "android:beamfall-android-tv:$(ANDROID_RELEASE_REPO)/app-tv/src/main" \
 		--target "archive:beamfall-iphone:$(APPLE_IPHONE_IPA)" \
-		--target "archive:beamfall-ipad:$(APPLE_IPAD_IPA)" \
 		--target "archive:beamfall-tvos:$(APPLE_TVOS_IPA)" \
 		--target "archive:beamfall-android-mobile:$(ANDROID_MOBILE_AAB)" \
 		--target "archive:beamfall-android-tv:$(ANDROID_TV_AAB)"

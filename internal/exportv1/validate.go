@@ -98,16 +98,8 @@ func ValidatePackage(dir string) (*ValidatedPackage, error) {
 	mediaObjByPath := make(map[string]MediaObject, len(manifest.MediaObjects))
 	mediaPathsByID := make(map[string]map[string]struct{})
 	for _, mo := range manifest.MediaObjects {
-		raw, err := readRegularRelFile(root, dir, mo.Path)
-		if err != nil {
-			return nil, fmt.Errorf("exportv1: read media object %q: %w", mo.Path, err)
-		}
-		if int64(len(raw)) != mo.ByteLength {
-			return nil, fmt.Errorf("exportv1: media object %q byteLength=%d, got %d", mo.Path, mo.ByteLength, len(raw))
-		}
-		sum := sha256Hex(raw)
-		if sum != mo.SHA256 {
-			return nil, fmt.Errorf("exportv1: media object %q sha256=%s, got %s", mo.Path, mo.SHA256, sum)
+		if err := verifyRegularRelFileDigest(root, dir, mo.Path, mo.ByteLength, mo.SHA256); err != nil {
+			return nil, err
 		}
 		mediaObjByPath[mo.Path] = mo
 		if mediaPathsByID[mo.MediaID] == nil {
@@ -1222,6 +1214,34 @@ func ensureNoSymlinks(dir string) error {
 }
 
 func verifyDirectoryInventory(dir string, manifest Manifest) error {
+	// Root directory may only contain manifest.json (regular file) and canonical
+	// subdirectories schema/, records/, and media/.
+	rootEntries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("exportv1: read package root: %w", err)
+	}
+	for _, ent := range rootEntries {
+		info, err := os.Lstat(filepath.Join(dir, ent.Name()))
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("exportv1: symlink forbidden at package root %q", ent.Name())
+		}
+		switch ent.Name() {
+		case "manifest.json", "NOTICE.md":
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("exportv1: %s must be a regular file", ent.Name())
+			}
+		case "schema", "records", "media":
+			if !info.IsDir() {
+				return fmt.Errorf("exportv1: %s must be a directory", ent.Name())
+			}
+		default:
+			return fmt.Errorf("exportv1: unexpected entry %q in package root", ent.Name())
+		}
+	}
+
 	// schema/ may only contain the two canonical schema files.
 	schemaEntries, err := os.ReadDir(filepath.Join(dir, "schema"))
 	if err != nil {
@@ -1316,9 +1336,9 @@ func verifyDirectoryInventory(dir string, manifest Manifest) error {
 	return nil
 }
 
-func readRegularRelFile(root *os.Root, dir, rel string) ([]byte, error) {
+func ensureRegularRelFile(dir, rel string) error {
 	if err := validateRelativePath(rel); err != nil {
-		return nil, err
+		return err
 	}
 	parts := strings.Split(rel, "/")
 	cur := dir
@@ -1326,20 +1346,52 @@ func readRegularRelFile(root *os.Root, dir, rel string) ([]byte, error) {
 		cur = filepath.Join(cur, seg)
 		info, err := os.Lstat(cur)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("symlink forbidden at %q", rel)
+			return fmt.Errorf("symlink forbidden at %q", rel)
 		}
 		if i < len(parts)-1 {
 			if !info.IsDir() {
-				return nil, fmt.Errorf("non-directory component along %q", rel)
+				return fmt.Errorf("non-directory component along %q", rel)
 			}
 		} else if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%q is not a regular file", rel)
+			return fmt.Errorf("%q is not a regular file", rel)
 		}
 	}
+	return nil
+}
+
+func readRegularRelFile(root *os.Root, dir, rel string) ([]byte, error) {
+	if err := ensureRegularRelFile(dir, rel); err != nil {
+		return nil, err
+	}
 	return root.ReadFile(rel)
+}
+
+func verifyRegularRelFileDigest(root *os.Root, dir, rel string, wantLen int64, wantSHA string) error {
+	if err := ensureRegularRelFile(dir, rel); err != nil {
+		return fmt.Errorf("exportv1: read media object %q: %w", rel, err)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return fmt.Errorf("exportv1: read media object %q: %w", rel, err)
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	written, err := io.Copy(h, f)
+	if err != nil {
+		return fmt.Errorf("exportv1: read media object %q: %w", rel, err)
+	}
+	if written != wantLen {
+		return fmt.Errorf("exportv1: media object %q byteLength=%d, got %d", rel, wantLen, written)
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
+	if sum != wantSHA {
+		return fmt.Errorf("exportv1: media object %q sha256=%s, got %s", rel, wantSHA, sum)
+	}
+	return nil
 }
 
 func validateRelativePath(p string) error {

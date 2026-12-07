@@ -501,7 +501,7 @@ func validateStageIdentity(bundle Bundle, digest string, req StageBundleRequest)
 }
 
 func requireStageConfirmation(bundle Bundle, digest string, assessment PluginTrustAssessment, req StageBundleRequest) error {
-	if assessment.State != PluginUnsigned && req.Origin != BundleOriginSideloaded {
+	if assessment.State == PluginTrusted && req.Origin != BundleOriginSideloaded {
 		return nil
 	}
 	confirmation := req.Confirmation

@@ -242,7 +242,7 @@ func Discover(ctx context.Context, client *http.Client, issuer string, opts ...D
 	}
 
 	if client == nil {
-		client = &http.Client{Timeout: defaultHTTPTimeout}
+		client = NewHTTPClient(o.allowInsecureLoopback)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedDiscovery.String(), nil)
 	if err != nil {
@@ -530,7 +530,7 @@ func ExchangeCode(ctx context.Context, client *http.Client, cfg ProviderConfig, 
 	}
 
 	if client == nil {
-		client = &http.Client{Timeout: defaultHTTPTimeout}
+		client = NewHTTPClient(cfg.AllowInsecureLoopback)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL.String(), strings.NewReader(form.Encode()))
 	if err != nil {
@@ -732,7 +732,7 @@ func NewVerifier(cfg VerifierConfig) (*Verifier, error) {
 	}
 	client := cfg.Client
 	if client == nil {
-		client = &http.Client{Timeout: defaultHTTPTimeout}
+		client = NewHTTPClient(cfg.AllowInsecureLoopback)
 	}
 	clock := cfg.Clock
 	if clock == nil {

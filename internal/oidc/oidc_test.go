@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -612,4 +613,89 @@ func signTestNone(t *testing.T, claims map[string]any) string {
 	hdrJSON, _ := json.Marshal(map[string]any{"alg": "none", "typ": "JWT"})
 	claimsJSON, _ := json.Marshal(claims)
 	return base64.RawURLEncoding.EncodeToString(hdrJSON) + "." + base64.RawURLEncoding.EncodeToString(claimsJSON) + ".fakesig"
+}
+
+type staticOIDCResolver map[string][]net.IPAddr
+
+func (r staticOIDCResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {
+	return r[host], nil
+}
+
+func TestOIDCHardenedHTTPClient(t *testing.T) {
+	t.Parallel()
+
+	strict := NewHTTPClient(false)
+	tr, ok := strict.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("Transport = %T, want *http.Transport", strict.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatal("expected Proxy to be nil")
+	}
+	req, err := http.NewRequest(http.MethodGet, "https://issuer.example.com/.well-known/openid-configuration", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := strict.CheckRedirect(req, []*http.Request{req}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("CheckRedirect = %v, want http.ErrUseLastResponse", err)
+	}
+
+	resolver := staticOIDCResolver{
+		"public.example.com": {{IP: net.ParseIP("93.184.216.34")}},
+		"rebind.example.com": {{IP: net.ParseIP("169.254.169.254")}},
+		"private.example":    {{IP: net.ParseIP("10.0.0.5")}},
+		"localhost":          {{IP: net.ParseIP("127.0.0.1")}},
+		"evil.nip.io":        {{IP: net.ParseIP("127.0.0.1")}},
+	}
+	dialStrict := safeOIDCDialContext(&net.Dialer{Timeout: 50 * time.Millisecond}, resolver, false)
+	for _, blocked := range []string{
+		"169.254.169.254:443",
+		"10.0.0.1:443",
+		"127.0.0.1:443",
+		"[::1]:443",
+		"[::ffff:127.0.0.1]:443",
+		"localhost:443",
+		"rebind.example.com:443",
+		"private.example:443",
+		"evil.nip.io:443",
+	} {
+		if conn, dialErr := dialStrict(context.Background(), "tcp", blocked); dialErr == nil {
+			_ = conn.Close()
+			t.Fatalf("expected strict OIDC dialer to reject %s", blocked)
+		}
+	}
+
+	// With AllowInsecureLoopback=true, loopback hosts (localhost / 127.0.0.1) are reachable
+	// while non-loopback private/metadata IPs and non-loopback hostnames resolving to 127.0.0.1 stay blocked.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "http://169.254.169.254/", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"issuer":"` + "http://" + r.Host + `"}`))
+	}))
+	defer srv.Close()
+
+	loopbackClient := NewHTTPClient(true)
+	resp, err := loopbackClient.Get(srv.URL + "/redirect")
+	if err != nil {
+		t.Fatalf("loopback Get /redirect failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("loopback Get /redirect status = %d, want 302 without following redirect", resp.StatusCode)
+	}
+
+	dialLoopback := safeOIDCDialContext(&net.Dialer{Timeout: 50 * time.Millisecond}, resolver, true)
+	for _, stillBlocked := range []string{
+		"169.254.169.254:443",
+		"192.168.1.10:443",
+		"rebind.example.com:443",
+		"evil.nip.io:443",
+	} {
+		if conn, dialErr := dialLoopback(context.Background(), "tcp", stillBlocked); dialErr == nil {
+			_ = conn.Close()
+			t.Fatalf("expected loopback OIDC dialer to block %s", stillBlocked)
+		}
+	}
 }

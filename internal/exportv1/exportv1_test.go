@@ -389,6 +389,63 @@ func TestValidatePackageRejections(t *testing.T) {
 		}
 	})
 
+	t.Run("unexpected entries in package root rejected", func(t *testing.T) {
+		dirFile := copyFixture(t)
+		if err := os.WriteFile(filepath.Join(dirFile, "stray.txt"), []byte("extra"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exportv1.ValidatePackage(dirFile); err == nil || !strings.Contains(err.Error(), "unexpected entry") {
+			t.Fatalf("expected unexpected root file error, got %v", err)
+		}
+
+		dirSub := copyFixture(t)
+		if err := os.Mkdir(filepath.Join(dirSub, "extra"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exportv1.ValidatePackage(dirSub); err == nil || !strings.Contains(err.Error(), "unexpected entry") {
+			t.Fatalf("expected unexpected root dir error, got %v", err)
+		}
+	})
+
+	t.Run("symlink in package root rejected", func(t *testing.T) {
+		dir := copyFixture(t)
+		outside := filepath.Join(t.TempDir(), "outside.dir")
+		if err := os.MkdirAll(outside, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(dir, "records-link")); err != nil {
+			t.Skipf("symlink creation unavailable: %v", err)
+		}
+		if _, err := exportv1.ValidatePackage(dir); err == nil || !strings.Contains(err.Error(), "symlink forbidden") {
+			t.Fatalf("expected root symlink error, got %v", err)
+		}
+	})
+
+	t.Run("media object sha256 and byteLength mismatches rejected via streaming check", func(t *testing.T) {
+		dirHash := copyFixture(t)
+		target := filepath.Join(dirHash, "media", "library-1", "example-media.bin")
+		raw, err := os.ReadFile(target)
+		if err != nil || len(raw) == 0 {
+			t.Fatalf("read fixture media object: %v (len=%d)", err, len(raw))
+		}
+		raw[0] ^= 0xff
+		if err := os.WriteFile(target, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exportv1.ValidatePackage(dirHash); err == nil || !strings.Contains(err.Error(), "sha256=") {
+			t.Fatalf("expected media sha256 mismatch error, got %v", err)
+		}
+
+		dirLen := copyFixture(t)
+		targetLen := filepath.Join(dirLen, "media", "library-1", "example-media.bin")
+		if err := os.WriteFile(targetLen, []byte("short"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := exportv1.ValidatePackage(dirLen); err == nil || !strings.Contains(err.Error(), "byteLength=") {
+			t.Fatalf("expected media byteLength mismatch error, got %v", err)
+		}
+	})
+
 	t.Run("forbidden biometric or signing key field rejected", func(t *testing.T) {
 		ts := time.Date(2026, 7, 11, 0, 0, 0, 0, time.UTC)
 		for _, badField := range []string{"faceBiometricTemplates", "signingKey", "privateKey", "deviceBoundSecrets"} {
