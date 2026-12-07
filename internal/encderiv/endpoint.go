@@ -453,12 +453,13 @@ func (e *endpoint) receive(w http.ResponseWriter, r *http.Request, name string, 
 	case errors.Is(err, errUploadExists) && body.err == nil:
 		// A restarted encoder sends names an earlier run of the same session
 		// already published (init.mp4 every time). The first copy stays; the
-		// body is drained so the encoder's write completes, and the run goes on.
+		// body is drained and acknowledged with 204 No Content (2xx) so FFmpeg
+		// does not treat the duplicate init upload as a fatal 4xx error.
 		if _, err := io.Copy(io.Discard, body); err != nil {
 			e.failUpload(w, body.err)
 			return
 		}
-		http.Error(w, "exists", http.StatusConflict)
+		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, errUploadBudget):
 		e.failUpload(w, errUploadBudget)
 	case errors.Is(err, ErrRevoked), errors.Is(err, ErrExpired):
