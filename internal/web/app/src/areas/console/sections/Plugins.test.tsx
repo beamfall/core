@@ -8,9 +8,16 @@ import {
   disableScraperCredential,
   fetchConsoleConfig,
   fetchLibraries,
+  fetchPluginCatalog,
+  fetchPluginRegistries,
+  installPluginFromCatalog,
+  removeInstalledPlugin,
+  rollbackPlugin,
   setPluginActive,
   setPluginConfig,
+  setPluginRegistries,
   setScraperCredential,
+  sideloadPlugin,
   uninstallPluginData,
 } from "@/lib/graphql";
 import type { ConsoleConfigInfo, PluginActivationInfo } from "@/lib/graphql/types";
@@ -21,8 +28,15 @@ import { Plugins } from "./Plugins";
 vi.mock("@/lib/graphql", () => ({
   fetchConsoleConfig: vi.fn(),
   fetchLibraries: vi.fn(),
+  fetchPluginCatalog: vi.fn(),
+  fetchPluginRegistries: vi.fn(),
+  installPluginFromCatalog: vi.fn(),
+  removeInstalledPlugin: vi.fn(),
+  rollbackPlugin: vi.fn(),
   setPluginActive: vi.fn(),
   setPluginConfig: vi.fn(),
+  setPluginRegistries: vi.fn(),
+  sideloadPlugin: vi.fn(),
   uninstallPluginData: vi.fn(),
   setScraperCredential: vi.fn(),
   validateScraperCredential: vi.fn(),
@@ -175,6 +189,44 @@ beforeEach(() => {
   vi.mocked(setPluginActive).mockReset();
   vi.mocked(setPluginConfig).mockReset();
   vi.mocked(uninstallPluginData).mockReset();
+  vi.mocked(fetchPluginRegistries).mockReset();
+  vi.mocked(fetchPluginCatalog).mockReset();
+  vi.mocked(setPluginRegistries).mockReset();
+  vi.mocked(installPluginFromCatalog).mockReset();
+  vi.mocked(sideloadPlugin).mockReset();
+  vi.mocked(removeInstalledPlugin).mockReset();
+  vi.mocked(rollbackPlugin).mockReset();
+  vi.mocked(fetchPluginRegistries).mockResolvedValue({
+    offlineMode: false,
+    registries: [],
+    historyCount: 0,
+    pendingRestart: false,
+  });
+  vi.mocked(fetchPluginCatalog).mockResolvedValue({
+    stale: false,
+    offlineMode: false,
+    entries: [],
+  });
+  vi.mocked(setPluginRegistries).mockResolvedValue({
+    offlineMode: false,
+    registries: [],
+    historyCount: 0,
+    pendingRestart: false,
+  });
+  const emptyInstallResult = {
+    pluginID: "",
+    version: "",
+    artifactSHA256: "",
+    origin: "",
+    provenance: "",
+    trustState: "",
+    pendingRestart: true,
+    historyCount: 1,
+  };
+  vi.mocked(installPluginFromCatalog).mockResolvedValue(emptyInstallResult);
+  vi.mocked(sideloadPlugin).mockResolvedValue(emptyInstallResult);
+  vi.mocked(removeInstalledPlugin).mockResolvedValue(emptyInstallResult);
+  vi.mocked(rollbackPlugin).mockResolvedValue({ ...emptyInstallResult, historyCount: 0 });
   mockConsoleConfig(config);
   // A Library uses the keyed fixture plugin, so its keys are a setup step.
   mockLibraryPlugins(["catalog"]);
@@ -844,7 +896,7 @@ describe("Plugins", () => {
     expect(uninstallPluginData).not.toHaveBeenCalled();
   });
 
-  it("disables built-in plugin controls with an explanation", async () => {
+  it("allows toggling compiled first-party plugin controls", async () => {
     const user = userEvent.setup();
     mockConsoleConfig({
       ...config,
@@ -853,11 +905,10 @@ describe("Plugins", () => {
     renderPanel();
 
     const toggle = await screen.findByRole("switch", { name: "Film and TV" });
-    expect(toggle).toBeDisabled();
-    expect(screen.getByTitle("Built-in plugins cannot be turned off.")).toContainElement(toggle);
+    expect(toggle).toBeEnabled();
 
     await user.click(toggle);
-    expect(setPluginActive).not.toHaveBeenCalled();
+    await waitFor(() => expect(setPluginActive).toHaveBeenCalledWith("filmtv", false));
   });
 
   it("keeps non-built-in plugin controls interactive", async () => {
@@ -1078,3 +1129,281 @@ describe("Plugins in the Normal view (CORE-1117)", () => {
     );
   });
 });
+
+describe("Dynamic addon system controls", () => {
+  it("submits ActionRow inputFields with localized confirmation copy", async () => {
+    const user = userEvent.setup();
+    mockConsoleConfig({
+      ...config,
+      plugins: [
+        {
+          ...activePlugin,
+          actions: [
+            {
+              id: "sync-item",
+              label: "Sync item",
+              risk: "medium",
+              inputFields: [
+                {
+                  name: "targetID",
+                  type: "text",
+                  label: "Target ID",
+                  required: true,
+                  configured: false,
+                },
+              ],
+              confirmation: "Confirm target sync?",
+            },
+          ],
+        },
+      ],
+    });
+    renderPanel();
+    await openDetails();
+
+    await user.type(await screen.findByLabelText("Target ID"), "item-42");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Confirm plugin action")).toBeVisible();
+    expect(within(dialog).getByText("Confirm target sync?")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Run" }));
+
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(expect.stringContaining("runPluginLifecycleAction"), {
+        pluginID: "studio-meta",
+        actionID: "sync-item",
+        inputs: { targetID: "item-42" },
+      }),
+    );
+  });
+
+  it("displays purged count banner after uninstallPluginData", async () => {
+    const user = userEvent.setup();
+    vi.mocked(uninstallPluginData).mockResolvedValue({
+      ...withoutStanding(config),
+      purged: 4,
+    });
+    renderPanel();
+    await openDetails();
+
+    await user.click(await screen.findByRole("button", { name: "Uninstall (purge data)" }));
+    const confirms = await screen.findAllByRole("button", { name: "Uninstall (purge data)" });
+    await user.click(confirms[confirms.length - 1]);
+
+    expect(await screen.findByText("Uninstalled studio-meta (4 purged).")).toBeVisible();
+  });
+
+  it("manages worker outbound origins, signing-key source, and uninstalled worker setup", async () => {
+    const user = userEvent.setup();
+    const installedWorker = {
+      pluginID: "studio-meta",
+      version: "1.2.0",
+      artifactSHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      state: "running",
+      lastError: "",
+      installed: true,
+      grants: [],
+      outboundOrigins: [{ origin: "https://api.example.com", approved: false }],
+      updateSource: {
+        kind: "url",
+        location: "https://plugins.example.invalid/studio-meta.tar.gz",
+        pinKind: "hash",
+        pin: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      },
+      lifecycleActions: ["check-update", "stage-update", "apply-update", "restart-worker", "test-connection", "disable"],
+    };
+
+    vi.mocked(graphql).mockImplementation(async (query: string, vars?: Record<string, unknown>) => {
+      if (query.includes("ConsolePluginStanding")) {
+        return {
+          consoleConfig: {
+            plugins: [{ id: "studio-meta", provenance: "Third-Party", trustState: "Trusted" }],
+          },
+        };
+      }
+      if (query.includes("pluginWorker(")) {
+        return { pluginWorker: installedWorker };
+      }
+      if (query.includes("setPluginOutboundOrigin(")) {
+        return {
+          setPluginOutboundOrigin: {
+            ...installedWorker,
+            outboundOrigins: [{ origin: String(vars?.origin ?? ""), approved: Boolean(vars?.approved) }],
+          },
+        };
+      }
+      if (query.includes("setPluginUpdateSource(")) {
+        return {
+          setPluginUpdateSource: {
+            ...installedWorker,
+            updateSource: {
+              kind: String(vars?.kind ?? ""),
+              location: String(vars?.location ?? ""),
+              pinKind: String(vars?.pinKind ?? ""),
+              pin: String(vars?.pin ?? ""),
+            },
+          },
+        };
+      }
+      return { runPluginLifecycleAction: installedWorker };
+    });
+
+    renderPanel();
+    await openDetails();
+    await user.click(screen.getByRole("button", { name: "Manage worker" }));
+
+    const originSwitch = await screen.findByRole("switch", { name: "https://api.example.com" });
+    await user.click(originSwitch);
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(expect.stringContaining("setPluginOutboundOrigin"), {
+        pluginID: "studio-meta",
+        origin: "https://api.example.com",
+        approved: true,
+      }),
+    );
+
+    await user.selectOptions(screen.getByLabelText("Pin type"), "signing-key");
+    const locInput = screen.getByLabelText("Location");
+    await user.clear(locInput);
+    await user.type(locInput, "https://plugins.example.invalid/signed.tar.gz");
+    const pinInput = screen.getByLabelText("SHA-256 or signing key pin");
+    await user.clear(pinInput);
+    await user.type(pinInput, "key-1");
+    await user.type(screen.getByLabelText("Signing public key"), "pub-hex");
+    await user.type(screen.getByLabelText("Signature"), "sig-hex");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+
+    await waitFor(() =>
+      expect(graphql).toHaveBeenCalledWith(
+        expect.stringContaining("setPluginUpdateSource"),
+        expect.objectContaining({
+          pluginID: "studio-meta",
+          pinKind: "signing-key",
+          pin: "key-1",
+          signingKey: "pub-hex",
+          signature: "sig-hex",
+        }),
+      ),
+    );
+  });
+
+  it("renders update source form when worker is not yet installed", async () => {
+    const user = userEvent.setup();
+    vi.mocked(graphql).mockImplementation(async (query: string) => {
+      if (query.includes("ConsolePluginStanding")) {
+        return {
+          consoleConfig: {
+            plugins: [{ id: "studio-meta", provenance: "Third-Party", trustState: "Trusted" }],
+          },
+        };
+      }
+      return {
+        pluginWorker: {
+          pluginID: "studio-meta",
+          state: "not-installed",
+          installed: false,
+          grants: [],
+          outboundOrigins: [],
+          lifecycleActions: ["check-update", "stage-update", "apply-update", "disable"],
+        },
+      };
+    });
+
+    renderPanel();
+    await openDetails();
+    await user.click(screen.getByRole("button", { name: "Manage worker" }));
+
+    expect(await screen.findByLabelText("Location")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check update" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Disable worker" })).not.toBeInTheDocument();
+  });
+
+  it("drives offline mode, catalog install, sideload, remove, and rollback in PluginAddonCatalogPanel", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchPluginRegistries).mockResolvedValue({
+      offlineMode: false,
+      pendingRestart: true,
+      historyCount: 2,
+      registries: [
+        {
+          id: "official",
+          name: "Official",
+          baseURL: "https://plugins.beamfall.org",
+          publicKeys: [{ kid: "k1", publicKey: "abc" }],
+          allowThirdParty: false,
+          enabled: true,
+        },
+      ],
+    });
+    vi.mocked(fetchPluginCatalog).mockResolvedValue({
+      stale: false,
+      offlineMode: false,
+      entries: [
+        {
+          registryID: "official",
+          pluginID: "tmdb-addon",
+          version: "1.0.0",
+          sdkFloor: "1.0.0",
+          sdkCeiling: "2.0.0",
+          deliveryRef: "bundle.tar.gz",
+          artifactSHA256: "deadbeef",
+          license: "AGPL-3.0",
+          installed: false,
+          staged: false,
+          stale: false,
+        },
+        {
+          registryID: "official",
+          pluginID: "existing-addon",
+          version: "2.1.0",
+          sdkFloor: "1.0.0",
+          sdkCeiling: "2.0.0",
+          deliveryRef: "bundle2.tar.gz",
+          artifactSHA256: "cafebabe",
+          license: "MIT",
+          installed: true,
+          installedVersion: "2.1.0",
+          staged: false,
+          stale: false,
+        },
+      ],
+    });
+
+    renderPanel();
+    expect(await screen.findByText("tmdb-addon")).toBeVisible();
+    expect(screen.getByText("Staged plugin changes apply on next server restart.")).toBeVisible();
+
+    await user.click(screen.getByRole("switch", { name: "Offline mode" }));
+    await waitFor(() => expect(setPluginRegistries).toHaveBeenCalledWith({ offlineMode: true }));
+
+    await user.click(screen.getByRole("button", { name: "Install" }));
+    await waitFor(() =>
+      expect(installPluginFromCatalog).toHaveBeenCalledWith("tmdb-addon", {
+        registryID: "official",
+        version: "1.0.0",
+      }),
+    );
+
+    await user.type(screen.getByLabelText("Bundle JSON or base64"), "eyJpZCI6ImRlbW8ifQ==");
+    await user.type(screen.getByLabelText("Signature envelope (optional)"), "eyJzaWciOiJhIn0=");
+    await user.click(screen.getByRole("button", { name: "Sideload" }));
+    let dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Stage this sideloaded plugin bundle?")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Sideload" }));
+    await waitFor(() =>
+      expect(sideloadPlugin).toHaveBeenCalledWith("eyJpZCI6ImRlbW8ifQ==", true, "eyJzaWciOiJhIn0="),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Stage remove" }));
+    dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Stage remove" }));
+    await waitFor(() => expect(removeInstalledPlugin).toHaveBeenCalledWith("existing-addon", true));
+
+    await user.click(screen.getByRole("button", { name: "Rollback (2)" }));
+    dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Rollback (2)" }));
+    await waitFor(() => expect(rollbackPlugin).toHaveBeenCalledWith(true));
+  });
+});
+

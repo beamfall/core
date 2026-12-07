@@ -24,13 +24,27 @@ import { displayString } from "@/lib/display";
 import {
   fetchConsoleConfig,
   fetchLibraries,
+  fetchPluginCatalog,
+  fetchPluginRegistries,
+  installPluginFromCatalog,
   type PluginActionDescriptor,
   type PluginActivationInfo,
+  type PluginCatalogEntryInfo,
+  type PluginCatalogResultInfo,
   type PluginConfigFieldInfo,
+  type PluginOutboundOriginInfo,
   type PluginPermissionInfo,
+  type PluginRegistryConfigInfo,
+  type PluginRegistrySourceInfo,
+  type PluginRegistrySourceInput,
   type PluginStatusInfo,
+  removeInstalledPlugin,
+  rollbackPlugin,
   setPluginActive,
   setPluginConfig,
+  setPluginRegistries,
+  sideloadPlugin,
+  type UninstallPluginDataResult,
   uninstallPluginData,
 } from "@/lib/graphql";
 import { useDisplayLocale, useT } from "@/lib/i18n";
@@ -41,17 +55,6 @@ import { ConfirmButton } from "../ConfirmButton";
 import { ProviderKeyRow } from "../ProviderKeys";
 import { Section } from "../Section";
 import { useAsync } from "../useAsync";
-
-// ponytail: mirror the compiled bundle list until the wire exposes installability.
-const BUILT_IN_PLUGIN_IDS = new Set([
-  "filmtv",
-  "adult",
-  "music",
-  "podcasts",
-  "photos",
-  "audiobook",
-  "familyarchive",
-]);
 
 const PLUGIN_STANDING_QUERY =
   "query ConsolePluginStanding { consoleConfig { plugins { id provenance trustState } } }";
@@ -175,6 +178,9 @@ export function Plugins() {
   const libraries = useAsync(fetchLibraries);
   const libraryPlugins = useMemo(() => libraryPluginIDs(libraries.data), [libraries.data]);
   const [actionFailed, setActionFailed] = useState(false);
+  const [uninstallNotice, setUninstallNotice] = useState<{ pluginID: string; count: number } | null>(
+    null,
+  );
   const plugins = data?.plugins ?? [];
   useEffect(() => {
     previousPlugins.current = plugins;
@@ -197,7 +203,17 @@ export function Plugins() {
   }
 
   async function uninstall(pluginID: string) {
-    await publishMutation(() => uninstallPluginData(pluginID));
+    let purgedCount: number | undefined;
+    await publishMutation(async () => {
+      const res: UninstallPluginDataResult = await uninstallPluginData(pluginID);
+      if (typeof res.purged === "number") {
+        purgedCount = res.purged;
+      }
+      return res;
+    });
+    if (purgedCount !== undefined) {
+      setUninstallNotice({ pluginID, count: purgedCount });
+    }
   }
 
   async function credentialAction(action: () => Promise<unknown>): Promise<boolean> {
@@ -212,16 +228,39 @@ export function Plugins() {
     }
   }
 
-  async function runAction(pluginID: string, actionID: string) {
-    await graphql(
-      'mutation RunPluginAction($pluginID: String!, $actionID: String!) { runPluginLifecycleAction(pluginID: $pluginID, action: "run-action", actionID: $actionID) { pluginID } }',
-      { pluginID, actionID },
-    );
+  async function runAction(
+    pluginID: string,
+    actionID: string,
+    inputs?: Record<string, unknown>,
+  ) {
+    const hasInputs = inputs !== undefined && Object.keys(inputs).length > 0;
+    if (hasInputs) {
+      await graphql(
+        'mutation RunPluginAction($pluginID: String!, $actionID: String!, $inputs: JSON) { runPluginLifecycleAction(pluginID: $pluginID, action: "run-action", actionID: $actionID, inputs: $inputs) { pluginID } }',
+        { pluginID, actionID, inputs },
+      );
+    } else {
+      await graphql(
+        'mutation RunPluginAction($pluginID: String!, $actionID: String!) { runPluginLifecycleAction(pluginID: $pluginID, action: "run-action", actionID: $actionID) { pluginID } }',
+        { pluginID, actionID },
+      );
+    }
     await refresh();
   }
 
   return (
     <Section heading="consoleConfigPlugins">
+      {uninstallNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-sm"
+        >
+          {t("pluginUninstalledPurged", {
+            pluginID: uninstallNotice.pluginID,
+            count: uninstallNotice.count,
+          })}
+        </div>
+      )}
       {loading && !data ? (
         // Only the first load shows a skeleton. A later refresh keeps the cards
         // mounted, so it cannot discard a typed key or an unsaved config draft.
@@ -270,6 +309,9 @@ export function Plugins() {
           {t("consoleScraperActionFailed")}
         </p>
       )}
+      <Advanced>
+        <PluginAddonCatalogPanel onChanged={() => void refresh()} />
+      </Advanced>
     </Section>
   );
 }
@@ -297,14 +339,17 @@ function PluginCard({
     values: Record<string, unknown>,
     clear: string[],
   ) => Promise<void>;
-  onRunAction: (pluginID: string, actionID: string) => Promise<void>;
+  onRunAction: (
+    pluginID: string,
+    actionID: string,
+    inputs?: Record<string, unknown>,
+  ) => Promise<void>;
   onUninstall: () => Promise<void>;
 }) {
   const t = useT();
   const showAdvanced = useShowAdvanced();
   const [expanded, setExpanded] = useState(false);
   const name = displayString(plugin.displayName, displayLocale);
-  const builtIn = BUILT_IN_PLUGIN_IDS.has(plugin.id);
   const keys = useMemo(() => groupProviderKeys(plugin.scrapers ?? []), [plugin.scrapers]);
   const missingKey = keys.some((key) => keyNeededForLibraries(key, libraryPlugins));
   const detailsID = `plugin-details-${plugin.id}`;
@@ -351,14 +396,11 @@ function PluginCard({
               />
             </Button>
           )}
-          <div title={builtIn ? t("pluginBuiltInCannotDisable") : undefined}>
-            <Switch
-              checked={plugin.active}
-              disabled={builtIn}
-              onCheckedChange={builtIn ? undefined : (c) => void onToggle(c)}
-              aria-label={name}
-            />
-          </div>
+          <Switch
+            checked={plugin.active}
+            onCheckedChange={(c) => void onToggle(c)}
+            aria-label={name}
+          />
         </div>
       </div>
 
@@ -429,7 +471,7 @@ function PluginDetail({
     values: Record<string, unknown>,
     clear: string[],
   ) => Promise<void>;
-  onRunAction: (pluginID: string, actionID: string) => Promise<void>;
+  onRunAction: (pluginID: string, actionID: string, inputs?: Record<string, unknown>) => Promise<void>;
 }) {
   const t = useT();
   const showAdvanced = useShowAdvanced();
@@ -728,12 +770,21 @@ function ConfigField({
       />
     );
   } else if (field.options && field.options.length > 0) {
+    const selectDefault = "__beamfall_default__";
+    const selectValue = !field.required && value === "" ? selectDefault : value;
     control = (
-      <Select value={value} disabled={disabled} onValueChange={(v) => onChange(v)}>
+      <Select
+        value={selectValue}
+        disabled={disabled}
+        onValueChange={(v) => onChange(!field.required && v === selectDefault ? "" : v)}
+      >
         <SelectTrigger className="w-48" aria-label={label}>
           <SelectValue placeholder={t("pluginConfigDefault")} />
         </SelectTrigger>
         <SelectContent>
+          {!field.required && (
+            <SelectItem value={selectDefault}>{t("pluginConfigDefault")}</SelectItem>
+          )}
           {field.options.map((opt) => (
             <SelectItem key={opt.value} value={opt.value}>
               {displayString(opt.label, displayLocale) || opt.value}
@@ -854,22 +905,64 @@ function ActionRow({
   action: PluginActionDescriptor;
   active: boolean;
   displayLocale: string;
-  onRun: (pluginID: string, actionID: string) => Promise<void>;
+  onRun: (pluginID: string, actionID: string, inputs?: Record<string, unknown>) => Promise<void>;
 }) {
   const t = useT();
   const [notice, setNotice] = useState(false);
   const [pending, setPending] = useState(false);
+  const inputFields = action.inputFields ?? [];
+  const initialInputs = useMemo(() => fieldValues(inputFields), [inputFields]);
+  const [inputDraft, setInputDraft] = useState<Record<string, string>>(initialInputs);
+  const initialKey = JSON.stringify(initialInputs);
+  const [seenKey, setSeenKey] = useState(initialKey);
+  if (seenKey !== initialKey) {
+    setSeenKey(initialKey);
+    setInputDraft(initialInputs);
+  }
+
   const label = displayString(action.label, displayLocale) || action.id;
+  const confirmText = action.confirmation ? displayString(action.confirmation, displayLocale) : "";
   const tone = RISK_TONES[action.risk] ?? "neutral";
   const riskLabel = RISK_LABELS[action.risk];
   const perms = action.requiredPermissions ?? [];
   const highRisk = action.risk === "high";
+  const needsConfirm = highRisk || confirmText !== "";
 
   async function run() {
+    let encodedInputs: Record<string, unknown> | undefined;
+    if (inputFields.length > 0) {
+      const built: Record<string, unknown> = {};
+      for (const field of inputFields) {
+        const next = (inputDraft[field.name] ?? "").trim();
+        if (next === "") {
+          if (field.required && !field.default) {
+            setNotice(true);
+            return;
+          }
+          continue;
+        }
+        if (field.type === "flag") {
+          built[field.name] = next === "1" || next === "true";
+          continue;
+        }
+        if (field.type === "number") {
+          const number = Number(next);
+          if (!Number.isFinite(number)) {
+            setNotice(true);
+            return;
+          }
+          built[field.name] = number;
+          continue;
+        }
+        built[field.name] = next;
+      }
+      encodedInputs = built;
+    }
+
     setPending(true);
     setNotice(false);
     try {
-      await onRun(pluginID, action.id);
+      await onRun(pluginID, action.id, encodedInputs);
     } catch {
       setNotice(true);
     } finally {
@@ -878,43 +971,61 @@ function ActionRow({
   }
 
   return (
-    <div className="console-control-row">
-      <div className="min-w-0">
-        <div className="console-control-label">{label}</div>
-        {perms.length > 0 && (
-          <p className="console-control-help">
-            {t("pluginActionRequires", { permissions: perms.join(", ") })}
-          </p>
-        )}
-        {notice && (
-          <p role="status" className="text-xs text-muted-foreground">
-            {t("pluginActionUnavailable")}
-          </p>
-        )}
+    <div className="space-y-2 rounded-lg border border-[var(--border-subtle)] p-2.5">
+      <div className="console-control-row">
+        <div className="min-w-0">
+          <div className="console-control-label">{label}</div>
+          {perms.length > 0 && (
+            <p className="console-control-help">
+              {t("pluginActionRequires", { permissions: perms.join(", ") })}
+            </p>
+          )}
+          {notice && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("pluginActionUnavailable")}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <StatusChip tone={tone}>{riskLabel ? t(riskLabel) : action.risk}</StatusChip>
+          {needsConfirm ? (
+            <ConfirmButton
+              size="sm"
+              variant={highRisk ? "destructive" : "outline"}
+              label={t("pluginActionRun")}
+              confirm="pluginActionConfirmTitle"
+              disabled={!active || pending}
+              onConfirm={() => void run()}
+            >
+              {confirmText || undefined}
+            </ConfirmButton>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!active || pending}
+              onClick={() => void run()}
+            >
+              {t("pluginActionRun")}
+            </Button>
+          )}
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <StatusChip tone={tone}>{riskLabel ? t(riskLabel) : action.risk}</StatusChip>
-        {highRisk ? (
-          <ConfirmButton
-            size="sm"
-            variant="destructive"
-            label={t("pluginActionRun")}
-            confirm={action.confirmation ? "pluginActionRun" : "pluginActionUnavailable"}
-            disabled={!active || pending}
-            onConfirm={() => void run()}
-          />
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={!active || pending}
-            onClick={() => void run()}
-          >
-            {t("pluginActionRun")}
-          </Button>
-        )}
-      </div>
+      {inputFields.length > 0 && (
+        <div className="space-y-2 border-t border-[var(--border-subtle)] pt-2">
+          {inputFields.map((field) => (
+            <ConfigField
+              key={field.name}
+              field={field}
+              value={inputDraft[field.name] ?? ""}
+              disabled={!active || pending}
+              displayLocale={displayLocale}
+              onChange={(v) => setInputDraft((current) => ({ ...current, [field.name]: v }))}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -942,6 +1053,8 @@ type PluginWorkerUpdateSource = {
   location: string;
   pinKind: string;
   pin: string;
+  signingKey?: string;
+  signature?: string;
 };
 
 type PluginWorkerInfo = {
@@ -952,18 +1065,21 @@ type PluginWorkerInfo = {
   lastError?: string | null;
   installed: boolean;
   grants: PluginWorkerGrant[];
+  outboundOrigins?: PluginOutboundOriginInfo[];
   updateSource?: PluginWorkerUpdateSource | null;
   lifecycleActions: string[];
 };
 
 const WORKER_FIELDS =
-  "pluginID version artifactSHA256 state lastError installed grants { kind highRisk approved boundProfileID allLibraries } updateSource { kind location pinKind pin } lifecycleActions";
+  "pluginID version artifactSHA256 state lastError installed grants { kind highRisk approved boundProfileID allLibraries } outboundOrigins { origin approved } updateSource { kind location pinKind pin } lifecycleActions";
 
 const PLUGIN_WORKER_QUERY = `query PluginWorker($pluginID: String!) { pluginWorker(pluginID: $pluginID) { ${WORKER_FIELDS} } }`;
 
 const APPROVE_PLUGIN_PERMISSION_MUTATION = `mutation ApprovePluginPermission($pluginID: String!, $kind: String!, $approved: Boolean!, $allLibraries: Boolean, $boundProfileID: String) { approvePluginPermission(pluginID: $pluginID, kind: $kind, approved: $approved, allLibraries: $allLibraries, boundProfileID: $boundProfileID) { ${WORKER_FIELDS} } }`;
 
-const SET_PLUGIN_UPDATE_SOURCE_MUTATION = `mutation SetPluginUpdateSource($pluginID: String!, $kind: String!, $location: String!, $pinKind: String!, $pin: String!) { setPluginUpdateSource(pluginID: $pluginID, kind: $kind, location: $location, pinKind: $pinKind, pin: $pin) { ${WORKER_FIELDS} } }`;
+const SET_PLUGIN_OUTBOUND_ORIGIN_MUTATION = `mutation SetPluginOutboundOrigin($pluginID: String!, $origin: String!, $approved: Boolean!) { setPluginOutboundOrigin(pluginID: $pluginID, origin: $origin, approved: $approved) { ${WORKER_FIELDS} } }`;
+
+const SET_PLUGIN_UPDATE_SOURCE_MUTATION = `mutation SetPluginUpdateSource($pluginID: String!, $kind: String!, $location: String!, $pinKind: String!, $pin: String!, $signingKey: String, $signature: String) { setPluginUpdateSource(pluginID: $pluginID, kind: $kind, location: $location, pinKind: $pinKind, pin: $pin, signingKey: $signingKey, signature: $signature) { ${WORKER_FIELDS} } }`;
 
 const RUN_PLUGIN_LIFECYCLE_MUTATION = `mutation RunPluginLifecycle($pluginID: String!, $action: String!) { runPluginLifecycleAction(pluginID: $pluginID, action: $action) { ${WORKER_FIELDS} } }`;
 
@@ -986,6 +1102,8 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
   const [sourceLocation, setSourceLocation] = useState("");
   const [pinKind, setPinKind] = useState("hash");
   const [pinValue, setPinValue] = useState("");
+  const [signingKey, setSigningKey] = useState("");
+  const [signature, setSignature] = useState("");
 
   function applyWorker(next: PluginWorkerInfo) {
     setWorker(next);
@@ -993,6 +1111,12 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
     setSourceLocation(next.updateSource?.location || "");
     setPinKind(next.updateSource?.pinKind || "hash");
     setPinValue(next.updateSource?.pin || "");
+    if (next.updateSource?.signingKey !== undefined) {
+      setSigningKey(next.updateSource.signingKey);
+    }
+    if (next.updateSource?.signature !== undefined) {
+      setSignature(next.updateSource.signature);
+    }
   }
 
   async function loadWorker() {
@@ -1045,19 +1169,40 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
     }
   }
 
+  async function saveOutboundOrigin(origin: string, approved: boolean) {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const res = await graphql<{ setPluginOutboundOrigin: PluginWorkerInfo }>(
+        SET_PLUGIN_OUTBOUND_ORIGIN_MUTATION,
+        { pluginID, origin, approved },
+      );
+      applyWorker(res.setPluginOutboundOrigin);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function saveUpdateSource() {
     setBusy(true);
     setActionFailed(false);
     try {
+      const vars: Record<string, unknown> = {
+        pluginID,
+        kind: sourceKind,
+        location: sourceLocation.trim(),
+        pinKind,
+        pin: pinValue.trim(),
+      };
+      if (pinKind === "signing-key") {
+        vars.signingKey = signingKey.trim();
+        vars.signature = signature.trim();
+      }
       const res = await graphql<{ setPluginUpdateSource: PluginWorkerInfo }>(
         SET_PLUGIN_UPDATE_SOURCE_MUTATION,
-        {
-          pluginID,
-          kind: sourceKind,
-          location: sourceLocation.trim(),
-          pinKind,
-          pin: pinValue.trim(),
-        },
+        vars,
       );
       applyWorker(res.setPluginUpdateSource);
     } catch {
@@ -1067,7 +1212,15 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
     }
   }
 
-  async function runLifecycle(action: "apply-update" | "disable") {
+  async function runLifecycle(
+    action:
+      | "check-update"
+      | "stage-update"
+      | "apply-update"
+      | "restart-worker"
+      | "test-connection"
+      | "disable",
+  ) {
     setBusy(true);
     setActionFailed(false);
     try {
@@ -1082,6 +1235,11 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
       setBusy(false);
     }
   }
+
+  const outboundOrigins = worker?.outboundOrigins ?? [];
+  const advertisedActions = new Set(worker?.lifecycleActions ?? []);
+  const missingSigningMaterial =
+    pinKind === "signing-key" && (!signingKey.trim() || !signature.trim());
 
   return (
     <Fieldset title="pluginWorkerHeading">
@@ -1143,67 +1301,143 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                 </div>
 
                 <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-                  <div className="console-control-label">{t("pluginWorkerUpdateHeading")}</div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    <label className="space-y-1 text-xs">
-                      <span className="block text-muted-foreground">
-                        {t("pluginWorkerUpdateKind")}
-                      </span>
-                      <select
-                        aria-label={t("pluginWorkerUpdateKind")}
-                        value={sourceKind}
-                        onChange={(e) => setSourceKind(e.target.value)}
-                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                  <div className="console-control-label">{t("pluginWorkerOutboundHeading")}</div>
+                  {outboundOrigins.length === 0 ? (
+                    <p className="console-control-help">{t("pluginWorkerOutboundEmpty")}</p>
+                  ) : (
+                    outboundOrigins.map((entry) => (
+                      <div
+                        key={entry.origin}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-2.5 py-2 text-xs"
                       >
-                        <option value="url">url</option>
-                        <option value="folder">folder</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1 text-xs">
-                      <span className="block text-muted-foreground">
-                        {t("pluginWorkerUpdateLocation")}
-                      </span>
-                      <Input
-                        aria-label={t("pluginWorkerUpdateLocation")}
-                        value={sourceLocation}
-                        onChange={(e) => setSourceLocation(e.target.value)}
-                      />
-                    </label>
-                    <label className="space-y-1 text-xs">
-                      <span className="block text-muted-foreground">
-                        {t("pluginWorkerUpdatePinKind")}
-                      </span>
-                      <select
-                        aria-label={t("pluginWorkerUpdatePinKind")}
-                        value={pinKind}
-                        onChange={(e) => setPinKind(e.target.value)}
-                        className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
-                      >
-                        <option value="hash">hash</option>
-                        <option value="signing-key">signing-key</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1 text-xs">
-                      <span className="block text-muted-foreground">
-                        {t("pluginWorkerUpdatePin")}
-                      </span>
-                      <Input
-                        aria-label={t("pluginWorkerUpdatePin")}
-                        value={pinValue}
-                        onChange={(e) => setPinValue(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <span className="break-all font-mono">{entry.origin}</span>
+                        <Switch
+                          aria-label={entry.origin}
+                          checked={entry.approved}
+                          disabled={busy}
+                          onCheckedChange={(approved) =>
+                            void saveOutboundOrigin(entry.origin, approved)
+                          }
+                        />
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+
+            {!loading && !loadFailed && worker && (
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                <div className="console-control-label">{t("pluginWorkerUpdateHeading")}</div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">
+                      {t("pluginWorkerUpdateKind")}
+                    </span>
+                    <select
+                      aria-label={t("pluginWorkerUpdateKind")}
+                      value={sourceKind}
+                      onChange={(e) => setSourceKind(e.target.value)}
+                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                    >
+                      <option value="url">url</option>
+                      <option value="folder">folder</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">
+                      {t("pluginWorkerUpdateLocation")}
+                    </span>
+                    <Input
+                      aria-label={t("pluginWorkerUpdateLocation")}
+                      value={sourceLocation}
+                      onChange={(e) => setSourceLocation(e.target.value)}
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">
+                      {t("pluginWorkerUpdatePinKind")}
+                    </span>
+                    <select
+                      aria-label={t("pluginWorkerUpdatePinKind")}
+                      value={pinKind}
+                      onChange={(e) => setPinKind(e.target.value)}
+                      className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
+                    >
+                      <option value="hash">hash</option>
+                      <option value="signing-key">signing-key</option>
+                    </select>
+                  </label>
+                  <label className="space-y-1 text-xs">
+                    <span className="block text-muted-foreground">
+                      {t("pluginWorkerUpdatePin")}
+                    </span>
+                    <Input
+                      aria-label={t("pluginWorkerUpdatePin")}
+                      value={pinValue}
+                      onChange={(e) => setPinValue(e.target.value)}
+                    />
+                  </label>
+                  {pinKind === "signing-key" && (
+                    <>
+                      <label className="space-y-1 text-xs">
+                        <span className="block text-muted-foreground">
+                          {t("pluginWorkerSigningKey")}
+                        </span>
+                        <Input
+                          aria-label={t("pluginWorkerSigningKey")}
+                          value={signingKey}
+                          onChange={(e) => setSigningKey(e.target.value)}
+                        />
+                      </label>
+                      <label className="space-y-1 text-xs">
+                        <span className="block text-muted-foreground">
+                          {t("pluginWorkerSignature")}
+                        </span>
+                        <Input
+                          aria-label={t("pluginWorkerSignature")}
+                          value={signature}
+                          onChange={(e) => setSignature(e.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      busy || !sourceLocation.trim() || !pinValue.trim() || missingSigningMaterial
+                    }
+                    onClick={() => void saveUpdateSource()}
+                  >
+                    {t("pluginWorkerUpdateSave")}
+                  </Button>
+                  {advertisedActions.has("check-update") && (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={busy || !sourceLocation.trim() || !pinValue.trim()}
-                      onClick={() => void saveUpdateSource()}
+                      disabled={busy}
+                      onClick={() => void runLifecycle("check-update")}
                     >
-                      {t("pluginWorkerUpdateSave")}
+                      {t("pluginWorkerCheckUpdate")}
                     </Button>
+                  )}
+                  {advertisedActions.has("stage-update") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void runLifecycle("stage-update")}
+                    >
+                      {t("pluginWorkerStageUpdate")}
+                    </Button>
+                  )}
+                  {advertisedActions.has("apply-update") && (
                     <Button
                       type="button"
                       size="sm"
@@ -1213,6 +1447,30 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                     >
                       {t("pluginWorkerApplyUpdate")}
                     </Button>
+                  )}
+                  {worker.installed && advertisedActions.has("restart-worker") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void runLifecycle("restart-worker")}
+                    >
+                      {t("pluginWorkerRestart")}
+                    </Button>
+                  )}
+                  {advertisedActions.has("test-connection") && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void runLifecycle("test-connection")}
+                    >
+                      {t("pluginWorkerTestConnection")}
+                    </Button>
+                  )}
+                  {worker.installed && advertisedActions.has("disable") && (
                     <ConfirmButton
                       size="sm"
                       variant="destructive"
@@ -1221,9 +1479,9 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                       disabled={busy}
                       onConfirm={() => runLifecycle("disable")}
                     />
-                  </div>
+                  )}
                 </div>
-              </>
+              </div>
             )}
             {actionFailed && (
               <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
@@ -1306,3 +1564,402 @@ function WorkerGrantRow({
     </div>
   );
 }
+
+function parseRegistryPublicKeys(raw: string): PluginRegistrySourceInput["publicKeys"] | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const eq = trimmed.indexOf("=");
+  if (eq <= 0 || eq === trimmed.length - 1) return undefined;
+  const kid = trimmed.slice(0, eq).trim();
+  const publicKey = trimmed.slice(eq + 1).trim();
+  if (!kid || !publicKey) return undefined;
+  return [{ kid, publicKey }];
+}
+
+function toRegistrySourceInput(reg: PluginRegistrySourceInfo): PluginRegistrySourceInput {
+  return {
+    id: reg.id,
+    name: reg.name,
+    baseURL: reg.baseURL,
+    catalogURL: reg.catalogURL,
+    revocationsURL: reg.revocationsURL,
+    publicKeys: reg.publicKeys,
+    checksVersion: reg.checksVersion,
+    allowThirdParty: reg.allowThirdParty,
+    enabled: reg.enabled,
+  };
+}
+
+function PluginAddonCatalogPanel({ onChanged }: { onChanged: () => void }) {
+  const t = useT();
+  const [registryConfig, setRegistryConfig] = useState<PluginRegistryConfigInfo | null>(null);
+  const [catalog, setCatalog] = useState<PluginCatalogResultInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
+  const [newID, setNewID] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newURL, setNewURL] = useState("");
+  const [newKey, setNewKey] = useState("");
+  const [newAllowThirdParty, setNewAllowThirdParty] = useState(false);
+  const [artifact, setArtifact] = useState("");
+  const [envelope, setEnvelope] = useState("");
+
+  async function loadAll(refreshCatalog: boolean, signal?: AbortSignal) {
+    setLoading(true);
+    try {
+      const [regs, cat] = await Promise.all([
+        fetchPluginRegistries(signal),
+        fetchPluginCatalog({ refresh: refreshCatalog }, signal),
+      ]);
+      if (signal?.aborted) return;
+      setRegistryConfig(regs);
+      setCatalog(cat);
+      setActionFailed(false);
+    } catch {
+      if (!signal?.aborted) setActionFailed(true);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAll(false, controller.signal);
+    return () => controller.abort();
+  }, []);
+
+  async function runCatalogMutation(fn: () => Promise<unknown>, clearSideload = false) {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      await fn();
+      if (clearSideload) {
+        setArtifact("");
+        setEnvelope("");
+      }
+      await loadAll(false);
+      onChanged();
+    } catch {
+      setActionFailed(true);
+      throw new Error("plugin catalog operation failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleOfflineMode(offlineMode: boolean) {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const next = await setPluginRegistries({ offlineMode });
+      setRegistryConfig(next);
+      await loadAll(false);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addRegistry() {
+    const id = newID.trim();
+    const baseURL = newURL.trim();
+    if (!id || !baseURL) return;
+    const entry: PluginRegistrySourceInput = {
+      id,
+      name: newName.trim() || id,
+      baseURL,
+      publicKeys: parseRegistryPublicKeys(newKey),
+      allowThirdParty: newAllowThirdParty,
+      enabled: true,
+    };
+    const existing = (registryConfig?.registries ?? [])
+      .filter((r) => r.id !== id)
+      .map(toRegistrySourceInput);
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const saved = await setPluginRegistries({ registries: [...existing, entry] });
+      setRegistryConfig(saved);
+      setNewID("");
+      setNewName("");
+      setNewURL("");
+      setNewKey("");
+      setNewAllowThirdParty(false);
+      await loadAll(true);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeRegistry(id: string) {
+    const next = (registryConfig?.registries ?? [])
+      .filter((r) => r.id !== id)
+      .map(toRegistrySourceInput);
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      const saved = await setPluginRegistries({ registries: next });
+      setRegistryConfig(saved);
+      await loadAll(false);
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function installEntry(entry: PluginCatalogEntryInfo) {
+    setBusy(true);
+    setActionFailed(false);
+    try {
+      await installPluginFromCatalog(entry.pluginID, {
+        registryID: entry.registryID,
+        version: entry.version,
+      });
+      await loadAll(false);
+      onChanged();
+    } catch {
+      setActionFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const registries = registryConfig?.registries ?? [];
+  const entries = catalog?.entries ?? [];
+  const historyCount = registryConfig?.historyCount ?? 0;
+
+  return (
+    <section className={`${CARD} p-4`} aria-label={t("pluginCatalogHeading")}>
+      <Fieldset title="pluginCatalogHeading" help="pluginCatalogLead">
+        <div className="space-y-4">
+          {registryConfig?.pendingRestart && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--state-warning)]/45 bg-[var(--state-warning)]/10 px-3 py-2 text-xs"
+            >
+              {t("pluginCatalogPendingRestart")}
+            </div>
+          )}
+          {catalog?.stale && (
+            <div
+              role="status"
+              className="rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs text-muted-foreground"
+            >
+              {t("pluginCatalogStale")}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <Switch
+                aria-label={t("pluginCatalogOfflineMode")}
+                checked={registryConfig?.offlineMode ?? false}
+                disabled={busy || loading}
+                onCheckedChange={(checked) => void toggleOfflineMode(checked)}
+              />
+              <span>{t("pluginCatalogOfflineMode")}</span>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || loading}
+                onClick={() => void loadAll(true)}
+              >
+                {t("pluginCatalogRefresh")}
+              </Button>
+              {historyCount > 0 && (
+                <ConfirmButton
+                  size="sm"
+                  variant="outline"
+                  label={t("pluginCatalogRollback", { count: historyCount })}
+                  confirm="pluginCatalogRollbackConfirm"
+                  disabled={busy}
+                  onConfirm={() => runCatalogMutation(() => rollbackPlugin(true))}
+                />
+              )}
+            </div>
+          </div>
+
+          {registries.length > 0 && (
+            <div className="space-y-2">
+              {registries.map((reg) => (
+                <div
+                  key={reg.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-medium">
+                      {reg.name} <span className="text-muted-foreground">({reg.id})</span>
+                    </div>
+                    <div className="break-all text-muted-foreground">{reg.baseURL}</div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`${t("pluginCatalogRemoveRegistry")} ${reg.id}`}
+                    disabled={busy}
+                    onClick={() => void removeRegistry(reg.id)}
+                  >
+                    {t("pluginCatalogRemoveRegistry")}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input
+              aria-label={t("pluginCatalogRegistryID")}
+              placeholder={t("pluginCatalogRegistryID")}
+              value={newID}
+              onChange={(e) => setNewID(e.target.value)}
+            />
+            <Input
+              aria-label={t("pluginCatalogRegistryName")}
+              placeholder={t("pluginCatalogRegistryName")}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+            <Input
+              aria-label={t("pluginCatalogRegistryURL")}
+              placeholder={t("pluginCatalogRegistryURL")}
+              value={newURL}
+              onChange={(e) => setNewURL(e.target.value)}
+            />
+            <Input
+              aria-label={t("pluginCatalogRegistryKey")}
+              placeholder={t("pluginCatalogRegistryKey")}
+              value={newKey}
+              onChange={(e) => setNewKey(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-xs">
+              <input
+                type="checkbox"
+                checked={newAllowThirdParty}
+                onChange={(e) => setNewAllowThirdParty(e.target.checked)}
+              />
+              <span>{t("pluginCatalogAllowThirdParty")}</span>
+            </label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !newID.trim() || !newURL.trim()}
+              onClick={() => void addRegistry()}
+            >
+              {t("pluginCatalogAddRegistry")}
+            </Button>
+          </div>
+
+          {loading ? (
+            <p className="console-control-help">{t("pluginCatalogLoading")}</p>
+          ) : (
+            entries.length > 0 && (
+              <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+                {entries.map((entry) => (
+                  <div
+                    key={`${entry.registryID}:${entry.pluginID}:${entry.version}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{entry.pluginID}</span>
+                        <span className="text-muted-foreground">{entry.version}</span>
+                        {entry.installed && (
+                          <StatusChip tone="green">
+                            {t("pluginCatalogInstalled", {
+                              version: entry.installedVersion || entry.version,
+                            })}
+                          </StatusChip>
+                        )}
+                        {entry.staged && (
+                          <StatusChip tone="amber">{t("pluginCatalogStaged")}</StatusChip>
+                        )}
+                      </div>
+                      <div className="text-muted-foreground">
+                        {entry.registryID} · {entry.license}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {!entry.installed && !entry.staged && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void installEntry(entry)}
+                        >
+                          {t("pluginCatalogInstall")}
+                        </Button>
+                      )}
+                      {(entry.installed || entry.staged) && (
+                        <ConfirmButton
+                          size="sm"
+                          variant="destructive"
+                          label={t("pluginCatalogRemoveDynamic")}
+                          confirm="pluginCatalogRemoveConfirm"
+                          disabled={busy}
+                          onConfirm={() =>
+                            runCatalogMutation(() => removeInstalledPlugin(entry.pluginID, true))
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          )}
+
+          <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
+            <div className="console-control-label">{t("pluginCatalogSideloadHeading")}</div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Input
+                aria-label={t("pluginCatalogSideloadArtifact")}
+                placeholder={t("pluginCatalogSideloadArtifact")}
+                value={artifact}
+                onChange={(e) => setArtifact(e.target.value)}
+              />
+              <Input
+                aria-label={t("pluginCatalogSideloadEnvelope")}
+                placeholder={t("pluginCatalogSideloadEnvelope")}
+                value={envelope}
+                onChange={(e) => setEnvelope(e.target.value)}
+              />
+            </div>
+            <ConfirmButton
+              size="sm"
+              variant="outline"
+              label={t("pluginCatalogSideloadAction")}
+              confirm="pluginCatalogSideloadConfirm"
+              disabled={busy || !artifact.trim()}
+              onConfirm={() =>
+                runCatalogMutation(
+                  () => sideloadPlugin(artifact.trim(), true, envelope.trim() || undefined),
+                  true,
+                )
+              }
+            />
+          </div>
+
+          {actionFailed && (
+            <p role="alert" className="m-0 text-xs text-[var(--state-danger)]">
+              {t("pluginCatalogActionFailed")}
+            </p>
+          )}
+        </div>
+      </Fieldset>
+    </section>
+  );
+}
+

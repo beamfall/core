@@ -44,10 +44,10 @@ func TestPluginWorkerSurfaceDescriptorsServerDeclared(t *testing.T) {
 	if len(info.LifecycleActions) == 0 {
 		t.Fatal("server must declare the closed lifecycle action set")
 	}
-	// The descriptor is pure data and advertises only implemented actions.
-	wantActions := []string{"apply-update", "disable", "run-action"}
+	// The descriptor is pure data and advertises all seven implemented lifecycle actions.
+	wantActions := []string{"apply-update", "check-update", "disable", "restart-worker", "run-action", "stage-update", "test-connection"}
 	if !slices.Equal(info.LifecycleActions, wantActions) {
-		t.Fatalf("executable lifecycle actions = %v, want apply/disable/run", info.LifecycleActions)
+		t.Fatalf("executable lifecycle actions = %v, want %v", info.LifecycleActions, wantActions)
 	}
 }
 
@@ -91,18 +91,30 @@ func TestAdvertisedLifecycleActionsDispatchAndExecute(t *testing.T) {
 			t.Fatalf("advertised lifecycle action %q was not dispatchable: %#v", action, errs)
 		}
 		switch action {
+		case integrationhost.ActionCheckUpdate:
+			if lifecycle.checkCalls != 1 || lifecycle.pluginID != "demo" {
+				t.Fatalf("check-update effect = checkCalls %d plugin %q", lifecycle.checkCalls, lifecycle.pluginID)
+			}
+		case integrationhost.ActionStageUpdate:
+			if lifecycle.stageCalls != 1 || lifecycle.pluginID != "demo" {
+				t.Fatalf("stage-update effect = stageCalls %d plugin %q", lifecycle.stageCalls, lifecycle.pluginID)
+			}
 		case integrationhost.ActionApplyUpdate:
 			if lifecycle.calls != 1 || lifecycle.pluginID != "demo" {
 				t.Fatalf("apply-update effect = calls %d plugin %q", lifecycle.calls, lifecycle.pluginID)
+			}
+		case integrationhost.ActionRestartWorker:
+			if runner.restartCalls != 1 || runner.pluginID != "demo" {
+				t.Fatalf("restart-worker effect = restartCalls %d plugin %q", runner.restartCalls, runner.pluginID)
 			}
 		case integrationhost.ActionDisable:
 			worker, ok, err := st.IntegrationWorker(context.Background(), "demo")
 			if err != nil || !ok || worker.State != "disabled" {
 				t.Fatalf("disable effect = worker %+v ok %v err %v", worker, ok, err)
 			}
-		case integrationhost.ActionRunAction:
-			if runner.calls != 1 || runner.pluginID != "demo" || runner.actionID != "test-connection" {
-				t.Fatalf("run-action effect = calls %d plugin %q action %q", runner.calls, runner.pluginID, runner.actionID)
+		case integrationhost.ActionRunAction, integrationhost.ActionTestConnection:
+			if runner.calls == 0 || runner.pluginID != "demo" {
+				t.Fatalf("%s effect = calls %d plugin %q action %q", action, runner.calls, runner.pluginID, runner.actionID)
 			}
 		default:
 			t.Fatalf("advertised lifecycle action %q has no asserted effect", action)
@@ -111,8 +123,22 @@ func TestAdvertisedLifecycleActionsDispatchAndExecute(t *testing.T) {
 }
 
 type recordingIntegrationLifecycle struct {
-	pluginID string
-	calls    int
+	pluginID   string
+	calls      int
+	checkCalls int
+	stageCalls int
+}
+
+func (r *recordingIntegrationLifecycle) CheckUpdate(_ context.Context, pluginID string) (integrationhost.VerifiedUpdateCandidate, error) {
+	r.pluginID = pluginID
+	r.checkCalls++
+	return integrationhost.VerifiedUpdateCandidate{PluginID: pluginID, Version: "1.0.1"}, nil
+}
+
+func (r *recordingIntegrationLifecycle) StageUpdate(_ context.Context, pluginID string) (integrationhost.VerifiedUpdateCandidate, error) {
+	r.pluginID = pluginID
+	r.stageCalls++
+	return integrationhost.VerifiedUpdateCandidate{PluginID: pluginID, Version: "1.0.1"}, nil
 }
 
 func (r *recordingIntegrationLifecycle) ApplyUpdate(_ context.Context, pluginID string) error {
@@ -362,15 +388,22 @@ func installVerifiedGraphWorker(t *testing.T, st *store.Store, handler *Handler,
 }
 
 type fakeActionRunner struct {
-	pluginID string
-	actionID string
-	calls    int
+	pluginID     string
+	actionID     string
+	calls        int
+	restartCalls int
 }
 
 func (f *fakeActionRunner) RunAction(_ context.Context, pluginID, actionID string) error {
 	f.pluginID = pluginID
 	f.actionID = actionID
 	f.calls++
+	return nil
+}
+
+func (f *fakeActionRunner) RestartWorker(_ context.Context, pluginID string) error {
+	f.pluginID = pluginID
+	f.restartCalls++
 	return nil
 }
 

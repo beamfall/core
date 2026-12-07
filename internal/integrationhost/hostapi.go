@@ -2,10 +2,13 @@ package integrationhost
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/causation"
@@ -48,6 +51,22 @@ type Deps struct {
 	WatchState  WatchStateWriter
 	Playback    PlaybackReader
 	Extensions  ExtensionBroker
+	Artifacts   ArtifactPublisher
+}
+
+// PublishArtifactRequest is a validated publication request for a generated
+// plugin artifact submitted over the Host API (`publish-artifact` permission).
+type PublishArtifactRequest struct {
+	Destination  string `json:"destination"`
+	MediaType    string `json:"mediaType,omitempty"`
+	Payload      []byte `json:"payload"`
+	DigestSHA256 string `json:"digestSHA256,omitempty"`
+}
+
+// ArtifactPublisher validates and atomically publishes a generated artifact.
+// A nil Deps.Artifacts seam leaves the capability dormant (permission-denied).
+type ArtifactPublisher interface {
+	PublishArtifact(ctx context.Context, pluginID string, req PublishArtifactRequest) error
 }
 
 // StatusWriter records a worker's status / dead-letter write (status-write
@@ -75,6 +94,13 @@ type ProfileLinker interface {
 // Host API channel used by the supervisor.
 type ActionRunner interface {
 	RunAction(ctx context.Context, pluginID, actionID string) error
+}
+
+// ActionInputRunner is an optional extension of ActionRunner that forwards
+// validated ActionSpec.InputFields values to the worker.
+type ActionInputRunner interface {
+	ActionRunner
+	RunActionWithInputs(ctx context.Context, pluginID, actionID string, inputs map[string]string) error
 }
 
 // GrantSource resolves a plugin's current grants. The supervisor backs this with
@@ -381,6 +407,41 @@ func (h *Host) RequestFileMutation(ctx context.Context, req FileMutationRequest)
 		return err
 	}
 	return h.deps.FileMut.RequestFileMutation(ctx, h.pluginID, req)
+}
+
+// PublishArtifact submits a generated artifact for Core validation and atomic
+// publication through an approved destination (`publish-artifact`, high-risk).
+func (h *Host) PublishArtifact(ctx context.Context, req *PublishArtifactRequest) error {
+	if _, err := h.authorize(ctx, PermPublishArtifact); err != nil {
+		return err
+	}
+	if h.deps.Artifacts == nil {
+		return fmt.Errorf("%w: publish-artifact unavailable", ErrPermissionDenied)
+	}
+	if req == nil || strings.TrimSpace(req.Destination) == "" {
+		return errors.New("integrationhost: publish-artifact destination is required")
+	}
+	if strings.ContainsRune(req.Destination, 0) || strings.Contains(req.Destination, "..") {
+		return errors.New("integrationhost: invalid publish-artifact destination")
+	}
+	if len(req.Payload) > maxOutboundBodyBytes {
+		return fmt.Errorf("integrationhost: publish-artifact payload too large (%d)", len(req.Payload))
+	}
+	sum := sha256.Sum256(req.Payload)
+	actualDigest := hex.EncodeToString(sum[:])
+	if req.DigestSHA256 != "" && strings.ToLower(strings.TrimSpace(req.DigestSHA256)) != actualDigest {
+		return errors.New("integrationhost: publish-artifact digest mismatch")
+	}
+	if err := h.admitMutation(ctx, methodPublishArtifact); err != nil {
+		return err
+	}
+	if err := h.auditHighRisk(ctx, store.ActivityPluginPublishArtifact, "plugin", h.pluginID); err != nil {
+		return err
+	}
+	out := *req
+	out.Destination = strings.TrimSpace(req.Destination)
+	out.DigestSHA256 = actualDigest
+	return h.deps.Artifacts.PublishArtifact(ctx, h.pluginID, out)
 }
 
 // WriteStatus records a worker's status / dead-letter write (status-write

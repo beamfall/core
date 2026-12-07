@@ -202,6 +202,56 @@ func (s *Store) SetPluginUpdateSource(ctx context.Context, u PluginUpdateSourceR
 	return err
 }
 
+// IntegrationWorkers lists all persisted Integration Worker rows ordered by plugin id.
+func (s *Store) IntegrationWorkers(ctx context.Context) ([]IntegrationWorkerRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT plugin_id, version, artifact_sha256, signing_key_id, state, last_error
+		FROM integration_worker ORDER BY plugin_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []IntegrationWorkerRow
+	for rows.Next() {
+		var w IntegrationWorkerRow
+		if err := rows.Scan(&w.PluginID, &w.Version, &w.ArtifactSHA256, &w.SigningKeyID, &w.State, &w.LastError); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// PluginUpdateSources lists all configured Plugin Update Source rows ordered by plugin id.
+func (s *Store) PluginUpdateSources(ctx context.Context) ([]PluginUpdateSourceRow, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.guardLocked(); err != nil {
+		return nil, err
+	}
+	rows, err := s.catalogR.QueryContext(ctx, `
+		SELECT plugin_id, kind, location, pin_kind, pin, signing_key, signature
+		FROM plugin_update_source ORDER BY plugin_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PluginUpdateSourceRow
+	for rows.Next() {
+		var u PluginUpdateSourceRow
+		if err := rows.Scan(&u.PluginID, &u.Kind, &u.Location, &u.PinKind, &u.Pin, &u.SigningKey, &u.Signature); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 const pluginProfileLinkPrefix = "plugin-link."
 
 func pluginProfileLinkKey(pluginID string, profileID ProfileID) (string, error) {

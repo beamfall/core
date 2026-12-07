@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -550,5 +551,90 @@ func writeLastGoodInventory(t *testing.T, dir string, entries ...InventoryEntry)
 	state := inventoryState{SchemaVersion: inventorySchemaVersion, Entries: entries}
 	if err := saveInventoryState(filepath.Join(dir, "last-good.json"), state); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInventoryStageRemoveAndRollbackHistory(t *testing.T) {
+	dir := t.TempDir()
+	base := inventoryBundle("compiled")
+	inv, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inv.Dir() != dir {
+		t.Fatalf("Dir() = %q, want %q", inv.Dir(), dir)
+	}
+	if count, err := inv.HistoryCount(); err != nil || count != 0 {
+		t.Fatalf("initial HistoryCount = %d, %v", count, err)
+	}
+	if _, err := inv.StageRollback(); !errors.Is(err, ErrInventoryNoHistory) {
+		t.Fatalf("empty StageRollback = %v, want ErrInventoryNoHistory", err)
+	}
+	if err := inv.StageRemove(base.ID); !errors.Is(err, ErrInventoryNotFound) {
+		t.Fatalf("StageRemove compiled = %v, want ErrInventoryNotFound", err)
+	}
+
+	// Stage and apply 6 updates of dynamic bundle to test maxInventoryHistory = 5 cap.
+	for i := 1; i <= 6; i++ {
+		dyn := inventoryBundle("dynamic")
+		dyn.Version = fmt.Sprintf("1.0.%d", i)
+		art := inventoryArtifact(t, dyn)
+		if _, err := inv.Stage(sideloadRequest(t, dyn, art)); err != nil {
+			t.Fatalf("Stage %d: %v", i, err)
+		}
+		if staged, found, err := inv.StagedEntries(); err != nil || !found || len(staged) != 1 {
+			t.Fatalf("StagedEntries %d = (%d, %v, %v)", i, len(staged), found, err)
+		}
+		restarted, err := OpenInventory(dir, []Bundle{base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundles, applied, err := restarted.Apply()
+		if err != nil || !applied || !hasInventoryBundle(bundles, dyn.ID) {
+			t.Fatalf("Apply %d = (%v, %v, %v)", i, bundleIDs(bundles), applied, err)
+		}
+		inv = restarted
+	}
+	if count, err := inv.HistoryCount(); err != nil || count != maxInventoryHistory {
+		t.Fatalf("HistoryCount after 6 applies = %d, %v (want %d)", count, err, maxInventoryHistory)
+	}
+	if active := inv.ActiveEntries(); len(active) != 1 {
+		t.Fatalf("ActiveEntries = %d, want 1", len(active))
+	}
+
+	// StageRemove removes dynamic plugin on next Apply and keeps last-good/staged at schema_version 1.
+	if err := inv.StageRemove("dynamic"); err != nil {
+		t.Fatalf("StageRemove(dynamic): %v", err)
+	}
+	rawStaged, err := os.ReadFile(filepath.Join(dir, "staged.json")) // #nosec G304 -- temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawCheck map[string]any
+	if err := json.Unmarshal(rawStaged, &rawCheck); err != nil || rawCheck["schema_version"] != float64(1) {
+		t.Fatalf("staged schema_version = %v, want 1", rawCheck["schema_version"])
+	}
+
+	restarted, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err := restarted.Apply()
+	if err != nil || !applied || hasInventoryBundle(bundles, "dynamic") {
+		t.Fatalf("Apply after StageRemove = (%v, %v, %v)", bundleIDs(bundles), applied, err)
+	}
+
+	// StageRollback restores dynamic 1.0.6 on Apply.
+	entriesCount, err := restarted.StageRollback()
+	if err != nil || entriesCount != 1 {
+		t.Fatalf("StageRollback = (%d, %v), want (1, nil)", entriesCount, err)
+	}
+	rolled, err := OpenInventory(dir, []Bundle{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundles, applied, err = rolled.Apply()
+	if err != nil || !applied || !hasInventoryBundle(bundles, "dynamic") {
+		t.Fatalf("Apply after StageRollback = (%v, %v, %v)", bundleIDs(bundles), applied, err)
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/beamfall/core/internal/libencrypt"
 	"github.com/beamfall/core/internal/pairing"
+	"github.com/beamfall/core/internal/plugin"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -411,6 +412,29 @@ func (f secretFiles) SecretRefs(prefix string) ([]string, error) {
 		}
 	}
 	return refs, nil
+}
+
+// ClearPluginSecrets removes all persisted plugin-scoped secret files belonging
+// to pluginID while ignoring non-matching or malformed entries.
+func (f secretFiles) ClearPluginSecrets(pluginID string) error {
+	entries, err := os.ReadDir(f.dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	target := plugin.ID(pluginID)
+	for _, entry := range entries {
+		owner, _, parseErr := plugin.ParseScopedCredentialRef(entry.Name())
+		if parseErr != nil || owner != target {
+			continue
+		}
+		if err := f.SetSecret(entry.Name(), ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MoveSecret copy-verifies-publishes dst before durably deleting src. The

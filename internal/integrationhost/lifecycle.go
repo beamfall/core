@@ -295,6 +295,57 @@ func (l *Lifecycle) OutboundPolicy(ctx context.Context, pluginID string) (plugin
 	return l.store.OutboundPolicy(ctx, pluginID)
 }
 
+// CheckUpdate verifies whether a candidate artifact at the configured Update
+// Source is valid and pinned without altering worker state or grants.
+func (l *Lifecycle) CheckUpdate(ctx context.Context, pluginID string) (VerifiedUpdateCandidate, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.verifyUpdate == nil {
+		return VerifiedUpdateCandidate{}, ErrUpdateVerifierUnavailable
+	}
+	candidate, err := l.verifyUpdate(ctx, pluginID)
+	if err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	if err := validateUpdateCandidate(pluginID, candidate); err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	return candidate, nil
+}
+
+// StageUpdate verifies a candidate update artifact and records update-staged
+// state without altering existing approved grants until ApplyUpdate runs.
+func (l *Lifecycle) StageUpdate(ctx context.Context, pluginID string) (VerifiedUpdateCandidate, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.verifyUpdate == nil {
+		return VerifiedUpdateCandidate{}, ErrUpdateVerifierUnavailable
+	}
+	candidate, err := l.verifyUpdate(ctx, pluginID)
+	if err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	if err := validateUpdateCandidate(pluginID, candidate); err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	if err := l.writeAudit(ctx, store.ActivityPluginUpdate, pluginID); err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	state, _, err := l.store.WorkerState(ctx, pluginID)
+	if err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	state.PluginID = pluginID
+	state.Version = candidate.Version
+	state.ArtifactSHA256 = candidate.ArtifactSHA256
+	state.State = "update-staged"
+	state.LastError = ""
+	if err := l.store.SetWorkerState(ctx, state, l.now().UTC()); err != nil {
+		return VerifiedUpdateCandidate{}, err
+	}
+	return candidate, nil
+}
+
 // ApplyUpdate obtains one server-verified candidate from the configured Update
 // Source. Newly introduced permissions remain unapproved and stage the worker
 // until reapproval; permissions absent from the candidate are revoked. Audit

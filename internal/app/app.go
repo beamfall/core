@@ -80,6 +80,10 @@ import (
 var scanHandlerWithWorkerGovernor = scanpkg.HandlerWithWorkerGovernor
 
 // App contains the wired Beamfall process.
+type integrationActionRunnerHolder struct {
+	runner integrationhost.ActionRunner
+}
+
 type App struct {
 	cfg        config.Config
 	store      *store.Store
@@ -616,7 +620,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// byte-stable, so it gets declared rules only.
 	posterRules := activeEntityPosterRules(executablePlugins, hooks.EntityPosterRules, logger)
 	if !conformanceMode {
-		posterRules = withCategoryPosterRules(executablePlugins, posterRules)
+		posterRules = withCategoryPosterRules(plugins, posterRules)
 	}
 	artworkService.SetEntityPosterRules(posterRules)
 	// Plugin wirings declare per-Entity provider lookups; the enrichment job
@@ -662,7 +666,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// which point the pointer is set. The adapter bridges scan.ParsedMedia →
 	// identify.ParsedMedia, keeping scan free of an internal/identify import (arch
 	// §4 forbids that edge).
-	autoIdentifier := &scanIdentifier{registry: executablePlugins}
+	autoIdentifier := &scanIdentifier{registry: plugins}
 	// Interactive-sidecar extensions the activated plugins recognise (ADR-0005
 	// §4): scan records a matching sibling as an interactive sidecar track. The
 	// extension VALUES are plugin data declared by the bundle; Core reads them
@@ -791,7 +795,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// through the governor like the other FFmpeg-driven jobs.
 	convertService := convert.NewService(st, convert.NewFFmpegConverter(ffmpegRunner))
 	jobRegistry.Register(convert.JobKind, governedGeneration(resourceGovernor, convert.Handler(convertService)))
-	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, LabelMapHandler(st, executablePlugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
+	jobRegistry.Register(LabelMapJobKind, governedGeneration(resourceGovernor, LabelMapHandler(st, plugins, integrationhost.LocalInferenceRuntime{ShimPath: cfg.IntegrationWorkerHardeningShimPath})))
+	jobRegistry.Register(PluginFileMutationJobKind, pluginFileMutationJobHandler(st, logger))
+	var workerActionRunner atomic.Pointer[integrationActionRunnerHolder]
+	jobRegistry.RegisterPrefix("plugin:", pluginWorkerJobHandler(st, func() integrationhost.ActionRunner {
+		if holder := workerActionRunner.Load(); holder != nil {
+			return holder.runner
+		}
+		return nil
+	}, logger))
 	// Precomputed playback rendition cache root: the disposable,
 	// budget-governed cache directory the precompute generation writes into and the
 	// budget eviction sweeps. Disk-backed under DataDir, never a Library Version.
@@ -959,8 +971,8 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	subscriptionPoller := ingest.NewPoller(st, scrapeEngine)
 	subscriptionPoller.SetCertificationResolver(authService.CertificationConstraints)
 	subscriptionPoller.SetLogger(logger)
-	subscriptionPoller.SetContainerPublisher(newSubscriptionContainers(st, executablePlugins, artworkService, scrapeEngine, logger))
-	subscriptionPoller.SetDocumentPublisher(newSubscriptionDocuments(st, executablePlugins, scrapeEngine, logger))
+	subscriptionPoller.SetContainerPublisher(newSubscriptionContainers(st, plugins, artworkService, scrapeEngine, logger))
+	subscriptionPoller.SetDocumentPublisher(newSubscriptionDocuments(st, plugins, scrapeEngine, logger))
 	pollHandler := ingest.Handler(subscriptionPoller)
 	jobRegistry.Register(ingest.PollJobKind, pollHandler)
 	// qBittorrent ingest: a poll job pulls completed downloads,
@@ -983,9 +995,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	// Scrobble-import match relations (ADR-0098 area 1): read the plugin-owned
 	// relation slugs off the activated bundles so the generic matcher confirms
 	// artist/album without hardcoding a music relation name.
-	scrobbleSelectors := scrobbleRelationSelectors(executablePlugins)
-	jobRegistry.Register(migrate.JobKind, migrate.Handler(st, migrationSourceResolver{plugins: executablePlugins, factories: hooks.MigrationSourceFactories}, migrate.WithResumePolicyResolver(migrationResumePolicyResolver{store: st, plugins: executablePlugins}), migrate.WithScrobbleRelationSelectors(scrobbleSelectors)))
-	identifyService := identify.NewService(scrapeEngine, executablePlugins, st)
+	scrobbleSelectors := scrobbleRelationSelectors(plugins)
+	jobRegistry.Register(migrate.JobKind, migrate.Handler(st, migrationSourceResolver{plugins: executablePlugins, factories: hooks.MigrationSourceFactories}, migrate.WithResumePolicyResolver(migrationResumePolicyResolver{store: st, plugins: plugins}), migrate.WithScrobbleRelationSelectors(scrobbleSelectors)))
+	identifyService := identify.NewService(scrapeEngine, plugins, st)
 	identifyService.SetArtwork(scrapeEngine, artworkService)
 	identifyService.SetArtworkCandidates(st)
 	identifyService.SetEntities(st)
@@ -1480,7 +1492,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		server.WithUnmatchedArtworkCreator(graphServer),
 		server.WithCompatRefusalJournalDir(filepath.Join(cfg.DataDir, "compat-refusals")),
 		server.WithSubscriptionLibrarySealed(sealedPredicate),
-		server.WithMediaUploadPlanner(newMediaUploadPlanner(st, parsers, executablePlugins, jobWake)),
+		server.WithMediaUploadPlanner(newMediaUploadPlanner(st, parsers, plugins, jobWake)),
 	)
 	// Guideline 1.2 UGC moderation substrate (NATIVEMGR-4, apple ADR-0004 §4):
 	// file-backed per-Profile content report/block store + published moderation
@@ -1701,15 +1713,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	if integrationMgr != nil {
 		integrationMgr.setArtworkWriter(artworkService)
 		graphHandler.SetIntegrationActionRunner(integrationMgr)
+		workerActionRunner.Store(&integrationActionRunnerHolder{runner: integrationMgr})
 	}
+	graphHandler.SetAddonManager(plugin.NewAddonManager(cfg.DataDir, inventory, plugin.PluginTrustRoots{}))
 	if scrobbleDispatcher != nil {
-		graphHandler.SetWatchedObserver(scrobbleWatchedObserver{dispatcher: scrobbleDispatcher, targets: newScrobbleTargetResolver(st, executablePlugins)})
+		graphHandler.SetWatchedObserver(scrobbleWatchedObserver{dispatcher: scrobbleDispatcher, targets: newScrobbleTargetResolver(st, plugins)})
 		// MUSIC-7 (ADR-0098 area 7): the read-only status source (dead-letter +
 		// skip feeds + configured adapters) for the operator diagnostic surface,
 		// and the richer-outbound-metadata resolver (artist/album + MBIDs from the
 		// activated Music plugin's declared relations/fields).
 		graphHandler.SetScrobbleStatusSource(scrobbleStatusSource{dispatcher: scrobbleDispatcher})
-		graphHandler.SetOutboundMetadataResolver(newScrobbleMetadataResolver(st, executablePlugins))
+		graphHandler.SetOutboundMetadataResolver(newScrobbleMetadataResolver(st, plugins))
 	}
 	compatHandler, err := compat.New(compat.Config{
 		Enabled: cfg.JellyfinCompat.Enabled, AllowedCIDRs: cfg.JellyfinCompat.AllowedCIDRs,
@@ -1719,7 +1733,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		SetupRequired:  pairingService.SetupRequired,
 		EnqueueRefresh: compatLibraryRefresher(st, jobWake, sealedPredicate, st.JellyfinCompatEligibleLibraries, logger),
 		Store:          st, Eligible: st.JellyfinCompatEligibleLibraries, Sealed: sealedPredicate,
-		Interop: compatInterop(executablePlugins),
+		Interop: compatInterop(plugins),
 	}, authService, nil)
 	if err != nil {
 		return nil, err
@@ -4369,6 +4383,44 @@ func newScrobbleMetadataResolver(st *store.Store, plugins *plugin.Registry) *scr
 		albumRelation:    "album-track",
 		artistMBIDField:  "musicbrainz-id",
 		releaseMBIDField: "musicbrainz-release-id",
+	}
+	if plugins != nil {
+		for _, id := range plugins.IDs() {
+			bundle, ok := plugins.Bundle(id)
+			if !ok || bundle.ScrobbleMatch == nil {
+				continue
+			}
+			if len(bundle.ScrobbleMatch.ArtistConfirm) > 0 && bundle.ScrobbleMatch.ArtistConfirm[0] != "" {
+				sel.artistRelation = bundle.ScrobbleMatch.ArtistConfirm[0]
+			}
+			if len(bundle.ScrobbleMatch.AlbumTieBreak) > 0 && bundle.ScrobbleMatch.AlbumTieBreak[0] != "" {
+				sel.albumRelation = bundle.ScrobbleMatch.AlbumTieBreak[0]
+			}
+			for _, kind := range bundle.EntityKinds {
+				hasArtistRel := false
+				hasAlbumRel := false
+				for _, rel := range kind.Relations {
+					if rel.Name == sel.artistRelation {
+						hasArtistRel = true
+					}
+					if rel.Name == sel.albumRelation {
+						hasAlbumRel = true
+					}
+				}
+				for _, field := range kind.Fields {
+					if field.Type != "text" || !strings.Contains(field.Name, "musicbrainz") {
+						continue
+					}
+					if hasArtistRel && !strings.Contains(field.Name, "release") {
+						sel.artistMBIDField = field.Name
+					}
+					if hasAlbumRel && strings.Contains(field.Name, "release") {
+						sel.releaseMBIDField = field.Name
+					}
+				}
+			}
+			break
+		}
 	}
 	return &scrobbleMetadataResolver{store: st, selectors: sel}
 }

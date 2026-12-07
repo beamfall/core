@@ -462,6 +462,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "backupKey", Kind: "string"},
 		{Name: "envelope", Kind: "string"},
 	},
+	"installpluginfromcatalog": {
+		{Name: "pluginID", Kind: "string"},
+		{Name: "registryID", Kind: "string", Optional: true},
+		{Name: "version", Kind: "string", Optional: true},
+	},
 	"invitetowatchparty": {
 		{Name: "displayName", Kind: "string"},
 		{Name: "partyID", Kind: "string"},
@@ -693,6 +698,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"playerdisplays": {},
 	"playerprofiles": {},
 	"plugins":        {},
+	"plugincatalog": {
+		{Name: "refresh", Kind: "boolean", Optional: true},
+		{Name: "registryID", Kind: "string", Optional: true},
+	},
+	"pluginregistries": {},
 	"pluginworker": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
@@ -801,6 +811,10 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "collectionID", Kind: "string", Optional: true},
 		{Name: "id", Kind: "string", Optional: true},
 		{Name: "mediaIDs", Kind: "list"},
+	},
+	"removeinstalledplugin": {
+		{Name: "confirm", Kind: "boolean"},
+		{Name: "pluginID", Kind: "string"},
 	},
 	"removelastengagement": {
 		{Name: "entityID", Kind: "string", Optional: true},
@@ -927,6 +941,9 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "passphrase", Kind: "string", Optional: true},
 		{Name: "unsealMode", Kind: "string", Optional: true},
 	},
+	"rollbackplugin": {
+		{Name: "confirm", Kind: "boolean"},
+	},
 	"runeventscompaction": {},
 	"runimport": {
 		{Name: "categories", Kind: "list", Optional: true},
@@ -944,6 +961,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "action", Kind: "string"},
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "pluginID", Kind: "string"},
 	},
 	"savedfilters": {
@@ -1130,6 +1148,15 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "pluginID", Kind: "string"},
 		{Name: "values", Kind: "object", Optional: true},
 	},
+	"setpluginoutboundorigin": {
+		{Name: "approved", Kind: "boolean"},
+		{Name: "origin", Kind: "string"},
+		{Name: "pluginID", Kind: "string"},
+	},
+	"setpluginregistries": {
+		{Name: "offlineMode", Kind: "boolean", Optional: true},
+		{Name: "registries", Kind: "list", Optional: true},
+	},
 	"setpluginupdatesource": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
@@ -1252,6 +1279,11 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	},
 	"setwebhooksettings": {
 		{Name: "publicBaseURL", Kind: "string", Optional: true},
+	},
+	"sideloadplugin": {
+		{Name: "artifact", Kind: "string"},
+		{Name: "confirm", Kind: "boolean"},
+		{Name: "envelope", Kind: "string", Optional: true},
 	},
 	"skipdetectionenabled": {},
 	"sonicanalysisenabled": {},

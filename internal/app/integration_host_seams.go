@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/beamfall/core/internal/integrationhost"
+	"github.com/beamfall/core/internal/jobs"
 	"github.com/beamfall/core/internal/store"
 )
 
@@ -161,4 +165,158 @@ func (r integrationFileMutationRequester) RequestFileMutation(ctx context.Contex
 		RunAfter:  now,
 	})
 	return err
+}
+
+func hasApprovedWorkerGrant(ctx context.Context, st *store.Store, pluginID, kind string) (bool, error) {
+	grants, err := st.PluginGrants(ctx, pluginID)
+	if err != nil {
+		return false, err
+	}
+	for _, g := range grants {
+		if g.Kind == kind && g.Approved {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func pluginFileMutationJobHandler(st *store.Store, logger *slog.Logger) jobs.Handler {
+	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		var payload pluginFileMutationPayload
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			return jobs.Result{}, fmt.Errorf("decode plugin file mutation payload: %w", err)
+		}
+		if payload.PluginID == "" || payload.TargetMediaID == "" {
+			return jobs.Result{}, errors.New("plugin file mutation requires pluginID and targetMediaID")
+		}
+		active, err := st.PluginActivation(ctx, payload.PluginID)
+		if err != nil {
+			return jobs.Result{}, err
+		}
+		if !active {
+			return jobs.Result{}, fmt.Errorf("%w: plugin %s deactivated", integrationhost.ErrPluginDeactivated, payload.PluginID)
+		}
+		granted, err := hasApprovedWorkerGrant(ctx, st, payload.PluginID, integrationhost.PermRequestFileMutation)
+		if err != nil {
+			return jobs.Result{}, err
+		}
+		if !granted {
+			return jobs.Result{}, fmt.Errorf("%w: %s not approved for %s", integrationhost.ErrPermissionDenied, integrationhost.PermRequestFileMutation, payload.PluginID)
+		}
+		filter := store.LibraryFilter{AllLibraries: true, Revealed: false}
+		media, err := st.Media(ctx, store.MediaID(payload.TargetMediaID), filter)
+		if err != nil {
+			return jobs.Result{}, fmt.Errorf("%w: media unavailable for file mutation", integrationhost.ErrPermissionDenied)
+		}
+		switch payload.Op {
+		case "rename":
+			if _, err := st.RenameManagedPath(ctx, media.LibraryID, media.Path, payload.Detail, filter); err != nil {
+				return jobs.Result{}, err
+			}
+		case "move":
+			if _, err := st.MoveManagedPath(ctx, media.LibraryID, media.Path, payload.Detail, filter); err != nil {
+				return jobs.Result{}, err
+			}
+		case "tag-sidecar":
+			roots, err := st.LibraryRoots(ctx, media.LibraryID)
+			if err != nil {
+				return jobs.Result{}, err
+			}
+			ext := strings.TrimSpace(payload.Detail)
+			if ext == "" {
+				ext = ".meta.json"
+			}
+			if !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `/\`) || strings.Contains(ext, "..") {
+				return jobs.Result{}, errors.New("invalid sidecar extension detail")
+			}
+			target := media.Path + ext
+			underRoot := false
+			for _, root := range roots {
+				rel, relErr := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
+				if relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+					underRoot = true
+					break
+				}
+			}
+			if !underRoot {
+				return jobs.Result{}, errors.New("sidecar destination escapes library root")
+			}
+			if info, statErr := os.Lstat(target); statErr == nil && (info.Mode()&os.ModeSymlink != 0 || info.IsDir()) {
+				return jobs.Result{}, errors.New("sidecar destination is not a regular file")
+			}
+			sidecarMeta, err := json.Marshal(struct {
+				PluginID string `json:"pluginID"`
+				MediaID  string `json:"mediaID"`
+			}{PluginID: payload.PluginID, MediaID: string(media.ID)})
+			if err != nil {
+				return jobs.Result{}, err
+			}
+			if err := os.WriteFile(target, sidecarMeta, 0o600); err != nil {
+				return jobs.Result{}, err
+			}
+		default:
+			return jobs.Result{}, fmt.Errorf("unsupported file mutation op %q", payload.Op)
+		}
+		if err := st.AppendActivity(ctx, store.ActivityEntry{
+			OccurredAt: time.Now().UTC(),
+			Action:     store.ActivityManagedFileMove,
+			TargetType: "media",
+			TargetID:   string(media.ID),
+			LibraryID:  media.LibraryID,
+		}); err != nil && logger != nil {
+			logger.Warn("failed to append file mutation activity", "error", err)
+		}
+		return jobs.Result{}, nil
+	}
+}
+
+func pluginWorkerJobHandler(st *store.Store, runner func() integrationhost.ActionRunner, logger *slog.Logger) jobs.Handler {
+	return func(ctx context.Context, job store.Job) (jobs.Result, error) {
+		rest, ok := strings.CutPrefix(string(job.Kind), "plugin:")
+		if !ok {
+			return jobs.Result{}, fmt.Errorf("invalid plugin job kind %q", job.Kind)
+		}
+		pluginID, kind, ok := strings.Cut(rest, ":")
+		if !ok || pluginID == "" || kind == "" {
+			return jobs.Result{}, fmt.Errorf("malformed plugin job kind %q", job.Kind)
+		}
+		active, err := st.PluginActivation(ctx, pluginID)
+		if err != nil {
+			return jobs.Result{}, err
+		}
+		if !active {
+			return jobs.Result{}, fmt.Errorf("%w: plugin %s deactivated", integrationhost.ErrPluginDeactivated, pluginID)
+		}
+		granted, err := hasApprovedWorkerGrant(ctx, st, pluginID, integrationhost.PermPluginJob)
+		if err != nil {
+			return jobs.Result{}, err
+		}
+		if !granted {
+			return jobs.Result{}, fmt.Errorf("%w: %s not approved for %s", integrationhost.ErrPermissionDenied, integrationhost.PermPluginJob, pluginID)
+		}
+		r := runner()
+		if r == nil {
+			return jobs.Result{RunAfter: time.Now().UTC().Add(30 * time.Second)}, jobs.ErrYielded
+		}
+		var runErr error
+		if inputRunner, ok := r.(integrationhost.ActionInputRunner); ok {
+			inputs := map[string]string{}
+			if len(job.Payload) > 0 {
+				inputs["payload"] = string(job.Payload)
+			}
+			runErr = inputRunner.RunActionWithInputs(ctx, pluginID, "job:"+kind, inputs)
+		} else {
+			runErr = r.RunAction(ctx, pluginID, "job:"+kind)
+		}
+		if runErr != nil {
+			if strings.Contains(runErr.Error(), "worker unavailable") {
+				if logger != nil {
+					logger.Debug("deferring plugin job while worker starts", "plugin", pluginID, "job_kind", kind)
+				}
+				return jobs.Result{RunAfter: time.Now().UTC().Add(30 * time.Second)}, jobs.ErrYielded
+			}
+			return jobs.Result{}, runErr
+		}
+		return jobs.Result{}, nil
+	}
 }

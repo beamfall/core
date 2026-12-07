@@ -716,6 +716,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"playerprofiles":                     newFieldHandler("playerProfiles", "playerProfiles", fieldRead, roleSession|roleAdmin, 38),
 	"playerdisplays":                     newFieldHandler("playerDisplays", "playerDisplays", fieldRead, roleSession, 129),
 	"plugins":                            newFieldHandler("plugins", "", fieldRead, roleSession, 5),
+	"plugincatalog":                      newFieldHandler("pluginCatalog", "pluginCatalog", fieldRead, roleSession|roleAdmin, 66),
+	"pluginregistries":                   newFieldHandler("pluginRegistries", "pluginRegistries", fieldRead, roleSession|roleAdmin, 66),
 	"pluginworker":                       newFieldHandler("pluginWorker", "pluginWorker", fieldRead, roleSession|roleAdmin, 66),
 	"precomputeplaybackrenditions":       newFieldHandler("precomputePlaybackRenditions", "precomputePlaybackRenditions", fieldMutation, roleSession|roleAdmin, 75),
 	"profiles":                           newFieldHandler("profiles", "profiles", fieldRead, roleSession, 2),
@@ -864,7 +866,13 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"setnavoverride":                     newFieldHandler("setNavOverride", "setNavOverride", fieldMutation, roleSession|roleManager, 62),
 	"setpluginactive":                    newFieldHandler("setPluginActive", "setPluginActive", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginconfig":                    newFieldHandler("setPluginConfig", "setPluginConfig", fieldMutation, roleSession|roleAdmin, 66),
+	"setpluginoutboundorigin":            newFieldHandler("setPluginOutboundOrigin", "setPluginOutboundOrigin", fieldMutation, roleSession|roleAdmin, 66),
+	"setpluginregistries":                newFieldHandler("setPluginRegistries", "setPluginRegistries", fieldMutation, roleSession|roleAdmin, 66),
 	"setpluginupdatesource":              newFieldHandler("setPluginUpdateSource", "setPluginUpdateSource", fieldMutation, roleSession|roleAdmin, 66),
+	"installpluginfromcatalog":           newFieldHandler("installPluginFromCatalog", "installPluginFromCatalog", fieldMutation, roleSession|roleAdmin, 66),
+	"sideloadplugin":                     newFieldHandler("sideloadPlugin", "sideloadPlugin", fieldMutation, roleSession|roleAdmin, 66),
+	"removeinstalledplugin":              newFieldHandler("removeInstalledPlugin", "removeInstalledPlugin", fieldMutation, roleSession|roleAdmin, 66),
+	"rollbackplugin":                     newFieldHandler("rollbackPlugin", "rollbackPlugin", fieldMutation, roleSession|roleAdmin, 66),
 	"setplayerwalkup":                    newFieldHandler("setPlayerWalkUp", "setPlayerWalkUp", fieldMutation, roleSession|roleAdmin, 38),
 	"setplayercontrollers":               newFieldHandler("setPlayerControllers", "setPlayerControllers", fieldMutation, roleSession|roleAdmin, 38),
 	"setprofilelibraries":                newFieldHandler("setProfileLibraries", "setProfileLibraries", fieldMutation, roleSession|roleAdmin, 39),
@@ -2713,7 +2721,7 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 	// Console server config (console-config, ADR-0007 §4 / ADR-0013 §5): read
 	// runtime config + plugin activation, mutate config values, activate or
 	// deactivate plugins. Admin-Session-gated (the Console mutation class).
-	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
+	if fields["consoleconfig"] || fields["setconsoleconfig"] || fields["setpluginactive"] || fields["uninstallplugindata"] || fields["setpluginconfig"] || fields["pluginworker"] || fields["approvepluginpermission"] || fields["setpluginoutboundorigin"] || fields["setpluginupdatesource"] || fields["runpluginlifecycleaction"] || fields["pluginregistries"] || fields["plugincatalog"] || fields["setpluginregistries"] || fields["installpluginfromcatalog"] || fields["sideloadplugin"] || fields["removeinstalledplugin"] || fields["rollbackplugin"] || fields["setscrapercredential"] || fields["validatescrapercredential"] || fields["disablescrapercredential"] {
 		if fields["consoleconfig"] {
 			result, err := h.consoleConfig(ctx, scope, req)
 			if resp := resolveField(dispatch, "consoleconfig", result, err); len(resp.Errors) > 0 {
@@ -2762,6 +2770,12 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 				return resp
 			}
 		}
+		if fields["setpluginoutboundorigin"] {
+			result, err := h.setPluginOutboundOrigin(ctx, scope, req)
+			if resp := resolveField(dispatch, "setpluginoutboundorigin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
 		if fields["setpluginupdatesource"] {
 			result, err := h.setPluginUpdateSource(ctx, scope, req)
 			if resp := resolveField(dispatch, "setpluginupdatesource", result, err); len(resp.Errors) > 0 {
@@ -2771,6 +2785,48 @@ func dispatchFieldBlock066(dispatch *fieldDispatchContext) response {
 		if fields["runpluginlifecycleaction"] {
 			result, err := h.runPluginLifecycleAction(ctx, scope, req)
 			if resp := resolveField(dispatch, "runpluginlifecycleaction", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["pluginregistries"] {
+			result, err := h.pluginRegistries(ctx, req)
+			if resp := resolveField(dispatch, "pluginregistries", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["plugincatalog"] {
+			result, err := h.pluginCatalog(ctx, req)
+			if resp := resolveField(dispatch, "plugincatalog", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["setpluginregistries"] {
+			result, err := h.setPluginRegistries(ctx, scope, req)
+			if resp := resolveField(dispatch, "setpluginregistries", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["installpluginfromcatalog"] {
+			result, err := h.installPluginFromCatalog(ctx, scope, req)
+			if resp := resolveField(dispatch, "installpluginfromcatalog", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["sideloadplugin"] {
+			result, err := h.sideloadPlugin(ctx, scope, req)
+			if resp := resolveField(dispatch, "sideloadplugin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["removeinstalledplugin"] {
+			result, err := h.removeInstalledPlugin(ctx, scope, req)
+			if resp := resolveField(dispatch, "removeinstalledplugin", result, err); len(resp.Errors) > 0 {
+				return resp
+			}
+		}
+		if fields["rollbackplugin"] {
+			result, err := h.rollbackPlugin(ctx, scope, req)
+			if resp := resolveField(dispatch, "rollbackplugin", result, err); len(resp.Errors) > 0 {
 				return resp
 			}
 		}

@@ -62,7 +62,7 @@ var destructiveGraphStoreMethods = map[string]destructiveAuditRequirement{
 	"MoveManagedPath":                        graphAudit("ActivityManagedFileMove"),
 	"OrganizeApply":                          graphAudit("ActivityMediaOrganize"),
 	"PurgeLibrary":                           graphAudit("ActivityLibraryPurge"),
-	"PurgePluginData":                        graphAudit("ActivityPluginUninstall"),
+	"PurgePlugin":                            graphAudit("ActivityPluginUninstall"),
 	"PurgeTrashedMediaBefore":                storeAudit("ActivityTrashPurge", "PurgeTrashedMediaBefore"),
 	"RenameManagedPath":                      graphAudit("ActivityManagedFileMove"),
 	"RestoreLibrary":                         graphAudit("ActivityLibraryRestore"),

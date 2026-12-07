@@ -177,6 +177,12 @@ func (c *RevocationConsumer) Check(ctx context.Context) (RevocationStatus, error
 	return RevocationStatus{List: candidate, Stale: false}, cacheErr
 }
 
+// CachedOnly returns the locally cached verified revocation list without network I/O.
+func (c *RevocationConsumer) CachedOnly() (RevocationStatus, error) {
+	cachedRaw, cached, cacheErr := c.loadCache()
+	return RevocationStatus{List: cached, Stale: cachedRaw != nil}, cacheErr
+}
+
 func (c *RevocationConsumer) loadCache() ([]byte, RevocationList, error) {
 	raw, err := os.ReadFile(c.cachePath)
 	if errors.Is(err, os.ErrNotExist) {

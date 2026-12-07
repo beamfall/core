@@ -284,3 +284,59 @@ func TestCatalogConsumerForURLAndCheckAll(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogConsumerVerifyOptionsAndCachedOnly(t *testing.T) {
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := PluginTrustRoots{Registries: map[string]RegistryTrustRoot{"test": {PublicKey: public}}}
+	thirdPartyRaw := signedCatalog(t, private, 1, "community-comics")
+
+	const customURL = "https://plugins.example.invalid/catalog-index.v2.json"
+	defaultConsumer, err := NewCatalogConsumerForURL(customURL, filepath.Join(t.TempDir(), "default.json"), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaultConsumer.client = &http.Client{Transport: catalogRoundTripper(func(*http.Request) (*http.Response, error) {
+		return catalogResponse(thirdPartyRaw), nil
+	})}
+	if _, err := defaultConsumer.CheckAll(context.Background()); !errors.Is(err, ErrCatalogCorrupt) {
+		t.Fatalf("default CheckAll for third-party plugin error = %v, want ErrCatalogCorrupt", err)
+	}
+
+	cachePath := filepath.Join(t.TempDir(), "thirdparty.json")
+	tpConsumer, err := NewCatalogConsumerForURLWithOptions(
+		customURL,
+		cachePath,
+		roots,
+		catalogindex.VerifyOptions{AllowThirdParty: true},
+	)
+	if err != nil {
+		t.Fatalf("NewCatalogConsumerForURLWithOptions: %v", err)
+	}
+	calls := 0
+	tpConsumer.client = &http.Client{Transport: catalogRoundTripper(func(*http.Request) (*http.Response, error) {
+		calls++
+		return catalogResponse(thirdPartyRaw), nil
+	})}
+	got, err := tpConsumer.CheckAll(context.Background())
+	if err != nil {
+		t.Fatalf("third-party CheckAll: %v", err)
+	}
+	if len(got.Entries) != 1 || got.Entries[0].PluginID != "community-comics" {
+		t.Fatalf("third-party entries = %#v", got.Entries)
+	}
+
+	callsBefore := calls
+	cached, err := tpConsumer.CachedOnly()
+	if err != nil {
+		t.Fatalf("CachedOnly: %v", err)
+	}
+	if calls != callsBefore {
+		t.Fatalf("CachedOnly performed %d HTTP call(s), want 0", calls-callsBefore)
+	}
+	if !cached.Stale || len(cached.Entries) != 1 || cached.Entries[0].PluginID != "community-comics" {
+		t.Fatalf("CachedOnly = %#v", cached)
+	}
+}

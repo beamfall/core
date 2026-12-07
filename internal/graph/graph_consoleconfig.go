@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -795,7 +796,7 @@ func (h *Handler) uninstallPluginData(ctx context.Context, scope auth.Scope, req
 		}
 		bound = append(bound, lib.ID)
 	}
-	purged, err := h.store.PurgePluginData(ctx, bound, kinds)
+	purged, err := h.store.PurgePlugin(ctx, pluginID, bound, kinds)
 	if err != nil {
 		return UninstallPluginDataResult{}, err
 	}
@@ -808,6 +809,26 @@ func (h *Handler) uninstallPluginData(ctx context.Context, scope auth.Scope, req
 	}
 	if err := h.logActivity(ctx, scope, store.ActivityPluginUninstall, strconv.FormatInt(purged, 10), pluginID, ""); err != nil {
 		return UninstallPluginDataResult{}, err
+	}
+	if h.scraperCredentials != nil {
+		for _, scraper := range bundle.Scrapers {
+			if scraper.AuthRef != "" {
+				_ = h.scraperCredentials.SetSecret(scraper.AuthRef, "")
+			}
+		}
+		for _, imp := range bundle.Importers {
+			if imp.CredentialRef != "" {
+				_ = h.scraperCredentials.SetSecret(imp.CredentialRef, "")
+			}
+		}
+		if cleaner, ok := h.scraperCredentials.(interface{ ClearPluginSecrets(string) error }); ok {
+			_ = cleaner.ClearPluginSecrets(pluginID)
+		}
+	}
+	if h.addonManager != nil {
+		if err := h.addonManager.Remove(plugin.ID(pluginID)); err != nil && !errors.Is(err, plugin.ErrInventoryNotFound) {
+			return UninstallPluginDataResult{}, err
+		}
 	}
 	cfg, err := h.consoleConfig(ctx, scope, req)
 	if err != nil {

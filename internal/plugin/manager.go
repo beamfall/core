@@ -1,0 +1,839 @@
+package plugin
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/beamfall/plugin-sdk/catalogindex"
+)
+
+const (
+	registryConfigSchemaVersion = 1
+	maxArtifactDownloadBytes    = 16 << 20
+	maxEnvelopeDownloadBytes    = 256 << 10
+)
+
+var (
+	registryIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+	ErrRegistryNotFound     = errors.New("plugin registry not found")
+	ErrCatalogEntryNotFound = errors.New("plugin not found in enabled registries")
+	ErrOfflineMode          = errors.New("plugin remote operation is disabled in offline mode")
+	ErrArtifactRejected     = errors.New("plugin artifact failed verification")
+)
+
+// RegistrySource configures one remote or self-hosted plugin registry endpoint.
+type RegistrySource struct {
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	BaseURL         string            `json:"baseURL"`
+	CatalogURL      string            `json:"catalogURL,omitempty"`
+	RevocationsURL  string            `json:"revocationsURL,omitempty"`
+	PublicKeys      map[string]string `json:"publicKeys,omitempty"`
+	ChecksVersion   string            `json:"checksVersion,omitempty"`
+	AllowThirdParty bool              `json:"allowThirdParty,omitempty"`
+	Enabled         bool              `json:"enabled"`
+}
+
+// RegistryConfig stores the server's dynamic plugin registry sources and offline flag.
+type RegistryConfig struct {
+	SchemaVersion int              `json:"schema_version"`
+	OfflineMode   bool             `json:"offlineMode,omitempty"`
+	Registries    []RegistrySource `json:"registries"`
+}
+
+// CatalogPluginEntry pairs one verified catalog entry with its source registry
+// and local installation standing.
+type CatalogPluginEntry struct {
+	RegistryID       string             `json:"registryID"`
+	Entry            catalogindex.Entry `json:"entry"`
+	Installed        bool               `json:"installed"`
+	InstalledVersion string             `json:"installedVersion,omitempty"`
+	Staged           bool               `json:"staged"`
+	Stale            bool               `json:"stale"`
+}
+
+// InstalledAddonInfo describes an installed, executable, or staged bundle on this server.
+type InstalledAddonInfo struct {
+	PluginID       string           `json:"pluginID"`
+	Version        string           `json:"version"`
+	ArtifactSHA256 string           `json:"artifactSHA256"`
+	Origin         BundleOrigin     `json:"origin"`
+	Provenance     PluginProvenance `json:"provenance"`
+	TrustState     PluginTrustState `json:"trustState"`
+	Executable     bool             `json:"executable"`
+	Staged         bool             `json:"staged"`
+}
+
+// AddonManager coordinates registry configuration, offline-aware catalog refresh,
+// artifact download + verification, sideloading, removal, and rollback staging.
+type AddonManager struct {
+	mu        sync.Mutex
+	dataDir   string
+	inventory *Inventory
+	roots     PluginTrustRoots
+	client    *http.Client
+}
+
+// NewAddonManager constructs an AddonManager backed by dataDir and inventory.
+func NewAddonManager(dataDir string, inventory *Inventory, roots PluginTrustRoots) *AddonManager {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &AddonManager{
+		dataDir:   dataDir,
+		inventory: inventory,
+		roots:     cloneTrustRoots(roots),
+		client: &http.Client{
+			Transport: transport,
+			Timeout:   30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
+}
+
+// SetHTTPClient replaces the HTTP client used for registry/artifact fetches (tests).
+func (m *AddonManager) SetHTTPClient(client *http.Client) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if client != nil {
+		m.client = client
+	}
+}
+
+func (m *AddonManager) configPath() string {
+	return filepath.Join(m.dataDir, "plugins", "registries.json")
+}
+
+func (m *AddonManager) cachePath(registryID, kind string) string {
+	return filepath.Join(m.dataDir, "plugins", "cache", registryID+"-"+kind+".json")
+}
+
+// Config reads and validates the persisted registry configuration.
+func (m *AddonManager) Config() (RegistryConfig, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.loadConfigLocked()
+}
+
+func (m *AddonManager) loadConfigLocked() (RegistryConfig, error) {
+	raw, err := os.ReadFile(m.configPath()) // #nosec G304 -- fixed filename inside manager dataDir.
+	if errors.Is(err, os.ErrNotExist) {
+		return RegistryConfig{
+			SchemaVersion: registryConfigSchemaVersion,
+			Registries:    []RegistrySource{},
+		}, nil
+	}
+	if err != nil {
+		return RegistryConfig{}, fmt.Errorf("read plugin registry config: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var cfg RegistryConfig
+	if err := decoder.Decode(&cfg); err != nil {
+		return RegistryConfig{}, fmt.Errorf("decode plugin registry config: %w", err)
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return RegistryConfig{}, errors.New("plugin registry config has trailing JSON")
+	}
+	normalized, err := m.validateConfig(cfg)
+	if err != nil {
+		return RegistryConfig{}, err
+	}
+	return normalized, nil
+}
+
+// SaveConfig validates and atomically persists the registry configuration.
+func (m *AddonManager) SaveConfig(cfg RegistryConfig) (RegistryConfig, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	normalized, err := m.validateConfig(cfg)
+	if err != nil {
+		return RegistryConfig{}, err
+	}
+	raw, err := json.MarshalIndent(normalized, "", "  ")
+	if err != nil {
+		return RegistryConfig{}, err
+	}
+	if err := writeStateFile(m.configPath(), raw); err != nil {
+		return RegistryConfig{}, fmt.Errorf("save plugin registry config: %w", err)
+	}
+	return normalized, nil
+}
+
+func (m *AddonManager) validateConfig(cfg RegistryConfig) (RegistryConfig, error) {
+	if cfg.SchemaVersion == 0 {
+		cfg.SchemaVersion = registryConfigSchemaVersion
+	}
+	if cfg.SchemaVersion != registryConfigSchemaVersion {
+		return RegistryConfig{}, fmt.Errorf("unsupported plugin registry config schema %d", cfg.SchemaVersion)
+	}
+	seen := make(map[string]struct{}, len(cfg.Registries))
+	out := RegistryConfig{
+		SchemaVersion: registryConfigSchemaVersion,
+		OfflineMode:   cfg.OfflineMode,
+		Registries:    make([]RegistrySource, 0, len(cfg.Registries)),
+	}
+	for _, src := range cfg.Registries {
+		src.ID = strings.TrimSpace(src.ID)
+		src.Name = strings.TrimSpace(src.Name)
+		src.BaseURL = strings.TrimSpace(src.BaseURL)
+		src.CatalogURL = strings.TrimSpace(src.CatalogURL)
+		src.RevocationsURL = strings.TrimSpace(src.RevocationsURL)
+		src.ChecksVersion = strings.TrimSpace(src.ChecksVersion)
+		if !registryIDPattern.MatchString(src.ID) {
+			return RegistryConfig{}, fmt.Errorf("invalid registry id %q", src.ID)
+		}
+		if _, dup := seen[src.ID]; dup {
+			return RegistryConfig{}, fmt.Errorf("duplicate registry id %q", src.ID)
+		}
+		seen[src.ID] = struct{}{}
+		if src.BaseURL == "" && src.CatalogURL == "" {
+			return RegistryConfig{}, fmt.Errorf("registry %q requires baseURL or catalogURL", src.ID)
+		}
+		if src.BaseURL != "" {
+			cleaned, err := validateRegistryEndpointURL(src.BaseURL)
+			if err != nil {
+				return RegistryConfig{}, fmt.Errorf("registry %q baseURL: %w", src.ID, err)
+			}
+			src.BaseURL = strings.TrimRight(cleaned, "/")
+		}
+		if src.CatalogURL != "" {
+			cleaned, err := validateRegistryEndpointURL(src.CatalogURL)
+			if err != nil {
+				return RegistryConfig{}, fmt.Errorf("registry %q catalogURL: %w", src.ID, err)
+			}
+			src.CatalogURL = cleaned
+		}
+		if src.RevocationsURL != "" {
+			cleaned, err := validateRegistryEndpointURL(src.RevocationsURL)
+			if err != nil {
+				return RegistryConfig{}, fmt.Errorf("registry %q revocationsURL: %w", src.ID, err)
+			}
+			src.RevocationsURL = cleaned
+		}
+		if len(src.PublicKeys) > 0 {
+			cleanKeys := make(map[string]string, len(src.PublicKeys))
+			for kid, encoded := range src.PublicKeys {
+				kid = strings.TrimSpace(kid)
+				encoded = strings.TrimSpace(encoded)
+				if kid == "" || encoded == "" {
+					return RegistryConfig{}, fmt.Errorf("registry %q public key requires non-empty kid and value", src.ID)
+				}
+				if _, err := decodeEd25519PublicKey(encoded); err != nil {
+					return RegistryConfig{}, fmt.Errorf("registry %q key %q: %w", src.ID, kid, err)
+				}
+				cleanKeys[kid] = encoded
+			}
+			src.PublicKeys = cleanKeys
+		} else {
+			src.PublicKeys = nil
+		}
+		out.Registries = append(out.Registries, src)
+	}
+	return out, nil
+}
+
+func (src RegistrySource) effectiveCatalogURL() string {
+	if src.CatalogURL != "" {
+		return src.CatalogURL
+	}
+	return strings.TrimRight(src.BaseURL, "/") + "/catalog-index.v2.json"
+}
+
+func (src RegistrySource) effectiveRevocationsURL() string {
+	if src.RevocationsURL != "" {
+		return src.RevocationsURL
+	}
+	if src.BaseURL != "" {
+		return strings.TrimRight(src.BaseURL, "/") + "/revocations.json"
+	}
+	return ""
+}
+
+func (m *AddonManager) rootsForRegistry(src RegistrySource) (PluginTrustRoots, PluginTrustRoots, error) {
+	catalogRoots := cloneTrustRoots(m.roots)
+	artifactRoots := cloneTrustRoots(m.roots)
+	if catalogRoots.Registries == nil {
+		catalogRoots.Registries = make(map[string]RegistryTrustRoot)
+	}
+	if artifactRoots.Registries == nil {
+		artifactRoots.Registries = make(map[string]RegistryTrustRoot)
+	}
+	var boundChecks map[string]struct{}
+	if src.ChecksVersion != "" {
+		boundChecks = map[string]struct{}{src.ChecksVersion: {}}
+		if artifactRoots.ChecksVersions == nil {
+			artifactRoots.ChecksVersions = make(map[string]struct{})
+		}
+		artifactRoots.ChecksVersions[src.ChecksVersion] = struct{}{}
+	} else if len(m.roots.ChecksVersions) == 1 {
+		boundChecks = cloneStringSet(m.roots.ChecksVersions)
+	}
+	for kid, encoded := range src.PublicKeys {
+		pub, err := decodeEd25519PublicKey(encoded)
+		if err != nil {
+			return PluginTrustRoots{}, PluginTrustRoots{}, err
+		}
+		catalogRoots.Registries[kid] = RegistryTrustRoot{PublicKey: pub, ChecksVersions: cloneStringSet(boundChecks)}
+		if len(boundChecks) == 1 {
+			artifactRoots.Registries[kid] = RegistryTrustRoot{PublicKey: pub, ChecksVersions: cloneStringSet(boundChecks)}
+		}
+	}
+	return catalogRoots, artifactRoots, nil
+}
+
+func (m *AddonManager) newCatalogConsumer(src RegistrySource, roots PluginTrustRoots) (*CatalogConsumer, error) {
+	consumer, err := NewCatalogConsumerForURLWithOptions(
+		src.effectiveCatalogURL(),
+		m.cachePath(src.ID, "catalog.v2"),
+		roots,
+		catalogindex.VerifyOptions{AllowThirdParty: src.AllowThirdParty},
+	)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client != nil {
+		consumer.client = client
+	}
+	return consumer, nil
+}
+
+func (m *AddonManager) newRevocationConsumer(src RegistrySource, roots PluginTrustRoots) (*RevocationConsumer, error) {
+	revURL := src.effectiveRevocationsURL()
+	if revURL == "" {
+		return nil, nil
+	}
+	consumer, err := NewRevocationConsumer(revURL, m.cachePath(src.ID, "revocations"), roots)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client != nil {
+		consumer.client = client
+	}
+	return consumer, nil
+}
+
+// Catalog fetches (or reads cached) verified entries across enabled registries,
+// annotating installed/staged status from the local inventory.
+func (m *AddonManager) Catalog(ctx context.Context, registryID string, refresh bool) ([]CatalogPluginEntry, bool, error) {
+	cfg, err := m.Config()
+	if err != nil {
+		return nil, false, err
+	}
+	registryID = strings.TrimSpace(registryID)
+	installedVersions, stagedIDs := m.installationIndex()
+
+	var (
+		results  []CatalogPluginEntry
+		anyStale bool
+		errs     []error
+		matched  bool
+	)
+	for _, src := range cfg.Registries {
+		if !src.Enabled {
+			continue
+		}
+		if registryID != "" && src.ID != registryID {
+			continue
+		}
+		matched = true
+		catalogRoots, _, err := m.rootsForRegistry(src)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		consumer, err := m.newCatalogConsumer(src, catalogRoots)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		var avail CatalogAvailability
+		if cfg.OfflineMode || !refresh {
+			avail, err = consumer.CachedOnly()
+		} else {
+			avail, err = consumer.CheckAll(ctx)
+		}
+		if avail.Stale {
+			anyStale = true
+		}
+		if err != nil && len(avail.Entries) == 0 {
+			errs = append(errs, fmt.Errorf("registry %s: %w", src.ID, err))
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("registry %s: %w", src.ID, err))
+		}
+		for _, entry := range avail.Entries {
+			ver, installed := installedVersions[entry.PluginID]
+			results = append(results, CatalogPluginEntry{
+				RegistryID:       src.ID,
+				Entry:            entry,
+				Installed:        installed,
+				InstalledVersion: ver,
+				Staged:           stagedIDs[entry.PluginID],
+				Stale:            avail.Stale,
+			})
+		}
+	}
+	if registryID != "" && !matched {
+		return nil, false, fmt.Errorf("%w: %s", ErrRegistryNotFound, registryID)
+	}
+	if len(results) == 0 && len(errs) > 0 {
+		return nil, anyStale, errors.Join(errs...)
+	}
+	return results, anyStale, errors.Join(errs...)
+}
+
+// InstallFromCatalog resolves one plugin entry from enabled registries, verifies
+// revocations, artifact digest, and countersignature, and stages it into inventory.
+func (m *AddonManager) InstallFromCatalog(ctx context.Context, registryID, pluginID, version string) (InventoryEntry, error) {
+	cfg, err := m.Config()
+	if err != nil {
+		return InventoryEntry{}, err
+	}
+	if cfg.OfflineMode {
+		return InventoryEntry{}, ErrOfflineMode
+	}
+	pluginID = strings.TrimSpace(pluginID)
+	version = strings.TrimSpace(version)
+	registryID = strings.TrimSpace(registryID)
+	if pluginID == "" {
+		return InventoryEntry{}, errors.New("pluginID is required")
+	}
+
+	var (
+		chosenSrc   *RegistrySource
+		chosenEntry *catalogindex.Entry
+		lastErr     error
+	)
+	for i := range cfg.Registries {
+		src := cfg.Registries[i]
+		if !src.Enabled {
+			continue
+		}
+		if registryID != "" && src.ID != registryID {
+			continue
+		}
+		catalogRoots, _, err := m.rootsForRegistry(src)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		consumer, err := m.newCatalogConsumer(src, catalogRoots)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		avail, checkErr := consumer.CheckAll(ctx)
+		if checkErr != nil && len(avail.Entries) == 0 {
+			lastErr = checkErr
+			continue
+		}
+		for j := range avail.Entries {
+			candidate := avail.Entries[j]
+			if candidate.PluginID != pluginID {
+				continue
+			}
+			if version != "" && candidate.Version != version {
+				continue
+			}
+			chosenSrc = &src
+			entryCopy := cloneCatalogEntry(&candidate)
+			chosenEntry = entryCopy
+			break
+		}
+		if chosenEntry != nil {
+			break
+		}
+	}
+	if chosenSrc == nil || chosenEntry == nil {
+		if lastErr != nil {
+			return InventoryEntry{}, fmt.Errorf("%w (%s): %v", ErrCatalogEntryNotFound, pluginID, lastErr)
+		}
+		return InventoryEntry{}, fmt.Errorf("%w: %s", ErrCatalogEntryNotFound, pluginID)
+	}
+
+	catalogRoots, artifactRoots, err := m.rootsForRegistry(*chosenSrc)
+	if err != nil {
+		return InventoryEntry{}, err
+	}
+
+	var revokedAuthorKeyIDs []string
+	revConsumer, err := m.newRevocationConsumer(*chosenSrc, catalogRoots)
+	if err != nil {
+		return InventoryEntry{}, err
+	}
+	if revConsumer != nil {
+		revStatus, revErr := revConsumer.Check(ctx)
+		if revErr != nil {
+			implicit404 := chosenSrc.RevocationsURL == "" &&
+				errors.Is(revErr, ErrRevocationUnavailable) &&
+				strings.Contains(revErr.Error(), "HTTP status 404") &&
+				!revStatus.Stale
+			if !implicit404 && !revStatus.Stale {
+				return InventoryEntry{}, fmt.Errorf("check plugin revocations: %w", revErr)
+			}
+		}
+		revokedAuthorKeyIDs = revStatus.List.RevokedKeyIDs
+	}
+
+	artifactURL, err := resolveArtifactURL(*chosenSrc, chosenEntry.DeliveryRef)
+	if err != nil {
+		return InventoryEntry{}, err
+	}
+	artifact, statusCode, err := m.downloadBounded(ctx, artifactURL, maxArtifactDownloadBytes)
+	if err != nil {
+		return InventoryEntry{}, fmt.Errorf("download plugin artifact: %w", err)
+	}
+	if statusCode != http.StatusOK {
+		return InventoryEntry{}, fmt.Errorf("download plugin artifact: HTTP status %d", statusCode)
+	}
+
+	sum := sha256.Sum256(artifact)
+	digestHex := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(digestHex, strings.TrimSpace(chosenEntry.ArtifactSHA256)) {
+		return InventoryEntry{}, fmt.Errorf("%w: artifact digest mismatch (got %s, want %s)", ErrArtifactRejected, digestHex, chosenEntry.ArtifactSHA256)
+	}
+
+	sigURL, err := validateRegistryEndpointURL(artifactURL + ".sig.json")
+	if err != nil {
+		return InventoryEntry{}, err
+	}
+	var envelope []byte
+	sigBytes, sigStatus, sigErr := m.downloadBounded(ctx, sigURL, maxEnvelopeDownloadBytes)
+	if sigErr != nil {
+		return InventoryEntry{}, fmt.Errorf("download plugin signature envelope: %w", sigErr)
+	}
+	switch sigStatus {
+	case http.StatusOK:
+		envelope = sigBytes
+	case http.StatusNotFound:
+		envelope = nil
+	default:
+		return InventoryEntry{}, fmt.Errorf("download plugin signature envelope: HTTP status %d", sigStatus)
+	}
+
+	assessment := AssessPluginTrust(artifact, envelope, artifactRoots, revokedAuthorKeyIDs)
+	if assessment.State == PluginTampered || assessment.State == PluginRevoked {
+		return InventoryEntry{}, fmt.Errorf("%w: trust state %s", ErrArtifactRejected, assessment.State)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
+	}
+	return m.inventory.Stage(StageBundleRequest{
+		Artifact:            artifact,
+		Envelope:            envelope,
+		Roots:               artifactRoots,
+		RevokedAuthorKeyIDs: revokedAuthorKeyIDs,
+		Catalog:             chosenEntry,
+		Origin:              BundleOriginRegistry,
+	})
+}
+
+// Sideload validates an operator-supplied plugin bundle artifact (and optional
+// countersigned trust envelope) and stages it when confirm is true.
+func (m *AddonManager) Sideload(artifact, envelope []byte, confirm bool) (InventoryEntry, error) {
+	if len(artifact) == 0 {
+		return InventoryEntry{}, errors.New("plugin artifact is empty")
+	}
+	bundle, err := decodeInventoryBundle(artifact)
+	if err != nil {
+		return InventoryEntry{}, err
+	}
+	sum := sha256.Sum256(artifact)
+	digestHex := hex.EncodeToString(sum[:])
+
+	var confirmation *StageConfirmation
+	if confirm {
+		confirmation = &StageConfirmation{
+			Origin:         BundleOriginSideloaded,
+			PluginID:       bundle.ID,
+			Version:        bundle.Version,
+			ArtifactSHA256: digestHex,
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return InventoryEntry{}, errors.New("plugin inventory is not initialized")
+	}
+	return m.inventory.Stage(StageBundleRequest{
+		Artifact:     artifact,
+		Envelope:     envelope,
+		Roots:        m.roots,
+		Origin:       BundleOriginSideloaded,
+		Confirmation: confirmation,
+	})
+}
+
+// Remove stages removal of one dynamically installed plugin bundle.
+func (m *AddonManager) Remove(pluginID ID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return errors.New("plugin inventory is not initialized")
+	}
+	return m.inventory.StageRemove(pluginID)
+}
+
+// Rollback stages the most recent inventory snapshot from history.json.
+func (m *AddonManager) Rollback() (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return 0, errors.New("plugin inventory is not initialized")
+	}
+	return m.inventory.StageRollback()
+}
+
+// HasPendingStaged reports whether staged.json currently holds pending changes.
+func (m *AddonManager) HasPendingStaged() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return false
+	}
+	_, found, err := m.inventory.StagedEntries()
+	return err == nil && found
+}
+
+// HistoryCount returns the number of rollback snapshots available in history.json.
+func (m *AddonManager) HistoryCount() (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inventory == nil {
+		return 0, nil
+	}
+	return m.inventory.HistoryCount()
+}
+
+// ListInstalled returns executable, active dynamic, and staged dynamic bundles.
+func (m *AddonManager) ListInstalled() ([]InstalledAddonInfo, error) {
+	m.mu.Lock()
+	inv := m.inventory
+	m.mu.Unlock()
+	if inv == nil {
+		return nil, errors.New("plugin inventory is not initialized")
+	}
+
+	out := make([]InstalledAddonInfo, 0, len(inv.executable)+len(inv.active.Entries))
+	for _, b := range normalizedBundleVersions(inv.executable) {
+		out = append(out, InstalledAddonInfo{
+			PluginID:   string(b.ID),
+			Version:    b.Version,
+			Provenance: ProvenanceFirstParty,
+			TrustState: PluginTrusted,
+			Executable: true,
+		})
+	}
+
+	stagedEntries, hasStaged, err := inv.StagedEntries()
+	if err != nil {
+		return nil, err
+	}
+	stagedByID := make(map[string]InventoryEntry, len(stagedEntries))
+	if hasStaged {
+		for _, entry := range stagedEntries {
+			bundle, err := decodeInventoryBundle(entry.Artifact)
+			if err != nil {
+				continue
+			}
+			stagedByID[string(bundle.ID)] = entry
+		}
+	}
+
+	activeIDs := make(map[string]struct{}, len(inv.active.Entries))
+	for _, entry := range inv.active.Entries {
+		bundle, err := decodeInventoryBundle(entry.Artifact)
+		if err != nil {
+			continue
+		}
+		id := string(bundle.ID)
+		activeIDs[id] = struct{}{}
+		staged := false
+		if hasStaged {
+			if stagedEntry, ok := stagedByID[id]; !ok || stagedEntry.ArtifactSHA256 != entry.ArtifactSHA256 {
+				staged = true
+			}
+		}
+		out = append(out, InstalledAddonInfo{
+			PluginID:       id,
+			Version:        bundle.Version,
+			ArtifactSHA256: entry.ArtifactSHA256,
+			Origin:         entry.Origin,
+			Provenance:     entry.Provenance,
+			TrustState:     entry.Trust.State,
+			Executable:     false,
+			Staged:         staged,
+		})
+	}
+
+	if hasStaged {
+		for id, entry := range stagedByID {
+			if _, ok := activeIDs[id]; ok {
+				continue
+			}
+			bundle, err := decodeInventoryBundle(entry.Artifact)
+			if err != nil {
+				continue
+			}
+			out = append(out, InstalledAddonInfo{
+				PluginID:       id,
+				Version:        bundle.Version,
+				ArtifactSHA256: entry.ArtifactSHA256,
+				Origin:         entry.Origin,
+				Provenance:     entry.Provenance,
+				TrustState:     entry.Trust.State,
+				Executable:     false,
+				Staged:         true,
+			})
+		}
+	}
+
+	slices.SortFunc(out, func(a, b InstalledAddonInfo) int {
+		return strings.Compare(a.PluginID, b.PluginID)
+	})
+	return out, nil
+}
+
+func (m *AddonManager) installationIndex() (map[string]string, map[string]bool) {
+	versions := make(map[string]string)
+	staged := make(map[string]bool)
+	items, err := m.ListInstalled()
+	if err != nil {
+		return versions, staged
+	}
+	for _, item := range items {
+		versions[item.PluginID] = item.Version
+		if item.Staged {
+			staged[item.PluginID] = true
+		}
+	}
+	return versions, staged
+}
+
+func (m *AddonManager) downloadBounded(ctx context.Context, rawURL string, maxBytes int64) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, resp.StatusCode, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, resp.StatusCode, fmt.Errorf("response exceeds %d bytes", maxBytes)
+	}
+	return body, resp.StatusCode, nil
+}
+
+func resolveArtifactURL(src RegistrySource, deliveryRef string) (string, error) {
+	ref := strings.TrimSpace(deliveryRef)
+	if ref == "" {
+		return "", errors.New("catalog entry has empty delivery reference")
+	}
+	if strings.HasPrefix(ref, "https://") || strings.HasPrefix(ref, "http://") {
+		return validateRegistryEndpointURL(ref)
+	}
+	if strings.Contains(ref, "..") || strings.Contains(ref, "\\") || strings.HasPrefix(ref, "/") {
+		return "", fmt.Errorf("invalid catalog delivery reference %q", deliveryRef)
+	}
+	base := strings.TrimRight(src.BaseURL, "/")
+	if base == "" && src.CatalogURL != "" {
+		if parsed, err := url.Parse(src.CatalogURL); err == nil {
+			parsed.Path = ""
+			parsed.RawPath = ""
+			base = strings.TrimRight(parsed.String(), "/")
+		}
+	}
+	if base == "" {
+		return "", fmt.Errorf("registry %q cannot resolve relative delivery reference %q without baseURL", src.ID, ref)
+	}
+	parts := strings.Split(ref, "/")
+	for i, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("invalid catalog delivery reference %q", deliveryRef)
+		}
+		parts[i] = url.PathEscape(part)
+	}
+	return validateRegistryEndpointURL(base + "/artifacts/" + strings.Join(parts, "/"))
+}
+
+func decodeEd25519PublicKey(encoded string) (ed25519.PublicKey, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(encoded))
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid Ed25519 public key (expected base64url 32 bytes)")
+	}
+	return ed25519.PublicKey(raw), nil
+}
+
+func cloneTrustRoots(roots PluginTrustRoots) PluginTrustRoots {
+	out := PluginTrustRoots{
+		Authors:                make(map[string]ed25519.PublicKey, len(roots.Authors)),
+		Registries:             make(map[string]RegistryTrustRoot, len(roots.Registries)),
+		ChecksVersions:         cloneStringSet(roots.ChecksVersions),
+		FirstPartyAuthorKeyIDs: cloneStringSet(roots.FirstPartyAuthorKeyIDs),
+	}
+	for k, v := range roots.Authors {
+		out.Authors[k] = append(ed25519.PublicKey(nil), v...)
+	}
+	for k, v := range roots.Registries {
+		out.Registries[k] = RegistryTrustRoot{
+			PublicKey:      append(ed25519.PublicKey(nil), v.PublicKey...),
+			ChecksVersions: cloneStringSet(v.ChecksVersions),
+		}
+	}
+	return out
+}
+
+func cloneStringSet(src map[string]struct{}) map[string]struct{} {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]struct{}, len(src))
+	for k := range src {
+		out[k] = struct{}{}
+	}
+	return out
+}

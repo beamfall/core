@@ -1751,6 +1751,83 @@ export interface ConsoleConfigInfo {
   plugins: PluginActivationInfo[];
 }
 
+export interface UninstallPluginDataResult extends ConsoleConfigInfo {
+  purged?: number;
+}
+
+export interface PluginOutboundOriginInfo {
+  origin: string;
+  approved: boolean;
+}
+
+export interface PluginRegistryKeyInfo {
+  kid: string;
+  publicKey: string;
+}
+
+export interface PluginRegistrySourceInfo {
+  id: string;
+  name: string;
+  baseURL: string;
+  catalogURL?: string;
+  revocationsURL?: string;
+  publicKeys: PluginRegistryKeyInfo[];
+  checksVersion?: string;
+  allowThirdParty: boolean;
+  enabled: boolean;
+}
+
+export interface PluginRegistrySourceInput {
+  id: string;
+  name: string;
+  baseURL: string;
+  catalogURL?: string;
+  revocationsURL?: string;
+  publicKeys?: PluginRegistryKeyInfo[] | Record<string, string>;
+  checksVersion?: string;
+  allowThirdParty?: boolean;
+  enabled: boolean;
+}
+
+export interface PluginRegistryConfigInfo {
+  offlineMode: boolean;
+  registries: PluginRegistrySourceInfo[];
+  historyCount: number;
+  pendingRestart: boolean;
+}
+
+export interface PluginCatalogEntryInfo {
+  registryID: string;
+  pluginID: string;
+  version: string;
+  sdkFloor: string;
+  sdkCeiling: string;
+  deliveryRef: string;
+  artifactSHA256: string;
+  license: string;
+  installed: boolean;
+  installedVersion?: string;
+  staged: boolean;
+  stale: boolean;
+}
+
+export interface PluginCatalogResultInfo {
+  stale: boolean;
+  offlineMode: boolean;
+  entries: PluginCatalogEntryInfo[];
+}
+
+export interface PluginInstallResultInfo {
+  pluginID: string;
+  version: string;
+  artifactSHA256: string;
+  origin: string;
+  provenance: string;
+  trustState: string;
+  pendingRestart: boolean;
+  historyCount: number;
+}
+
 /** One enrolled device in the Console device-administration list (graph.DeviceInfo, ADR-0081). */
 export interface DeviceInfo {
   deviceID: string;

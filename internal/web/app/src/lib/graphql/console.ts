@@ -49,6 +49,10 @@ import type {
   PlayInfo,
   PlayStatsFilter,
   PlayStatsInfo,
+  PluginCatalogResultInfo,
+  PluginInstallResultInfo,
+  PluginRegistryConfigInfo,
+  PluginRegistrySourceInput,
   PrePlayClipsInfo,
   ProfileAdminInfo,
   QBittorrentIngestInfo,
@@ -63,6 +67,7 @@ import type {
   TerminateSessionResult,
   TranscodeConfigInfo,
   TranscodeConfigUpdate,
+  UninstallPluginDataResult,
   UpdateStatusInfo,
   WebhookDeliveryInfo,
   WebhookEndpointInfo,
@@ -184,7 +189,7 @@ export async function setPluginActive(
   return data.setPluginActive;
 }
 
-const UNINSTALL_PLUGIN_DATA_MUTATION = `mutation UninstallPluginData($pluginID: String!, $confirm: Boolean!) { uninstallPluginData(pluginID: $pluginID, confirm: $confirm) { ${CONSOLE_CONFIG_FIELDS} } }`;
+const UNINSTALL_PLUGIN_DATA_MUTATION = `mutation UninstallPluginData($pluginID: String!, $confirm: Boolean!) { uninstallPluginData(pluginID: $pluginID, confirm: $confirm) { ${CONSOLE_CONFIG_FIELDS} purged } }`;
 
 /**
  * UninstallPluginData — the explicit, Admin-Session-gated purge (ADR-0104).
@@ -195,8 +200,8 @@ const UNINSTALL_PLUGIN_DATA_MUTATION = `mutation UninstallPluginData($pluginID: 
 export async function uninstallPluginData(
   pluginID: string,
   signal?: AbortSignal,
-): Promise<ConsoleConfigInfo> {
-  const data = await graphql<{ uninstallPluginData: ConsoleConfigInfo }>(
+): Promise<UninstallPluginDataResult> {
+  const data = await graphql<{ uninstallPluginData: UninstallPluginDataResult }>(
     UNINSTALL_PLUGIN_DATA_MUTATION,
     { pluginID, confirm: true },
 
@@ -1682,4 +1687,127 @@ export async function extensionRequest(
     signal,
   );
   return data.extensionRequest;
+}
+
+// --- Dynamic plugin registries & addon catalog ------------------------------
+
+const PLUGIN_REGISTRY_CONFIG_FIELDS =
+  "offlineMode historyCount pendingRestart registries { id name baseURL catalogURL revocationsURL publicKeys { kid publicKey } checksVersion allowThirdParty enabled }";
+
+const PLUGIN_CATALOG_FIELDS =
+  "stale offlineMode entries { registryID pluginID version sdkFloor sdkCeiling deliveryRef artifactSHA256 license installed installedVersion staged stale }";
+
+const PLUGIN_INSTALL_RESULT_FIELDS =
+  "pluginID version artifactSHA256 origin provenance trustState pendingRestart historyCount";
+
+const PLUGIN_REGISTRIES_QUERY = `query PluginRegistries { pluginRegistries { ${PLUGIN_REGISTRY_CONFIG_FIELDS} } }`;
+
+export async function fetchPluginRegistries(
+  signal?: AbortSignal,
+): Promise<PluginRegistryConfigInfo> {
+  const data = await graphql<{ pluginRegistries: PluginRegistryConfigInfo }>(
+    PLUGIN_REGISTRIES_QUERY,
+    {},
+    signal,
+  );
+  return data.pluginRegistries;
+}
+
+const PLUGIN_CATALOG_QUERY = `query PluginCatalog($registryID: String, $refresh: Boolean) { pluginCatalog(registryID: $registryID, refresh: $refresh) { ${PLUGIN_CATALOG_FIELDS} } }`;
+
+export async function fetchPluginCatalog(
+  options: { registryID?: string; refresh?: boolean } = {},
+  signal?: AbortSignal,
+): Promise<PluginCatalogResultInfo> {
+  const data = await graphql<{ pluginCatalog: PluginCatalogResultInfo }>(
+    PLUGIN_CATALOG_QUERY,
+    {
+      ...(options.registryID ? { registryID: options.registryID } : {}),
+      ...(options.refresh !== undefined ? { refresh: options.refresh } : {}),
+    },
+    signal,
+  );
+  return data.pluginCatalog;
+}
+
+const SET_PLUGIN_REGISTRIES_MUTATION = `mutation SetPluginRegistries($offlineMode: Boolean, $registries: [JSON!]) { setPluginRegistries(offlineMode: $offlineMode, registries: $registries) { ${PLUGIN_REGISTRY_CONFIG_FIELDS} } }`;
+
+export async function setPluginRegistries(
+  input: { offlineMode?: boolean; registries?: PluginRegistrySourceInput[] },
+  signal?: AbortSignal,
+): Promise<PluginRegistryConfigInfo> {
+  const data = await graphql<{ setPluginRegistries: PluginRegistryConfigInfo }>(
+    SET_PLUGIN_REGISTRIES_MUTATION,
+    input,
+    signal,
+  );
+  return data.setPluginRegistries;
+}
+
+const INSTALL_PLUGIN_FROM_CATALOG_MUTATION = `mutation InstallPluginFromCatalog($pluginID: String!, $registryID: String, $version: String) { installPluginFromCatalog(pluginID: $pluginID, registryID: $registryID, version: $version) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function installPluginFromCatalog(
+  pluginID: string,
+  options: { registryID?: string; version?: string } = {},
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ installPluginFromCatalog: PluginInstallResultInfo }>(
+    INSTALL_PLUGIN_FROM_CATALOG_MUTATION,
+    {
+      pluginID,
+      ...(options.registryID ? { registryID: options.registryID } : {}),
+      ...(options.version ? { version: options.version } : {}),
+    },
+    signal,
+  );
+  return data.installPluginFromCatalog;
+}
+
+const SIDELOAD_PLUGIN_MUTATION = `mutation SideloadPlugin($artifact: String!, $confirm: Boolean!, $envelope: String) { sideloadPlugin(artifact: $artifact, confirm: $confirm, envelope: $envelope) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function sideloadPlugin(
+  artifact: string,
+  confirm: boolean,
+  envelope?: string,
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ sideloadPlugin: PluginInstallResultInfo }>(
+    SIDELOAD_PLUGIN_MUTATION,
+    {
+      artifact,
+      confirm,
+      ...(envelope ? { envelope } : {}),
+    },
+    signal,
+  );
+  return data.sideloadPlugin;
+}
+
+const REMOVE_INSTALLED_PLUGIN_MUTATION = `mutation RemoveInstalledPlugin($pluginID: String!, $confirm: Boolean!) { removeInstalledPlugin(pluginID: $pluginID, confirm: $confirm) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function removeInstalledPlugin(
+  pluginID: string,
+  confirm = true,
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ removeInstalledPlugin: PluginInstallResultInfo }>(
+    REMOVE_INSTALLED_PLUGIN_MUTATION,
+    { pluginID, confirm },
+    signal,
+  );
+  return data.removeInstalledPlugin;
+}
+
+const ROLLBACK_PLUGIN_MUTATION = `mutation RollbackPlugin($confirm: Boolean!) { rollbackPlugin(confirm: $confirm) { ${PLUGIN_INSTALL_RESULT_FIELDS} } }`;
+
+export async function rollbackPlugin(
+  confirm = true,
+  signal?: AbortSignal,
+): Promise<PluginInstallResultInfo> {
+  const data = await graphql<{ rollbackPlugin: PluginInstallResultInfo }>(
+    ROLLBACK_PLUGIN_MUTATION,
+    { confirm },
+    signal,
+  );
+  return data.rollbackPlugin;
 }

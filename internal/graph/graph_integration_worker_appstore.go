@@ -22,8 +22,16 @@ func suppressIntegrationWorkerFields() bool {
 	for _, name := range []string{
 		"pluginworker",
 		"approvepluginpermission",
+		"setpluginoutboundorigin",
 		"setpluginupdatesource",
 		"runpluginlifecycleaction",
+		"pluginregistries",
+		"plugincatalog",
+		"setpluginregistries",
+		"installpluginfromcatalog",
+		"sideloadplugin",
+		"removeinstalledplugin",
+		"rollbackplugin",
 	} {
 		delete(queryFields, name)
 		delete(mutationFields, name)
@@ -37,7 +45,21 @@ type IntegrationLifecycle interface{}
 
 func (h *Handler) SetIntegrationActionRunner(_ integrationhost.ActionRunner) {}
 
+type PluginOutboundOriginInfo struct{}
+
 type PluginWorkerInfo struct{}
+
+type PluginRegistryKeyInfo struct{}
+
+type PluginRegistrySourceInfo struct{}
+
+type PluginRegistryConfigInfo struct{}
+
+type PluginCatalogEntryInfo struct{}
+
+type PluginCatalogResultInfo struct{}
+
+type PluginInstallResultInfo struct{}
 
 func (h *Handler) pluginWorkerField(_ context.Context, _ request) (PluginWorkerInfo, error) {
 	return PluginWorkerInfo{}, clientError("unsupported query")
@@ -51,6 +73,38 @@ func (h *Handler) setPluginUpdateSource(_ context.Context, _ auth.Scope, _ reque
 	return PluginWorkerInfo{}, clientError("unsupported query")
 }
 
+func (h *Handler) setPluginOutboundOrigin(_ context.Context, _ auth.Scope, _ request) (PluginWorkerInfo, error) {
+	return PluginWorkerInfo{}, clientError("unsupported query")
+}
+
 func (h *Handler) runPluginLifecycleAction(_ context.Context, _ auth.Scope, _ request) (PluginWorkerInfo, error) {
 	return PluginWorkerInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) pluginRegistries(_ context.Context, _ request) (PluginRegistryConfigInfo, error) {
+	return PluginRegistryConfigInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) pluginCatalog(_ context.Context, _ request) (PluginCatalogResultInfo, error) {
+	return PluginCatalogResultInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) setPluginRegistries(_ context.Context, _ auth.Scope, _ request) (PluginRegistryConfigInfo, error) {
+	return PluginRegistryConfigInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) installPluginFromCatalog(_ context.Context, _ auth.Scope, _ request) (PluginInstallResultInfo, error) {
+	return PluginInstallResultInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) sideloadPlugin(_ context.Context, _ auth.Scope, _ request) (PluginInstallResultInfo, error) {
+	return PluginInstallResultInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) removeInstalledPlugin(_ context.Context, _ auth.Scope, _ request) (PluginInstallResultInfo, error) {
+	return PluginInstallResultInfo{}, clientError("unsupported query")
+}
+
+func (h *Handler) rollbackPlugin(_ context.Context, _ auth.Scope, _ request) (PluginInstallResultInfo, error) {
+	return PluginInstallResultInfo{}, clientError("unsupported query")
 }

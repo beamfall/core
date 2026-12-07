@@ -34,34 +34,42 @@ type CatalogAvailability struct {
 }
 
 type CatalogConsumer struct {
-	url       string
-	cachePath string
-	roots     PluginTrustRoots
-	client    *http.Client
+	url        string
+	cachePath  string
+	roots      PluginTrustRoots
+	verifyOpts catalogindex.VerifyOptions
+	client     *http.Client
 }
 
 func NewCatalogConsumer(cachePath string, roots PluginTrustRoots) *CatalogConsumer {
-	return newCatalogConsumer(CatalogURL, cachePath, roots)
+	return newCatalogConsumer(CatalogURL, cachePath, roots, catalogindex.VerifyOptions{})
 }
 
 // NewCatalogConsumerForURL creates a CatalogConsumer targeting a specific
 // registry catalog URL (e.g. a self-hosted beamfall plugin-server). The URL
 // must be http or https with a non-empty host and no query or fragment.
 func NewCatalogConsumerForURL(catalogURL, cachePath string, roots PluginTrustRoots) (*CatalogConsumer, error) {
+	return NewCatalogConsumerForURLWithOptions(catalogURL, cachePath, roots, catalogindex.VerifyOptions{})
+}
+
+// NewCatalogConsumerForURLWithOptions creates a CatalogConsumer targeting a
+// specific registry catalog URL with explicit verification options.
+func NewCatalogConsumerForURLWithOptions(catalogURL, cachePath string, roots PluginTrustRoots, opts catalogindex.VerifyOptions) (*CatalogConsumer, error) {
 	cleaned, err := validateRegistryEndpointURL(catalogURL)
 	if err != nil {
 		return nil, err
 	}
-	return newCatalogConsumer(cleaned, cachePath, roots), nil
+	return newCatalogConsumer(cleaned, cachePath, roots, opts), nil
 }
 
-func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots) *CatalogConsumer {
+func newCatalogConsumer(catalogURL, cachePath string, roots PluginTrustRoots, opts catalogindex.VerifyOptions) *CatalogConsumer {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	return &CatalogConsumer{
-		url:       catalogURL,
-		cachePath: cachePath,
-		roots:     roots,
+		url:        catalogURL,
+		cachePath:  cachePath,
+		roots:      roots,
+		verifyOpts: opts,
 		client: &http.Client{
 			Transport: transport,
 			Timeout:   10 * time.Second,
@@ -93,13 +101,20 @@ func (c *CatalogConsumer) CheckAll(ctx context.Context) (CatalogAvailability, er
 	return CatalogAvailability{Entries: entries, Stale: stale}, err
 }
 
+// CachedOnly returns verified entries from the local cache without network I/O.
+func (c *CatalogConsumer) CachedOnly() (CatalogAvailability, error) {
+	cachedRaw, cached, cacheErr := c.loadCache()
+	entries := append([]catalogindex.Entry(nil), cached.Entries...)
+	return CatalogAvailability{Entries: entries, Stale: cachedRaw != nil}, cacheErr
+}
+
 func (c *CatalogConsumer) checkIndex(ctx context.Context) (catalogindex.Index, bool, error) {
 	cachedRaw, cached, cacheErr := c.loadCache()
 	candidateRaw, err := c.fetch(ctx)
 	if err != nil {
 		return cached, cachedRaw != nil, errors.Join(cacheErr, err)
 	}
-	candidate, err := catalogindex.ParseAndVerify(candidateRaw, c.registryKeys(), 0)
+	candidate, err := catalogindex.ParseAndVerifyWithOptions(candidateRaw, c.registryKeys(), 0, c.verifyOpts)
 	if err != nil {
 		return cached, cachedRaw != nil, errors.Join(cacheErr, fmt.Errorf("%w: %w", ErrCatalogCorrupt, err))
 	}
@@ -123,7 +138,7 @@ func (c *CatalogConsumer) loadCache() ([]byte, catalogindex.Index, error) {
 	if err != nil {
 		return nil, catalogindex.Index{}, fmt.Errorf("read plugin catalog cache: %w", err)
 	}
-	index, err := catalogindex.ParseAndVerify(raw, c.registryKeys(), 0)
+	index, err := catalogindex.ParseAndVerifyWithOptions(raw, c.registryKeys(), 0, c.verifyOpts)
 	if errors.Is(err, catalogindex.ErrLegacySchema) {
 		// A schema 1 cache from before the schema 2 upgrade is not corrupt,
 		// only superseded: treat it as absent so the next fetch replaces it.

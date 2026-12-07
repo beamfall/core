@@ -18,6 +18,11 @@ import (
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+// ValidID reports whether id is a valid lowercase plugin identifier slug.
+func ValidID(id string) bool {
+	return id != "" && len(id) <= 128 && slugPattern.MatchString(id)
+}
+
 // ValidateSource checks one Source reference against the fixed vocabulary
 // (the one validator, ARCHITECTURE V-12).
 func ValidateSource(source SourceSpec) error {

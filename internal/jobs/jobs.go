@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,16 +39,22 @@ type Store interface {
 
 type Handler func(context.Context, store.Job) (Result, error)
 
+type prefixHandler struct {
+	prefix  string
+	handler Handler
+}
+
 type Result struct {
 	Checkpoint []byte
 	RunAfter   time.Time
 }
 
 type Registry struct {
-	store    Store
-	workerID string
-	handlers map[store.JobKind]Handler
-	logger   *slog.Logger
+	store          Store
+	workerID       string
+	handlers       map[store.JobKind]Handler
+	prefixHandlers []prefixHandler
+	logger         *slog.Logger
 	// renewInterval is how often a running job's lease is renewed, and leaseTTL
 	// is how long one renewal buys. They mirror the store's own lease policy;
 	// tests narrow them to keep a renewal round observable.
@@ -89,6 +96,37 @@ func (r *Registry) Register(kind store.JobKind, handler Handler) {
 	r.handlers[kind] = handler
 }
 
+// RegisterPrefix registers a fallback handler for any job kind starting with
+// prefix when no exact handler matches. Longer prefixes win.
+func (r *Registry) RegisterPrefix(prefix string, handler Handler) {
+	if prefix == "" || handler == nil {
+		return
+	}
+	for i := range r.prefixHandlers {
+		if r.prefixHandlers[i].prefix == prefix {
+			r.prefixHandlers[i].handler = handler
+			return
+		}
+	}
+	r.prefixHandlers = append(r.prefixHandlers, prefixHandler{prefix: prefix, handler: handler})
+}
+
+func (r *Registry) lookupHandler(kind store.JobKind) Handler {
+	if handler := r.handlers[kind]; handler != nil {
+		return handler
+	}
+	var bestLen int
+	var best Handler
+	s := string(kind)
+	for _, entry := range r.prefixHandlers {
+		if strings.HasPrefix(s, entry.prefix) && len(entry.prefix) > bestLen {
+			bestLen = len(entry.prefix)
+			best = entry.handler
+		}
+	}
+	return best
+}
+
 func (r *Registry) Resume(ctx context.Context, now time.Time) (int, error) {
 	count, err := r.store.ResumeInterruptedJobs(ctx, now)
 	if err == nil && count > 0 {
@@ -120,7 +158,7 @@ func (r *Registry) RunOne(ctx context.Context, classes []store.JobClass, now tim
 	// Bookkeeping writes must land even when ctx is canceled mid-handler;
 	// otherwise the job sits "running" until its lease expires.
 	bookCtx := context.WithoutCancel(ctx)
-	handler := r.handlers[job.Kind]
+	handler := r.lookupHandler(job.Kind)
 	if handler == nil {
 		r.logger.WarnContext(ctx, "job failed", "id", job.ID, "kind", job.Kind, "reason", "no handler")
 		failErr := r.store.FailJob(bookCtx, job.ID, job.LeaseOwner, ErrNoHandler.Error(), r.since(now, claimedAt))

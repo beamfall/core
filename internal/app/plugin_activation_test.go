@@ -211,11 +211,12 @@ func TestPluginInventoryCannotReachExecutableOrLegacyAuthorizationPaths(t *testi
 		t.Fatal(err)
 	}
 	for _, required := range [][]byte{
-		[]byte("scanIdentifier{registry: executablePlugins}"),
-		[]byte("identify.NewService(scrapeEngine, executablePlugins, st)"),
+		[]byte("activeFeedSearcher(executablePlugins, hooks.FeedSearcher"),
+		[]byte("scanParsers(executablePlugins, hooks.Parsers)"),
+		[]byte("registerIdentifyScorers(identifyService, executablePlugins, hooks.IdentifyScorers)"),
 	} {
 		if !bytes.Contains(appSource, required) {
-			t.Fatalf("staged inventory reached an executable identify path; missing %q", required)
+			t.Fatalf("staged inventory reached a compiled hook path; missing %q", required)
 		}
 	}
 	if bytes.Contains(appSource, []byte("IsFirstParty")) {

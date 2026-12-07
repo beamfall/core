@@ -1,0 +1,435 @@
+//go:build !beamfall_appstore
+
+package graph
+
+import (
+	"context"
+	"encoding/base64"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/beamfall/core/internal/auth"
+	"github.com/beamfall/core/internal/plugin"
+	"github.com/beamfall/core/internal/store"
+)
+
+// PluginRegistryKeyInfo exposes one configured registry key pin in the Admin GraphQL API.
+type PluginRegistryKeyInfo struct {
+	KID       string `json:"kid"`
+	PublicKey string `json:"publicKey"`
+}
+
+// PluginRegistrySourceInfo describes one configured plugin registry source.
+type PluginRegistrySourceInfo struct {
+	ID              string                  `json:"id"`
+	Name            string                  `json:"name"`
+	BaseURL         string                  `json:"baseURL"`
+	CatalogURL      string                  `json:"catalogURL,omitempty"`
+	RevocationsURL  string                  `json:"revocationsURL,omitempty"`
+	PublicKeys      []PluginRegistryKeyInfo `json:"publicKeys"`
+	ChecksVersion   string                  `json:"checksVersion,omitempty"`
+	AllowThirdParty bool                    `json:"allowThirdParty"`
+	Enabled         bool                    `json:"enabled"`
+}
+
+// PluginRegistryConfigInfo reports the persisted plugin registry configuration and staging state.
+type PluginRegistryConfigInfo struct {
+	OfflineMode    bool                       `json:"offlineMode"`
+	Registries     []PluginRegistrySourceInfo `json:"registries"`
+	HistoryCount   int                        `json:"historyCount"`
+	PendingRestart bool                       `json:"pendingRestart"`
+}
+
+// PluginCatalogEntryInfo describes one catalog entry annotated with local install state.
+type PluginCatalogEntryInfo struct {
+	RegistryID       string `json:"registryID"`
+	PluginID         string `json:"pluginID"`
+	Version          string `json:"version"`
+	SDKFloor         string `json:"sdkFloor"`
+	SDKCeiling       string `json:"sdkCeiling"`
+	DeliveryRef      string `json:"deliveryRef"`
+	ArtifactSHA256   string `json:"artifactSHA256"`
+	License          string `json:"license"`
+	Installed        bool   `json:"installed"`
+	InstalledVersion string `json:"installedVersion,omitempty"`
+	Staged           bool   `json:"staged"`
+	Stale            bool   `json:"stale"`
+}
+
+// PluginCatalogResultInfo wraps catalog lookup results with offline/staleness metadata.
+type PluginCatalogResultInfo struct {
+	Stale       bool                     `json:"stale"`
+	OfflineMode bool                     `json:"offlineMode"`
+	Entries     []PluginCatalogEntryInfo `json:"entries"`
+}
+
+// PluginInstallResultInfo summarizes a staged install, sideload, removal, or rollback action.
+type PluginInstallResultInfo struct {
+	PluginID       string `json:"pluginID"`
+	Version        string `json:"version"`
+	ArtifactSHA256 string `json:"artifactSHA256"`
+	Origin         string `json:"origin"`
+	Provenance     string `json:"provenance"`
+	TrustState     string `json:"trustState"`
+	PendingRestart bool   `json:"pendingRestart"`
+	HistoryCount   int    `json:"historyCount"`
+}
+
+func (h *Handler) requireAddonManager() (*plugin.AddonManager, error) {
+	if h.addonManager == nil {
+		return nil, clientError("plugin addon manager is unavailable on this server")
+	}
+	return h.addonManager, nil
+}
+
+func (h *Handler) registryConfigInfo(mgr *plugin.AddonManager, cfg plugin.RegistryConfig) (PluginRegistryConfigInfo, error) {
+	historyCount, err := mgr.HistoryCount()
+	if err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	regs := make([]PluginRegistrySourceInfo, 0, len(cfg.Registries))
+	for _, r := range cfg.Registries {
+		keys := make([]PluginRegistryKeyInfo, 0, len(r.PublicKeys))
+		for kid, pub := range r.PublicKeys {
+			keys = append(keys, PluginRegistryKeyInfo{KID: kid, PublicKey: pub})
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i].KID < keys[j].KID })
+		regs = append(regs, PluginRegistrySourceInfo{
+			ID:              r.ID,
+			Name:            r.Name,
+			BaseURL:         r.BaseURL,
+			CatalogURL:      r.CatalogURL,
+			RevocationsURL:  r.RevocationsURL,
+			PublicKeys:      keys,
+			ChecksVersion:   r.ChecksVersion,
+			AllowThirdParty: r.AllowThirdParty,
+			Enabled:         r.Enabled,
+		})
+	}
+	return PluginRegistryConfigInfo{
+		OfflineMode:    cfg.OfflineMode,
+		Registries:     regs,
+		HistoryCount:   historyCount,
+		PendingRestart: mgr.HasPendingStaged(),
+	}, nil
+}
+
+func (h *Handler) pluginRegistries(_ context.Context, _ request) (PluginRegistryConfigInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	cfg, err := mgr.Config()
+	if err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	return h.registryConfigInfo(mgr, cfg)
+}
+
+func (h *Handler) pluginCatalog(ctx context.Context, req request) (PluginCatalogResultInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginCatalogResultInfo{}, err
+	}
+	registryID := trimmedVariable(req, "registryID")
+	v := newVars(req)
+	refresh := true
+	if flag, ok := v.Bool("refresh"); ok {
+		refresh = flag
+	}
+	if err := v.Err(); err != nil {
+		return PluginCatalogResultInfo{}, err
+	}
+	cfg, err := mgr.Config()
+	if err != nil {
+		return PluginCatalogResultInfo{}, err
+	}
+	entries, stale, err := mgr.Catalog(ctx, registryID, refresh)
+	if err != nil && len(entries) == 0 {
+		return PluginCatalogResultInfo{}, err
+	}
+	wireEntries := make([]PluginCatalogEntryInfo, 0, len(entries))
+	for _, item := range entries {
+		wireEntries = append(wireEntries, PluginCatalogEntryInfo{
+			RegistryID:       item.RegistryID,
+			PluginID:         item.Entry.PluginID,
+			Version:          item.Entry.Version,
+			SDKFloor:         item.Entry.SDKFloor,
+			SDKCeiling:       item.Entry.SDKCeiling,
+			DeliveryRef:      item.Entry.DeliveryRef,
+			ArtifactSHA256:   item.Entry.ArtifactSHA256,
+			License:          item.Entry.Legal.LicenseExpression,
+			Installed:        item.Installed,
+			InstalledVersion: item.InstalledVersion,
+			Staged:           item.Staged,
+			Stale:            item.Stale,
+		})
+	}
+	return PluginCatalogResultInfo{
+		Stale:       stale,
+		OfflineMode: cfg.OfflineMode,
+		Entries:     wireEntries,
+	}, nil
+}
+
+func (h *Handler) setPluginRegistries(ctx context.Context, scope auth.Scope, req request) (PluginRegistryConfigInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	cfg, err := mgr.Config()
+	if err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	v := newVars(req)
+	if offline, ok := v.Bool("offlineMode"); ok {
+		cfg.OfflineMode = offline
+	}
+	if err := v.Err(); err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	if rawRegs, present := req.Variables["registries"]; present && rawRegs != nil {
+		items, ok := rawRegs.([]any)
+		if !ok {
+			return PluginRegistryConfigInfo{}, clientError("registries must be a list")
+		}
+		parsedRegs := make([]plugin.RegistrySource, 0, len(items))
+		for _, rawItem := range items {
+			obj, ok := rawItem.(map[string]any)
+			if !ok {
+				return PluginRegistryConfigInfo{}, clientError("each registry entry must be an object")
+			}
+			src, err := parseRegistrySourceVar(obj)
+			if err != nil {
+				return PluginRegistryConfigInfo{}, err
+			}
+			parsedRegs = append(parsedRegs, src)
+		}
+		cfg.Registries = parsedRegs
+	}
+	saved, err := mgr.SaveConfig(cfg)
+	if err != nil {
+		return PluginRegistryConfigInfo{}, clientError(err.Error())
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityConfigUpdate, "plugin_registries", "", ""); err != nil {
+		return PluginRegistryConfigInfo{}, err
+	}
+	return h.registryConfigInfo(mgr, saved)
+}
+
+func parseRegistrySourceVar(obj map[string]any) (plugin.RegistrySource, error) {
+	strField := func(key string) string {
+		s, _ := obj[key].(string)
+		return strings.TrimSpace(s)
+	}
+	boolField := func(key string, def bool) bool {
+		b, ok := obj[key].(bool)
+		if !ok {
+			return def
+		}
+		return b
+	}
+	var keys map[string]string
+	switch rawKeys := obj["publicKeys"].(type) {
+	case map[string]any:
+		keys = make(map[string]string, len(rawKeys))
+		for kid, rawVal := range rawKeys {
+			val, _ := rawVal.(string)
+			keys[kid] = val
+		}
+	case []any:
+		keys = make(map[string]string, len(rawKeys))
+		for _, item := range rawKeys {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return plugin.RegistrySource{}, clientError("publicKeys entries must be objects")
+			}
+			kid, _ := entry["kid"].(string)
+			pub, _ := entry["publicKey"].(string)
+			if kid != "" || pub != "" {
+				keys[kid] = pub
+			}
+		}
+	case nil:
+	default:
+		return plugin.RegistrySource{}, clientError("publicKeys must be a map or list")
+	}
+	return plugin.RegistrySource{
+		ID:              strField("id"),
+		Name:            strField("name"),
+		BaseURL:         strField("baseURL"),
+		CatalogURL:      strField("catalogURL"),
+		RevocationsURL:  strField("revocationsURL"),
+		PublicKeys:      keys,
+		ChecksVersion:   strField("checksVersion"),
+		AllowThirdParty: boolField("allowThirdParty", false),
+		Enabled:         boolField("enabled", true),
+	}, nil
+}
+
+func (h *Handler) installPluginFromCatalog(ctx context.Context, scope auth.Scope, req request) (PluginInstallResultInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	pluginID := trimmedVariable(req, "pluginID")
+	if pluginID == "" {
+		return PluginInstallResultInfo{}, clientError("pluginID is required")
+	}
+	registryID := trimmedVariable(req, "registryID")
+	version := trimmedVariable(req, "version")
+
+	entry, err := mgr.InstallFromCatalog(ctx, registryID, pluginID, version)
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	histCount, err := mgr.HistoryCount()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	ver := version
+	if entry.Catalog != nil && entry.Catalog.Version != "" {
+		ver = entry.Catalog.Version
+	}
+	return PluginInstallResultInfo{
+		PluginID:       pluginID,
+		Version:        ver,
+		ArtifactSHA256: entry.ArtifactSHA256,
+		Origin:         string(entry.Origin),
+		Provenance:     string(entry.Provenance),
+		TrustState:     string(entry.Trust.State),
+		PendingRestart: mgr.HasPendingStaged(),
+		HistoryCount:   histCount,
+	}, nil
+}
+
+func (h *Handler) sideloadPlugin(ctx context.Context, scope auth.Scope, req request) (PluginInstallResultInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	rawArtifact := strings.TrimSpace(stringVar(req, "artifact"))
+	if rawArtifact == "" {
+		return PluginInstallResultInfo{}, clientError("artifact is required")
+	}
+	if !boolVar(req, "confirm") {
+		return PluginInstallResultInfo{}, clientError("sideload requires explicit confirmation (confirm: true)")
+	}
+	artifact, err := decodeArtifactPayload(rawArtifact)
+	if err != nil {
+		return PluginInstallResultInfo{}, clientError("invalid artifact encoding")
+	}
+	var envelope []byte
+	if rawEnv := strings.TrimSpace(stringVar(req, "envelope")); rawEnv != "" {
+		envelope, err = decodeArtifactPayload(rawEnv)
+		if err != nil {
+			return PluginInstallResultInfo{}, clientError("invalid envelope encoding")
+		}
+	}
+	entry, err := mgr.Sideload(artifact, envelope, true)
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	var pluginID, ver string
+	for _, item := range mustListInstalledIgnoringError(mgr) {
+		if item.ArtifactSHA256 == entry.ArtifactSHA256 {
+			pluginID = item.PluginID
+			ver = item.Version
+			break
+		}
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin", pluginID, ""); err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	histCount, err := mgr.HistoryCount()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	return PluginInstallResultInfo{
+		PluginID:       pluginID,
+		Version:        ver,
+		ArtifactSHA256: entry.ArtifactSHA256,
+		Origin:         string(entry.Origin),
+		Provenance:     string(entry.Provenance),
+		TrustState:     string(entry.Trust.State),
+		PendingRestart: mgr.HasPendingStaged(),
+		HistoryCount:   histCount,
+	}, nil
+}
+
+func (h *Handler) removeInstalledPlugin(ctx context.Context, scope auth.Scope, req request) (PluginInstallResultInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	pluginID := trimmedVariable(req, "pluginID")
+	if pluginID == "" {
+		return PluginInstallResultInfo{}, clientError("pluginID is required")
+	}
+	if !boolVar(req, "confirm") {
+		return PluginInstallResultInfo{}, clientError("plugin removal requires confirmation (confirm: true)")
+	}
+	if err := mgr.Remove(plugin.ID(pluginID)); err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUninstall, "0", pluginID, ""); err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	histCount, err := mgr.HistoryCount()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	return PluginInstallResultInfo{
+		PluginID:       pluginID,
+		PendingRestart: mgr.HasPendingStaged(),
+		HistoryCount:   histCount,
+	}, nil
+}
+
+func (h *Handler) rollbackPlugin(ctx context.Context, scope auth.Scope, req request) (PluginInstallResultInfo, error) {
+	mgr, err := h.requireAddonManager()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	if !boolVar(req, "confirm") {
+		return PluginInstallResultInfo{}, clientError("rollback requires confirmation (confirm: true)")
+	}
+	count, err := mgr.Rollback()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	if err := h.logActivity(ctx, scope, store.ActivityPluginUpdate, "plugin_rollback", strconv.Itoa(count), ""); err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	histCount, err := mgr.HistoryCount()
+	if err != nil {
+		return PluginInstallResultInfo{}, err
+	}
+	return PluginInstallResultInfo{
+		Version:        strconv.Itoa(count),
+		PendingRestart: mgr.HasPendingStaged(),
+		HistoryCount:   histCount,
+	}, nil
+}
+
+func decodeArtifactPayload(encoded string) ([]byte, error) {
+	if strings.HasPrefix(encoded, "{") {
+		return []byte(encoded), nil
+	}
+	if raw, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+		return raw, nil
+	}
+	return base64.RawURLEncoding.DecodeString(encoded)
+}
+
+func mustListInstalledIgnoringError(mgr *plugin.AddonManager) []plugin.InstalledAddonInfo {
+	items, err := mgr.ListInstalled()
+	if err != nil {
+		return nil
+	}
+	return items
+}

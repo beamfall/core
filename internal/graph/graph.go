@@ -669,6 +669,9 @@ type Handler struct {
 	// Descriptors to the worker transport after graph validates the descriptor
 	// and its required grants. Nil means run-action is unavailable.
 	integrationActionRunner integrationhost.ActionRunner
+	// addonManager manages dynamic plugin registries, verified installs,
+	// confirmed sideloads, removal staging, and rollback history.
+	addonManager *plugin.AddonManager
 	// scraperCredentialInvalidator clears runtime auth caches after an AuthRef
 	// rotates or is disabled. The scrape engine caches login-bearer tokens by
 	// endpoint+AuthRef; mutation success must make old tokens stop being reused.
@@ -792,6 +795,12 @@ type OfflinePackService interface {
 // SetOfflinePacks wires the Offline Pack substrate (ADR-0098 area 6).
 func (h *Handler) SetOfflinePacks(svc OfflinePackService) {
 	h.offlinePacks = svc
+}
+
+// SetAddonManager wires the dynamic plugin registry, catalog install, and
+// rollback manager on Handler.
+func (h *Handler) SetAddonManager(mgr *plugin.AddonManager) {
+	h.addonManager = mgr
 }
 
 // PushRegistrar is the device-push-token registration seam (ADR-0039 §2.5 /
@@ -3253,9 +3262,15 @@ func (h *Handler) createLibrary(ctx context.Context, scope auth.Scope, req reque
 	familyScope := trimmedVariable(req, "familyScope")
 	var bundle plugin.Bundle
 	var hasBundle bool
-	if pluginID != "" && h.plugins != nil {
+	if pluginID != "" {
+		if h.plugins == nil || h.pluginSuppressed(plugin.ID(pluginID)) {
+			return LibraryInfo{}, clientError("unknown plugin")
+		}
 		bundle, hasBundle = h.plugins.Bundle(plugin.ID(pluginID))
-		if hasBundle && bundle.LibraryDefaults.Restricted {
+		if !hasBundle {
+			return LibraryInfo{}, clientError("unknown plugin")
+		}
+		if bundle.LibraryDefaults.Restricted {
 			restricted = true
 		}
 	}
@@ -7605,6 +7620,8 @@ var queryFields = map[string]bool{
 	"mediafieldlocks":        true,
 	"mediametadata":          true,
 	"consoleconfig":          true,
+	"pluginregistries":       true,
+	"plugincatalog":          true,
 	"pluginworker":           true,
 	"updatestatus":           true,
 	"transcodeconfig":        true,
@@ -7840,8 +7857,14 @@ var mutationFields = map[string]bool{
 	"uninstallplugindata":                true,
 	"setpluginconfig":                    true,
 	"approvepluginpermission":            true,
+	"setpluginoutboundorigin":            true,
 	"setpluginupdatesource":              true,
 	"runpluginlifecycleaction":           true,
+	"setpluginregistries":                true,
+	"installpluginfromcatalog":           true,
+	"sideloadplugin":                     true,
+	"removeinstalledplugin":              true,
+	"rollbackplugin":                     true,
 	"setscrapercredential":               true,
 	"validatescrapercredential":          true,
 	"disablescrapercredential":           true,
@@ -8036,8 +8059,16 @@ var adminFields = map[string]bool{
 	"setpluginconfig":           true,
 	"pluginworker":              true,
 	"approvepluginpermission":   true,
+	"setpluginoutboundorigin":   true,
 	"setpluginupdatesource":     true,
 	"runpluginlifecycleaction":  true,
+	"pluginregistries":          true,
+	"plugincatalog":             true,
+	"setpluginregistries":       true,
+	"installpluginfromcatalog":  true,
+	"sideloadplugin":            true,
+	"removeinstalledplugin":     true,
+	"rollbackplugin":            true,
 	"setscrapercredential":      true,
 	"validatescrapercredential": true,
 	"disablescrapercredential":  true,

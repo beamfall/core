@@ -33,23 +33,25 @@ var ErrActionTimeout = errors.New("integrationhost: worker action timed out")
 // hostRequest is one Host API call from the worker. Method names the operation;
 // the remaining fields are method-specific (unused fields are ignored).
 type hostRequest struct {
-	Method           string              `json:"method"`
-	RequestID        string              `json:"requestID,omitempty"`
-	ActionID         string              `json:"actionID,omitempty"`
-	Err              string              `json:"err,omitempty"`
-	AfterSeq         int64               `json:"afterSeq,omitempty"`
-	Limit            int                 `json:"limit,omitempty"`
-	Ref              string              `json:"ref,omitempty"`
-	Value            string              `json:"value,omitempty"`
-	Kind             string              `json:"kind,omitempty"`
-	Payload          json.RawMessage     `json:"payload,omitempty"`
-	RunAfter         *time.Time          `json:"runAfter,omitempty"`
-	LibraryID        string              `json:"libraryID,omitempty"`
-	ExtensionPointID string              `json:"extensionPointID,omitempty"`
-	ChildPluginID    string              `json:"childPluginID,omitempty"`
-	FileMut          FileMutationRequest `json:"fileMutation,omitempty"`
-	Outbound         OutboundRequest     `json:"outbound,omitempty"`
-	Causation        causation.Token     `json:"causationToken,omitempty"`
+	Method           string                  `json:"method"`
+	RequestID        string                  `json:"requestID,omitempty"`
+	ActionID         string                  `json:"actionID,omitempty"`
+	Err              string                  `json:"err,omitempty"`
+	AfterSeq         int64                   `json:"afterSeq,omitempty"`
+	Limit            int                     `json:"limit,omitempty"`
+	Ref              string                  `json:"ref,omitempty"`
+	Value            string                  `json:"value,omitempty"`
+	Kind             string                  `json:"kind,omitempty"`
+	Payload          json.RawMessage         `json:"payload,omitempty"`
+	RunAfter         *time.Time              `json:"runAfter,omitempty"`
+	LibraryID        string                  `json:"libraryID,omitempty"`
+	ExtensionPointID string                  `json:"extensionPointID,omitempty"`
+	ChildPluginID    string                  `json:"childPluginID,omitempty"`
+	FileMut          FileMutationRequest     `json:"fileMutation,omitempty"`
+	Outbound         OutboundRequest         `json:"outbound,omitempty"`
+	Artifact         *PublishArtifactRequest `json:"artifact,omitempty"`
+	Inputs           map[string]string       `json:"inputs,omitempty"`
+	Causation        causation.Token         `json:"causationToken,omitempty"`
 	// Write carries the arguments of the scoped write and playback-read methods.
 	Write *WriteRequest `json:"write,omitempty"`
 }
@@ -74,6 +76,7 @@ const (
 	methodRequestIngest       = "request-ingest"
 	methodRequestFileMutation = "request-file-mutation"
 	methodRequestOutbound     = "request-outbound"
+	methodPublishArtifact     = "publish-artifact"
 	methodWriteStatus         = "write-status"
 	methodLinkProfile         = "link-profile"
 	methodWriteMetadata       = "write-metadata"
@@ -148,6 +151,12 @@ func (s *Supervisor) handleConn(ctx context.Context, conn net.Conn) {
 // for its action-result frame. The graph layer already validated descriptor
 // identity and approved grants; this method is only the worker transport.
 func (s *Supervisor) RunAction(ctx context.Context, pluginID, actionID string) error {
+	return s.RunActionWithInputs(ctx, pluginID, actionID, nil)
+}
+
+// RunActionWithInputs sends a descriptor action request with optional validated
+// input field values to the connected worker and waits for its result frame.
+func (s *Supervisor) RunActionWithInputs(ctx context.Context, pluginID, actionID string, inputs map[string]string) error {
 	if pluginID != s.pluginID {
 		return fmt.Errorf("integrationhost: action plugin mismatch")
 	}
@@ -177,7 +186,7 @@ func (s *Supervisor) RunAction(ctx context.Context, pluginID, actionID string) e
 		return err
 	}
 	payload, err := json.Marshal(hostRequest{
-		Method: methodRunAction, RequestID: requestID, ActionID: actionID, Causation: causationToken,
+		Method: methodRunAction, RequestID: requestID, ActionID: actionID, Inputs: inputs, Causation: causationToken,
 	})
 	if err != nil {
 		s.dropAction(requestID)
@@ -386,6 +395,10 @@ func (s *Supervisor) dispatchOwned(ctx context.Context, req hostRequest) hostRes
 		ctx = causation.WithToken(ctx, req.Causation)
 		resp, err := s.host.RequestOutbound(ctx, req.Outbound)
 		return jsonResp(resp, err)
+	case methodPublishArtifact:
+		ctx = causation.WithToken(ctx, req.Causation)
+		err := s.host.PublishArtifact(ctx, req.Artifact)
+		return jsonResp(struct{}{}, err)
 	case methodExtensionList:
 		bindings, err := s.host.ListExtensions(ctx)
 		return jsonResp(bindings, err)
