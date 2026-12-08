@@ -939,6 +939,15 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 	hlsSessions.SetGovernor(resourceGovernor)
 	hlsSessions.SetTranscodeCap(cfg.TranscodeCap)
 	hlsSessions.SetScratchBudget(cfg.TranscodeScratchMaxBytes, cfg.TranscodeScratchHeadroomBytes)
+	hlsSessions.SetScratchReporter(func(st playback.ScratchStats, event string) {
+		ctx := context.Background()
+		for name, value := range map[string]uint64{
+			"reserved_bytes": st.ReservedBytes, "observed_bytes": st.ObservedBytes,
+			"refusals": st.Refusals, "preemptions": st.Preemptions, "cleanup_debt": st.CleanupDebt,
+		} {
+			_ = observabilityController.RecordGauge(ctx, "beamfall_observability_transcode_scratch_"+name, int64(min(value, uint64(1<<63-1))), map[string]string{"event": event})
+		}
+	})
 	playbackInfo.SetSessions(hlsSessions)
 	playbackInfo.SetPictureComposer(composers.playbackComposer())
 	// Live composed picture: the byte layer resolves the picture a grant's

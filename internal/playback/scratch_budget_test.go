@@ -354,3 +354,65 @@ func TestScratchFirstLaunchFailureReleasesReservation(t *testing.T) {
 		t.Fatalf("reserved bytes after first launch failure = %d, want 0", reserved)
 	}
 }
+
+func newPreemptionSessions(t *testing.T, clock *atomic.Int64) (*Sessions, *fakeTranscoder) {
+	t.Helper()
+	transcoder := &fakeTranscoder{holdChild: true}
+	estimate, ok := scratchReservationBytes(rungsFor(1280, 720))
+	if !ok {
+		t.Fatal("720p scratch estimate is invalid")
+	}
+	base := time.Unix(1_700_000_000, 0)
+	s, err := NewSessionsInDir(transcoder, t.TempDir(), func() time.Time { return base.Add(time.Duration(clock.Load())) },
+		WithScratchSpaceProbe(abundantScratch), WithScratchBudget(estimate, 1))
+	return ownTestSessions(t, s, err), transcoder
+}
+
+func TestScratchPressureReclaimsIdleLowerPriorityVictim(t *testing.T) {
+	var clock atomic.Int64
+	s, _ := newPreemptionSessions(t, &clock)
+	victim := SessionKey{SessionID: "background", MediaID: "media"}
+	winner := SessionKey{SessionID: "foreground", MediaID: "media"}
+	if _, err := filePath720Priority(s, victim, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+		t.Fatalf("victim start: %v", err)
+	}
+	clock.Add(int64(preemptIdleAfter + time.Second))
+	if _, err := filePath720Priority(s, winner, PriorityForeground, "720p/seg00000.m4s"); err != nil {
+		t.Fatalf("foreground start should reclaim idle victim: %v", err)
+	}
+	s.mu.Lock()
+	_, victimLive := s.sessions[victim]
+	reserved := s.scratchReservedBytes
+	s.mu.Unlock()
+	if victimLive {
+		t.Fatal("victim session still live after reclaim")
+	}
+	estimate, _ := scratchReservationBytes(rungsFor(1280, 720))
+	if reserved != estimate {
+		t.Fatalf("reserved = %d, want exactly the replacement's %d", reserved, estimate)
+	}
+}
+
+func TestScratchPressureNeverPreemptsActiveOrEqualPriority(t *testing.T) {
+	var clock atomic.Int64
+	s, _ := newPreemptionSessions(t, &clock)
+	first := SessionKey{SessionID: "first", MediaID: "media"}
+	if _, err := filePath720Priority(s, first, PriorityNormal, "720p/seg00000.m4s"); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	// Active (not idle): even a foreground newcomer is refused.
+	if _, err := filePath720Priority(s, SessionKey{SessionID: "fg-active", MediaID: "media"}, PriorityForeground, "720p/seg00000.m4s"); !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatalf("active victim: err = %v, want ErrTranscodeCapacity", err)
+	}
+	// Idle but equal priority: refused.
+	clock.Add(int64(preemptIdleAfter + time.Second))
+	if _, err := filePath720Priority(s, SessionKey{SessionID: "peer", MediaID: "media"}, PriorityNormal, "720p/seg00000.m4s"); !errors.Is(err, ErrTranscodeCapacity) {
+		t.Fatalf("equal priority: err = %v, want ErrTranscodeCapacity", err)
+	}
+	s.mu.Lock()
+	_, alive := s.sessions[first]
+	s.mu.Unlock()
+	if !alive {
+		t.Fatal("protected session was preempted")
+	}
+}
