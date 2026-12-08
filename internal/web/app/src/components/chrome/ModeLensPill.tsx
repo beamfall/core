@@ -57,7 +57,7 @@ export function ModeLensPill({
             type="button"
             aria-pressed={active}
             aria-label={label}
-            title={isSidebarRail ? label : undefined}
+            title={label}
             className={cn("bf-lens-segment", active && "is-active")}
             onClick={() => {
               setMode(entry.id);
