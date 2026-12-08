@@ -221,7 +221,7 @@ func TestWritePackageDeterministicAndRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fb, err := os.ReadFile(filepath.Join(dirB, filepath.FromSlash(df.Path)))
+		fb, err := os.ReadFile(filepath.Join(dirB, filepath.FromSlash(df.Path))) // #nosec G304 -- test TempDir
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -254,13 +254,13 @@ func TestValidatePackageRejections(t *testing.T) {
 			}
 			target := filepath.Join(dst, rel)
 			if d.IsDir() {
-				return os.MkdirAll(target, 0o755)
+				return os.MkdirAll(target, 0o750)
 			}
-			raw, err := os.ReadFile(p)
+			raw, err := os.ReadFile(p) // #nosec G304 -- test fixture walk
 			if err != nil {
 				return err
 			}
-			return os.WriteFile(target, raw, 0o644)
+			return os.WriteFile(target, raw, 0o600)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -270,7 +270,7 @@ func TestValidatePackageRejections(t *testing.T) {
 
 	t.Run("duplicate JSON key in manifest", func(t *testing.T) {
 		dir := copyFixture(t)
-		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json")) // #nosec G304 -- test TempDir
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,7 +399,7 @@ func TestValidatePackageRejections(t *testing.T) {
 		}
 
 		dirSub := copyFixture(t)
-		if err := os.Mkdir(filepath.Join(dirSub, "extra"), 0o755); err != nil {
+		if err := os.Mkdir(filepath.Join(dirSub, "extra"), 0o750); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dirSub); err == nil || !strings.Contains(err.Error(), "unexpected entry") {
@@ -410,7 +410,7 @@ func TestValidatePackageRejections(t *testing.T) {
 	t.Run("symlink in package root rejected", func(t *testing.T) {
 		dir := copyFixture(t)
 		outside := filepath.Join(t.TempDir(), "outside.dir")
-		if err := os.MkdirAll(outside, 0o755); err != nil {
+		if err := os.MkdirAll(outside, 0o750); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(outside, filepath.Join(dir, "records-link")); err != nil {

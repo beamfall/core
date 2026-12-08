@@ -701,7 +701,7 @@ func TestHostConcurrencySemaphoreBoundsExecution(t *testing.T) {
 	if got := LibraryIDFromContext(context.TODO()); got != "" {
 		t.Fatalf("LibraryIDFromContext(nil) = %q, want empty", got)
 	}
-	if got := LibraryIDFromContext(WithLibraryID(nil, "lib-7")); got != "lib-7" {
+	if got := LibraryIDFromContext(WithLibraryID(context.TODO(), "lib-7")); got != "lib-7" {
 		t.Fatalf("LibraryIDFromContext = %q, want lib-7", got)
 	}
 

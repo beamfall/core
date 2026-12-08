@@ -207,7 +207,7 @@ func WritePackage(dir string, pkg Package) (*Manifest, error) {
 			buf.WriteByte('\n')
 		}
 		rawFile := buf.Bytes()
-		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(relPath)), rawFile, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(relPath)), rawFile, 0o600); err != nil {
 			return nil, fmt.Errorf("exportv1: write %s: %w", relPath, err)
 		}
 		dataFiles = append(dataFiles, DataFile{
@@ -239,7 +239,7 @@ func WritePackage(dir string, pkg Package) (*Manifest, error) {
 	if err := mEnc.Encode(manifest); err != nil {
 		return nil, fmt.Errorf("exportv1: marshal manifest.json: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifestBuf.Bytes(), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), manifestBuf.Bytes(), 0o600); err != nil {
 		return nil, fmt.Errorf("exportv1: write manifest.json: %w", err)
 	}
 
