@@ -421,3 +421,29 @@ func TestAnalyseCountsOtherStreams(t *testing.T) {
 }
 
 func near(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+
+func TestStreamAt(t *testing.T) {
+	base := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	a := StreamKey{SessionID: "s", MediaID: "a"}
+	b := StreamKey{SessionID: "s", MediaID: "b"}
+	other := StreamKey{SessionID: "x", MediaID: "a"}
+	tl := Timeline{
+		Reports: []Report{{Stream: a, At: base}, {Stream: other, At: base.Add(50 * time.Second)}},
+		Ticks:   []Tick{{At: base.Add(30 * time.Second), Streams: []StreamSample{{Stream: b}}}},
+	}
+	cases := []struct {
+		at   time.Time
+		want StreamKey
+		ok   bool
+	}{
+		{at: base.Add(-time.Second)},
+		{at: base.Add(10 * time.Second), want: a, ok: true},
+		{at: base.Add(time.Minute), want: b, ok: true},
+	}
+	for _, tc := range cases {
+		got, ok := StreamAt(tl, "s", tc.at)
+		if got != tc.want || ok != tc.ok {
+			t.Fatalf("StreamAt(%v) = %+v %v, want %+v %v", tc.at, got, ok, tc.want, tc.ok)
+		}
+	}
+}

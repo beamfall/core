@@ -209,6 +209,8 @@ var originalScopedFields = []string{
 	"hostmetrics",
 	"playhistory",
 	"playstats",
+	"playbackstalls",        // CORE-3842: admin stall incidents
+	"playbackstallanalysis", // CORE-3842: admin stall analysis
 	"devices",
 	"manifest",
 	"markers",

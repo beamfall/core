@@ -7768,6 +7768,8 @@ var queryFields = map[string]bool{
 	"hostmetrics":             true,
 	"playhistory":             true,
 	"playstats":               true,
+	"playbackstalls":          true,
+	"playbackstallanalysis":   true,
 	"devices":                 true,
 	"setupstate":              true,
 	"importers":               true,
@@ -8276,11 +8278,13 @@ var adminFields = map[string]bool{
 	"updateretentionrule": true,
 	"deleteretentionrule": true,
 	// Operations — live sessions dashboard + kill (§4)
-	"livesessions":     true,
-	"hostmetrics":      true,
-	"playhistory":      true,
-	"playstats":        true,
-	"terminatesession": true,
+	"livesessions":          true,
+	"hostmetrics":           true,
+	"playhistory":           true,
+	"playstats":             true,
+	"playbackstalls":        true,
+	"playbackstallanalysis": true,
+	"terminatesession":      true,
 	// Operations — device-key revocation propagation
 	"revokedevice": true,
 	// Device administration — list + revoke-all

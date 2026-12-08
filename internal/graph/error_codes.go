@@ -418,6 +418,7 @@ var clientErrorCodes = map[string]ErrorCode{
 	"live page accumulation limit reached; restart with a narrower request":  ErrorCodeInvalid,
 	"live page item exceeds the response byte limit":                         ErrorCodeInvalid,
 	"liveSourceIDs contains an invalid ID":                                   ErrorCodeInvalid,
+	"playback stall diagnosis is off":                                        ErrorCodeConflict,
 }
 
 type clientErrorRule struct {

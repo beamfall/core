@@ -697,6 +697,14 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "since", Kind: "string", Optional: true},
 		{Name: "until", Kind: "string", Optional: true},
 	},
+	"playbackstallanalysis": {
+		{Name: "at", Kind: "string", Optional: true},
+		{Name: "incidentID", Kind: "string", Optional: true},
+		{Name: "sessionID", Kind: "string", Optional: true},
+	},
+	"playbackstalls": {
+		{Name: "limit", Kind: "int", Optional: true},
+	},
 	"playstats": {
 		{Name: "deviceID", Kind: "string", Optional: true},
 		{Name: "libraryID", Kind: "string", Optional: true},

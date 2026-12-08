@@ -261,6 +261,28 @@ func Covering(incidents []Incident, key StreamKey, at time.Time) (Incident, bool
 	return Incident{}, false
 }
 
+// StreamAt is the stream of sessionID last seen at or before at, in a report
+// or a sample, so an operator can name a session and a time without knowing
+// which Media it was playing.
+func StreamAt(t Timeline, sessionID string, at time.Time) (StreamKey, bool) {
+	var key StreamKey
+	var seen time.Time
+	consider := func(k StreamKey, when time.Time) {
+		if k.SessionID == sessionID && !when.After(at) && (key == StreamKey{} || !when.Before(seen)) {
+			key, seen = k, when
+		}
+	}
+	for _, r := range t.Reports {
+		consider(r.Stream, r.At)
+	}
+	for _, tk := range t.Ticks {
+		for _, st := range tk.Streams {
+			consider(st.Stream, tk.At)
+		}
+	}
+	return key, key != StreamKey{}
+}
+
 // sortFindings orders findings by confidence, unknown confidence last.
 func sortFindings(f []Finding) {
 	slices.SortStableFunc(f, func(a, b Finding) int {

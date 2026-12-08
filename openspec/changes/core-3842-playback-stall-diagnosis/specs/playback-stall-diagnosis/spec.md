@@ -94,8 +94,8 @@ nothing when `BEAMFALL_STALL_DIAGNOSIS` is `off`.
 
 The Graph API SHALL expose `playbackStalls` and `playbackStallAnalysis` to an Admin Session only.
 `playbackStalls` SHALL return whether sampling is on, its interval and retention, and the most
-recent incidents, newest first. `playbackStallAnalysis` SHALL accept an `incidentId`, or a
-`sessionId` with an `at` time, and return the incident and its findings. A Media title SHALL be
+recent incidents, newest first. `playbackStallAnalysis` SHALL accept an `incidentID`, or a
+`sessionID` with an `at` time, and return the incident and its findings. A Media title SHALL be
 suppressed when the Media is outside the operator's visibility.
 
 #### Scenario: Non-admin caller

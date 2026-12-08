@@ -183,6 +183,8 @@ var resultTypes = map[string]any{
 	"hostmetrics":            HostMetricsInfo{},
 	"playhistory":            PlayInfo{},
 	"playstats":              PlayStatsInfo{},
+	"playbackstalls":         PlaybackStallsInfo{},
+	"playbackstallanalysis":  PlaybackStallAnalysisInfo{},
 	"devices":                DeviceInfo{},
 	"setdevicerole":          DeviceInfo{},
 	"setupstate":             SetupState{},

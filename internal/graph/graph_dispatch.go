@@ -686,6 +686,8 @@ var fieldHandlerRegistry = map[string]fieldHandler{
 	"hostmetrics":                        newFieldHandler("hostMetrics", "hostMetrics", fieldRead, roleSession|roleAdmin, 145),
 	"playhistory":                        newFieldHandler("playHistory", "playHistory", fieldRead, roleSession|roleAdmin, 145),
 	"playstats":                          newFieldHandler("playStats", "playStats", fieldRead, roleSession|roleAdmin, 145),
+	"playbackstalls":                     newFieldHandler("playbackStalls", "playbackStalls", fieldRead, roleSession|roleAdmin, 145),
+	"playbackstallanalysis":              newFieldHandler("playbackStallAnalysis", "playbackStallAnalysis", fieldRead, roleSession|roleAdmin, 145),
 	"manifest":                           newAliasedFieldHandler("manifest", "navigationManifest", "manifest", fieldRead, roleSession, 4),
 	"markers":                            newFieldHandler("markers", "markers", fieldRead, roleSession, 12),
 	"marknotificationread":               newFieldHandler("markNotificationRead", "markNotificationRead", fieldMutation, roleSession, 89),
@@ -4628,6 +4630,18 @@ func dispatchFieldBlock145(dispatch *fieldDispatchContext) response {
 	if fields["playstats"] {
 		stats, err := h.playStats(ctx, scope, req, consolePlayFilter(req))
 		if resp := resolveField(dispatch, "playstats", stats, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["playbackstalls"] {
+		stalls, err := h.playbackStalls(ctx, scope, req)
+		if resp := resolveField(dispatch, "playbackstalls", stalls, err); len(resp.Errors) > 0 {
+			return resp
+		}
+	}
+	if fields["playbackstallanalysis"] {
+		analysis, err := h.playbackStallAnalysis(ctx, scope, req)
+		if resp := resolveField(dispatch, "playbackstallanalysis", analysis, err); len(resp.Errors) > 0 {
 			return resp
 		}
 	}
