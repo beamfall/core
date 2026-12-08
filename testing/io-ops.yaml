@@ -93,6 +93,14 @@ ops:
     desc: GET a LAN gateway's UPnP description and POST SOAP port-mapping actions to its control URL
     pkg: internal/remoteaccess
     kind: egress
+  - id: egress-integration-update-source
+    desc: GET an integration plugin's update artifact and its package manifest from an operator-configured https update source
+    pkg: internal/app
+    kind: egress
+  - id: egress-oidc-provider
+    desc: GET OIDC discovery and JWKS documents and POST the token exchange to the configured identity provider
+    pkg: internal/oidc
+    kind: egress
 
   # ── filesystem ──────────────────────────────────────────────────────────────
   - id: fs-scan-walk

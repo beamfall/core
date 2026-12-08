@@ -621,6 +621,10 @@ func (r staticOIDCResolver) LookupIPAddr(_ context.Context, host string) ([]net.
 	return r[host], nil
 }
 
+// TestOIDCHardenedHTTPClient sends a real request through the production
+// OIDC client to a loopback provider and proves its SSRF and redirect policy.
+//
+// io:egress-oidc-provider
 func TestOIDCHardenedHTTPClient(t *testing.T) {
 	t.Parallel()
 
