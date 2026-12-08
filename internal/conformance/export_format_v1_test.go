@@ -30,7 +30,7 @@ func TestExportFormatV1ContractSchemaParity(t *testing.T) {
 		{"fixture manifest.schema.json", filepath.Join("fixtures", "full-state", "schema", "manifest.schema.json"), wantManifest},
 		{"fixture record.schema.json", filepath.Join("fixtures", "full-state", "schema", "record.schema.json"), wantRecord},
 	} {
-		got, err := os.ReadFile(filepath.Join(root, pair.rel))
+		got, err := os.ReadFile(filepath.Join(root, pair.rel)) // #nosec G304 -- test fixture table
 		if err != nil {
 			t.Fatalf("read %s: %v", pair.name, err)
 		}

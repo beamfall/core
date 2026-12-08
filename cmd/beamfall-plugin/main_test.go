@@ -202,7 +202,7 @@ func TestCLIKeygenPackVerifyRunAndRepoBuildE2E(t *testing.T) {
 
 	// Tampering with envelope must fail verify!
 	badSigPath := filepath.Join(work, "tampered.sig.json")
-	sigBytes, err := os.ReadFile(sigPath)
+	sigBytes, err := os.ReadFile(sigPath) // #nosec G304 -- test TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestCLIKeygenPackVerifyRunAndRepoBuildE2E(t *testing.T) {
 	if !strings.Contains(runActOut, "Ahoy ran sync-now") {
 		t.Fatalf("unexpected run_action output: %s", runActOut)
 	}
-	stateRaw, err := os.ReadFile(stateFile)
+	stateRaw, err := os.ReadFile(stateFile) // #nosec G304 -- test TempDir
 	if err != nil || !strings.Contains(string(stateRaw), "last-run") {
 		t.Fatalf("expected state-file to persist last-run key: err=%v raw=%s", err, string(stateRaw))
 	}
