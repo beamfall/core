@@ -282,6 +282,14 @@
       "effect": "read"
     },
     {
+      "field": "playbackstallanalysis",
+      "effect": "read"
+    },
+    {
+      "field": "playbackstalls",
+      "effect": "read"
+    },
+    {
       "field": "playercontrollers",
       "effect": "read"
     },

@@ -1118,6 +1118,16 @@
       "tier": "admin"
     },
     {
+      "field": "playbackstallanalysis",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
+      "field": "playbackstalls",
+      "effect": "read",
+      "tier": "admin"
+    },
+    {
       "field": "playerbinding",
       "effect": "read",
       "tier": "session"
@@ -52061,6 +52071,324 @@
       ]
     },
     {
+      "field": "playbackstallanalysis",
+      "kind": "object",
+      "children": [
+        {
+          "name": "findings",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "cause",
+                "kind": "scalar"
+              },
+              {
+                "name": "confidence",
+                "kind": "scalar"
+              },
+              {
+                "name": "confidenceKnown",
+                "kind": "scalar"
+              },
+              {
+                "name": "evidence",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "object",
+                  "children": [
+                    {
+                      "name": "key",
+                      "kind": "scalar"
+                    },
+                    {
+                      "name": "value",
+                      "kind": "scalar"
+                    }
+                  ]
+                },
+                "children": [
+                  {
+                    "name": "key",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              {
+                "name": "fixes",
+                "kind": "list",
+                "nullable": true,
+                "elem": {
+                  "kind": "scalar"
+                }
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "cause",
+              "kind": "scalar"
+            },
+            {
+              "name": "confidence",
+              "kind": "scalar"
+            },
+            {
+              "name": "confidenceKnown",
+              "kind": "scalar"
+            },
+            {
+              "name": "evidence",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "object",
+                "children": [
+                  {
+                    "name": "key",
+                    "kind": "scalar"
+                  },
+                  {
+                    "name": "value",
+                    "kind": "scalar"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "name": "key",
+                  "kind": "scalar"
+                },
+                {
+                  "name": "value",
+                  "kind": "scalar"
+                }
+              ]
+            },
+            {
+              "name": "fixes",
+              "kind": "list",
+              "nullable": true,
+              "elem": {
+                "kind": "scalar"
+              }
+            }
+          ]
+        },
+        {
+          "name": "incident",
+          "kind": "object",
+          "children": [
+            {
+              "name": "cause",
+              "kind": "scalar"
+            },
+            {
+              "name": "confidence",
+              "kind": "scalar"
+            },
+            {
+              "name": "confidenceKnown",
+              "kind": "scalar"
+            },
+            {
+              "name": "deviceName",
+              "kind": "scalar"
+            },
+            {
+              "name": "endedAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "lostSeconds",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileName",
+              "kind": "scalar"
+            },
+            {
+              "name": "sessionID",
+              "kind": "scalar"
+            },
+            {
+              "name": "source",
+              "kind": "scalar"
+            },
+            {
+              "name": "startedAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "otherStreams",
+          "kind": "scalar"
+        },
+        {
+          "name": "uploadCapacityBps",
+          "kind": "scalar"
+        },
+        {
+          "name": "uploadCapacityEstimated",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
+      "field": "playbackstalls",
+      "kind": "object",
+      "children": [
+        {
+          "name": "enabled",
+          "kind": "scalar"
+        },
+        {
+          "name": "incidents",
+          "kind": "list",
+          "nullable": true,
+          "elem": {
+            "kind": "object",
+            "children": [
+              {
+                "name": "cause",
+                "kind": "scalar"
+              },
+              {
+                "name": "confidence",
+                "kind": "scalar"
+              },
+              {
+                "name": "confidenceKnown",
+                "kind": "scalar"
+              },
+              {
+                "name": "deviceName",
+                "kind": "scalar"
+              },
+              {
+                "name": "endedAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "id",
+                "kind": "scalar"
+              },
+              {
+                "name": "lostSeconds",
+                "kind": "scalar"
+              },
+              {
+                "name": "mediaID",
+                "kind": "scalar"
+              },
+              {
+                "name": "profileName",
+                "kind": "scalar"
+              },
+              {
+                "name": "sessionID",
+                "kind": "scalar"
+              },
+              {
+                "name": "source",
+                "kind": "scalar"
+              },
+              {
+                "name": "startedAt",
+                "kind": "scalar"
+              },
+              {
+                "name": "title",
+                "kind": "scalar"
+              }
+            ]
+          },
+          "children": [
+            {
+              "name": "cause",
+              "kind": "scalar"
+            },
+            {
+              "name": "confidence",
+              "kind": "scalar"
+            },
+            {
+              "name": "confidenceKnown",
+              "kind": "scalar"
+            },
+            {
+              "name": "deviceName",
+              "kind": "scalar"
+            },
+            {
+              "name": "endedAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "id",
+              "kind": "scalar"
+            },
+            {
+              "name": "lostSeconds",
+              "kind": "scalar"
+            },
+            {
+              "name": "mediaID",
+              "kind": "scalar"
+            },
+            {
+              "name": "profileName",
+              "kind": "scalar"
+            },
+            {
+              "name": "sessionID",
+              "kind": "scalar"
+            },
+            {
+              "name": "source",
+              "kind": "scalar"
+            },
+            {
+              "name": "startedAt",
+              "kind": "scalar"
+            },
+            {
+              "name": "title",
+              "kind": "scalar"
+            }
+          ]
+        },
+        {
+          "name": "intervalSeconds",
+          "kind": "scalar"
+        },
+        {
+          "name": "retentionSeconds",
+          "kind": "scalar"
+        }
+      ]
+    },
+    {
       "field": "playerbinding",
       "kind": "object",
       "children": [
@@ -58350,6 +58678,11 @@
         },
         {
           "name": "positionSeconds",
+          "kind": "int",
+          "optional": true
+        },
+        {
+          "name": "rebufferMS",
           "kind": "int",
           "optional": true
         },
@@ -85160,6 +85493,14 @@
       },
       {
         "field": "playbackrenditioncache",
+        "effect": "read"
+      },
+      {
+        "field": "playbackstallanalysis",
+        "effect": "read"
+      },
+      {
+        "field": "playbackstalls",
         "effect": "read"
       },
       {

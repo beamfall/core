@@ -1115,6 +1115,16 @@
     "tier": "admin"
   },
   {
+    "field": "playbackstallanalysis",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
+    "field": "playbackstalls",
+    "effect": "read",
+    "tier": "admin"
+  },
+  {
     "field": "playerbinding",
     "effect": "read",
     "tier": "session"

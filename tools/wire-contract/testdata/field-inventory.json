@@ -3252,6 +3252,29 @@
       ]
     },
     {
+      "field": "playbackstallanalysis",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "findings",
+        "incident",
+        "otherStreams",
+        "uploadCapacityBps",
+        "uploadCapacityEstimated"
+      ]
+    },
+    {
+      "field": "playbackstalls",
+      "effect": "read",
+      "tier": "admin",
+      "children": [
+        "enabled",
+        "incidents",
+        "intervalSeconds",
+        "retentionSeconds"
+      ]
+    },
+    {
       "field": "playerbinding",
       "effect": "read",
       "tier": "session",
