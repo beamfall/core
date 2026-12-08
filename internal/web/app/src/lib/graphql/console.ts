@@ -245,8 +245,7 @@ export async function setPluginConfig(
   signal?: AbortSignal,
 ): Promise<ConsoleConfigInfo> {
   const scope = typeof scopeOrSignal === "string" ? scopeOrSignal : undefined;
-  const resolvedSignal =
-    typeof scopeOrSignal === "string" ? signal : (scopeOrSignal ?? signal);
+  const resolvedSignal = typeof scopeOrSignal === "string" ? signal : (scopeOrSignal ?? signal);
   const variables: Record<string, unknown> = { pluginID, values, clear };
   if (scope !== undefined) {
     variables.scope = scope;
@@ -1863,9 +1862,7 @@ const PLUGIN_HOT_RELOAD_RESULT_FIELDS = "applied loaded unloaded reloaded pendin
 
 const APPLY_STAGED_PLUGINS_MUTATION = `mutation ApplyStagedPlugins { applyStagedPlugins { ${PLUGIN_HOT_RELOAD_RESULT_FIELDS} } }`;
 
-export async function applyStagedPlugins(
-  signal?: AbortSignal,
-): Promise<PluginHotReloadResultInfo> {
+export async function applyStagedPlugins(signal?: AbortSignal): Promise<PluginHotReloadResultInfo> {
   const data = await graphql<{ applyStagedPlugins: PluginHotReloadResultInfo }>(
     APPLY_STAGED_PLUGINS_MUTATION,
     {},

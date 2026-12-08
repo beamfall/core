@@ -157,9 +157,13 @@ export function generate(dsDir = designSystemDir()) {
   const actualDeclarations = parseCssDeclarations(css);
   if (
     actualDeclarations.size !== expectedDeclarations.size ||
-    [...expectedDeclarations.entries()].some(([key, value]) => actualDeclarations.get(key) !== value)
+    [...expectedDeclarations.entries()].some(
+      ([key, value]) => actualDeclarations.get(key) !== value,
+    )
   ) {
-    throw new Error(`generated tokens.css declarations diverge from release ${release} beamfall-tokens.css`);
+    throw new Error(
+      `generated tokens.css declarations diverge from release ${release} beamfall-tokens.css`,
+    );
   }
 
   const presetCss = [

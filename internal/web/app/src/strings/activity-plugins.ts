@@ -73,9 +73,11 @@ export const activityPluginStrings = {
       "{target} hat den Wiedergabefortschritt gelesen (Auftraggeber: {actor})",
     activityEventPluginDeadLetterRetry:
       "{actor} hat eine fehlgeschlagene Zustellung für {target} erneut versucht",
-    activityEventPluginPublishArtifact: "{actor} hat ein Bundle-Artefakt für {target} veröffentlicht",
+    activityEventPluginPublishArtifact:
+      "{actor} hat ein Bundle-Artefakt für {target} veröffentlicht",
     activityEventPluginExtensionInvoke: "{target} hat eine Erweiterungsfunktion aufgerufen",
-    activityEventPluginExtensionBind: "{actor} hat eine Erweiterungsbindung für {target} aktualisiert",
+    activityEventPluginExtensionBind:
+      "{actor} hat eine Erweiterungsbindung für {target} aktualisiert",
     activityEventCapabilityToggle: "{actor} hat {target} ein- oder ausgeschaltet",
     activityEventConfigUpdate: "{actor} hat {target} geändert",
     activityEventScheduleUpdate: "{actor} hat einen Aufgabenzeitplan geändert",

@@ -4,10 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import {
-  invokePluginSurfaceAction,
-  queryPluginSurface,
-} from "@/lib/graphql/pluginSurfaces";
+import { invokePluginSurfaceAction, queryPluginSurface } from "@/lib/graphql/pluginSurfaces";
 import type {
   PluginSurfaceActionResponse,
   PluginSurfaceDescriptor,
@@ -351,9 +348,7 @@ export function PluginSurfaceRenderer({
                         aria-label={promptTarget.action.promptLabel}
                         placeholder={promptTarget.action.promptLabel}
                         value={promptTarget.note}
-                        onChange={(e) =>
-                          setPromptTarget({ ...promptTarget, note: e.target.value })
-                        }
+                        onChange={(e) => setPromptTarget({ ...promptTarget, note: e.target.value })}
                       />
                     )}
                     <div className="flex gap-2">

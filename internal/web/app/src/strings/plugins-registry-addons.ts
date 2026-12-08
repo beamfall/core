@@ -83,8 +83,7 @@ export const pluginRegistryAddonStrings = {
     pluginCatalogFetchingKeys: "Obteniendo...",
     pluginCatalogFetchKeysFailed:
       "No se pudieron obtener las claves de firma desde esa URL de registro.",
-    pluginCatalogFetchKeysEmpty:
-      "Esa URL de registro no devolvió ninguna clave de firma.",
+    pluginCatalogFetchKeysEmpty: "Esa URL de registro no devolvió ninguna clave de firma.",
     pluginCatalogSideloadFile: "Elegir archivo .bfp o JSON",
     pluginCatalogSideloadSelected: "Seleccionado: {name} ({size})",
     pluginCatalogSideloadReadFailed: "No se pudo leer el archivo del paquete seleccionado.",

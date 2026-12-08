@@ -39,9 +39,7 @@ export function isPluginSurfaceAllowedForHost(
   if (sensitivity && BLOCKED_STORE_SENSITIVITIES.has(sensitivity)) return false;
   if (!surface.officialSigned) return false;
   if (surface.pluginProvenance || surface.pluginTrustState) {
-    return (
-      surface.pluginProvenance === "First-Party" && surface.pluginTrustState === "Trusted"
-    );
+    return surface.pluginProvenance === "First-Party" && surface.pluginTrustState === "Trusted";
   }
   return true;
 }

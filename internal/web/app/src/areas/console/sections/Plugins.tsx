@@ -40,7 +40,6 @@ import {
   type PluginCatalogEntryInfo,
   type PluginCatalogResultInfo,
   type PluginConfigFieldInfo,
-  pluginDiagnostics,
   type PluginDiagnosticsInfo,
   type PluginHotReloadResultInfo,
   type PluginOutboundOriginInfo,
@@ -51,6 +50,7 @@ import {
   type PluginRegistrySourceInput,
   type PluginStatusInfo,
   type ProfileAdminInfo,
+  pluginDiagnostics,
   removeInstalledPlugin,
   rollbackPlugin,
   setPluginActive,
@@ -241,9 +241,10 @@ export function Plugins({
     return map;
   }, [libraries.data]);
   const [actionFailed, setActionFailed] = useState(false);
-  const [uninstallNotice, setUninstallNotice] = useState<{ pluginID: string; count: number } | null>(
-    null,
-  );
+  const [uninstallNotice, setUninstallNotice] = useState<{
+    pluginID: string;
+    count: number;
+  } | null>(null);
   const [diagnosticsVersion, setDiagnosticsVersion] = useState(0);
   const rawPlugins = data?.plugins ?? [];
   useEffect(() => {
@@ -306,11 +307,7 @@ export function Plugins({
     }
   }
 
-  async function runAction(
-    pluginID: string,
-    actionID: string,
-    inputs?: Record<string, unknown>,
-  ) {
+  async function runAction(pluginID: string, actionID: string, inputs?: Record<string, unknown>) {
     const hasInputs = inputs !== undefined && Object.keys(inputs).length > 0;
     if (hasInputs) {
       await graphql(
@@ -579,7 +576,11 @@ function PluginDetail({
     scope?: string,
     scopeID?: string,
   ) => Promise<void>;
-  onRunAction: (pluginID: string, actionID: string, inputs?: Record<string, unknown>) => Promise<void>;
+  onRunAction: (
+    pluginID: string,
+    actionID: string,
+    inputs?: Record<string, unknown>,
+  ) => Promise<void>;
 }) {
   const t = useT();
   const showAdvanced = useShowAdvanced();
@@ -754,8 +755,7 @@ function PluginConfigEditor({
   const t = useT();
   const hasLibraryScopes =
     boundLibraries.length > 0 && fields.some((f) => f.scopes?.includes("library"));
-  const hasProfileScopes =
-    profiles.length > 0 && fields.some((f) => f.scopes?.includes("profile"));
+  const hasProfileScopes = profiles.length > 0 && fields.some((f) => f.scopes?.includes("profile"));
   const hasScopes = hasLibraryScopes || hasProfileScopes;
   const [selectedScope, setSelectedScope] = useState("server");
   const activeLibraryID =
@@ -2935,7 +2935,8 @@ function PluginDiagnosticsPanel({ refreshKey }: { refreshKey: number }) {
                           {t("pluginDiagnosticsLatency")}:{" "}
                         </span>
                         <span className="font-mono">
-                          {formatLatencyMS(diag.avgLatencyMS)} / {formatLatencyMS(diag.p95LatencyMS)}
+                          {formatLatencyMS(diag.avgLatencyMS)} /{" "}
+                          {formatLatencyMS(diag.p95LatencyMS)}
                         </span>
                       </div>
                       <div>

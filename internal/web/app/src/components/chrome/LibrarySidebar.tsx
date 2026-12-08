@@ -27,11 +27,7 @@ import {
 } from "react";
 import { Link } from "react-router";
 import { displayString } from "@/lib/display";
-import type {
-  LibrarySummary,
-  NavigationNode,
-  PluginSurfaceDescriptor,
-} from "@/lib/graphql/types";
+import type { LibrarySummary, NavigationNode, PluginSurfaceDescriptor } from "@/lib/graphql/types";
 import { useDisplayLocale, useT } from "@/lib/i18n";
 import { libraryIcon } from "@/lib/libraryIcons";
 import { pivotOfPath, rememberedLibraryPath } from "@/lib/libraryPivot";

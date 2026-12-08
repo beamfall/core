@@ -1237,7 +1237,14 @@ describe("Dynamic addon system controls", () => {
         pinKind: "hash",
         pin: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       },
-      lifecycleActions: ["check-update", "stage-update", "apply-update", "restart-worker", "test-connection", "disable"],
+      lifecycleActions: [
+        "check-update",
+        "stage-update",
+        "apply-update",
+        "restart-worker",
+        "test-connection",
+        "disable",
+      ],
     };
 
     vi.mocked(graphql).mockImplementation(async (query: string, vars?: Record<string, unknown>) => {
@@ -1255,7 +1262,9 @@ describe("Dynamic addon system controls", () => {
         return {
           setPluginOutboundOrigin: {
             ...installedWorker,
-            outboundOrigins: [{ origin: String(vars?.origin ?? ""), approved: Boolean(vars?.approved) }],
+            outboundOrigins: [
+              { origin: String(vars?.origin ?? ""), approved: Boolean(vars?.approved) },
+            ],
           },
         };
       }
@@ -1557,7 +1566,13 @@ describe("Dynamic addon system controls", () => {
       plugins: [scopedPlugin],
     });
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false, restricted: false },
+      {
+        id: "lib-1",
+        title: "Home Archive",
+        pluginID: "studio-meta",
+        previewClips: false,
+        restricted: false,
+      },
     ]);
     vi.mocked(fetchPluginConfig).mockResolvedValue({
       pluginID: "studio-meta",
@@ -1833,7 +1848,13 @@ describe("Dynamic addon system controls", () => {
       plugins: [scopedPlugin],
     });
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false, restricted: false },
+      {
+        id: "lib-1",
+        title: "Home Archive",
+        pluginID: "studio-meta",
+        previewClips: false,
+        restricted: false,
+      },
     ]);
     vi.mocked(fetchPluginConfig).mockRejectedValueOnce(new Error("scope read failed"));
 
@@ -1940,7 +1961,9 @@ describe("Dynamic addon system controls", () => {
     const emptyBfp = new File([], "empty.bfp", { type: "application/zip" });
     await user.upload(fileInput, emptyBfp);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("The selected bundle file is empty.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The selected bundle file is empty.",
+    );
     expect(artifactInput).toHaveValue("");
     expect(screen.getByRole("button", { name: "Sideload" })).toBeDisabled();
     expect(sideloadPlugin).not.toHaveBeenCalled();
@@ -2160,5 +2183,3 @@ describe("Plugins App Store host firewall", () => {
     expect(await screen.findByText("Plugin registries & addons")).toBeVisible();
   });
 });
-
-
