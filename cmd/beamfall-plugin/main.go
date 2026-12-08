@@ -94,7 +94,7 @@ func cmdValidate(args []string, stdout io.Writer) error {
 		return errors.New("usage: beamfall-plugin validate <path>")
 	}
 	target := strings.TrimSpace(args[0])
-	raw, err := os.ReadFile(target) // #nosec G304 -- CLI target path
+	raw, err := os.ReadFile(target) // #nosec G304,G703 -- CLI target path
 	if err != nil {
 		return err
 	}
@@ -361,7 +361,7 @@ func cmdPack(args []string, stdout io.Writer) error {
 	var caps []string
 	var opts plugin.BFPBuildOptions
 	if strings.TrimSpace(manifestPath) != "" {
-		mRaw, err := os.ReadFile(manifestPath)
+		mRaw, err := os.ReadFile(manifestPath) // #nosec G304,G703 -- CLI --manifest path
 		if err != nil {
 			return err
 		}
@@ -390,7 +390,7 @@ func cmdPack(args []string, stdout io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(outPath, bfpBytes, 0o600); err != nil {
+	if err := os.WriteFile(outPath, bfpBytes, 0o600); err != nil { // #nosec G703 -- CLI --out path
 		return err
 	}
 	sum := sha256.Sum256(bfpBytes)
@@ -429,7 +429,7 @@ func cmdPack(args []string, stdout io.Writer) error {
 		if err := os.MkdirAll(filepath.Dir(envFile), 0o750); err != nil {
 			return err
 		}
-		if err := os.WriteFile(envFile, append(envBytes, '\n'), 0o600); err != nil {
+		if err := os.WriteFile(envFile, append(envBytes, '\n'), 0o600); err != nil { // #nosec G703 -- CLI --envelope-out path
 			return err
 		}
 	}

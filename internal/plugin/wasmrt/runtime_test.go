@@ -50,7 +50,7 @@ func compileSamplePluginWASM(t *testing.T) []byte {
 			compiledSampleErr = errors.New("compile wasip1/wasm guest: " + err.Error() + "\n" + string(out))
 			return
 		}
-		compiledSampleWASM, compiledSampleErr = os.ReadFile(outPath)
+		compiledSampleWASM, compiledSampleErr = os.ReadFile(outPath) // #nosec G304 -- test TempDir output
 	})
 	if compiledSampleErr != nil {
 		t.Fatal(compiledSampleErr)
@@ -780,7 +780,7 @@ func compileCapPluginWASM(t *testing.T) []byte {
 			compiledCapErr = errors.New("compile capplugin wasip1/wasm guest: " + err.Error() + "\n" + string(out))
 			return
 		}
-		compiledCapWASM, compiledCapErr = os.ReadFile(outPath)
+		compiledCapWASM, compiledCapErr = os.ReadFile(outPath) // #nosec G304 -- test TempDir output
 	})
 	if compiledCapErr != nil {
 		t.Fatal(compiledCapErr)
