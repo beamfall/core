@@ -95,7 +95,7 @@ func TestWritePackageDeterministicAndRoundTrip(t *testing.T) {
 		mustRec(t, exportv1.ClassMedia, "media-2", ts, exportv1.MediaPayload{
 			LibraryID: "lib-1",
 			Title:     "Media Two",
-			Fields:    map[string]any{"secret": "user-tag-ok", "year": 2025},
+			Fields:    map[string]any{"secret": "user-tag-ok", "year": 2025}, // #nosec G101 -- test fixture tag key
 			Relations: []map[string]any{},
 			Objects:   []exportv1.MediaObjectRef{{Path: "media/lib-1/b.bin"}},
 		}),
@@ -205,11 +205,11 @@ func TestWritePackageDeterministicAndRoundTrip(t *testing.T) {
 	}
 
 	// Deterministic byte equality across two runs.
-	rawA, err := os.ReadFile(filepath.Join(dirA, "manifest.json"))
+	rawA, err := os.ReadFile(filepath.Join(dirA, "manifest.json")) // #nosec G304 -- test TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawB, err := os.ReadFile(filepath.Join(dirB, "manifest.json"))
+	rawB, err := os.ReadFile(filepath.Join(dirB, "manifest.json")) // #nosec G304 -- test TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestWritePackageDeterministicAndRoundTrip(t *testing.T) {
 		t.Fatalf("manifest.json output was not deterministic across repeated WritePackage calls")
 	}
 	for _, df := range mA.DataFiles {
-		fa, err := os.ReadFile(filepath.Join(dirA, filepath.FromSlash(df.Path)))
+		fa, err := os.ReadFile(filepath.Join(dirA, filepath.FromSlash(df.Path))) // #nosec G304 -- test TempDir
 		if err != nil {
 			t.Fatal(err)
 		}

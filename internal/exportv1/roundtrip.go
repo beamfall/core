@@ -150,27 +150,27 @@ func WritePackage(dir string, pkg Package) (*Manifest, error) {
 	})
 
 	// Materialize directory tree and files.
-	if err := os.MkdirAll(filepath.Join(dir, "schema"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "schema"), 0o750); err != nil {
 		return nil, fmt.Errorf("exportv1: create schema directory: %w", err)
 	}
 	manifestSchema, recordSchema, err := EmbeddedSchemas()
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(ManifestSchemaPath)), manifestSchema, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(ManifestSchemaPath)), manifestSchema, 0o600); err != nil {
 		return nil, fmt.Errorf("exportv1: write %s: %w", ManifestSchemaPath, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(RecordSchemaPath)), recordSchema, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(RecordSchemaPath)), recordSchema, 0o600); err != nil {
 		return nil, fmt.Errorf("exportv1: write %s: %w", RecordSchemaPath, err)
 	}
 
 	mediaObjects := make([]MediaObject, 0, len(blobs))
 	for _, b := range blobs {
 		dst := filepath.Join(dir, filepath.FromSlash(b.Path))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 			return nil, fmt.Errorf("exportv1: create media parent dir for %q: %w", b.Path, err)
 		}
-		if err := os.WriteFile(dst, b.Content, 0o644); err != nil {
+		if err := os.WriteFile(dst, b.Content, 0o600); err != nil {
 			return nil, fmt.Errorf("exportv1: write media blob %q: %w", b.Path, err)
 		}
 		mediaObjects = append(mediaObjects, MediaObject{
@@ -184,7 +184,7 @@ func WritePackage(dir string, pkg Package) (*Manifest, error) {
 
 	dataFiles := make([]DataFile, 0, len(byClass))
 	if len(byClass) > 0 {
-		if err := os.MkdirAll(filepath.Join(dir, "records"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, "records"), 0o750); err != nil {
 			return nil, fmt.Errorf("exportv1: create records directory: %w", err)
 		}
 	}

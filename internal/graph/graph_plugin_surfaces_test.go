@@ -200,7 +200,7 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 			t.Fatalf("owner surfaces = %+v", listed)
 		}
 
-		data, errs = post(t, handler,
+		_, errs = post(t, handler,
 			`{"query":"query($pluginID:String!,$surfaceID:String!,$query:String){ pluginSurfaceQuery(pluginID:$pluginID,surfaceID:$surfaceID,query:$query){ title items { id title } } }","variables":{"pluginID":"community-host","surfaceID":"search","query":"horizon"}}`,
 			authorizeManaged)
 		if len(errs) != 0 {

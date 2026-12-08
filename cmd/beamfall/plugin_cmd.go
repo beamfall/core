@@ -603,7 +603,7 @@ func pluginPackCommand(args []string, stdout io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(cleanedOut), 0o750); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
-	if err := os.WriteFile(cleanedOut, archive, 0o600); err != nil {
+	if err := os.WriteFile(cleanedOut, archive, 0o600); err != nil { // #nosec G703 -- explicit operator CLI output path
 		return fmt.Errorf("write .bfp archive: %w", err)
 	}
 	sum := sha256.Sum256(archive)

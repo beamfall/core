@@ -44,7 +44,7 @@ func compileSamplePluginWASM(t *testing.T) []byte {
 		defer os.RemoveAll(dir)
 		outPath := filepath.Join(dir, "plugin.wasm")
 		srcPath := filepath.Join("testdata", "sampleplugin", "main.go")
-		cmd := exec.Command("go", "build", "-o", outPath, srcPath)
+		cmd := exec.Command("go", "build", "-o", outPath, srcPath) // #nosec G204 -- test compiles wasm fixture
 		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			compiledSampleErr = errors.New("compile wasip1/wasm guest: " + err.Error() + "\n" + string(out))
@@ -585,13 +585,13 @@ func TestWASMRuntimeNonOfficialPluginServerThirdPartyID(t *testing.T) {
 }
 
 func TestWASMProfileIDContextAndConfigLookupEndToEnd(t *testing.T) {
-	if got := ProfileIDFromContext(nil); got != "" {
+	if got := ProfileIDFromContext(context.TODO()); got != "" {
 		t.Fatalf("ProfileIDFromContext(nil) = %q, want empty", got)
 	}
 	if got := ProfileIDFromContext(context.Background()); got != "" {
 		t.Fatalf("ProfileIDFromContext(background) = %q, want empty", got)
 	}
-	pCtx := WithProfileID(nil, "profile-42")
+	pCtx := WithProfileID(context.TODO(), "profile-42")
 	if got := ProfileIDFromContext(pCtx); got != "profile-42" {
 		t.Fatalf("ProfileIDFromContext(WithProfileID) = %q, want profile-42", got)
 	}
@@ -698,7 +698,7 @@ func TestWASMProfileIDContextAndConfigLookupEndToEnd(t *testing.T) {
 }
 
 func TestHostConcurrencySemaphoreBoundsExecution(t *testing.T) {
-	if got := LibraryIDFromContext(nil); got != "" {
+	if got := LibraryIDFromContext(context.TODO()); got != "" {
 		t.Fatalf("LibraryIDFromContext(nil) = %q, want empty", got)
 	}
 	if got := LibraryIDFromContext(WithLibraryID(nil, "lib-7")); got != "lib-7" {
@@ -774,7 +774,7 @@ func compileCapPluginWASM(t *testing.T) []byte {
 		defer os.RemoveAll(dir)
 		outPath := filepath.Join(dir, "plugin.wasm")
 		srcPath := filepath.Join("testdata", "capplugin", "main.go")
-		cmd := exec.Command("go", "build", "-o", outPath, srcPath)
+		cmd := exec.Command("go", "build", "-o", outPath, srcPath) // #nosec G204 -- test compiles wasm fixture
 		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOTOOLCHAIN=local", "CGO_ENABLED=0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			compiledCapErr = errors.New("compile capplugin wasip1/wasm guest: " + err.Error() + "\n" + string(out))

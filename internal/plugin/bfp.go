@@ -730,7 +730,7 @@ func validateBFPArchiveEntry(f *zip.File) error {
 }
 
 func readBoundedZIPEntry(f *zip.File, limit int64) ([]byte, error) {
-	if f.UncompressedSize64 > uint64(limit) {
+	if limit < 0 || f.UncompressedSize64 > uint64(limit) { // #nosec G115 -- limit >= 0 checked above
 		return nil, fmt.Errorf("%w: %s uncompressed header size exceeds %d bytes", ErrOversizedBFP, f.Name, limit)
 	}
 	rc, err := f.Open()

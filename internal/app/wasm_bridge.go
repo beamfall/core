@@ -398,7 +398,7 @@ func (a wasmExternalIDLookupAdapter) LookupExternalIDs(ctx context.Context, prof
 	if err != nil {
 		return nil, err
 	}
-	return integrationExternalIDLookup{st: a.st}.LookupExternalIDs(ctx, filter, queries)
+	return integrationExternalIDLookup(a).LookupExternalIDs(ctx, filter, queries)
 }
 
 func profileUnrevealedFilter(ctx context.Context, st *store.Store, profileID string) (store.LibraryFilter, error) {

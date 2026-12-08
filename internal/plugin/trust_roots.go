@@ -185,7 +185,7 @@ func LoadTrustRootsFile(path string) (PluginTrustRoots, error) {
 	if strings.TrimSpace(path) == "" {
 		return PluginTrustRoots{}, errors.New("plugin trust roots file path is empty")
 	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- explicit operator/test file override path.
+	raw, err := os.ReadFile(path) // #nosec G304,G703 -- explicit operator/test file override path.
 	if err != nil {
 		return PluginTrustRoots{}, fmt.Errorf("read plugin trust roots file %q: %w", path, err)
 	}

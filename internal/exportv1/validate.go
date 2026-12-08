@@ -1260,7 +1260,7 @@ func verifyDirectoryInventory(dir string, manifest Manifest) error {
 	}
 	recordsRoot := filepath.Join(dir, "records")
 	if _, err := os.Lstat(recordsRoot); err == nil {
-		var walkRecords func(cur, relPrefix string) error
+		var walkRecords func(cur, relPrefix string) error //nolint:staticcheck // recursive closure
 		walkRecords = func(cur, relPrefix string) error {
 			entries, err := os.ReadDir(cur)
 			if err != nil {
@@ -1421,12 +1421,12 @@ func isValidRecordsRelPath(p string) bool {
 		return false
 	}
 	first := stem[0]
-	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
+	if (first < 'a' || first > 'z') && (first < 'A' || first > 'Z') {
 		return false
 	}
 	for i := 1; i < len(stem); i++ {
 		c := stem[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
 			return false
 		}
 	}
@@ -1446,7 +1446,7 @@ func isValidSHA256(s string) bool {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}

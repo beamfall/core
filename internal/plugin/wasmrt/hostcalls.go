@@ -330,7 +330,7 @@ func (c *invocationContext) takePendingResponse(maxCap uint32) ([]byte, bool) {
 	if len(c.pendingResp) == 0 {
 		return nil, true
 	}
-	if uint32(len(c.pendingResp)) > maxCap {
+	if len(c.pendingResp) > int(maxCap) { // #nosec G115 -- bounded by maxHostCallResponseBytes
 		c.pendingResp = nil
 		return nil, false
 	}
@@ -376,7 +376,7 @@ func registerBeamfallHostModule(ctx context.Context, rt wazero.Runtime) error {
 			}
 		}
 		inv.setPendingResponse(respBytes)
-		stack[0] = api.EncodeI32(int32(len(respBytes)))
+		stack[0] = api.EncodeI32(int32(len(respBytes))) // #nosec G115 -- bounded by maxHostCallResponseBytes
 	})
 
 	hostReadFn := api.GoModuleFunc(func(ctx context.Context, mod api.Module, stack []uint64) {
@@ -401,7 +401,7 @@ func registerBeamfallHostModule(ctx context.Context, rt wazero.Runtime) error {
 			stack[0] = api.EncodeI32(-1)
 			return
 		}
-		stack[0] = api.EncodeI32(int32(len(data)))
+		stack[0] = api.EncodeI32(int32(len(data))) // #nosec G115 -- bounded by maxHostCallResponseBytes
 	})
 
 	_, err := rt.NewHostModuleBuilder("beamfall_host").

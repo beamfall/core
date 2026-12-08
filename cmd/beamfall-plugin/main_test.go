@@ -131,7 +131,7 @@ func TestCLIKeygenPackVerifyRunAndRepoBuildE2E(t *testing.T) {
 		t.Fatalf("init wasm-go: %v", err)
 	}
 	wasmOut := filepath.Join(addonDir, "plugin.wasm")
-	buildCmd := exec.Command("go", "build", "-o", wasmOut, ".")
+	buildCmd := exec.Command("go", "build", "-o", wasmOut, ".") // #nosec G204 -- test builds its own temp fixture
 	buildCmd.Dir = addonDir
 	buildCmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0", "GOWORK=off")
 	if buildOut, err := buildCmd.CombinedOutput(); err != nil {

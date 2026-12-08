@@ -672,7 +672,7 @@ func TestOIDCHardenedHTTPClient(t *testing.T) {
 			http.Redirect(w, r, "http://169.254.169.254/", http.StatusFound)
 			return
 		}
-		_, _ = w.Write([]byte(`{"issuer":"` + "http://" + r.Host + `"}`))
+		_, _ = w.Write([]byte(`{"issuer":"` + "http://" + r.Host + `"}`)) // #nosec G705 -- test httptest server JSON response
 	}))
 	defer srv.Close()
 
