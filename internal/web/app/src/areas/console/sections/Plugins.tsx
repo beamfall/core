@@ -1906,7 +1906,9 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                       className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
                     >
                       <option value="hash">{t("pluginWorkerUpdatePinKindHash")}</option>
-                      <option value="signing-key">{t("pluginWorkerUpdatePinKindSigningKey")}</option>
+                      <option value="signing-key">
+                        {t("pluginWorkerUpdatePinKindSigningKey")}
+                      </option>
                     </select>
                   </label>
                   <label className="space-y-1 text-xs">
