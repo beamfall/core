@@ -44,6 +44,7 @@ export const VIEWER_ROUTES = Object.freeze([
   "/collections",
   "/collections/:libraryId/:collectionId",
   "/search",
+  "/plugin/:pluginID/:surfaceID",
   "/mydata",
   "/favorites",
   "/history",
@@ -726,6 +727,8 @@ function areaRows() {
 
 export const UI_STATES = Object.freeze([...screenRows(), ...areaRows()].map(Object.freeze));
 
+const NO_PLUGIN_SURFACE_FIXTURE =
+  "no test installs a plugin that declares a surface yet, so no test visits this screen";
 const NO_CONTROL_DRIVEN = "no test opens this control yet (CORE-1311)";
 const NO_EMPTY_FIXTURE = "no test routes or seeds an empty result for this state yet (CORE-1311)";
 const NO_ERROR_FIXTURE = "no test routes a failure for this state yet (CORE-1311)";
@@ -817,6 +820,10 @@ export const UI_STATE_GAPS = Object.freeze({
   "/notifications#empty:page": NO_EMPTY_FIXTURE,
   "/notifications@mobile": VIEWER_HEADER_OVERFLOW,
   "/remote@mobile": VIEWER_HEADER_OVERFLOW,
+  "/plugin/:pluginID/:surfaceID": NO_PLUGIN_SURFACE_FIXTURE,
+  "/plugin/:pluginID/:surfaceID@mobile": NO_PLUGIN_SURFACE_FIXTURE,
+  "/plugin/:pluginID/:surfaceID@large-text": NO_PLUGIN_SURFACE_FIXTURE,
+  "/plugin/:pluginID/:surfaceID@forced-colors": NO_PLUGIN_SURFACE_FIXTURE,
   "/party@mobile": VIEWER_HEADER_OVERFLOW,
   "/profiles#empty:unavailable": NO_EMPTY_FIXTURE,
   "/profiles#error:failure-alert": NO_ERROR_FIXTURE,
