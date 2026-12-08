@@ -4,11 +4,20 @@
 
 `internal/pluginserver.Server` SHALL serve `/catalog-index.v2.json`, `/revocations.json`,
 `/keys.json`, `/artifacts/<ref>`, `/artifacts/<ref>.sig.json`, `/healthz`, and `/readyz` over
-`GET` and `HEAD` only, reject requests carrying query strings with `400`, verify Schema 2 catalogs
-against trusted Ed25519 registry keys via `catalogindex.ParseAndVerify`, verify signed monotonic
-revocation lists, reject sequence/version rollbacks and same-sequence equivocation on reload while
-preserving the last valid snapshot, confine artifact reads under `os.OpenRoot`, and verify every
-served artifact's SHA-256 digest against the catalog before sending bytes.
+`GET` and `HEAD` only, and SHALL reject requests carrying query strings with `400`.
+
+#### Scenario: Catalogs and revocations are cryptographically verified
+
+- **WHEN** the server loads or reloads its catalog and revocation list
+- **THEN** it verifies Schema 2 catalogs against trusted Ed25519 registry keys via `catalogindex.ParseAndVerify`
+- **AND** verifies signed monotonic revocation lists
+- **AND** rejects sequence/version rollbacks and same-sequence equivocation on reload while preserving the last valid snapshot
+
+#### Scenario: Artifact reads are confined and digest-checked
+
+- **WHEN** the server serves an artifact
+- **THEN** it confines the read under `os.OpenRoot`
+- **AND** verifies the served artifact's SHA-256 digest against the catalog before sending bytes
 
 #### Scenario: Tampered artifact fails closed before serving bytes
 

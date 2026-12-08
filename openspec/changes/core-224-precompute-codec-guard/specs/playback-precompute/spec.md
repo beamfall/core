@@ -5,11 +5,15 @@
 The server SHALL accept a precomputed video rendition request only when its codec
 is exactly `h264`, the codec produced by the precompute generator and declared by
 its master playlist. It SHALL reject every other codec before enqueueing work or
-publishing rendition state. Before publication it SHALL read the fMP4
-initialization section through one bounded rooted file descriptor and fail
-closed unless it contains exactly one `moov`, one video track and one H.264
-VisualSampleEntry whose declared entry count is exact and whose single `avcC`
-record contains structurally valid SPS and PPS parameter sets.
+publishing rendition state.
+
+#### Scenario: Initialization section is verified before publication
+
+- **WHEN** a rendition is about to be published
+- **THEN** the server reads the fMP4 initialization section through one bounded rooted file descriptor
+- **AND** fails closed unless it contains exactly one `moov`, one video track and one H.264
+  VisualSampleEntry whose declared entry count is exact and whose single `avcC`
+  record contains structurally valid SPS and PPS parameter sets
 
 #### Scenario: Supported codec
 

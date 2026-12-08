@@ -4,10 +4,18 @@
 
 A newly provisioned Backup Key SHALL deterministically derive two domain-separated recipient key
 pairs: the existing X25519 recipient and an ML-KEM-768 + X25519 hybrid HPKE recipient. The running
-server SHALL persist public recipient material only. The human Backup Key and all private recipient
-material SHALL remain outside persistent server state except for the existing confirmation escrow.
-A successfully installed hybrid recipient SHALL fence binaries that do not understand the hybrid
-recipient and SHALL NOT be replaceable with a legacy-only recipient through the normal storage API.
+server SHALL persist public recipient material only.
+
+#### Scenario: Private material stays out of persistent server state
+
+- **WHEN** a hybrid recipient is provisioned
+- **THEN** the human Backup Key and all private recipient material remain outside persistent server state except for the existing confirmation escrow
+
+#### Scenario: Installed hybrid recipient fences older binaries and downgrade
+
+- **WHEN** a hybrid recipient has been successfully installed
+- **THEN** binaries that do not understand the hybrid recipient are fenced
+- **AND** the recipient cannot be replaced with a legacy-only recipient through the normal storage API
 
 #### Scenario: A newly provisioned key writes a hybrid envelope
 

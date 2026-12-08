@@ -18,11 +18,20 @@ cycles.
 ### Requirement: Core brokers extension calls over UDS with grant and Reveal attenuation
 
 `internal/integrationhost` SHALL advertise `"extensions-v1"` during handshake negotiation only when
-`Deps.Extensions` is wired, broker parent `extension-list` and `extension-invoke` calls through Core
-to bound child supervisors (`handle-extension` / `extension-result`), enforce depth-1, payload,
-timeout, and concurrency limits, admit invocations through `CausationCap`, append
-`ActivityPluginExtensionInvoke` before dispatch, and restrict child execution with
-`AttenuatedGrantSource` to the intersection of parent and child permissions and `store.LibraryFilter`.
+`Deps.Extensions` is wired, and SHALL broker parent `extension-list` and `extension-invoke` calls
+through Core to bound child supervisors (`handle-extension` / `extension-result`).
+
+#### Scenario: Broker enforces limits, causation and audit before dispatch
+
+- **WHEN** a parent invokes an extension through the Core broker
+- **THEN** Core enforces depth-1, payload, timeout, and concurrency limits
+- **AND** admits the invocation through `CausationCap`
+- **AND** appends `ActivityPluginExtensionInvoke` before dispatch
+
+#### Scenario: Child execution is attenuated
+
+- **WHEN** a child supervisor executes an extension call
+- **THEN** `AttenuatedGrantSource` restricts it to the intersection of parent and child permissions and `store.LibraryFilter`
 
 #### Scenario: Nested extension call from an active extension handler fails closed
 

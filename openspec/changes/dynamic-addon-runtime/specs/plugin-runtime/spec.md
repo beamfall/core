@@ -29,7 +29,18 @@ When `--core-only` or `BEAMFALL_CORE_ONLY=true` is enabled, `beamfall` SHALL boo
 
 ### Requirement: Non-Official Plugin Server Support
 
-`pluginserver` SHALL accept third-party plugin IDs when explicitly configured (`AllowThirdParty: true` / `--allow-third-party` / `BEAMFALL_PLUGIN_SERVER_ALLOW_THIRD_PARTY`). `AddonManager` SHALL support non-official plugin servers with pinned registry keys (including `/keys.json` discovery), optional community `AuthorKeys`, and explicit operator confirmation (`AllowUnsigned` or per-install `Confirm`) for unsigned artifacts whose SHA-256 matches the verified catalog, while never allowing operator-supplied keys to grant `ProvenanceFirstParty` or override release-bundled trust roots.
+`pluginserver` SHALL accept third-party plugin IDs when explicitly configured (`AllowThirdParty: true` / `--allow-third-party` / `BEAMFALL_PLUGIN_SERVER_ALLOW_THIRD_PARTY`), and `AddonManager` SHALL support non-official plugin servers with pinned registry keys (including `/keys.json` discovery).
+
+#### Scenario: Author keys and unsigned confirmation
+
+- **WHEN** an operator installs from a non-official plugin server
+- **THEN** `AddonManager` accepts optional community `AuthorKeys`
+- **AND** requires explicit operator confirmation (`AllowUnsigned` or per-install `Confirm`) for unsigned artifacts whose SHA-256 matches the verified catalog
+
+#### Scenario: Operator keys never grant first-party trust
+
+- **WHEN** operator-supplied keys are configured
+- **THEN** they never grant `ProvenanceFirstParty` or override release-bundled trust roots
 
 #### Scenario: Community-signed and confirmed unsigned addons install from non-official servers without acquiring first-party provenance
 
@@ -38,7 +49,13 @@ When `--core-only` or `BEAMFALL_CORE_ONLY=true` is enabled, `beamfall` SHALL boo
 
 ### Requirement: Signed-Official-Only Mobile Surface Enforcement
 
-`plugin.Registry.IsOfficialSigned(id)` SHALL return `true` only for compiled first-party builtins or dynamically installed plugins with verified `ProvenanceFirstParty` + `PluginTrusted`. `manifest.LibrarySummary` SHALL emit additive `pluginProvenance`, `pluginTrustState`, and `officialSigned` fields for bound libraries, and mobile surfaces SHALL allow only unbound libraries and non-store-sensitive signed official plugins (falling back to the compiled official ID allowlist when older servers omit standing fields), suppressing non-official, third-party, unsigned, and sideloaded libraries, navigation nodes, and detail layouts.
+`plugin.Registry.IsOfficialSigned(id)` SHALL return `true` only for compiled first-party builtins or dynamically installed plugins with verified `ProvenanceFirstParty` + `PluginTrusted`, and `manifest.LibrarySummary` SHALL emit additive `pluginProvenance`, `pluginTrustState`, and `officialSigned` fields for bound libraries.
+
+#### Scenario: Mobile surfaces admit only signed official plugins
+
+- **WHEN** a mobile surface evaluates libraries
+- **THEN** it allows only unbound libraries and non-store-sensitive signed official plugins, falling back to the compiled official ID allowlist when older servers omit standing fields
+- **AND** suppresses non-official, third-party, unsigned, and sideloaded libraries, navigation nodes, and detail layouts
 
 #### Scenario: Non-official or unsigned addon renders on server/web but is suppressed on mobile surfaces
 
