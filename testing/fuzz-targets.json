@@ -7,6 +7,7 @@
     "tag_mappings": []
   },
   "targets": [
+    {"pkg": "./internal/backup", "target": "FuzzParseFreshnessReceipt", "tags": [], "goos": [], "goarch": []},
     {"pkg": "./internal/ffmpeg", "target": "FuzzParseProbe", "tags": [], "goos": [], "goarch": []},
     {"pkg": "./internal/graph", "target": "FuzzRequestDecodeAndFieldScan", "tags": [], "goos": [], "goarch": []},
     {"pkg": "./internal/graphquery", "target": "FuzzDocumentNesting", "tags": [], "goos": [], "goarch": []},

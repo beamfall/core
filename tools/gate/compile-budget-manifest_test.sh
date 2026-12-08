@@ -60,6 +60,7 @@ rows = {tuple(line.split("\t")) for line in Path(sys.argv[1]).read_text().splitl
 expected = {
     ("matrix", "-", "-", "-"),
     ("env", "-", "-", "-"),
+    ("^FuzzParseFreshnessReceipt$", "./internal/backup/", "1", ""),
     ("^FuzzParseProbe$", "./internal/ffmpeg/", "1", ""),
     ("^FuzzPairingInputNormalization$", "./internal/pairing/", "1", ""),
     ("^FuzzRequestDecodeAndFieldScan$", "./internal/graph/", "1", ""),
@@ -79,6 +80,7 @@ if len(Path(sys.argv[1]).read_text().splitlines()) != len(expected):
 PY
 
 fuzz_targets=(
+  FuzzParseFreshnessReceipt
   FuzzParseProbe
   FuzzPairingInputNormalization
   FuzzRequestDecodeAndFieldScan
