@@ -49,7 +49,7 @@ func cmdInit(args []string, stdout io.Writer) error {
 		name = titleizeSlug(id)
 	}
 
-	if err := os.MkdirAll(targetDir, 0o750); err != nil {
+	if err := os.MkdirAll(targetDir, 0o750); err != nil { // #nosec G703 -- CLI scaffold target dir
 		return err
 	}
 
@@ -75,10 +75,10 @@ func cmdInit(args []string, stdout io.Writer) error {
 	created := make([]string, 0, len(files))
 	for rel, content := range files {
 		dest := filepath.Join(targetDir, rel)
-		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil { // #nosec G703 -- CLI scaffold target dir
 			return err
 		}
-		if err := os.WriteFile(dest, content, 0o600); err != nil {
+		if err := os.WriteFile(dest, content, 0o600); err != nil { // #nosec G703 -- CLI scaffold file
 			return err
 		}
 		created = append(created, rel)

@@ -471,7 +471,7 @@ func cmdVerify(args []string, stdout io.Writer) error {
 		return errors.New("verify requires <file.bfp>")
 	}
 
-	raw, err := os.ReadFile(bfpPath)
+	raw, err := os.ReadFile(bfpPath) // #nosec G304,G703 -- CLI target path
 	if err != nil {
 		return err
 	}
@@ -484,7 +484,7 @@ func cmdVerify(args []string, stdout io.Writer) error {
 
 	trustState := string(plugin.PluginUnsigned)
 	if strings.TrimSpace(envelopePath) != "" {
-		envRaw, err := os.ReadFile(envelopePath)
+		envRaw, err := os.ReadFile(envelopePath) // #nosec G304,G703 -- CLI --envelope path
 		if err != nil {
 			return err
 		}
@@ -591,7 +591,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) error {
 		return errors.New("run requires <file.bfp> and --op <op>")
 	}
 
-	rawBFP, err := os.ReadFile(bfpPath)
+	rawBFP, err := os.ReadFile(bfpPath) // #nosec G304,G703 -- CLI target path
 	if err != nil {
 		return err
 	}
@@ -757,7 +757,7 @@ func openCLIStateStore(path string) (*cliStateStore, error) {
 	if s.path == "" {
 		return s, nil
 	}
-	raw, err := os.ReadFile(s.path)
+	raw, err := os.ReadFile(s.path) // #nosec G304,G703 -- CLI state file path
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return s, nil
@@ -961,7 +961,7 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 	cleanBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	catalogEntries := make([]catalogindex.Entry, 0, len(artifactPaths))
 	for _, path := range artifactPaths {
-		raw, err := os.ReadFile(path)
+		raw, err := os.ReadFile(path) // #nosec G304,G703 -- CLI --in file path
 		if err != nil {
 			return err
 		}
@@ -1218,7 +1218,7 @@ func signRevocationDocument(regPriv ed25519.PrivateKey, regKeyID string, version
 
 func loadPrivateKey(src string) (ed25519.PrivateKey, error) {
 	rawText := strings.TrimSpace(src)
-	if data, err := os.ReadFile(rawText); err == nil {
+	if data, err := os.ReadFile(rawText); err == nil { // #nosec G304,G703 -- CLI key path or inline material
 		rawText = strings.TrimSpace(string(data))
 	}
 	keyBytes, err := decodeKeyMaterial(rawText)
@@ -1237,7 +1237,7 @@ func loadPrivateKey(src string) (ed25519.PrivateKey, error) {
 
 func loadPublicKey(src string) (ed25519.PublicKey, error) {
 	rawText := strings.TrimSpace(src)
-	if data, err := os.ReadFile(rawText); err == nil {
+	if data, err := os.ReadFile(rawText); err == nil { // #nosec G304,G703 -- CLI key path or inline material
 		rawText = strings.TrimSpace(string(data))
 	}
 	keyBytes, err := decodeKeyMaterial(rawText)
@@ -1278,7 +1278,7 @@ func readInputArg(arg string) ([]byte, error) {
 		return []byte("{}"), nil
 	}
 	if strings.HasPrefix(arg, "@") {
-		raw, err := os.ReadFile(strings.TrimPrefix(arg, "@"))
+		raw, err := os.ReadFile(strings.TrimPrefix(arg, "@")) // #nosec G304,G703 -- CLI @file input argument
 		if err != nil {
 			return nil, err
 		}
