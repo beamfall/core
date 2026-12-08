@@ -1014,7 +1014,7 @@ PY
           shard_count=3
           if [[ "$package" == store ]]; then shard_count=4; fi
           packages=("./internal/$package")
-          discovered="$(CGO_ENABLED=1 go test -race -list '^(Test|Fuzz|Example)' "${packages[@]}")"
+          discovered="$(CGO_ENABLED=1 go test -race -count=1 -list '^(Test|Fuzz|Example)' "${packages[@]}")"
           selector="$(python3 -c '
 import re
 import sys

@@ -20,7 +20,7 @@ func TestDarwinWorkerSandboxPinsExecPathAndDeniesCredentialTrees(t *testing.T) {
 	artifact := filepath.Join(tmp, "worker")
 	runtimeDir := filepath.Join(tmp, "runtime")
 	for _, file := range []string{sandbox, shim, artifact} {
-		if err := os.WriteFile(file, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\n"), 0o700); err != nil { // #nosec G306 -- test stub executables in t.TempDir must be executable.
 			t.Fatal(err)
 		}
 	}
@@ -36,7 +36,7 @@ func TestDarwinWorkerSandboxPinsExecPathAndDeniesCredentialTrees(t *testing.T) {
 		t.Fatalf("cmd.Path = %q, want %q", cmd.Path, sandbox)
 	}
 
-	profileBytes, err := os.ReadFile(filepath.Join(runtimeDir, "worker.sb"))
+	profileBytes, err := os.ReadFile(filepath.Join(runtimeDir, "worker.sb")) // #nosec G304 -- profile written by the code under test in t.TempDir.
 	if err != nil {
 		t.Fatal(err)
 	}
