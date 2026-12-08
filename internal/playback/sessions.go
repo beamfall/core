@@ -605,6 +605,9 @@ type Sessions struct {
 	scratchMaxBytes      uint64
 	scratchHeadroomBytes uint64
 	scratchReservedBytes uint64
+	scratchRefusals      uint64
+	scratchPreemptions   uint64
+	scratchReporter      func(ScratchStats, string)
 	scratchObservedBytes uint64
 
 	// Admission and operations share the session transition lock.

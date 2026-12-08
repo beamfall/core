@@ -2,6 +2,7 @@ package playback
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -314,42 +315,78 @@ func (s *Sessions) startEncoder(ctx context.Context, key SessionKey, start *enco
 		}
 		start.limit = policy.MaxConcurrentStreams
 	}
-	var space scratchSpace
-	if needsScratch {
-		var err error
-		space, err = s.probeScratchSpace()
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrTranscodeCapacity, err)
-		}
-	}
-
-	now := s.now()
-	s.mu.Lock()
-	h = start.session
-	if err := s.startErrorLocked(ctx, start); err != nil {
-		s.mu.Unlock()
-		return nil, err
-	}
-	if h.transcodeFailed {
-		s.mu.Unlock()
-		return nil, ErrTranscodeFailed
-	}
 	var victim *sessionTeardown
 	var err error
-	if !h.charged {
-		if !s.profileAllowsLocked(start) {
+	var now time.Time
+	preempted := false
+reserve:
+	for {
+		var space scratchSpace
+		if needsScratch {
+			var err error
+			space, err = s.probeScratchSpace()
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrTranscodeCapacity, err)
+			}
+		}
+
+		now = s.now()
+		s.mu.Lock()
+		h = start.session
+		if err := s.startErrorLocked(ctx, start); err != nil {
 			s.mu.Unlock()
-			return nil, ErrTranscodeCapacity
+			return nil, err
 		}
-		reserved, reserveErr := s.reserveScratchLocked(h.scratch, h.rungs, space)
-		if reserveErr != nil {
+		if h.transcodeFailed {
 			s.mu.Unlock()
-			return nil, reserveErr
+			return nil, ErrTranscodeFailed
 		}
-		victim, err = s.admitEncoderLocked(start, now)
-		if err != nil && reserved {
-			s.releaseScratchReservationLocked(h.scratch)
+		if !h.charged {
+			if !s.profileAllowsLocked(start) {
+				s.mu.Unlock()
+				return nil, ErrTranscodeCapacity
+			}
+			reserved, reserveErr := s.reserveScratchLocked(h.scratch, h.rungs, space)
+			if reserveErr != nil {
+				var reclaim *sessionTeardown
+				var reclaimed *scratchPath
+				if !preempted && errors.Is(reserveErr, ErrTranscodeCapacity) {
+					reclaim, reclaimed = s.scratchVictimTeardownLocked(h, now)
+				}
+				var report func(ScratchStats, string)
+				var stats ScratchStats
+				event := "preempt"
+				if reclaim == nil {
+					event = "refused"
+					s.scratchRefusals++
+				} else {
+					s.scratchPreemptions++
+				}
+				report, stats = s.scratchReporter, s.scratchStatsLocked()
+				s.mu.Unlock()
+				if report != nil {
+					report(stats, event)
+				}
+				if reclaim == nil {
+					return nil, reserveErr
+				}
+				// Scratch pressure: the victim's process is reaped and its
+				// directory removed before the replacement is admitted. A cleanup
+				// failure leaves the victim's reservation charged, so the retry
+				// below refuses again.
+				preempted = true
+				s.runTeardowns([]*sessionTeardown{reclaim})
+				if err := s.waitScratchReleased(ctx, reclaimed); err != nil {
+					return nil, fmt.Errorf("%w: %v", ErrTranscodeCapacity, err)
+				}
+				continue reserve
+			}
+			victim, err = s.admitEncoderLocked(start, now)
+			if err != nil && reserved {
+				s.releaseScratchReservationLocked(h.scratch)
+			}
 		}
+		break
 	}
 	s.mu.Unlock()
 	if err != nil {

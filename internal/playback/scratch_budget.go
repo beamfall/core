@@ -1,8 +1,10 @@
 package playback
 
 import (
+	"context"
 	"fmt"
 	"math"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -281,4 +283,99 @@ func (s *Sessions) releaseScratchReservationLocked(path *scratchPath) {
 	path.reservedBytes = 0
 	path.observedBytes = 0
 	path.reservationUnit = 0
+}
+
+// scratchVictimTeardownLocked detaches the idle, strictly lower-priority
+// session holding scratch that has gone longest without a fetch, or returns
+// nil, together with the scratch path whose release the caller must await. It never selects an active or equal/higher-priority session, and does
+// no filesystem work: the caller joins the teardown outside the lock.
+func (s *Sessions) scratchVictimTeardownLocked(h *hlsSession, now time.Time) (*sessionTeardown, *scratchPath) {
+	cutoff := now.Add(-preemptIdleAfter)
+	var victim *hlsSession
+	for _, other := range s.sessions {
+		if other == h || other.proc == nil || !other.charged || other.start != nil ||
+			other.scratch == nil || other.scratch.reservedBytes == 0 ||
+			other.priority >= h.priority || !other.lastAccess.Before(cutoff) {
+			continue
+		}
+		if victim == nil || other.priority < victim.priority ||
+			(other.priority == victim.priority && other.lastAccess.Before(victim.lastAccess)) {
+			victim = other
+		}
+	}
+	if victim == nil {
+		return nil, nil
+	}
+	// transition may detach the session's scratch pointer; keep it to wait on.
+	path := victim.scratch
+	return s.transitionLocked(victim, detachSession{cleanupOnRelease: true}).teardown, path
+}
+
+const scratchReclaimWait = 5 * time.Second
+
+// waitScratchReleased blocks until a preempted victim's directory is removed
+// and its reservation released. Reclaimed bytes are never assumed: a removal
+// failure leaves the charge in place, and the wait ends in a refusal.
+func (s *Sessions) waitScratchReleased(ctx context.Context, p *scratchPath) error {
+	if p == nil {
+		return nil
+	}
+	deadline := time.NewTimer(scratchReclaimWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		s.mu.Lock()
+		released := p.reservedBytes == 0
+		s.mu.Unlock()
+		if released {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("victim scratch cleanup incomplete after %s", scratchReclaimWait)
+		case <-tick.C:
+		}
+	}
+}
+
+// ScratchStats is a lock-only snapshot of live-transcode scratch accounting;
+// reading it performs no filesystem I/O.
+type ScratchStats struct {
+	ReservedBytes, ObservedBytes uint64
+	MaxBytes, HeadroomBytes      uint64
+	Refusals, Preemptions        uint64
+	CleanupDebt                  uint64
+}
+
+// ScratchStats returns current scratch accounting.
+func (s *Sessions) ScratchStats() ScratchStats {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.scratchStatsLocked()
+}
+
+func (s *Sessions) scratchStatsLocked() ScratchStats {
+	stats := ScratchStats{
+		ReservedBytes: s.scratchReservedBytes, ObservedBytes: s.scratchObservedBytes,
+		MaxBytes: s.scratchMaxBytes, HeadroomBytes: s.scratchHeadroomBytes,
+		Refusals: s.scratchRefusals, Preemptions: s.scratchPreemptions,
+	}
+	for _, p := range s.paths {
+		if p.state == scratchDebt {
+			stats.CleanupDebt++
+		}
+	}
+	return stats
+}
+
+// SetScratchReporter registers a callback invoked off the session lock when
+// admission refuses a session or reclaims a victim ("refused", "preempt").
+// Call it before the manager is published to request handlers.
+func (s *Sessions) SetScratchReporter(report func(ScratchStats, string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.scratchReporter = report
 }
