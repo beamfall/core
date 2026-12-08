@@ -53,8 +53,8 @@ func TestPipeRenditionArgsEncodeSoftwareFMP4ToStdout(t *testing.T) {
 	if !strings.HasSuffix(joined, "-movflags frag_keyframe+empty_moov+default_base_moof -f mp4 pipe:1") {
 		t.Errorf("args do not end in fragmented MP4 to pipe:1: %v", args)
 	}
-	for _, banned := range []string{"file", "faststart", "hls", "vaapi", "videotoolbox", "-progress"} {
-		if strings.Contains(joined, banned) {
+	for _, banned := range []string{" file:", "faststart", "hls", "vaapi", "videotoolbox", "-progress"} {
+		if strings.Contains(" "+joined, banned) {
 			t.Errorf("args contain %q: %v", banned, args)
 		}
 	}

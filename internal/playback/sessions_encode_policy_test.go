@@ -39,6 +39,12 @@ func (p *policyTranscoder) SupportsTranscodeCodecUnder(policy ffmpeg.EncodePolic
 	return codec == "hevc" && !policy.SoftwareOnly && !policy.H264Only
 }
 
+// SoftwareH264Under models a host with a hardware encoder: only the Console's
+// software-only policy forces libx264.
+func (p *policyTranscoder) SoftwareH264Under(policy ffmpeg.EncodePolicy) bool {
+	return policy.SoftwareOnly
+}
+
 // savingTranscoder simulates a Console save landing the moment a session
 // reads the policy: every read returns the policy, then flips it.
 type savingTranscoder struct {
