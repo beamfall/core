@@ -228,6 +228,11 @@ func (s *EncryptedStore) CompareAndSwap(ctx context.Context, expected uint64, ne
 
 func (s *EncryptedStore) openLockFile() (*os.File, error) {
 	file, err := s.root.OpenFile(persistLockName, os.O_CREATE|os.O_RDWR, 0o600)
+	// Darwin can fail concurrent O_CREAT opens of a not-yet-existing file
+	// with ENOENT; one of the racers created it, so a bounded retry opens it.
+	for attempt := 0; attempt < 8 && errors.Is(err, os.ErrNotExist); attempt++ {
+		file, err = s.root.OpenFile(persistLockName, os.O_CREATE|os.O_RDWR, 0o600)
+	}
 	if err != nil {
 		return nil, ErrStoreUnavailable
 	}

@@ -30,14 +30,23 @@ func TestHLSSelectedAudioTrackReachesFFmpegStreamMap(t *testing.T) {
 	}
 	binDir := t.TempDir()
 	// The fake encoder records its argv, then writes the init and first media
-	// segment into the directory of its final (playlist) argument.
+	// segment beside its final (playlist) argument: a directory path, or the
+	// loopback PUT endpoint encrypted Libraries use (CORE-1968).
 	script := `#!/bin/sh
 printf '%s\n' "$@" > "$BEAMFALL_TEST_FFMPEG_ARGS"
 last=
 for arg in "$@"; do last=$arg; done
-dir=$(dirname "$last")
-printf init > "$dir/init.mp4"
-printf m4s > "$dir/seg00000.m4s"
+dir=${last%/*}
+case "$last" in
+  http:*)
+    curl -fsS -X PUT --data-binary init "$dir/init.mp4" >/dev/null || exit 1
+    curl -fsS -X PUT --data-binary m4s "$dir/seg00000.m4s" >/dev/null || exit 1
+    ;;
+  *)
+    printf init > "$dir/init.mp4"
+    printf m4s > "$dir/seg00000.m4s"
+    ;;
+esac
 `
 	ffmpegPath := filepath.Join(binDir, "ffmpeg")
 	if err := os.WriteFile(ffmpegPath, []byte(script), 0o600); err != nil {
