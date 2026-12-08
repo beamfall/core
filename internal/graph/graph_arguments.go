@@ -70,6 +70,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "approved", Kind: "boolean", Optional: true},
 		{Name: "boundProfileID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "kind", Kind: "string"},
 		{Name: "pluginID", Kind: "string"},
 	},
@@ -754,6 +755,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"pluginworker": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "pluginID", Kind: "string"},
 	},
 	"precomputeplaybackrenditions": {
@@ -1199,12 +1201,18 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 		{Name: "values", Kind: "object", Optional: true},
 	},
 	"setpluginlocaloutboundorigin": {
+		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "approved", Kind: "boolean"},
+		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "origin", Kind: "string"},
 		{Name: "pluginID", Kind: "string"},
 	},
 	"setpluginoutboundorigin": {
+		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "approved", Kind: "boolean"},
+		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "origin", Kind: "string"},
 		{Name: "pluginID", Kind: "string"},
 	},
@@ -1215,6 +1223,7 @@ var fieldArgumentRegistry = map[string][]NestedArgument{
 	"setpluginupdatesource": {
 		{Name: "actionID", Kind: "string", Optional: true},
 		{Name: "descriptorID", Kind: "string", Optional: true},
+		{Name: "inputs", Kind: "object", Optional: true},
 		{Name: "kind", Kind: "string", Optional: true},
 		{Name: "location", Kind: "string", Optional: true},
 		{Name: "pin", Kind: "string", Optional: true},

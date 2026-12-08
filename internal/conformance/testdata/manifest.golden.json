@@ -116,7 +116,7 @@
       "officialSigned": true,
       "pluginID": "starlog",
       "pluginProvenance": "First-Party",
-      "pluginTrustState": "Unsigned",
+      "pluginTrustState": "Trusted",
       "previewClips": true,
       "title": "Directory Discover"
     }
