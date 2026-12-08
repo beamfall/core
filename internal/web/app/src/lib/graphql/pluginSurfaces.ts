@@ -1,4 +1,4 @@
-import { graphql } from "./client";
+import { graphql } from "@/lib/api";
 import type {
   PluginSurfaceActionResponse,
   PluginSurfaceDescriptor,

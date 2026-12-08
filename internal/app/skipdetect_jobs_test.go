@@ -126,7 +126,7 @@ func TestConfigureSkipDetectionJobsRejectsMissingInvalidAndIncompatibleModelsBef
 			}
 			st := storetest.Open(t)
 			registry := jobs.NewRegistry(st, "no-model")
-			configured := configureSkipDetectionJobs(dataDir, st, ffmpeg.New(), registry, governor.New(), newJobWake(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			configured := configureSkipDetectionJobs(dataDir, plugin.PluginTrustRoots{}, st, ffmpeg.New(), registry, governor.New(), newJobWake(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 			configured.enqueue(context.Background(), "settled-scan")
 			queued, err := st.ListJobs(context.Background())
 			if err != nil {

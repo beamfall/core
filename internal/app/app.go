@@ -1759,7 +1759,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, bundles []
 		integrationMgr.setArtworkWriter(artworkService)
 		actionFallback = integrationMgr
 		if wasmDeps != nil {
-			wasmDeps.setExtensionBroker(integrationMgr.extensionBroker())
+			wasmDeps.setExtensionBroker(integrationMgr.wasmExtensionBroker())
 		}
 	}
 	graphHandler.SetPluginSurfaceService(&compositePluginSurfaceService{

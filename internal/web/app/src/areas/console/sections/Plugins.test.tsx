@@ -559,7 +559,7 @@ describe("Plugins", () => {
     // Status row state (the server-provided state string, rendered as-is).
     expect(screen.getByText("degraded")).toBeVisible();
     // Action descriptors with risk labels.
-    expect(screen.getByText("Refresh catalog")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeVisible();
     expect(screen.getByText("Purge cached metadata")).toBeVisible();
     expect(screen.getByText("High")).toBeVisible();
   });
@@ -874,7 +874,7 @@ describe("Plugins", () => {
     const user = userEvent.setup();
     renderPanel();
     await openDetails();
-    await screen.findByText("Refresh catalog");
+    await screen.findByRole("button", { name: "Refresh catalog" });
 
     // The info-risk action runs without a confirm dialog (first "Run" button).
     await user.click(screen.getAllByRole("button", { name: "Run" })[0]);
@@ -965,7 +965,7 @@ describe("Plugins in the Normal view (CORE-1117)", () => {
     ).not.toBeInTheDocument();
 
     act(() => setAdvancedSettings(true));
-    expect(screen.getByText("Refresh catalog")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Refresh catalog" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Uninstall (purge data)" })).toBeVisible();
   });
 
@@ -1293,7 +1293,7 @@ describe("Dynamic addon system controls", () => {
     const locInput = screen.getByLabelText("Location");
     await user.clear(locInput);
     await user.type(locInput, "https://plugins.example.invalid/signed.tar.gz");
-    const pinInput = screen.getByLabelText("SHA-256 or signing key pin");
+    const pinInput = screen.getByLabelText("Pin value");
     await user.clear(pinInput);
     await user.type(pinInput, "key-1");
     await user.type(screen.getByLabelText("Signing public key"), "pub-hex");
@@ -1415,7 +1415,9 @@ describe("Dynamic addon system controls", () => {
     await user.type(screen.getByLabelText("Signature envelope (optional)"), "eyJzaWciOiJhIn0=");
     await user.click(screen.getByRole("button", { name: "Sideload" }));
     let dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Stage this sideloaded plugin bundle?")).toBeVisible();
+    expect(
+      within(dialog).getByRole("heading", { name: "Stage this sideloaded plugin bundle?" }),
+    ).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Sideload" }));
     await waitFor(() =>
       expect(sideloadPlugin).toHaveBeenCalledWith("eyJpZCI6ImRlbW8ifQ==", true, "eyJzaWciOiJhIn0="),
@@ -1507,9 +1509,9 @@ describe("Dynamic addon system controls", () => {
     await user.click(screen.getByRole("button", { name: "Install" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(
-      within(dialog).getByText(
-        "Stage this addon from a non-official server? It will run on server/web only (not mobile apps).",
-      ),
+      within(dialog).getByRole("heading", {
+        name: "Stage this addon from a non-official server? It will run on server/web only (not mobile apps).",
+      }),
     ).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Install" }));
     await waitFor(() =>
@@ -1555,7 +1557,7 @@ describe("Dynamic addon system controls", () => {
       plugins: [scopedPlugin],
     });
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false },
+      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false, restricted: false },
     ]);
     vi.mocked(fetchPluginConfig).mockResolvedValue({
       pluginID: "studio-meta",
@@ -1831,7 +1833,7 @@ describe("Dynamic addon system controls", () => {
       plugins: [scopedPlugin],
     });
     vi.mocked(fetchLibraries).mockResolvedValue([
-      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false },
+      { id: "lib-1", title: "Home Archive", pluginID: "studio-meta", previewClips: false, restricted: false },
     ]);
     vi.mocked(fetchPluginConfig).mockRejectedValueOnce(new Error("scope read failed"));
 

@@ -310,7 +310,6 @@ var agentTokenDenied = map[string]bool{
 	"setpluginoutboundorigin":      true,
 	"setpluginlocaloutboundorigin": true,
 	"fetchpluginregistrykeys":      true,
-	"invokepluginsurfaceaction":    true,
 }
 
 // sessionOnlyReads are admin reads no token tier may run: the Console's

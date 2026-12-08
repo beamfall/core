@@ -1,4 +1,5 @@
 import { pluginRegistryStrings } from "./plugins-registry";
+import { pluginRegistryAddonStrings } from "./plugins-registry-addons";
 
 export const pluginConfigStrings = {
   en: {
@@ -63,6 +64,7 @@ export const pluginConfigStrings = {
       "This permanently removes every item {name} stored across its bound libraries, then deactivates it. Purged items are not recoverable from Trash; the data is re-derivable by re-scraping if you reinstall the plugin later.",
     pluginUninstallFailed: "Could not uninstall the plugin.",
     ...pluginRegistryStrings.en,
+    ...pluginRegistryAddonStrings.en,
   },
   fr: {
     pluginDetails: "Détails",
@@ -126,6 +128,7 @@ export const pluginConfigStrings = {
       "Cette action supprime définitivement chaque élément stocké par {name} dans les bibliothèques qui lui sont liées, puis le désactive. Les éléments purgés ne peuvent pas être récupérés dans la corbeille; les données peuvent être recréées par une nouvelle extraction si vous réinstallez le module plus tard.",
     pluginUninstallFailed: "Impossible de désinstaller le module.",
     ...pluginRegistryStrings.fr,
+    ...pluginRegistryAddonStrings.fr,
   },
   de: {
     pluginDetails: "Details",
@@ -191,6 +194,7 @@ export const pluginConfigStrings = {
       "Dadurch wird alles, was {name} in seinen zugeordneten Bibliotheken gespeichert hat, dauerhaft entfernt und das Plugin anschließend deaktiviert. Gelöschte Einträge lassen sich nicht aus dem Papierkorb wiederherstellen; die Daten können aber durch erneutes Scrapen neu erzeugt werden, falls du das Plugin später wieder installierst.",
     pluginUninstallFailed: "Das Plugin konnte nicht deinstalliert werden.",
     ...pluginRegistryStrings.de,
+    ...pluginRegistryAddonStrings.de,
   },
   es: {
     pluginDetails: "Detalles",
@@ -254,6 +258,7 @@ export const pluginConfigStrings = {
       "Esto elimina de forma permanente todo lo que {name} guardó en sus bibliotecas asociadas y luego lo desactiva. Los elementos eliminados no se pueden recuperar de la papelera; los datos se pueden volver a generar repitiendo el scraping si reinstalas el plugin más adelante.",
     pluginUninstallFailed: "No se pudo desinstalar el plugin.",
     ...pluginRegistryStrings.es,
+    ...pluginRegistryAddonStrings.es,
   },
   pt: {
     pluginDetails: "Detalhes",
@@ -317,5 +322,6 @@ export const pluginConfigStrings = {
       "Isso remove permanentemente tudo o que {name} armazenou em suas bibliotecas vinculadas e depois o desativa. Os itens excluídos não podem ser recuperados da lixeira; os dados podem ser recriados com um novo scraping se você reinstalar o plugin depois.",
     pluginUninstallFailed: "Não foi possível desinstalar o plugin.",
     ...pluginRegistryStrings.pt,
+    ...pluginRegistryAddonStrings.pt,
   },
 } as const;

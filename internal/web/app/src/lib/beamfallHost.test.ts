@@ -32,10 +32,10 @@ describe("beamfallHost", () => {
     expect(isBeamfallAppStoreHost()).toBe(false);
   });
 
-  it("returns undefined and false when no native host bridge is present", () => {
+  it("returns null and false when no native host bridge is present", () => {
     delete window.beamfallHost;
 
-    expect(getBeamfallHost()).toBeUndefined();
+    expect(getBeamfallHost()).toBeNull();
     expect(isBeamfallAppStoreHost()).toBe(false);
   });
 });

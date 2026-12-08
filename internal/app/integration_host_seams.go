@@ -208,13 +208,17 @@ func pluginFileMutationJobHandler(st *store.Store, logger *slog.Logger) jobs.Han
 		if err != nil {
 			return jobs.Result{}, fmt.Errorf("%w: media unavailable for file mutation", integrationhost.ErrPermissionDenied)
 		}
+		mediaFile, err := st.PrimaryMediaFile(ctx, media.ID, filter)
+		if err != nil {
+			return jobs.Result{}, fmt.Errorf("%w: media file unavailable for file mutation", integrationhost.ErrPermissionDenied)
+		}
 		switch payload.Op {
 		case "rename":
-			if _, err := st.RenameManagedPath(ctx, media.LibraryID, media.Path, payload.Detail, filter); err != nil {
+			if _, err := st.RenameManagedPath(ctx, media.LibraryID, mediaFile.Path, payload.Detail, filter); err != nil {
 				return jobs.Result{}, err
 			}
 		case "move":
-			if _, err := st.MoveManagedPath(ctx, media.LibraryID, media.Path, payload.Detail, filter); err != nil {
+			if _, err := st.MoveManagedPath(ctx, media.LibraryID, mediaFile.Path, payload.Detail, filter); err != nil {
 				return jobs.Result{}, err
 			}
 		case "tag-sidecar":
@@ -229,7 +233,7 @@ func pluginFileMutationJobHandler(st *store.Store, logger *slog.Logger) jobs.Han
 			if !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `/\`) || strings.Contains(ext, "..") {
 				return jobs.Result{}, errors.New("invalid sidecar extension detail")
 			}
-			target := media.Path + ext
+			target := mediaFile.Path + ext
 			underRoot := false
 			for _, root := range roots {
 				rel, relErr := filepath.Rel(filepath.Clean(root), filepath.Clean(target))

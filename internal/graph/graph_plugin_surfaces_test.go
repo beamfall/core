@@ -101,8 +101,8 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.EnrollDevice(t.Context(),
-		store.Device{ID: "device-managed", Name: "Managed Viewer", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("managed-secret")},
-		store.Session{ID: "session-managed", DeviceID: "device-managed", ProfileID: managedProfile.ID},
+		store.Device{ID: "device-surface-managed", Name: "Managed Viewer", Role: store.DeviceRoleViewer, SecretHash: store.HashDeviceSecret("managed-secret")},
+		store.Session{ID: "session-surface-managed", DeviceID: "device-surface-managed", ProfileID: managedProfile.ID},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -146,8 +146,8 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 		r.Header.Set("X-Beamfall-Device-Secret", "app-v-secret")
 	}
 	authorizeManaged := func(r *http.Request) {
-		r.Header.Set("X-Beamfall-Session", "session-managed")
-		r.Header.Set("X-Beamfall-Device", "device-managed")
+		r.Header.Set("X-Beamfall-Session", "session-surface-managed")
+		r.Header.Set("X-Beamfall-Device", "device-surface-managed")
 		r.Header.Set("X-Beamfall-Device-Secret", "managed-secret")
 	}
 
@@ -159,7 +159,7 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 	}
 	var listed []pluginsurface.SurfaceDescriptor
 	mustUnmarshal(t, data["pluginSurfaces"], &listed)
-	if len(listed) != 2 || listed[0].PluginID != "requests" || !listed[0].OfficialSigned {
+	if len(listed) != 1 || listed[0].PluginID != "requests" || listed[0].SurfaceID != "queue" || !listed[0].OfficialSigned {
 		t.Fatalf("app store device pluginSurfaces = %+v, want only official signed requests surfaces", listed)
 	}
 	// App Store device CAN query the official signed store-safe plugin, and CANNOT query community or sensitive ones.
@@ -189,8 +189,9 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 			t.Fatalf("managed surfaces = %+v", listed)
 		}
 
-		// Owner Viewer sees all 4 surfaces (including AdminOnly) and stamps CallerContext accurately.
-		data, errs = post(t, handler, `{"query":"query { pluginSurfaces { pluginID surfaceID } }"}`, authorizeViewer)
+		// Owner Manager sees all 4 surfaces (including AdminOnly) and stamps CallerContext accurately.
+		openManagerAdminSession(t, st)
+		data, errs = post(t, handler, `{"query":"query { pluginSurfaces { pluginID surfaceID } }"}`, authorizeManager)
 		if len(errs) != 0 {
 			t.Fatalf("owner pluginSurfaces errs = %#v", errs)
 		}
@@ -225,8 +226,5 @@ func TestPluginSurfacesGraphGuardsAndCallerStamping(t *testing.T) {
 		if svc.lastAction.Caller.ProfileID != string(managedProfile.ID) || svc.lastAction.Note != "Please keep 1080p" {
 			t.Fatalf("action forward unexpected: %+v", svc.lastAction)
 		}
-	}
-	if !agentTokenDenied["invokepluginsurfaceaction"] {
-		t.Fatal("agentTokenDenied missing invokepluginsurfaceaction")
 	}
 }

@@ -445,10 +445,13 @@ func TestWASMBundleDescriptorActionAndInputValidation(t *testing.T) {
 	minCount := 1.0
 	maxCount := 10.0
 	wasmBundle := plugin.Bundle{
-		ID:      "wasm-action-demo",
-		Version: "1.0.0",
+		ID:          "wasm-action-demo",
+		DisplayName: plugin.L("WASM Action Demo"),
+		MediaLabel:  plugin.L("Demo"),
+		Version:     "1.0.0",
+		Layouts:     []plugin.LayoutSpec{{ID: "home", Role: "browse"}},
 		Permissions: []plugin.PermissionSpec{
-			{Kind: "declared-outbound", Reason: plugin.L("Need outbound")},
+			{Kind: "declared-outbound", Label: plugin.L("Declared outbound access"), Description: plugin.L("Allows the plugin to send data to operator-approved network destinations."), Context: plugin.L("Need outbound")},
 		},
 		Actions: []plugin.ActionSpec{
 			{
@@ -463,12 +466,11 @@ func TestWASMBundleDescriptorActionAndInputValidation(t *testing.T) {
 			},
 		},
 	}
-	reg, err := plugin.NewRegistry([]plugin.Bundle{wasmBundle}, nil)
+	reg, err := newTestPluginRegistry([]plugin.Bundle{wasmBundle})
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := newTestHandlerWithStore(st)
-	handler.SetPlugins(reg)
+	handler := newTestHandlerWithPlugins(st, reg)
 	runner := &fakeWASMActionRunner{wasmPlugins: map[string]bool{"wasm-action-demo": true}}
 	handler.SetIntegrationActionRunner(runner)
 

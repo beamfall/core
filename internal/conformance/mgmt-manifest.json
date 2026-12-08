@@ -30,6 +30,10 @@
       "effect": "read"
     },
     {
+      "field": "applystagedplugins",
+      "effect": "write"
+    },
+    {
       "field": "approvepluginpermission",
       "effect": "write"
     },
@@ -174,6 +178,10 @@
       "effect": "write"
     },
     {
+      "field": "fetchpluginregistrykeys",
+      "effect": "read"
+    },
+    {
       "field": "hostmetrics",
       "effect": "read"
     },
@@ -191,6 +199,10 @@
     },
     {
       "field": "inspectbackup",
+      "effect": "write"
+    },
+    {
+      "field": "installpluginfromcatalog",
       "effect": "write"
     },
     {
@@ -286,6 +298,22 @@
       "effect": "read"
     },
     {
+      "field": "plugincatalog",
+      "effect": "read"
+    },
+    {
+      "field": "pluginconfig",
+      "effect": "read"
+    },
+    {
+      "field": "plugindiagnostics",
+      "effect": "read"
+    },
+    {
+      "field": "pluginregistries",
+      "effect": "read"
+    },
+    {
       "field": "pluginworker",
       "effect": "read"
     },
@@ -334,6 +362,10 @@
       "effect": "read"
     },
     {
+      "field": "removeinstalledplugin",
+      "effect": "write"
+    },
+    {
       "field": "reorderprofiles",
       "effect": "write"
     },
@@ -371,6 +403,10 @@
     },
     {
       "field": "rewrapencryptedlibrary",
+      "effect": "write"
+    },
+    {
+      "field": "rollbackplugin",
       "effect": "write"
     },
     {
@@ -498,6 +534,18 @@
       "effect": "write"
     },
     {
+      "field": "setpluginlocaloutboundorigin",
+      "effect": "write"
+    },
+    {
+      "field": "setpluginoutboundorigin",
+      "effect": "write"
+    },
+    {
+      "field": "setpluginregistries",
+      "effect": "write"
+    },
+    {
       "field": "setpluginupdatesource",
       "effect": "write"
     },
@@ -551,6 +599,10 @@
     },
     {
       "field": "setwebhooksettings",
+      "effect": "write"
+    },
+    {
+      "field": "sideloadplugin",
       "effect": "write"
     },
     {

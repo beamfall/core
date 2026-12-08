@@ -493,7 +493,7 @@ func (b compositeExtensionBroker) InvokeExtension(ctx context.Context, req wasmr
 	return wasmrt.WASMExtensionInvokeResponse{}, integrationhost.ErrExtensionUnavailable
 }
 
-func (m *integrationManager) extensionBroker() integrationhost.ExtensionBroker {
+func (m *integrationManager) wasmExtensionBroker() integrationhost.ExtensionBroker {
 	if m == nil {
 		return nil
 	}

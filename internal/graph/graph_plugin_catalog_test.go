@@ -131,3 +131,38 @@ func TestPluginCatalogDomainErrorsAndAgentTokenDenial(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginCatalogInstallSideloadAndApplyStaged(t *testing.T) {
+	st := storetest.Open(t)
+	handler := newTestHandlerWithStore(st)
+	inv, err := plugin.OpenInventory(filepath.Join(t.TempDir(), "inventory"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := plugin.NewAddonManager(t.TempDir(), inv, plugin.PluginTrustRoots{})
+	handler.SetAddonManager(mgr)
+	openManagerAdminSession(t, st)
+
+	_, errs := post(t, handler,
+		`{"query":"mutation I($id:String!,$confirm:Boolean!){ installPluginFromCatalog(pluginID:$id,confirm:$confirm){ pluginID } }","variables":{"id":"nonexistent","confirm":true}}`,
+		authorizeManager)
+	if len(errs) == 0 {
+		t.Fatal("expected error for unknown installPluginFromCatalog pluginID")
+	}
+
+	_, errs = post(t, handler,
+		`{"query":"mutation L($payload:String!,$confirm:Boolean!){ sideloadPlugin(artifactBase64:$payload,confirm:$confirm){ pluginID } }","variables":{"payload":"not-valid-base64!!!","confirm":true}}`,
+		authorizeManager)
+	if len(errs) == 0 {
+		t.Fatal("expected error for invalid sideloadPlugin payload")
+	}
+
+	if !isAppStoreBuild {
+		_, errs := post(t, handler,
+			`{"query":"mutation A{ applyStagedPlugins{ applied } }"}`,
+			authorizeManager)
+		if len(errs) == 0 || errs[0].Message != "plugin hot reload is unavailable on this server" {
+			t.Fatalf("applyStagedPlugins errs = %#v", errs)
+		}
+	}
+}
