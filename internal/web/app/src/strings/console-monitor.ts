@@ -1,0 +1,51 @@
+import { consoleOperationsStrings } from "./console-operations";
+import { consoleOperationsCacheStrings } from "./console-operations-cache";
+import { consoleOperationsJobsStrings } from "./console-operations-jobs";
+import { consoleOperationsOpsStrings } from "./console-operations-ops";
+import { libraryHealthStrings } from "./library-health";
+import { playbackStallStrings } from "./playback-stalls";
+
+// Console › Monitor and Operations shards, grouped so catalog.ts stays within
+// its size budget.
+export const consoleMonitorStrings = {
+  en: {
+    ...libraryHealthStrings.en,
+    ...playbackStallStrings.en,
+    ...consoleOperationsStrings.en,
+    ...consoleOperationsCacheStrings.en,
+    ...consoleOperationsOpsStrings.en,
+    ...consoleOperationsJobsStrings.en,
+  },
+  fr: {
+    ...libraryHealthStrings.fr,
+    ...playbackStallStrings.fr,
+    ...consoleOperationsStrings.fr,
+    ...consoleOperationsCacheStrings.fr,
+    ...consoleOperationsOpsStrings.fr,
+    ...consoleOperationsJobsStrings.fr,
+  },
+  de: {
+    ...libraryHealthStrings.de,
+    ...playbackStallStrings.de,
+    ...consoleOperationsStrings.de,
+    ...consoleOperationsCacheStrings.de,
+    ...consoleOperationsOpsStrings.de,
+    ...consoleOperationsJobsStrings.de,
+  },
+  es: {
+    ...libraryHealthStrings.es,
+    ...playbackStallStrings.es,
+    ...consoleOperationsStrings.es,
+    ...consoleOperationsCacheStrings.es,
+    ...consoleOperationsOpsStrings.es,
+    ...consoleOperationsJobsStrings.es,
+  },
+  pt: {
+    ...libraryHealthStrings.pt,
+    ...playbackStallStrings.pt,
+    ...consoleOperationsStrings.pt,
+    ...consoleOperationsCacheStrings.pt,
+    ...consoleOperationsOpsStrings.pt,
+    ...consoleOperationsJobsStrings.pt,
+  },
+} as const;

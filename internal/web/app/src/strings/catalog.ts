@@ -16,15 +16,11 @@ import { collectionMarkerStrings } from "./collections-markers";
 import { collectionMarkerEditorStrings } from "./collections-markers-editor";
 import { consoleAccessStrings } from "./console-access";
 import { consoleAccessLockStrings } from "./console-access-lock";
-import { consoleOperationsStrings } from "./console-operations";
-import { consoleOperationsCacheStrings } from "./console-operations-cache";
-import { consoleOperationsJobsStrings } from "./console-operations-jobs";
-import { consoleOperationsOpsStrings } from "./console-operations-ops";
+import { consoleMonitorStrings } from "./console-monitor";
 import { consoleOverviewAttentionStrings } from "./console-overview-attention";
 import { customizationStrings } from "./customization";
 import { itemActionStrings } from "./item-actions";
 import { itemMetadataStrings } from "./item-metadata";
-import { libraryHealthStrings } from "./library-health";
 import { libraryMetadataRefreshStrings } from "./library-metadata-refresh";
 import { libraryOperationsStrings } from "./library-operations";
 import { libraryPivotStrings } from "./library-pivots";
@@ -44,7 +40,6 @@ import { miniPlayerStrings } from "./mini-player";
 import { onboardingStrings } from "./onboarding";
 import { partyStrings } from "./party";
 import { pickerStrings } from "./pickers";
-import { playbackStallStrings } from "./playback-stalls";
 import { playerDeviceConsoleStrings } from "./player-devices-console";
 import { playerDisplayStrings } from "./player-displays";
 import { playerRecoveryStrings } from "./player-recovery";
@@ -107,12 +102,7 @@ export const en = {
   ...pickerStrings.en,
   ...consoleAccessStrings.en,
   ...consoleAccessLockStrings.en,
-  ...libraryHealthStrings.en,
-  ...playbackStallStrings.en,
-  ...consoleOperationsStrings.en,
-  ...consoleOperationsCacheStrings.en,
-  ...consoleOperationsOpsStrings.en,
-  ...consoleOperationsJobsStrings.en,
+  ...consoleMonitorStrings.en,
   ...consoleOverviewAttentionStrings.en,
   ...playerSurfaceStrings.en,
   ...managedFileStrings.en,
@@ -203,12 +193,7 @@ export const fr = {
   ...pickerStrings.fr,
   ...consoleAccessStrings.fr,
   ...consoleAccessLockStrings.fr,
-  ...libraryHealthStrings.fr,
-  ...playbackStallStrings.fr,
-  ...consoleOperationsStrings.fr,
-  ...consoleOperationsCacheStrings.fr,
-  ...consoleOperationsOpsStrings.fr,
-  ...consoleOperationsJobsStrings.fr,
+  ...consoleMonitorStrings.fr,
   ...consoleOverviewAttentionStrings.fr,
   ...playerSurfaceStrings.fr,
   ...managedFileStrings.fr,
@@ -299,12 +284,7 @@ export const de = {
   ...pickerStrings.de,
   ...consoleAccessStrings.de,
   ...consoleAccessLockStrings.de,
-  ...libraryHealthStrings.de,
-  ...playbackStallStrings.de,
-  ...consoleOperationsStrings.de,
-  ...consoleOperationsCacheStrings.de,
-  ...consoleOperationsOpsStrings.de,
-  ...consoleOperationsJobsStrings.de,
+  ...consoleMonitorStrings.de,
   ...consoleOverviewAttentionStrings.de,
   ...playerSurfaceStrings.de,
   ...managedFileStrings.de,
@@ -395,12 +375,7 @@ export const es = {
   ...pickerStrings.es,
   ...consoleAccessStrings.es,
   ...consoleAccessLockStrings.es,
-  ...libraryHealthStrings.es,
-  ...playbackStallStrings.es,
-  ...consoleOperationsStrings.es,
-  ...consoleOperationsCacheStrings.es,
-  ...consoleOperationsOpsStrings.es,
-  ...consoleOperationsJobsStrings.es,
+  ...consoleMonitorStrings.es,
   ...consoleOverviewAttentionStrings.es,
   ...playerSurfaceStrings.es,
   ...managedFileStrings.es,
@@ -491,12 +466,7 @@ export const pt = {
   ...pickerStrings.pt,
   ...consoleAccessStrings.pt,
   ...consoleAccessLockStrings.pt,
-  ...libraryHealthStrings.pt,
-  ...playbackStallStrings.pt,
-  ...consoleOperationsStrings.pt,
-  ...consoleOperationsCacheStrings.pt,
-  ...consoleOperationsOpsStrings.pt,
-  ...consoleOperationsJobsStrings.pt,
+  ...consoleMonitorStrings.pt,
   ...consoleOverviewAttentionStrings.pt,
   ...playerSurfaceStrings.pt,
   ...managedFileStrings.pt,
