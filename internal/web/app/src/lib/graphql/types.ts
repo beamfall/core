@@ -494,6 +494,9 @@ export interface ReportPlaybackVars {
   /** Milliseconds actually played under playbackID so far (not paused, seeking or
    *  buffering): play history credits its growth. */
   playedMS?: number;
+  /** Milliseconds spent rebuffering since the last accepted report, 0 to 3600000
+   *  (CORE-3842). A client that sends it has its stalls taken from it. */
+  rebufferMS?: number;
 }
 
 // --- Viewer: My Data / Privacy panel (internal/graph/mydata.go) -----------

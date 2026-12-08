@@ -45,6 +45,15 @@ import {
 } from "./hlsRecovery";
 import { listenerMuted } from "./listenerMute";
 import { mediaPosition, type PartPlayback, partAt, partTimeline } from "./partTimeline";
+import {
+  acceptRebufferReport,
+  createRebufferClock,
+  noteRebufferEvent,
+  REBUFFER_EVENTS,
+  type RebufferClock,
+  rebufferReportMS,
+  rebufferTotalMS,
+} from "./rebufferClock";
 import { loadSleepMark, sleepHoldsAutoplay, sleepStopMark } from "./sleepStop";
 import { smartRewindPosition } from "./smartRewind";
 import {
@@ -177,7 +186,7 @@ const REPORT_INTERVAL_MS = 15000;
 /** The song as recorded: no pitch shift, the recorded tempo. */
 export const DEFAULT_ADJUSTMENT: PlaybackAdjustment = { pitchShiftSemitones: 0, tempo: 1 };
 const REPORT_PLAYBACK_MUTATION =
-  "mutation ReportPlayback($mediaID: ID!, $positionSeconds: Int!, $durationSeconds: Int!, $finished: Boolean!, $eventTimeMS: Int!, $paused: Boolean, $playbackID: String, $playedMS: Int) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, finished: $finished, eventTimeMS: $eventTimeMS, paused: $paused, playbackID: $playbackID, playedMS: $playedMS) { mediaID } }";
+  "mutation ReportPlayback($mediaID: ID!, $positionSeconds: Int!, $durationSeconds: Int!, $finished: Boolean!, $eventTimeMS: Int!, $paused: Boolean, $playbackID: String, $playedMS: Int, $rebufferMS: Int) { reportPlayback(mediaID: $mediaID, positionSeconds: $positionSeconds, durationSeconds: $durationSeconds, finished: $finished, eventTimeMS: $eventTimeMS, paused: $paused, playbackID: $playbackID, playedMS: $playedMS, rebufferMS: $rebufferMS) { mediaID } }";
 let lastPlaybackEventTimeMS = 0;
 
 /** A random ID for one play of an item (CORE-1703): play history groups the
@@ -192,6 +201,9 @@ interface QueuedProgress {
   progress: ReportPlaybackVars;
   // Sent by the periodic timer rather than a play, pause, seek or end.
   heartbeat: boolean;
+  // The play's whole rebuffer time when the report was made; its rebufferMS is
+  // worked out from it when it is sent (CORE-3847).
+  rebufferTotalMS: number;
 }
 
 interface ProgressQueue {
@@ -201,6 +213,9 @@ interface ProgressQueue {
   // syncPlayedClock. Play history credits the growth of the count it sends.
   playedMS: number;
   playingSince: number | null;
+  // This play's rebuffer time: each report carries what the server has not
+  // yet accepted (CORE-3847).
+  rebuffer: RebufferClock;
   active: boolean;
   finalQueued: boolean;
   // A near-end pause can report completion while the same play can still resume.
@@ -225,6 +240,7 @@ function createProgressQueue(playbackID: string): ProgressQueue {
     playbackID,
     playedMS: 0,
     playingSince: null,
+    rebuffer: createRebufferClock(),
     active: true,
     finalQueued: false,
     ended: false,
@@ -258,16 +274,13 @@ function openProgressQueue(after?: ProgressQueue): ProgressQueue {
   return queue;
 }
 
-function enqueueProgress(
-  queue: ProgressQueue,
-  progress: ReportPlaybackVars,
-  heartbeat: boolean,
-): void {
+function enqueueProgress(queue: ProgressQueue, item: QueuedProgress): void {
+  const { progress, heartbeat } = item;
   if (!queue.active || queue.retiring) return;
   if (queue.finalQueued && !progress.finished) return;
   if (progress.finished) queue.finalQueued = true;
   if (!queue.inFlight && !queue.blocked) {
-    sendProgress(queue, progress);
+    sendProgress(queue, item);
     return;
   }
   // The one merge allowed: a heartbeat replaces the heartbeat queued just
@@ -280,9 +293,10 @@ function enqueueProgress(
     last.progress.playbackID === progress.playbackID
   ) {
     last.progress = progress;
+    last.rebufferTotalMS = item.rebufferTotalMS;
     return;
   }
-  queue.queued.push({ progress, heartbeat });
+  queue.queued.push(item);
 }
 
 function clearQueuedFinish(queue: ProgressQueue | null): void {
@@ -294,15 +308,27 @@ function clearQueuedFinish(queue: ProgressQueue | null): void {
   if (pending) pending.progress.finished = false;
 }
 
-function sendProgress(queue: ProgressQueue, progress: ReportPlaybackVars): void {
+// sendProgress sends one report with the rebuffer time the server has not yet
+// accepted. Only an accepted report counts that time as delivered, so a failed
+// one's goes again with the next report (CORE-3847).
+function sendProgress(queue: ProgressQueue, item: QueuedProgress): void {
   const controller = new AbortController();
+  const rebufferMS = rebufferReportMS(queue.rebuffer, item.rebufferTotalMS);
+  const progress: ReportPlaybackVars = { ...item.progress, rebufferMS };
   queue.inFlight = { controller, progress };
   void graphql<{ reportPlayback: { mediaID: string } }>(
     REPORT_PLAYBACK_MUTATION,
     progress as unknown as Record<string, unknown>,
     controller.signal,
   )
-    .catch(() => controller.abort())
+    .then(
+      () => {
+        if (queue.inFlight?.controller === controller) {
+          acceptRebufferReport(queue.rebuffer, rebufferMS);
+        }
+      },
+      () => controller.abort(),
+    )
     .then(() => completeProgress(queue, controller));
 }
 
@@ -322,7 +348,7 @@ function advanceProgressQueue(queue: ProgressQueue): void {
   if (!queue.active || queue.blocked || queue.inFlight) return;
   const next = queue.queued.shift();
   if (next) {
-    sendProgress(queue, next.progress);
+    sendProgress(queue, next);
     return;
   }
   if (!queue.retiring) return;
@@ -794,19 +820,27 @@ export function usePlayer(
         playbackID: queue.playbackID,
         playedMS: Math.round(queue.playedMS),
       };
+      const rebufferTotal = rebufferTotalMS(queue.rebuffer, performance.now());
       if (kind === "unload") {
         // Send before the document goes away, even with an in-flight report.
         // The server's event time guard keeps older reports from rewinding it.
         queue.finalQueued = true;
         postKeepalive(
           "/api/graphql",
-          { query: REPORT_PLAYBACK_MUTATION, variables: progress },
+          {
+            query: REPORT_PLAYBACK_MUTATION,
+            variables: { ...progress, rebufferMS: rebufferReportMS(queue.rebuffer, rebufferTotal) },
+          },
           profile,
         );
         return;
       }
       if (kind === "end") queue.ended = true;
-      enqueueProgress(queue, progress, kind === "heartbeat");
+      enqueueProgress(queue, {
+        progress,
+        heartbeat: kind === "heartbeat",
+        rebufferTotalMS: rebufferTotal,
+      });
     },
     [activeVideo, mediaID, notePresentedPosition],
   );
@@ -2016,6 +2050,19 @@ export function usePlayer(
       ["seeking", onSeeking],
       ["emptied", syncPlayed],
     ];
+    // Rebuffer time follows the same events, noted ahead of the report a
+    // pause or seek makes (CORE-3847).
+    for (const type of REBUFFER_EVENTS) {
+      listeners.unshift([
+        type,
+        () => {
+          const queue = progressQueueRef.current;
+          if (queue && video === activeVideo()) {
+            noteRebufferEvent(queue.rebuffer, type, video, performance.now());
+          }
+        },
+      ]);
+    }
     for (const [type, listener] of listeners) video.addEventListener(type, listener);
     return () => {
       for (const [type, listener] of listeners) video.removeEventListener(type, listener);

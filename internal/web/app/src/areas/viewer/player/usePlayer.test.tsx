@@ -336,6 +336,7 @@ describe("usePlayer", () => {
       paused: true,
       playbackID: expect.stringMatching(/^[0-9a-f]{32}$/),
       playedMS: 0,
+      rebufferMS: 0,
     });
     const playbackID = vi.mocked(graphql).mock.calls.at(-1)?.[1]?.playbackID;
 
@@ -721,6 +722,66 @@ describe("usePlayer", () => {
 
     expect(progress.requests.map(({ variables }) => variables.playedMS)).toEqual([
       0, 10_000, 10_000, 15_000, 20_000,
+    ]);
+  });
+
+  it("reports rebuffer time, not seeks, and carries a failed report's over (CORE-3847)", async () => {
+    let perf = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => perf);
+    let readyState: number = HTMLMediaElement.HAVE_ENOUGH_DATA;
+    vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockImplementation(() => readyState);
+    const progress = capturePendingProgress();
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId("phase")).toHaveTextContent("playing"));
+    const video = screen.getByTestId("player") as HTMLVideoElement;
+    const set = (currentTime: number, paused: boolean, seeking = false) => {
+      Object.defineProperty(video, "currentTime", { configurable: true, value: currentTime });
+      Object.defineProperty(video, "paused", { configurable: true, value: paused });
+      Object.defineProperty(video, "seeking", { configurable: true, value: seeking });
+    };
+    const sent = async (count: number) => {
+      await waitFor(() => expect(progress.requests).toHaveLength(count));
+      return progress.requests[count - 1];
+    };
+    const stall = (ms: number) => {
+      readyState = HTMLMediaElement.HAVE_CURRENT_DATA;
+      fireEvent.waiting(video);
+      perf += ms;
+      readyState = HTMLMediaElement.HAVE_ENOUGH_DATA;
+      fireEvent.playing(video);
+    };
+    Object.defineProperty(video, "duration", { configurable: true, value: 600 });
+
+    set(0, false);
+    fireEvent.play(video);
+    (await sent(1)).resolve();
+    fireEvent.playing(video);
+    perf += 5_000;
+    stall(3_000);
+    // A seek waits four seconds for data at its target: not a stall.
+    set(8, false, true);
+    fireEvent.seeking(video);
+    readyState = HTMLMediaElement.HAVE_CURRENT_DATA;
+    fireEvent.waiting(video);
+    perf += 4_000;
+    readyState = HTMLMediaElement.HAVE_ENOUGH_DATA;
+    set(120, false);
+    fireEvent.seeked(video);
+    fireEvent.playing(video);
+    // The report after the seek carries the 3 s stall, and fails.
+    (await sent(2)).deadline();
+    perf += 2_000;
+    stall(1_000);
+    set(123, true);
+    fireEvent.pause(video);
+    // The next report carries the failed one's stall as well as its own.
+    (await sent(3)).resolve();
+    set(123, false);
+    fireEvent.play(video);
+    (await sent(4)).resolve();
+
+    expect(progress.requests.map(({ variables }) => variables.rebufferMS)).toEqual([
+      0, 3_000, 4_000, 0,
     ]);
   });
 
