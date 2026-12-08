@@ -446,4 +446,16 @@ func TestStreamAt(t *testing.T) {
 			t.Fatalf("StreamAt(%v) = %+v %v, want %+v %v", tc.at, got, ok, tc.want, tc.ok)
 		}
 	}
+
+	// The session moved from z-old to a-current while its z-old grant is
+	// still active: samples list both, sorted, and the reports decide.
+	old := StreamKey{SessionID: "s", MediaID: "z-old"}
+	current := StreamKey{SessionID: "s", MediaID: "a-current"}
+	switched := Timeline{
+		Reports: []Report{{Stream: old, At: base}, {Stream: current, At: base.Add(20 * time.Second)}},
+		Ticks:   []Tick{{At: base.Add(30 * time.Second), Streams: []StreamSample{{Stream: current}, {Stream: old}}}},
+	}
+	if got, ok := StreamAt(switched, "s", base.Add(time.Minute)); !ok || got != current {
+		t.Fatalf("StreamAt after a switch = %+v %v, want %+v", got, ok, current)
+	}
 }

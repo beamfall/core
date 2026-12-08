@@ -316,25 +316,39 @@ func (s *Service) EncodeState(sessionID store.SessionID, mediaID store.MediaID) 
 
 // encodeState reads the most recently read transcode of the session's item
 // that has a running encoder. The lead comes from the cached frontier, which
-// may understate what is on disk, never overstate it.
+// may understate what is on disk, never overstate it. A shared-encoder
+// follower runs no encoder of its own: it reports its leader's speed and
+// pause, but no lead, since a follower does not track how far it has fetched.
 func (s *Sessions) encodeState(sessionID store.SessionID, mediaID store.MediaID) (EncodeState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var current *hlsSession
+	var current, encoder *hlsSession
 	for key, session := range s.sessions {
-		if key.SessionID != sessionID || key.MediaID != mediaID || session.proc == nil || session.currentRung == "" {
+		if key.SessionID != sessionID || key.MediaID != mediaID {
+			continue
+		}
+		enc := session
+		if session.proc == nil {
+			if g := session.sharedGroup; g != nil && g.leader != nil && g.leader != session {
+				enc = g.leader
+			}
+		}
+		if enc.proc == nil || enc.currentRung == "" {
 			continue
 		}
 		if current == nil || session.lastAccess.After(current.lastAccess) {
-			current = session
+			current, encoder = session, enc
 		}
 	}
 	if current == nil {
 		return EncodeState{}, false
 	}
 	var st EncodeState
-	st.Speed, st.SpeedKnown = current.proc.Speed()
-	st.Paused = current.run != nil && current.run.paused.Load()
+	st.Speed, st.SpeedKnown = encoder.proc.Speed()
+	st.Paused = encoder.run != nil && encoder.run.paused.Load()
+	if encoder != current {
+		return st, true
+	}
 	if rung, ok := current.rung(current.currentRung); ok && current.requestedFrontier >= current.baseSegment {
 		lead := current.segmentStart(rung, current.frontier+1) - current.segmentStart(rung, current.requestedFrontier+1)
 		st.Lead, st.LeadKnown = max(0, lead), true

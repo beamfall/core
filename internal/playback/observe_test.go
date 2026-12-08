@@ -249,4 +249,16 @@ func TestEncodeStateReportsLeadAndPause(t *testing.T) {
 	if st, _ = service.EncodeState(scope.SessionID, "media-alpha"); st.Lead != 0 || !st.Paused {
 		t.Fatalf("encode state = %#v, want no lead and paused", st)
 	}
+
+	// A shared-encoder follower has no encoder of its own; it reads its
+	// leader's pause (and speed) but claims no lead.
+	follower := &hlsSession{rungs: []Rung{rung}, started: true, currentRung: rung.ID, frontier: 9, requestedFrontier: 0,
+		sharedGroup: &sharedGroup{leader: session}}
+	followerKey := SessionKey{SessionID: "session-follower", MediaID: "media-alpha"}
+	service.sessions.sessions[followerKey] = follower
+	t.Cleanup(func() { delete(service.sessions.sessions, followerKey) })
+	st, ok = service.EncodeState("session-follower", "media-alpha")
+	if !ok || !st.Paused || st.LeadKnown {
+		t.Fatalf("follower encode state = %#v (ok %v), want leader's pause and no lead", st, ok)
+	}
 }

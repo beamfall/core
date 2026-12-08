@@ -16,6 +16,25 @@ const (
 	stallReport   = `{"query":"mutation R($position: Int!, $rebufferMS: Int) { reportPlayback(mediaID: \"media-alpha\", positionSeconds: $position, durationSeconds: 3600, rebufferMS: $rebufferMS) { mediaID } }","variables":%s}`
 )
 
+// A retried guarded report is answered as a duplicate and must not count its
+// rebuffering again.
+// feature:playback-stall-diagnosis
+func TestPlaybackStallsIgnoreDuplicateReports(t *testing.T) {
+	handler := newTestHandler(t)
+	recorder := stalldiag.NewRecorder(stalldiag.DefaultConfig())
+	handler.stallDiagnosis = recorder
+	token := offlineOwnerFor(t, handler, authorizeViewer).HistoryToken
+	body := fmt.Sprintf(`{"query":"mutation R($t: String) { reportPlayback(mediaID: \"media-alpha\", positionSeconds: 104, durationSeconds: 3600, eventTimeMS: 1000, eventID: \"stall-event\", expectedHistoryToken: $t, rebufferMS: 4000) { duplicate } }","variables":{"t":%q}}`, token)
+	for range 2 {
+		if _, errs := post(t, handler, body, authorizeViewer); len(errs) != 0 {
+			t.Fatalf("reportPlayback errors = %#v", errs)
+		}
+	}
+	if n := len(recorder.Timeline(time.Now()).Reports); n != 1 {
+		t.Fatalf("recorded %d reports for one event sent twice, want 1", n)
+	}
+}
+
 // feature:playback-stall-diagnosis
 func TestPlaybackStallsFromClientRebufferReports(t *testing.T) {
 	st := storetest.Open(t)

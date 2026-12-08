@@ -263,24 +263,43 @@ func Covering(incidents []Incident, key StreamKey, at time.Time) (Incident, bool
 
 // StreamAt is the stream of sessionID last seen at or before at, in a report
 // or a sample, so an operator can name a session and a time without knowing
-// which Media it was playing.
+// which Media it was playing. A sample lists every stream the session still
+// holds a grant for, so it cannot tell which one is playing: the session's
+// latest report names it, and holds while the latest sample still lists it.
+// Only a later sample that no longer lists it moves the answer on, to that
+// sample's first stream.
 func StreamAt(t Timeline, sessionID string, at time.Time) (StreamKey, bool) {
-	var key StreamKey
-	var seen time.Time
-	consider := func(k StreamKey, when time.Time) {
-		if k.SessionID == sessionID && !when.After(at) && (key == StreamKey{} || !when.Before(seen)) {
-			key, seen = k, when
-		}
-	}
+	var reported StreamKey
+	var reportedAt time.Time
 	for _, r := range t.Reports {
-		consider(r.Stream, r.At)
-	}
-	for _, tk := range t.Ticks {
-		for _, st := range tk.Streams {
-			consider(st.Stream, tk.At)
+		if r.Stream.SessionID == sessionID && !r.At.After(at) && (reported == StreamKey{} || !r.At.Before(reportedAt)) {
+			reported, reportedAt = r.Stream, r.At
 		}
 	}
-	return key, key != StreamKey{}
+	var sampled []StreamKey
+	var sampledAt time.Time
+	for _, tk := range t.Ticks {
+		if tk.At.After(at) || (sampled != nil && tk.At.Before(sampledAt)) {
+			continue
+		}
+		var keys []StreamKey
+		for _, st := range tk.Streams {
+			if st.Stream.SessionID == sessionID {
+				keys = append(keys, st.Stream)
+			}
+		}
+		if keys != nil {
+			sampled, sampledAt = keys, tk.At
+		}
+	}
+	switch {
+	case sampled == nil || (reported != StreamKey{} && !sampledAt.After(reportedAt)):
+		return reported, reported != StreamKey{}
+	case slices.Contains(sampled, reported):
+		return reported, true
+	default:
+		return sampled[0], true
+	}
 }
 
 // sortFindings orders findings by confidence, unknown confidence last.

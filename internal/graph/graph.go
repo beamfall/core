@@ -5349,8 +5349,10 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 		durationSeconds = media.DurationSeconds
 	}
 	h.notePlaybackActivity(ctx, scope, media.ID)
-	h.observeStallReport(scope, media.ID, positionSeconds, paused, rebufferMS)
+	// Stall diagnosis sees a report only once it is accepted, so a retried
+	// eventID (answered duplicate) cannot count its rebuffering twice.
 	if ambient {
+		h.observeStallReport(scope, media.ID, positionSeconds, paused, rebufferMS)
 		// Engagement-silent: no write. Echo back the Profile's
 		// EXISTING stored state for the Media unchanged — an ambient play never
 		// creates, advances, or clears a progress row. With no prior row the
@@ -5406,6 +5408,7 @@ func (h *Handler) reportPlayback(ctx context.Context, scope auth.Scope, req requ
 	case err != nil:
 		return PlaybackReport{}, err
 	}
+	h.observeStallReport(scope, media.ID, positionSeconds, paused, rebufferMS)
 	return PlaybackReport{
 		MediaID:         string(media.ID),
 		PositionSeconds: progress.PositionSeconds,
