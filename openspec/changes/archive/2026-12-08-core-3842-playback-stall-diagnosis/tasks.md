@@ -18,4 +18,4 @@
 - [x] 3.2 Tests for client-reported and inferred incidents, retention and the off switch.
 - [x] 3.3 Graph tests for admin gating, reveal suppression and both analysis inputs.
 - [x] 3.4 Web tests for the Console page.
-- [ ] 3.5 Run the focused checks and the full gate.
+- [x] 3.5 Run the focused checks and the full gate.
