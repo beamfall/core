@@ -94,7 +94,7 @@ func cmdValidate(args []string, stdout io.Writer) error {
 		return errors.New("usage: beamfall-plugin validate <path>")
 	}
 	target := strings.TrimSpace(args[0])
-	raw, err := os.ReadFile(target)
+	raw, err := os.ReadFile(target) // #nosec G304 -- CLI target path
 	if err != nil {
 		return err
 	}
@@ -295,10 +295,10 @@ func cmdKeygen(args []string, stdout io.Writer) error {
 	if err := os.WriteFile(privPath, []byte(privEncoded+"\n"), 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(pubPath, []byte(pubEncoded+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(pubPath, []byte(pubEncoded+"\n"), 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(kidPath, []byte(kid+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(kidPath, []byte(kid+"\n"), 0o600); err != nil {
 		return err
 	}
 	return writeJSON(stdout, map[string]any{
@@ -335,7 +335,7 @@ func cmdPack(args []string, stdout io.Writer) error {
 		return errors.New("pack requires --bundle <bundle.json> and --out <out.bfp>")
 	}
 
-	bundleRaw, err := os.ReadFile(bundlePath)
+	bundleRaw, err := os.ReadFile(bundlePath) // #nosec G304 -- CLI --bundle path
 	if err != nil {
 		return err
 	}
@@ -352,7 +352,7 @@ func cmdPack(args []string, stdout io.Writer) error {
 
 	var wasmBytes []byte
 	if strings.TrimSpace(wasmPath) != "" {
-		wasmBytes, err = os.ReadFile(wasmPath)
+		wasmBytes, err = os.ReadFile(wasmPath) // #nosec G304 -- CLI --wasm path
 		if err != nil {
 			return err
 		}
@@ -781,7 +781,7 @@ func (s *cliStateStore) flushLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
 		return err
 	}
 	return os.WriteFile(s.path, append(raw, '\n'), 0o600)
@@ -938,7 +938,7 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 	}
 
 	artifactsOutDir := filepath.Join(outDir, "artifacts")
-	if err := os.MkdirAll(artifactsOutDir, 0o755); err != nil {
+	if err := os.MkdirAll(artifactsOutDir, 0o750); err != nil {
 		return err
 	}
 
@@ -986,14 +986,14 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		sum := sha256.Sum256(raw)
 		digestHex := hex.EncodeToString(sum[:])
 		deliveryRef := fmt.Sprintf("%s-%s%s", bundle.ID, bundle.Version, ext)
-		if err := os.WriteFile(filepath.Join(artifactsOutDir, deliveryRef), raw, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(artifactsOutDir, deliveryRef), raw, 0o600); err != nil { // #nosec G703 -- sanitized deliveryRef under CLI output dir
 			return err
 		}
 		envBytes, err := signArtifactEnvelope(string(bundle.ID), bundle.Version, digestHex, authKID, authPriv, regKID, regPriv, checksVersion, now)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(artifactsOutDir, deliveryRef+".sig.json"), append(envBytes, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(artifactsOutDir, deliveryRef+".sig.json"), append(envBytes, '\n'), 0o600); err != nil { // #nosec G703 -- sanitized deliveryRef under CLI output dir
 			return err
 		}
 
@@ -1040,7 +1040,7 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		return err
 	}
 	catalogPath := filepath.Join(outDir, "catalog-index.v2.json")
-	if err := os.WriteFile(catalogPath, append(catalogRaw, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(catalogPath, append(catalogRaw, '\n'), 0o600); err != nil {
 		return err
 	}
 
@@ -1049,7 +1049,7 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		return err
 	}
 	revPath := filepath.Join(outDir, "revocations.json")
-	if err := os.WriteFile(revPath, append(revRaw, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(revPath, append(revRaw, '\n'), 0o600); err != nil {
 		return err
 	}
 
@@ -1075,7 +1075,7 @@ func cmdRepoBuild(args []string, stdout io.Writer) error {
 		return err
 	}
 	keysPath := filepath.Join(outDir, "keys.json")
-	if err := os.WriteFile(keysPath, append(keysRaw, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(keysPath, append(keysRaw, '\n'), 0o600); err != nil {
 		return err
 	}
 

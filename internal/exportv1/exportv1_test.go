@@ -275,7 +275,7 @@ func TestValidatePackageRejections(t *testing.T) {
 			t.Fatal(err)
 		}
 		mutated := strings.Replace(string(raw), `"exportID": "fixture-full-state-v1",`, `"exportID": "fixture-full-state-v1", "exportID": "dup",`, 1)
-		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o600); err != nil { // #nosec G703 -- test TempDir
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
@@ -298,7 +298,7 @@ func TestValidatePackageRejections(t *testing.T) {
 		dir := copyFixture(t)
 		raw, _ := os.ReadFile(filepath.Join(dir, "manifest.json")) // #nosec G304 -- test TempDir
 		mutated := strings.Replace(string(raw), `"householdDataDisclosureAcknowledged": true`, `"householdDataDisclosureAcknowledged": false`, 1)
-		_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(mutated), 0o600) // #nosec G703 -- test TempDir
 		if _, err := exportv1.ValidatePackage(dir); err == nil {
 			t.Fatal("expected householdDataDisclosureAcknowledged=false to fail")
 		}
@@ -429,7 +429,7 @@ func TestValidatePackageRejections(t *testing.T) {
 			t.Fatalf("read fixture media object: %v (len=%d)", err, len(raw))
 		}
 		raw[0] ^= 0xff
-		if err := os.WriteFile(target, raw, 0o600); err != nil {
+		if err := os.WriteFile(target, raw, 0o600); err != nil { // #nosec G703 -- test TempDir
 			t.Fatal(err)
 		}
 		if _, err := exportv1.ValidatePackage(dirHash); err == nil || !strings.Contains(err.Error(), "sha256=") {
