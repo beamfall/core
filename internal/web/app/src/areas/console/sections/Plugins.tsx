@@ -1881,8 +1881,8 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                       onChange={(e) => setSourceKind(e.target.value)}
                       className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
                     >
-                      <option value="url">url</option>
-                      <option value="folder">folder</option>
+                      <option value="url">{t("pluginWorkerUpdateKindUrl")}</option>
+                      <option value="folder">{t("pluginWorkerUpdateKindFolder")}</option>
                     </select>
                   </label>
                   <label className="space-y-1 text-xs">
@@ -1905,8 +1905,8 @@ function PluginWorkerPanel({ pluginID }: { pluginID: string }) {
                       onChange={(e) => setPinKind(e.target.value)}
                       className="h-8 w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs"
                     >
-                      <option value="hash">hash</option>
-                      <option value="signing-key">signing-key</option>
+                      <option value="hash">{t("pluginWorkerUpdatePinKindHash")}</option>
+                      <option value="signing-key">{t("pluginWorkerUpdatePinKindSigningKey")}</option>
                     </select>
                   </label>
                   <label className="space-y-1 text-xs">
