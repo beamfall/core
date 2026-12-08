@@ -125,7 +125,7 @@ func TestPluginStandingDerivedAtBoot(t *testing.T) {
 	}
 	want := plugin.PluginStanding{
 		Provenance: plugin.ProvenanceFirstParty,
-		TrustState: plugin.PluginUnsigned,
+		TrustState: plugin.PluginTrusted,
 	}
 	if standing != want {
 		t.Fatalf("standing = %#v, want %#v", standing, want)
