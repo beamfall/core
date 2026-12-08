@@ -161,11 +161,11 @@ func TestExportFormatV1CatalogExportRoundTrip(t *testing.T) {
 		t.Fatalf("WritePackage(dirB): %v", err)
 	}
 
-	rawA, err := os.ReadFile(filepath.Join(dirA, "manifest.json"))
+	rawA, err := os.ReadFile(filepath.Join(dirA, "manifest.json")) // #nosec G304 -- test TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
-	rawB, err := os.ReadFile(filepath.Join(dirB, "manifest.json"))
+	rawB, err := os.ReadFile(filepath.Join(dirB, "manifest.json")) // #nosec G304 -- test TempDir
 	if err != nil {
 		t.Fatal(err)
 	}
