@@ -122,6 +122,25 @@ const FIXTURE_FEED_ENTRY = {
   availability: "available",
 };
 
+// The development seed loads no Integration Worker, so the plugin surface route reads this one.
+const FIXTURE_PLUGIN_SURFACE = {
+  pluginID: "fixture-worker",
+  surfaceID: "queue",
+  placement: "workflow",
+  slot: "",
+  title: "Fixture Queue",
+  navLabel: "Queue",
+  description: "",
+  searchPlaceholder: "",
+  searchable: true,
+  adminOnly: false,
+  healthy: true,
+  officialSigned: true,
+  pluginProvenance: "First-Party",
+  pluginTrustState: "Trusted",
+  storeSensitivity: "",
+};
+
 // The development seed has no image Media (media-alpha is a video, which /view hands to the
 // player); the image viewer reads this one.
 const FIXTURE_IMAGE = {
@@ -290,6 +309,30 @@ async function gotoScreen(page: Page, screen: string): Promise<void> {
       });
       await page.goto("/web/party/stage/party-fixture");
       await expect(page.getByText("QZXW", { exact: true })).toBeVisible();
+      return;
+    case "/plugin/:pluginID/:surfaceID":
+      await routeOperation(page, "PluginSurfaces", {
+        data: { pluginSurfaces: [FIXTURE_PLUGIN_SURFACE] },
+      });
+      await routeOperation(page, "PluginSurfaceQuery", {
+        data: {
+          pluginSurfaceQuery: {
+            title: FIXTURE_PLUGIN_SURFACE.title,
+            emptyMessage: "Nothing queued",
+            workflowSurfaceID: FIXTURE_PLUGIN_SURFACE.surfaceID,
+            filters: [],
+            headerToggles: [],
+            headerActions: [],
+            items: [],
+          },
+        },
+      });
+      await page.goto(
+        `/web/plugin/${FIXTURE_PLUGIN_SURFACE.pluginID}/${FIXTURE_PLUGIN_SURFACE.surfaceID}`,
+      );
+      await expect(
+        page.getByRole("heading", { level: 1, name: FIXTURE_PLUGIN_SURFACE.title }),
+      ).toBeVisible();
       return;
     case "/watch/*":
       await page.goto("/web/watch/media-alpha");
